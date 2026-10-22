@@ -436,7 +436,7 @@ def review_page(r: Run, page: Page, key: str) -> list[str]:
         )
         goto(page, r.review_url(key))
     page.locator("#rv-frame").wait_for()
-    page.wait_for_function("() => /\\d+ thread/.test((document.getElementById('rv-count')||{}).textContent||'')")
+    page.wait_for_function("() => /\\d+ comment/.test((document.getElementById('rv-count')||{}).textContent||'')")
     return obs
 
 
@@ -1316,7 +1316,7 @@ def c10_2(r: Run) -> str:
     goto(page, r.reader_url("10").rstrip("/") + "/review")
     page.wait_for_load_state("networkidle")
     page.locator("#rv-frame").wait_for()
-    page.wait_for_function("() => /\\d+ thread/.test((document.getElementById('rv-count')||{}).textContent||'')")
+    page.wait_for_function("() => /\\d+ comment/.test((document.getElementById('rv-count')||{}).textContent||'')")
     select_in_review_frame(page, "active customer")
     need(not page.locator("#rv-composer").is_visible(), "a comment composer opened")
     need(not page.locator("#rv-doc-composer").is_visible(), "the document comment box is offered")
