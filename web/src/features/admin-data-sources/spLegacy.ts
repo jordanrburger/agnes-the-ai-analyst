@@ -155,7 +155,12 @@ export function consolidatePreview(raw: unknown): ConsolidatePreview {
   const connections = list(body.connection_ids)
   const blocking = list(body.blocking)
   const running = list(body.running).map(String)
+  const mirrored = list(body.mirrored_sources)
   const problems: string[] = []
+  if (mirrored.length)
+    problems.push(
+      `${plural(mirrored.length, 'collection')} contain a mirrored scope — Execute would be refused.`,
+    )
   if (blocking.length)
     problems.push(
       `${plural(blocking.length, 'collection')} still shared with another, unrelated connection — Execute would be refused.`,

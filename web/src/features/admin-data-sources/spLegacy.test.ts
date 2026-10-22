@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { EMPTY_SPLIT, consolidateBody, mergePreview, splitProblem } from './spLegacy'
+import {
+  EMPTY_SPLIT,
+  consolidateBody,
+  consolidatePreview,
+  mergePreview,
+  splitProblem,
+} from './spLegacy'
 
 describe('splitProblem', () => {
   it('refuses a part count out of range and two collection targets at once', () => {
@@ -21,6 +27,17 @@ describe('consolidateBody', () => {
     expect(typeof consolidateBody({ name: 'A', targetId: 'c1', siblings: false }, true)).toBe(
       'string',
     )
+  })
+})
+
+describe('consolidatePreview', () => {
+  it('refuses a fold whose sources hold a mirrored scope', () => {
+    const preview = consolidatePreview({
+      sources: [{ file_count: 3 }],
+      target: { name: 'T' },
+      mirrored_sources: ['c1'],
+    })
+    expect(preview.problems).toHaveLength(1)
   })
 })
 

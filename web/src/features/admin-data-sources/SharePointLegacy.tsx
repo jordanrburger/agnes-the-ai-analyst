@@ -54,7 +54,10 @@ interface Props {
 export function SharePointLegacy({ connectionId, client }: Props) {
   const queryClient = useQueryClient()
   const [dialog, setDialog] = useState<Dialog>(null)
-  const done = () => void queryClient.invalidateQueries({ queryKey: ['admin-data-sources'] })
+  const done = () => {
+    void queryClient.invalidateQueries({ queryKey: ['admin-data-sources'] })
+    void queryClient.invalidateQueries({ queryKey: ['admin-source-connection', connectionId] })
+  }
   const close = () => setDialog(null)
   return (
     <>
