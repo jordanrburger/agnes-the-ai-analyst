@@ -67,7 +67,7 @@ export type FormField =
         kind: 'text'
         required?: boolean
         placeholder?: string
-        type?: 'email'
+        type?: 'email' | 'date'
       })
   | (FieldBase & { kind: 'number'; required?: boolean; min?: number; max?: number })
   | (FieldBase &

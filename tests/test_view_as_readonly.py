@@ -87,7 +87,7 @@ def va(monkeypatch, seeded_app):
 def _mint_csrf(client) -> str:
     """Load the Access page (which mints + sets the ``web_csrf`` cookie) and
     return the token, exactly as a browser would have it."""
-    r = client.get("/admin/access")
+    r = client.get("/_legacy/admin/access")
     assert r.status_code == 200, r.status_code
     token = client.cookies.get("web_csrf")
     assert token, "GET /admin/access must set the web_csrf double-submit cookie"
@@ -819,7 +819,7 @@ class TestTheOfferIsWithheldWhereItCannotSucceed:
     def test_the_page_tells_the_lens_who_is_asking(self, va) -> None:
         """Withholding the offer needs the caller's id client-side; without
         it the guard cannot be written at all."""
-        r = va["client"].get("/admin/access", headers={"Accept": "text/html"})
+        r = va["client"].get("/_legacy/admin/access", headers={"Accept": "text/html"})
         assert r.status_code == 200
         # The id travels in the page's boot blob and is read by the module.
         # Both halves are asserted: the page must SEND it, and the script
@@ -981,6 +981,58 @@ def test_reads_made_while_in_view_as_are_attributed_to_the_viewer(va):
 
         params = json.loads(params)
     assert params.get("viewed_as") == ANALYST, "a row written through view-as says so"
+
+
+def _params(row: dict) -> dict:
+    params = row["params"]
+    if isinstance(params, str):
+        import json
+
+        params = json.loads(params)
+    return params or {}
+
+
+def test_reading_the_targets_own_records_in_view_as_is_audited_once_per_resource(va):
+    from app.middleware.audit_fallback import _VIEW_AS_READ_GATE
+
+    _VIEW_AS_READ_GATE.reset()
+    client = va["client"]
+    assert client.get("/api/me/effective-access").status_code == 200
+    assert not _audit_rows("view_as.read"), "an admin reading their own records is not a view-as read"
+
+    assert _enter(client).status_code == 303
+    for _ in range(3):
+        assert client.get("/api/me/effective-access").status_code == 200
+    client.get("/api/notifications/unread-count")
+
+    rows = _audit_rows("view_as.read")
+    by_route = {_params(r)["route"]: r for r in rows}
+    assert sorted(by_route) == ["/api/me/effective-access", "/api/notifications/unread-count"], rows
+    assert len(rows) == 2, "repeated reads of one resource inside the window collapse to one row"
+    row = by_route["/api/me/effective-access"]
+    assert row["user_id"] == ADMIN
+    assert _params(row)["viewed_as"] == ANALYST
+    assert _params(row)["status"] == 200
+
+    from src.repositories import user_group_members_repo
+
+    _VIEW_AS_READ_GATE.reset()
+    user_group_members_repo().remove_member(ADMIN, va["admin_gid"])
+    assert client.get("/api/me/effective-access").status_code == 200
+    assert len(_audit_rows("view_as.read")) == 2, "a ticket the auth layer ignored reads the admin's own records"
+
+
+def test_a_declared_read_written_by_the_fallback_in_view_as_names_the_viewer(va):
+    client = va["client"]
+    assert _enter(client).status_code == 303
+    assert client.get("/api/collections/search", params={"q": "view-as-probe"}).status_code == 200
+
+    from src.repositories import audit_repo
+
+    rows, _ = audit_repo().query(action="collection.search", limit=50)
+    assert rows, "the route's declared read action is written"
+    assert {r["user_id"] for r in rows} == {ADMIN}
+    assert _params(rows[0]).get("viewed_as") == ANALYST
 
 
 # ---------------------------------------------------------------------------

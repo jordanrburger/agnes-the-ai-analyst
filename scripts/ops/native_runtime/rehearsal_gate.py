@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from capacity import memory_budget, positive_integer, summarize_allocations, timestamp
+from configure_runtime import workspace_migration_mode
 
 CASES = {
     "kai_to_native_history_files",
@@ -26,6 +27,7 @@ def digest(value):
 
 
 def validate(config, report, capacity):
+    migration_mode = workspace_migration_mode(config)
     if config["mode"] != "native":
         return {"required": False}
     for key in ("sandbox_count", "sandbox_memory_bytes", "host_memory_bytes", "host_cpus", "reserve_memory_bytes"):
@@ -46,9 +48,10 @@ def validate(config, report, capacity):
     ):
         raise ValueError("Rehearsal must match the exact release, sandbox allocation and host resources")
     cases = report.get("cases", [])
+    expected_cases = CASES | ({"background_import"} if migration_mode == "background" else set())
     if (
-        len(cases) != len(CASES)
-        or {case["name"] for case in cases} != CASES
+        len(cases) != len(expected_cases)
+        or {case["name"] for case in cases} != expected_cases
         or any(case.get("passed") is not True or not case.get("evidence") for case in cases)
     ):
         raise ValueError(
