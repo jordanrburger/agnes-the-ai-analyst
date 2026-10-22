@@ -169,9 +169,9 @@ const textOf = (node: ReactNode) => (typeof node === 'string' ? node : undefined
 
 function Change({ change }: { change: MetricChange }) {
   return (
-    <p className="metric-tile__change" data-tone={change.tone}>
+    <p className="metric-tile__change" data-tone={change.tone} title={change.text}>
       <MovementIcon movement={change.movement} />
-      {change.text}
+      <span className="metric-tile__change-text">{change.text}</span>
     </p>
   )
 }
@@ -316,9 +316,9 @@ export function MetricTileSuggested({
       <span className="metric-tile__top">
         <span className="metric-tile__value">{value}</span>
         {change && (
-          <span className="metric-tile__change" data-tone={change.tone}>
+          <span className="metric-tile__change" data-tone={change.tone} title={change.text}>
             <MovementIcon movement={change.movement} />
-            {change.text}
+            <span className="metric-tile__change-text">{change.text}</span>
           </span>
         )}
       </span>

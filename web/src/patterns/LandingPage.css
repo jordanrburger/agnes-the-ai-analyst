@@ -356,6 +356,7 @@
   align-items: center;
   gap: 2px;
   min-width: 0;
+  max-width: 100%;
   margin: 0;
   padding: 2px 8px 2px 6px;
   border-radius: 999px;
@@ -365,6 +366,12 @@
   font-size: var(--fs-13, 13px);
   font-weight: var(--fw-500, 500);
   color: var(--ds-text-secondary);
+}
+
+.metric-tile__change-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .metric-tile__change[data-tone='good'] {
@@ -1121,6 +1128,15 @@
 
   .metric-tile__spark {
     display: none;
+  }
+
+  .metric-tile__foot {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+
+  .metric-tile__source {
+    flex-basis: 100%;
   }
 
   .metric-tile--suggested .metric-tile__value {
