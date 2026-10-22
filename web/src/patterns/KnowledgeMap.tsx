@@ -153,6 +153,7 @@ function mixHex(from: string, to: string, amount: number): string {
 const LABELS_PER_GROUP = 2
 const LABEL_MAX = 24
 const SEARCH_RESULTS = 8
+const PANEL_WIDTH = 392
 
 const shortLabel = (label: string, full: boolean) =>
   full || label.length <= LABEL_MAX ? label : `${label.slice(0, LABEL_MAX - 1).trimEnd()}…`
@@ -218,6 +219,7 @@ interface CanvasProps extends MapData {
   height: number | 'fill'
   variant: 'card' | 'full' | 'bare'
   hidden: ReadonlySet<string>
+  inset?: number
   loading?: boolean
   failed?: string
 }
@@ -232,6 +234,7 @@ function MapCanvas({
   height,
   variant,
   hidden,
+  inset = 0,
   loading = false,
   failed,
 }: CanvasProps) {
@@ -479,6 +482,7 @@ function MapCanvas({
               selectedId={selectedId}
               paused={env.hidden}
               immersive={variant === 'full'}
+              inset={inset}
               label={shortLabel}
               onHover={setHover}
               onSelect={onSelect}
@@ -721,8 +725,7 @@ export function KnowledgeMapExplorer({
         else onClose()
       }}
     >
-      <div className="knowledge-explorer__backdrop" aria-hidden="true" />
-      <div className="knowledge-explorer__stage" data-panels={panels.length || undefined}>
+      <div className="knowledge-explorer__stage">
         <MapCanvas
           label={label}
           nodes={nodes}
@@ -733,6 +736,7 @@ export function KnowledgeMapExplorer({
           height="fill"
           variant="full"
           hidden={legend.hidden}
+          inset={panels.length === 0 ? 0 : panels.length * PANEL_WIDTH}
         />
       </div>
       <div className="knowledge-explorer__bar">

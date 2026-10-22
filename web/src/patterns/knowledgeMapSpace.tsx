@@ -27,6 +27,7 @@ export interface KnowledgeMapSpaceProps {
   height: number
   background: string
   immersive: boolean
+  inset: number
   colour: (group: string) => string
   dim: (colour: string) => string
   ink: { text: string; line: string; font: string }
@@ -60,6 +61,7 @@ export default function KnowledgeMapSpace({
   height,
   background,
   immersive,
+  inset,
   colour,
   dim,
   ink,
@@ -120,6 +122,19 @@ export default function KnowledgeMapSpace({
     },
     [links],
   )
+
+  useEffect(() => {
+    const camera = graph.current?.camera() as
+      { setViewOffset?: (...a: number[]) => void; clearViewOffset?: () => void } | undefined
+    if (!camera?.setViewOffset) return
+    const shift = width > 900 ? Math.min(inset / 2, width / 3) : 0
+    if (shift > 0) camera.setViewOffset(width, height, shift, 0, width, height)
+    else camera.clearViewOffset?.()
+  }, [inset, width, height])
+
+  useEffect(() => {
+    fitted.current = false
+  }, [nodes])
 
   const latest = useRef({ selectedId, around })
   useEffect(() => {
