@@ -357,6 +357,16 @@ function keepValues(next: HomePinList, old: HomePinList | undefined): HomePinLis
 
 const WAITING = 'waiting'
 
+const PIN_ORDER_KEY = ['home-dashboard', 'pin-order'] as const
+
+export function inOrder(list: HomePinList, ids: string[]): HomePinList {
+  const rank = new Map(ids.map((id, index) => [id, index]))
+  const pins = [...list.pins]
+    .sort((a, b) => (rank.get(a.id) ?? ids.length) - (rank.get(b.id) ?? ids.length))
+    .map((pin, position) => ({ ...pin, position }))
+  return { ...list, pins }
+}
+
 export function Tiles({
   client,
   isAdmin = false,
@@ -372,10 +382,24 @@ export function Tiles({
   const [adding, setAdding] = useState(false)
   const pins = useQuery({ queryKey: PINS_KEY, queryFn: client.pins })
   const reorder = useMutation({
+    mutationKey: PIN_ORDER_KEY,
+    scope: { id: 'home-pin-order' },
     mutationFn: (ids: string[]) => client.reorder(ids),
-    onSuccess: (data) =>
-      queryClient.setQueryData<HomePinList>(PINS_KEY, (old) => keepValues(data, old)),
-    onError: () => toast.error('Could not move the tile. Try again.'),
+    onMutate: async (ids) => {
+      await queryClient.cancelQueries({ queryKey: PINS_KEY })
+      const previous = queryClient.getQueryData<HomePinList>(PINS_KEY)
+      queryClient.setQueryData<HomePinList>(PINS_KEY, (old) => (old ? inOrder(old, ids) : old))
+      return { previous }
+    },
+    onSuccess: (data) => {
+      if (queryClient.isMutating({ mutationKey: PIN_ORDER_KEY }) > 1) return
+      queryClient.setQueryData<HomePinList>(PINS_KEY, (old) => keepValues(data, old))
+    },
+    onError: (_error, _ids, context) => {
+      if (context?.previous) queryClient.setQueryData(PINS_KEY, context.previous)
+      void queryClient.invalidateQueries({ queryKey: PINS_KEY })
+      toast.error('Could not move the tile. Try again.')
+    },
   })
   const unpin = useMutation({
     mutationFn: (pin: HomePin) => client.unpin(pin.id),
