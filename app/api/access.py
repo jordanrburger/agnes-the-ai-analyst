@@ -34,6 +34,7 @@ from app.auth.super_admin import (
     add_super_admin_member,
     group_display_name,
     guard_membership_change,
+    guard_protected_group,
     guard_right_grant,
     guard_super_admin_change,
     is_listed_account,
@@ -1135,6 +1136,7 @@ async def update_group(
         )
     updates: dict = {}
     if payload.name is not None and payload.name.strip() != g["name"]:
+        guard_protected_group(g, user, conn)
         updates["name"] = payload.name.strip()
     if payload.description is not None:
         updates["description"] = payload.description

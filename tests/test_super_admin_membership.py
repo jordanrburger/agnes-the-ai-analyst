@@ -10,6 +10,7 @@ from app.resource_types import ResourceType
 from src.db import SYSTEM_ADMIN_GROUP, SYSTEM_SUPER_ADMIN_GROUP
 
 MEMBERSHIP_ROUTES: list[tuple[str, str]] = [
+    ("PATCH", "/api/admin/groups/{group_id}"),
     ("DELETE", "/api/admin/groups/{group_id}"),
     ("POST", "/api/admin/groups/{group_id}/members"),
     ("DELETE", "/api/admin/groups/{group_id}/members/{user_id}"),
@@ -195,6 +196,21 @@ def test_admin_cannot_join_a_group_that_carries_a_right(seeded_app, super_admin_
         ).status_code
         == 201
     )
+
+
+def test_admin_cannot_rename_a_group_that_carries_a_right(seeded_app, super_admin_on):
+    client = seeded_app["client"]
+    auditors = _group("Auditors")
+    _grant(auditors, ResourceType.AUDIT_LOG_ACCESS)
+    path = f"/api/admin/groups/{auditors['id']}"
+    assert client.patch(path, json={"name": "Auditors EU"}, headers=ADMIN).status_code == 200
+
+    super_admin_on([ROOT["email"]])
+    _refused(client.patch(path, json={"name": "eng@example.com"}, headers=ADMIN))
+    assert client.patch(path, json={"description": "Reads the audit log"}, headers=ADMIN).status_code == 200
+    renamed = client.patch(path, json={"name": "Auditors"}, headers=_root())
+    assert renamed.status_code == 200, renamed.text
+    assert renamed.json()["name"] == "Auditors"
 
 
 @pytest.mark.parametrize("right", [ResourceType.TRANSCRIPT_ACCESS, ResourceType.AUDIT_LOG_ACCESS])
