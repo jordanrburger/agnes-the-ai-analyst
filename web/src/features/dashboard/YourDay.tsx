@@ -143,7 +143,8 @@ export function NeedItemRow({ item, now }: { item: DayItem; now: Date }) {
         title={item.title}
         sub={[dueLabel(item.due, now), item.project, item.context].filter(Boolean).join(' · ')}
         clamp={1}
-        action={<ActionButton action={item.action} name={item.title} />}
+        href={item.action.href}
+        trailing={chevron}
       />
     )
   }
