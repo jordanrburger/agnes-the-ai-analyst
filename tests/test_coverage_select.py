@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from scripts.ci.coverage_select import Repo, Selection, Selector, main
+from scripts.ci.selection_rules import rule_tests
 
 SOURCE = """LIMIT = 5
 
@@ -194,6 +195,13 @@ def test_a_path_rule_selects_the_whole_surface_tests_without_a_map(tmp_path):
     assert {"tests/test_openapi_snapshot.py", "tests/test_widget_calls.py"} <= selection.files
     assert "tests/test_unrelated.py" not in selection.files
     assert not selection.full
+
+
+def test_a_desktop_cli_producer_change_selects_the_desktop_contract_test():
+    contract = "tests/db_pg/test_desktop_cli_goldens.py"
+    for producer in ("cli/commands/library.py", "app/api/notifications_inbox.py", "tests/fixtures/desktop_cli/a.json"):
+        assert contract in rule_tests([contract], [producer])["desktop CLI contract"]
+    assert "desktop CLI contract" not in rule_tests([contract], ["cli/commands/query.py"])
 
 
 def test_pytest_args_run_whole_files_only_where_a_rule_selects_the_file():

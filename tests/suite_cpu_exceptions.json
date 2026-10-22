@@ -4,6 +4,7 @@
   "tests/corporate_memory/test_policy.py": "non_obvious_logic",
   "tests/db_pg/test_audit_contract.py": "frozen_pair_contract",
   "tests/db_pg/test_decision_requests_api.py": "new_feature",
+  "tests/db_pg/test_desktop_cli_goldens.py": "whole_surface_sweep",
   "tests/db_pg/test_extraction_api_pg.py": "bug",
   "tests/db_pg/test_extraction_conditions_pg.py": "bug",
   "tests/db_pg/test_issues_api_pg.py": "new_feature",
