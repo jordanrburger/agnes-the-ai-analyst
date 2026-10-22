@@ -18,6 +18,7 @@ import {
   consolidateBody,
   consolidatePreview,
   looseFilesText,
+  plural,
   mergePreview,
   splitApplyBody,
   splitPlan,
@@ -59,7 +60,7 @@ export function SharePointLegacy({ connectionId, client }: Props) {
     <>
       <SidePanelSection
         title="Legacy tools"
-        description="For sites split by hand before automatic parallel crawls existed."
+        description="For sites split by hand before crawls were sharded automatically."
         end={
           <>
             <ButtonInline onClick={() => setDialog('split')}>Split…</ButtonInline>
@@ -245,19 +246,22 @@ function SplitDialog({ client, connectionId, onClose, onDone }: DialogProps) {
       </Checkbox>
       {plan && (
         <>
-          <FactList
-            layout="properties"
-            label="Parts"
-            facts={
-              plan.parts.length
-                ? plan.parts.map((p) => ({
-                    key: p.key,
-                    label: p.name,
-                    value: `${p.folders} ${p.folders === 1 ? 'folder' : 'folders'} · ${p.documents.toLocaleString()} documents`,
-                  }))
-                : [{ label: 'Parts', value: 'No folders found at the drive root.' }]
-            }
-          />
+          {plan.parts.length > 0 ? (
+            <FactList
+              layout="properties"
+              label="Parts"
+              facts={plan.parts.map((p) => ({
+                key: p.key,
+                label: p.name,
+                value: `${plural(p.folders, 'folder')} · ${plural(p.documents, 'document')}`,
+              }))}
+            />
+          ) : (
+            <Note tone="neutral">
+              No folders found at the drive root, so there is nothing to split. Add folders to the
+              site, or use Consolidate or Merge back for a site already split.
+            </Note>
+          )}
           <p>{`Total documents across all folders: ${plan.total.toLocaleString()}`}</p>
           {plan.collection && <p>{plan.collection}</p>}
           {loose && <Note tone="warn">{loose}</Note>}
@@ -303,7 +307,7 @@ function ConsolidateDialog({ client, connectionId, onClose, onDone }: DialogProp
         }
         const r = raw as { sources?: unknown[]; target?: { name?: string }; files_moved?: number }
         toast.success(
-          `Folded ${(r.sources ?? []).length} collection(s) into “${r.target?.name ?? name}” (${r.files_moved ?? 0} document(s)).`,
+          `Folded ${plural((r.sources ?? []).length, 'collection')} into “${r.target?.name ?? name}” (${plural(r.files_moved ?? 0, 'document')}).`,
         )
         onDone()
         onClose()
@@ -331,11 +335,11 @@ function ConsolidateDialog({ client, connectionId, onClose, onDone }: DialogProp
             {executable ? (
               <Button
                 type="button"
-                variant="danger"
+                variant="primary"
                 disabled={busy}
                 onClick={() => setConfirming(true)}
               >
-                {`Execute — fold ${preview.sources} collection(s)`}
+                {`Execute — fold ${plural(preview.sources, 'collection')}`}
               </Button>
             ) : (
               <Button type="button" variant="primary" disabled={busy} onClick={() => run(true)}>
@@ -433,7 +437,7 @@ function MergeDialog({ client, connectionId, onClose, onDone }: DialogProps) {
         }
         const r = raw as { siblings?: unknown[]; target?: { name?: string } }
         toast.success(
-          `Merged ${(r.siblings ?? []).length} sibling connection(s) into “${r.target?.name ?? target}”.`,
+          `Merged ${plural((r.siblings ?? []).length, 'sibling connection')} into “${r.target?.name ?? target}”.`,
         )
         onDone()
         onClose()
@@ -459,11 +463,11 @@ function MergeDialog({ client, connectionId, onClose, onDone }: DialogProps) {
             {preview?.ok ? (
               <Button
                 type="button"
-                variant="danger"
+                variant="primary"
                 disabled={busy}
                 onClick={() => setConfirming(true)}
               >
-                {`Execute — merge ${preview.siblings} connection(s)`}
+                {`Execute — merge ${plural(preview.siblings, 'connection')}`}
               </Button>
             ) : (
               <Button type="button" variant="primary" disabled={busy} onClick={() => run(true)}>
@@ -487,7 +491,7 @@ function MergeDialog({ client, connectionId, onClose, onDone }: DialogProps) {
             autoComplete="off"
           />
         </FormGroup>
-        {preview && <Note tone={preview.ok ? 'warn' : 'neutral'}>{preview.text}</Note>}
+        {preview && <Note tone={preview.ok ? 'neutral' : 'warn'}>{preview.text}</Note>}
       </DialogShell>
       <ConfirmAction
         open={confirming}
