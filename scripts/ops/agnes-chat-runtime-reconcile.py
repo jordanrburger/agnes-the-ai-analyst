@@ -748,14 +748,10 @@ def reconcile(*, maintenance_state, configuration, before_transition=None):
         row.get("restore_verified") for row in maintenance_state["backups"]
     ):
         raise ValueError("Restore-verified backups are required")
-    if configuration["mode"] == "native" and (
-        not maintenance_state.get("migration", {}).get("verified_complete")
-        or not maintenance_state.get("runtime_settings_verified")
-    ):
-        raise ValueError("Verified complete migration and runtime settings are required")
     app_dir = Path(configuration.get("application_root", "/opt/agnes"))
     state_dir = Path(configuration.get("state_root", str(Path(configuration.get("data_root", "/data")) / "state")))
     maintenance = load_maintenance(app_dir)
+    migration_status = maintenance.validate_workspace_cutover(maintenance_state, configuration)
     maintenance.PROJECT = configuration.get("compose_project", "agnes")
     maintenance.BOOT_HOLD = tuple(maintenance_state["boot_hold_units"])
     all_rows = {row["Id"]: row for row in maintenance.containers()}
@@ -796,6 +792,7 @@ def reconcile(*, maintenance_state, configuration, before_transition=None):
         boot_hold_units=units,
         active_units=maintenance_state["active_units"],
         data_root=configuration.get("data_root", "/data"),
+        workspace_migration={"mode": configuration.get("workspace_migration", "offline"), **migration_status},
     )
 
     plan["record"]["memory_configuration"] = {
