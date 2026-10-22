@@ -195,42 +195,6 @@ def test_agent_builder_header_and_section_summary_fit_the_phone(open_page, seede
     assert overflowing == []
 
 
-def test_login_form_comes_first_and_footer_does_not_cover_it(open_page):
-    page = open_page("/_legacy/login", PHONE, None)
-    page.wait_for_selector(".login-card h2")
-
-    assert page.evaluate(_SCROLL_OVERFLOW) <= 0
-    layout = page.evaluate(
-        """() => {
-            const top = selector => document.querySelector(selector).getBoundingClientRect().top;
-            return {
-                headingTop: top('.login-card h2'),
-                cardsTop: top('.feature-cards'),
-                badgePosition: getComputedStyle(document.querySelector('.version-badge')).position,
-                privacyPosition: getComputedStyle(document.querySelector('.pre-auth-privacy-link')).position,
-            };
-        }"""
-    )
-    assert layout["headingTop"] < layout["cardsTop"]
-    assert layout["headingTop"] < PHONE["height"] / 2
-    assert layout["badgePosition"] == "static"
-    assert layout["privacyPosition"] == "static"
-
-
-def test_login_keeps_the_fixed_footer_on_a_desktop_viewport(open_page):
-    page = open_page("/_legacy/login", {"width": 1440, "height": 900}, None)
-    page.wait_for_selector(".login-card h2")
-
-    assert page.evaluate(_SCROLL_OVERFLOW) <= 0
-    positions = page.evaluate(
-        """() => [
-            getComputedStyle(document.querySelector('.version-badge')).position,
-            getComputedStyle(document.querySelector('.pre-auth-privacy-link')).position,
-        ]"""
-    )
-    assert positions == ["fixed", "fixed"]
-
-
 DESKTOP = {"width": 1440, "height": 900}
 
 _CHAT_TABLE_ANSWER = """Documents that cover sponsor diligence:

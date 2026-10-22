@@ -54,7 +54,7 @@ who receives it:
   the groups that hold it; open one to change a group's tier, revoke a grant
   or share it with more groups.
 - `/admin/access` — the groups workspace: members and grants side by side.
-  The *Simulate a person* tab (`/admin/access?lens=simulate`) answers "what
+  A person's page (`/admin/users/<id>`) answers "what
   exactly does this user see?". The by-resource view now lives at
   `/admin/access/resources` (above) and lists every
   grantable thing on the instance including *Collections* and *Files in

@@ -100,10 +100,9 @@ def test_install_page_renders_with_server_url(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
     from app.main import app
     client = TestClient(app)
-    resp = client.get("/_legacy/setup", headers={"host": "agnes.test", "Accept": "text/html"})
+    resp = client.get("/api/setup/install", headers={"host": "agnes.test"})
     assert resp.status_code == 200
-    assert "agnes.test" in resp.text
-    assert "agnes auth whoami" in resp.text
+    assert resp.json()["server_url"] == "http://agnes.test"
 
 
 def test_safe_url_re_accepts_reverse_proxy_path_prefix():

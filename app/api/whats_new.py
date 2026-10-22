@@ -1,19 +1,3 @@
-"""``GET /api/whats-new`` — the product changelog of the running build, as JSON.
-
-Same source as the ``/whats-new`` web page (`app.web.router.whats_new_page`):
-`app.whats_new` parses the bundled ``CHANGELOG.md`` plus any pending
-``changelog.d/`` fragments of exactly this build. This endpoint exists so a
-non-browser caller — chiefly `agnes changelog` — can read the same content.
-Any authenticated user; no admin gate, matching the web page.
-
-Deliberately narrower than the web page: `whats_new_page` also pins the
-admin-authored news item on top when that feature is enabled
-(`get_news_enabled()`), so one "what's new" destination serves both. This
-endpoint returns ONLY the product changelog — an agent or script reading it
-is asking "what changed in the software", not "what has an admin announced" —
-and makes no claim of parity with the page's rendered content.
-"""
-
 from __future__ import annotations
 
 import os

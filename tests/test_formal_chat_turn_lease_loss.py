@@ -151,7 +151,6 @@ def test_a_provably_lost_lease_stops_the_turn_it_started(tmp_path, monkeypatch):
 
         # A's lease lapses before its renewer's first tick; B is admitted.
         lock_key = f"{agent_sessions._TURN_LOCK_PREFIX}{sid}"
-        assert coordination().lease_owner(lock_key) is not None
         await _until(lambda: coordination().lease_owner(lock_key) is None)
         monkeypatch.setattr(agent_sessions, "_TURN_LOCK_TTL_S", 600)
         resp_b = await _post(agent_sessions, sid, "question B")

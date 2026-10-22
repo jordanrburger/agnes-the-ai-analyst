@@ -537,7 +537,7 @@
   <div class="act-sec-head">
     <div>
       <h2>{{ ico.icon('users', 16) }}A little friendly competition</h2>
-      <p>Show up, try something, bring your team along.</p>
+      <p>Who used the most tokens, and how each team is doing.</p>
     </div>
     <span class="act-range">Everyone in the workspace · last {{ period_days }} days</span>
   </div>
@@ -547,7 +547,7 @@
         <span class="dsec-ico">{{ ico.icon('sparkle', 14) }}</span>
         <div class="dsec-grow">
           <h3 id="act-lb-h">The top 10{% if (activity_leaderboard.top_count or 0) > 10 %} <span class="act-lb-tie">· {{ activity_leaderboard.top_count }} people, ties share a rank</span>{% endif %}</h3>
-          <div class="dsec-sub">Prompts are the work you asked for. Ranked by prompts; ties share a rank.</div>
+          <div class="dsec-sub">Ranked by tokens used in the selected period, then prompts, then active days. Ties share a rank.</div>
         </div>
       </div>
       <div class="dsec-body">
@@ -562,7 +562,7 @@
           <table class="data-table act-lb">
             <thead><tr>
               <th>Rank</th><th>Person</th>
-              <th class="num">Prompts</th><th class="num">Tokens</th><th class="num">Active days</th>
+              <th class="num">Tokens</th><th class="num">Prompts</th><th class="num">Active days</th>
             </tr></thead>
             <tbody>
             {% for row in activity_leaderboard.rows %}
@@ -577,15 +577,15 @@
                   </span>
                 </div>
               </td>
-              <td class="num"><strong>{{ "{:,}".format(row.prompts) }}</strong></td>
-              <td class="num">{{ "{:,}".format(row.tokens) }}</td>
+              <td class="num"><strong>{{ "{:,}".format(row.tokens) }}</strong></td>
+              <td class="num">{{ "{:,}".format(row.prompts) }}</td>
               <td class="num">{{ row.active_days }}</td>
             </tr>
             {% endfor %}
             </tbody>
           </table>
         </div>
-        <p class="act-lb-note">Ranked by prompts you typed in the period. Equal totals share a rank. Tokens show how much work those prompts set in motion.{% if not (activity_leaderboard.rows | selectattr("is_me") | list) %} You are not on the board yet — one session in this period puts you here.{% endif %}</p>
+        <p class="act-lb-note">Tokens are input, output and cache tokens across a person's sessions in the period.{% if not (activity_leaderboard.rows | selectattr("is_me") | list) %} You are not on the board yet — your first session in this period adds you with its tokens.{% endif %}</p>
         {% endif %}
       </div>
     </section>
@@ -595,30 +595,30 @@
         <span class="dsec-ico">{{ ico.icon('building', 14) }}</span>
         <div class="dsec-grow">
           <h3 id="act-team-h">Better together</h3>
-          <div class="dsec-sub">See how teams are building the habit.</div>
+          <div class="dsec-sub">Teams by total tokens used in the selected period.</div>
         </div>
       </div>
       <div class="dsec-body">
         {% if activity_leaderboard.state == 'ready' and activity_leaderboard.teams %}
-        {% set _top = (activity_leaderboard.teams | map(attribute='avg_active_days') | max) or 1 %}
-        <p class="act-team-label">Average active days per member</p>
+        {% set _top = (activity_leaderboard.teams | map(attribute='tokens') | max) or 1 %}
+        <p class="act-team-label">Total tokens used in the period</p>
         <div class="act-team-list">
-          {% for team in activity_leaderboard.teams | sort(attribute="avg_active_days", reverse=True) %}
+          {% for team in activity_leaderboard.teams | sort(attribute="tokens", reverse=True) %}
           <div class="act-team">
             <div class="act-team__top">
               <span class="act-team__av act-team__av--{{ loop.index0 % 4 }}" aria-hidden="true">{{ team.initials }}</span>
               <span class="act-team__name"><strong title="{{ team.name }}">{{ team.display_name }}</strong><span>{{ team.members }} {{ 'member' if team.members == 1 else 'members' }}</span></span>
-              <span class="act-team__avg">{{ team.avg_active_days }}<small>days</small></span>
+              <span class="act-team__avg">{{ "{:,}".format(team.tokens) }}<small>tokens</small></span>
             </div>
-            <div class="act-team__bar" aria-hidden="true"><span style="width: {{ ((team.avg_active_days / _top) * 100) | round(0) | int if _top else 0 }}%"></span></div>
+            <div class="act-team__bar" aria-hidden="true"><span style="width: {{ ((team.tokens / _top) * 100) | round(0) | int if _top else 0 }}%"></span></div>
             <p class="act-team__meta"><span>{{ team.active_members }} of {{ team.members }} active</span><strong>{{ team.participation_pct }}% participation</strong></p>
           </div>
           {% endfor %}
         </div>
-        <p class="act-team-note">{{ ico.icon('info', 13) }}Averages include every team member, including people with no activity.</p>
+        <p class="act-team-note">{{ ico.icon('info', 13) }}Totals include every team member; participation counts the members with at least one session.</p>
         {% else %}
         <div class="dsec-empty"><strong>No teams to compare yet</strong>
-          Teams come from the groups an admin sets up; participation shows here once people in them are active.</div>
+          Teams come from the groups an admin sets up, or from the directory when an admin chooses it; participation shows here once people in them are active.</div>
         {% endif %}
       </div>
     </section>

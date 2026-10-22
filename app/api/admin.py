@@ -6227,6 +6227,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
     },
     "features": {
+        "directory": {
+            "kind": "bool",
+            "default": _flag_default("features", "directory", False),
+            "hint": (
+                "The directory: admins import where people sit in the company and everyone signed in "
+                "can read one person's card or one unit, from the API, the CLI and MCP. OFF closes every "
+                "directory route and tool and the Activity center leaderboard takes its teams from groups; "
+                "rows already imported stay stored. Needs a Postgres-backed instance."
+            ),
+        },
         "telemetry_session_download": {
             "kind": "bool",
             "default": _flag_default("features", "telemetry_session_download", False),
@@ -6864,8 +6874,20 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": False,
             "hint": (
                 "Add a top-10 leaderboard and per-team participation panel to the "
-                "bottom of /me/activity, ranked by active days in the selected "
+                "bottom of /me/activity, ranked by tokens used in the selected "
                 "period. Off by default: it names colleagues and their teams."
+            ),
+        },
+        "activity_leaderboard_teams": {
+            "kind": "select",
+            "options": ["groups", "directory"],
+            "default": "groups",
+            "hint": (
+                "Where the leaderboard's team labels and Teams panel come from: "
+                "`groups` (the instance's groups, the default) or `directory` (each "
+                "person's unit from the directory an admin imported with "
+                "`agnes admin directory import`; people the directory does not know "
+                "are shown as 'Not in the directory'). Read on every render."
             ),
         },
     },
@@ -19135,6 +19157,41 @@ class SourceCostCell(BaseModel):
     title: str | None = None
 
 
+class SourceCertificate(BaseModel):
+    origin: str | None = None
+    env_name: str | None = None
+    set_at: str | None = None
+    auth_method: str | None = None
+    error: str | None = None
+    thumbprint_x5t: str | None = None
+    thumbprint_sha1_hex: str | None = None
+    subject: str | None = None
+    not_after: str | None = None
+    expires_in_days: int | None = None
+    status: str | None = None
+    metadata_reason: str | None = None
+
+
+class RejectionDoc(BaseModel):
+    name: str | None = None
+    collection: str | None = None
+
+
+class RejectionRow(BaseModel):
+    doc_id: str | None = None
+    reason: str | None = None
+    doc: RejectionDoc | None = None
+
+
+class SourceLastRun(BaseModel):
+    id: str | None = None
+    created_at: str | None = None
+    rejected_quotes: list[RejectionRow] = []
+    deferred: list[RejectionRow] = []
+    protocol_errors: list[RejectionRow] = []
+    source_urls_rejected: list[RejectionRow] = []
+
+
 class SourceFileCell(BaseModel):
     """SharePoint status inputs; the full cell stays on ``/source-pipelines``."""
 
@@ -19150,6 +19207,8 @@ class SourceFileCell(BaseModel):
     facts_extraction_ready: bool = False
     facts_extraction_unready_switch: str | None = None
     next_run_at: str | None = None
+    certificate: SourceCertificate | None = None
+    last_run: SourceLastRun | None = None
 
 
 class SourceNextStep(BaseModel):
@@ -19205,6 +19264,45 @@ class DataSourcesOverview(BaseModel):
     sources: list[DataSourceCard]
 
 
+def _source_certificate(raw: Any) -> SourceCertificate | None:
+    if not isinstance(raw, dict):
+        return None
+    fields = SourceCertificate.model_fields
+    return SourceCertificate(**{key: value for key, value in raw.items() if key in fields})
+
+
+def _rejection_rows(rows: Any) -> list[RejectionRow]:
+    if not isinstance(rows, list):
+        return []
+    out = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        doc = row.get("doc")
+        out.append(
+            RejectionRow(
+                doc_id=row.get("doc_id"),
+                reason=row.get("reason"),
+                doc=RejectionDoc(name=doc.get("name"), collection=doc.get("collection")) if isinstance(doc, dict) else None,
+            )
+        )
+    return out
+
+
+def _source_last_run(raw: Any) -> SourceLastRun | None:
+    if not isinstance(raw, dict):
+        return None
+    created = raw.get("created_at")
+    return SourceLastRun(
+        id=str(raw["id"]) if raw.get("id") is not None else None,
+        created_at=created.isoformat() if hasattr(created, "isoformat") else (str(created) if created else None),
+        rejected_quotes=_rejection_rows(raw.get("rejected_quotes")),
+        deferred=_rejection_rows(raw.get("deferred")),
+        protocol_errors=_rejection_rows(raw.get("protocol_errors")),
+        source_urls_rejected=_rejection_rows(raw.get("source_urls_rejected")),
+    )
+
+
 def _file_source_cell(cell: dict) -> SourceFileCell:
     in_agnes = (cell.get("schedule") or {}).get("in_agnes") or {}
     identity = cell.get("identity") or {}
@@ -19221,7 +19319,45 @@ def _file_source_cell(cell: dict) -> SourceFileCell:
         facts_extraction_ready=bool(in_agnes.get("facts_extraction_ready")),
         facts_extraction_unready_switch=in_agnes.get("facts_extraction_unready_switch"),
         next_run_at=in_agnes.get("next_run_at"),
+        certificate=_source_certificate(cell.get("certificate")),
+        last_run=_source_last_run(cell.get("last_run")),
     )
+
+
+def _sharepoint_identity(config: dict) -> str:
+    tenant = str(config.get("tenant_id") or "")
+    bits = [f"tenant {tenant[:8]}…" if tenant else "no tenant configured"]
+    scopes = config.get("scopes") if isinstance(config.get("scopes"), list) else []
+    if scopes:
+        sites = {
+            str((scope or {}).get("display_path") or "").split("/")[0].strip()
+            for scope in scopes
+            if isinstance(scope, dict)
+        }
+        sites.discard("")
+        site_label = next(iter(sites)) if len(sites) == 1 else f"{len(sites)} sites"
+        bits.append(f"{len(scopes)} scope{'' if len(scopes) == 1 else 's'} · {site_label}")
+    else:
+        bits.append("no scopes selected")
+    return " · ".join(bits)
+
+
+def _connection_subtitle(row: dict) -> str | None:
+    config = row.get("config") if isinstance(row.get("config"), dict) else {}
+    source_type = row.get("source_type")
+    if source_type == "sharepoint":
+        return _sharepoint_identity(config)
+    bits: list[str] = []
+    if source_type == "bigquery":
+        bits.append(f"project {config['project']}" if config.get("project") else "no project")
+    else:
+        stack_url = str(config.get("stack_url") or "").removeprefix("https://").removeprefix("http://").rstrip("/")
+        host = stack_url or str(config.get("host") or config.get("account") or "")
+        if host:
+            bits.append(host)
+    if config.get("project_id") is not None:
+        bits.append(f"{config.get('project_name') or 'unnamed'} · project {config['project_id']}")
+    return " · ".join(bits) or None
 
 
 def _keboola_import(row: dict) -> KeboolaImport | None:
@@ -19245,7 +19381,7 @@ def _data_source_card(row: dict, cells: dict) -> DataSourceCard:
         source_type=row.get("source_type") or "",
         derived=bool(row.get("derived")),
         is_default=bool(row.get("is_default")),
-        subtitle=row.get("subtitle"),
+        subtitle=row.get("subtitle") if row.get("derived") else _connection_subtitle(row),
         settings_href=row.get("settings_href"),
         settings_label=row.get("settings_label"),
         tables=cells.get("tables"),

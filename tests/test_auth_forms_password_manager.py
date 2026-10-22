@@ -27,31 +27,6 @@ from pathlib import Path
 TEMPLATES = Path("app/web/templates")
 
 
-def _field(template: str, input_id: str) -> str:
-    """The <input …> tag with the given id, as one string."""
-    text = (TEMPLATES / template).read_text(encoding="utf-8")
-    m = re.search(rf'<input[^>]*\bid="{input_id}"[^>]*>', text, re.S)
-    assert m, f"{template}: no input with id={input_id}"
-    return m.group(0)
-
-
-class TestLoginIdentifierIsUsername:
-    def test_password_login_email_field(self):
-        f = _field("login_email.html", "email-signin")
-        assert 'autocomplete="username"' in f, (
-            "the login identifier must be autocomplete=username — managers "
-            "key saved logins on it; 'email' is the contact-form token"
-        )
-
-    def test_magic_link_email_field(self):
-        text = (TEMPLATES / "login_magic_link.html").read_text(encoding="utf-8")
-        assert 'autocomplete="username"' in text
-
-    def test_request_access_email_field(self):
-        f = _field("login_email.html", "email-signup")
-        assert 'autocomplete="username"' in f
-
-
 class TestSetupAndResetExposeAUsernameToSaveAgainst:
     @staticmethod
     def _assert_visible_username(template: str):

@@ -46,7 +46,7 @@ class TestOneSharedComponent:
 
     def test_access_page_loads_the_drawer(self, seeded_app):
         c = seeded_app["client"]
-        body = with_module(c.get("/admin/access", headers=_auth(seeded_app["admin_token"])).text)
+        body = with_module(c.get("/_legacy/admin/access", headers=_auth(seeded_app["admin_token"])).text)
         assert "css/drawer.css" in body
         assert "css/group_drawer.css" in body
         assert "js/components/group_drawer.js" in body
@@ -58,7 +58,7 @@ class TestAccessCanCreateInPlace:
 
     def test_group_list_carries_a_create_control(self, seeded_app):
         c = seeded_app["client"]
-        body = with_module(c.get("/admin/access", headers=_auth(seeded_app["admin_token"])).text)
+        body = with_module(c.get("/_legacy/admin/access", headers=_auth(seeded_app["admin_token"])).text)
         # The control is the list's own first row now, not a toolbar button
         # with an id: `#ax-groups` is rewritten on every repaint, so it is
         # addressed by attribute and bound by delegation.

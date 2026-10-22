@@ -7,33 +7,12 @@
     "spa": true,
     "title": "API Documentation",
     "chrome": "app",
-    "admin": false
-  },
-  "mirror": {
-    "legacy_route": "/_legacy/documentation/api",
-    "flipped": "2026-10-15",
-    "heads": {
-      "jinja": [
-        "app/web/templates/documentation_api.html"
-      ],
-      "react": [
-        "web/src/routes/documentation/api.tsx"
-      ]
-    },
-    "shared": [
-      {
-        "path": "docs/api-reference.md",
-        "note": "the one Markdown source both heads render — the Jinja twin server-side through markdown-it, the React head from GET /api/documentation/api-reference"
-      },
-      {
-        "path": "web/src/features/documentation/",
-        "note": "the documentation API client and types the /documentation pages and this page share"
-      }
-    ]
+    "admin": false,
+    "legacy": false
   },
   "gate": {
     "maxDiffRatio": 0.001,
     "masks": [],
-    "skip": "Renders correctly, but is too large for every per-page gate: the API reference is ~120,000 px tall. Pixel parity: Chromium drops a raster tile from `fullPage` at random at that size, a capture artifact no `masks` entry can stabilise. Accessibility: axe over the whole reference does not finish inside the 60 s test budget, and the twin comparison runs it twice. Structure: the two heads differ on purpose — the React header carries the eyebrow, title and back link the other /documentation pages have, and the Jinja twin renders the reference's `<placeholder>` text as unknown HTML tags and drops it, which the React head keeps as text. Unblocked by a capture that does not rasterise the whole document at once and an axe run scoped per section."
+    "skip": "Renders correctly, but is too large for the per-page gates: the API reference is ~120,000 px tall. Pixel parity: Chromium drops a raster tile from `fullPage` at random at that size, a capture artifact no `masks` entry can stabilise. Accessibility: axe over the whole reference does not finish inside the 60 s test budget. Unblocked by a capture that does not rasterise the whole document at once and an axe run scoped per section."
   }
 }

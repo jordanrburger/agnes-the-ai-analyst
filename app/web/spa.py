@@ -24,8 +24,6 @@ Design constraints:
 
 from __future__ import annotations
 
-from src.corporate_memory.scope import MemoryReader
-
 import ipaddress
 import json
 import logging
@@ -90,9 +88,11 @@ from app.web.router import (
     _personal_agent_conversation_agent_id,
     _set_web_csrf_cookie,
     _static_url,
+    access_view_target,
     instance_initialized,
     templates,
 )
+from src.corporate_memory.scope import MemoryReader
 
 log = logging.getLogger(__name__)
 
@@ -330,6 +330,7 @@ def _instance_initialized_redirect(_request: Request, _user: dict[str, Any] | No
 
 REDIRECTS: dict[str, Callable[[Request, dict[str, Any] | None], str | None]] = {
     "privacy_policy": lambda _request, _user: get_privacy_policy_url(),
+    "access_view": access_view_target,
     "login_page": _local_dev_login_redirect,
     "email_login": _email_login_redirect,
     "signed_out_login": lambda _request, user: "/login" if user is None else None,

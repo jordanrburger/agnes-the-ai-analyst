@@ -36,6 +36,8 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/documentation": ("docs list", "documentation_search"),
     "/api/documentation/api-reference": ("docs api", "documentation_api"),
     "/api/documentation/{slug}": ("docs show", "documentation_get"),
+    "/api/directory/person": ("directory person", "directory_person"),
+    "/api/directory/unit": ("directory unit", "directory_unit"),
     "/api/me/memory/notes": ("memory notes add", "remember"),
     "/api/me/conversations/search": ("memory search-conversations", "past_conversations_search"),
     # The metric registry. Grandfathered until the MCP half existed: REST and
@@ -2171,6 +2173,16 @@ _EXEMPT: dict[str, str] = {
         "it reconfigures which directory this instance trusts to assign group "
         "memberships and the credential it authenticates with (the 'admin "
         "credential-provisioning writes' standing exemption in CONTRIBUTING.md)"
+    ),
+    "/api/admin/directory/sources/{source}": (
+        "Directory import (2026-10-21) — CLI-reachable via `agnes admin directory import`, deliberately "
+        "never MCP-exposed: it replaces the unit, manager and title of every person a source knows in one "
+        "call from a bulk personnel file, a human admin action rather than an agent tool"
+    ),
+    "/api/admin/directory/sources": (
+        "Directory import state (2026-10-21) — CLI-reachable via `agnes admin directory sources`; it only "
+        "reports import counts an agent has no use for, the agent-facing reads are `directory_person` and "
+        "`directory_unit`"
     ),
     "/api/admin/group-sources/entra": (
         "Entra group source (TEAG-398) — CLI-reachable via `agnes admin group-source entra status`, "
