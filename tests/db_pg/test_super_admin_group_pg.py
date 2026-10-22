@@ -37,26 +37,31 @@ def test_ensure_system_strict_never_promotes(_env, caplog):
     assert repo.ensure_system_strict(SYSTEM_SUPER_ADMIN_GROUP, "System: super admins")["id"] == seeded["id"]
 
 
-def test_only_the_system_group_makes_a_super_admin(_env, super_admin_on):
+def test_only_a_super_admin_written_membership_of_the_system_group_counts(_env, super_admin_on):
+    from app.auth.access import is_user_admin
     from app.auth.super_admin import is_super_admin
     from src.db import SYSTEM_SUPER_ADMIN_GROUP
     from src.repositories import user_group_members_repo, user_groups_repo, users_repo
 
     super_admin_on(["root@example.com"])
-    users_repo().create(id="member1", email="member@example.com", name="Member")
+    members = user_group_members_repo()
     repo = user_groups_repo()
-    squatter = repo.create(name=SYSTEM_SUPER_ADMIN_GROUP, description="made by an admin", created_by="admin1")
-    user_group_members_repo().add_member(user_id="member1", group_id=squatter["id"], source="admin", added_by="admin1")
-    assert is_super_admin("member1") is False
+    for user_id in ("squatted1", "prepared1", "synced1", "named1"):
+        users_repo().create(id=user_id, email=f"{user_id}@example.com", name=user_id)
 
-    user_group_members_repo().remove_member("member1", squatter["id"])
+    squatter = repo.create(name=SYSTEM_SUPER_ADMIN_GROUP, description="made by an admin", created_by="admin1")
+    members.add_member(user_id="squatted1", group_id=squatter["id"], source="super_admin", added_by="admin1")
+    assert is_super_admin("squatted1") is False
+
+    members.remove_member("squatted1", squatter["id"])
     repo.delete(squatter["id"])
     seeded = repo.ensure_system_strict(SYSTEM_SUPER_ADMIN_GROUP, "System: super admins")
-    user_group_members_repo().add_member(user_id="member1", group_id=seeded["id"], source="admin", added_by="root1")
-    assert is_super_admin("member1") is True
+    members.add_member(user_id="prepared1", group_id=seeded["id"], source="admin", added_by="admin1")
+    members.add_member(user_id="synced1", group_id=seeded["id"], source="google_sync", added_by="system:google-sync")
+    members.add_member(user_id="named1", group_id=seeded["id"], source="super_admin", added_by="root1")
 
-    users_repo().create(id="synced1", email="synced@example.com", name="Synced")
-    user_group_members_repo().add_member(
-        user_id="synced1", group_id=seeded["id"], source="google_sync", added_by="system:google-sync"
-    )
-    assert is_super_admin("synced1") is False
+    for user_id in ("prepared1", "synced1"):
+        assert is_super_admin(user_id) is False
+        assert is_user_admin(user_id) is False
+    assert is_super_admin("named1") is True
+    assert is_user_admin("named1") is True

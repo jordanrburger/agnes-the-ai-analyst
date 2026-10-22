@@ -4,7 +4,7 @@ import pytest
 from fastapi import Depends, FastAPI, HTTPException
 
 from app.auth import super_admin
-from app.auth.access import is_user_admin
+from app.auth.access import is_user_admin, require_admin
 from app.auth.super_admin import (
     SUPER_ADMIN_GATES,
     can_read_audit_log,
@@ -12,6 +12,7 @@ from app.auth.super_admin import (
     guard_listed_email,
     guard_protected_account,
     guard_protected_group,
+    guard_right_grant,
     is_protected_account,
     is_protected_group,
     is_super_admin,
@@ -40,10 +41,10 @@ def _new_group(name: str) -> dict:
     return user_groups_repo().create(name=name, description="test", created_by="test")
 
 
-def _join(user_id: str, group: dict) -> None:
+def _join(user_id: str, group: dict, source: str = "admin") -> None:
     from src.repositories import user_group_members_repo
 
-    user_group_members_repo().add_member(user_id=user_id, group_id=group["id"], source="admin", added_by="test")
+    user_group_members_repo().add_member(user_id=user_id, group_id=group["id"], source=source, added_by="test")
 
 
 def _grant(group: dict, right: ResourceType) -> None:
@@ -223,9 +224,64 @@ def test_nothing_is_protected_when_off(seeded_app):
     assert guard_protected_account("admin1", ANALYST) is None
 
 
-def test_guard_listed_email_applies_with_the_switch_off(seeded_app, monkeypatch):
+def test_guard_listed_email_with_the_mode_off(seeded_app, monkeypatch):
     monkeypatch.setattr(super_admin, "access_settings", lambda: {"super_admins": ["root@test.com"]})
     assert super_admin_mode() is False
     assert _detail(guard_listed_email, " ROOT@test.com", ADMIN) == "super_admin_required"
-    guard_listed_email("root@test.com", {**ROOT, "email": "Root@Test.com"})
-    guard_listed_email("new@test.com", ADMIN)
+    assert guard_listed_email("root@test.com", {**ROOT, "email": "Root@Test.com"}) is None
+    assert guard_listed_email("new@test.com", ADMIN) is None
+
+
+def test_guard_listed_email_with_the_mode_on(seeded_app, super_admin_on):
+    from src.db import SYSTEM_SUPER_ADMIN_GROUP
+    from src.repositories import user_groups_repo
+
+    super_admin_on(["root@test.com"])
+    group = user_groups_repo().ensure_system_strict(SYSTEM_SUPER_ADMIN_GROUP, "System: super admins")
+    _join("km_admin1", group, source="super_admin")
+    assert guard_listed_email("root@test.com", {"id": "km_admin1", "email": "km@test.com"}) is None
+    assert _detail(guard_listed_email, "root@test.com", ADMIN) == "super_admin_required"
+
+
+@pytest.mark.parametrize("right", ["transcript_access", "audit_log_access"])
+def test_right_grants_need_the_mode_and_a_super_admin(seeded_app, super_admin_on, right):
+    _create_user(ROOT)
+    assert _detail(guard_right_grant, right, ADMIN) == "super_admin_required"
+    assert guard_right_grant("chat", ADMIN) is None
+    super_admin_on(["root@test.com"])
+    assert _detail(guard_right_grant, right, ADMIN) == "super_admin_required"
+    assert guard_right_grant(right, ROOT) is None
+
+
+def test_super_admin_counts_as_admin_only_in_mode(seeded_app, super_admin_on, monkeypatch):
+    from app.auth.admin_gate import close_for_request
+    from app.auth.admin_gate import reset_for_request as reopen_gate
+    from app.auth.view_as import ViewAsTicket, reset_for_request, set_active_for_request
+
+    _create_user(ROOT)
+
+    def _no_lookup(user_id):
+        raise AssertionError("the super admin lookup ran while the mode is off")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(super_admin, "_holds_super_admin", _no_lookup)
+        assert is_user_admin("root1") is False
+
+    super_admin_on(["root@test.com"])
+    assert is_user_admin("root1") is True
+    assert is_user_admin("analyst1") is False
+    assert require_admin(user=ROOT, conn=None) == ROOT
+
+    gate = close_for_request("root1")
+    try:
+        assert is_user_admin("root1") is False
+    finally:
+        reopen_gate(gate)
+    ticket = ViewAsTicket(
+        viewer_user_id="admin1", viewer_email="admin@test.com", target_user_id="root1", target_email="root@test.com"
+    )
+    token = set_active_for_request(ticket)
+    try:
+        assert is_user_admin("root1") is False
+    finally:
+        reset_for_request(token)

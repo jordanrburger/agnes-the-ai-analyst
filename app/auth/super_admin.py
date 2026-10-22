@@ -25,7 +25,8 @@ INTERNAL_DATA_RIGHTS: tuple[ResourceType, ...] = (ResourceType.TRANSCRIPT_ACCESS
 
 _PROTECTED_GROUP_NAMES = frozenset(name.casefold() for name in (SYSTEM_ADMIN_GROUP, SYSTEM_SUPER_ADMIN_GROUP))
 _MODE_ON_GROUP_LABELS = {SYSTEM_ADMIN_GROUP: "Content admin", SYSTEM_SUPER_ADMIN_GROUP: "Super admin"}
-_SUPER_ADMIN_MEMBERSHIP_SOURCES = frozenset({"admin", "system_seed", "cli_break_glass"})
+SUPER_ADMIN_MEMBERSHIP_SOURCE = "super_admin"
+_SUPER_ADMIN_MEMBERSHIP_SOURCES = frozenset({SUPER_ADMIN_MEMBERSHIP_SOURCE, "system_seed", "cli_break_glass"})
 _refusals_logged: set[str] = set()
 
 
@@ -127,6 +128,10 @@ def _holds_super_admin(user_id: str) -> bool:
     if (row.get("email") or "").strip().lower() in listed_super_admin_emails():
         return True
     return _is_scheduler(row) or _is_super_admin_member(user_id)
+
+
+def is_super_admin_in_mode(user_id: str) -> bool:
+    return super_admin_mode() and _holds_super_admin(user_id)
 
 
 def _holds_right_by_grant(user_id: str, right: ResourceType, conn: Any) -> bool:
@@ -254,6 +259,16 @@ def guard_listed_email(email: str, actor: dict, conn: Any = None) -> None:
     listed = listed_super_admin_emails()
     if (email or "").strip().lower() not in listed:
         return
-    actor_email = "" if _is_restricted(actor) else str(actor.get("email") or "").strip().lower()
-    if actor_email not in listed:
+    if super_admin_mode():
+        if _actor_is_super_admin(actor, conn):
+            return
+    elif not _is_restricted(actor) and str(actor.get("email") or "").strip().lower() in listed:
+        return
+    _refuse(SUPER_ADMIN_REQUIRED)
+
+
+def guard_right_grant(resource_type: str, actor: dict, conn: Any = None) -> None:
+    if resource_type not in {right.value for right in INTERNAL_DATA_RIGHTS}:
+        return
+    if not super_admin_mode() or not _actor_is_super_admin(actor, conn):
         _refuse(SUPER_ADMIN_REQUIRED)

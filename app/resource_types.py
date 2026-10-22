@@ -692,8 +692,8 @@ def _transcript_access_blocks() -> list[Block]:
                     "resource_id": "transcript_access",
                     "name": "Transcript access",
                     "description": (
-                        "Read other people's conversations and what is derived from them. "
-                        "Granted only by a super admin."
+                        "Read other people's conversations and what is derived from them while "
+                        "super admin mode is on. Granted only by a super admin."
                     ),
                 }
             ],
@@ -710,7 +710,9 @@ def _audit_log_access_blocks() -> list[Block]:
                 {
                     "resource_id": "audit_log_access",
                     "name": "Audit log access",
-                    "description": "Read the audit trail of everyone. Granted only by a super admin.",
+                    "description": (
+                        "Read the audit trail of everyone while super admin mode is on. Granted only by a super admin."
+                    ),
                 }
             ],
         }
@@ -1437,23 +1439,26 @@ RESOURCE_TYPES: dict[ResourceType, ResourceTypeSpec] = {
         family=ResourceFamily.CAPABILITY,
         display_name="Transcript access",
         description=(
-            "Who may read other people's conversations and what is derived from them. "
-            "While super admin mode is on, holding Admin does not include it; only a "
-            "super admin grants it."
+            "Who may read other people's conversations and what is derived from them "
+            "while super admin mode is on. Only a super admin grants it, and only while "
+            "the mode is on; with the mode off admins read them as before."
         ),
         id_format="transcript_access",
         list_blocks=_transcript_access_blocks,
+        offered_on_access=False,
     ),
     ResourceType.AUDIT_LOG_ACCESS: ResourceTypeSpec(
         key=ResourceType.AUDIT_LOG_ACCESS,
         family=ResourceFamily.CAPABILITY,
         display_name="Audit log access",
         description=(
-            "Who may read the audit trail of everyone. While super admin mode is on, "
-            "holding Admin does not include it; only a super admin grants it."
+            "Who may read the audit trail of everyone while super admin mode is on. "
+            "Only a super admin grants it, and only while the mode is on; with the mode "
+            "off admins read it as before."
         ),
         id_format="audit_log_access",
         list_blocks=_audit_log_access_blocks,
+        offered_on_access=False,
     ),
     ResourceType.SLACK_CHANNEL: ResourceTypeSpec(
         key=ResourceType.SLACK_CHANNEL,

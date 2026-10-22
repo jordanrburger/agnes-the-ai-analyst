@@ -216,7 +216,11 @@ def is_user_admin(user_id: str, conn: Optional[duckdb.DuckDBPyConnection] = None
         # alternative of silently granting elevated access.
         logger.warning("is_user_admin: Admin group missing in user_groups; denying access")
         return False
-    return admin_id in _user_group_ids(user_id, conn=conn)
+    if admin_id in _user_group_ids(user_id, conn=conn):
+        return True
+    from app.auth.super_admin import is_super_admin_in_mode
+
+    return is_super_admin_in_mode(user_id)
 
 
 def is_unrestricted_admin(user, conn: Optional[duckdb.DuckDBPyConnection] = None) -> bool:
