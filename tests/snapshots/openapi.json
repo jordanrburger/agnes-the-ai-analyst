@@ -35273,6 +35273,515 @@
         "title": "DigestOut",
         "type": "object"
       },
+      "DirectoryImport": {
+        "description": "Every person one source knows. It replaces what an earlier import from the same source stored.",
+        "properties": {
+          "generated_at": {
+            "description": "When the source produced the rows.",
+            "format": "date-time",
+            "title": "Generated At",
+            "type": "string"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/DirectoryRowIn"
+            },
+            "maxItems": 100000,
+            "title": "Rows",
+            "type": "array"
+          }
+        },
+        "required": [
+          "generated_at",
+          "rows"
+        ],
+        "title": "DirectoryImport",
+        "type": "object"
+      },
+      "DirectoryImportResult": {
+        "properties": {
+          "generated_at": {
+            "format": "date-time",
+            "title": "Generated At",
+            "type": "string"
+          },
+          "imported_at": {
+            "format": "date-time",
+            "title": "Imported At",
+            "type": "string"
+          },
+          "imported_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imported By"
+          },
+          "matched_count": {
+            "title": "Matched Count",
+            "type": "integer"
+          },
+          "row_count": {
+            "title": "Row Count",
+            "type": "integer"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "unmatched_count": {
+            "title": "Unmatched Count",
+            "type": "integer"
+          },
+          "unmatched_emails": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Unmatched Emails",
+            "type": "array"
+          }
+        },
+        "required": [
+          "source",
+          "generated_at",
+          "imported_at",
+          "imported_by",
+          "row_count",
+          "matched_count",
+          "unmatched_count",
+          "unmatched_emails"
+        ],
+        "title": "DirectoryImportResult",
+        "type": "object"
+      },
+      "DirectoryPerson": {
+        "properties": {
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "in_directory": {
+            "description": "Whether an imported source knows this person.",
+            "title": "In Directory",
+            "type": "boolean"
+          },
+          "manager": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DirectoryPersonCard"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "manager_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manager Email"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "reports": {
+            "description": "The people whose manager this person is.",
+            "items": {
+              "$ref": "#/components/schemas/DirectoryPersonCard"
+            },
+            "title": "Reports",
+            "type": "array"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          },
+          "unit_path": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The units from the top of the company down to the person's own.",
+            "title": "Unit Path"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
+          }
+        },
+        "required": [
+          "email",
+          "in_directory"
+        ],
+        "title": "DirectoryPerson",
+        "type": "object"
+      },
+      "DirectoryPersonCard": {
+        "properties": {
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "in_directory": {
+            "description": "Whether an imported source knows this person.",
+            "title": "In Directory",
+            "type": "boolean"
+          },
+          "manager_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manager Email"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          },
+          "unit_path": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The units from the top of the company down to the person's own.",
+            "title": "Unit Path"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
+          }
+        },
+        "required": [
+          "email",
+          "in_directory"
+        ],
+        "title": "DirectoryPersonCard",
+        "type": "object"
+      },
+      "DirectoryRowIn": {
+        "description": "One person as the directory has them. `unit_path` lists the units from the top of the company down to the person's own unit; `unit` alone names just that unit.",
+        "properties": {
+          "email": {
+            "maxLength": 320,
+            "minLength": 1,
+            "title": "Email",
+            "type": "string"
+          },
+          "manager_email": {
+            "anyOf": [
+              {
+                "maxLength": 320,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manager Email"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          },
+          "unit_path": {
+            "anyOf": [
+              {
+                "items": {
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "maxItems": 16,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Path"
+          }
+        },
+        "required": [
+          "email"
+        ],
+        "title": "DirectoryRowIn",
+        "type": "object"
+      },
+      "DirectorySource": {
+        "properties": {
+          "generated_at": {
+            "format": "date-time",
+            "title": "Generated At",
+            "type": "string"
+          },
+          "imported_at": {
+            "format": "date-time",
+            "title": "Imported At",
+            "type": "string"
+          },
+          "imported_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imported By"
+          },
+          "matched_count": {
+            "title": "Matched Count",
+            "type": "integer"
+          },
+          "row_count": {
+            "title": "Row Count",
+            "type": "integer"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "unmatched_count": {
+            "title": "Unmatched Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "source",
+          "generated_at",
+          "imported_at",
+          "imported_by",
+          "row_count",
+          "matched_count",
+          "unmatched_count"
+        ],
+        "title": "DirectorySource",
+        "type": "object"
+      },
+      "DirectorySources": {
+        "properties": {
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/DirectorySource"
+            },
+            "title": "Sources",
+            "type": "array"
+          }
+        },
+        "required": [
+          "sources"
+        ],
+        "title": "DirectorySources",
+        "type": "object"
+      },
+      "DirectoryUnit": {
+        "properties": {
+          "member_count": {
+            "description": "Everyone in this unit or below it.",
+            "title": "Member Count",
+            "type": "integer"
+          },
+          "members": {
+            "description": "The people whose own unit this is.",
+            "items": {
+              "$ref": "#/components/schemas/DirectoryPersonCard"
+            },
+            "title": "Members",
+            "type": "array"
+          },
+          "sub_units": {
+            "description": "The units directly below this one, from the paths of its members.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Sub Units",
+            "type": "array"
+          },
+          "unit": {
+            "title": "Unit",
+            "type": "string"
+          },
+          "unit_path": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Unit Path",
+            "type": "array"
+          }
+        },
+        "required": [
+          "unit",
+          "unit_path",
+          "sub_units",
+          "member_count",
+          "members"
+        ],
+        "title": "DirectoryUnit",
+        "type": "object"
+      },
       "DisablePluginRequest": {
         "description": "Optional body of the disable endpoint.\n\n``revoke_grants=True`` turns the disable into a one-action retirement:\nevery ``marketplace_plugin`` grant on the plugin is deleted in the same\ncall. Without it (or with no body at all \u2014 the pre-existing call shape)\ngrants are left intact, so a later re-enable restores the plugin for the\nsame groups.",
         "properties": {
@@ -47098,8 +47607,8 @@
           "rank",
           "display_name",
           "team_label",
-          "prompts",
           "tokens",
+          "prompts",
           "active_days",
           "is_me"
         ],
@@ -47111,10 +47620,6 @@
           "active_members": {
             "title": "Active Members",
             "type": "integer"
-          },
-          "avg_active_days": {
-            "title": "Avg Active Days",
-            "type": "number"
           },
           "display_name": {
             "title": "Display Name",
@@ -47135,6 +47640,10 @@
           "participation_pct": {
             "title": "Participation Pct",
             "type": "integer"
+          },
+          "tokens": {
+            "title": "Tokens",
+            "type": "integer"
           }
         },
         "required": [
@@ -47143,7 +47652,7 @@
           "initials",
           "members",
           "active_members",
-          "avg_active_days",
+          "tokens",
           "participation_pct"
         ],
         "title": "LeaderboardTeam",
@@ -97290,7 +97799,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.6.0"
+    "version": "2026.43.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -106612,6 +107121,139 @@
         "summary": "Import Example Design Systems",
         "tags": [
           "design-systems"
+        ]
+      }
+    },
+    "/api/admin/directory/sources": {
+      "get": {
+        "description": "The sources the directory was imported from, one row each: when the source produced its rows, when they were imported, how many people it holds now and how many of them have an account today (counted at read time, so a person who signed in after the import counts as visible). While the directory is switched off on the instance it answers `409 directory_disabled`.",
+        "operationId": "list_directory_sources_api_admin_directory_sources_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectorySources"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Directory Sources",
+        "tags": [
+          "admin-directory"
+        ]
+      }
+    },
+    "/api/admin/directory/sources/{source}": {
+      "put": {
+        "description": "Replace what `source` knows about people with `rows`: each person's unit, the path of units above it (whose last entry must be the unit itself, else `422 directory_rows_inconsistent` names the rows), their manager's email and their title. Every row is stored, keyed by email, whether or not that person has an account yet; `unmatched_emails` lists the ones without an account today, so you can tell how much of the import is visible. A person appears once across all sources: the latest import that names them wins. Which unit the Activity center groups people by is decided by the `instance.activity_leaderboard_teams` setting, not by whether an import exists. While the directory is switched off on the instance it answers `409 directory_disabled`.",
+        "operationId": "replace_directory_source_api_admin_directory_sources__source__put",
+        "parameters": [
+          {
+            "description": "Name of the directory the rows come from, such as `hr` or `workspace`.",
+            "in": "path",
+            "name": "source",
+            "required": true,
+            "schema": {
+              "description": "Name of the directory the rows come from, such as `hr` or `workspace`.",
+              "title": "Source",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DirectoryImport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectoryImportResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Replace Directory Source",
+        "tags": [
+          "admin-directory"
         ]
       }
     },
@@ -154242,6 +154884,150 @@
         "summary": "Macos Latest",
         "tags": [
           "desktop"
+        ]
+      }
+    },
+    "/api/directory/person": {
+      "get": {
+        "description": "Where one person sits in the company, as the imported directory has it: their unit and the units above it, their manager, their title, and the people who report to them. Without `email` it is your own card. Someone with an account but no directory row answers with `in_directory: false` and empty fields; an email nobody has answers 404. Use it to tell whom to escalate to or who is in the same unit; it says nothing about what anyone may access. While the directory is switched off on the instance it answers `409 directory_disabled`.",
+        "operationId": "get_directory_person_api_directory_person_get",
+        "parameters": [
+          {
+            "description": "Whose card; your own when left out.",
+            "in": "query",
+            "name": "email",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 320,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Whose card; your own when left out.",
+              "title": "Email"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectoryPerson"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Directory Person",
+        "tags": [
+          "directory"
+        ]
+      }
+    },
+    "/api/directory/unit": {
+      "get": {
+        "description": "One unit of the company: its place in the tree, the units directly below it, how many people sit in it or below it, and the people whose own unit it is. `name` is the unit's name, or its path from the top with ` / ` between the levels (`Engineering / Operations`) when the same name exists in more than one branch; a bare name that matches several branches answers `409 directory_unit_ambiguous` with the paths to choose from. A name that itself contains ` / ` is tried as a literal unit name first. People imported with the unit but no path are listed under the name's only branch; a path lookup lists only the people whose path matches. A name no imported row carries answers 404. It describes the organization; it grants nothing. While the directory is switched off on the instance it answers `409 directory_disabled`.",
+        "operationId": "get_directory_unit_api_directory_unit_get",
+        "parameters": [
+          {
+            "description": "The unit's name as the directory spells it, or its path with ` / ` between the levels.",
+            "in": "query",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "description": "The unit's name as the directory spells it, or its path with ` / ` between the levels.",
+              "maxLength": 4000,
+              "minLength": 1,
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectoryUnit"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Directory Unit",
+        "tags": [
+          "directory"
         ]
       }
     },

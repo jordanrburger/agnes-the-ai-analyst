@@ -404,6 +404,7 @@ POSTURE: dict[str, str] = {
     "PUT /api/admin/sso/config": "sso.config_update",
     "DELETE /api/admin/group-sources/okta/bindings/{user_id}": "group_source.binding_unlink",
     "PUT /api/admin/group-sources/okta/state": "group_source.state_change",
+    "PUT /api/admin/directory/sources/{source}": "directory.import",
     "POST /api/admin/group-sources/okta/key": "group_source.key_rotate",
     "POST /api/admin/group-sources/okta/test": "group_source.test",
     "PUT /api/admin/group-sources/okta/config": "group_source.config_update",
@@ -1564,6 +1565,9 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/sso/config": "sso.config_read",
     "GET /api/admin/sso/identities": "sso.identities_list",
     "GET /api/admin/group-sources/okta": "group_source.read",
+    "GET /api/admin/directory/sources": "directory.sources_read",
+    "GET /api/directory/person": "directory.person_read",
+    "GET /api/directory/unit": "directory.unit_read",
     "GET /api/admin/group-sources/okta/bindings": "group_source.bindings_read",
     "GET /api/admin/group-sources/entra": "group_source.read",
     "GET /api/admin/group-sources/entra/bindings": "group_source.bindings_read",
@@ -3155,6 +3159,8 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "documentation_api": "exempt:static",  # reads a bundled markdown file, no self-call
     "documentation_search": "exempt:static",  # GET /api/documentation — shipped user-guide pages
     "documentation_get": "exempt:static",  # GET /api/documentation/{slug}
+    "directory_person": "directory.person_read",
+    "directory_unit": "directory.unit_read",
     "tool_docs": "exempt:static",  # reads TOOL_DOCS in-process, no self-call
     "list_contributed_skills": "exempt:ui_support",
     "contribute_skill": "contributed_skill.create",

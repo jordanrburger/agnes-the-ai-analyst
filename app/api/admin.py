@@ -6167,6 +6167,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
     },
     "features": {
+        "directory": {
+            "kind": "bool",
+            "default": _flag_default("features", "directory", False),
+            "hint": (
+                "The directory: admins import where people sit in the company and everyone signed in "
+                "can read one person's card or one unit, from the API, the CLI and MCP. OFF closes every "
+                "directory route and tool and the Activity center leaderboard takes its teams from groups; "
+                "rows already imported stay stored. Needs a Postgres-backed instance."
+            ),
+        },
         "telemetry_session_download": {
             "kind": "bool",
             "default": _flag_default("features", "telemetry_session_download", False),
@@ -6804,8 +6814,20 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": False,
             "hint": (
                 "Add a top-10 leaderboard and per-team participation panel to the "
-                "bottom of /me/activity, ranked by active days in the selected "
+                "bottom of /me/activity, ranked by tokens used in the selected "
                 "period. Off by default: it names colleagues and their teams."
+            ),
+        },
+        "activity_leaderboard_teams": {
+            "kind": "select",
+            "options": ["groups", "directory"],
+            "default": "groups",
+            "hint": (
+                "Where the leaderboard's team labels and Teams panel come from: "
+                "`groups` (the instance's groups, the default) or `directory` (each "
+                "person's unit from the directory an admin imported with "
+                "`agnes admin directory import`; people the directory does not know "
+                "are shown as 'Not in the directory'). Read on every render."
             ),
         },
     },

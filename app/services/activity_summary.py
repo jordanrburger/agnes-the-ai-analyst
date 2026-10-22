@@ -4,14 +4,6 @@ competition" community section.
 
 **Identity.** Every read keys on ``users.id``, same rule as
 ``app/services/usage_stats.py`` and ``app/api/me_stats.py``.
-
-**Governance.** Nothing here reads or returns prompt text, session titles, or
-a per-session row for anyone but the caller. The community section carries
-only the counts ``summary_active_days_by_user`` already aggregates per user —
-active days and sessions — plus display names and team labels. Counts are
-operational telemetry (``src/observability/content_policy.py`` draws exactly
-that line); there is no text to export, so ``observability.content_export``
-is not consulted here.
 """
 
 from __future__ import annotations
@@ -24,7 +16,9 @@ from pathlib import Path
 from typing import Any
 
 from app.services.usage_stats import period_start as _period_start
+from src.directory.resolve import NOT_IN_DIRECTORY, directory_enabled, unit_for
 from src.repositories import (
+    RequiresPostgresBackend,
     audit_repo,
     usage_repo,
     user_group_members_repo,
@@ -323,14 +317,18 @@ def _display_name(info: dict | None, fallback_id: str) -> str:
     return fallback_id
 
 
+def _leaderboard_key(row: dict) -> tuple[int, int, int]:
+    return (row["tokens"], row["prompts"], row["active_days"])
+
+
 def _ranked(rows: list[dict]) -> list[dict]:
     ranked = []
     rank = 0
     prev: Any = object()
-    for position, row in enumerate(rows, start=1):
-        if row["prompts"] != prev:
+    for position, row in enumerate(sorted(rows, key=_leaderboard_key, reverse=True), start=1):
+        if _leaderboard_key(row) != prev:
             rank = position
-            prev = row["prompts"]
+            prev = _leaderboard_key(row)
         ranked.append({**row, "rank": rank})
     return ranked
 
@@ -356,37 +354,57 @@ def _team_display(name: str) -> tuple[str, str]:
 
 def _team_stats(name: str, member_ids: list[str], activity_by_user: dict[str, dict]) -> dict:
     display_name, initials = _team_display(name)
-    member_days = [activity_by_user.get(uid, {}).get("active_days", 0) for uid in member_ids]
+    member_rows = [activity_by_user.get(uid, {}) for uid in member_ids]
     members = len(member_ids)
-    active_members = sum(1 for d in member_days if d > 0)
+    active_members = sum(1 for r in member_rows if r.get("active_days", 0) > 0)
     return {
         "name": name,
         "display_name": display_name,
         "initials": initials,
         "members": members,
         "active_members": active_members,
-        "avg_active_days": round(sum(member_days) / members, 1) if members else 0.0,
+        "tokens": sum(int(r.get("tokens", 0) or 0) for r in member_rows),
         "participation_pct": round(active_members / members * 100) if members else 0,
     }
 
 
+def _directory_units(all_users: list[dict]) -> dict[str, str] | None:
+    from app.switches import switch_value
+
+    if switch_value("activity_leaderboard_teams") != "directory" or not directory_enabled():
+        return None
+    try:
+        return unit_for(all_users)
+    except RequiresPostgresBackend:
+        return None
+
+
+def _directory_teams(all_users: list[dict], unit_by_user: dict[str, str]) -> list[tuple[str, list[str]]]:
+    teams: dict[str, list[str]] = {}
+    for u in all_users:
+        teams.setdefault(unit_by_user.get(u["id"]) or NOT_IN_DIRECTORY, []).append(u["id"])
+    named = sorted((name, ids) for name, ids in teams.items() if name != NOT_IN_DIRECTORY)
+    if NOT_IN_DIRECTORY in teams:
+        named.append((NOT_IN_DIRECTORY, teams[NOT_IN_DIRECTORY]))
+    return named
+
+
+def _group_teams(
+    groups: list[dict], members_by_group: dict[str, list[dict]], all_users: list[dict]
+) -> list[tuple[str, list[str]]]:
+    teams = [
+        (g["name"], [m["id"] for m in members_by_group.get(g["id"], [])])
+        for g in groups
+        if members_by_group.get(g["id"])
+    ]
+    grouped_user_ids = {uid for _, ids in teams for uid in ids}
+    no_team_ids = [u["id"] for u in all_users if u["id"] not in grouped_user_ids]
+    if no_team_ids:
+        teams.append(("No team", no_team_ids))
+    return teams
+
+
 def build_activity_leaderboard(current_user_id: str, period_days: int) -> dict | None:
-    """Returns ``None`` when the ``activity_leaderboard`` switch is off — the
-    caller must not render the section at all in that case, not even a
-    placeholder. Otherwise returns one of three states:
-
-    - ``"unavailable"`` — a read failed; no totals or rankings are shown.
-      Deliberately distinct from ``"empty"``: a read failure is not the same
-      claim as "no one has been active".
-    - ``"empty"`` — no user has any session in the selected period.
-    - ``"ready"`` — ``rows`` (the leaderboard, with the caller's own row
-      always present even when outside the top 10) and ``teams`` (every
-      non-system group's roll-up, plus a synthetic "No team" bucket for
-      anyone in zero groups).
-
-    Teams are the instance's non-system ``user_groups``; a person in several
-    groups counts toward each, and "No team" catches everyone in none.
-    """
     from app.switches import switch_value
 
     if not switch_value("activity_leaderboard"):
@@ -395,11 +413,13 @@ def build_activity_leaderboard(current_user_id: str, period_days: int) -> dict |
     since = period_start(period_days)
     try:
         rows = usage_repo().summary_active_days_by_user(since)
-        groups = [g for g in user_groups_repo().list_all() if not g.get("is_system")]
-        members_by_group: dict[str, list[dict]] = {
-            g["id"]: user_group_members_repo().list_members_for_group(g["id"]) for g in groups
-        }
         all_users = users_repo().list_all()
+        unit_by_user = _directory_units(all_users)
+        groups: list[dict] = []
+        members_by_group: dict[str, list[dict]] = {}
+        if unit_by_user is None:
+            groups = [g for g in user_groups_repo().list_all() if not g.get("is_system")]
+            members_by_group = {g["id"]: user_group_members_repo().list_members_for_group(g["id"]) for g in groups}
     except Exception:
         logger.warning("could not build the activity leaderboard", exc_info=True)
         return {"state": "unavailable", "rows": [], "teams": []}
@@ -410,12 +430,15 @@ def build_activity_leaderboard(current_user_id: str, period_days: int) -> dict |
     info_by_id = {u["id"]: {"email": u.get("email"), "name": u.get("name")} for u in all_users}
     activity_by_user = {r["user_id"]: r for r in rows}
 
+    teams = (
+        _directory_teams(all_users, unit_by_user)
+        if unit_by_user is not None
+        else _group_teams(groups, members_by_group, all_users)
+    )
     teams_for_user: dict[str, list[str]] = {}
-    grouped_user_ids: set[str] = set()
-    for g in groups:
-        for m in members_by_group.get(g["id"], []):
-            teams_for_user.setdefault(m["id"], []).append(g["name"])
-            grouped_user_ids.add(m["id"])
+    for name, member_ids in teams:
+        for uid in member_ids:
+            teams_for_user.setdefault(uid, []).append(name)
 
     ranked_all = _ranked(rows)
     top = [r for r in ranked_all if r["rank"] <= _LEADERBOARD_TOP_N]
@@ -429,8 +452,8 @@ def build_activity_leaderboard(current_user_id: str, period_days: int) -> dict |
             "display_name": _display_name(info, r["user_id"]),
             "team_label": ", ".join(_team_display(name)[0] for name in teams_for_user.get(r["user_id"], []))
             or "No team",
-            "prompts": r["prompts"],
             "tokens": r["tokens"],
+            "prompts": r["prompts"],
             "active_days": r["active_days"],
             "is_me": r["user_id"] == current_user_id,
         }
@@ -440,14 +463,7 @@ def build_activity_leaderboard(current_user_id: str, period_days: int) -> dict |
         mine = next(r for r in ranked_all if r["user_id"] == current_user_id)
         leaderboard_rows.append(_row_payload(mine))
 
-    team_rollup = [
-        _team_stats(g["name"], [m["id"] for m in members_by_group.get(g["id"], [])], activity_by_user)
-        for g in groups
-        if members_by_group.get(g["id"])
-    ]
-    no_team_ids = [u["id"] for u in all_users if u["id"] not in grouped_user_ids]
-    if no_team_ids:
-        team_rollup.append(_team_stats("No team", no_team_ids, activity_by_user))
+    team_rollup = [_team_stats(name, member_ids, activity_by_user) for name, member_ids in teams]
 
     return {
         "state": "ready",
