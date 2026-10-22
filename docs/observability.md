@@ -1609,19 +1609,19 @@ markers for each lifecycle step.
 
 An instance can expose a few tables of aggregate operating numbers about how it
 runs, so whoever operates the host can see whether it is healthy without an
-admin account and without reading anything of the organization's. They are the
+admin account and without reading its conversations, files or documents. They are the
 `agnes_ops_*` tables of the seeded `agnes-ops` data package, granted to the
 seeded `Maintainer` group, and they exist behind the `maintainer_ops` switch
 (`features.maintainer_ops`, off by default, turning it on applies after a restart
-and turning it off applies at once, Postgres only; [`feature-flags.md`](feature-flags.md#maintainer_ops)). Off, the tables
-are not registered and nothing can query them, admins included.
+and turning it off applies at once, Postgres only; [`feature-flags.md`](feature-flags.md#maintainer_ops)). Off, nothing
+can query them, admins included.
 
 | Table | One row per | Holds |
 |---|---|---|
 | `agnes_ops_llm_daily` | day, workload, purpose, model, status, error type | LLM calls, tokens, USD cost, latency percentiles |
 | `agnes_ops_sessions_daily` | day, origin, model | session counts, prompts, tool calls and errors, MCP calls, tokens |
-| `agnes_ops_actions_daily` | day, action, result, client kind, MCP target | audited-action counts, distinct accounts, p95 duration |
-| `agnes_ops_active_users_daily` | day, client kind | distinct active accounts and their action count |
+| `agnes_ops_actions_daily` | day, action, result, client kind, MCP target | audited-action counts, distinct people, p95 duration |
+| `agnes_ops_active_users_daily` | day, client kind | distinct active people and the action count |
 | `agnes_ops_mcp_errors_daily` | day, event type, tool, source | tool, skill, sub-agent and MCP event counts and errors |
 | `agnes_ops_extraction_runs_daily` | day, status, phase | extraction run counts |
 | `agnes_ops_issues_daily` | day, status, surface, triage category | reported-issue counts |

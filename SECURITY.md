@@ -317,8 +317,8 @@ turning it on applies after a restart and turning it off applies at once.
   change the grants of its groups, revoke the seeded grant, remove tables from
   the package or turn the switch off.
 - **The organization's control.** Those admin actions are the consent control:
-  while the switch is off the tables are not registered and nothing can query
-  them, admins included, and the change applies at once.
+  while the switch is off nothing can query the tables, admins included, and
+  that applies at once.
 - **Who must agree.** Turn the switch on only when the organization that owns
   the instance has agreed.
 

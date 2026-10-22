@@ -238,7 +238,7 @@ log records what happens inside {{ brand }}; what an operator does directly on
 the server is generally not part of it.
 
 **Maintainer access** is an optional way for the operator to see how the
-instance is doing without reading anything of yours. It is off unless it is
+instance is doing without reading your conversations or files. It is off unless it is
 turned on for this instance, and an admin should turn it on only if your
 organization has agreed to it. When it is on:
 
