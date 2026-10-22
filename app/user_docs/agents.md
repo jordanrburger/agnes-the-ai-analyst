@@ -25,6 +25,13 @@ Two rules hold for every agent:
   directly are not narrowed by what you attach. A collection you attach
   brings the tables made from spreadsheets and CSV files uploaded to it. Any
   other data you can see in chat but did not attach is out of its reach.
+- **It reads and comments on the artifacts you can open.** Artifacts you own,
+  that were shared with you or your groups, or that everyone on the instance
+  can see are readable by your agent, and it can comment on them after you
+  approve the comment. When someone else runs a shared agent, or a channel
+  uses it, only the artifacts everyone involved can open are in reach. It
+  never edits an artifact it did not publish itself. This applies once your
+  administrator turns on agents' artifact reach.
 - **Outside its scope it says it cannot help**, rather than guessing from
   data it was not given.
 

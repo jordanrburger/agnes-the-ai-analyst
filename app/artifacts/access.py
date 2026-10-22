@@ -161,8 +161,13 @@ def _principal_level(principal: Any, artifact: dict) -> str | None:
     a grant row carries no Commenter/Editor level into it) — plus one thing
     only an agent has: it OWNS what it published itself for this person
     (``created_by_agent_id``), which is how an agent updates its own
-    artifact. No ownership, group levels, instance-wide visibility or Admin
-    of the human behind it (review #4)."""
+    artifact. With ``agent_artifact_reach`` on, the intersection also holds
+    every non-trashed artifact its owner can reach as a person (owned, shared
+    through the artifact's own sharing, instance-visible to everyone),
+    narrowed to the caller of a shared agent and the members of a channel;
+    that is still ``read`` (which allows a comment). No ownership, group
+    levels, instance-wide visibility or Admin of the human behind it (review
+    #4)."""
     from app.auth.session_principal import AgentPrincipal
 
     if (

@@ -412,6 +412,15 @@ class ArtifactsPgRepository:
         rows, _total = self.list_view(user_id, group_ids=group_ids, view="all", status=status, q=q, limit=limit)
         return rows
 
+    def reachable_ids_for_user(self, user_id: str, group_ids: list[str]) -> list[str]:
+        sql = (
+            "SELECT p.id FROM artifacts p WHERE p.status <> 'trashed' AND (p.owner_user_id = :uid OR "
+            f"{self._reachable_sql()})"
+        )
+        with self._engine.connect() as conn:
+            rows = conn.execute(sa.text(sql), {"uid": user_id, "groups": list(group_ids)}).all()
+        return [r[0] for r in rows]
+
     def list_view(
         self,
         user_id: str,
@@ -823,6 +832,18 @@ class ArtifactsPgRepository:
         return owners, len(rows) > cap
 
     @staticmethod
+    def _reachable_sql() -> str:
+        return (
+            "(EXISTS (SELECT 1 FROM resource_grants g WHERE g.resource_type = 'artifact' "
+            "AND g.resource_id = p.id AND (g.group_id = ANY(:groups) OR g.scope = 'everyone')) "
+            "OR EXISTS (SELECT 1 FROM artifact_grants pg WHERE pg.artifact_id = p.id "
+            "AND pg.group_id = ANY(:groups)) "
+            "OR (p.visibility = 'instance' AND p.instance_audience = 'everyone') "
+            "OR EXISTS (SELECT 1 FROM artifact_user_grants ug WHERE ug.artifact_id = p.id "
+            "AND ug.user_id = :uid))"
+        )
+
+    @staticmethod
     def _list_view_where(
         user_id: str,
         *,
@@ -863,15 +884,7 @@ class ArtifactsPgRepository:
             "is_admin": bool(is_admin),
         }
         own = "p.owner_user_id = :uid"
-        reachable = (
-            "(EXISTS (SELECT 1 FROM resource_grants g WHERE g.resource_type = 'artifact' "
-            "AND g.resource_id = p.id AND (g.group_id = ANY(:groups) OR g.scope = 'everyone')) "
-            "OR EXISTS (SELECT 1 FROM artifact_grants pg WHERE pg.artifact_id = p.id "
-            "AND pg.group_id = ANY(:groups)) "
-            "OR (p.visibility = 'instance' AND p.instance_audience = 'everyone') "
-            "OR EXISTS (SELECT 1 FROM artifact_user_grants ug WHERE ug.artifact_id = p.id "
-            "AND ug.user_id = :uid))"
-        )
+        reachable = ArtifactsPgRepository._reachable_sql()
         where = {
             "mine": own,
             "shared": f"(NOT ({own}) AND {reachable})",
