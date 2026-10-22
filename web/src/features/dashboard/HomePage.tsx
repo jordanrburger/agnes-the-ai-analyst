@@ -1,31 +1,34 @@
 import { Button } from '@keboola/design'
+import { FileText, Inbox } from '@keboola/design/icons'
 import { Fragment, type ReactNode } from 'react'
 import { useQuery, type UseQueryResult } from '@tanstack/react-query'
 import {
   AppLink,
+  LandingArtifacts,
   LandingBoard,
   LandingCard,
   LandingEmpty,
-  LandingPickup,
   LandingSection,
   ListRow,
+  SectionEmpty,
   StateView,
   Timestamp,
 } from '../../patterns'
-import { PINS_KEY, UPDATES_FETCH, type HomeSummary, type homeDashboardApi } from './api'
+import { PINS_KEY, type HomeSummary, type homeDashboardApi } from './api'
 import { authorizeHref } from '../my-connections/ConnectionCard'
 import type { ConnectionSource } from '../my-connections/api'
 import { toolHref } from '../my-connections/toolCard'
-import { NeedsYouCard, TodayCard } from './YourDay'
+import { NeedsYouCard, TasksCard, TodayCard } from './YourDay'
 import { connectionGroup, type DayGroup } from './dayModel'
 import { useNeedsYou } from './needsYouSource'
 import type { ApiClient } from '../../api/client'
-import { agentResults, newForYou, pickupItems, seesNoData, todayRuns } from './model'
+import { agentResults, newForYou, recentArtifacts, seesNoData, todayRuns } from './model'
 import { InboxMark } from '../notifications/InboxMark'
 import { CustomizeLink } from './HomeCustomize'
 import { Tiles } from './Tiles'
 import {
   rowsOf,
+  sectionChosen,
   sectionOn,
   sectionOrder,
   todayOn,
@@ -60,9 +63,13 @@ const connectHref = (source: ConnectionSource) =>
     : toolHref(`source:${source.id}`)
 
 export function dayGroups(summary: HomeSummary, layout: HomeLayout): DayGroup[] {
-  return (['meeting', 'task'] as const)
-    .filter((kind) => todayOn(layout, kind))
-    .map((kind) => connectionGroup(kind, summary.connections, connectHref))
+  return todayOn(layout, 'meeting')
+    ? [connectionGroup('meeting', summary.connections, connectHref)]
+    : []
+}
+
+export function tasksGroup(summary: HomeSummary): DayGroup {
+  return connectionGroup('task', summary.connections, connectHref)
 }
 
 export function useNoData(client: Client, summary: HomeSummary): boolean {
@@ -80,17 +87,26 @@ function PickUp({ client }: { client: Client }) {
     queryKey: ['home-dashboard', 'recent-artifacts'],
     queryFn: client.recentArtifacts,
   })
-  const items = pickupItems(artifacts.data ?? [])
+  const items = recentArtifacts(artifacts.data ?? [])
   return (
-    <LandingSection title="Recent artifacts">
+    <LandingSection
+      title="Recent artifacts"
+      aside={
+        <AppLink href="/artifacts" className="landing-card__link">
+          All artifacts
+        </AppLink>
+      }
+    >
       {items.length === 0 ? (
         artifacts.isPending ? (
           <StateView state="loading" size="inline" message="Loading recent artifacts" />
         ) : (
-          <p className="landing-quiet">Artifacts you open or make show up here.</p>
+          <SectionEmpty icon={<FileText />} title="No artifacts yet">
+            Reports and apps you make or open show up here.
+          </SectionEmpty>
         )
       ) : (
-        <LandingPickup label="Artifacts you worked on recently" items={items} />
+        <LandingArtifacts label="Artifacts you worked on recently" items={items} />
       )}
     </LandingSection>
   )
@@ -99,7 +115,6 @@ function PickUp({ client }: { client: Client }) {
 function NewForYou({ client, unread }: { client: Client; unread?: number }) {
   const updates = useQuery({ queryKey: ['home-dashboard', 'updates'], queryFn: client.updates })
   const { shown, more, total } = newForYou(updates.data ?? [], unread)
-  const capped = unread === undefined && (updates.data?.length ?? 0) >= UPDATES_FETCH
   return (
     <LandingCard
       title="New for you"
@@ -110,7 +125,9 @@ function NewForYou({ client, unread }: { client: Client; unread?: number }) {
         (updates.isPending ? (
           <StateView state="loading" size="inline" message="Loading updates" />
         ) : (
-          <p className="landing-quiet">Nothing new since you last looked.</p>
+          <SectionEmpty icon={<Inbox />} title="You’re caught up">
+            Updates on artifacts, agents and shares you follow show up here.
+          </SectionEmpty>
         ))}
       {shown.map((row) => (
         <ListRow
@@ -121,12 +138,18 @@ function NewForYou({ client, unread }: { client: Client; unread?: number }) {
           title={row.title}
           sub={row.sub}
           clamp={1}
-          trailing={<Timestamp value={row.at} mode="relative" focusable={false} />}
+          trailing={
+            <span className="landing-card__when">
+              <Timestamp value={row.at} mode="relative" focusable={false} />
+              <span className="landing-card__unread" aria-hidden="true" />
+              <span className="tw:sr-only">, unread</span>
+            </span>
+          }
         />
       ))}
       {more > 0 && (
         <AppLink href="/inbox?tab=updates" className="landing-card__more">
-          {capped ? 'More in Inbox' : `${more} more in Inbox`}
+          See all in Inbox
         </AppLink>
       )}
     </LandingCard>
@@ -189,6 +212,9 @@ export function HomeBlocks({
       onRetry={home.retrySchedules}
     />
   ) : null
+  const tasks = tasksGroup(summary)
+  const tasksShown =
+    sectionOn(layout, 'tasks') && (tasks.state !== 'not-offered' || sectionChosen(layout, 'tasks'))
   const blocks: Partial<Record<HomeSection, ReactNode>> = {
     numbers: sectionOn(layout, 'numbers') ? (
       <Tiles
@@ -199,7 +225,10 @@ export function HomeBlocks({
     ) : null,
     needs,
     today,
-    new: sectionOn(layout, 'new') ? <NewForYou client={client} unread={home.updatesUnread} /> : null,
+    tasks: tasksShown ? <TasksCard group={tasks} now={now} /> : null,
+    new: sectionOn(layout, 'new') ? (
+      <NewForYou client={client} unread={home.updatesUnread} />
+    ) : null,
     pickup: sectionOn(layout, 'pickup') ? <PickUp client={client} /> : null,
   }
   const rows = rowsOf(sectionOrder(layout), blocks)

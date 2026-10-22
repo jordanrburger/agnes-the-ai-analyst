@@ -167,9 +167,7 @@ export function needsYouGroup(
   summary: HomeSummary,
 ): DayGroup & { counts: NeedCounts; agentsFailed?: boolean } {
   const agents = agentGroup(summary)
-  const inbox = (summary.inbox ?? [])
-    .filter((item) => item.needs_you)
-    .map(inboxNeedItem)
+  const inbox = (summary.inbox ?? []).filter((item) => item.needs_you).map(inboxNeedItem)
   const signals = (summary.signals ?? []).filter((s) => s.failed || s.count > 0).map(signalNeedItem)
   const counts = { agent: agents.items.length, inbox: inbox.length, signal: signals.length }
   const others = [...signals, ...inbox]
@@ -209,17 +207,68 @@ export function dueLabel(due: string | null | undefined, now: Date = new Date())
   return `Due ${shortDate(at, now)}`
 }
 
+export const JOIN_LEAD_MS = 10 * 60 * 1000
+
+const MEETING_FALLBACK_MS = 30 * 60 * 1000
+
+type Meeting = Extract<DayItem, { kind: 'meeting' }>
+
+function meetingSpan(item: Meeting): { start: number; end: number } | null {
+  const start = toDate(item.start)?.getTime()
+  if (start === undefined) return null
+  const end = toDate(item.end)?.getTime() ?? start + MEETING_FALLBACK_MS
+  return { start, end }
+}
+
+export function canJoin(item: Meeting, now: Date = new Date()): boolean {
+  const span = meetingSpan(item)
+  if (!span || !item.join) return false
+  const at = now.getTime()
+  return at >= span.start - JOIN_LEAD_MS && at < span.end
+}
+
+export function upcomingItems(items: DayItem[], now: Date = new Date()): DayItem[] {
+  return items.filter((item) => {
+    if (item.kind !== 'meeting') return true
+    const span = meetingSpan(item)
+    return !span || span.end > now.getTime()
+  })
+}
+
+export const MEETINGS_SHOWN = 4
+export const TASKS_SHOWN = 5
+export const NEEDS_SHOWN = 5
+
 export const DAY_EMPTY: Record<DayKind, string> = {
   meeting: 'Nothing today.',
   task: 'Nothing today.',
   agent: 'Nothing needs you. Your agents are running fine.',
 }
 
-export const NEEDS_EMPTY = 'Nothing is waiting on you.'
+export interface EmptyCopy {
+  title: string
+  line: string
+}
 
-export const TODAY_EMPTY = 'No agent runs scheduled today.'
+export const NEEDS_EMPTY: EmptyCopy = {
+  title: 'Nothing needs you',
+  line: 'Approvals, failed runs and requests waiting on you land here.',
+}
 
-export const TODAY_NOTHING_ON = 'Today shows nothing yet. Turn on a source in Customize.'
+export const TODAY_EMPTY: EmptyCopy = {
+  title: 'Your day is clear',
+  line: 'Today’s meetings and scheduled agent runs show up here.',
+}
+
+export const TODAY_NOTHING_ON: EmptyCopy = {
+  title: 'Today shows nothing yet',
+  line: 'Turn on meetings or agent runs in Customize.',
+}
+
+export const TASKS_EMPTY: EmptyCopy = {
+  title: 'No open tasks',
+  line: 'Linear issues assigned to you show up here.',
+}
 
 export const DAY_HEADING: Record<DayKind, string> = {
   meeting: 'Meetings',

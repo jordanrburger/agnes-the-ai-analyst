@@ -16,7 +16,7 @@ import {
   newForYou,
   personalSuggestions,
   reportHeadline,
-  pickupItems,
+  recentArtifacts,
   sameQuestion,
   staleSince,
   seesNoData,
@@ -242,20 +242,33 @@ describe('suggestedNumbers', () => {
   })
 })
 
-describe('pickupItems', () => {
-  it('lists recent artifacts newest first, without repeats', () => {
-    const items = pickupItems(
+describe('recentArtifacts', () => {
+  it('makes cards newest first with who and when, and keeps only the author’s own cover', () => {
+    const items = recentArtifacts(
       [
-        { id: 'a1', title: 'Board deck', updated_at: LOCAL(11) },
-        { id: 'a2', title: 'Churn drivers', updated_at: LOCAL(9) },
-        { id: 'a3', title: 'Board deck', updated_at: LOCAL(8) },
+        { id: 'a2', title: 'Churn drivers', updated_at: LOCAL(9), created_by_agent_name: 'Pulse' },
+        {
+          id: 'a1',
+          title: 'Board deck',
+          updated_at: LOCAL(11),
+          cover_source: 'author',
+          cover_url: '/c/a1.png',
+        },
+        {
+          id: 'a3',
+          title: 'Variance',
+          updated_at: LOCAL(8),
+          cover_source: 'generated',
+          cover_url: '/c/a3.png',
+        },
         { id: 'a4', title: '  ', updated_at: LOCAL(10) },
       ],
       LOCAL_NOW,
     )
-    expect(items.map((i) => [i.label, i.meta, i.href])).toEqual([
-      ['Board deck', 'Artifact · 1\u00a0h', '/artifacts/a1'],
-      ['Churn drivers', 'Artifact · 3\u00a0h', '/artifacts/a2'],
+    expect(items.map((i) => [i.title, i.meta, i.href, i.cover])).toEqual([
+      ['Board deck', 'You · 1\u00a0h ago', '/artifacts/a1', '/c/a1.png'],
+      ['Churn drivers', 'Pulse · 3\u00a0h ago', '/artifacts/a2', null],
+      ['Variance', 'You · 4\u00a0h ago', '/artifacts/a3', null],
     ])
   })
 })
@@ -434,9 +447,13 @@ describe('personalSuggestions', () => {
     const pickUp = (chats: LastChat[]) =>
       personalSuggestions({ pins: [], results: [], chats, now: NOW }).map((s) => s.href)
 
-    expect(pickUp([chat({ id: 'failed', status: { state: 'idle', outcome: 'error' } })])).toEqual([])
+    expect(pickUp([chat({ id: 'failed', status: { state: 'idle', outcome: 'error' } })])).toEqual(
+      [],
+    )
     expect(pickUp([chat({ id: 'unanswered', answered: false })])).toEqual([])
-    expect(pickUp([chat({ id: 'running', answered: true, status: { state: 'running' } })])).toEqual([])
+    expect(pickUp([chat({ id: 'running', answered: true, status: { state: 'running' } })])).toEqual(
+      [],
+    )
     expect(
       pickUp([
         chat({ id: 'failed', answered: true, status: { state: 'idle', outcome: 'error' } }),

@@ -7,6 +7,7 @@ import {
   moved,
   readLayout,
   rowsOf,
+  sectionChosen,
   sectionOn,
   sectionOrder,
   todayOn,
@@ -20,14 +21,21 @@ const source = (over: Partial<ConnectionSource>) =>
 afterEach(() => localStorage.clear())
 
 describe('home layout', () => {
-  it('shows every section, agent runs and meetings by default, and tasks only when chosen', () => {
+  it('shows every section, agent runs and meetings by default', () => {
     expect(sectionOn(DEFAULT_LAYOUT, 'pickup')).toBe(true)
+    expect(sectionOn(DEFAULT_LAYOUT, 'tasks')).toBe(true)
+    expect(sectionChosen(DEFAULT_LAYOUT, 'tasks')).toBe(false)
     expect(todayOn(DEFAULT_LAYOUT, 'runs')).toBe(true)
     expect(todayOn(DEFAULT_LAYOUT, 'meeting')).toBe(true)
-    expect(todayOn(DEFAULT_LAYOUT, 'task')).toBe(false)
-    const next = toggled(toggled(DEFAULT_LAYOUT, 'section:today', false), 'task', true)
+    const next = toggled(DEFAULT_LAYOUT, 'section:today', false)
     expect(sectionOn(next, 'today')).toBe(false)
-    expect(todayOn(next, 'task')).toBe(true)
+  })
+
+  it('carries an earlier Tasks choice in Today over to the Tasks section', () => {
+    expect(sectionChosen({ ...DEFAULT_LAYOUT, today: { task: true } }, 'tasks')).toBe(true)
+    expect(sectionOn({ ...DEFAULT_LAYOUT, today: { task: false } }, 'tasks')).toBe(false)
+    const off = toggled({ ...DEFAULT_LAYOUT, today: { task: true } }, 'section:tasks', false)
+    expect(sectionOn(off, 'tasks')).toBe(false)
   })
 
   it('keeps each person’s choices apart and falls back to defaults on bad data', () => {
@@ -50,24 +58,44 @@ describe('home layout', () => {
       'Your numbers',
       'Needs you',
       'Today',
+      'Tasks',
       'New for you',
       'Recent artifacts',
     ])
     expect(groups[1]?.items.map((i) => [i.label, i.checked, !!i.disabled])).toEqual([
       ['Agent runs', true, false],
       ['Meetings · Google Calendar', true, false],
-      ['Tasks · Linear', false, false],
       ['Messages · Slack', false, true],
     ])
-    expect(groups[1]?.items[3]?.description).toBe('Coming with Slack')
+    expect(groups[1]?.items[2]?.description).toBe('Coming with Slack')
   })
 
   it('moves a section and keeps the order across visits', () => {
-    expect(sectionOrder(DEFAULT_LAYOUT)).toEqual(['numbers', 'needs', 'today', 'new', 'pickup'])
+    expect(sectionOrder(DEFAULT_LAYOUT)).toEqual([
+      'numbers',
+      'needs',
+      'today',
+      'tasks',
+      'new',
+      'pickup',
+    ])
     const next = moved(DEFAULT_LAYOUT, 'section:pickup', 0)
-    expect(sectionOrder(next)).toEqual(['pickup', 'numbers', 'needs', 'today', 'new'])
+    const order = ['pickup', 'numbers', 'needs', 'today', 'tasks', 'new']
+    expect(sectionOrder(next)).toEqual(order)
     writeLayout('u1', next)
-    expect(sectionOrder(readLayout('u1'))).toEqual(['pickup', 'numbers', 'needs', 'today', 'new'])
+    expect(sectionOrder(readLayout('u1'))).toEqual(order)
+  })
+
+  it('puts Tasks right after Today for someone who saved an order before it existed', () => {
+    const saved = { ...DEFAULT_LAYOUT, order: ['pickup', 'today', 'numbers', 'needs', 'new'] }
+    expect(sectionOrder(saved as typeof DEFAULT_LAYOUT)).toEqual([
+      'pickup',
+      'today',
+      'tasks',
+      'numbers',
+      'needs',
+      'new',
+    ])
   })
 
   it('pairs neighbouring half-width sections and gives a lone one the full row', () => {
@@ -77,6 +105,20 @@ describe('home layout', () => {
       'numbers',
       'new+needs',
       'today',
+      'pickup',
+    ])
+    const all = rowsOf(sectionOrder(DEFAULT_LAYOUT), {
+      numbers: 'N',
+      needs: 'A',
+      today: 'T',
+      tasks: 'K',
+      new: 'F',
+      pickup: 'P',
+    })
+    expect(all.map((row) => (row.kind === 'pair' ? row.keys.join('+') : row.key))).toEqual([
+      'numbers',
+      'needs+today',
+      'tasks+new',
       'pickup',
     ])
     const hidden = rowsOf(sectionOrder(DEFAULT_LAYOUT), { needs: 'A', today: null, new: 'F' })

@@ -1,4 +1,5 @@
 import { Button } from '@keboola/design'
+import { ChartLine } from '@keboola/design/icons'
 import {
   useMutation,
   useQueries,
@@ -19,6 +20,7 @@ import {
   MetricTileGrid,
   MetricTileNotice,
   MetricTileSuggested,
+  SectionEmpty,
   StateView,
   matchesAllTerms,
   type OverflowMenuItem,
@@ -405,6 +407,41 @@ export function Tiles({
         </MetricTileGrid>
       ) : pins.isError ? (
         <StateView state="failed" message="Your numbers could not be loaded." />
+      ) : filled === 0 ? (
+        <>
+          <SectionEmpty
+            icon={<ChartLine />}
+            title="No numbers pinned yet"
+            action={
+              <Button variant="secondary" size="small" onClick={() => setAdding(true)}>
+                Add a number
+              </Button>
+            }
+          >
+            Pin the numbers you check every day and they stay live here.
+          </SectionEmpty>
+          {(starters.data ?? []).length > 0 && (
+            <MetricTileGrid label="Numbers you could pin">
+              {(starters.data ?? []).slice(0, 4).map((c) => (
+                <MetricTileNotice
+                  key={`${c.artifact_id}:${c.query_name}`}
+                  title={tileLabel(c.query_name, c.description)}
+                  hint={c.artifact_title ?? 'Artifact'}
+                  action={
+                    <Button
+                      variant="secondary"
+                      size="small"
+                      disabled={pinStarter.isPending}
+                      onClick={() => pinStarter.mutate(c)}
+                    >
+                      Pin
+                    </Button>
+                  }
+                />
+              ))}
+            </MetricTileGrid>
+          )}
+        </>
       ) : (
         <MetricTileGrid label="Your numbers">
           {list.map((pin, index) => {
@@ -461,40 +498,12 @@ export function Tiles({
               }
             />
           ))}
-          {filled === 0 ? (
-            <>
-              <MetricTileAdd
-                first
-                label="Pin your first number"
-                hint="Numbers you check every day, kept live. Each person sees only what they can access."
-                onClick={() => setAdding(true)}
-              />
-              {(starters.data ?? []).slice(0, 2).map((c) => (
-                <MetricTileNotice
-                  key={`${c.artifact_id}:${c.query_name}`}
-                  title={tileLabel(c.query_name, c.description)}
-                  hint={c.artifact_title ?? 'Artifact'}
-                  action={
-                    <Button
-                      variant="secondary"
-                      size="small"
-                      disabled={pinStarter.isPending}
-                      onClick={() => pinStarter.mutate(c)}
-                    >
-                      Pin
-                    </Button>
-                  }
-                />
-              ))}
-            </>
-          ) : (
-            roomForAdd && (
-              <MetricTileAdd
-                label="Add a number"
-                hint="Pin one from an artifact with live data"
-                onClick={() => setAdding(true)}
-              />
-            )
+          {roomForAdd && (
+            <MetricTileAdd
+              label="Add a number"
+              hint="Pin one from an artifact with live data"
+              onClick={() => setAdding(true)}
+            />
           )}
         </MetricTileGrid>
       )}

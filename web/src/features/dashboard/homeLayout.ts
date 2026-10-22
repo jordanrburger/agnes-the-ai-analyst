@@ -2,7 +2,7 @@ import { useCallback, useState } from 'react'
 import type { ConnectionSource } from '../my-connections/api'
 import type { LandingToggleGroup } from '../../patterns'
 
-export type HomeSection = 'numbers' | 'needs' | 'today' | 'new' | 'pickup'
+export type HomeSection = 'numbers' | 'needs' | 'today' | 'tasks' | 'new' | 'pickup'
 
 export interface HomeLayout {
   sections: Partial<Record<HomeSection, boolean>>
@@ -18,6 +18,7 @@ export const SECTION_WIDTH: Record<HomeSection, SectionWidth> = {
   numbers: 'full',
   needs: 'half',
   today: 'half',
+  tasks: 'half',
   new: 'half',
   pickup: 'full',
 }
@@ -26,11 +27,12 @@ export const HOME_SECTIONS: { key: HomeSection; label: string }[] = [
   { key: 'numbers', label: 'Your numbers' },
   { key: 'needs', label: 'Needs you' },
   { key: 'today', label: 'Today' },
+  { key: 'tasks', label: 'Tasks' },
   { key: 'new', label: 'New for you' },
   { key: 'pickup', label: 'Recent artifacts' },
 ]
 
-const TODAY_DEFAULTS: Record<string, boolean> = { runs: true, meeting: true, task: false }
+const TODAY_DEFAULTS: Record<string, boolean> = { runs: true, meeting: true }
 
 const COMING: Record<string, string> = {
   slack: 'Messages',
@@ -43,14 +45,15 @@ const COMING: Record<string, string> = {
 const SECTION_KEYS = new Set<string>(HOME_SECTIONS.map(({ key }) => key))
 
 export function sectionOrder(layout: HomeLayout): HomeSection[] {
-  const seen = new Set<HomeSection>()
   const order: HomeSection[] = []
-  for (const key of [...(layout.order ?? []), ...HOME_SECTIONS.map(({ key }) => key)]) {
-    if (SECTION_KEYS.has(key) && !seen.has(key)) {
-      seen.add(key)
-      order.push(key)
-    }
-  }
+  for (const key of layout.order ?? [])
+    if (SECTION_KEYS.has(key) && !order.includes(key)) order.push(key)
+  HOME_SECTIONS.forEach(({ key }, index) => {
+    if (order.includes(key)) return
+    const before = HOME_SECTIONS[index - 1]?.key
+    const at = before ? order.indexOf(before) : -1
+    order.splice(at + 1, 0, key)
+  })
   return order
 }
 
@@ -86,7 +89,11 @@ export function rowsOf<T>(
   return rows
 }
 
-export const sectionOn = (layout: HomeLayout, key: HomeSection) => layout.sections[key] ?? true
+export const sectionOn = (layout: HomeLayout, key: HomeSection) =>
+  layout.sections[key] ?? (key === 'tasks' ? layout.today.task : undefined) ?? true
+
+export const sectionChosen = (layout: HomeLayout, key: HomeSection) =>
+  (layout.sections[key] ?? (key === 'tasks' ? layout.today.task : undefined)) === true
 
 export const todayOn = (layout: HomeLayout, key: string) =>
   layout.today[key] ?? TODAY_DEFAULTS[key] ?? false
@@ -185,7 +192,6 @@ export function customizeGroups(
           label: 'Meetings · Google Calendar',
           checked: todayOn(layout, 'meeting'),
         },
-        { key: 'task', label: 'Tasks · Linear', checked: todayOn(layout, 'task') },
         ...comingSources(connections).map((source) => ({
           key: source.key,
           label: source.label,

@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import type { AgentIndexRow } from '../agents-list/model'
-import { NeedsYouCard, TodayCard } from './YourDay'
+import { NeedsYouCard, TasksCard, TodayCard } from './YourDay'
 import type { TodayRun } from './model'
 import { AGNES_SOURCE, type DayGroup, type DayItem, type DaySource } from './dayModel'
 
@@ -186,18 +186,28 @@ export default meta
 type Story = StoryObj<typeof meta>
 
 export const Today: Story = {
-  args: {
-    groups: [group('meeting', CALENDAR, 'ready', MEETINGS), group('task', LINEAR, 'ready', TASKS)],
-  },
+  args: { groups: [group('meeting', CALENDAR, 'ready', MEETINGS)] },
 }
 
 export const TodayNothingConnected: Story = {
-  args: {
-    groups: [group('meeting', CALENDAR, 'not-connected'), group('task', LINEAR, 'expired')],
-  },
+  args: { groups: [group('meeting', CALENDAR, 'not-connected')] },
 }
 
 export const TodayQuiet: Story = { args: { runs: [] } }
+
+export const TodayNothingOn: Story = { args: { runs: [], showRuns: false } }
+
+export const Tasks: Story = {
+  render: () => <TasksCard now={NOW} group={group('task', LINEAR, 'ready', TASKS)} />,
+}
+
+export const TasksQuiet: Story = {
+  render: () => <TasksCard now={NOW} group={group('task', LINEAR, 'ready', [])} />,
+}
+
+export const TasksExpired: Story = {
+  render: () => <TasksCard now={NOW} group={group('task', LINEAR, 'expired')} />,
+}
 
 export const TodayLoading: Story = { args: { runs: undefined } }
 

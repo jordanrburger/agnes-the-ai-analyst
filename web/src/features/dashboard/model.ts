@@ -224,7 +224,8 @@ export function personalSuggestions({
   const out: PersonalSuggestion[] = []
   const recent = chats.filter(isResumableChat)
   const asked = (label: string) => recent.some((chat) => sameQuestion(chat.title!, label))
-  const resumable = recent.find((chat) => canPickUp(chat) && wordCount(chat.title!) >= PICKUP_MIN_WORDS) ?? null
+  const resumable =
+    recent.find((chat) => canPickUp(chat) && wordCount(chat.title!) >= PICKUP_MIN_WORDS) ?? null
   const report = results[0]
   if (report) {
     const headline = reportHeadline(report.run.summary)
@@ -275,6 +276,7 @@ export function personalSuggestions({
 
 export const NEEDS_ID = 'home-needs-you'
 export const TODAY_ID = 'home-today'
+export const TASKS_ID = 'home-tasks'
 export const NUMBERS_ID = 'home-numbers'
 export type TodayState = 'done' | 'failed' | 'running' | 'next' | 'needs-you'
 
@@ -286,9 +288,6 @@ export interface TodayRun {
   state: TodayState
   href: string
 }
-
-const since = (value: string | null | undefined, now: Date) =>
-  relativeAgo(value, now).replace(/\s+ago$/, '')
 
 const sameDay = (value: string | null | undefined, now: Date) => {
   const at = toDate(value)
@@ -482,44 +481,46 @@ export interface RecentArtifact {
   id: string
   title?: string | null
   updated_at?: string | null
+  created_by_agent_name?: string | null
+  cover_source?: string | null
+  cover_url?: string | null
 }
 
-export interface PickupItem {
+export interface RecentArtifactCard {
   key: string
-  kind: 'artifact'
-  label: string
-  meta: string
+  title: string
   href: string
+  seed: string
+  cover: string | null
+  meta: string
 }
 
 export const PICKUP_SHOWN = 4
 
-export function pickupItems(artifacts: RecentArtifact[], now: Date = new Date()): PickupItem[] {
-  const items = [
-    ...artifacts
-      .filter((a) => a.title?.trim())
-      .map((a) => ({
-        at: a.updated_at ?? '',
-        item: {
-          key: `artifact:${a.id}`,
-          kind: 'artifact' as const,
-          label: a.title!.trim(),
-          meta: `Artifact · ${since(a.updated_at, now)}`,
-          href: `/artifacts/${encodeURIComponent(a.id)}`,
-        },
-      })),
-  ]
-  const seen = new Set<string>()
-  return items
-    .sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0))
-    .map(({ item }) => item)
-    .filter((item) => {
-      const name = `${item.kind}:${item.label.toLowerCase()}`
-      if (seen.has(name)) return false
-      seen.add(name)
-      return true
-    })
+const ownCover = (artifact: RecentArtifact) =>
+  artifact.cover_url &&
+  (artifact.cover_source === 'author' || artifact.cover_source === 'extracted')
+    ? artifact.cover_url
+    : null
+
+export function recentArtifacts(
+  artifacts: RecentArtifact[],
+  now: Date = new Date(),
+): RecentArtifactCard[] {
+  return artifacts
+    .filter((a) => a.title?.trim())
+    .sort((a, b) => (Date.parse(b.updated_at ?? '') || 0) - (Date.parse(a.updated_at ?? '') || 0))
     .slice(0, PICKUP_SHOWN)
+    .map((a) => ({
+      key: a.id,
+      title: a.title!.trim(),
+      href: `/artifacts/${encodeURIComponent(a.id)}`,
+      seed: a.id,
+      cover: ownCover(a),
+      meta: [a.created_by_agent_name?.trim() || 'You', relativeAgo(a.updated_at, now)]
+        .filter(Boolean)
+        .join(' · '),
+    }))
 }
 
 export function seesNoData({

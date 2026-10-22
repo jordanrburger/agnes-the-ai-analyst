@@ -1,12 +1,21 @@
 import { Button, Skeleton } from '@keboola/design'
-import { ChevronRight, Circle, CircleDot } from '@keboola/design/icons'
+import {
+  CalendarCheck,
+  ChevronRight,
+  Circle,
+  CircleDot,
+  Coffee,
+  ListChecks,
+} from '@keboola/design/icons'
 import type { ReactNode } from 'react'
 import {
   AppLink,
   LandingCard,
   LandingGroup,
+  LandingList,
   LandingRunRow,
   ListRow,
+  SectionEmpty,
   StatusMark,
   clock,
   toDate,
@@ -18,6 +27,7 @@ import { InboxMark } from '../notifications/InboxMark'
 import {
   DAY_ROWS_SHOWN,
   NEEDS_ID,
+  TASKS_ID,
   TODAY_ID,
   type DayAction,
   type TodayRun,
@@ -26,12 +36,19 @@ import {
   AGNES_SOURCE,
   DAY_EMPTY,
   DAY_HEADING,
+  MEETINGS_SHOWN,
   NEEDS_EMPTY,
+  NEEDS_SHOWN,
+  TASKS_EMPTY,
+  TASKS_SHOWN,
+  canJoin,
   needsYouMore,
   type NeedCounts,
   TODAY_EMPTY,
   TODAY_NOTHING_ON,
   dueLabel,
+  upcomingItems,
+  type EmptyCopy,
   type DayGroup,
   type DayItem,
   type DaySource,
@@ -87,11 +104,11 @@ function SourceMark({ source }: { source: DaySource }) {
   return <McpIcon slug={source.slug} name={source.name} hasIcon={source.hasIcon} size={32} />
 }
 
-function TimeColumn({ start, end }: { start: string; end?: string }) {
+function TimeColumn({ start, end, live }: { start: string; end?: string; live?: boolean }) {
   const from = toDate(start)
   const to = toDate(end)
   return (
-    <span className="landing-day__time">
+    <span className="landing-day__time" data-live={live ? '' : undefined}>
       <span>{from ? clock(from) : ''}</span>
       {to && <span className="landing-day__time-end">{clock(to)}</span>}
     </span>
@@ -99,17 +116,20 @@ function TimeColumn({ start, end }: { start: string; end?: string }) {
 }
 
 export function NeedItemRow({ item, now }: { item: DayItem; now: Date }) {
-  if (item.kind === 'meeting')
+  if (item.kind === 'meeting') {
+    const join = canJoin(item, now) ? item.join : undefined
     return (
       <ListRow
         size="large"
-        mark={<TimeColumn start={item.start} end={item.end} />}
+        href={item.action.href}
+        mark={<TimeColumn start={item.start} end={item.end} live={!!join} />}
         title={item.title}
         sub={item.context}
         clamp={1}
-        action={<ActionButton action={item.join ?? item.action} name={item.title} />}
+        action={join ? <ActionButton action={join} name={item.title} /> : undefined}
       />
     )
+  }
   if (item.kind === 'task') {
     const mark = TASK_MARK[item.status]
     return (
@@ -191,7 +211,25 @@ function LoadingRows() {
   )
 }
 
-function GroupBody({ group, now, onRetry }: { group: DayGroup; now: Date; onRetry?: () => void }) {
+function Empty({ icon, copy }: { icon: ReactNode; copy: EmptyCopy }) {
+  return (
+    <SectionEmpty icon={icon} title={copy.title}>
+      {copy.line}
+    </SectionEmpty>
+  )
+}
+
+function GroupBody({
+  group,
+  now,
+  onRetry,
+  shown = DAY_ROWS_SHOWN,
+}: {
+  group: DayGroup
+  now: Date
+  onRetry?: () => void
+  shown?: number
+}) {
   if (
     group.state === 'not-offered' ||
     group.state === 'not-connected' ||
@@ -241,22 +279,26 @@ function GroupBody({ group, now, onRetry }: { group: DayGroup; now: Date; onRetr
     ) : (
       <Calm>{DAY_EMPTY[group.kind]}</Calm>
     )
+  if (group.kind !== 'agent')
+    return (
+      <LandingList label={DAY_HEADING[group.kind]} shown={shown}>
+        {group.items.map((item) => (
+          <NeedItemRow key={item.id} item={item} now={now} />
+        ))}
+      </LandingList>
+    )
   return (
     <>
       {group.items.slice(0, DAY_ROWS_SHOWN).map((item) => (
         <NeedItemRow key={item.id} item={item} now={now} />
       ))}
-      {group.items.length > DAY_ROWS_SHOWN && group.kind === 'agent' && (
+      {group.items.length > DAY_ROWS_SHOWN && (
         <AppLink href="/agents" className="landing-card__more">
           {group.items.length - DAY_ROWS_SHOWN} more on Agents
         </AppLink>
       )}
     </>
   )
-}
-
-function Quiet({ children }: { children: ReactNode }) {
-  return <p className="landing-quiet">{children}</p>
 }
 
 export function NeedsYouCard({
@@ -287,12 +329,14 @@ export function NeedsYouCard({
       )}
       {group.state === 'ready' && shown.length === 0 && group.agentsFailed ? null : group.state ===
           'ready' && shown.length === 0 ? (
-        <Quiet>{NEEDS_EMPTY}</Quiet>
+        <Empty icon={<Coffee />} copy={NEEDS_EMPTY} />
       ) : group.state === 'ready' ? (
         <>
-          {shown.map((item) => (
-            <NeedItemRow key={item.id} item={item} now={now} />
-          ))}
+          <LandingList label="Needs you" shown={NEEDS_SHOWN}>
+            {shown.map((item) => (
+              <NeedItemRow key={item.id} item={item} now={now} />
+            ))}
+          </LandingList>
           {more.length > 0 && (
             <p className="landing-card__more-row">
               {more.map((link) => (
@@ -323,50 +367,78 @@ export function TodayCard({
   now?: Date
   onRetry?: () => void
 }) {
+  const runsShown = showRuns && (runs === undefined || runs === null || runs.length > 0)
+  const shownGroups = groups
+    .map((group) =>
+      group.state === 'ready' ? { ...group, items: upcomingItems(group.items, now) } : group,
+    )
+    .filter((group) => group.state !== 'ready' || group.items.length > 0)
+  const empty = !runsShown && shownGroups.length === 0
   return (
     <LandingCard
       id={TODAY_ID}
       title="Today"
       link={showRuns ? { label: 'All reports', href: '/agents?view=scheduled' } : undefined}
     >
-      <div className="landing-day">
-        {showRuns && (
-          <LandingGroup title="Agent runs">
-            {runs === undefined ? (
-              <LoadingRows />
-            ) : runs === null ? (
-              <GroupBody
-                group={{
-                  ...AGENT_RUNS,
-                  state: 'error',
-                  error: 'Your agents’ runs could not be loaded.',
-                }}
-                now={now}
-                onRetry={onRetry}
-              />
-            ) : runs.length === 0 ? (
-              <Quiet>{TODAY_EMPTY}</Quiet>
-            ) : (
-              runs.map((run) => (
-                <LandingRunRow
-                  key={run.key}
-                  time={clock(new Date(run.at))}
-                  title={run.title}
-                  sub={run.state === 'failed' ? run.sub : undefined}
-                  state={run.state}
-                  href={run.href}
+      {empty ? (
+        <Empty
+          icon={<CalendarCheck />}
+          copy={!showRuns && groups.length === 0 ? TODAY_NOTHING_ON : TODAY_EMPTY}
+        />
+      ) : (
+        <div className="landing-day">
+          {runsShown && (
+            <LandingGroup title="Agent runs">
+              {runs === undefined ? (
+                <LoadingRows />
+              ) : runs === null ? (
+                <GroupBody
+                  group={{
+                    ...AGENT_RUNS,
+                    state: 'error',
+                    error: 'Your agents’ runs could not be loaded.',
+                  }}
+                  now={now}
+                  onRetry={onRetry}
                 />
-              ))
-            )}
-          </LandingGroup>
-        )}
-        {groups.map((group) => (
-          <LandingGroup key={`${group.kind}:${group.source.id}`} title={DAY_HEADING[group.kind]}>
-            <GroupBody group={group} now={now} />
-          </LandingGroup>
-        ))}
-        {!showRuns && groups.length === 0 && <Quiet>{TODAY_NOTHING_ON}</Quiet>}
-      </div>
+              ) : (
+                runs.map((run) => (
+                  <LandingRunRow
+                    key={run.key}
+                    time={clock(new Date(run.at))}
+                    title={run.title}
+                    sub={run.state === 'failed' ? run.sub : undefined}
+                    state={run.state}
+                    href={run.href}
+                  />
+                ))
+              )}
+            </LandingGroup>
+          )}
+          {shownGroups.map((group) => (
+            <LandingGroup key={`${group.kind}:${group.source.id}`} title={DAY_HEADING[group.kind]}>
+              <GroupBody group={group} now={now} shown={MEETINGS_SHOWN} />
+            </LandingGroup>
+          ))}
+        </div>
+      )}
+    </LandingCard>
+  )
+}
+
+export function TasksCard({ group, now = new Date() }: { group: DayGroup; now?: Date }) {
+  const ready = group.state === 'ready'
+  return (
+    <LandingCard
+      id={TASKS_ID}
+      title="Tasks"
+      count={ready ? group.items.length || undefined : undefined}
+    >
+      {ready && group.items.length === 0 ? (
+        <Empty icon={<ListChecks />} copy={TASKS_EMPTY} />
+      ) : (
+        <GroupBody group={group} now={now} shown={TASKS_SHOWN} />
+      )}
     </LandingCard>
   )
 }

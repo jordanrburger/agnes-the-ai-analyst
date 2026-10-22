@@ -2,7 +2,16 @@ import { describe, expect, it } from 'vitest'
 import type { ConnectionSource } from '../my-connections/api'
 import type { AgentIndexRow } from '../agents-list/model'
 import type { AdminSignal, InboxItem } from './api'
-import { agentGroup, connectionGroup, dueLabel, needsYouGroup, needsYouMore } from './dayModel'
+import {
+  agentGroup,
+  canJoin,
+  connectionGroup,
+  dueLabel,
+  needsYouGroup,
+  needsYouMore,
+  upcomingItems,
+  type DayItem,
+} from './dayModel'
 
 const source = (over: Partial<ConnectionSource>) =>
   ({ id: 'x', name: 'X', offered: true, ...over }) as ConnectionSource
@@ -148,5 +157,38 @@ describe('needsYouGroup', () => {
 
   it('waits for the Inbox before showing the list', () => {
     expect(needsYouGroup({ agents: [], schedules: [], connections: [] }).state).toBe('loading')
+  })
+})
+
+describe('meetings', () => {
+  const now = new Date('2026-10-22T10:00:00Z')
+  const meeting = (id: string, start: string, end?: string, join = true): DayItem => ({
+    kind: 'meeting',
+    id,
+    start,
+    end,
+    title: id,
+    action: { label: 'Open', href: `#${id}` },
+    join: join ? { label: 'Join', href: '#join' } : undefined,
+    source: { id: 'cal', name: 'Google Calendar' },
+  })
+
+  it('offers Join only for the meeting on now or starting within ten minutes', () => {
+    const on = meeting('on', '2026-10-22T09:45:00Z', '2026-10-22T10:15:00Z')
+    const soon = meeting('soon', '2026-10-22T10:08:00Z', '2026-10-22T10:30:00Z')
+    const later = meeting('later', '2026-10-22T10:30:00Z', '2026-10-22T11:00:00Z')
+    const room = meeting('room', '2026-10-22T09:50:00Z', '2026-10-22T10:20:00Z', false)
+    const check = (item: DayItem) => item.kind === 'meeting' && canJoin(item, now)
+    expect([on, soon, later, room].map(check)).toEqual([true, true, false, false])
+  })
+
+  it('drops meetings that already ended today', () => {
+    const items = [
+      meeting('done', '2026-10-22T08:00:00Z', '2026-10-22T09:00:00Z'),
+      meeting('on', '2026-10-22T09:45:00Z', '2026-10-22T10:15:00Z'),
+      meeting('open-ended', '2026-10-22T09:00:00Z'),
+      meeting('next', '2026-10-22T13:00:00Z', '2026-10-22T14:00:00Z'),
+    ]
+    expect(upcomingItems(items, now).map((item) => item.id)).toEqual(['on', 'next'])
   })
 })
