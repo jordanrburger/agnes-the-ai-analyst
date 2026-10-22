@@ -16,6 +16,7 @@ import { addTablesHref, configOf, type SourceActions } from './SourceActions'
 import type { ApiClient } from '../../api/client'
 import type { AdminDataSourcesClient } from './api'
 import { SharePointAccess } from './SharePointAccess'
+import { SharePointLegacy } from './SharePointLegacy'
 import { SharePointOps } from './SharePointOps'
 import { SharePointSettings } from './SharePointSettings'
 import type { DataSource, SourceConnection } from './types'
@@ -356,6 +357,9 @@ export function SourceDetail({
       )}
       {source.source_type === 'sharepoint' && !source.derived && (
         <SharePointSettings source={source} client={client} connection={actions.connection} />
+      )}
+      {source.source_type === 'sharepoint' && !source.derived && (
+        <SharePointLegacy connectionId={source.id} client={client} />
       )}
       <SidePanelSection title="Pipeline">
         <FactList facts={pipelineFacts(source, actions)} layout="properties" label="Pipeline" />
