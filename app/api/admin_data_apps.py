@@ -35,17 +35,10 @@ from src.service_accounts import HUMAN_KIND
 
 logger = logging.getLogger(__name__)
 
-def _require_admin_tools_enabled() -> None:
-    from app.switches import switch_value
-
-    if not switch_value("data_apps_admin_tools"):
-        raise HTTPException(status_code=404, detail="not_found")
-
-
 router = APIRouter(
     prefix="/api/admin/data-apps",
     tags=["admin-data-apps"],
-    dependencies=[Depends(_require_admin_tools_enabled), Depends(reject_keboola_header_credential)],
+    dependencies=[Depends(reject_keboola_header_credential)],
 )
 
 

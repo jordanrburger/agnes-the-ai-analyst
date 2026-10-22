@@ -511,15 +511,6 @@ def _notifications_bell(user: dict | None) -> dict:
     return {**counts, "label": bell_label(counts)}
 
 
-def _data_apps_admin_nav_enabled() -> bool:
-    from app.switches import switch_value
-
-    try:
-        return _data_apps_nav_enabled() and bool(switch_value("data_apps_admin_tools"))
-    except Exception:
-        return False
-
-
 def _data_apps_nav_enabled() -> bool:
     """Whether the "Apps" primary-nav entry should render. Registered as a
     Jinja global (like `static_url` above) rather than threaded through
@@ -4977,7 +4968,6 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # Publishing external apps — off by default, and its page 404s when it
         # is off, so the row goes with it.
         "can_data_apps": _data_apps_nav_enabled(),
-        "can_data_apps_admin": _data_apps_admin_nav_enabled(),
         **rail_capabilities(user),
         "personal_agent_conversation_agent_id": _personal_agent_conversation_agent_id(user),
         # "Report a problem" rail/user-menu entry + dialog — issue reports

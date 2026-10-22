@@ -1810,13 +1810,6 @@ def feature_hidden_tool_names() -> frozenset[str]:
     try:
         from app.switches import switch_value
 
-        if not switch_value("data_apps_admin_tools"):
-            hidden |= {"admin_data_apps_usage", "admin_data_app_transfer", "admin_data_apps_gc"}
-    except Exception:  # noqa: BLE001
-        hidden |= {"admin_data_apps_usage", "admin_data_app_transfer", "admin_data_apps_gc"}
-    try:
-        from app.switches import switch_value
-
         run_cancel_on = bool(switch_value("agent_run_cancel"))
     except Exception:  # noqa: BLE001
         run_cancel_on = False

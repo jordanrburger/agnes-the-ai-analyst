@@ -25,10 +25,6 @@ _APP_SCOPE_PREFIX = "data-app:"
 
 
 def cache_seconds() -> int:
-    from app.switches import switch_value
-
-    if not switch_value("data_apps_query_cache"):
-        return 0
     raw = get_value("data_apps", "query_cache_seconds", default=DEFAULT_CACHE_SECONDS)
     if isinstance(raw, bool) or not isinstance(raw, (int, float)) or raw < 0:
         return DEFAULT_CACHE_SECONDS

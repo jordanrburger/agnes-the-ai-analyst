@@ -2284,15 +2284,11 @@ async def list_data_apps(
     view: str | None = None,
 ):
     _feature_gate()
-    from app.switches import switch_value
-
     if kind is not None and kind not in ("hosted", "linked"):
         raise HTTPException(status_code=400, detail="invalid_kind")
     if view not in (None, "", "mine", "shared", "all", "instance"):
         raise HTTPException(status_code=400, detail="invalid_view")
     instance_view = view == "instance"
-    if instance_view and not switch_value("data_apps_admin_tools"):
-        raise HTTPException(status_code=400, detail="invalid_view")
     if instance_view and not is_user_admin(user["id"]):
         raise HTTPException(
             status_code=403,
