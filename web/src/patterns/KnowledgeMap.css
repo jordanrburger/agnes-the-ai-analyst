@@ -210,11 +210,14 @@
 .knowledge-explorer__stage {
   position: absolute;
   inset: 0;
+  z-index: 0;
+  overflow: hidden;
   background: var(--knowledge-map-space);
 }
 
 .knowledge-explorer__bar {
   position: absolute;
+  z-index: 1;
   top: 16px;
   right: 16px;
   left: 16px;
@@ -286,6 +289,7 @@
 
 .knowledge-explorer .knowledge-map__legend[data-floating] {
   position: absolute;
+  z-index: 1;
   bottom: 16px;
   left: 16px;
   max-width: min(720px, calc(100% - 32px));
@@ -296,6 +300,7 @@
 
 .knowledge-explorer__panels {
   position: absolute;
+  z-index: 1;
   top: 96px;
   right: 16px;
   bottom: 16px;

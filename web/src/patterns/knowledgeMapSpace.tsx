@@ -228,6 +228,7 @@ export default function KnowledgeMapSpace({
       const tag = new CSS2DObject(element)
       tag.position.y = 6 + Math.sqrt(node.weight ?? 1) * 1.6
       holder.add(tag)
+      holder.addEventListener('removed', () => element.remove())
       return holder
     },
     [selectedId, focus, labelled, label],
