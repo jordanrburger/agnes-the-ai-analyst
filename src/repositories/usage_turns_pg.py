@@ -82,9 +82,8 @@ _TOKEN_COLUMNS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_c
 
 _TURN_DAYS_LOCK_NAMESPACE = 6130
 
-_TURN_DAYS_LOCK_SQL = sa.text(
-    "SELECT count(pg_advisory_xact_lock(:ns, k)) "
-    "FROM (SELECT DISTINCT hashtext(f) AS k FROM unnest(CAST(:files AS text[])) AS f ORDER BY k) AS keys"
+_TURN_DAYS_LOCK_KEYS_SQL = sa.text(
+    "SELECT DISTINCT hashtext(f) AS k FROM unnest(CAST(:files AS text[])) AS f ORDER BY k"
 )
 
 _TURN_DAYS_DELETE_SQL = sa.text("DELETE FROM usage_turn_days WHERE session_file = ANY(CAST(:files AS text[]))")
@@ -114,7 +113,8 @@ def refresh_turn_days_in(conn: sa.Connection, session_files: Iterable[str]) -> N
     files = list({f for f in session_files if f})
     if not files:
         return
-    conn.execute(_TURN_DAYS_LOCK_SQL, {"ns": _TURN_DAYS_LOCK_NAMESPACE, "files": files})
+    for key in conn.execute(_TURN_DAYS_LOCK_KEYS_SQL, {"files": files}).scalars().all():
+        conn.execute(sa.text("SELECT pg_advisory_xact_lock(:ns, :key)"), {"ns": _TURN_DAYS_LOCK_NAMESPACE, "key": key})
     conn.execute(_TURN_DAYS_DELETE_SQL, {"files": files})
     conn.execute(_TURN_DAYS_INSERT_SQL, {"files": files})
 
