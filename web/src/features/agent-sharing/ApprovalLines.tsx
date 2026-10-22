@@ -37,7 +37,7 @@ export function ApprovalLines({
     <div className="rd-ifa" data-flat={flat ? '' : undefined} data-testid="approval-lines">
       {!flat && <h5>If you approve</h5>}
       {lines.map((line) => {
-        const seePeople = line.key === 'who' && people && !people.request.is_everyone
+        const seePeople = line.key === 'who' && people && client && !people.request.is_everyone
         return (
           <div
             key={line.key}
@@ -51,7 +51,7 @@ export function ApprovalLines({
               {line.segs.map((seg, i) =>
                 seg.bold ? <b key={i}>{seg.text}</b> : <span key={i}>{seg.text}</span>,
               )}
-              {seePeople && client && !open && (
+              {seePeople && !open && (
                 <MemberNames
                   client={client}
                   groupId={people.request.group_id}
@@ -73,7 +73,7 @@ export function ApprovalLines({
             )}
             {seePeople && open && (
               <div className="rd-ln__people">
-                <Members item={people} />
+                <Members item={people} client={client} />
               </div>
             )}
           </div>

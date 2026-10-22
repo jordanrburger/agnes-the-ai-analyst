@@ -15,7 +15,7 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 from capacity import memory_budget
-from configure_runtime import validate_boot_hold_units
+from configure_runtime import validate_boot_hold_units, workspace_migration_mode
 from migrate_workspaces import atomic_json, sha256
 from rehearsal_gate import digest
 from rehearsal_gate import validate as validate_rehearsal
@@ -310,6 +310,46 @@ def trusted_path(path):
             )
 
 
+def validate_workspace_cutover(state, configuration):
+    mode = workspace_migration_mode(configuration)
+    if configuration["mode"] == "kai":
+        return {"migration_verified": True, "background_migration_ready": False}
+    if state.get("runtime_settings_verified") is not True:
+        raise ValueError("Verified runtime settings are required")
+    if mode == "offline":
+        if state.get("migration", {}).get("verified_complete") is not True:
+            raise ValueError("Complete workspace migration is required")
+        return {"migration_verified": True, "background_migration_ready": False}
+    pending = state.get("background_migration")
+    if (
+        not isinstance(pending, dict)
+        or state.get("original_provider") != "kai-agent"
+        or not isinstance(state.get("configuration_sha256"), str)
+        or not re.fullmatch(r"[a-f0-9]{64}", state["configuration_sha256"])
+        or pending.get("configuration_sha256") != state["configuration_sha256"]
+    ):
+        raise ValueError("Background migration requires a capture-bound source inventory from Kai")
+    inventory = pending.get("inventory")
+    if (
+        not isinstance(inventory, list)
+        or any(
+            not isinstance(row, dict)
+            or any(not isinstance(row.get(key), str) or not row[key] for key in ("chat_id", "engine_chat_id"))
+            or not isinstance(row.get("history_sha256"), str)
+            or not re.fullmatch(r"[a-f0-9]{64}", row["history_sha256"])
+            for row in inventory
+        )
+        or len({row["chat_id"] for row in inventory}) != len(inventory)
+        or pending.get("inventory_sha256") != digest(inventory)
+    ):
+        raise ValueError("The captured background migration inventory is missing or changed")
+    return {
+        "migration_verified": False,
+        "background_migration_ready": True,
+        "pending_conversations": len(inventory),
+    }
+
+
 def capture_scope(rows, configuration):
     if configuration.get("dedicated_host") is not True:
         raise ValueError("Maintenance requires an explicit dedicated_host acknowledgement")
@@ -578,14 +618,16 @@ def backup_database(row, directory, configuration, app):
             deadline = time.monotonic() + 60
             while subprocess.run(
                 check=False,
-                args=["docker", "exec", restore, "pg_isready", "-U", user, "-d", database],
+                args=["docker", "exec", restore, "pg_isready", "-h", "127.0.0.1", "-U", user, "-d", database],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             ).returncode:
                 if time.monotonic() > deadline:
                     raise ValueError("Backup restore database did not become ready")
                 time.sleep(1)
-            with path.open("rb") as source:
+            diagnostic = directory / (name + ".restore.log")
+            with diagnostic.open("wb") as errors, path.open("rb") as source:
+                diagnostic.chmod(0o600)
                 result = subprocess.run(
                     check=False,
                     args=[
@@ -597,6 +639,8 @@ def backup_database(row, directory, configuration, app):
                         "--exit-on-error",
                         "--no-owner",
                         "--no-privileges",
+                        "-h",
+                        "127.0.0.1",
                         "-U",
                         user,
                         "-d",
@@ -604,11 +648,11 @@ def backup_database(row, directory, configuration, app):
                     ],
                     stdin=source,
                     stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
+                    stderr=errors,
                     timeout=600,
                 )
             if result.returncode:
-                raise ValueError("Database restore verification failed")
+                raise ValueError("Database restore verification failed; private diagnostic: " + diagnostic.name)
             count = run(
                 [
                     "docker",
@@ -678,6 +722,7 @@ def main():
         raise ValueError("Invalid capture identity")
     trusted_path(args.configuration)
     config = json.loads(args.configuration.read_text())
+    migration_mode = workspace_migration_mode(config)
     if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}", config.get("instance", "")):
         raise ValueError("Expected an explicit instance identity")
     if socket.gethostname().split(".")[0] != config.get("hostname", config["instance"]):
@@ -846,6 +891,28 @@ def main():
                 if not state["backups"]:
                     raise ValueError("No database backups were produced")
                 atomic_json(state_path, state)
+            if migration_mode == "background":
+                inventory = json.loads(
+                    app_command(
+                        state["application"],
+                        config["application_image"],
+                        "migrate_workspaces.py",
+                        ["--instance", config["instance"], "--capture-id", args.capture_id, "--inventory"],
+                        directory,
+                        config,
+                    )
+                )
+                pending = {
+                    "configuration_sha256": state["configuration_sha256"],
+                    "inventory": inventory,
+                    "inventory_sha256": digest(inventory),
+                }
+                if state.get("background_migration") not in (None, pending):
+                    raise ValueError("Background migration inventory changed after capture")
+                state["background_migration"] = pending
+                state["runtime_settings_verified"] = True
+                validate_workspace_cutover(state, config)
+                atomic_json(state_path, state)
             print(
                 json.dumps(
                     {
@@ -858,6 +925,8 @@ def main():
             return
         assert_stopped(state)
         if args.action == "import":
+            if migration_mode == "background":
+                raise ValueError("Use prepare_chat_runtime.py --background after switching the instance")
             if config["mode"] != "native":
                 raise ValueError("Workspace import is only for a native cutover")
             result = app_command(
@@ -906,10 +975,7 @@ def main():
             item["restore_verified"] and sha256(directory / item["file"]) == item["sha256"] for item in state["backups"]
         ):
             raise ValueError("Verified backups are required")
-        if config["mode"] == "native" and (
-            not state.get("migration", {}).get("verified_complete") or not state.get("runtime_settings_verified")
-        ):
-            raise ValueError("Complete workspace migration is required")
+        migration_status = validate_workspace_cutover(state, config)
         if args.action == "switch":
             helper_root = Path(config.get("application_root", "/opt/agnes"))
             helper = helper_root / "scripts/ops/agnes-chat-runtime-reconcile.py"
@@ -938,7 +1004,7 @@ def main():
                     "writers_stopped": True,
                     "configuration_sha256": state["configuration_sha256"],
                     "database_restore_verified": True,
-                    "migration_verified": config["mode"] != "native" or state["migration"]["verified_complete"],
+                    **migration_status,
                 }
             )
         )

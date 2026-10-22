@@ -23,7 +23,15 @@ function when(value: string | null | undefined) {
 }
 
 function errorText(error: unknown): string {
-  return error instanceof ApiError ? error.message : 'Something went wrong. Try again.'
+  if (!(error instanceof ApiError)) return 'Something went wrong. Try again.'
+  const detail = error.detail
+  if (detail && typeof detail === 'object' && 'message' in detail) {
+    const { message, hint } = detail as { message?: unknown; hint?: unknown }
+    if (typeof message === 'string' && message) {
+      return typeof hint === 'string' && hint ? `${message} ${hint}` : message
+    }
+  }
+  return error.message
 }
 
 export function useReportActionPage({
@@ -214,7 +222,7 @@ export function useReportActionPage({
       title: 'Task proposed by the report author',
       body: (
         <div className="tw:flex tw:flex-col tw:gap-2">
-          <CodeBlock code={preview.task ?? ''} label="Task proposed by the report author" />
+          <CodeBlock code={preview.task ?? ''} label="Task proposed by the report author" wrap />
           {inputsOf(preview).map((input) => (
             <FactList
               key={input.alias}
@@ -289,7 +297,7 @@ export function useReportActionPage({
           <Note tone="warn">This earlier run can&apos;t be loaded.</Note>
         ) : null}
         {prepare.isError && prepare.error instanceof ApiError && prepare.error.status === 409 ? (
-          <Note tone="warn">{prepare.error.message}</Note>
+          <Note tone="warn">{errorText(prepare.error)}</Note>
         ) : null}
       </>
     ),

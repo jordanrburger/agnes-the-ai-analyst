@@ -28,6 +28,7 @@ import { momentText } from '../../patterns/moment'
 import { toast } from '../../patterns/toast'
 import { CompletenessPanel } from '../admin-extraction/CompletenessPanel'
 import type { AdminDataSourcesClient } from './api'
+import { ShardPreviewDialog } from './SharePointSettings'
 import {
   EMPTY_RUN_NOW,
   STATUS_POLL_IDLE_MS,
@@ -122,6 +123,7 @@ export function SharePointOps({ source, client, api }: Props) {
   const [busy, setBusy] = useState(false)
   const [stopping, setStopping] = useState(false)
   const [completenessOpen, setCompletenessOpen] = useState(false)
+  const [shardsOpen, setShardsOpen] = useState(false)
 
   useEffect(() => {
     setRunNowOpen(false)
@@ -499,6 +501,9 @@ export function SharePointOps({ source, client, api }: Props) {
             </Checkbox>
           </FormGroup>
         ))}
+        <ButtonInline onClick={() => setShardsOpen(true)}>
+          Preview how this site will be split
+        </ButtonInline>
         <Collapsible>
           <Collapsible.Trigger asChild>
             <ButtonInline>Advanced</ButtonInline>
@@ -556,6 +561,13 @@ export function SharePointOps({ source, client, api }: Props) {
         }}
         onConfirm={cancelNow}
       />
+      {shardsOpen && (
+        <ShardPreviewDialog
+          client={client}
+          connectionId={id}
+          onClose={() => setShardsOpen(false)}
+        />
+      )}
       <CompletenessPanel
         api={api}
         row={

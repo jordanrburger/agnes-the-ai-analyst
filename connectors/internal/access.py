@@ -98,7 +98,7 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
         display_name="Agnes sessions",
         description=(
             "One row per Claude Code or chat session with activity counters and "
-            "summed token usage. You see your own sessions only (admins see all). "
+            "summed token usage. You see your own sessions only (an admin sees all from the browser or `agnes init --as-admin`). "
             "Server-side only — query with `agnes query`; there is no local copy."
         ),
         legacy_username_column="username",
@@ -139,7 +139,7 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
         display_name="Agnes telemetry events",
         description=(
             "One row per tool/skill/sub-agent/MCP/slash-command event from your own "
-            "sessions (admins see all users). No token columns — token usage lives "
+            "sessions (an admin sees all users from the browser or `agnes init --as-admin`). No token columns — token usage lives "
             "in agnes_sessions (per session) and agnes_turns (per turn). Server-side "
             "only; query with `agnes query`."
         ),
@@ -209,7 +209,7 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
         description=(
             "One row per assistant turn with its exact token usage incl. prompt "
             "cache, across Claude Code and every chat surface — your own rows only "
-            "(admins see all). The finest token granularity available; sums roll up "
+            "(an admin sees all from the browser or `agnes init --as-admin`). The finest token granularity available; sums roll up "
             "to agnes_sessions. Postgres-backed instances only. Server-side only; "
             "query with `agnes query`."
         ),
@@ -373,7 +373,7 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
         description=(
             "Problems, wrong answers, missing things and questions reported through "
             "'Report a problem', `agnes issue report` or the report_issue tool. "
-            "Own rows only — a reporter sees the issues they filed; admins see all. "
+            "Own rows only — a reporter sees the issues they filed; an admin sees all from the browser or `agnes init --as-admin`. "
             "Inside a chat sandbox this table is empty by design — an agent's "
             "restricted identity matches no reporter; use the report_issue / "
             "list_my_issues tools there instead. "
@@ -431,7 +431,7 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
         description=(
             "Public replies on issue reports — by the reporter or an admin. Own rows only: "
             "Empty inside a chat sandbox for the same reason as `agnes_issues`. "
-            "a reporter sees every comment on the issues they filed; admins see all. "
+            "a reporter sees every comment on the issues they filed; an admin sees all from the browser or `agnes init --as-admin`. "
             "Server-side only (Postgres backend); not synced by agnes pull."
         ),
         column_descriptions={
@@ -464,7 +464,7 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "builders, extraction, corporate memory and the rest — with the "
             "four token kinds, the USD cost as priced at write time and the "
             "ids that join it to a chat turn, a worker job or an exported "
-            "trace. Your own rows only (admins see all, except the calls made "
+            "trace. Your own rows only (an admin sees all from the browser or `agnes init --as-admin`, except the calls made "
             "for another person's own memory, which only that person sees). "
             "Postgres-backed instances only. Server-side only; query with `agnes query`."
         ),

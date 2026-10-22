@@ -1,0 +1,26 @@
+{
+  "items": [
+    {
+      "id": "zero-how-to-connect",
+      "label": "How do I connect our data?",
+      "icon": "doc",
+      "description": "What Agnes needs from your warehouse, and in what order",
+      "action": {
+        "kind": "prompt",
+        "text": "I am an admin setting this instance up and nothing is connected yet. Walk me through connecting our data: ask which system it lives in, then tell me what you need from me, what happens after the connection exists, and what I still have to do before anyone on my team can ask a question. Be concrete about the order."
+      },
+      "sources": []
+    },
+    {
+      "id": "zero-what-possible",
+      "label": "What will people be able to ask?",
+      "icon": "chat",
+      "description": "What Agnes can answer once data is connected",
+      "action": {
+        "kind": "prompt",
+        "text": "Nothing is connected here yet. Explain what my team will be able to ask you once our data is connected and shared — the kinds of questions you can answer well, and the kinds you cannot. Be honest about the limits."
+      },
+      "sources": []
+    }
+  ]
+}

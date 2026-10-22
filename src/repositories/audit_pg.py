@@ -27,6 +27,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
 from src.audit_context import (
+    apply_broker_replay_attribution,
     apply_view_as_attribution,
     auto_client_ip,
     auto_client_kind,
@@ -127,6 +128,7 @@ def insert_audit_row(
     if client_kind is None:
         client_kind = auto_client_kind()
     user_id, params = apply_view_as_attribution(user_id, params)
+    client_kind, params = apply_broker_replay_attribution(client_kind, params)
     entry_id = str(uuid.uuid4())
     conn.execute(
         sa.text(

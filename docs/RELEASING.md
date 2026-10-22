@@ -75,8 +75,9 @@ by `github-actions[bot]`, `devin-clean-approves.yml` excludes bots by design,
 and `main` requires an approving review — so an unnoticed cut waits for a
 human click indefinitely and every following cut waits behind it (#2330 sat
 nine days with 137 fragments stacked up). A cut PR is disposable and
-regenerable, so one open longer than **three days** is now closed by the next
-run, which then cuts fresh on current `main`. Nothing is lost: the
+regenerable while its version is untagged, so one open longer than **three days** is now closed by the next
+run, which then cuts fresh on current `main` (a back-merge of a released
+branch cut is never closed: the run refuses instead, see § Cutting on a release branch). Nothing is lost: the
 fragments it carried are still in `changelog.d/` and ride the replacement.
 
 ### The build stamps its own version — the cut is not in that path
@@ -381,9 +382,9 @@ most of `main` as `Train N: #…`; the hand-driven train is retired.
 - **The cut PR rides the same queue.** Queue it after the feature PRs you
   want in that version have landed. A fragment merged after the cut PR opened
   is a new file under `changelog.d/` and does not collide with the cut branch;
-  it rides the next cut. A cut PR that *does* conflict with `main` (one
+  it rides the next cut. A cut PR of an untagged version that *does* conflict with `main` (one
   cut before fragments existed, or a hand-edited `CHANGELOG.md`) is closed and
-  `daily-cut.yml` re-dispatched — never hand-resolved, since a hand-resolved
+  `daily-cut.yml` re-dispatched (a released back-merge is resolved instead, see § Cutting on a release branch) — never hand-resolved, since a hand-resolved
   cut is exactly the collision class the cut PR exists to prevent.
   `daily-cut.yml` will not open a second cut PR while one is open (it checks
   for the `release-cut` label first).
@@ -429,8 +430,10 @@ reviewed by and assigned to the owner, mentioning the culprit PR's author.
 Nothing is merged automatically, at most 4 revert PRs open per day, and a
 release-cut PR is never reverted by the bot.
 
-Slack, not an issue, carries the news, through the `CI_NIGHTLY_SLACK_WEBHOOK`
-secret (the nightly run's webhook), and only when the state of `main` changes:
+Slack, not an issue, carries the news, through the `POSTMERGE_SLACK_WEBHOOK`
+secret (an incoming webhook of the channel that should get these messages; when
+it is unset the nightly run's `CI_NIGHTLY_SLACK_WEBHOOK` is used), and only when
+the state of `main` changes:
 a message when `main` turned red (failing tests, the ones that passed on the
 re-run named as flaky, link to the run); a bisect result (culprit merge and PR
 with the revert PR link, or why none was opened: cap reached, release cut,
@@ -475,6 +478,45 @@ artifact; none available means the rule layer alone selects, and the step
 summary says so. The summary also names the selector, the selection size
 (files and test ids) and its share of the recorded runtime. Merge queue
 entries and pushes are not affected by this variable.
+
+### Cutting on a release branch: `release-branch-cut.yml`
+
+The alternative to the cut PR, for when the merge queue must not hold the release back. It tags
+the cut before its back-merge reaches `main`; everything else in this document that says a tag
+follows the merge describes the cut-PR path. The repairs under Post-merge: tag + Release apply to
+both, with `target` = the cut commit on `release/YYYY.W` for this path.
+`gh workflow run release-branch-cut.yml -f version=YYYY.W.P [-f commit=<main commit>]`:
+
+1. takes `main`'s head or the named commit, and refuses one without a successful `ci.yml` and
+   `frontend-gates.yml` run and a `release.yml` run whose `smoke-test` passed (a docs-only push
+   builds no image: pick the newest commit that has one);
+2. refuses while `release/YYYY.W` exists (one cut from `main` per week; a later fix of the week is
+   a patch on that branch, `release_cut.py --patch`) or a `release-cut` PR is open;
+3. runs `release_cut.py --version` on that commit and commits the cut;
+4. runs the full `ci.yml` on the cut commit from `ci/cut-vYYYY.W.P-autopilot` (the suffix keeps
+   `release.yml` from building a `:dev` image for it), and stops on anything but success;
+5. creates `release/YYYY.W` at the cut and dispatches `tag-release.yml` for it: tag, GitHub
+   Release, the `:vYYYY.W.P` build and its `smoke-test`;
+6. opens the back-merge PR `release-cut/vYYYY.W.P` into `main`, which `release-cut-approve.yml`
+   approves and a person queues like any cut PR. Nothing in the release waits for it, and its
+   merge tags nothing: `tag-release.yml` sees `vYYYY.W.P` on an ancestor of the merge and keeps it.
+
+While a released cut is not merged back, both this workflow and `daily-cut.yml` refuse to cut
+(`scripts/ci/unreconciled_release_cuts.sh`: a `v*` tag or a `release/*` branch that `main` does
+not contain and that holds a cut commit of this workflow, marked with a `Release-Branch-Cut:`
+trailer; the branch exists before the tag, so a run
+cancelled mid-publication still holds the lock). Never close a back-merge PR: its version is
+released, and its fragments would ship again. When one conflicts with `main`, merge `main` into
+`release-cut/vYYYY.W.P` and resolve there (the tagged cut stays its ancestor), then have a person
+approve it, since the resolution is outside what `release-cut-approve.yml` verifies.
+
+A run that stops after creating the release branch cannot be re-run (the branch exists).
+`release/YYYY.W` and `release-cut/vYYYY.W.P` both point at the cut commit: repair the tag with
+`gh workflow run tag-release.yml -f tag=vYYYY.W.P -f target=<that commit>` (and the image as
+under Post-merge below), then open the back-merge by hand:
+`gh pr create --base main --head release-cut/vYYYY.W.P --title "release: YYYY.W.P" --label release-cut`.
+`release-cut-approve.yml` approves only a bot-authored PR, so a hand-opened one needs a person's
+approval.
 
 ### Post-merge: tag + Release
 
@@ -758,8 +800,8 @@ re-run click, not a second push.
 - **Force-pushed and lost auto-merge?** GitHub *usually* preserves auto-merge
   across force-pushes for the same PR; if it cleared, just re-run
   `gh pr merge <N> --merge --auto` to re-queue it.
-- **A cut PR went stale (merge conflict against a newer `main`)?** Close the
-  stale cut PR and re-dispatch `daily-cut.yml` rather than resolving the
+- **A cut PR went stale (merge conflict against a newer `main`)?** If its version is not tagged, close the
+  stale cut PR and re-dispatch `daily-cut.yml`; a released back-merge is never closed (§ Cutting on a release branch) rather than resolving the
   conflict by hand (see § Landing PRs through the merge queue above).
   Closing the PR leaves its `release-cut/vX.Y.Z` branch behind on the
   remote; there is nothing to clean up first — the branch is workflow-owned,
