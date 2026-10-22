@@ -196,19 +196,15 @@ describe('meetings', () => {
 
 describe('titles', () => {
   it('keeps business acronyms upper case in Needs you titles', () => {
-    const item = inboxNeedItem({
+    const base = {
       id: 'i1',
       kind: 'metric_owner',
-      title: 'Campaign Roi Readout',
       reason: 'Review',
       created_at: '2026-10-21T07:00:00Z',
-    } as InboxItem)
-    expect(item.title).toBe('Campaign ROI Readout')
-    expect(inboxNeedItem({ ...item.item, title: 'q3 kpi and Mrr' } as InboxItem).title).toBe(
-      'Q3 KPI and MRR',
-    )
-    expect(inboxNeedItem({ ...item.item, title: 'McKinsey Roadmap' } as InboxItem).title).toBe(
-      'McKinsey Roadmap',
-    )
+    }
+    const titled = (title: string) => inboxNeedItem({ ...base, title } as InboxItem).title
+    expect(titled('Campaign Roi Readout')).toBe('Campaign ROI Readout')
+    expect(titled('q3 kpi and Mrr')).toBe('Q3 KPI and MRR')
+    expect(titled('McKinsey Roadmap')).toBe('McKinsey Roadmap')
   })
 })
