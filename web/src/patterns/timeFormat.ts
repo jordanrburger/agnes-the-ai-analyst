@@ -30,13 +30,27 @@ const absoluteFormat = new Intl.DateTimeFormat(undefined, {
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' })
 const utcDateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' })
 const exactFormat = new Intl.DateTimeFormat(undefined, {
-  dateStyle: 'full',
-  timeStyle: 'medium',
+  weekday: 'short',
+  day: 'numeric',
+  month: 'short',
+  year: 'numeric',
+  hour: 'numeric',
+  minute: '2-digit',
+  timeZoneName: 'short',
 })
-const utcFormat = new Intl.DateTimeFormat(undefined, {
-  dateStyle: 'medium',
-  timeStyle: 'medium',
+const utcTimeFormat = new Intl.DateTimeFormat(undefined, {
+  hour: 'numeric',
+  minute: '2-digit',
   timeZone: 'UTC',
+  timeZoneName: 'short',
+})
+const utcDayTimeFormat = new Intl.DateTimeFormat(undefined, {
+  day: 'numeric',
+  month: 'short',
+  hour: 'numeric',
+  minute: '2-digit',
+  timeZone: 'UTC',
+  timeZoneName: 'short',
 })
 const relativeFormat = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' })
 
@@ -81,7 +95,13 @@ export function formatExact(value: TimestampInput, options: { dateOnly?: boolean
   const date = parseTimestamp(value)
   if (!date) return ''
   if (options.dateOnly && isCalendarDate(value)) return utcDateFormat.format(date)
-  return `${exactFormat.format(date)} · ${utcFormat.format(date)} UTC`
+  const local = exactFormat.format(date)
+  if (date.getTimezoneOffset() === 0) return local
+  const utc =
+    date.getDate() === date.getUTCDate()
+      ? utcTimeFormat.format(date)
+      : utcDayTimeFormat.format(date)
+  return `${local} (${utc})`
 }
 
 function isCalendarDate(value: TimestampInput) {

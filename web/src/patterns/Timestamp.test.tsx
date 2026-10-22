@@ -1,9 +1,17 @@
 import { render, screen } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Timestamp } from './Timestamp'
 import { formatAbsolute, formatTimestamp, parseTimestamp } from './timeFormat'
 
 const now = new Date('2026-10-14T12:00:00Z')
+const originalZone = process.env.TZ
+
+async function exactIn(zone: string, value: string) {
+  process.env.TZ = zone
+  vi.resetModules()
+  const { formatExact } = await import('./timeFormat')
+  return formatExact(value)
+}
 
 describe('Timestamp', () => {
   it('shows a recent time relative', () => {
@@ -24,5 +32,31 @@ describe('Timestamp', () => {
     expect(parseTimestamp('not a date')).toBeNull()
     render(<Timestamp value="not a date" />)
     expect(screen.getByText('—')).toBeInTheDocument()
+  })
+
+  describe('exact time on hover', () => {
+    afterEach(() => {
+      process.env.TZ = originalZone
+      vi.resetModules()
+    })
+
+    it('names the local zone, adds UTC once, and drops the seconds', async () => {
+      const exact = await exactIn('Europe/Prague', '2026-10-15T10:46:22Z')
+      expect(exact).toMatch(/\(.*10:46.*UTC\)$/)
+      expect(exact.split('(')[0]).toMatch(/12:46/)
+      expect(exact).not.toMatch(/:22/)
+    })
+
+    it('gives the UTC day when it differs from the local one', async () => {
+      const [local, utc] = (await exactIn('Europe/Prague', '2026-10-15T23:30:00Z')).split('(')
+      expect(local).toMatch(/16/)
+      expect(utc).toMatch(/15/)
+    })
+
+    it('shows the time once when the local zone is UTC', async () => {
+      const exact = await exactIn('UTC', '2026-10-15T10:46:22Z')
+      expect(exact).not.toContain('(')
+      expect(exact.match(/10:46/g)).toHaveLength(1)
+    })
   })
 })
