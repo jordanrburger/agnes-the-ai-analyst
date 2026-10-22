@@ -77,6 +77,8 @@
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
   gap: 20px;
+}
+
 .catalog-grid {
   grid-template-columns: minmax(0, 1fr);
   gap: 0;
@@ -308,6 +310,7 @@
 
 @media (max-width: 640px) {
   :root div.index-cards.library-cards {
+    gap: 4px;
   }
 }
 
