@@ -122,6 +122,7 @@ from cli.commands.design_system import design_system_app
 from cli.commands.diagnose import diagnose_app
 from cli.commands.disk_info import disk_info_app
 from cli.commands.desktop import desktop_app
+from cli.commands.directory import directory_app
 from cli.commands.docs import docs_app
 from cli.commands.groups import groups_app
 from cli.commands.knowledge_repo import knowledge_repo_app
@@ -613,6 +614,7 @@ app.add_typer(graph_app, name="graph", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDG
 # written against the old name keep working. Remove with the 0166 view drop.
 app.add_typer(graph_app, name="facts", hidden=True)
 app.add_typer(docs_app, name="docs", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
+app.add_typer(directory_app, name="directory", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 app.add_typer(memory_app, name="memory", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 app.add_typer(knowledge_repo_app, name="knowledge-repo", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 app.add_typer(groups_app, name="groups", rich_help_panel=_PANEL_LIBRARY_STACK)

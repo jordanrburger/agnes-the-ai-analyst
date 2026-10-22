@@ -65,7 +65,7 @@ function validateSearch(raw: Record<string, unknown>): ItemsSearch {
 }
 
 function previewPath(userId: string): string {
-  return `/admin/access?lens=simulate&user=${encodeURIComponent(userId)}`
+  return `/admin/users/${encodeURIComponent(userId)}#library`
 }
 
 export const Route = createFileRoute('/admin/improvement/items/')({
@@ -194,8 +194,8 @@ function ItemsRoute() {
       notice={
         preview ? (
           <Note tone="neutral">
-            Opened from a person's access preview.{' '}
-            <AppLink href={previewPath(preview)}>Back to the preview</AppLink>
+            Opened from a person's Library preview.{' '}
+            <AppLink href={previewPath(preview)}>Back to the person</AppLink>
           </Note>
         ) : undefined
       }

@@ -47,14 +47,14 @@ export function emptyMessage({
       <>
         Nothing has been shared with you yet. This workspace does hold content, and data packages,
         memory and plugins reach people through a grant. You are that admin: grant a group on the
-        access page, then check the result with Simulate.
+        access page, then check the result on the person's page in People.
         {actions(
           <>
             <Button asChild variant="primary">
               <AppLink href="/admin/access">Grant access</AppLink>
             </Button>
             <Button asChild variant="secondary">
-              <AppLink href="/admin/access?lens=simulate">Simulate a person</AppLink>
+              <AppLink href="/admin/users">Check a person's access</AppLink>
             </Button>
           </>,
         )}

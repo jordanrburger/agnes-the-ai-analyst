@@ -18,7 +18,6 @@ address, and the login page advertises the SSO button anyway).
 
 from __future__ import annotations
 
-import re
 import secrets as _secrets
 from datetime import datetime, timezone
 
@@ -369,25 +368,11 @@ def test_setup_json_still_works_outside_forced_domains(forced_env):
 
 
 def _csrf_headers(client, session_token: str) -> dict:
-    resp = client.get("/_legacy/auth/password/change", headers={"Authorization": f"Bearer {session_token}"})
+    resp = client.get("/auth/password/change", headers={"Authorization": f"Bearer {session_token}"})
     assert resp.status_code == 200, resp.text
-    m = re.search(r'data-csrf="([^"]+)"', resp.text)
-    assert m, "no CSRF token embedded in the change-password page"
-    return {"X-CSRF-Token": m.group(1)}
-
-
-def test_change_page_shows_sso_state_for_forced_account(forced_env):
-    client, _ = forced_env
-    from app.auth.jwt import create_access_token
-
-    token = create_access_token("forced1", FORCED_EMAIL)
-    r = client.get("/_legacy/auth/password/change", headers={"Authorization": f"Bearer {token}"})
-    assert r.status_code == 200
-    # The account HOLDS a hash, but the door is forced shut — the page must
-    # render the single-sign-on state, not the change form. (The page's JS
-    # block renders unconditionally, so probe for the form field itself.)
-    assert "single sign-on" in r.text
-    assert 'name="current_password"' not in r.text
+    token = client.cookies.get("web_csrf")
+    assert token, resp.headers
+    return {"X-CSRF-Token": token}
 
 
 def test_change_refused_for_forced_account_with_correct_password(forced_env):

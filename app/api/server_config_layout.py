@@ -2100,6 +2100,29 @@ FIELDS: dict[str, _Field] = {
         "help": "A top-10 list of the most active people, visible to everyone.",
         "control": "toggle",
     },
+    "instance.activity_leaderboard_teams": {
+        "label": "Where the leaderboard's teams come from",
+        "area": "privacy",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "The team labels and the Teams panel of the leaderboard. Groups are the "
+        "instance's own groups; the directory is each person's unit from the import "
+        "an admin made with agnes admin directory import, and people it does not "
+        "know are shown as Not in the directory.",
+        "option_labels": {
+            "groups": ["Groups", "The instance's groups"],
+            "directory": ["Directory", "Each person's unit from the imported directory"],
+        },
+    },
+    "features.directory": {
+        "label": "Directory",
+        "area": "privacy",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "Lets admins import where people sit in the company, and lets everyone read one "
+        "person's card or one unit from the CLI and MCP. Off, the leaderboard takes its teams from groups.",
+        "control": "toggle",
+    },
     "features.telemetry_session_download": {
         "label": "Let people download their telemetry sessions",
         "area": "privacy",
@@ -3051,6 +3074,15 @@ FIELDS: dict[str, _Field] = {
         "help": "Lets chat sandboxes use Agnes's built-in tools; turn off to cut "
         "that access, including for chats already running.",
     },
+    "features.knowledge_search_relevance_floor": {
+        "label": "Hide weak search results",
+        "area": "knowledge",
+        "group": "Knowledge & memory",
+        "tier": "advanced",
+        "help": "Search returns only results that match the query, and shows each result's own score "
+        "instead of a 0 to 1 rescale per source.",
+        "control": "toggle",
+    },
     "features.mcp_passthrough_cap": {
         "label": "Shorten oversized MCP tool results",
         "area": "integrations",
@@ -3270,6 +3302,24 @@ FIELDS: dict[str, _Field] = {
         "group": "AI",
         "tier": "advanced",
         "help": "Queues every agent run, including quick ones, so a restart or crash can't lose it.",
+    },
+    "knowledge.retrieval.min_lexical": {
+        "label": "Search: words a result must match",
+        "area": "knowledge",
+        "group": "Knowledge & memory",
+        "tier": "advanced",
+        "control": "number",
+        "help": "From 0 to 1. Lower it if people miss documents they expect; raise it if unrelated results show up. "
+        "Only used while Hide weak search results is on.",
+    },
+    "knowledge.retrieval.min_cosine": {
+        "label": "Search: meaning a result must match",
+        "area": "knowledge",
+        "group": "Knowledge & memory",
+        "tier": "advanced",
+        "control": "number",
+        "help": "From 0 to 1. Lower it if people miss documents they expect; raise it if unrelated results show up. "
+        "Only used while Hide weak search results is on.",
     },
     "knowledge.packaging.max_chunks": {
         "label": "Largest collection to package",
@@ -3897,7 +3947,9 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
         ("push.apns.", "push.max_devices_per_user", "push.registrations_per_hour"),
         {"key": "push.apns.enabled", "values": [True]},
     ),
+    (("knowledge.retrieval.",), {"key": "features.knowledge_search_relevance_floor", "values": [True]}),
     (("wallet.",), {"key": "wallet.enabled", "values": [True]}),
+    (("instance.activity_leaderboard_teams",), {"key": "instance.activity_leaderboard", "values": [True]}),
     (("session_analysis.",), {"key": "session_analysis.enabled", "values": [True]}),
     (
         ("chat.durable_turn_lease_seconds", "chat.durable_turn_retention_days"),
