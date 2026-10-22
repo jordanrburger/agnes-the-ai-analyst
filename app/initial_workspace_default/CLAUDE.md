@@ -26,6 +26,8 @@ local (synced) or remote. Before computing a business metric, look up its
 canonical definition with `agnes catalog --metrics` and adapt that SQL rather
 than inventing your own.
 
+Write `AS` before every column alias: `CAST(x AS DATE) AS day`, not `CAST(x AS DATE) day`. DuckDB refuses an alias without AS when the name is one of its keywords, and many common alias names are keywords: `day`, `month`, `year`, `name`, `type`, `value`, `version`, `owner`.
+
 An open-ended or "current" period in the question — "this year", "this
 quarter", "this month", "YTD" — has no fixed end date of its own. Unless a
 metric definition, a glossary term, or the user's own words say otherwise,
