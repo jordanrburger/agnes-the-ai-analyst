@@ -104,7 +104,15 @@ function TimeColumn({ start, end, live }: { start: string; end?: string; live?: 
   )
 }
 
-export function NeedItemRow({ item, now }: { item: DayItem; now: Date }) {
+export function NeedItemRow({
+  item,
+  now,
+  opensRow = false,
+}: {
+  item: DayItem
+  now: Date
+  opensRow?: boolean
+}) {
   if (item.kind === 'meeting') {
     const join = canJoin(item, now) ? item.join : undefined
     return (
@@ -144,14 +152,25 @@ export function NeedItemRow({ item, now }: { item: DayItem; now: Date }) {
       ) : (
         <InboxMark kind="admin_queue" targetType={item.signal.key} size={40} />
       )
-    return (
+    const action = <ActionButton action={item.action} name={item.title} />
+    return opensRow ? (
+      <ListRow
+        size="large"
+        href={item.action.href}
+        mark={mark}
+        title={item.title}
+        sub={item.context}
+        clamp={1}
+        action={action}
+      />
+    ) : (
       <ListRow
         size="large"
         mark={mark}
         title={item.title}
         sub={item.context}
         clamp={1}
-        action={<ActionButton action={item.action} name={item.title} />}
+        action={action}
       />
     )
   }
@@ -176,14 +195,25 @@ export function NeedItemRow({ item, now }: { item: DayItem; now: Date }) {
         trailing={chevron}
       />
     )
-  return (
+  const action = <ActionButton action={item.action} name={item.title} />
+  return opensRow ? (
+    <ListRow
+      size="large"
+      href={item.action.href}
+      mark={mark}
+      title={item.title}
+      sub={item.context}
+      clamp={1}
+      action={action}
+    />
+  ) : (
     <ListRow
       size="large"
       mark={mark}
       title={item.title}
       sub={item.context}
       clamp={1}
-      action={<ActionButton action={item.action} name={item.title} />}
+      action={action}
     />
   )
 }
@@ -298,9 +328,9 @@ export function NeedsYouCard({
       )}
       {group.state === 'ready' && shown.length === 0 ? null : group.state === 'ready' ? (
         <>
-          <LandingList label="Needs you">
+          <LandingList label="Needs you" actions="hover">
             {shown.map((item) => (
-              <NeedItemRow key={item.id} item={item} now={now} />
+              <NeedItemRow key={item.id} item={item} now={now} opensRow />
             ))}
           </LandingList>
           {more.length > 0 && (

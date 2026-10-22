@@ -1147,6 +1147,29 @@
   flex-direction: column;
 }
 
+.landing-list[data-actions='hover'] :is(.list-row__action, .list-row__end) {
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.landing-list[data-actions='hover']
+  .list-row:is(:hover, :focus-within)
+  :is(.list-row__action, .list-row__end) {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .landing-list[data-actions='hover'] :is(.list-row__action, .list-row__end) {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .landing-list[data-actions='hover'] :is(.list-row__action, .list-row__end) {
+    transition: none;
+  }
+}
+
 .landing-list__more {
   align-self: flex-start;
   margin-top: 6px;

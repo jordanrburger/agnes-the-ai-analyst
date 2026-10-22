@@ -318,10 +318,12 @@ export function LandingArtifacts({
 export function LandingList({
   label,
   shown,
+  actions,
   children,
 }: {
   label: string
   shown?: number
+  actions?: 'hover'
   children: ReactNode[]
 }) {
   const id = useId()
@@ -329,7 +331,7 @@ export function LandingList({
   const hidden = shown === undefined ? 0 : Math.max(children.length - shown, 0)
   return (
     <>
-      <div id={id} className="landing-list" role="list" aria-label={label}>
+      <div id={id} className="landing-list" role="list" aria-label={label} data-actions={actions}>
         {(all || shown === undefined ? children : children.slice(0, shown)).map((child, index) => (
           <div key={index} role="listitem">
             {child}

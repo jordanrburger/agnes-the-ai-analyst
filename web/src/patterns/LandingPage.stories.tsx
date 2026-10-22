@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { Button } from '@keboola/design'
-import { BellRing } from '@keboola/design/icons'
+import { BellRing, ChevronRight } from '@keboola/design/icons'
 import { AskBar } from './AskBar'
 import {
   LandingBoard,
@@ -16,6 +16,7 @@ import {
   LandingSection,
   LandingSkeletonRows,
 } from './LandingPage'
+import { ListRow } from './ListRow'
 import { MetricTile, MetricTileAdd, MetricTileGrid, MetricTileSuggested } from './MetricTile'
 import { Note } from './Note'
 
@@ -269,6 +270,64 @@ export const EmptyAndLoadingCards: Story = {
         />
         <LandingCard title="Needs you" loading />
         <LandingSkeletonRows rows={2} />
+      </div>
+    ),
+  },
+}
+
+export const ListActionsOnHover: Story = {
+  parameters: {
+    docs: {
+      description: {
+        story:
+          'A list where every row carries a button: `actions="hover"` shows each button and chevron only while its row is hovered or focused, keeps their space so text never moves, and drops them on touch screens, where the row itself opens the item.',
+      },
+    },
+  },
+  args: {
+    children: (
+      <div style={{ display: 'grid', gap: 16, maxWidth: 560 }}>
+        <LandingCard title="Needs you" count={3}>
+          <LandingList label="Needs you" actions="hover">
+            {[
+              <ListRow
+                key="a"
+                size="large"
+                href="#"
+                title="Salesforce sign-in expired"
+                sub="Pipeline digest can’t read deals"
+                clamp={1}
+                action={
+                  <Button asChild variant="secondary" size="small">
+                    <a href="#">Reconnect</a>
+                  </Button>
+                }
+              />,
+              <ListRow
+                key="b"
+                size="large"
+                href="#"
+                title="Cash check wants to use a tool"
+                sub="Send email · waiting since 9:12"
+                clamp={1}
+                action={
+                  <Button asChild variant="secondary" size="small">
+                    <a href="#">Allow tool</a>
+                  </Button>
+                }
+              />,
+              <ListRow
+                key="c"
+                size="large"
+                href="#"
+                title="Churn scan finished"
+                sub="3 accounts flagged"
+                clamp={1}
+                trailing={<ChevronRight size={16} />}
+              />,
+            ]}
+          </LandingList>
+        </LandingCard>
       </div>
     ),
   },
