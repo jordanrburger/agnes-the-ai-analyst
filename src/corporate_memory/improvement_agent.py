@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from src.corporate_memory.scope import MemoryReader
+from src.corporate_memory.scope import ALL, MemoryReader
 
 import logging
 import time
@@ -25,7 +25,7 @@ from src.corporate_memory.improvement_decision import (
 )
 from src.corporate_memory.improvement_prompt import STATEMENT_FINDING, STATEMENT_RULE, collapse
 from src.corporate_memory.personal_capture import route_pending_personal
-from src.corporate_memory.policy import CONFLICT_AWARE_KEY, IMPROVEMENT_AGENT_ACTOR
+from src.corporate_memory.policy import CONFLICT_AWARE_KEY, IMPROVEMENT_AGENT_ACTOR, SCOPE_KEEPING_ACTIONS
 from src.corporate_memory.retrieval import Candidate, CandidateIndex, load_candidates, load_rejected_candidates
 from src.corporate_memory.checks import checks_disabled_reason
 from src.corporate_memory.review import auto_apply_if_allowed
@@ -42,6 +42,7 @@ from src.knowledge_directive_scan import scan_for_agent_directives
 from src.repositories import (
     improvement_proposals_repo,
     memory_domains_repo,
+    memory_items_repo,
     memory_signals_repo,
     resource_grants_repo,
     resource_source_tags_repo,
@@ -134,6 +135,13 @@ def _gap_route(decision: Decision, entities: list[str]) -> dict[str, Any]:
     return {"gap_kind": GAP_FIX, "metric_id": metric_id_for_entities(entities)}
 
 
+def _proposed_scope(decision: Decision) -> str:
+    if decision.action not in SCOPE_KEEPING_ACTIONS or not decision.target_id:
+        return ALL
+    target = memory_items_repo().get(decision.target_id, reader=MemoryReader.organisation())
+    return str(target["scope"]) if target else ALL
+
+
 def _connection_domain_ids(connection_id: str) -> list[str]:
     tags = resource_source_tags_repo().list_for_source(connection_id)
     return [t["resource_id"] for t in tags if t["resource_type"] == MEMORY_DOMAIN_RESOURCE]
@@ -220,7 +228,7 @@ class _Run:
             "title": decision.title,
             "statement": decision.statement,
             "entities": _entities(signal),
-            "scope": "all",
+            "scope": _proposed_scope(decision),
             "audience_hint": signal.get("audience_hint"),
             "domain_ids": domain_ids,
             "conflict_item_ids": list(decision.conflict_item_ids),

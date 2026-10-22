@@ -168,27 +168,6 @@ def test_the_holders_entry_is_lit_on_its_own_page(seeded_app, super_admin_on):
     assert 'class="rail-i on"' not in rail.split('href="/admin/session-analysis"', 1)[0].rsplit("<a ", 1)[1]
 
 
-def test_the_legacy_twins_of_the_restricted_pages_need_the_right(seeded_app, super_admin_on):
-    twins = {
-        "/_legacy/admin/sessions": "transcript_access_required",
-        "/_legacy/admin/session-analysis": "transcript_access_required",
-        "/_legacy/admin/sessions/someone/chat-1.jsonl": "transcript_access_required",
-        "/_legacy/admin/activity": "audit_log_access_required",
-    }
-    client = seeded_app["client"]
-    headers = {"Authorization": f"Bearer {seeded_app['admin_token']}", "Accept": "application/json"}
-    assert {path: client.get(path, headers=headers).status_code for path in twins} == dict.fromkeys(twins, 200)
-
-    super_admin_on([ROOT_EMAIL])
-    for path, detail in twins.items():
-        refused = client.get(path, headers=headers)
-        assert refused.status_code == 403, path
-        assert refused.json()["detail"] == detail, path
-
-    _hold_right("admin1", ResourceType.TRANSCRIPT_ACCESS, ResourceType.AUDIT_LOG_ACCESS)
-    assert {path: client.get(path, headers=headers).status_code for path in twins} == dict.fromkeys(twins, 200)
-
-
 def test_a_user_without_a_right_gets_no_entries(seeded_app, super_admin_on):
     super_admin_on([ROOT_EMAIL])
 

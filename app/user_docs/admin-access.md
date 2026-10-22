@@ -121,10 +121,10 @@ If any of a person's grants is Automatic, Automatic wins.
 
 ## Check before you tell someone: Simulate a person
 
-Open [Access in simulate mode](/admin/access?lens=simulate) and pick a
-person. {{ brand }} walks their groups, the grants those groups hold and
-each tier. It shows exactly what they get and names what is **not** shared
-with them. This is the fastest way to answer "why can't Maria see the
+Open [People](/admin/users) and pick the person. Their page walks their
+groups, the grants those groups hold and each tier (**Effective access** and
+**What their Library shows**). It shows exactly what they get and names what
+is **not** shared with them. This is the fastest way to answer "why can't Maria see the
 revenue package?"
 
 To go one step further, **View a page as them** opens {{ brand }} with that
@@ -177,6 +177,10 @@ their effective access and their access tokens, so you can offboard someone
 from one place. The same page lets you correct the person's display name.
 Accounts are deactivated from [People](/admin/users). To review personal
 access tokens across the whole instance, open [Tokens](/admin/tokens).
+A service account that {{ brand }}'s operator has protected cannot be
+deactivated, deleted or removed from a group from here: the change is refused
+as a protected identity. Its tokens and what its groups grant stay yours to
+change. Ask your operator if the account has to go.
 Memberships synced from your directory are removed at the source, as
 described above. With super admin mode on, a super admin, or anyone who holds
 Transcript access or Audit log access, can be reset, deleted, deactivated or
@@ -321,7 +325,7 @@ only through the grants of your other groups.
   Transcript access and Audit log access to the small groups that need them,
   so reading people's conversations stays a decision somebody made.
 - **Simulate before you promise.** Run [Simulate a
-  person](/admin/access?lens=simulate) before you tell anyone they have
+  person](/admin/users) before you tell anyone they have
   access, and again when they report that something is missing.
 - **Give policied tables their own package.** Share it only with the groups
   the policy is written for. Then someone outside those groups is refused

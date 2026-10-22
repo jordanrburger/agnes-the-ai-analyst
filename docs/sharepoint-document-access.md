@@ -100,24 +100,25 @@ not yet follow each person's SharePoint permissions in every case:
 - **Paused admin mode** — #4737 "Paused admin mode is ignored outside memory
   delivery (is_user_admin skips elevation_paused)". An admin who paused admin
   mode still gets the admin bypass.
-- **Memory review.** Curators and admins see the text of memory proposals and
+- **Memory review** — #4063, [sixth to eighth case](https://github.com/keboola/agnes-the-ai-analyst/issues/4063#issuecomment-6336285729). Curators and admins see the text of memory proposals and
   items, with their history and evidence, without the document check. A
   proposal that contradicts existing items copies their text into a decision
   request for the domain's owners and voters. The note counts in "remembered
   notes" notifications and in the admin summary count all notes.
-- **Copies.** A chat file saved to the Library and a collection file
+- **Copies** — #4063, [ninth case](https://github.com/keboola/agnes-the-ai-analyst/issues/4063#issuecomment-6336285729), already decided in the #3787 design (D17). A chat file saved to the Library and a collection file
   published as an artifact are new content with their own access. Agnes does
   not record which SharePoint documents they came from; the person who saves
   or publishes the copy is responsible for who can read it.
-- **Admin views of conversations.** Session transcripts, session analysis and
+- **Admin views of conversations** — #4063, [third case, extended](https://github.com/keboola/agnes-the-ai-analyst/issues/4063#issuecomment-6336285729). Session transcripts, session analysis and
   the conversation export are admin-only (with super admin mode on, they need
   Transcript access instead), and they show tool results with document
   passages without the document check, also to a reader whose credential is
   limited to the data stack.
-- **Collection details.** A person who can read one document of a collection
+- **Collection details** — #5243 "SharePoint: collection details and file actions check
+  documents". A person who can read one document of a collection
   sees its name, description and the full list of SharePoint folders it
   covers, including folders with no document they can read.
-- **Moving, deleting or re-ingesting a single file** needs only access to
+- **Moving, deleting or re-ingesting a single file** — #5243. It needs only access to
   the collection, not to the document, for a person who knows the file's id.
   Reindexing a folder is different: it needs a readable file in the folder
   and access to the folder in SharePoint.

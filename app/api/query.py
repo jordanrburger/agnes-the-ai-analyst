@@ -41,6 +41,7 @@ from connectors.internal.access import (
     InternalAccessError,
     execute_internal_query,
     find_internal_refs,
+    is_aggregate_table,
     is_internal_table,
 )
 from src.access_policy import (
@@ -1001,9 +1002,9 @@ def _scoped_internal_refs(user, conn, internal_refs: list[str]) -> list[str]:
 
 
 def _internal_row_scope(internal_refs: list[str]) -> dict | None:
-    if not internal_refs:
+    ids = [i for i in dict.fromkeys(internal_refs) if not is_aggregate_table(i)]
+    if not ids:
         return None
-    ids = list(dict.fromkeys(internal_refs))
     names = ", ".join(f"'{i}'" for i in ids)
     return {
         "policied_tables": ids,
@@ -2293,6 +2294,13 @@ def _catalog_request_prelude(
     internal_refs = find_internal_refs(request.sql)
     if internal_refs:
         parsed = local_gate.enforce()
+        if isinstance(user, PRINCIPAL_TYPES):
+            for _rid in internal_refs:
+                if is_aggregate_table(_rid):
+                    raise HTTPException(
+                        status_code=403,
+                        detail=f"Table '{_rid}' is not available to chat and agent sessions.",
+                    )
         # Principals are skipped deliberately (spec §2 carve-out — see
         # `src.rbac.can_access_table`): they have no stack, and
         # `_run_internal_query` binds them to an identity shim that matches

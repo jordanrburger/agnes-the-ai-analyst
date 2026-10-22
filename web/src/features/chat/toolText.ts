@@ -1,0 +1,206 @@
+import type { JsonValue } from '../../api/chatFrames'
+import { maskSecrets, maskSecretText } from './secretMask'
+
+export const ARGS_PREVIEW_CHARS = 4000
+export const TEXT_PREVIEW_CHARS = 280
+export const TABLE_PREVIEW_ROWS = 5
+export const TABLE_MAX_ROWS = 500
+const ERROR_LINE_CHARS = 300
+
+export type ResultRow = Record<string, JsonValue>
+
+export type ResultView =
+  | { kind: 'none' }
+  | { kind: 'error'; text: string }
+  | { kind: 'table'; columns: string[]; rows: ResultRow[] }
+  | { kind: 'console'; text: string }
+  | { kind: 'markdown'; text: string }
+  | { kind: 'json'; text: string }
+
+export interface ArgPanel {
+  label: string
+  code: string
+}
+
+export interface ConnectTarget {
+  label: string
+  href: string
+}
+
+const CONSOLE_TABLE = /[─-╿]/
+const STEP_ERROR_PREFIX = /^(error executing tool \S+:|error:|\d{3} [a-z ]+ —|[a-z ]*error:)\s*/i
+const NOT_CONNECTED =
+  /You are not connected to '([^']+)'\..*?\/(?:settings|me)\/connections\?source=([A-Za-z0-9_.:-]+)/
+const UNFORMATTED_COLUMN = /(^|_)(id|year|yr|code|zip|postcode|phone)s?($|_)/i
+const NUMBER_FORMAT = new Intl.NumberFormat(undefined, { maximumFractionDigits: 20 })
+
+const isRecord = (value: JsonValue | undefined): value is Record<string, JsonValue> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+const envelopeText = (value: JsonValue): string | null => {
+  if (!isRecord(value) || !Array.isArray(value.content)) return null
+  const texts = value.content.flatMap((item) =>
+    isRecord(item) && item.type === 'text' && typeof item.text === 'string' ? [item.text] : [],
+  )
+  return texts.length > 0 ? texts.join('\n') : null
+}
+
+const parseJson = (text: string): JsonValue | undefined => {
+  const trimmed = text.trim()
+  if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return undefined
+  try {
+    const parsed: JsonValue = JSON.parse(trimmed)
+    return parsed
+  } catch {
+    return undefined
+  }
+}
+
+const unwrapped = (result: JsonValue): JsonValue => {
+  const text = typeof result === 'string' ? result : envelopeText(result)
+  return text === null ? result : (parseJson(text) ?? text)
+}
+
+const resultString = (result: JsonValue | undefined): string => {
+  if (result === undefined || result === null) return ''
+  const value = unwrapped(result)
+  return typeof value === 'string' ? value : ''
+}
+
+const keyedRows = (value: JsonValue): ResultRow[] | null => {
+  if (Array.isArray(value)) {
+    return value.length > 0 && value.every(isRecord) ? value.filter(isRecord) : null
+  }
+  if (!isRecord(value)) return null
+  if (Array.isArray(value.columns) && Array.isArray(value.rows)) {
+    const columns = value.columns.map((c) => (typeof c === 'string' ? c : JSON.stringify(c)))
+    return value.rows
+      .filter(Array.isArray)
+      .map((row) => Object.fromEntries(columns.map((c, i) => [c, row[i] ?? null])))
+  }
+  if (Array.isArray(value.data) && value.data.length > 0 && value.data.every(isRecord)) {
+    return value.data.filter(isRecord)
+  }
+  return null
+}
+
+const tableOf = (value: JsonValue): ResultView | null => {
+  const rows = keyedRows(value)
+  const first = rows?.[0]
+  if (!rows || !first) return null
+  const columns =
+    isRecord(value) && Array.isArray(value.columns)
+      ? value.columns.map((c) => (typeof c === 'string' ? c : JSON.stringify(c)))
+      : Object.keys(first)
+  return columns.length > 0 ? { kind: 'table', columns, rows } : null
+}
+
+export const resultView = (result: JsonValue | undefined, isError = false): ResultView => {
+  if (result === undefined || result === null || result === '') return { kind: 'none' }
+  const value = unwrapped(result)
+  if (typeof value === 'string') {
+    const text = maskSecretText(value)
+    if (!text.trim()) return { kind: 'none' }
+    if (isError) return { kind: 'error', text }
+    if (CONSOLE_TABLE.test(text)) return { kind: 'console', text: text.replace(/\s+$/, '') }
+    return { kind: 'markdown', text }
+  }
+  const masked = maskSecrets(value)
+  return tableOf(masked) ?? { kind: 'json', text: JSON.stringify(masked, null, 2) }
+}
+
+const cellText = (column: string, value: JsonValue | undefined): string => {
+  if (value === null || value === undefined) return ''
+  if (typeof value === 'number' && Number.isFinite(value) && !UNFORMATTED_COLUMN.test(column)) {
+    return value !== 0 && Math.abs(value) < 1e-6 ? String(value) : NUMBER_FORMAT.format(value)
+  }
+  return typeof value === 'string' ? value : JSON.stringify(value)
+}
+
+const escapeCell = (text: string) => text.replace(/\|/g, '\\|').replace(/\r?\n/g, ' ')
+
+export const tableMarkdown = (columns: readonly string[], rows: readonly ResultRow[]): string =>
+  [
+    `| ${columns.map(escapeCell).join(' | ')} |`,
+    `| ${columns.map(() => '---').join(' | ')} |`,
+    ...rows.map((row) => `| ${columns.map((c) => escapeCell(cellText(c, row[c]))).join(' | ')} |`),
+  ].join('\n')
+
+export const semanticWarnings = (result: JsonValue | undefined): string => {
+  if (result === undefined || result === null) return ''
+  const value = unwrapped(result)
+  if (!isRecord(value)) return ''
+  const validation = value.semantic_validation
+  if (!isRecord(validation) || !Array.isArray(validation.warnings)) return ''
+  return validation.warnings.filter((w) => typeof w === 'string').join(' ')
+}
+
+const jsonText = (value: JsonValue) => JSON.stringify(maskSecrets(value), null, 2)
+
+export const argPanels = (args: Record<string, JsonValue>): ArgPanel[] => {
+  const code = (['command', 'sql'] as const).flatMap((key) => {
+    const value = args[key]
+    return typeof value === 'string' && value.trim()
+      ? [
+          {
+            key,
+            panel: { label: key === 'command' ? 'Command' : 'SQL', code: maskSecretText(value) },
+          },
+        ]
+      : []
+  })
+  const taken = new Set<string>(code.map((c) => c.key))
+  const rest = Object.fromEntries(Object.entries(args).filter(([key]) => !taken.has(key)))
+  const restPanel =
+    Object.keys(rest).length > 0 || code.length === 0
+      ? Object.keys(args).length === 0
+        ? []
+        : [{ label: code.length > 0 ? 'Other args' : 'Args', code: jsonText(rest) }]
+      : []
+  return [...code.map((c) => c.panel), ...restPanel]
+}
+
+export const argsText = (args: Record<string, JsonValue>): string =>
+  Object.keys(args).length === 0 ? '' : jsonText(args)
+
+export const looksLikeToolError = (result: JsonValue | undefined): boolean => {
+  if (typeof result === 'string')
+    return /^(error|traceback)/.test(result.slice(0, 12).trim().toLowerCase())
+  if (!isRecord(result)) return false
+  return result.is_error === true || (typeof result.error === 'string' && result.error !== '')
+}
+
+export const notConnectedTarget = (result: JsonValue | undefined): ConnectTarget | null => {
+  const match = NOT_CONNECTED.exec(resultString(result))
+  if (!match?.[1] || !match[2]) return null
+  return {
+    label: match[1],
+    href: `/library?view=connections&sel=${encodeURIComponent(`mcp_source:${match[2]}`)}`,
+  }
+}
+
+export const plainStepError = (line: string): string => {
+  let text = line
+  for (let pass = 0; pass < 6; pass += 1) {
+    const next = text.replace(STEP_ERROR_PREFIX, '')
+    if (next === text) break
+    text = next
+  }
+  if (!text.trim()) return line
+  return text.charAt(0).toUpperCase() + text.slice(1)
+}
+
+export const errorLine = (result: JsonValue | undefined): string => {
+  const target = notConnectedTarget(result)
+  if (target) return `${target.label} isn't connected for you yet.`
+  const first = resultString(result).trim().split('\n')[0] ?? ''
+  return first ? plainStepError(maskSecretText(first)).slice(0, ERROR_LINE_CHARS) : ''
+}
+
+export const isFailedResult = (
+  isError: boolean | null | undefined,
+  result: JsonValue | undefined,
+): boolean =>
+  isError === true ||
+  (isError !== false && looksLikeToolError(result)) ||
+  notConnectedTarget(result) !== null

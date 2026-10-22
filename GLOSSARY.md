@@ -879,6 +879,18 @@ _Avoid_: Permission, entitlement, allow-list entry
 A curated plugin in a person's stack that the served marketplace does not deliver to them, because no Grant for any of their groups reaches it, or the plugin is disabled, removed or not synced. Shown as *Subscribed, not delivered* with the reason. Adding a plugin no Grant reaches is refused, so one is left from before that check or from a Grant that went away.
 _Avoid_: Orphan subscription, phantom install
 
+**Protected Identity**:
+A service account its instance's operator has marked so that an admin cannot deactivate it, delete it or remove it from a Group. Only its existence is protected: an admin can still change its tokens and what its Groups grant. Only someone with a shell on the host can set or clear the mark; no admin page, command or tool can.
+_Avoid_: Locked account, managed account, system account, immutable account
+
+**Maintainer**:
+Keboola-side staff, a person or a service account, who read an instance's Ops Tables without being an admin. A Maintainer is a member of the Maintainer group, which an admin fills; membership gives no admin power and no per-person tables. A Maintainer is not an Operator: the Operator is whoever runs the host.
+_Avoid_: Support user, staff, ops user
+
+**Ops Tables**:
+The tables of instance-wide operating numbers a Maintainer reads: spend and errors, session outcomes, tool and action counts, extraction runs, issue counts and people counts, as totals per day over recent weeks, plus lists of the most recent calls, sessions and failures with their opaque ids, and counts of analysed conversations and of the memory loop. They have no account id, e-mail, prompt, message, title, body or query-text column. On an instance with one active person a day's numbers are that person's numbers, and text labels pass a short identifier-like filter, some of them reported by clients. No one reads them through chat or an agent.
+_Avoid_: Admin tables, metrics tables, health tables, fleet tables
+
 **Membership Mode**:
 How a Group Source reads memberships: per user (ask the directory which groups each person is in) or per group (find the groups whose names start with a chosen prefix and read their members). Per user is the default.
 _Avoid_: Sync mode
@@ -927,9 +939,21 @@ _Avoid_: Provider type, SSO mode, IdP flavour
 How one of a shared agent's connections signs in when someone other than its owner chats with the agent, for a connection where each person signs in with their own login: each person with their own sign-in (the default), with the owner's sign-in, or only for the owner. A connection with one login for everyone, and a token stored for the agent itself, have no Sign-in Mode. It decides only whose login a call uses: whether the person may use a tool at all depends on both their own groups' grants and the owner's.
 _Avoid_: Owner credentials, borrowed login, delegated auth, credential sharing
 
+**Operator**:
+Whoever runs the host an instance runs on and holds its keys: the organization itself on its own infrastructure, or the company that hosts the instance for it. An Operator acts on the host and an Admin acts inside Agnes. An Operator is not by that fact a Maintainer: a Maintainer is a member of the Maintainer group, which an Operator typically reaches through a service account.
+_Avoid_: Vendor, host admin, sysadmin
+
 ## Administration
 
 How an admin shapes the instance itself, apart from who may reach what.
+
+**Directory**:
+What Agnes knows about where people sit in the company: each person's Unit and the units above it, who they report to and their title, as an admin imported it from a source. It describes the organization and never changes who may reach what. A person the directory does not know is "Not in the directory".
+_Avoid_: Org snapshot, org chart (a drawing of it), HR data, org sync
+
+**Unit**:
+One part of the company a person belongs to, named as the Directory's source names it (a team, a department, a division), with the units above it as its path. A person has one unit; the Activity center groups people by it when an admin chooses the directory as the source of teams.
+_Avoid_: Team (ambiguous with a Chat Channel's members), group (the access concept), org unit, tribe, squad
 
 **Instance settings**:
 The admin page where an admin sets how this instance looks and behaves: its name and logo, sign-in, limits, feature switches and the connections it uses. Most changes apply as soon as they are saved, and the page says when one needs a restart.

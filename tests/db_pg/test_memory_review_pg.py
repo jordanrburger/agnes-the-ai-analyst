@@ -554,3 +554,83 @@ def test_an_unexpected_action_is_refused_rather_than_applied_as_an_update(store,
     assert (excinfo.value.code, excinfo.value.status) == ("unsupported_action", 422)
     assert items.count(reader=MemoryReader.organisation()) == 0
     assert proposals.get("prop_odd", reader=MemoryReader.organisation())["status"] == "unverified"
+
+
+def test_an_auto_update_never_widens_a_group_item(store, monkeypatch, pg_engine_with_schema):
+    import sqlalchemy as sa
+
+    from src.corporate_memory import review
+    from src.repositories import user_groups_repo
+
+    proposals, items = store
+    sales = user_groups_repo().create("Sales")["id"]
+    items.create_item(
+        item_id="mem_sales",
+        title="discounts",
+        statement="Discounts above 10% need the CFO.",
+        entities=[],
+        scope=f"group:{sales}",
+        domain_ids=["md_finance"],
+        provenance="proposal",
+        proposal_id=None,
+        created_by="u1",
+    )
+    monkeypatch.setattr(
+        review,
+        "get_memory_config",
+        lambda: {"enabled": True, "approval_policy": "auto", "min_distinct_users": 1},
+    )
+    statement = "Discounts above 12% need the CFO."
+    proposal = proposals.create(
+        action="update",
+        subject="discounts",
+        target_id="mem_sales",
+        payload=_payload(title="discounts", statement=statement, entities=[], conflict_aware=True),
+        created_by="improvement-agent",
+        evidence=[
+            {"evidence_kind": "signal", "source": "chat", "thread_id": "c1", "user_id": "u1", "statement": statement}
+        ],
+    )
+    with pg_engine_with_schema.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE improvement_proposals SET status = 'verified' WHERE id = :id"), {"id": proposal["id"]}
+        )
+
+    assert review.auto_apply_if_allowed(proposal["id"]) is None
+    item = items.get("mem_sales", reader=MemoryReader.organisation())
+    assert (item["statement"], item["scope"]) == ("Discounts above 10% need the CFO.", f"group:{sales}")
+    assert proposals.get(proposal["id"], reader=MemoryReader.organisation())["status"] == "verified"
+
+
+def test_only_an_admin_widens_a_group_item_and_a_curator_may_keep_it_in_the_group(store):
+    from src.corporate_memory.review import ReviewError, decide
+    from src.repositories import user_groups_repo
+
+    proposals, items = store
+    sales = f"group:{user_groups_repo().create('Sales')['id']}"
+    for item_id in ("mem_a", "mem_b"):
+        items.create_item(
+            item_id=item_id,
+            title="discounts",
+            statement="Discounts above 10% need the CFO.",
+            entities=[],
+            scope=sales,
+            domain_ids=["md_finance"],
+            provenance="proposal",
+            proposal_id=None,
+            created_by="u1",
+        )
+    update = {"title": "discounts", "statement": "Discounts above 12% need the CFO.", "entities": []}
+    first = proposals.create(action="update", subject="discounts", target_id="mem_a", payload=_payload(**update))
+
+    with pytest.raises(ReviewError) as refused:
+        decide(first["id"], decision="approve", actor_id="curator1", curated={"md_finance"})
+    assert (refused.value.code, refused.value.status) == ("widening_needs_admin", 403)
+    assert items.get("mem_a", reader=MemoryReader.organisation())["scope"] == sales
+
+    kept = decide(first["id"], decision="approve", actor_id="curator1", curated={"md_finance"}, edits={"scope": sales})
+    assert (kept["item"]["scope"], kept["widened_from"]) == (sales, None)
+
+    second = proposals.create(action="update", subject="discounts", target_id="mem_b", payload=_payload(**update))
+    widened = decide(second["id"], decision="approve", actor_id="admin1")
+    assert (widened["item"]["scope"], widened["widened_from"]) == ("all", sales)

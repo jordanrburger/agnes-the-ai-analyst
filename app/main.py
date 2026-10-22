@@ -21,6 +21,7 @@ from src.repositories import (
     users_repo,
 )
 from src.service_accounts import (
+    ProtectedIdentityError,
     ServiceAccountAdminGroupForbidden,
     ServiceAccountInteractiveLoginError,
 )
@@ -640,6 +641,8 @@ from app.api.admin_extraction import router as admin_extraction_router
 from app.api.admin_graph import legacy_router as admin_graph_legacy_router
 from app.api.admin_graph import router as admin_graph_router
 from app.api.admin_group_sources import router as admin_group_sources_router
+from app.api.admin_directory import router as admin_directory_router
+from app.api.directory import router as directory_router
 from app.api.admin_group_sources_entra import router as admin_group_sources_entra_router
 from app.api.admin_jira_secrets import router as admin_jira_secrets_router
 from app.api.admin_kai_e2b_key import router as admin_kai_e2b_key_router
@@ -902,7 +905,6 @@ from app.auth.router import router as auth_router
 from app.instance_config import get_slack_transport
 from app.marketplace_server.git_router import router as marketplace_git_router
 from app.marketplace_server.router import router as marketplace_server_router
-from app.web.router import apps_web_router as data_apps_web_router
 from app.web.router import router as web_router
 from app.web.spa import anchor_literal_routes, anchor_param_routes, spa_router
 from services.slack_bot.socket_mode_client import (
@@ -3696,7 +3698,6 @@ def create_app() -> FastAPI:
     from app.auth.providers.google import router as google_auth_router
     from app.auth.providers.keboola import router as keboola_auth_router
     from app.auth.providers.microsoft import router as microsoft_auth_router
-    from app.auth.providers.password import legacy_router as password_legacy_router
     from app.auth.providers.password import router as password_auth_router
     from app.auth.providers.sso import router as sso_auth_router
 
@@ -3704,7 +3705,6 @@ def create_app() -> FastAPI:
     app.include_router(auth_router)
     app.include_router(google_auth_router)
     app.include_router(password_auth_router)
-    app.include_router(password_legacy_router)
     app.include_router(email_auth_router)  # Always register, check availability per-request
     app.include_router(keboola_auth_router)  # Always register, availability + allowlist per-request
     app.include_router(microsoft_auth_router)  # Always register, availability + allowlist per-request
@@ -3836,6 +3836,8 @@ def create_app() -> FastAPI:
     app.include_router(admin_jira_secrets_router)
     app.include_router(admin_sso_router)
     app.include_router(admin_group_sources_router)
+    app.include_router(admin_directory_router)
+    app.include_router(directory_router)
     app.include_router(admin_group_sources_entra_router)
     app.include_router(source_connections_admin_router)
     app.include_router(admin_sharepoint_router)
@@ -4055,15 +4057,6 @@ def create_app() -> FastAPI:
     app.include_router(data_apps_collaborators_router)
     app.include_router(data_apps_deployments_router)
     app.include_router(data_apps_usage_router)
-
-    # Web UI for hosted data apps: GET /apps (list) + GET /apps/detail/{slug}
-    # (detail) — see app/web/router.py's `apps_web_router`. MUST be
-    # registered BEFORE data_apps_proxy_router below: Starlette matches
-    # routes in registration-list order (not by specificity), and the
-    # proxy's catch-all `/apps/{slug}/{path:path}` would otherwise swallow
-    # `/apps/detail/<slug>` as slug="detail", path="<slug>" before these
-    # literal routes ever got a look.
-    app.include_router(data_apps_web_router)
 
     # Ingress proxy for hosted data apps: /apps/{slug}/... (+ the matching
     # websocket bridge) — auth-gated stream proxy, wake-on-request, and the
@@ -4538,6 +4531,30 @@ def create_app() -> FastAPI:
             content={
                 "detail": str(exc),
                 "error": "service_account_admin_forbidden",
+            },
+        )
+
+    @app.exception_handler(ProtectedIdentityError)
+    async def _protected_identity_handler(request, exc: ProtectedIdentityError):
+        from src import audit_helpers
+
+        actor_id, _email = audit_helpers.identity_for_audit(getattr(request.state, "user", None))
+        route = request.scope.get("route")
+        audit_helpers.log_safe(
+            user_id=actor_id,
+            action="identity.protected_refused",
+            resource=f"user:{exc.user_id}",
+            params={
+                "attempted": exc.action,
+                "route": f"{request.method} {getattr(route, 'path', None) or request.url.path}",
+            },
+        )
+        return JSONResponse(
+            status_code=409,
+            content={
+                "detail": "This account is a protected identity managed by the instance operator; "
+                "the change was refused. Contact your operator.",
+                "error": "protected_identity",
             },
         )
 

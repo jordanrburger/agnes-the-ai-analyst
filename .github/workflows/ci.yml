@@ -75,7 +75,7 @@ concurrency:
 
 jobs:
   decide:
-    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-2gb-05cpu' || 'ubuntu-latest' }}
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu' || 'ubuntu-latest' }}
     permissions:
       contents: read
       actions: read
@@ -159,7 +159,7 @@ jobs:
               if [ "$FULL_CI_LABEL" = true ]; then
                 echo "the full-ci label asks for the full suite"
               else
-                scope+=(--impacted --selector "$PR_SELECTION" --also-file "$RUNNER_TEMP/retest.txt")
+                scope+=(--impacted --selector "$PR_SELECTION" --sample-hot-scopes --also-file "$RUNNER_TEMP/retest.txt")
                 if [ -n "$COVERAGE_MAP" ]; then
                   scope+=(--coverage-map "$COVERAGE_MAP")
                 fi
@@ -291,7 +291,7 @@ jobs:
     needs: decide
     if: needs.decide.outputs.main_groups != '[]'
     timeout-minutes: 45
-    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu' || 'ubuntu-latest' }}
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1p5cpu' || 'ubuntu-latest' }}
     permissions:
       contents: read
       actions: write
@@ -446,7 +446,7 @@ jobs:
     needs: decide
     if: needs.decide.outputs.pg_groups != '[]'
     timeout-minutes: 45
-    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu' || 'ubuntu-latest' }}
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1p5cpu' || 'ubuntu-latest' }}
     permissions:
       contents: read
       actions: write
@@ -570,7 +570,7 @@ jobs:
     needs: [decide, test-shard, test-pg]
     if: needs.decide.outputs.scope == 'full' && (github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
     timeout-minutes: 15
-    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-2gb-05cpu' || 'ubuntu-latest' }}
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu' || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -605,7 +605,7 @@ jobs:
     # re-locked would ship a dependency set nobody tested — and the lock had
     # quietly fallen six releases behind before this gate existed. Blocking:
     # the `test` rollup below needs it. Fix is `uv lock` + commit the result.
-    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-2gb-05cpu' || 'ubuntu-latest' }}
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu' || 'ubuntu-latest' }}
     permissions:
       contents: read
       actions: write
@@ -735,7 +735,7 @@ jobs:
       github.event_name == 'pull_request' &&
       (needs.decide.outputs.scope == 'full' || needs.decide.outputs.scope == 'impacted' ||
        needs.decide.outputs.scope == 'sample')
-    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-2gb-05cpu' || 'ubuntu-latest' }}
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu' || 'ubuntu-latest' }}
     continue-on-error: true
     permissions:
       contents: read
@@ -756,7 +756,7 @@ jobs:
 
   suite-cost:
     if: github.event_name == 'pull_request'
-    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-2gb-05cpu' || 'ubuntu-latest' }}
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu' || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -779,7 +779,7 @@ jobs:
   test:
     needs: [decide, docs-tests, queue-guards, test-shard, test-pg, lock-check, web-static, web-unit, suite-cost]
     if: always()
-    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-2gb-05cpu' || 'ubuntu-latest' }}
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu' || 'ubuntu-latest' }}
     steps:
       - name: Verify all test shards passed
         run: |
@@ -844,7 +844,7 @@ jobs:
   ejection-retest:
     needs: [decide, test-shard, test-pg]
     if: ${{ always() && github.event_name == 'pull_request' && needs.decide.outputs.ejected == 'true' }}
-    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-2gb-05cpu' || 'ubuntu-latest' }}
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu' || 'ubuntu-latest' }}
     steps:
       - name: The tests the merge queue left failed or unfinished passed on this head
         env:
@@ -875,7 +875,7 @@ jobs:
     if: >
       !inputs.suite_only && (needs.decide.outputs.scope == 'full' || needs.decide.outputs.scope == 'impacted' ||
       needs.decide.outputs.scope == 'sample')
-    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-2gb-05cpu' || 'ubuntu-latest' }}
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu' || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -1191,7 +1191,7 @@ jobs:
   nightly-report:
     needs: [test, test-shard, test-pg, web-static, web-unit, rich-extras, docker-e2e, feature-coverage, cli-wheel-clean-install, docker-build, lint, lock-check]
     if: ${{ always() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) }}
-    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-2gb-05cpu' || 'ubuntu-latest' }}
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu' || 'ubuntu-latest' }}
     timeout-minutes: 10
     permissions:
       contents: read

@@ -228,13 +228,10 @@ def test_legacy_primary_token_family_shimmed_in_dark_theme() -> None:
 
 
 _NO_RAW_HEX_TEMPLATES = (
-    "setup.html",
-    "me_activity.html",
     # Paper-theme rebrand sweep: page-local colours moved to --ds-* tokens.
     # (marketplace_plugin_detail.html is intentionally excluded — its dark
     # hero + terminal-mock retain fixed hex by design.)
     "memory_domain_detail.html",
-    "activity_center.html",
 )
 
 
@@ -436,9 +433,6 @@ def test_component_macros_emit_only_classes_with_css_rules() -> None:
         # tabs_rich
         "mp-tabs",
         "stack-tabs",
-        # segmented_strip
-        "os-tabs",
-        "mode-tabs",
         # hero_search_btn
         "search-btn",
         "stack-hero__search-btn",
@@ -690,25 +684,6 @@ def test_no_new_standalone_page_templates() -> None:
         "(base_page.html / base_ds.html) instead of shipping your own "
         "<html>/<head>/<body>:\n" + "\n".join(f"  {o}" for o in offenders)
     )
-
-
-def test_setup_html_uses_design_system_base() -> None:
-    """The first-time-setup wizard (`setup.html`, served at /first-time-setup)
-    must ride the canonical design-system base, not the bespoke
-    `base_login.html` card chrome (#586). It opts into the 800px narrow shell
-    via `.container--narrow` and carries none of the login-card wrapper divs
-    or their hardcoded `max-width: 520px` inline widths."""
-    text = (TEMPLATES / "setup.html").read_text(encoding="utf-8")
-    # (a) extends the design-system base, not base_login.
-    assert '{% extends "base_ds.html" %}' in text, "setup.html must extend base_ds.html"
-    assert "base_login.html" not in text, "setup.html must no longer reference base_login.html"
-    # (b) the hardcoded card width is gone (both inline occurrences).
-    assert "max-width: 520px" not in text, "setup.html must not hardcode `max-width: 520px`"
-    # (c) opts into the canonical narrow shell.
-    assert "container--narrow" in text, "setup.html must opt into the .container--narrow design-system shell"
-    # (d) the login-card chrome wrapper divs are removed.
-    for cls in ('class="login-page"', 'class="login-card-wrapper"', 'class="login-card"'):
-        assert cls not in text, f"setup.html must not carry the login-chrome wrapper ({cls})"
 
 
 def test_standalone_allowlist_has_no_stale_entries() -> None:
@@ -1179,17 +1154,6 @@ _RAW_HEX_BG_ALLOWLIST_SELECTORS: dict[tuple[str, str], str] = {
         "this is the base rule for /me/profile + /admin/users group chips."
     ),
     ("style-custom.css", ".group-chip.is-custom"): ("identical violet pairing to the .group-chip base rule above."),
-    ("css/home.css", ".home-mock .home-news-head"): (
-        "`.home-mock` is a rendered mockup (a static preview of what a set-up "
-        "instance looks like), not the app's own live chrome — #1625's own "
-        "audit calls this scope out as a deliberate exception."
-    ),
-    ("css/home.css", ".home-mock .surface-card.incomplete"): (
-        "same `.home-mock` mockup exception as .home-news-head above."
-    ),
-    ("css/home.css", ".home-mock .incomplete-callout"): (
-        "same `.home-mock` mockup exception as .home-news-head above."
-    ),
 }
 
 
@@ -1386,8 +1350,6 @@ _NATIVE_DIALOG_ALLOWLIST: set[str] = {
     # reach control collapsed to Off / Available: the native dialog it was
     # grandfathered for lived in the Off-to-Everyone transition, which went
     # with `marketplace_plugins.is_system`.
-    "admin_mcp_source_detail.html",
-    "admin_tables.html",
     "agents.html",
     "agents_legacy.html",
     "catalog_legacy.html",
@@ -1588,17 +1550,13 @@ _STRIP_RE = re.compile(r"<[^>]+>|\s+")
 
 def test_every_admin_table_ending_in_verbs_pins_that_column() -> None:
     offenders: list[str] = []
-    for path in sorted(TEMPLATES.glob("admin_*.html")) + [TEMPLATES / "data_apps.html"]:
+    for path in sorted(TEMPLATES.glob("admin_*.html")):
         src = path.read_text(encoding="utf-8")
         for m in _LAST_TH_RE.finditer(src):
             heads = _TH_RE.findall(m.group(2))
             if not heads:
                 continue
             last = _STRIP_RE.sub(" ", heads[-1]).strip().lower()
-            # "Open" is data_apps' verb; the blank header on /admin/chat and
-            # /admin/initial-workspace labels a control column too, but a
-            # blank string is also what a checkbox or a chevron column uses,
-            # so only the named ones are enforced here.
             if last not in ("actions", "action", "open"):
                 continue
             if "data-table--pinned-actions" not in m.group(1):
@@ -1621,8 +1579,6 @@ def test_a_fixed_layout_admin_table_has_a_width_floor() -> None:
     /admin/data-packages keeps its rules in a sheet of its own, shared with
     the page's React twin, so its floor is read from there."""
     for path, selector in (
-        (TEMPLATES / "admin_users.html", "#users-table"),
-        (TEMPLATES / "admin_tables.html", "#adminTablesFlat"),
         (STATIC / "css" / "admin_data_packages.css", ".adp-table"),
     ):
         name = path.name

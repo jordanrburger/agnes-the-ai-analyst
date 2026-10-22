@@ -406,12 +406,7 @@ def safe_internal_path(candidate: Optional[str], default: str) -> str:
     return candidate
 
 
-#: Where exit lands when the ticket recorded no origin of its own. Not simply
-#: ``/admin/access``: the person under investigation is the whole reason the
-#: admin left that page, and the Simulate lens restores its selection from
-#: ``?lens=simulate&user=`` — so the fallback rebuilds the deep link out of
-#: the ticket rather than dropping the admin on an empty picker.
-_DEFAULT_RETURN = "/admin/access?lens=simulate&user={target_user_id}"
+_DEFAULT_RETURN = "/admin/users/{target_user_id}#library"
 
 
 def return_path(ticket: Optional[ViewAsTicket]) -> str:

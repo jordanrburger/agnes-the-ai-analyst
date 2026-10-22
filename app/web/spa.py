@@ -40,7 +40,7 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from markupsafe import Markup, escape
-from starlette.routing import compile_path
+from starlette.routing import Match, compile_path
 
 from app.auth.access import require_admin, wallet_page_visible, wallet_settings_visible
 from app.auth.dependencies import (
@@ -89,6 +89,7 @@ from app.web.router import (
     _personal_agent_conversation_agent_id,
     _set_web_csrf_cookie,
     _static_url,
+    _web_journey_metrics_enabled,
     access_view_target,
     instance_initialized,
     templates,
@@ -281,6 +282,20 @@ def _library_named_redirect(request: Request, _user: dict[str, Any] | None) -> s
     return redirect.headers["location"] if redirect is not None else None
 
 
+_METRIC_CATALOG_CARRIED: Final = ("q", "model", "no_model", "domain", "source", "from_chat")
+
+
+def _semantic_layer_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
+    if request.query_params.get("tab") != "all_metrics" or not get_metric_governance_enabled():
+        return None
+    carried: list[tuple[str, str]] = []
+    for key, value in request.query_params.multi_items():
+        if not value or key not in _METRIC_CATALOG_CARRIED:
+            continue
+        carried.append(("no_model", "true") if key == "model" and value == "direct" else (key, value))
+    return "/metric-catalog" + (f"?{urlencode(carried)}" if carried else "")
+
+
 def _local_dev_login_redirect(_request: Request, _user: dict[str, Any] | None) -> str | None:
     if not is_local_dev_mode():
         return None
@@ -340,6 +355,7 @@ REDIRECTS: dict[str, Callable[[Request, dict[str, Any] | None], str | None]] = {
     "instance_initialized": _instance_initialized_redirect,
     "agents_builder": _agents_builder_redirect,
     "library_named": _library_named_redirect,
+    "semantic_layer_tabs": _semantic_layer_redirect,
 }
 _SHELL_TEMPLATES: Final = {
     "admin": "spa_shell_admin.html",
@@ -1328,6 +1344,10 @@ def build_bootstrap(
         bootstrap["agent_conversations"] = True
     if route.path == "/me/personal-agent" and _standing_instructions_enabled():
         bootstrap["standing_instructions"] = True
+    if route.guard == "chat" and _web_journey_metrics_enabled():
+        bootstrap["web_journey_metrics"] = True
+    if route.guard == "chat" and uid is not None:
+        bootstrap["user_memory"] = _chat_user_memory(user)
     if get_news_enabled():
         bootstrap["news"] = True
     if _graph_enabled():
@@ -1347,6 +1367,13 @@ def _memory_review_roles(user: dict[str, Any]) -> dict[str, bool]:
 
 def _graph_enabled() -> bool:
     return feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False)
+
+
+def _chat_user_memory(user: dict) -> dict[str, Any]:
+    from app.chat.user_memory import composer_state
+    from src.source_access.principal import is_view_as
+
+    return composer_state(str(user["id"]), user.get("email"), viewing_as=is_view_as(user))
 
 
 def _standing_instructions_enabled() -> bool:
@@ -1562,7 +1589,20 @@ def anchor_param_routes(app: FastAPI) -> None:
             (i for i, r in enumerate(routes) if getattr(r, "name", None) == "_catch_all_404"),
             len(routes),
         )
-        routes.insert(catch_all if twin is None else min(twin, catch_all), route)
+        at = catch_all if twin is None else min(twin, catch_all)
+        if twin is None:
+            sample = {"type": "http", "method": "GET", "path": re.sub(r"\{[^}]+\}", "x", route.path)}
+            shadow = next(
+                (
+                    i
+                    for i, r in enumerate(routes[:at])
+                    if not _is_spa_route(r) and hasattr(r, "matches") and r.matches(sample)[0] == Match.FULL
+                ),
+                None,
+            )
+            if shadow is not None:
+                at = shadow
+        routes.insert(at, route)
 
 
 def _path_shape(route: Any) -> str | None:

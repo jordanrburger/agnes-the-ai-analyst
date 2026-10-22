@@ -8,44 +8,11 @@
     "title": "Analyst sessions",
     "chrome": "admin",
     "admin": true,
-    "requires": "transcript_access"
-  },
-  "mirror": {
-    "legacy_route": "/_legacy/admin/sessions",
-    "flipped": "2026-10-14",
-    "heads": {
-      "jinja": [
-        "app/web/templates/admin_sessions.html",
-        "app/web/static/css/ds_dropdown.css"
-      ],
-      "react": [
-        "web/src/routes/admin/sessions/index.tsx",
-        "web/src/features/admin-sessions/"
-      ]
-    },
-    "shared": []
+    "requires": "transcript_access",
+    "legacy": false
   },
   "gate": {
     "maxDiffRatio": 0.001,
-    "masks": [
-      ".page-header__eyebrow",
-      ".page-header__subtitle",
-      ".obs-subtitle",
-      ".obs-narrative",
-      ".obs-window",
-      ".obs-kpi-label",
-      ".obs-kpis",
-      "#obs-kpis",
-      ".obs-filters",
-      ".obs-table-wrap",
-      "#obs-table",
-      ".index-page > p",
-      ".index-page .tab-strip",
-      ".index-toolbar",
-      ".index-page > [aria-label=\"Window\"]",
-      ".index-page > [aria-label=\"Session totals\"]",
-      ".index-page .data-table-wrap"
-    ],
-    "reason": "The twin draws its eyebrow, intro, narrative, window dropdown, KPI cards, filter row and session table by hand with inline styles; React has no eyebrow, renders the intro and narrative as plain paragraphs, KpiTiles with sparklines, a segmented TimeRange, ViewTabs for the twin's errors checkbox and sort, the IndexPage toolbar with the shared Filter and Display menus, and the IndexPage table and pager. Each pair is masked on both heads."
+    "masks": []
   }
 }

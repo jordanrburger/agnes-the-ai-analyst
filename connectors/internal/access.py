@@ -73,7 +73,7 @@ class InternalTable:
     registry_id: str
     source_table: str
     filter_column: str | None
-    filter_kind: str  # 'username' | 'user_id' | 'admin_only'
+    filter_kind: str
     display_name: str
     description: str
     legacy_username_column: str | None = None  # backward-compat OR fallback
@@ -91,6 +91,21 @@ def _personal_purpose_rows() -> str:
 
     listed = ", ".join("'" + purpose.replace("'", "''") + "'" for purpose in sorted(PERSONAL_PURPOSES))
     return f"CAST(purpose AS VARCHAR) IN ({listed})"
+
+
+def _ops_table(name: str, display_name: str, summary: str, columns: dict[str, str]) -> InternalTable:
+    return InternalTable(
+        registry_id=f"agnes_ops_{name}",
+        source_table=f"ops_{name}",
+        filter_column=None,
+        filter_kind="aggregate",
+        display_name=display_name,
+        description=(
+            f"{summary} Not scoped to the caller; the agnes-ops grant decides who reads it. "
+            "Postgres-backed instances only. Server-side only; query with `agnes query`."
+        ),
+        column_descriptions=columns,
+    )
 
 
 INTERNAL_TABLES: tuple[InternalTable, ...] = (
@@ -514,6 +529,502 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "response_truncated": "True when this row's usage was recovered from bounded head/tail buffers after an oversized stream overflowed the full-body mirror — tokens and cost are still real, only the content summary was cut short.",
         },
     ),
+    InternalTable(
+        registry_id="agnes_ops_llm_daily",
+        source_table="ops_llm_daily",
+        filter_column=None,
+        filter_kind="aggregate",
+        display_name="Ops: LLM calls per day",
+        description=(
+            "Instance-wide LLM spend and errors, one row per UTC day, workload, purpose, model, "
+            "status and error type, over the last 90 days. An aggregate over every user: no "
+            "per-user, per-session or per-call row and no account, session or trace id column; text labels pass a short identifier-like filter. Not scoped to the "
+            "caller; the agnes-ops grant decides who reads it. Postgres-backed instances only. "
+            "Server-side only; query with `agnes query`."
+        ),
+        column_descriptions={
+            "day": "UTC day the calls ended.",
+            "workload": "Coarse kind of work: chat, agent_api, builder, extraction, corporate_memory, …",
+            "purpose": "Fine-grained call-site label. Calls made for a person's own memory are folded into one `personal_memory` bucket.",
+            "model": "Model the caller asked for.",
+            "status": "ok or error.",
+            "error_type": "Error classification when status is error; NULL otherwise. `other` replaces any value that is not a short label.",
+            "calls": "Number of LLM calls in the bucket.",
+            "input_tokens": "Summed uncached input tokens.",
+            "output_tokens": "Summed output tokens.",
+            "cost_usd": "Summed USD cost as priced at write time.",
+            "p50_ms": "Median call latency in milliseconds; NULL when no call in the bucket measured it.",
+            "p95_ms": "95th percentile call latency in milliseconds; NULL when no call in the bucket measured it.",
+        },
+    ),
+    InternalTable(
+        registry_id="agnes_ops_sessions_daily",
+        source_table="ops_sessions_daily",
+        filter_column=None,
+        filter_kind="aggregate",
+        display_name="Ops: sessions per day",
+        description=(
+            "Instance-wide Claude Code and chat session outcomes, one row per UTC day, origin and "
+            "primary model, over the last 90 days. An aggregate over every user: no per-user or "
+            "per-session row and no id or path column. Not scoped to the caller; the agnes-ops grant "
+            "decides who reads it. Postgres-backed instances only. Server-side only; query with "
+            "`agnes query`."
+        ),
+        column_descriptions={
+            "day": "UTC day the sessions started.",
+            "origin": "Where the session ran: claude_code, web, slack, … `other` replaces any value that is not a short label.",
+            "model": "Model that served most of each session's turns.",
+            "sessions": "Number of sessions in the bucket.",
+            "user_messages": "Summed user prompts.",
+            "tool_calls": "Summed tool invocations.",
+            "tool_errors": "Summed tool invocations that returned an error.",
+            "mcp_calls": "Summed MCP tool calls.",
+            "input_tokens": "Summed uncached input tokens.",
+            "output_tokens": "Summed output tokens.",
+        },
+    ),
+    InternalTable(
+        registry_id="agnes_ops_actions_daily",
+        source_table="ops_actions_daily",
+        filter_column=None,
+        filter_kind="aggregate",
+        display_name="Ops: audited actions per day",
+        description=(
+            "Instance-wide audit-trail counts, one row per UTC day, action, result, client kind "
+            "and MCP target, over the last 90 days. An aggregate over every user: counts, a "
+            "distinct-person count and a latency percentile only. No account, "
+            "parameter, IP or correlation id. Not scoped to the caller; the agnes-ops grant "
+            "decides who reads it. Postgres-backed instances only. Server-side only; query with "
+            "`agnes query`."
+        ),
+        column_descriptions={
+            "day": "UTC day the actions happened.",
+            "action": "Dotted action name from the audit catalog (e.g. query.local, mcp.tool_call).",
+            "result": "Outcome: success, denied, error:<type>, … `other` replaces any value that is not a short label.",
+            "client_kind": "Kind of caller credential: web session, PAT, scheduler, mcp, …",
+            "mcp_target": "For mcp.* actions, the tool the call targeted (`mcp_tool:<name>`) or `mcp_source` for a passthrough source call; NULL for every other action.",
+            "n": "Number of audited actions in the bucket.",
+            "distinct_users": "Number of distinct people (human accounts) behind those actions; service accounts and Agnes's own identities are not counted.",
+            "p95_ms": "95th percentile server-side duration in milliseconds; NULL when none was measured.",
+        },
+    ),
+    InternalTable(
+        registry_id="agnes_ops_active_users_daily",
+        source_table="ops_active_users_daily",
+        filter_column=None,
+        filter_kind="aggregate",
+        display_name="Ops: active users per day",
+        description=(
+            "Instance-wide daily activity, one row per UTC day and client kind, over the last 90 "
+            "days: how many distinct accounts did something and how many audited actions they "
+            "did. Counts only; no account is named. Not scoped to the caller; the agnes-ops grant "
+            "decides who reads it. Postgres-backed instances only. Server-side only; query with "
+            "`agnes query`."
+        ),
+        column_descriptions={
+            "day": "UTC day.",
+            "client_kind": "Kind of caller credential: web session, PAT, scheduler, mcp, …",
+            "active_users": "Distinct people (human accounts) with at least one audited action that day; service accounts and Agnes's own identities are not counted.",
+            "n": "Audited actions in the bucket.",
+        },
+    ),
+    InternalTable(
+        registry_id="agnes_ops_mcp_errors_daily",
+        source_table="ops_mcp_errors_daily",
+        filter_column=None,
+        filter_kind="aggregate",
+        display_name="Ops: tool events and errors per day",
+        description=(
+            "Instance-wide tool, skill, sub-agent and MCP event counts with their errors, one row "
+            "per UTC day, event type, tool and source, over the last 90 days. Chat messages are "
+            "excluded. Counts only: no session, user, path or argument. Not scoped to the "
+            "caller; the agnes-ops grant decides who reads it. Postgres-backed instances only. "
+            "Server-side only; query with `agnes query`."
+        ),
+        column_descriptions={
+            "day": "UTC day of the event.",
+            "event_type": "Kind of event: tool_use, slash_command, subagent, mcp_call, …",
+            "tool_name": "Tool invoked, when the event is a tool use; `other` replaces any value that is not a short label.",
+            "source": "Where the invoked item came from: curated | flea | builtin | server.",
+            "n": "Number of events in the bucket.",
+            "errors": "Events that returned an error.",
+        },
+    ),
+    InternalTable(
+        registry_id="agnes_ops_extraction_runs_daily",
+        source_table="ops_extraction_runs_daily",
+        filter_column=None,
+        filter_kind="aggregate",
+        display_name="Ops: extraction runs per day",
+        description=(
+            "Instance-wide extraction (crawl) run outcomes, one row per UTC day, status and phase, "
+            "over the last 90 days. Counts only: no connection, report, path or error text. Not "
+            "scoped to the caller; the agnes-ops grant decides who reads it. Postgres-backed "
+            "instances only. Server-side only; query with `agnes query`."
+        ),
+        column_descriptions={
+            "day": "UTC day the runs started.",
+            "status": "running | done | interrupted | failed.",
+            "phase": "Last observed phase: crawl | convert | anonymize | ingest | plan | finalizing.",
+            "runs": "Number of runs in the bucket.",
+        },
+    ),
+    InternalTable(
+        registry_id="agnes_ops_issues_daily",
+        source_table="ops_issues_daily",
+        filter_column=None,
+        filter_kind="aggregate",
+        display_name="Ops: reported issues per day",
+        description=(
+            "Instance-wide issue-report counts, one row per UTC day, status, surface and triage "
+            "category, over the last 90 days. Counts only: no title, body, reporter or page. Not "
+            "scoped to the caller; the agnes-ops grant decides who reads it. Postgres-backed "
+            "instances only. Server-side only; query with `agnes query`."
+        ),
+        column_descriptions={
+            "day": "UTC day the reports were filed.",
+            "status": "open | awaiting_customer | resolved.",
+            "source_surface": "web | cli | mcp — where the report was filed from.",
+            "external_category": "How the support tracker classified it at triage; NULL means no verdict yet. `other` replaces any value that is not a short label.",
+            "n": "Number of reports in the bucket.",
+        },
+    ),
+    InternalTable(
+        registry_id="agnes_ops_users_summary",
+        source_table="ops_users_summary",
+        filter_column=None,
+        filter_kind="aggregate",
+        display_name="Ops: account counts",
+        description=(
+            "One row of instance-wide account counts as of now: accounts, people, how many are "
+            "active, admins, newly created and recently pulled. Counts only; no account is named. "
+            "People means accounts people sign in as: service accounts and Agnes's own identities "
+            "are excluded from every figure except accounts_total. Not scoped to the caller; the "
+            "agnes-ops grant decides who reads it. Postgres-backed instances only. Server-side "
+            "only; query with `agnes query`."
+        ),
+        column_descriptions={
+            "accounts_total": "Every account row, service accounts and Agnes's own identities included.",
+            "persons": "Accounts a person signs in as.",
+            "active": "People whose account is active.",
+            "inactive": "People whose account is deactivated.",
+            "admins": "People in the Admin group.",
+            "new_7d": "People whose account was created in the last 7 days.",
+            "new_30d": "People whose account was created in the last 30 days.",
+            "pulled_7d": "People who ran `agnes pull` in the last 7 days.",
+            "with_data_packages": "People whose groups hold at least one data package grant.",
+        },
+    ),
+    _ops_table(
+        "llm_errors_recent",
+        "Ops: recent failed LLM calls",
+        "The 200 most recent failed LLM calls of the last 90 days, one row per call, with the opaque ids that join "
+        "one to an exported trace or a worker job. No account, prompt or response; calls made for a person's own "
+        "memory are left out.",
+        {
+            "id": "Call id (uuid).",
+            "created_at": "When the call ended.",
+            "workload": "Coarse kind of work: chat, agent_api, builder, extraction, corporate_memory, …",
+            "purpose": "Fine-grained call-site label.",
+            "model": "Model the caller asked for.",
+            "error_type": "Error classification; `other` replaces any value that is not a short label.",
+            "http_status": "Upstream HTTP status code, when the call went through the broker.",
+            "latency_ms": "Call duration in milliseconds, when measured.",
+            "trace_id": "Exported span's trace id (hex), when OTLP export is on.",
+            "span_id": "Exported span's own id (hex), when OTLP export is on.",
+            "job_id": "Worker job id, when the call ran inside a background job.",
+        },
+    ),
+    _ops_table(
+        "llm_calls_recent",
+        "Ops: recent LLM calls",
+        "The 2000 most recent LLM calls of the last 90 days, one row per call, with tokens, cost, latency and the "
+        "opaque ids that join one to a trace, a turn, a session or a worker job. No account, prompt or response; "
+        "calls made for a person's own memory are left out.",
+        {
+            "id": "Call id (uuid).",
+            "created_at": "When the call ended.",
+            "workload": "Coarse kind of work: chat, agent_api, builder, extraction, corporate_memory, …",
+            "purpose": "Fine-grained call-site label.",
+            "model": "Model the caller asked for.",
+            "status": "ok or error.",
+            "error_type": "Error classification when status is error; NULL otherwise.",
+            "latency_ms": "Call duration in milliseconds, when measured.",
+            "cost_usd": "USD cost as priced at write time.",
+            "input_tokens": "Uncached input tokens.",
+            "output_tokens": "Output tokens.",
+            "trace_id": "Exported span's trace id (hex), when OTLP export is on.",
+            "span_id": "Exported span's own id (hex), when OTLP export is on.",
+            "turn_id": "Chat turn id, when known.",
+            "session_id": "Chat session id, when the call happened inside one.",
+            "job_id": "Worker job id, when the call ran inside a background job.",
+        },
+    ),
+    _ops_table(
+        "audit_errors_recent",
+        "Ops: recent failed or denied actions",
+        "The 200 most recent audited actions of the last 90 days that ended in an error or a denial, one row per "
+        "action, with the correlation id that joins one to the request logs. No account, IP, parameter or resource "
+        "id: only the kind of resource.",
+        {
+            "timestamp": "When the action happened.",
+            "action": "Dotted action name from the audit catalog.",
+            "result": "Outcome: denied, error:<type>, … `other` replaces any value that is not a short label.",
+            "client_kind": "Kind of caller credential: web session, PAT, scheduler, mcp, …",
+            "duration_ms": "Server-side duration of the action in milliseconds, when measured.",
+            "correlation_id": "Request correlation id for joining the request logs.",
+            "resource": "Kind of resource the action touched (the part before the colon, e.g. `table`), or `mcp_tool:<name>` for an MCP tool call; NULL when none.",
+        },
+    ),
+    _ops_table(
+        "sessions_recent",
+        "Ops: recent sessions",
+        "The 1000 most recent Claude Code and chat sessions of the last 90 days, one row per session, with its "
+        "activity counters and tokens. The session id is the only identifier; no account, path, title or content.",
+        {
+            "started_at": "Timestamp of the first event in the session.",
+            "session_id": "The session's UUID.",
+            "origin": "Where the session ran: claude_code, web, slack, … `other` replaces any value that is not a short label.",
+            "model": "Model that served most of the session's turns.",
+            "user_messages": "Count of user prompts.",
+            "tool_calls": "Total tool invocations.",
+            "tool_errors": "Tool invocations that returned an error.",
+            "mcp_calls": "MCP tool calls.",
+            "input_tokens": "Summed uncached input tokens.",
+            "output_tokens": "Summed output tokens.",
+        },
+    ),
+    _ops_table(
+        "facets_daily",
+        "Ops: analysed conversations per day",
+        "Conversations that session analysis has analysed, one row per UTC day over the last 30 days, with how "
+        "many succeeded. Probes are excluded. Counts only: no conversation, summary, label or account.",
+        {
+            "day": "UTC day the conversations started.",
+            "total": "Conversations analysed that day.",
+            "succeeded": "Of those, conversations the task succeeded in.",
+        },
+    ),
+    _ops_table(
+        "facets_by_category",
+        "Ops: analysed conversations by task category",
+        "Conversations analysed over the last 30 days, one row per task category from session analysis's fixed "
+        "vocabulary, with tokens, cost and tool errors. Probes are excluded. Counts and sums only.",
+        {
+            "task_category": "The category the conversation was classified into. `other` replaces any value that is not a short label.",
+            "total": "Conversations in the category.",
+            "succeeded": "Of those, conversations the task succeeded in.",
+            "tokens": "Summed tokens across them.",
+            "cost": "Summed USD cost across them.",
+            "tool_errors": "Summed tool errors across them.",
+        },
+    ),
+    _ops_table(
+        "facets_by_failure_type",
+        "Ops: failed conversations by failure type",
+        "Failed conversations over the last 30 days, one row per failure type from session analysis's fixed "
+        "vocabulary. Probes are excluded. Counts only.",
+        {
+            "failure_type": "Why the task failed. `other` replaces any value that is not a short label.",
+            "total": "Failed conversations of that type.",
+        },
+    ),
+    _ops_table(
+        "facets_by_sentiment",
+        "Ops: conversations by user sentiment",
+        "Multi-turn conversations over the last 30 days, one row per user sentiment from session analysis's fixed "
+        "vocabulary. Probes are excluded. Counts only.",
+        {
+            "user_sentiment": "The user's sentiment across the conversation. `other` replaces any value that is not a short label.",
+            "total": "Conversations with that sentiment.",
+        },
+    ),
+    _ops_table(
+        "facets_by_source",
+        "Ops: analysed conversations by source",
+        "Conversations analysed over the last 30 days, one row per corpus (chat or analyst sessions), with how many "
+        "succeeded. Probes are excluded. Counts only.",
+        {
+            "source": "The corpus the conversation came from.",
+            "total": "Conversations analysed.",
+            "succeeded": "Of those, conversations the task succeeded in.",
+        },
+    ),
+    _ops_table(
+        "signal_counts",
+        "Ops: memory signals by kind",
+        "Organisation-wide memory signals from the current version of session analysis, one row per signal kind. "
+        "Personal and agent-notebook signals are excluded. Counts only: no statement, subject or quote.",
+        {
+            "signal_kind": "What the signal is: a correction, a missing piece of knowledge, a suggested fact, …",
+            "n": "Signals of that kind.",
+        },
+    ),
+    _ops_table(
+        "signals_recent",
+        "Ops: recent memory signals",
+        "The 200 most recent organisation-wide memory signals, one row per signal. Personal and agent-notebook "
+        "signals are excluded. Ids, kinds and flags only: no statement, subject, quote or account.",
+        {
+            "id": "Signal id.",
+            "created_at": "When the signal was stored.",
+            "signal_kind": "What the signal is.",
+            "origin": "How the signal arrived: session_analysis, explicit_capture, external_kb, open_question, item_report.",
+            "source": "The corpus or system the signal came from.",
+            "confirmed_by_user": "Whether the person confirmed it, when asked.",
+            "consumed_by_proposal_id": "The proposal that used the signal, when one did.",
+        },
+    ),
+    _ops_table(
+        "proposals_recent",
+        "Ops: recent memory proposals",
+        "The 200 most recent organisation-wide memory proposals, one row per proposal, with its status, how many "
+        "people and pieces of evidence back it and the latest memory-check result. Personal and agent-notebook "
+        "proposals are excluded. No title, statement, subject or account.",
+        {
+            "id": "Proposal id.",
+            "created_at": "When the proposal was created.",
+            "status": "Where the proposal is: drafted, evaluating, unverified, verified, applied, rejected.",
+            "action": "What it proposes: create, update, retire, resolve_conflict.",
+            "target_kind": "What it targets; always memory here.",
+            "scope": "`all` or `group`; the group itself is not named.",
+            "audience": "Same as scope.",
+            "policy_decision": "What the approval policy decided, when it did.",
+            "support_distinct_users": "How many distinct people back it.",
+            "evidence_count": "Live evidence rows behind it.",
+            "decided_at": "When it was decided, when it was.",
+            "check_status": "Latest memory-check result: verified or unverified; NULL when none.",
+            "baseline_rate": "Share of check runs that passed without the proposal.",
+            "candidate_rate": "Share of check runs that passed with the proposal.",
+        },
+    ),
+    _ops_table(
+        "memory_items_recent",
+        "Ops: recently updated memory items",
+        "The 200 most recently updated organisation-wide memory items, one row per item. Personal and "
+        "agent-notebook items are excluded. No title, statement or account.",
+        {
+            "id": "Item id.",
+            "updated_at": "When the item last changed.",
+            "status": "active, retired, …",
+            "revision": "Current revision number.",
+            "provenance": "How the item came to exist.",
+            "verification": "Whether a memory check verified it.",
+            "scope": "`all` or `group`; the group itself is not named.",
+            "audience": "Same as scope.",
+            "disputed": "Whether an open proposal contests it.",
+            "proposal_id": "The proposal behind the current revision.",
+        },
+    ),
+    _ops_table(
+        "memory_checks_active",
+        "Ops: active memory checks",
+        "The 200 oldest active memory checks that belong to an organisation-wide proposal or item, one row per "
+        "check. No question, title or expectation.",
+        {
+            "id": "Check id.",
+            "created_at": "When the check was created.",
+            "status": "active.",
+            "origin": "from_proposal or authored.",
+            "proposal_id": "The proposal the check belongs to, when one.",
+            "item_id": "The item the check belongs to, when one.",
+            "runs_per_check": "How many runs each arm of the check makes.",
+        },
+    ),
+    _ops_table(
+        "memory_jobs_daily",
+        "Ops: memory pipeline runs per day",
+        "Runs of the four memory pipeline stages (session facets, improve, check, recheck) per UTC day and "
+        "outcome over the last 90 days. Counts only: no payload, result or error text.",
+        {
+            "day": "UTC day the run was queued.",
+            "kind": "Pipeline stage: session-facets, corporate-memory-improve, corporate-memory-check, corporate-memory-recheck.",
+            "status": "queued, running, succeeded, failed, …",
+            "runs": "Runs in the bucket.",
+        },
+    ),
+    _ops_table(
+        "memory_signals_daily",
+        "Ops: memory signals per day",
+        "Organisation-wide memory signals per UTC day, kind and origin over the last 90 days. Counts only.",
+        {
+            "day": "UTC day the signal was stored.",
+            "signal_kind": "What the signal is.",
+            "origin": "How the signal arrived.",
+            "n": "Signals in the bucket.",
+        },
+    ),
+    _ops_table(
+        "memory_judgement_daily",
+        "Ops: how reviewers judged memory signals",
+        "Organisation-wide memory proposals per UTC day, backing signal kind and outcome over the last 90 days: "
+        "applied as proposed, applied after edits, rejected, or still open (dated by creation). Counts only.",
+        {
+            "day": "UTC day the proposal was decided, or created while it is open.",
+            "signal_kind": "Kind of the signal evidence backing the proposal.",
+            "outcome": "approved_as_is, approved_edited, rejected or open.",
+            "proposals": "Distinct proposals in the bucket.",
+        },
+    ),
+    _ops_table(
+        "memory_proposals_daily",
+        "Ops: memory proposals per day",
+        "Organisation-wide memory proposals per UTC day of creation over the last 90 days, with how many are open, "
+        "applied, decided, checked and verified. Counts only.",
+        {
+            "day": "UTC day the proposals were created.",
+            "proposals_created": "Proposals created that day.",
+            "proposals_open": "Of those, proposals still open.",
+            "proposals_applied": "Of those, proposals applied.",
+            "proposals_decided": "Of those, proposals applied or rejected.",
+            "proposals_checked": "Of those, proposals whose latest memory check ended verified or unverified.",
+            "proposals_verified": "Of those, proposals whose latest memory check ended verified.",
+        },
+    ),
+    _ops_table(
+        "memory_captures_daily",
+        "Ops: knowledge references found per day",
+        "What happened to the knowledge references session analysis found in conversations, per UTC day, capture "
+        "status, outcome and kind over the last 90 days. Counts only: no conversation id or statement.",
+        {
+            "day": "UTC day the capture was last updated.",
+            "status": "Capture status: pending, complete, abandoned, …",
+            "outcome": "stored, dropped:<reason>, or NULL when untracked.",
+            "ref_kind": "Kind of knowledge reference.",
+            "refs": "References in the bucket.",
+        },
+    ),
+    _ops_table(
+        "memory_capture_status_daily",
+        "Ops: analysed conversations by capture status per day",
+        "Conversations whose knowledge capture was last updated per UTC day and status over the last 90 days. "
+        "Counts only.",
+        {
+            "day": "UTC day the capture was last updated.",
+            "status": "Capture status: pending, complete, abandoned, …",
+            "conversations": "Conversations in the bucket.",
+        },
+    ),
+    _ops_table(
+        "memory_delivered_daily",
+        "Ops: memory items delivered per day",
+        "Distinct memory items first delivered to a conversation per UTC day over the last 90 days. Counts only.",
+        {
+            "day": "UTC day the item was first delivered in a conversation.",
+            "items_delivered": "Distinct items first delivered that day.",
+        },
+    ),
+    _ops_table(
+        "memory_health",
+        "Ops: memory loop health",
+        "One row: open organisation-wide proposals whose signal evidence no stored signal backs, and active and "
+        "withdrawn signals from the external knowledge base. Counts only.",
+        {
+            "unbacked_evidence": "Open proposals with signal evidence no stored signal backs.",
+            "kai_active": "Active signals from the external knowledge base.",
+            "kai_withdrawn": "Withdrawn signals from the external knowledge base.",
+        },
+    ),
 )
 
 INTERNAL_TABLES_BY_ID: dict[str, InternalTable] = {t.registry_id: t for t in INTERNAL_TABLES}
@@ -521,6 +1032,11 @@ INTERNAL_TABLES_BY_ID: dict[str, InternalTable] = {t.registry_id: t for t in INT
 
 def is_internal_table(table_id: str) -> bool:
     return table_id in INTERNAL_TABLES_BY_ID
+
+
+def is_aggregate_table(table_id: str) -> bool:
+    table = INTERNAL_TABLES_BY_ID.get(table_id)
+    return table is not None and table.filter_kind == "aggregate"
 
 
 def internal_table_ids() -> tuple[str, ...]:
@@ -597,6 +1113,8 @@ def build_filter_clause(
     ``withhold_transcript_derived`` takes the rows ``transcript_derived_rows``
     marks out of an unscoped read.
     """
+    if table.filter_kind == "aggregate":
+        return ""
     if is_admin:
         conditions = []
         if table.owner_only_rows is not None:

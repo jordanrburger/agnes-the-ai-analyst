@@ -48,6 +48,7 @@ from src.corporate_memory.curation import (
 from src.corporate_memory.delivery import mark_disputed
 from app.chat.session_export import chat_transcript_exportable
 from src.corporate_memory.evidence_links import ChatAccess, chat_thread_ids, chats_by_id, conversation_url
+from src.corporate_memory.policy import SCOPE_KEEPING_ACTIONS
 from src.corporate_memory.retarget import retarget_to_memory
 from src.corporate_memory.source_gap_promotion import (
     TO_MEMORY,
@@ -233,6 +234,12 @@ class MemoryProposalSummaryOut(BaseModel):
         False,
         description="Whether the signed-in reviewer may reject this proposal: an admin, the owner of the metric "
         "a semantic-layer finding is about, or a curator of every domain it names.",
+    )
+    target_scope: str | None = Field(
+        None,
+        description="The current scope of the item an update or conflict resolution revises. When the proposal's "
+        "`scope` would reach more people than this, approving it widens the item, which only an admin may do "
+        "(`403 widening_needs_admin`); anyone else may approve it with `scope` kept at this value.",
     )
     who_decides: MemoryWhoDecidesOut | None = Field(
         None,
@@ -673,6 +680,7 @@ def _summary(
     owners: Mapping[str, str] | None = None,
     wait: Mapping[str, Any] | None = None,
     can_decide: bool = False,
+    target_scope: str | None = None,
     curator_sets: Sequence[frozenset[str]] = (),
 ) -> dict[str, Any]:
     payload = row.get("payload") or {}
@@ -715,6 +723,7 @@ def _summary(
         "retargeted_from": payload.get("retargeted_from"),
         "promoted_from_source_gap": payload.get("promoted_from_source_gap") is True,
         "can_decide": can_decide,
+        "target_scope": target_scope,
         "who_decides": who_decides(row, curator_sets),
     }
 
@@ -871,6 +880,7 @@ def _proposal(
     )
     rows = row.get("evidence") or []
     owners = _gap_owners([row])
+    target_scope = _target_scopes([row], reviewer).get(row.get("target_id") or "")
     curator_sets = _curator_sets([row])
     if withhold_evidence:
         summary = _summary(
@@ -882,6 +892,7 @@ def _proposal(
             owners,
             wait,
             can_decide=can_decide,
+            target_scope=target_scope,
             curator_sets=curator_sets,
         )
         if summary["semantic"] is not None:
@@ -907,6 +918,7 @@ def _proposal(
                 owners,
                 wait,
                 can_decide=can_decide,
+                target_scope=target_scope,
                 curator_sets=curator_sets,
             ),
             **_original_statement(row, reviewer),
@@ -1046,6 +1058,17 @@ def _revision(row: dict[str, Any], hidden: Collection[str], names: Mapping[str, 
     return out.model_copy(update={"proposal_id": None}) if out.proposal_id in hidden else out
 
 
+def _target_scopes(rows: Sequence[dict[str, Any]], reviewer: _Reviewer) -> dict[str, str]:
+    targets = [str(r["target_id"]) for r in rows if r.get("target_id") and r.get("action") in SCOPE_KEEPING_ACTIONS]
+    items = memory_items_repo()
+    scopes = items.current_scopes(targets, reader=MemoryReader.organisation())
+    if reviewer.curated is None or not scopes:
+        return scopes
+    with items.transaction() as conn:
+        domains = items.domain_ids_for(list(scopes), conn=conn, reader=MemoryReader.organisation())
+    return {i: scope for i, scope in scopes.items() if reviewer.sees(domains.get(i, []))}
+
+
 def _review_error(exc: ReviewError) -> HTTPException:
     return HTTPException(status_code=exc.status, detail={"error": exc.code})
 
@@ -1172,6 +1195,7 @@ def list_memory_proposals(
     reviewers = [user_id for counts in evidence.values() for user_id in counts.get("reviewer_ids") or []]
     names = _user_names([*(r.get("decided_by") for r in rows), *owners.values(), *reviewers])
     waits = _check_waits(ids) if target_kind == "memory" else {}
+    target_scopes = _target_scopes(rows, reviewer)
     curator_sets = _curator_sets(rows)
     return MemoryProposalListResponse(
         status_counts=status_counts,
@@ -1187,6 +1211,7 @@ def list_memory_proposals(
                     owners,
                     waits.get(r["id"]),
                     can_decide=reviewer.may_decide(r),
+                    target_scope=target_scopes.get(r.get("target_id") or ""),
                     curator_sets=curator_sets,
                 )
             )
@@ -1277,6 +1302,7 @@ def decide_memory_proposal(
             "item_id": item["id"] if item else None,
             "edited": sorted(edits),
             "note": body.note,
+            "widened_from": result.get("widened_from"),
         },
         result="success",
     )

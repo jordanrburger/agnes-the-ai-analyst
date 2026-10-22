@@ -1,0 +1,67 @@
+import { Avatar, ButtonInline, ClipboardButton, MessageBubble } from '@keboola/design'
+import type { ChatMessage } from './model'
+import { OriginalText } from './OriginalText'
+import { messageText } from './segments'
+import { SentAttachments } from './SentAttachments'
+import { userBlocks } from './userBlocks'
+
+const COLLAPSE_AFTER_PX = 320
+
+export interface Viewer {
+  name: string | undefined
+  email: string | undefined
+}
+
+export const UserMessage = ({
+  message,
+  viewer,
+  onRetry,
+  onDiscard,
+}: {
+  message: ChatMessage
+  viewer: Viewer
+  onRetry: (clientMsgId: string) => void
+  onDiscard: (clientMsgId: string) => void
+}) => {
+  const clientMsgId = message.clientMsgId
+  const failed = message.status === 'failed' && clientMsgId !== undefined
+  const fromSomeoneElse = message.senderEmail !== undefined && message.senderEmail !== viewer.email
+  const text = messageText(message.parts)
+  const blocks = userBlocks(text)
+  const chips = blocks.artifacts.length + blocks.files.length + (blocks.run ? 1 : 0) > 0
+  return (
+    <MessageBubble
+      variant="user"
+      createdAt={message.createdAt}
+      timestamp="visible"
+      status={message.status}
+      onRetry={failed ? () => onRetry(clientMsgId) : undefined}
+      author={fromSomeoneElse ? message.senderEmail : undefined}
+      collapseAfterPx={COLLAPSE_AFTER_PX}
+      quote={blocks.quote ?? undefined}
+      avatar={
+        <Avatar
+          size={24}
+          user={
+            fromSomeoneElse ? { name: message.senderEmail, email: message.senderEmail } : viewer
+          }
+        />
+      }
+      actions={
+        failed ? (
+          <ButtonInline color="link" onClick={() => onDiscard(clientMsgId)}>
+            Discard
+          </ButtonInline>
+        ) : (
+          <ClipboardButton text={text} tooltip="Copy message" size="icon-xs" variant="invisible" />
+        )
+      }
+    >
+      <div className="tw:flex tw:flex-col tw:gap-2">
+        {chips && <SentAttachments blocks={blocks} />}
+        {blocks.question && <span className="tw:whitespace-pre-wrap">{blocks.question}</span>}
+        {blocks.rewritten && <OriginalText text={text} />}
+      </div>
+    </MessageBubble>
+  )
+}

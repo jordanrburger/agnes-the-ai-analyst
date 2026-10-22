@@ -365,6 +365,8 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "describe",
         "design_system_get",
         "design_system_list",
+        "directory_person",
+        "directory_unit",
         "documentation_api",
         "documentation_get",
         "documentation_search",

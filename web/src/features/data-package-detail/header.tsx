@@ -49,7 +49,7 @@ export function packageHeader(overview: PackageOverview): DetailHeader {
     status: packageStatus(overview),
     subtitle: pkg.description || 'No description yet — analysts see this text in their Library.',
     back: preview
-      ? { href: preview.back_href, label: `${preview.name}'s access preview` }
+      ? { href: preview.back_href, label: preview.name }
       : group
         ? { href: group.back_href, label: `${group.name} access` }
         : { href: '/admin/data-packages', label: 'All data packages' },

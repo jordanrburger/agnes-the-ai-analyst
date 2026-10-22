@@ -8,37 +8,11 @@
     "title": "Setup",
     "chrome": "bare",
     "admin": false,
-    "public": true
-  },
-  "mirror": {
-    "legacy_route": "/_legacy/setup",
-    "flipped": "2026-10-16",
-    "heads": {
-      "jinja": [
-        "app/web/templates/install.html",
-        "app/web/templates/_install_profile_variant.html"
-      ],
-      "react": [
-        "web/src/routes/setup.tsx",
-        "web/src/features/setup/"
-      ]
-    },
-    "shared": []
+    "public": true,
+    "legacy": false
   },
   "gate": {
     "maxDiffRatio": 0.001,
-    "masks": [
-      ".card-header",
-      ".manual-summary",
-      ".manual-aside > summary",
-      ".setup-preview-summary",
-      ".hero-meta",
-      ".code-block",
-      ".pattern-section__header",
-      ".page-header__facts",
-      "label[id$=\"-label\"]",
-      "[role=\"button\"][id$=\"-box\"]"
-    ],
-    "reason": "React is the page's redesign out of DetailPage cards: each card is titled 'Step N — …' in one section header (the twin splits a numbered badge from its caption, and prints the last card's paragraph with no title), collapsible cards and the preview toggle are header buttons (twin: details summaries), the server URL and version sit in the page's fact strip (twin: one hero pill), and every command is a labelled CopyValue row (twin: a terminal block with a '$' prompt and a Copy button). Those widgets are masked on both heads; all body copy, the install-guide, profile and download links, the one-click button and the 'After generating your token' label keep comparing."
+    "masks": []
   }
 }

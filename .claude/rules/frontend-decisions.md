@@ -291,7 +291,7 @@ files (#3944).
 
 ### D28: How does a page show a date or time?
 
-**Answer:** Through the `Timestamp` pattern, or `formatTimestamp` / `formatAbsolute` / `formatExact` from the patterns barrel where a string is needed. Relative under 7 days, otherwise the browser locale's medium date and short time in the viewer's zone, with local and UTC on hover. A page never calls `toLocaleString` or `Intl.DateTimeFormat` on a date and never writes its own "N days ago". Principle: `docs/ux-principles/dates.md`.
+**Answer:** Through the `Timestamp` pattern, or `formatTimestamp` / `formatAbsolute` / `formatExact` from the patterns barrel where a string is needed. Relative under 7 days, otherwise the browser locale's medium date and short time in the viewer's zone, with the local time and its zone name on hover, then UTC in brackets unless the viewer's offset from UTC is zero at that moment. A page never calls `toLocaleString` or `Intl.DateTimeFormat` on a date and never writes its own "N days ago". Principle: `docs/ux-principles/dates.md`.
 **Why:** Pages formatted the same moment five different ways, and a server time in UTC could not be told from a local one.
 **Source:** keboola/agnes-the-ai-analyst#4125
 
@@ -429,3 +429,45 @@ A question is always answerable: Answer starts a new chat with the agent that qu
 **Answer:** With `selectColumn` in `IndexBody` `columns`: a design-system `Select` in the cell that saves the moment the value changes (`onSave`), is disabled while it saves, and goes back to the stored value with an error toast (`failed`) when the save fails. Rows that cannot change pass `readOnly` and show the word. Rows edited together and saved with one button stay `EditableRows`. A grant's tier (Optional / Automatic) is the first user; its words come from `TIER_LABEL` in `sharing.ts`.
 **Why:** The legacy Access page changed a tier in place with an immediate save, and a table of grants is not a draft; a per-page select with its own saving, disabled and revert code would be written again for every such column.
 **Source:** keboola/agnes-the-ai-analyst#3132 (the `/admin/access` design, its D42), `web/src/patterns/IndexBody.tsx`
+
+### D51: How is the web app served once every page is React?
+
+**Answer:** One FastAPI catch-all `GET` serves the same SPA shell for every path no server route claims; the client router resolves the page. Server routes stay for `/api`, `/static`, OAuth and magic-link callbacks, form `POST`s, downloads, `/artifacts/handoff` and any page still on Jinja until it is ported. The shell is served by the Agnes image itself, never a CDN or a separate static host.
+**Why:** One handler per page keeps a per-route server router alive for every new page, and the same image must serve the app on a customer's own infrastructure (CLAUDE.md rule 1).
+**Source:** TEAG-493, TEAG-494, keboola/agnes-the-ai-analyst#3132
+
+### D52: Where are guards, access checks and missing-entity 404s enforced?
+
+**Answer:** The API is the authority: every endpoint a page calls keeps its own `require_admin` / `require_resource_access` gate. The client mirrors it: a route's loader asks the API, a 401 goes to `/login?next=`, a 403 shows the forbidden state and a 404 the not-found state, both inside the shell. Feature-flag guards read the flags from the bootstrap. The shell itself checks one thing, whether the path needs a signed-in user, because it builds the bootstrap from that user.
+**Why:** With client-side navigation the server shell is not asked again between pages, so a check only it runs is skipped on every navigation after the first.
+**Source:** TEAG-493, TEAG-497
+
+### D53: Who draws the app rail, the admin navigation and the page chrome?
+
+**Answer:** React. The rail, the admin navigation, the section tabs and the footer are components of the SPA, fed by the bootstrap; the shell template carries no per-page or per-section markup.
+**Why:** A server-rendered rail is the reason moving between sections reloads the document today (`ServerGate` hands off whenever the section changes).
+**Source:** TEAG-493, TEAG-498
+
+### D54: How are the public and auth pages served?
+
+**Answer:** As SPA routes on the bare chrome, like every other page. Their form `POST`s, the OAuth and magic-link callbacks and logout's cookie clearing stay server routes; a server redirect that decides where a signed-in user lands (`instance_initialized`, `login_page`) stays a server redirect on that path.
+**Why:** They are already React; only the twins and the server-side redirects made them look special.
+**Source:** TEAG-493, TEAG-494
+
+### D55: What is in the bootstrap?
+
+**Answer:** The same shape on every path: the user, the CSRF token, instance branding and support, the feature flags the client mirrors, and the route list. Data one page needs (settings flags, memory-review state, password policy, chat return) moves to an API call that page makes.
+**Why:** A per-route bootstrap is stale the moment the client navigates to a different route without asking the server.
+**Source:** TEAG-493, TEAG-498
+
+### D56: How does the switch to client-side navigation reach instances?
+
+**Answer:** Behind the rollout switch `spa_client_navigation` (default off). On: the React rail and navigation across sections without a document reload. Off: today's per-route shell. The per-route server checks stay as a second line until the switch is retired; retiring it deletes them, the per-route handlers and the Jinja chrome together (TEAG-499).
+**Why:** CLAUDE.md rule 19, and a navigation change touches every page at once, so it needs an off switch while it proves itself.
+**Source:** TEAG-493, TEAG-498
+
+### D57: When is a flipped page's Jinja twin deleted?
+
+**Answer:** Now, for every flipped page, following *Deleting a Jinja twin* in `docs/frontend-spa.md`. The hold "no template deletion while agnes#4061 is open" is lifted; that restyle now applies to the Jinja pages that remain.
+**Why:** Each twin is a second head every change has to keep in step and every gate has to compare, and the switch to one SPA (D51) cannot happen while `/_legacy` routes exist.
+**Source:** TEAG-493, TEAG-496 (frontend lead call, 2026-10-21)

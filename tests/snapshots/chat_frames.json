@@ -1944,6 +1944,7 @@
             "runner_ready": "#/components/schemas/RunnerReadyFrame",
             "session_participants": "#/components/schemas/SessionParticipantsFrame",
             "session_renamed": "#/components/schemas/SessionRenamedFrame",
+            "standing_instruction": "#/components/schemas/StandingInstructionFrame",
             "token": "#/components/schemas/TokenFrame",
             "tool_call": "#/components/schemas/ToolCallFrame",
             "tool_result": "#/components/schemas/ToolResultFrame",
@@ -2032,6 +2033,9 @@
           },
           {
             "$ref": "#/components/schemas/TurnStateFrame"
+          },
+          {
+            "$ref": "#/components/schemas/StandingInstructionFrame"
           }
         ]
       },
@@ -2337,6 +2341,157 @@
           "ref"
         ],
         "title": "SourceClaim",
+        "type": "object"
+      },
+      "StandingInstructionChange": {
+        "additionalProperties": true,
+        "properties": {
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Agent Id"
+          },
+          "instruction_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Instruction Id"
+          },
+          "message_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Message Id"
+          },
+          "revision_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Revision Id"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Text"
+          },
+          "turn_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Turn Id"
+          }
+        },
+        "required": [
+          "status",
+          "action"
+        ],
+        "title": "StandingInstructionChange",
+        "type": "object"
+      },
+      "StandingInstructionFrame": {
+        "additionalProperties": false,
+        "description": "A chat command changed the reader's standing instructions.",
+        "properties": {
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/StandingInstructionChange"
+            },
+            "title": "Changes",
+            "type": "array"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Id"
+          },
+          "seq": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Seq"
+          },
+          "turn_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Turn Id"
+          },
+          "type": {
+            "const": "standing_instruction",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "changes"
+        ],
+        "title": "StandingInstructionFrame",
         "type": "object"
       },
       "StatusStreamFrame": {

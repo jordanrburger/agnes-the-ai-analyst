@@ -31,7 +31,7 @@ from app.auth.dependencies import require_session_token
 from app.auth.super_admin import guard_protected_account
 from src.audit_helpers import log_safe
 from src.repositories import RequiresPostgresBackend, use_pg, users_repo
-from src.service_accounts import is_service_account
+from src.service_accounts import is_protected_identity, is_service_account
 
 # Same shape as agents_admin.py's _SLUG_RE — lowercase, digits, hyphens.
 _SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
@@ -174,6 +174,7 @@ async def mint_service_account_token(
             "surface": payload.surface,
             "scope": payload.scope,
             "for_user_id": account["id"],
+            "protected": is_protected_identity(account),
         },
     )
     return result

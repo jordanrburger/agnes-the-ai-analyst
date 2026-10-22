@@ -219,13 +219,6 @@ class TestRunAuditPruneEndpoint:
 
 
 class TestActivityCenterFanOutLinks:
-    def test_page_links_to_sessions_and_telemetry(self, seeded_app, admin_user):
-        c = seeded_app["client"]
-        resp = c.get("/_legacy/admin/activity", headers=admin_user)
-        assert resp.status_code == 200
-        assert 'href="/admin/sessions"' in resp.text
-        assert 'href="/admin/telemetry"' in resp.text
-
     def test_admin_gate_non_admin_blocked(self, seeded_app, analyst_user):
         """Unchanged: a non-admin still gets 403 on the page."""
         c = seeded_app["client"]

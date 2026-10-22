@@ -985,6 +985,8 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     # /documentation renders.
     "documentation_search",
     "documentation_get",
+    "directory_person",
+    "directory_unit",
     # On-demand full tool docs — wire descriptions carry only the first
     # docstring paragraph; this returns the rest. MCP-surface-only (meta-tool
     # over the MCP tool registry itself; no REST/CLI analogue applies).
@@ -1691,6 +1693,7 @@ _METRIC_INDEX_FIELDS: frozenset[str] = frozenset(
 _FEATURE_GATED_TOOL_GROUPS: tuple[tuple[frozenset[str], str, str, str, bool], ...] = (
     (GRAPH_TOOL_NAMES, "graph", "enabled", "AGNES_GRAPH_ENABLED", False),
     (frozenset({"knowledge_repository_lease"}), "knowledge_repository", "enabled", "", False),
+    (frozenset({"directory_person", "directory_unit"}), "features", "directory", "", False),
     (frozenset(DATA_APP_TOOL_NAMES) | {"data_app_link"}, "data_apps", "enabled", "AGNES_DATA_APPS_ENABLED", False),
     (ARTIFACT_TOOL_NAMES, "artifacts", "enabled", "AGNES_ARTIFACTS_ENABLED", False),
     (AGENT_PROFILE_TOOL_NAMES, "agent_profiles", "enabled", "AGNES_AGENT_PROFILES_ENABLED", True),
@@ -6170,6 +6173,35 @@ def register_foundation_tools(
         return ensure_output_size(
             payload, "documentation_get", hint=f"give the user the page's link instead: {payload.get('url', '')}"
         )
+
+    @tool(read_only=True)
+    async def directory_person(email: str = "") -> dict:
+        """Where one person sits in the company, from the directory an admin imported: their unit and the units above it, their manager, their title and their direct reports. Leave ``email`` empty for the person you work for. Use it to tell whom to escalate to, who someone's manager is, or who shares a unit; it says nothing about what anyone may access, and it never grants anything. ``in_directory`` is false for an account the directory does not know.
+
+        Args:
+            email: The person's email, or empty for your own card.
+
+        Mirrors ``GET /api/directory/person`` and ``agnes directory person``. 404 for an email nobody has; 501 on an instance without a Postgres app-state backend.
+        """
+        params = {"email": email.strip()} if email.strip() else None
+        async with httpx.AsyncClient() as c:
+            r = await c.get(f"{base_url}/api/directory/person", headers=headers_fn(), params=params, timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def directory_unit(name: str) -> dict:
+        """One unit of the company from the imported directory: its place in the tree, the units directly below it, how many people sit in it or below it, and the people whose own unit it is. Use it to find who is in a team or department before you ask someone; it describes the organization and grants nothing.
+
+        Args:
+            name: The unit's name as the directory spells it (``Data Platform``).
+
+        Mirrors ``GET /api/directory/unit`` and ``agnes directory unit``. 404 for a name no imported row carries.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(f"{base_url}/api/directory/unit", headers=headers_fn(), params={"name": name}, timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
 
     @tool(read_only=True)
     async def list_contributed_skills() -> dict:
@@ -11417,6 +11449,8 @@ def register_foundation_tools(
         not an Editor. Mirrors ``GET /api/artifacts/{id}/comments`` and
         ``agnes artifact comments``.
         """
+        from src.artifacts.agent_access import COMMENT_UNTRUSTED_NOTICE, fence_comment_thread
+
         artifact_id = await _artifact_id(artifact_id)
         params: dict[str, Any] = {}
         if status is not None:
@@ -11435,7 +11469,15 @@ def register_foundation_tools(
                 timeout=30,
             )
             _raise_for_status_with_detail(r)
-            return r.json()
+            payload = r.json()
+        if isinstance(payload.get("data"), list):
+            payload = {
+                **payload,
+                "data": [fence_comment_thread(t) for t in payload["data"]],
+                "untrusted": True,
+                "notice": COMMENT_UNTRUSTED_NOTICE,
+            }
+        return payload
 
     @tool(read_only=True, title="Get Artifact Comment")
     async def artifact_comment_get(artifact_id: str, thread_id: str) -> dict:
@@ -11449,10 +11491,15 @@ def register_foundation_tools(
         Mirrors ``GET /api/artifacts/{id}/comments/{thread_id}`` and
         ``agnes artifact comments --thread <id>``.
         """
+        from src.artifacts.agent_access import COMMENT_UNTRUSTED_NOTICE, fence_comment_thread
+
         artifact_id = await _artifact_id(artifact_id)
-        return await _artifact_call(
+        thread = await _artifact_call(
             "get", f"/api/artifacts/{_path_segment(artifact_id)}/comments/{_path_segment(thread_id)}"
         )
+        if not isinstance(thread, dict):
+            return thread
+        return {**fence_comment_thread(thread), "untrusted": True, "notice": COMMENT_UNTRUSTED_NOTICE}
 
     # "comment" is not in _TITLE_VERBS — "add" is.
     @tool(read_only=False, title="Add Artifact Comment")

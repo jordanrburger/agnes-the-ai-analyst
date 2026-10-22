@@ -61,8 +61,9 @@ organization*, not *mutually hostile parties*.
 
 | Party | Trusted for | Notes |
 |---|---|---|
-| **Operator** | Everything | Controls the host, the DB, the keys, the reverse proxy. Fully trusted by construction. |
+| **Operator** | Everything | Controls the host, the DB, the keys, the reverse proxy. Fully trusted by construction. The operator is whoever runs the host: the organization itself on its own infrastructure, or the company that hosts the instance for it. |
 | **Org admin** | Reading and administering organization data | God-mode by design (see below). Actions are audited, not consent-gated. |
+| **Maintainer** | Reading the `agnes_ops_*` tables of operating numbers | A service account in the seeded `Maintainer` group, held by the operator and never an admin. The group is seeded with a grant on the `agnes-ops` data package when the `maintainer_ops` switch is on (default off). The tables are mostly totals per day, plus a few lists of recent calls and sessions with opaque ids, and never an account id or message text; on an instance with one active person a day's totals are that person's numbers. See [Maintainer access](#maintainer-access). |
 | **Authenticated user** | Their own grants | Bounded by RBAC; cannot self-elevate through the API. |
 | **The agent / its sandbox** | **Nothing** | The agent never makes authorization decisions. The server re-derives authority on every request. |
 | **Content the agent reads** | **Nothing** | Query results, connector data, skills, files, messages — all untrusted input. |
@@ -281,6 +282,61 @@ enforced by construction — a live-session tail, for example, is not audited.
 
 The scheduler's shared secret maps to an Admin-group identity, so it is
 admin-equivalent: treat it like a root credential.
+
+### Maintainer access
+
+An instance can let its operator see how it is doing without giving the
+operator an admin account. It sits behind a switch (`maintainer_ops`, an
+`instance.yaml` key an admin edits in `/admin/server-config`), off by default;
+turning it on applies after a restart and turning it off applies at once.
+
+- **What is read.** The `agnes-ops` data package (`agnes_ops_*`): LLM spend
+  and errors, session outcomes, tool and action counts, extraction runs, issue
+  counts, counts of people, the outcomes of analysed conversations and the
+  health of the company-memory loop. Most tables are totals per day; a few list
+  the most recent calls, failures and sessions, one row each, with opaque
+  trace, span, session, correlation and job ids. No table has an account id, an
+  e-mail address, a path, an IP or a column holding a prompt, message, title,
+  body or query text, and the memory tables are organisation-wide only, never a
+  person's own. Opaque ids can be matched against logs the operator holds, so
+  they are not unlinkable. Short labels (tool, origin, model, action names) pass
+  a filter that accepts any short identifier-like text and some are
+  client-reported, so they are not guaranteed free of names. **On an instance
+  with one active person, a day's totals are that person's numbers.** The
+  tables are never in the `agnes-usage` package, never sent to a laptop by
+  `agnes pull`, and chat and agent sessions are refused them.
+- **Who reads it.** Normally a service account that the operator holds, a
+  member of the seeded `Maintainer` group, authenticating with a bearer token over the same
+  `POST /api/query` every table uses. The group starts with no members; an
+  admin adds the account (or a person, who then uses `agnes query` like for any
+  other table). The instance never sends these numbers anywhere; they
+  are pulled, and each pull is recorded in the audit log as a query by that
+  account.
+- **What it cannot do.** A service account can never join the `Admin` group,
+  so the pull carries no admin authority.
+- **What it narrows.** The operator's service account can be marked as a
+  protected identity, so an organization admin cannot deactivate it, delete it
+  or remove it from its groups. That is a deliberate exception to "Admin is
+  god-mode" for this one identity, and it protects the account's existence
+  only. An admin can still revoke its tokens, mint one of their own for it,
+  change the grants of its groups, revoke the seeded grant, remove tables from
+  the package or turn the switch off.
+- **The organization's control.** Those admin actions are the consent control:
+  while the switch is off nothing can query the tables, admins included, and
+  that applies at once.
+- **Who must agree.** Turn the switch on only when the organization that owns
+  the instance has agreed.
+
+### The operator's host access is not recorded in the app
+
+The in-app audit log records requests that passed through the application. An
+operator with a shell on the host — `docker exec`, `psql`, a hand edit of
+`instance.yaml` or the state overlay, a restart with different settings — does
+not pass through it, so those actions are not in `audit_log`; the few host
+scripts that write their own audit rows, such as the one that protects an
+identity, are the exception. The log covers admins, users, agents and service
+accounts, not the host. Treat host access as
+the root credential it is, and keep a record of who holds it outside Agnes.
 
 ### Sessions are long-lived and not individually revocable
 

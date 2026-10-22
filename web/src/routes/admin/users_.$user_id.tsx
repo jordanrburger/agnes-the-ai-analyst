@@ -2,7 +2,12 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from '../../patterns/toast'
-import { ConfirmAction, DetailPage, type OverflowMenuItem } from '../../patterns'
+import {
+  ConfirmAction,
+  DetailPage,
+  type DetailSection,
+  type OverflowMenuItem,
+} from '../../patterns'
 import { StateView } from '../../patterns/StateView'
 import { adminUsersApi } from '../../features/admin-users/api'
 import { LinkDialog } from '../../features/admin-users/dialogs'
@@ -18,6 +23,7 @@ import {
   userSections,
 } from '../../features/admin-user-detail/sections'
 import type { Membership, UserToken } from '../../features/admin-user-detail/types'
+import { LibraryPreviewBody, libraryPreviewMeta } from '../../features/admin-user-detail/library'
 
 export const Route = createFileRoute('/admin/users_/$user_id')({
   remountDeps: ({ params }) => params.user_id,
@@ -59,6 +65,11 @@ function AdminUserDetailRoute() {
     queryKey: [...key, 'effective-access'],
     queryFn: () => client.effectiveAccess(user_id),
   })
+  const preview = useQuery({
+    queryKey: [...key, 'library-preview'],
+    queryFn: () => client.libraryPreview(user_id),
+  })
+  const packages = useQuery({ queryKey: ['admin-access-packages'], queryFn: client.allPackages })
   const tokens = useQuery({ queryKey: [...key, 'tokens'], queryFn: () => client.tokens(user_id) })
   const sessions = useQuery({
     queryKey: [...key, 'sessions', sessionsOffset],
@@ -176,7 +187,28 @@ function AdminUserDetailRoute() {
     removeGroup.isPending ||
     revoke.isPending
 
+  const viewAs = useMutation({
+    mutationFn: () => client.viewAs(user_id, `/admin/users/${encodeURIComponent(user_id)}#library`),
+    onSuccess: ({ redirect }) => {
+      try {
+        new BroadcastChannel('agnes-identity').postMessage({ type: 'changed' })
+      } catch {
+        void 0
+      }
+      window.location.assign(redirect)
+    },
+    onError: (e: Error) => toast(`Could not open a page as them: ${e.message}`, 'error'),
+  })
+
   const menuFor = (user: AdminUser): OverflowMenuItem[] => [
+    ...(user.active && !isSelf
+      ? [
+          {
+            label: viewAs.isPending ? 'Opening…' : 'View a page as them',
+            onSelect: () => viewAs.mutate(),
+          },
+        ]
+      : []),
     { label: 'Rename', onSelect: () => setRenaming(true) },
     ...(user.active && !isSelf
       ? [{ label: 'Deactivate', danger: true, onSelect: () => setConfirm({ kind: 'deactivate' }) }]
@@ -232,27 +264,43 @@ function AdminUserDetailRoute() {
       })}
       notes={(user) => <UserNotes user={user} brand={brand} />}
       sections={(user) =>
-        userSections({
-          user,
-          brand,
-          groups: {
-            memberships,
-            groups,
-            busy: addGroup.isPending || removeGroup.isPending,
-            onAdd: (groupId) => addGroup.mutate(groupId),
-            onRemove: (membership) => setConfirm({ kind: 'remove-group', membership }),
+        withLibrary(
+          userSections({
+            user,
+            brand,
+            groups: {
+              memberships,
+              groups,
+              busy: addGroup.isPending || removeGroup.isPending,
+              onAdd: (groupId) => addGroup.mutate(groupId),
+              onRemove: (membership) => setConfirm({ kind: 'remove-group', membership }),
+            },
+            shares,
+            access,
+            tokens: {
+              tokens,
+              now,
+              busy: revoke.isPending,
+              onRevoke: (token) => setConfirm({ kind: 'revoke', token }),
+            },
+            sessions: { page: sessions, offset: sessionsOffset, onOffset: setSessionsOffset },
+            activity: { page: activity, offset: activityOffset, onOffset: setActivityOffset },
+          }),
+          {
+            id: 'library',
+            title: 'What their Library shows',
+            meta: libraryPreviewMeta(preview.data),
+            collapsible: 'closed',
+            body: (
+              <LibraryPreviewBody
+                userId={user_id}
+                preview={preview}
+                access={access}
+                packages={packages}
+              />
+            ),
           },
-          shares,
-          access,
-          tokens: {
-            tokens,
-            now,
-            busy: revoke.isPending,
-            onRevoke: (token) => setConfirm({ kind: 'revoke', token }),
-          },
-          sessions: { page: sessions, offset: sessionsOffset, onOffset: setSessionsOffset },
-          activity: { page: activity, offset: activityOffset, onOffset: setActivityOffset },
-        })
+        )
       }
       loading="Loading person…"
       failed={<StateView state="failed" message="Failed to load this person." />}
@@ -321,4 +369,11 @@ function AdminUserDetailRoute() {
       />
     </DetailPage>
   )
+}
+
+function withLibrary(sections: DetailSection[], library: DetailSection): DetailSection[] {
+  const at = sections.findIndex((section) => section.id === 'effective-access')
+  return at < 0
+    ? [...sections, library]
+    : [...sections.slice(0, at + 1), library, ...sections.slice(at + 1)]
 }

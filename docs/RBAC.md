@@ -27,8 +27,9 @@ To limit what an *agent* can reach, use agent scopes (an agent's effective autho
 ### Table grants: agent-scope and co-session ceilings
 
 A direct `resource_grants(group, 'table', id)` row does **not** grant an
-analyst visibility into that table — ordinary analyst access is entirely
-Data-Package-mediated (`src/rbac.py::can_access_table` / `get_accessible_tables`).
+analyst visibility into that table. Ordinary analyst access goes through data
+packages, plus the collection-derived and app-owned paths below
+(`src/rbac.py::can_access_table` / `get_accessible_tables`).
 What a direct `TABLE` grant still does is set the ceiling that **agent
 scoping** (`tables_mode='selected'`, `src/agent_scope_intersection.py::
 resolve_agent_authority`) and **co-session** grant intersection
@@ -56,6 +57,11 @@ agent's owner, each `granted_by` granter, a non-owner caller
 (`resolve_caller_authority`) and both sides of a data-app viewer
 (`src/grant_intersection.py::compute_viewer_intersection`), so no one reaches
 a table through an agent or an app that they could not read directly.
+A person on a stack-scoped credential (an `agnes init` token, an MCP connector,
+the kai-agent web chat) is held to the same god-mode-free rule for the tables on
+these two paths, admins included: an admin there reads the tables derived from the
+collections they created or are granted, not every collection's. The collections
+and their files still follow admin god-mode on that credential.
 
 A declared `data_package` scope row stands for its member tables, and a
 declared `collection` row stands for the tables derived from it, both expanded
@@ -139,6 +145,9 @@ The tables are server-side only: `agnes pull` never downloads them, and the
 sync API refuses to sign their parquet URLs, so a package grant is a query
 grant and nothing more.
 
+The aggregate `agnes_ops_*` tables are deliberately **not** members of this
+package; see [Maintainer ops tables](#maintainer-ops-tables-the-agnes-ops-package).
+
 **Upgrade step (breaking change).** Before this change every authenticated
 user could read their own usage rows implicitly. After upgrading, an admin
 must grant `agnes-usage` to the groups that should keep that access:
@@ -154,6 +163,10 @@ group (mark it **Required** to land it in stacks without a subscribe step).
 Granting it to `Everyone` restores the previous behaviour exactly, since the
 row filter was — and remains — the thing that kept one user out of another's
 rows.
+
+### Maintainer ops tables: the `agnes-ops` package
+
+The aggregate tables `agnes_ops_*` (Postgres views over the last 90 UTC days, 30 for analysed conversations: daily totals, counts, sums, rates and percentiles, plus lists of the most recent calls, sessions and failures carrying opaque ids, with no account id, e-mail, prompt, message, title, body or query-text column; on an instance with one active person a day's numbers are that person's numbers, and text labels pass a short identifier-like filter, some of them reported by clients), carry instance-wide operating numbers for a seeded `Maintainer` group. They are a third row model, `filter_kind='aggregate'` in `connectors/internal/access.py`: no owner to filter on, so every caller the `agnes-ops` package grant admits reads the same rows. They are never members of `agnes-usage`, and chat and agent principals are refused them outright (the carve-out above does not cover an aggregate table). The `Maintainer` group is a system group created without members; membership is an admin action. All of it sits behind the `maintainer_ops` switch (`features.maintainer_ops`, off by default, Postgres only; turning it off blocks queries at once, admins included, and the tables are unregistered after the next restart; turning it on needs a restart).
 
 ### A third layer: row and column access policies
 
@@ -1052,7 +1065,7 @@ revoke-token`, or the "Service accounts" section on `/admin/users`):
 - **Revoke a token** — the existing `DELETE /auth/admin/tokens/{token_id}`
   (admin-on-behalf already works there).
 
-Three guards make the identity structurally safe, each enforced at a single
+Four guards make the identity structurally safe, each enforced at a single
 shared choke point rather than copied per call site:
 
 1. **No interactive session.** `app.auth.jwt.create_access_token` — the one
@@ -1077,10 +1090,25 @@ shared choke point rather than copied per call site:
    deliberately INCLUDES service accounts on both, since granting one a
    scoped membership is the entire point of the feature.
 
-DuckDB has no `kind` column at all (frozen post-A3 schema): every admin
-service-account endpoint answers a typed `501 requires_postgres_backend`
-there, and guards 1–2 are provable no-ops (a service account cannot exist to
-be refused).
+4. **Protected identity (optional, operator-set).** A service account an
+   operator keeps on the instance can carry a `users.managed_by` mark, set and
+   cleared only by `python -m scripts.managed_identity protect|release` run on
+   the host (no API route or CLI command and no instance setting writes it, so no
+   admin can). While it is set, `UsersPgRepository.update` (deactivate) and
+   `delete`, `UserGroupMembersPgRepository.remove_member`,
+   `remove_user_from_all_groups` and `delete_all_for_group` raise
+   `ProtectedIdentityError`, which the app-wide handler answers `409`
+   `protected_identity` and audits as `identity.protected_refused`. The mark
+   protects the account's existence, not its authority or tokens: an admin can
+   still revoke its tokens, change its groups' grants or switch the feature off,
+   by design. Runbook:
+   [`docs/runbooks/protected-identity.md`](runbooks/protected-identity.md).
+
+DuckDB has no `kind` or `managed_by` column at all (frozen post-A3 schema):
+every admin service-account endpoint answers a typed `501
+requires_postgres_backend` there, guards 1–2 are provable no-ops (a service
+account cannot exist to be refused), and guard 4 is Postgres-only (the script
+exits 2 on that backend, so nothing can be protected there).
 
 ---
 

@@ -3695,6 +3695,12 @@ CATALOG: dict[str, AuditEvent] = {
         "The Kai agent engine's E2B API key presence was read (never a value).",
     ),
     "group_source.read": AuditEvent("group_source.read", "read", "An admin read a group source's settings and health."),
+    "directory.import": AuditEvent(
+        "directory.import", "mutation", "An admin replaced what one source knows about where people sit."
+    ),
+    "directory.sources_read": AuditEvent("directory.sources_read", "read", "An admin read the directory's sources."),
+    "directory.person_read": AuditEvent("directory.person_read", "read", "Someone read a person's place in the directory."),
+    "directory.unit_read": AuditEvent("directory.unit_read", "read", "Someone read a unit of the directory."),
     "group_source.config_update": AuditEvent(
         "group_source.config_update", "mutation", "A group source's settings were changed."
     ),
@@ -3863,6 +3869,22 @@ CATALOG: dict[str, AuditEvent] = {
         "adoption.user_detail",
         "read",
         "An admin read one person's adoption detail (daily trend, skills or tools they used).",
+    ),
+    "identity.protected": AuditEvent(
+        "identity.protected",
+        "mutation",
+        "An operator on the host marked an account as a protected identity; params carry the operator label.",
+    ),
+    "identity.released": AuditEvent(
+        "identity.released",
+        "mutation",
+        "An operator on the host cleared the protected-identity mark from an account.",
+    ),
+    "identity.protected_refused": AuditEvent(
+        "identity.protected_refused",
+        "auth",
+        "A change to a protected identity (deactivate, delete, group removal) was refused; "
+        "params name the attempted action and the route.",
     ),
 }
 

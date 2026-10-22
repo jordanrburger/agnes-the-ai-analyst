@@ -1094,6 +1094,10 @@ and `/api/admin/telemetry/identities`.
   conversations fail the same way. When your instance sends reports to a
   support team, these go to that team too.
 
+### Hide weak search results
+
+By default, search returns the best few results even when none of them match: the weakest result of each source shows a score of 0.0, the strongest shows 1.0, and a question with no match in your documents still returns a full page. Turn on **Hide weak search results** under [Instance settings](/admin/server-config) (Knowledge & memory) to return only results that match. A document passage is kept when it shares enough of the query's content words (`knowledge.retrieval.min_lexical`, default 0.3) or when its meaning is close enough (`knowledge.retrieval.min_cosine`, default 0.58). Question words such as "what" or "the" no longer count as a match, and each result shows its own score. A query that matches nothing now returns an empty result with the usual hint. Offline search on a laptop (`agnes search --local`) does not know this setting and keeps returning every candidate. Lower the two values if people miss documents they expect; raise them if unrelated results still show up. Changes apply on the next search.
+
 ### Memory search without embeddings
 
 Loop health shows **Memory search: Keywords only** when embeddings are unavailable: either the embeddings add-on is missing from this server, or its model failed to load. Memory still works, but search matches words rather than meaning, and Impact compares with all conversations instead of conversations in the same topic. The standard {{ brand }} image includes the add-on, so if you run it, look in the server log for the model failing to load (for example an unavailable model cache). A custom build without the add-on needs the standard image. Also check that **Group conversations into topics** is on under [Instance settings](/admin/server-config); Impact needs a finished topic grouping run as well.
@@ -1166,5 +1170,5 @@ the member conversations.
 - **Load metric definitions early.** Without them, the agent has to infer
   how a metric is calculated from the columns.
 - **Verify as a real person.** Use **Simulate a person** on
-  [Access](/admin/access?lens=simulate) before you tell anyone their data
+  [People](/admin/users) before you tell anyone their data
   is ready.

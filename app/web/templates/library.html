@@ -3102,10 +3102,10 @@
     <h3>Nothing has been shared with you yet</h3>
     <p>This workspace does hold content: data packages, memory and plugins reach you through a grant, and an admin shares one with a group you are in. Anything you upload or build yourself lands here too.</p>
     {% if user.is_admin %}
-    <p>You are that admin — grant a group on the access page, then check the result with Simulate, which shows what one person’s Library holds.</p>
+    <p>You are that admin — grant a group on the access page, then check the result on the person’s page in People, which shows what their Library holds.</p>
     <div class="lib-empty__actions">
       <a class="cc-btn cc-btn--primary" href="/admin/access">Grant access</a>
-      <a class="cc-btn" href="/admin/access?lens=simulate">Simulate a person</a>
+      <a class="cc-btn" href="/admin/users">Check a person’s access</a>
     </div>
     {% else %}
     <p>Ask an admin to grant your group what you need.</p>

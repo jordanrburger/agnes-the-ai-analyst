@@ -1460,31 +1460,51 @@ def comments(
         resp = api_get(f"{_BASE}/{artifact_id}/comments/{thread}")
         if resp.status_code != 200:
             _fail(resp, ref=artifact_id)
+        from src.artifacts.agent_access import COMMENT_UNTRUSTED_NOTICE, fence_comment_thread, fence_untrusted
+
         row = resp.json()
         if as_json:
-            typer.echo(json.dumps(row, indent=2, default=str))
+            typer.echo(
+                json.dumps(
+                    {**fence_comment_thread(row), "untrusted": True, "notice": COMMENT_UNTRUSTED_NOTICE},
+                    indent=2,
+                    default=str,
+                )
+            )
             return
-        typer.echo(_comment_line(row), err=True)
+        typer.echo(COMMENT_UNTRUSTED_NOTICE)
+        typer.echo(fence_untrusted(_comment_line(row)), err=True)
         if row.get("status_note"):
-            typer.echo(f"note: {row['status_note']}", err=True)
-        typer.echo(row.get("body") or "")
+            typer.echo(f"note: {fence_untrusted(row['status_note'])}", err=True)
+        typer.echo(fence_untrusted(row.get("body") or ""))
         for reply in row.get("replies") or []:
-            typer.echo(f"\n— {reply.get('author_name') or 'a reader'}: {reply.get('body') or ''}")
+            typer.echo(
+                "\n— " + fence_untrusted(f"{reply.get('author_name') or 'a reader'}: {reply.get('body') or ''}")
+            )
         return
     params = {k: v for k, v in (("status", status), ("kind", kind), ("origin", origin), ("version", version)) if v is not None}
     resp = api_get(f"{_BASE}/{artifact_id}/comments", params=params or None)
     if resp.status_code != 200:
         _fail(resp, ref=artifact_id)
+    from src.artifacts.agent_access import COMMENT_UNTRUSTED_NOTICE, fence_comment_thread, fence_untrusted
+
     body = resp.json()
     rows = body.get("data", [])
     if as_json:
-        typer.echo(json.dumps(body, indent=2, default=str))
+        typer.echo(
+            json.dumps(
+                {**body, "data": [fence_comment_thread(r) for r in rows], "untrusted": True, "notice": COMMENT_UNTRUSTED_NOTICE},
+                indent=2,
+                default=str,
+            )
+        )
         return
     if not rows:
         typer.echo("No comments." if body.get("scope") != "own" else "No comments from you.")
         return
+    typer.echo(COMMENT_UNTRUSTED_NOTICE)
     for row in rows:
-        typer.echo(_comment_line(row))
+        typer.echo(fence_untrusted(_comment_line(row)))
 
 
 @artifact_app.command("comment", rich_help_panel=_SECTION_REVIEW)

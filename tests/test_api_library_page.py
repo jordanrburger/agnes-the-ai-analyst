@@ -275,10 +275,6 @@ def test_facets_alias(seeded, monkeypatch):
     assert set(alias.json()) == {"values"}
 
 
-def test_legacy_mirror_serves_the_jinja_page(seeded):
-    r = seeded["client"].get("/_legacy/library", headers=_auth(seeded["analyst_token"]))
-    assert r.status_code == 200
-    assert "<html" in r.text.lower()
 
 
 @pytest.mark.parametrize(

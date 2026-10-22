@@ -94,6 +94,19 @@ class UserGroupsRepository:
         )
         return self.get(group_id)  # type: ignore[return-value]
 
+    def create_if_absent(
+        self,
+        name: str,
+        description: str | None,
+        created_by: str | None,
+        is_system: bool,
+        *,
+        conn: Any = None,
+    ) -> str | None:
+        from src.repositories import RequiresPostgresBackend
+
+        raise RequiresPostgresBackend("maintainer_ops")
+
     def ensure(
         self,
         name: str,

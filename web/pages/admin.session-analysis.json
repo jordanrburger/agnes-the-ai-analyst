@@ -8,33 +8,11 @@
     "title": "Session analysis",
     "chrome": "admin",
     "admin": true,
-    "requires": "transcript_access"
+    "requires": "transcript_access",
+    "legacy": false
   },
   "gate": {
     "maxDiffRatio": 0.001,
-    "masks": [
-      ".admin-main > .page-header",
-      ".page-toolbar",
-      ".sa",
-      ".sa-section-head",
-      "#agnes-spa [data-state-kind]"
-    ],
-    "reason": "Postgres-only page on a DuckDB-backed gate server: every /api/admin/session-analysis/* read answers 501, so the React page renders only its 'needs the Postgres app-state backend' state while the Jinja twin still draws its hero, toolbar, status strip and empty tables. Neither twin can render the page's content here, so the twin's page header, toolbar, .sa sections and topics heading and React's state panel are masked and the structural comparison deliberately compares nothing on this server; the masks keep the entry in the run instead of a skip, so the a11y audit and the parity captures still cover both twins and the layout gate still checks the React route. Content parity was verified on a Postgres-backed local stack with seeded facets and a topic run (layout gate green, axe 0 violations, screenshots in #4332)."
-  },
-  "mirror": {
-    "legacy_route": "/_legacy/admin/session-analysis",
-    "flipped": "2026-10-14",
-    "heads": {
-      "jinja": [
-        "app/web/templates/admin_session_analysis.html",
-        "app/web/static/css/ds_dropdown.css",
-        "app/web/static/js/components/ds_dropdown.js"
-      ],
-      "react": [
-        "web/src/routes/admin/session-analysis.tsx",
-        "web/src/features/admin-session-analysis/"
-      ]
-    },
-    "shared": []
+    "masks": []
   }
 }

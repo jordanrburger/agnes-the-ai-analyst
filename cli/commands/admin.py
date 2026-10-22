@@ -6,9 +6,9 @@ import typer
 
 from cli.client import api_delete, api_get, api_patch, api_post, api_put, error_detail, error_detail_object
 from cli.commands.admin_activity import activity_app
+from cli.commands.admin_agents import admin_agents_app
 from cli.commands.admin_ai_key import admin_ai_key_app
 from cli.commands.admin_analytics import analytics_app as admin_analytics_app
-from cli.commands.admin_agents import admin_agents_app
 from cli.commands.admin_artifacts import admin_artifacts_app
 from cli.commands.admin_ask import app as admin_ask_app
 from cli.commands.admin_autodoc import autodoc_tables
@@ -18,7 +18,7 @@ from cli.commands.admin_conversations import app as admin_conversations_app
 from cli.commands.admin_data_app_files import admin_data_app_files_secret_app
 from cli.commands.admin_data_package import admin_data_package_app
 from cli.commands.admin_digest import admin_digest_app
-from cli.commands.channel import admin_channel_app
+from cli.commands.admin_directory import admin_directory_app
 from cli.commands.admin_doctor import doctor_app as admin_doctor_app
 from cli.commands.admin_graph import admin_graph_app
 from cli.commands.admin_group_source import admin_group_source_app
@@ -27,6 +27,7 @@ from cli.commands.admin_jira import admin_jira_secret_app
 from cli.commands.admin_jobs import admin_jobs_app
 from cli.commands.admin_kai import admin_kai_app
 from cli.commands.admin_knowledge_packaging import packaging_app as admin_knowledge_packaging_app
+from cli.commands.admin_knowledge_repo import admin_knowledge_repo_app
 from cli.commands.admin_marketplace import admin_marketplace_app
 from cli.commands.admin_mcp import mcp_app as admin_mcp_app
 from cli.commands.admin_memory_domain import admin_memory_domain_app
@@ -34,9 +35,10 @@ from cli.commands.admin_metrics import admin_metrics_app
 from cli.commands.admin_news import admin_news_app
 from cli.commands.admin_process import admin_process_app
 from cli.commands.admin_product_events import admin_product_events_app
+from cli.commands.admin_push import admin_push_secret_app
 from cli.commands.admin_semantic import admin_semantic_app
-from cli.commands.admin_session_analysis import session_analysis_app
 from cli.commands.admin_service_account import service_account_app as admin_service_account_app
+from cli.commands.admin_session_analysis import session_analysis_app
 from cli.commands.admin_sessions import sessions_app as admin_sessions_app
 from cli.commands.admin_sharepoint import admin_sharepoint_app
 from cli.commands.admin_skills import admin_skills_app
@@ -46,11 +48,10 @@ from cli.commands.admin_super_admin import super_admin_app as admin_super_admin_
 from cli.commands.admin_support import admin_support_secret_app
 from cli.commands.admin_ui_preview import admin_ui_preview_app
 from cli.commands.admin_usage import app as admin_usage_app
-from cli.commands.admin_knowledge_repo import admin_knowledge_repo_app
 from cli.commands.admin_user_memory import admin_user_app
-from cli.commands.admin_push import admin_push_secret_app
 from cli.commands.admin_voice import admin_voice_secret_app
 from cli.commands.admin_wallet import admin_wallet_app
+from cli.commands.channel import admin_channel_app
 from cli.commands.db import db_app as admin_db_app
 from cli.commands.memory_admin import memory_admin_app
 
@@ -199,6 +200,12 @@ admin_app.add_typer(
     admin_group_source_app,
     name="group-source",
     help="Manage group sources that mirror a directory's groups.",
+    rich_help_panel=_SECTION_USERS,
+)
+admin_app.add_typer(
+    admin_directory_app,
+    name="directory",
+    help="Import where people sit in the company and who they report to.",
     rich_help_panel=_SECTION_USERS,
 )
 admin_app.add_typer(
