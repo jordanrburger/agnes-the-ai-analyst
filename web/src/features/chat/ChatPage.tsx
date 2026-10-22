@@ -106,7 +106,7 @@ export const ChatPage = ({
     chatId,
     brand,
     viewerEmail: viewer.email,
-    newestFirst: readsNewestFirst(row),
+    newestFirst: row ? readsNewestFirst(row) : sessions.isPending ? null : false,
     embeddedAgent,
     journeys,
     onCreated: (id) => {

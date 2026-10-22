@@ -63,7 +63,7 @@ export interface ChatSessionOptions {
   chatId: string | null
   brand: string
   viewerEmail: string | undefined
-  newestFirst: boolean
+  newestFirst: boolean | null
   embeddedAgent: string | null
   journeys: Journeys
   onCreated: (chatId: string) => void
@@ -275,7 +275,7 @@ export const useChatSession = ({
   const reconcile = useCallback(
     async (id: string): Promise<boolean> => {
       try {
-        const page = await live.current.client.messages(id, live.current.newestFirst)
+        const page = await live.current.client.messages(id, live.current.newestFirst === true)
         if (live.current.chatId !== id) return true
         if (historyFingerprint(page.messages) === fingerprint.current) return true
         if (live.current.state.turnInFlight || hasSending(live.current.state)) return false
@@ -330,7 +330,7 @@ export const useChatSession = ({
         return
       }
       const clearWait = () => setLine((prev) => (prev?.text === HISTORY_RETRY_WAIT ? null : prev))
-      live.current.client.messages(id, live.current.newestFirst).then(
+      live.current.client.messages(id, live.current.newestFirst === true).then(
         (page) => {
           if (live.current.chatId !== id) return
           historyFailed.current = null
@@ -440,7 +440,7 @@ export const useChatSession = ({
       onFullRefresh: () => {
         const id = live.current.chatId
         if (!id) return
-        live.current.client.messages(id, live.current.newestFirst).then(
+        live.current.client.messages(id, live.current.newestFirst === true).then(
           (page) => handlers.current.applyHistory(id, page),
           (error: unknown) => {
             if (!handlers.current.handleAccess(error)) {
@@ -625,6 +625,8 @@ export const useChatSession = ({
     [expire, leaveWith, retryHistory, stream],
   )
 
+  const modeKnown = newestFirst !== null
+
   useEffect(() => {
     live.current.chatId = chatId
     if (created.current === chatId && chatId !== null) return
@@ -648,6 +650,10 @@ export const useChatSession = ({
       live.current.journeys.end('chat_new')
       return
     }
+    if (!modeKnown) {
+      setLoading(true)
+      return
+    }
     let cancelled = false
     const cached = queryClient.getQueryData<HistoryPage>(historyKey(chatId))
     if (cached) {
@@ -657,7 +663,7 @@ export const useChatSession = ({
       setLoading(false)
       setRevalidating(true)
     } else setLoading(true)
-    live.current.client.messages(chatId, live.current.newestFirst).then(
+    live.current.client.messages(chatId, live.current.newestFirst === true).then(
       (page) => {
         if (cancelled) return
         applyHistory(chatId, page)
@@ -675,7 +681,16 @@ export const useChatSession = ({
     return () => {
       cancelled = true
     }
-  }, [chatId, stream, watcher, queryClient, applyHistory, restorePending, historyFailure])
+  }, [
+    chatId,
+    modeKnown,
+    stream,
+    watcher,
+    queryClient,
+    applyHistory,
+    restorePending,
+    historyFailure,
+  ])
 
   const sendRef = useRef<(text: string) => void>(() => {})
 

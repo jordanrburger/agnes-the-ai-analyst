@@ -264,4 +264,14 @@ describe('transcript reducer', () => {
     expect(messages(reloaded).map((m) => m.id)).toEqual(liveKeys)
     expect(messages(reloaded).filter((m) => m.role === 'assistant')).toHaveLength(1)
   })
+
+  it('keeps older pages when the newest page is applied again', () => {
+    const row = (n: number) => ({ id: `r${n}`, role: 'user', content: `q${n}` })
+    const paged = run([
+      { type: 'history', brand: 'Agnes', messages: [row(3), row(4)] },
+      { type: 'prepend', brand: 'Agnes', messages: [row(1), row(2)] },
+      { type: 'history', brand: 'Agnes', messages: [row(3), row(4), row(5)] },
+    ])
+    expect(messages(paged).map((m) => m.persistedId)).toEqual(['r1', 'r2', 'r3', 'r4', 'r5'])
+  })
 })

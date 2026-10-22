@@ -513,6 +513,18 @@ const keepLiveAnswer = (items: readonly TranscriptItem[], loaded: readonly ChatM
   return persisted ? [] : [item]
 }
 
+const keepOlder = (items: readonly TranscriptItem[], loaded: readonly ChatMessage[]) => {
+  const ids = new Set(loaded.flatMap((m) => (m.persistedId ? [m.persistedId] : [])))
+  const firstShared = items.findIndex(
+    (i) => i.kind === 'message' && !!i.message.persistedId && ids.has(i.message.persistedId),
+  )
+  return firstShared <= 0
+    ? []
+    : items
+        .slice(0, firstShared)
+        .filter((i) => i.kind === 'message' && i.message.persistedId !== undefined)
+}
+
 const keepKeys = (
   previous: readonly TranscriptItem[],
   rows: readonly TranscriptItem[],
@@ -555,6 +567,7 @@ export const transcriptReducer = (
       return {
         ...state,
         items: [
+          ...keepOlder(state.items, loaded),
           ...rows,
           ...keepUnsent(state.items, loaded),
           ...keepLiveAnswer(state.items, loaded),
