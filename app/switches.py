@@ -2124,6 +2124,25 @@ SWITCHES: tuple[Switch, ...] = (
             "Off: an agent sees only the artifacts it published and those named in its owner's artifact grants."
         ),
     ),
+    Switch(
+        name="artifact_viewer",
+        purpose="rollout",
+        issue=5318,
+        introduced="2026-10-22",
+        config_keys=("features", "artifact_viewer"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The artifact viewer: an artifact's page leads with the artifact and what changed since you last looked, "
+            "its settings sit in one sheet with one Save, Share opens one dialog for groups, people and who can open "
+            "the link, and the Artifacts list offers Quick look (Space) and a one-question Watch. A card opens the "
+            "artifact's page instead of a new tab. Off: the artifact page and list behave as before."
+        ),
+    ),
 )
 
 _BY_NAME: dict[str, Switch] = {s.name: s for s in SWITCHES}

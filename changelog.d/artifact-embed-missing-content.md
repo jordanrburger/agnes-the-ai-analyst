@@ -1,3 +1,4 @@
 ### Fixed
 
-- An artifact preview (Quick look, the reading page, side-by-side compare) whose version content cannot be read now shows the cover with "The preview couldn't load here" and an Open button, instead of a blank frame.
+- A version preview whose content cannot be read now says "This version's preview isn't available" with a
+  way to open the artifact, instead of a blank frame.

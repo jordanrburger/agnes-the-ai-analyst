@@ -249,6 +249,7 @@ export interface ArtifactSettings {
   default_visibility: 'instance' | 'public'
   host: string | null
   origin?: string | null
+  viewer?: boolean
 }
 
 const SEEN_OWNERS = new Map<string, Set<string>>()
@@ -736,6 +737,7 @@ export function ArtifactsFiltersPage({
   const [watchDialogOpen, setWatchDialogOpen] = useState(false)
   const [shareTarget, setShareTarget] = useState<ArtifactRowData | null>(null)
   const [quickLookId, setQuickLookId] = useState<string | null>(null)
+  const viewer = instanceSettings?.viewer === true
   const lookableIds = useRef<Set<string>>(new Set())
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -1007,8 +1009,9 @@ export function ArtifactsFiltersPage({
     onRestore: (row) => {
       if (!restore.isPending) restore.mutate(row)
     },
+    viewer,
     onShare: setShareTarget,
-    onQuickLook: (row) => setQuickLookId(row.id),
+    onQuickLook: viewer ? (row) => setQuickLookId(row.id) : undefined,
   }
 
   const askToMake = canChat ? <AskAgnesButton prompt="Make me a weekly revenue report" /> : null
@@ -1118,7 +1121,7 @@ export function ArtifactsFiltersPage({
     </>
   ) : null
   const drawn = rows.slice(0, shownCount)
-  const lookable = drawn.filter((row) => !row.app && canPreview(row))
+  const lookable = viewer ? drawn.filter((row) => !row.app && canPreview(row)) : []
   lookableIds.current = new Set(lookable.map((row) => row.id))
   const lookIndex = quickLookId ? lookable.findIndex((row) => row.id === quickLookId) : -1
   const looking = lookIndex >= 0 ? lookable[lookIndex] : undefined
@@ -1240,8 +1243,8 @@ export function ArtifactsFiltersPage({
         )}
         onRowActivate={(row) => {
           if (checked.size > 0) return toggleCheck(row, ctx)
-          const appUrl = row.app ? readerUrl(row) : null
-          if (appUrl) return void window.open(appUrl, '_blank', 'noopener,noreferrer')
+          const url = viewer && !row.app ? null : readerUrl(row)
+          if (url) return void window.open(url, '_blank', 'noopener,noreferrer')
           rememberScroll()
           window.location.assign(detailsHref(row))
         }}
@@ -1882,6 +1885,7 @@ export function ArtifactsFiltersPage({
             onOpenChange={setWatchDialogOpen}
             client={client}
             artifact={watchTarget}
+            quick={viewer}
             onWatched={(channelId, madeDefault, events) => {
               setNeedsChannel(false)
               const rest = pendingWatches
@@ -1952,9 +1956,10 @@ export function ArtifactsFiltersPage({
               resourceType: 'data_app',
               resourceId: shareTarget.app.slug,
               title: shareTarget.app.name,
-              linkUrl: canOpenApp(shareTarget.app)
-                ? new URL(shareTarget.app.url, window.location.origin).toString()
-                : null,
+              linkUrl:
+                viewer && canOpenApp(shareTarget.app)
+                  ? new URL(shareTarget.app.url, window.location.origin).toString()
+                  : null,
             }}
             onClose={() => setShareTarget(null)}
             onDeclinesSeen={() => undefined}

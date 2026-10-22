@@ -1235,6 +1235,12 @@ def get_home_dashboard_enabled() -> bool:
     return bool(switch_value("home_dashboard"))
 
 
+def get_artifact_viewer_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("artifact_viewer"))
+
+
 def get_library_knowledge_map_enabled() -> bool:
     from app.switches import switch_value
 

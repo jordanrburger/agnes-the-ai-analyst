@@ -3119,6 +3119,15 @@ FIELDS: dict[str, _Field] = {
         "published. A shared agent only reaches what both people can open.",
         "control": "toggle",
     },
+    "features.artifact_viewer": {
+        "label": "New artifact viewer",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Opening an artifact shows it first, with what changed since you last looked, one Share dialog and "
+        "its settings in one sheet. The Artifacts list adds Quick look.",
+        "control": "toggle",
+    },
     "features.chat_data_overview": {
         "label": "Start chats with a data overview",
         "area": "chat",

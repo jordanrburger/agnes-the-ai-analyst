@@ -71,7 +71,13 @@ function DataAppDetailRoute() {
   const form = useFormSections()
   const [editingDescription, setEditingDescription] = useState(false)
   const [editingCover, setEditingCover] = useState(false)
-  const actions = useDataAppHeaderActions(api, slug, query.data, canManage)
+  const actions = useDataAppHeaderActions(
+    api,
+    slug,
+    query.data,
+    canManage,
+    bootstrap.artifacts?.viewer === true,
+  )
   const fromList = returnTo()
   const back = fromList
     ? { href: fromList, label: 'Artifacts' }

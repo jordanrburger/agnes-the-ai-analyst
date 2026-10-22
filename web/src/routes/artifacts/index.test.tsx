@@ -99,7 +99,12 @@ function listHandler(rows = ROWS): Handler {
   }
 }
 
-function mount(overrides: Record<string, Handler> = {}, url = '/artifacts', isAdmin = false) {
+function mount(
+  overrides: Record<string, Handler> = {},
+  url = '/artifacts',
+  isAdmin = false,
+  viewer = false,
+) {
   handlers.set('GET /api/artifacts', listHandler())
   handlers.set('GET /api/artifacts/facets', () => json(FACETS))
   for (const [key, handler] of Object.entries(overrides)) handlers.set(key, handler)
@@ -113,6 +118,16 @@ function mount(overrides: Record<string, Handler> = {}, url = '/artifacts', isAd
     instance: { name: 'Acme Analyst', brand: 'Agnes' },
     route: '/artifacts',
     routes: [{ path: '/artifacts', spa: true }],
+    ...(viewer
+      ? {
+          artifacts: {
+            public_links: true,
+            default_visibility: 'instance' as const,
+            host: null,
+            viewer: true,
+          },
+        }
+      : {}),
   }
   const history = createMemoryHistory({ initialEntries: [url] })
   const router = createAppRouter(bootstrap, api, history)
@@ -428,7 +443,7 @@ describe('ArtifactsFiltersPage', () => {
     await user.click(screen.getByRole('checkbox', { name: 'Select all shown' }))
     const bar = screen.getByRole('region', { name: 'Selected artifacts' })
     await user.click(within(bar).getByRole('button', { name: 'Watch' }))
-    expect(await screen.findByRole('dialog', { name: /Tell me when this changes/ })).toBeInTheDocument()
+    expect(await screen.findByRole('dialog', { name: /Watch this artifact/ })).toBeInTheDocument()
   }, 20_000)
 
   it('selects several artifacts and marks the ones you can edit as final in one go', async () => {
@@ -478,7 +493,7 @@ describe('ArtifactsFiltersPage', () => {
     await waitFor(() => expect(tagCalls).toEqual([{ add: ['to-read'] }]))
   }, 20_000)
 
-  it('links Settings, Edit tags and Share from the row menu to the artifact page', async () => {
+  it('links Details, Edit tags and Share from the row menu to the artifact page', async () => {
     const user = userEvent.setup()
     mount(
       {
@@ -493,17 +508,18 @@ describe('ArtifactsFiltersPage', () => {
     await screen.findByText('Board pack')
     await user.click(screen.getByRole('button', { name: 'Actions for Board pack' }))
     expect(screen.queryByRole('menuitem', { name: 'Show details' })).not.toBeInTheDocument()
-    const details = await screen.findByRole('menuitem', { name: 'Settings…' })
-    const href = (details.getAttribute('href') ?? '').replace(/#pd-sheet$/, '')
-    expect(details).toHaveAttribute('href', `${href}#pd-sheet`)
+    const details = await screen.findByRole('menuitem', { name: 'Open settings' })
+    const href = details.getAttribute('href') ?? ''
     expect(href).toMatch(/^\/artifacts\/d9\?return=/)
     expect(decodeURIComponent(href)).not.toContain('sel=')
     expect(screen.getByRole('menuitem', { name: 'Edit tags…' })).toHaveAttribute(
       'href',
       `${href}#pd-tags`,
     )
-    const share = screen.getByRole('menuitem', { name: 'Share…' })
-    expect(share).not.toHaveAttribute('href')
+    expect(screen.getByRole('menuitem', { name: 'Share…' })).toHaveAttribute(
+      'href',
+      `${href}#pd-access`,
+    )
   })
 
   it('filters apps by hosting and by running state, and lets an app manager share from the row', async () => {
@@ -609,33 +625,79 @@ describe('ArtifactsFiltersPage', () => {
     expect(document.querySelectorAll('.index-card')).toHaveLength(0)
   })
 
-  it('opens a quick look with Space on a focused artifact and steps with the arrow keys', async () => {
-    const user = userEvent.setup()
-    mount({
-      'GET /api/artifacts': listHandler([
-        artifact('q1', 'First look', 'draft', { head_version: 1 }),
-        artifact('q2', 'Second look', 'final', { head_version: 2 }),
-      ]),
-      'POST /api/artifacts/q1/embed-codes': async () => json({ codes: { '1': 'c1' } }),
-      'POST /api/artifacts/q2/embed-codes': async () => json({ codes: { '2': 'c2' } }),
+  describe('with the artifact viewer on', () => {
+    it('opens Settings and Share from the row menu without leaving the list', async () => {
+      const user = userEvent.setup()
+      mount(
+        {
+          'GET /api/artifacts': listHandler([
+            artifact('d9', 'Board pack', 'draft', {
+              capabilities: { edit: true, share: true, ask_agnes: false, public_links: true },
+            }),
+          ]),
+        },
+        '/artifacts?q=board&sel=',
+        false,
+        true,
+      )
+      await screen.findByText('Board pack')
+      await user.click(screen.getByRole('button', { name: 'Actions for Board pack' }))
+      const details = await screen.findByRole('menuitem', { name: 'Settings…' })
+      const href = (details.getAttribute('href') ?? '').replace(/#pd-sheet$/, '')
+      expect(details).toHaveAttribute('href', `${href}#pd-sheet`)
+      expect(href).toMatch(/^\/artifacts\/d9\?return=/)
+      expect(screen.getByRole('menuitem', { name: 'Share…' })).not.toHaveAttribute('href')
     })
-    const title = await screen.findByRole('link', { name: /^First look/ })
-    title.focus()
-    await user.keyboard(' ')
-    const dialog = await screen.findByRole('dialog', { name: 'First look' })
-    expect(within(dialog).getByText('1 of 2')).toBeInTheDocument()
-    await waitFor(() =>
-      expect(dialog.querySelector('iframe')?.getAttribute('src')).toBe(
-        'https://artifacts.example.com/p/q1/v/1/embed?c=c1',
-      ),
-    )
-    await user.keyboard('{ArrowRight}')
-    expect(await screen.findByRole('dialog', { name: 'Second look' })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Open page' }).getAttribute('href')).toMatch(
-      /^\/artifacts\/q2\?return=/,
-    )
-    await user.keyboard('{Escape}')
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+
+    it('opens a quick look with Space on a focused artifact and steps with the arrow keys', async () => {
+      const user = userEvent.setup()
+      mount(
+        {
+          'GET /api/artifacts': listHandler([
+            artifact('q1', 'First look', 'draft', { head_version: 1 }),
+            artifact('q2', 'Second look', 'final', { head_version: 2 }),
+          ]),
+          'POST /api/artifacts/q1/embed-codes': async () => json({ codes: { '1': 'c1' } }),
+          'POST /api/artifacts/q2/embed-codes': async () => json({ codes: { '2': 'c2' } }),
+        },
+        '/artifacts',
+        false,
+        true,
+      )
+      const title = await screen.findByRole('link', { name: /^First look/ })
+      title.focus()
+      await user.keyboard(' ')
+      const dialog = await screen.findByRole('dialog', { name: 'First look' })
+      expect(within(dialog).getByText('1 of 2')).toBeInTheDocument()
+      await waitFor(() =>
+        expect(dialog.querySelector('iframe')?.getAttribute('src')).toBe(
+          'https://artifacts.example.com/p/q1/v/1/embed?c=c1',
+        ),
+      )
+      await user.keyboard('{ArrowRight}')
+      expect(await screen.findByRole('dialog', { name: 'Second look' })).toBeInTheDocument()
+      expect(screen.getByRole('link', { name: 'Open page' }).getAttribute('href')).toMatch(
+        /^\/artifacts\/q2\?return=/,
+      )
+      await user.keyboard('{Escape}')
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    })
+
+    it('opens the artifact page in the same tab from a click on its grid card', async () => {
+      window.localStorage.setItem('agnes.artifacts-filters.layout', 'grid')
+      const assign = vi.fn()
+      vi.stubGlobal('location', { ...window.location, assign })
+      const user = userEvent.setup()
+      mount({}, '/artifacts', false, true)
+      const title = await screen.findByRole('link', { name: /^Rough notes/ })
+      expect(title.getAttribute('href')).toMatch(/^\/artifacts\/d1\?return=/)
+      expect(title).not.toHaveAttribute('target')
+      await user.click(
+        title.closest('.index-card')!.querySelector<HTMLElement>('.artifact-card__meta')!,
+      )
+      expect(assign).toHaveBeenCalledWith(expect.stringMatching(/^\/artifacts\/d1\?return=/))
+      vi.unstubAllGlobals()
+    })
   })
 
   it('shows a read-only preview of each artifact in the grid, through a one-time code', async () => {
@@ -667,17 +729,18 @@ describe('ArtifactsFiltersPage', () => {
 
   it('opens the artifact from a click anywhere on its grid card, and toggles the selection instead while selecting', async () => {
     window.localStorage.setItem('agnes.artifacts-filters.layout', 'grid')
-    const open = vi.fn()
-    vi.stubGlobal('location', { ...window.location, assign: open })
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
     const user = userEvent.setup()
     const { history } = mount()
     const title = await screen.findByRole('link', { name: /^Rough notes/ })
-    expect(title.getAttribute('href')).toMatch(/^\/artifacts\/d1\?return=/)
-    expect(title).not.toHaveAttribute('target')
     const meta = () =>
       title.closest('.index-card')!.querySelector<HTMLElement>('.artifact-card__meta')!
     await user.click(meta())
-    expect(open).toHaveBeenCalledWith(expect.stringMatching(/^\/artifacts\/d1\?return=/))
+    expect(open).toHaveBeenCalledWith(
+      'https://artifacts.example.com/p/d1',
+      '_blank',
+      'noopener,noreferrer',
+    )
     const checkbox = screen.getByRole('checkbox', { name: 'Select Rough notes' })
     await user.click(checkbox)
     expect(await screen.findByRole('region', { name: 'Selected artifacts' })).toBeInTheDocument()
@@ -688,7 +751,7 @@ describe('ArtifactsFiltersPage', () => {
     expect(checkbox).toBeChecked()
     expect(open).toHaveBeenCalledTimes(1)
     expect(history.location.search).not.toContain('sel=')
-    vi.unstubAllGlobals()
+    open.mockRestore()
   })
 
   it('draws a grid card as a cover and two calm lines, with actions over the cover', async () => {

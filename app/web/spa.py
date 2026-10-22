@@ -1511,7 +1511,7 @@ def _personal_agent_href(user: dict[str, Any]) -> str:
 
 
 def _artifact_settings() -> dict[str, Any]:
-    from app.instance_config import artifacts_config, artifacts_origin
+    from app.instance_config import artifacts_config, artifacts_origin, get_artifact_viewer_enabled
 
     cfg = artifacts_config() or {}
     return {
@@ -1519,6 +1519,7 @@ def _artifact_settings() -> dict[str, Any]:
         "default_visibility": "public" if cfg.get("default_visibility") == "public" else "instance",
         "host": cfg.get("host") or None,
         "origin": artifacts_origin(str(cfg.get("host") or "")) or None,
+        "viewer": get_artifact_viewer_enabled(),
     }
 
 

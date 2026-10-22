@@ -10553,12 +10553,16 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
             logger.debug("artifact tags unavailable for this caller", exc_info=True)
             my_tags = None
 
+    from app.instance_config import get_artifact_viewer_enabled
+
+    viewer = get_artifact_viewer_enabled()
     return templates.TemplateResponse(
         request,
-        "artifact_detail.html",
+        "artifact_reading.html" if viewer else "artifact_detail.html",
         {
             **_chrome_ctx(request, user),
-            "reading_boot": _artifact_reading_boot(svc, decorated, versions, human_id(user)),
+            "artifact_viewer": viewer,
+            "reading_boot": _artifact_reading_boot(svc, decorated, versions, human_id(user)) if viewer else None,
             "list_href": _artifact_list_return(request.query_params.get("return")),
             "my_tags": my_tags,
             "pub": decorated,

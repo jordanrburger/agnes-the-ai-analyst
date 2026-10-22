@@ -504,6 +504,22 @@ def _as_level(monkeypatch, fake_repo, level):
     monkeypatch.setattr(artifacts, "_require_read", _dep)
 
 
+def test_owner_access_panel_marks_a_foreign_group_server_side(web_client, owner_headers, fake_service, monkeypatch):
+    """A group the owner cannot share into (an admin's or a previous
+    owner's share) is stamped `data-foreign="true"` at render time, not
+    discovered later by the `/api/sharing/groups` fetch (PR #2969 review:
+    the fetch race let a Remove click that landed first silently no-op).
+    Only Finance is in the caller's own shareable set here; Sales is not."""
+    _with_groups(monkeypatch, _ACCESS_GROUPS)
+    monkeypatch.setattr("app.services.library_sharing.shareable_group_ids", lambda *a, **k: {"grp-finance"})
+    pub = _make_pub(fake_service, "Foreign group doc")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    sales_row = text.split('data-access-group="grp-sales"', 1)[1].split("</tr>", 1)[0]
+    finance_row = text.split('data-access-group="grp-finance"', 1)[1].split("</tr>", 1)[0]
+    assert 'data-foreign="true"' in sales_row
+    assert 'data-foreign="true"' not in finance_row
+
+
 def test_lifecycle_agent_field_shows_the_agent_slug(web_client, owner_headers, fake_service, fake_repo, monkeypatch):
     """The stored reference is the agent's internal id; the field shows the
     slug a person typed (the API accepts either), falling back to the id
@@ -789,7 +805,7 @@ def test_sticky_bar_repeats_the_title_and_header_actions(web_client, owner_heade
     pub = _make_pub(fake_service, "Pinned title")
     text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
     bar = text.split('id="pd-stickybar"', 1)[1].split("</div>\n</div>", 1)[0]
-    assert "Pinned title" in bar and "Open ↗" in bar and "Copy link" in bar and "data-pd-share" in bar
+    assert "Pinned title" in bar and "Open ↗" in bar and "Copy link" in bar and "data-access-jump" in bar
     assert "data-pd-restore" not in bar  # only on a trashed artifact
 
 
@@ -801,23 +817,24 @@ def test_sticky_bar_sits_above_the_header_so_it_pins_as_soon_as_the_title_leaves
     assert text.index('id="pd-stickybar"') < text.index('class="detail-hero')
 
 
-def test_detail_page_shares_people_and_groups_through_the_share_dialog(
-    web_client, owner_headers, viewer_headers, fake_service, fake_repo
-):
+def test_detail_page_has_people_section(web_client, owner_headers, viewer_headers, fake_service, fake_repo):
+    """People & access adds a people list next to the groups: an "Add
+    person" type-ahead and the rows, owner-only like the group edit
+    controls — no group's row is a proxy for a named individual."""
     pub = _make_pub(fake_service, "People doc")
     fake_repo.set_user_grant(pub["id"], "user-viewer", "viewer@example.com", "Viewer One", "read")
 
     owner_text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
-    assert 'data-agnes-island="share-dialog"' in owner_text
-    access = owner_text.split('id="pd-access"', 1)[1].split("</section>", 1)[0]
-    assert "data-pd-share" in access
-    assert 'id="pd-people-add-input"' not in owner_text
-    assert 'id="pd-access-add-input"' not in owner_text
-    assert 'data-share-link="' in owner_text
+    assert 'id="pd-people-add-input"' in owner_text
+    assert 'id="pd-people-list"' in owner_text
+    add_box = owner_text[owner_text.index('id="pd-people-add-input"') :]
+    assert add_box.index('id="pd-people-err"') < add_box.index('id="pd-access-err"')
+    assert "Viewer One" in owner_text and "viewer@example.com" in owner_text
 
     reader_text = web_client.get(f"/artifacts/{pub['id']}", headers=viewer_headers).text
-    assert "data-pd-share" not in reader_text
-    assert 'data-agnes-island="share-dialog"' not in reader_text
+    assert 'id="pd-people-add-input"' not in reader_text
+    assert 'id="pd-people-list"' not in reader_text
+
 
 def test_people_picker_js_reads_the_data_envelope():
     """``GET /api/artifacts/people`` answers ``{"data": [...]}`` (see
@@ -1250,10 +1267,12 @@ def test_detail_page_share_panel_offers_public_only_while_links_are_allowed(
 ):
     pub = _make_pub(fake_service, "Private-ish doc")
     allowed = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
-    assert 'data-public-links="true"' in allowed
+    assert 'data-reach-card="public"' in allowed
     fake_config["external_access"] = "deny"
     denied = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
-    assert 'data-public-links="false"' in denied
+    assert 'data-reach-card="public"' not in denied
+    assert 'data-reach-card="everyone"' in denied
+
 
 def test_detail_page_explains_a_stored_public_artifact_when_links_are_denied(
     web_client, owner_headers, fake_service, fake_config

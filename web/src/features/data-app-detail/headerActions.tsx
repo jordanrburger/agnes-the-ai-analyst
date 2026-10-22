@@ -31,6 +31,7 @@ export function useDataAppHeaderActions(
   slug: string,
   app: DataAppDetail | undefined,
   canManage: boolean,
+  shareLink = false,
 ): DataAppHeaderActions | undefined {
   const client = useMemo(() => dataAppDetailApi(api), [api])
   const queryClient = useQueryClient()
@@ -111,7 +112,8 @@ export function useDataAppHeaderActions(
         resourceType: 'data_app',
         resourceId: app.slug,
         title: app.name,
-        linkUrl: canOpenApp(app) ? new URL(app.url, window.location.origin).toString() : null,
+        linkUrl:
+          shareLink && canOpenApp(app) ? new URL(app.url, window.location.origin).toString() : null,
       }}
       onClose={() => setSharing(false)}
       onDeclinesSeen={() => undefined}

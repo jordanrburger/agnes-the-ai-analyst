@@ -49,6 +49,7 @@ export interface WatchChannelDialogProps {
   client: ApiClient
   artifact: { id: string; title: string }
   onWatched: (channelId: string, madeDefault: boolean, events: WatchEvent[]) => void
+  quick?: boolean
 }
 
 const SECTION_TITLE = 'tw:m-0 tw:text-sm tw:font-medium'
@@ -60,6 +61,7 @@ export function WatchChannelDialog({
   client,
   artifact,
   onWatched,
+  quick = false,
 }: WatchChannelDialogProps) {
   const api = watchChannelApi(client)
   const [secret, setSecret] = useState<string | null>(null)
@@ -80,11 +82,25 @@ export function WatchChannelDialog({
     <>
       <Modal open={open} onOpenChange={onOpenChange}>
         <Modal.Content size="medium" data-agnes-spa-portal="">
-          <Modal.Header description={artifact.title}>Tell me when this changes?</Modal.Header>
+          {quick ? (
+            <Modal.Header description={artifact.title}>Tell me when this changes?</Modal.Header>
+          ) : (
+            <Modal.Header
+              description={
+                <>
+                  {artifact.title} — where should its changes go? Your choice is reused for the next
+                  artifact you watch.
+                </>
+              }
+            >
+              Watch this artifact
+            </Modal.Header>
+          )}
           {open && (
             <WatchForm
               api={api}
               artifactId={artifact.id}
+              quick={quick}
               channels={channels.data}
               channelsError={channels.error}
               agents={agents.data}
@@ -113,6 +129,7 @@ export function WatchChannelDialog({
 interface WatchFormProps {
   api: ReturnType<typeof watchChannelApi>
   artifactId: string
+  quick: boolean
   channels: WatchChannelsResponse | undefined
   channelsError: unknown
   agents: { id: string; name: string }[] | undefined
@@ -127,6 +144,7 @@ interface WatchFormProps {
 function WatchForm({
   api,
   artifactId,
+  quick,
   channels,
   channelsError,
   agents,
@@ -249,7 +267,7 @@ function WatchForm({
     channels && (agents !== undefined || agentsFailed)
       ? quickPlan(known, channels.default_channel_id, agentRows, agentsFailed)
       : null
-  const showAdvanced = advanced || plan?.kind === 'none'
+  const showAdvanced = !quick || advanced || plan?.kind === 'none'
 
   const quickSubmit = async () => {
     if (!plan || plan.kind === 'none') return
@@ -316,24 +334,28 @@ function WatchForm({
     <>
       <Modal.Body>
         <div className="tw:flex tw:flex-col tw:gap-4">
-          {plan ? (
-            (!showAdvanced || plan.kind === 'none') && (
-              <p className={NOTE} aria-live="polite">
-                {plan.summary}
-              </p>
-            )
-          ) : (
-            <StateView state="loading" message="Loading your channels…" />
+          {quick && (
+            <>
+              {plan ? (
+                (!showAdvanced || plan.kind === 'none') && (
+                  <p className={NOTE} aria-live="polite">
+                    {plan.summary}
+                  </p>
+                )
+              ) : (
+                <StateView state="loading" message="Loading your channels…" />
+              )}
+              <div>
+                <ButtonInline
+                  aria-expanded={showAdvanced}
+                  disabled={plan?.kind === 'none'}
+                  onClick={() => setAdvanced((v) => !v)}
+                >
+                  {showAdvanced ? 'Fewer options' : 'More options'}
+                </ButtonInline>
+              </div>
+            </>
           )}
-          <div>
-            <ButtonInline
-              aria-expanded={showAdvanced}
-              disabled={plan?.kind === 'none'}
-              onClick={() => setAdvanced((v) => !v)}
-            >
-              {showAdvanced ? 'Fewer options' : 'More options'}
-            </ButtonInline>
-          </div>
           {showAdvanced && (
             <>
               <FormGroup>
@@ -591,7 +613,7 @@ function WatchForm({
       </Modal.Body>
       <Modal.Footer>
         <Button type="button" variant="invisible" onClick={onCancel}>
-          Not now
+          {quick ? 'Not now' : 'Cancel'}
         </Button>
         <Button
           type="button"
@@ -599,7 +621,7 @@ function WatchForm({
           disabled={busy === 'submit' || !channels || (!showAdvanced && !plan)}
           onClick={() => void (showAdvanced ? submit() : quickSubmit())}
         >
-          {busy === 'submit' ? 'Watching…' : 'Watch'}
+          {quick ? (busy === 'submit' ? 'Watching…' : 'Watch') : 'Watch this artifact'}
         </Button>
       </Modal.Footer>
     </>

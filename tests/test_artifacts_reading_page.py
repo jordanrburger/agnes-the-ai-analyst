@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from tests.test_artifacts_web import (  # noqa: F401
     _make_pub,
     fake_comments_repo,
@@ -12,6 +14,11 @@ from tests.test_artifacts_web import (  # noqa: F401
     viewer_headers,
     web_client,
 )
+
+
+@pytest.fixture(autouse=True)
+def _viewer_on(monkeypatch):
+    monkeypatch.setattr("app.instance_config.get_artifact_viewer_enabled", lambda: True)
 
 
 def _boot(text: str) -> dict:
@@ -49,3 +56,26 @@ def test_reader_gets_the_sheet_without_a_save(web_client, viewer_headers, fake_s
     sheet = text.split('id="pd-sheet"', 1)[1]
     assert 'id="pd-sheet-save"' not in sheet
     assert 'id="pd-tags"' in sheet
+
+
+def test_sharing_goes_through_the_share_dialog(web_client, owner_headers, viewer_headers, fake_service, fake_repo):  # noqa: F811
+    pub = _make_pub(fake_service, "People doc")
+    fake_repo.set_user_grant(pub["id"], "user-viewer", "viewer@example.com", "Viewer One", "read")
+    owner_text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    assert 'data-agnes-island="share-dialog"' in owner_text
+    assert "data-pd-share" in owner_text.split('id="pd-access"', 1)[1].split("</section>", 1)[0]
+    assert "data-pd-share" in owner_text.split('id="pd-stickybar"', 1)[1].split("</div>\n</div>", 1)[0]
+    assert 'id="pd-people-add-input"' not in owner_text
+    assert 'data-share-link="' in owner_text
+    reader_text = web_client.get(f"/artifacts/{pub['id']}", headers=viewer_headers).text
+    assert "data-pd-share" not in reader_text
+    assert 'data-agnes-island="share-dialog"' not in reader_text
+
+
+def test_switch_off_keeps_the_previous_page(web_client, owner_headers, fake_service, monkeypatch):  # noqa: F811
+    monkeypatch.setattr("app.instance_config.get_artifact_viewer_enabled", lambda: False)
+    pub = _make_pub(fake_service, "Old page doc")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    assert 'id="pd-reading-boot"' not in text
+    assert 'id="pd-sheet"' not in text
+    assert 'id="pd-people-add-input"' in text

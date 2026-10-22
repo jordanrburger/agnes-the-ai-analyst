@@ -82,6 +82,15 @@ def test_an_editor_gets_the_editor_intro_and_no_own_notice(web_client, owner_hea
 # -- sections -----------------------------------------------------------------------
 
 
+def test_every_section_opens_or_folds_at_once(web_client, owner_headers, fake_service):  # noqa: F811
+    pub = _make_pub(fake_service, "Many sections")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    assert 'data-sections-all="open">Expand all</button>' in text
+    assert 'data-sections-all="closed">Collapse all</button>' in text
+    js = Path("app/web/static/js/detail_sections.js").read_text(encoding="utf-8")
+    assert "setAll: setAll" in js and "[data-sections-all]" in js
+
+
 def test_panels_keep_all_four_edges():
     css = Path("app/web/static/css/detail-page.css").read_text(encoding="utf-8")
     rule = css.split(".detail--panels .detail-main > .detail-section + .detail-section {", 1)[1].split("}", 1)[0]

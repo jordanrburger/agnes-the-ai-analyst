@@ -47,6 +47,7 @@ export const BootstrapSchema = z.object({
       default_visibility: z.enum(['instance', 'public']),
       host: z.string().nullable(),
       origin: z.string().nullable().optional(),
+      viewer: z.boolean().optional(),
     })
     .optional(),
   password: z.object({ has_password: z.boolean() }).optional(),
