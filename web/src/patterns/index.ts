@@ -201,7 +201,8 @@ export {
   type KpiTile,
   type KpiTilesProps,
 } from './KpiCharts'
-export { FactLine, type LineFact } from './FactLine'
+export { BriefCard, type BriefCardProps, type BriefItem } from './BriefCard'
+export { FactLine, jumpToSection, type LineFact } from './FactLine'
 export { AskBar, type AskBarProps, type AskSuggestion, type AskSuggestionTone } from './AskBar'
 export {
   LandingBoard,

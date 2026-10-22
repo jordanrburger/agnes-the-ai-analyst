@@ -8,7 +8,7 @@ export interface LineFact {
   href?: string
 }
 
-function jump(event: MouseEvent<HTMLAnchorElement>, href: string) {
+export function jumpToSection(event: MouseEvent<HTMLAnchorElement>, href: string) {
   const target = document.getElementById(href.slice(1))
   if (!target) return
   event.preventDefault()
@@ -36,7 +36,7 @@ export function FactLine({ facts, label }: { facts: LineFact[]; label?: string }
               <a
                 href={fact.href}
                 className="fact-line__fact"
-                onClick={(event) => jump(event, fact.href!)}
+                onClick={(event) => jumpToSection(event, fact.href!)}
               >
                 {text}
               </a>
