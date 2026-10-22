@@ -151,6 +151,12 @@ def _artifacts_available() -> bool:
     return _artifacts_enabled() and use_pg()
 
 
+def _artifact_web_editor_available() -> bool:
+    from app.switches import switch_value
+
+    return _artifacts_available() and bool(switch_value("artifact_web_editor"))
+
+
 def _chat_channels_available() -> bool:
     from src.chat_channels.config import channels_enabled
     from src.repositories import use_pg
@@ -194,6 +200,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "issue_reports": _issue_reporting_available,
     "agent_profiles": get_agent_profiles_enabled,
     "artifacts": _artifacts_available,
+    "artifact_web_editor": _artifact_web_editor_available,
     "store_moderation": get_store_moderation_enabled,
     "chat_user_memory": _chat_user_memory_available,
     "contribute_skill": get_contribute_skill_enabled,
@@ -217,6 +224,7 @@ REQUEST_GUARDS: dict[str, Callable[[Request, dict[str, Any] | None], bool]] = {
 NOT_FOUND_GUARDS: Final = frozenset(
     {
         "agnes_features",
+        "artifact_web_editor",
         "metric_governance",
         "company_decisions",
         "password_login",
@@ -473,6 +481,14 @@ def _artifact_action_exists(params: Mapping[str, str], user: dict[str, Any]) -> 
 
     artifact = artifacts_repo().get(params["artifact_id"])
     return artifact is not None and effective_level(user, artifact) is not None
+
+
+def _working_copy_exists(working_copy_id: str, user: dict[str, Any]) -> bool:
+    from app.artifacts.access import human_id
+    from src.repositories import artifact_working_copies_repo
+
+    row = artifact_working_copies_repo().get(working_copy_id)
+    return row is not None and row["owner_user_id"] == human_id(user)
 
 
 def _data_package_exists(package_id: str, user: dict[str, Any]) -> bool:
@@ -812,6 +828,7 @@ ENTITIES: dict[str, EntityLookup] = {
         exists=_memory_proposal_exists, not_found="proposal_not_found", denied=_memory_proposal_denied
     ),
     "memory_item": EntityLookup(exists=_memory_item_exists, not_found="item_not_found", denied=_memory_item_denied),
+    "working_copy": EntityLookup(exists=_working_copy_exists, not_found="working_copy_not_found"),
     "artifact_action": EntityLookup(
         exists=lambda value, user: False, not_found="artifact_not_found", exists_params=_artifact_action_exists
     ),
@@ -1391,8 +1408,11 @@ def _personal_agent_href(user: dict[str, Any]) -> str:
 def _artifact_settings() -> dict[str, Any]:
     from app.instance_config import artifacts_config, artifacts_origin
 
+    from app.switches import switch_value
+
     cfg = artifacts_config() or {}
     return {
+        "web_editor": bool(switch_value("artifact_web_editor")),
         "public_links": cfg.get("external_access") != "deny",
         "default_visibility": "public" if cfg.get("default_visibility") == "public" else "instance",
         "host": cfg.get("host") or None,
