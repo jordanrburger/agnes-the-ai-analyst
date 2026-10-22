@@ -1,7 +1,7 @@
 """knowledge_repository_files/chunks/links: the owner-only search index of each Personal Knowledge Repository, and chat_sessions.knowledge_repository_touched_at
 
-Revision ID: 0379_knowledge_repository_index
-Revises: 0378_users_managed_by
+Revision ID: 0380_knowledge_repository_index
+Revises: 0379_agnes_ops_views
 Create Date: 2026-10-21
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
 
-revision: str = "0379_knowledge_repository_index"
-down_revision: str | Sequence[str] | None = "0378_users_managed_by"
+revision: str = "0380_knowledge_repository_index"
+down_revision: str | Sequence[str] | None = "0379_agnes_ops_views"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
