@@ -7,6 +7,7 @@ Create Date: 2026-10-22
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Sequence
 
 import sqlalchemy as sa
@@ -17,8 +18,17 @@ down_revision: str | Sequence[str] | None = "0380_knowledge_repository_index"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
+logger = logging.getLogger(__name__)
+
 _UNIQUE_TOKEN = "uq_artifact_versions_publish_token"
 _LOOKUP_TOKEN = "ix_artifact_versions_publish_token"
+_LARGE_TABLE_ROW_THRESHOLD = 1_000_000
+_CONCURRENT_BUILD_SQL = (
+    f"CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS {_UNIQUE_TOKEN} "
+    "ON artifact_versions (artifact_id, publish_token) WHERE publish_token IS NOT NULL; "
+    f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {_LOOKUP_TOKEN} "
+    "ON artifact_versions (publish_token) WHERE publish_token IS NOT NULL;"
+)
 
 
 def _indexes(table: str) -> set[str]:
@@ -32,21 +42,33 @@ def upgrade() -> None:
         if "publish_token" not in {c["name"] for c in inspector.get_columns("artifact_versions")}:
             op.add_column("artifact_versions", sa.Column("publish_token", sa.String(), nullable=True))
         existing = _indexes("artifact_versions")
-        if _UNIQUE_TOKEN not in existing:
-            op.create_index(
-                _UNIQUE_TOKEN,
-                "artifact_versions",
-                ["artifact_id", "publish_token"],
-                unique=True,
-                postgresql_where=sa.text("publish_token IS NOT NULL"),
+        row_count = op.get_bind().execute(sa.text("SELECT COUNT(*) FROM artifact_versions")).scalar() or 0
+        if row_count > _LARGE_TABLE_ROW_THRESHOLD:
+            logger.warning(
+                "artifact_versions has %d rows (over the %d in-place-build threshold), so the publish_token "
+                "indexes are not built during the startup migration. Publishing still works without them; "
+                "the token lookup is slower and the duplicate-token backstop is absent. "
+                "Run this once, off-peak: %s",
+                row_count,
+                _LARGE_TABLE_ROW_THRESHOLD,
+                _CONCURRENT_BUILD_SQL,
             )
-        if _LOOKUP_TOKEN not in existing:
-            op.create_index(
-                _LOOKUP_TOKEN,
-                "artifact_versions",
-                ["publish_token"],
-                postgresql_where=sa.text("publish_token IS NOT NULL"),
-            )
+        else:
+            if _UNIQUE_TOKEN not in existing:
+                op.create_index(
+                    _UNIQUE_TOKEN,
+                    "artifact_versions",
+                    ["artifact_id", "publish_token"],
+                    unique=True,
+                    postgresql_where=sa.text("publish_token IS NOT NULL"),
+                )
+            if _LOOKUP_TOKEN not in existing:
+                op.create_index(
+                    _LOOKUP_TOKEN,
+                    "artifact_versions",
+                    ["publish_token"],
+                    postgresql_where=sa.text("publish_token IS NOT NULL"),
+                )
     if "artifact_working_copies" not in tables:
         op.create_table(
             "artifact_working_copies",

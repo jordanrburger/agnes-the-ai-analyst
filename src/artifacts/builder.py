@@ -39,6 +39,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+import yaml
 from markdown_it import MarkdownIt
 from mdit_py_plugins.anchors import anchors_plugin
 from mdit_py_plugins.front_matter import front_matter_plugin
@@ -373,23 +374,18 @@ def _render_markdown_body(md_text: str) -> str:
     return make_markdown().render(md_text)
 
 
-_SLIDES_MODE_VALUE_RE = re.compile(r"""^[ \t]+mode[ \t]*:[ \t]*["']?slides["']?[ \t]*$""")
-
-
 def slides_mode(md_text: str) -> bool:
     block = _front_matter_block(md_text)
     if block is None:
         return False
-    inside = False
-    for line in block.splitlines():
-        if not line.strip():
-            continue
-        if line[0] not in " \t":
-            inside = line.rstrip() == "agnes:"
-            continue
-        if inside and _SLIDES_MODE_VALUE_RE.match(line):
-            return True
-    return False
+    try:
+        data = yaml.safe_load(block)
+    except yaml.YAMLError:
+        return False
+    if not isinstance(data, dict):
+        return False
+    agnes = data.get("agnes")
+    return isinstance(agnes, dict) and agnes.get("mode") == "slides"
 
 
 def _render_slides_body(md_text: str) -> str:

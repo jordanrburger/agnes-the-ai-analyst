@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import datetime
 from typing import Any
 
 import sqlalchemy as sa
@@ -9,6 +10,10 @@ from sqlalchemy.engine import Engine
 
 _COLUMNS = (
     "id, owner_user_id, artifact_id, title, markdown, mode, revision, base_version, "
+    "published_revision, published_version, created_at, updated_at"
+)
+_LIST_COLUMNS = (
+    "id, owner_user_id, artifact_id, title, mode, revision, base_version, "
     "published_revision, published_version, created_at, updated_at"
 )
 
@@ -99,15 +104,22 @@ class ArtifactWorkingCopiesPgRepository:
             )
         return dict(row) if row else None
 
-    def list_for_owner(self, owner_user_id: str) -> list[dict[str, Any]]:
+    def list_page(
+        self, owner_user_id: str, *, limit: int, after: tuple[datetime, str] | None = None
+    ) -> list[dict[str, Any]]:
+        keyset = "AND (updated_at, id) < (:after_at, :after_id)" if after else ""
+        params: dict[str, Any] = {"owner": owner_user_id, "limit": limit}
+        if after:
+            params.update(after_at=after[0], after_id=after[1])
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
                     sa.text(
-                        f"SELECT {_COLUMNS} FROM artifact_working_copies "
-                        "WHERE owner_user_id = :owner ORDER BY updated_at DESC, id"
+                        f"SELECT {_LIST_COLUMNS}, octet_length(markdown) AS size_bytes "
+                        f"FROM artifact_working_copies WHERE owner_user_id = :owner {keyset} "
+                        "ORDER BY updated_at DESC, id DESC LIMIT :limit"
                     ),
-                    {"owner": owner_user_id},
+                    params,
                 )
                 .mappings()
                 .all()

@@ -1652,6 +1652,21 @@ class ArtifactsPgRepository:
             )
         return dict(row) if row else None
 
+    def list_live_versions_by_token_prefix(self, prefix: str) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT * FROM artifact_versions WHERE state = 'live' AND publish_token IS NOT NULL "
+                        "AND starts_with(publish_token, :p) ORDER BY reserved_at DESC"
+                    ),
+                    {"p": prefix},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
     def list_versions(self, artifact_id: str, *, states: tuple[str, ...] = ("live",)) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = (

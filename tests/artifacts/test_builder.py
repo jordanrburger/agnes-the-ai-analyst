@@ -553,3 +553,14 @@ def test_slides_need_the_opt_in_key_and_the_flag():
 def test_a_one_page_deck_is_a_single_section():
     sections = _slide_sections(build_from_markdown(SLIDES_FRONT_MATTER + "# Only\n", slides=True).html)
     assert len(sections) == 1
+
+
+def test_slides_front_matter_accepts_flow_style_and_ignores_unrelated_mode_keys():
+    flow = "---\nagnes: {mode: slides}\n---\n# A\n\n---\n\n# B\n"
+    assert len(_slide_sections(build_from_markdown(flow, slides=True).html)) == 2
+    for text in (
+        "---\nother:\n  mode: slides\n---\n# A\n\n---\n\n# B\n",
+        "---\nagnes:\n  nested:\n    mode: slides\n---\n# A\n\n---\n\n# B\n",
+        "---\n- agnes\n---\n# A\n",
+    ):
+        assert not _slide_sections(build_from_markdown(text, slides=True).html)

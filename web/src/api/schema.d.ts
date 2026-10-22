@@ -65681,8 +65681,12 @@ export interface components {
         };
         /** WorkingCopiesResponse */
         WorkingCopiesResponse: {
-            /** Working Copies */
-            working_copies: components["schemas"]["WorkingCopyOut"][];
+            /** Data */
+            data: components["schemas"]["WorkingCopySummary"][];
+            /** Has More */
+            has_more: boolean;
+            /** Next Cursor */
+            next_cursor?: string | null;
         };
         /** WorkingCopyCreate */
         WorkingCopyCreate: {
@@ -65805,6 +65809,40 @@ export interface components {
             url?: string | null;
             /** Version */
             version: number;
+        };
+        /** WorkingCopySummary */
+        WorkingCopySummary: {
+            /** Artifact Id */
+            artifact_id?: string | null;
+            /** Base Version */
+            base_version?: number | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Id */
+            id: string;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "document" | "slides";
+            /** Published Revision */
+            published_revision?: number | null;
+            /** Published Version */
+            published_version?: number | null;
+            /** Revision */
+            revision: number;
+            /** Size Bytes */
+            size_bytes: number;
+            /** Title */
+            title: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
         };
         /** WorkingCopyUpdate */
         WorkingCopyUpdate: {
@@ -92552,7 +92590,10 @@ export interface operations {
     };
     list_working_copies_api_artifacts_working_copies_get: {
         parameters: {
-            query?: never;
+            query?: {
+                limit?: number;
+                cursor?: string | null;
+            };
             header?: {
                 authorization?: string | null;
             };

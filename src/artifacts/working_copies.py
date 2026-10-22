@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import base64
+import json
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from datetime import datetime
 from typing import Any
 
 from src.artifacts import ids
@@ -39,6 +42,21 @@ def switch_on() -> bool:
 
 def publish_token(working_copy_id: str, revision: int) -> str:
     return f"wc:{working_copy_id}:{int(revision)}"
+
+
+def encode_cursor(row: dict) -> str:
+    raw = json.dumps({"u": row["updated_at"].isoformat(), "i": row["id"]})
+    return base64.urlsafe_b64encode(raw.encode("utf-8")).decode("ascii")
+
+
+def decode_cursor(cursor: str | None) -> tuple[datetime, str] | None:
+    if not cursor:
+        return None
+    try:
+        data = json.loads(base64.urlsafe_b64decode(cursor.encode("ascii")))
+        return datetime.fromisoformat(data["u"]), str(data["i"])
+    except (ValueError, KeyError, TypeError):
+        raise InvalidContent("the cursor is not valid", hint="use the next_cursor of the previous page") from None
 
 
 def mode_of(markdown: str) -> str:
@@ -109,17 +127,34 @@ class WorkingCopies:
                 raise WorkingCopyNotFound("no such working copy")
         return row
 
-    def list_mine(self, user: Any, user_id: str) -> list[dict]:
+    def list_mine(self, user: Any, user_id: str, *, limit: int, cursor: str | None) -> dict:
         from app.artifacts.access import effective_level
 
-        out = []
-        for row in self.repo.list_for_owner(user_id):
+        after = decode_cursor(cursor)
+        page = limit + 1
+
+        def rows() -> Iterator[dict]:
+            position = after
+            while True:
+                batch = self.repo.list_page(user_id, limit=page, after=position)
+                yield from batch
+                if len(batch) < page:
+                    return
+                position = (batch[-1]["updated_at"], batch[-1]["id"])
+
+        data: list[dict] = []
+        has_more = False
+        for row in rows():
             if row["artifact_id"] is not None:
                 artifact = self.artifact_repo.get(row["artifact_id"])
                 if artifact is None or effective_level(user, artifact) is None:
                     continue
-            out.append(row)
-        return out
+            if len(data) == limit:
+                has_more = True
+                break
+            data.append(row)
+        next_cursor = encode_cursor(data[-1]) if has_more and data else None
+        return {"data": data, "has_more": has_more, "next_cursor": next_cursor}
 
     def get(self, user: Any, user_id: str, working_copy_id: str) -> dict:
         return self.readable(user, user_id, working_copy_id)
@@ -288,7 +323,7 @@ class WorkingCopies:
             prior = self.artifact_repo.find_version_by_publish_token(token)
             if prior is not None:
                 return self._receipt(user_id, row, revision, prior)
-            row = self.readable(user, user_id, working_copy_id)
+            row = self._reconcile(user, user_id, self.readable(user, user_id, working_copy_id))
             if int(row["revision"]) != int(revision):
                 raise StaleRevision(
                     f"the working copy is at revision {row['revision']}, not {revision}",
@@ -306,6 +341,26 @@ class WorkingCopies:
                     return self._receipt(user_id, row, revision, prior)
                 raise
             return self._receipt(user_id, row, revision, version)
+
+    def _reconcile(self, user: Any, user_id: str, row: dict) -> dict:
+        published = row["published_revision"]
+        newest: tuple[int, dict] | None = None
+        for version in self.artifact_repo.list_live_versions_by_token_prefix(f"wc:{row['id']}:"):
+            try:
+                number = int(str(version["publish_token"]).rsplit(":", 1)[1])
+            except (IndexError, ValueError):
+                continue
+            if published is not None and number <= int(published):
+                continue
+            if newest is None or number > newest[0]:
+                newest = (number, version)
+        if newest is None:
+            return row
+        number, version = newest
+        self.repo.record_publish(
+            row["id"], user_id, revision=number, version=int(version["number"]), artifact_id=version["artifact_id"]
+        )
+        return self.readable(user, user_id, row["id"])
 
     def _publish_row(self, user: Any, user_id: str, row: dict, token: str, summary: Any, keywords: Any) -> dict:
         markdown = row["markdown"]
@@ -353,7 +408,8 @@ class WorkingCopies:
             publish_token=token,
         )
         now_slides = slides_mode(markdown)
-        if now_slides != was_slides:
+        served = self.artifact_repo.get(artifact["id"]) or {}
+        if now_slides != was_slides and served.get("head_version") == written.get("number"):
             try:
                 self.artifacts.update_settings(
                     actor={**actor, "level": level},

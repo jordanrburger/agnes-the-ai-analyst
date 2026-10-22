@@ -5,7 +5,7 @@ from collections.abc import Callable
 from datetime import datetime
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
@@ -45,8 +45,24 @@ class WorkingCopyCreated(WorkingCopyOut):
     )
 
 
+class WorkingCopySummary(BaseModel):
+    id: str
+    artifact_id: str | None = None
+    title: str
+    mode: Literal["document", "slides"]
+    revision: int
+    base_version: int | None = None
+    published_revision: int | None = None
+    published_version: int | None = None
+    size_bytes: int
+    created_at: datetime
+    updated_at: datetime
+
+
 class WorkingCopiesResponse(BaseModel):
-    working_copies: list[WorkingCopyOut]
+    data: list[WorkingCopySummary]
+    has_more: bool
+    next_cursor: str | None = None
 
 
 class WorkingCopyCreate(BaseModel):
@@ -136,9 +152,14 @@ def create_working_copy(
 
 
 @router.get("", response_model=WorkingCopiesResponse)
-def list_working_copies(who: tuple[Any, str] = Depends(_person), svc: WorkingCopies = Depends(_wc)) -> dict:
+def list_working_copies(
+    limit: int = Query(default=50, ge=1, le=100),
+    cursor: str | None = Query(default=None, max_length=300),
+    who: tuple[Any, str] = Depends(_person),
+    svc: WorkingCopies = Depends(_wc),
+) -> dict:
     user, user_id = who
-    return {"working_copies": svc.list_mine(user, user_id)}
+    return _run(lambda: svc.list_mine(user, user_id, limit=limit, cursor=cursor))
 
 
 @router.get("/{working_copy_id}", response_model=WorkingCopyOut)

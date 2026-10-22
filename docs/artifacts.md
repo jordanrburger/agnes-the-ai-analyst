@@ -3133,7 +3133,7 @@ agnes:
 ---
 ```
 
-The builder (`src/artifacts/builder.py`) then splits the Markdown parser's
+The front matter is parsed as YAML (`agnes.mode == "slides"`, block or flow style; a `mode` key elsewhere does not count). The builder (`src/artifacts/builder.py`) then splits the Markdown parser's
 token stream at thematic breaks at the top level of the document and wraps
 each part in `<section class="slide">`, so rule 1 above applies and the first
 version sets `presentation` to `start`. A `---` inside a fenced block, raw

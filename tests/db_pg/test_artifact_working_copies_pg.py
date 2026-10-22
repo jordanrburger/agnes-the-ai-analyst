@@ -267,7 +267,7 @@ def test_losing_access_to_the_artifact_hides_the_working_copy(env):
         repo.replace_user_grants(conn, pub["id"], {"other1": "manage"}, actor_id="analyst1")
     wc = c.post(BASE, json={"artifact_id": pub["id"]}, headers=other).json()
     assert c.get(f"{BASE}/{wc['id']}", headers=other).status_code == 200
-    assert [w["id"] for w in c.get(BASE, headers=other).json()["working_copies"]] == [wc["id"]]
+    assert [w["id"] for w in c.get(BASE, headers=other).json()["data"]] == [wc["id"]]
 
     with repo.engine.begin() as conn:
         repo.replace_user_grants(conn, pub["id"], {}, actor_id="analyst1")
@@ -278,7 +278,7 @@ def test_losing_access_to_the_artifact_hides_the_working_copy(env):
         c.post(f"{BASE}/{wc['id']}/preview-code", json={"revision": wc["revision"]}, headers=other).status_code == 404
     )
     assert _publish_as(env, wc, "other").status_code == 404
-    assert c.get(BASE, headers=other).json() == {"working_copies": []}
+    assert c.get(BASE, headers=other).json()["data"] == []
 
 
 def test_demotion_to_reader_keeps_saving_but_not_publishing(env):
@@ -309,8 +309,8 @@ def test_a_working_copy_belongs_to_its_owner_alone(env):
         c.delete(f"{BASE}/{wc['id']}", headers=env["other"]),
     ):
         assert call.status_code == 404 and call.json()["detail"]["error"] == "working_copy_not_found"
-    assert c.get(BASE, headers=env["other"]).json() == {"working_copies": []}
-    assert [w["id"] for w in c.get(BASE, headers=env["owner"]).json()["working_copies"]] == [wc["id"]]
+    assert c.get(BASE, headers=env["other"]).json()["data"] == []
+    assert [w["id"] for w in c.get(BASE, headers=env["owner"]).json()["data"]] == [wc["id"]]
 
 
 def test_a_viewer_without_editor_level_cannot_open_the_source(env):
@@ -446,3 +446,56 @@ def test_preview_redemption_rechecks_the_switch(env, reader, switch):
     switch["on"] = False
     assert reader.get(f"/w/{wc['id']}/preview?c={code}").status_code == 404
     switch["on"] = True
+
+
+def test_publish_after_a_lost_receipt_and_more_autosaves_continues_the_same_artifact(env):
+    from src.repositories import artifact_working_copies_repo
+
+    wc = _new(env)
+    first = _publish(env, wc).json()
+    with artifact_working_copies_repo().engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE artifact_working_copies SET artifact_id = NULL, base_version = NULL, "
+                "published_revision = NULL, published_version = NULL WHERE id = :id"
+            ),
+            {"id": wc["id"]},
+        )
+    later = _save(env, wc, markdown="# Plan\n\nwritten after the lost receipt").json()
+    second = _publish(env, later)
+    assert second.status_code == 200, second.text
+    assert second.json()["artifact_id"] == first["artifact_id"] and second.json()["version"] == 2
+    assert _version_count(first["artifact_id"]) == 2
+
+    own_follow_up = _save(env, later, markdown="# Plan\n\nthird").json()
+    assert _publish(env, own_follow_up).json()["version"] == 3
+
+
+def test_publishing_under_a_pinned_head_leaves_the_presentation_setting_alone(env):
+    c, owner = env["c"], env["owner"]
+    created = c.post(BASE, json={"title": "Deck", "mode": "slides"}, headers=owner).json()
+    deck = _save(env, created, markdown=created["markdown"] + "# One\n\n---\n\n# Two\n", mode="slides").json()
+    artifact_id = _publish(env, deck).json()["artifact_id"]
+    assert c.get(f"/api/artifacts/{artifact_id}", headers=owner).json()["presentation"] == "start"
+    pinned = c.put(f"/api/artifacts/{artifact_id}/head", json={"mode": "pinned", "number": 1}, headers=owner)
+    assert pinned.status_code == 200
+    opened = c.post(BASE, json={"artifact_id": artifact_id}, headers=owner).json()
+    flat = _save(env, opened, markdown="# One\n\n---\n\n# Two\n", mode="document").json()
+    published = _publish(env, flat)
+    assert published.status_code == 200 and published.json()["pinned"] is True
+    assert c.get(f"/api/artifacts/{artifact_id}", headers=owner).json()["presentation"] == "start"
+
+
+def test_listing_is_paginated_without_markdown_bodies(env):
+    c, owner = env["c"], env["owner"]
+    made = [_new(env, markdown=f"# Doc {n}\n\nbody {n}", title=f"Doc {n}") for n in range(3)]
+    first = c.get(BASE, params={"limit": 2}, headers=owner).json()
+    assert len(first["data"]) == 2 and first["has_more"] is True and first["next_cursor"]
+    assert all("markdown" not in row and row["size_bytes"] > 0 for row in first["data"])
+    rest = c.get(BASE, params={"limit": 2, "cursor": first["next_cursor"]}, headers=owner).json()
+    assert rest["has_more"] is False and rest["next_cursor"] is None
+    ids = [row["id"] for row in first["data"] + rest["data"]]
+    assert sorted(ids) == sorted(w["id"] for w in made) and len(set(ids)) == 3
+    bad = c.get(BASE, params={"cursor": "not-a-cursor"}, headers=owner)
+    assert bad.status_code == 400
+    assert c.get(f"{BASE}/{made[0]['id']}", headers=owner).json()["markdown"].startswith("# Doc 0")
