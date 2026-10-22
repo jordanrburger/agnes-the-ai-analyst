@@ -13,8 +13,6 @@
   opens that exact switch in Server settings. A member reads that an admin can turn it on, with
   an Ask an admin link when the instance has a support contact. Members still never see admin
   pages. The page answers 404, as before for some of these, instead of a redirect to `/`.
-
-### Changed
 - **Empty Artifacts tabs and the empty Agents list point to a next step.** Trash, Watching,
   Sent to me and the other Artifacts tabs show a titled empty page instead of a dashed box,
   with the way forward (See all I can see, New report). Where you could make the first one,
