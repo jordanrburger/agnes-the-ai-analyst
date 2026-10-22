@@ -18,7 +18,7 @@ export const MEMBERS_KEY = ['admin-access-members'] as const
 export function accessApi(api: ApiClient) {
   return {
     overview: (): Promise<AccessOverview> => unwrap(api.GET('/api/admin/access-overview')),
-    people: async (): Promise<Map<string, string>> => {
+    peopleNames: async (): Promise<Map<string, string>> => {
       const users = await unwrap(api.GET('/api/users', { params: { query: { limit: 1000 } } }))
       return new Map(
         users
