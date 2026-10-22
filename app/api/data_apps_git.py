@@ -43,6 +43,7 @@ from app.instance_config import feature_enabled
 from app.marketplace_server.git_router import (
     _build_cgi_env,
     _run_git_http_backend,
+    is_push_request,
     token_from_basic_auth,
 )
 from app.resource_types import ResourceType
@@ -93,14 +94,6 @@ def _server_error() -> Response:
         status_code=500,
         media_type="text/plain; charset=utf-8",
     )
-
-
-def _is_push_request(request: Request, path: str) -> bool:
-    """True for a `git-receive-pack` request (push), by either the smart-HTTP
-    `?service=` query param (info/refs negotiation) or the RPC path itself
-    (`.../git-receive-pack`)."""
-    service = request.query_params.get("service") or ""
-    return "git-receive-pack" in service or path.endswith("git-receive-pack")
 
 
 def _can_author(user: dict) -> bool:
@@ -163,7 +156,7 @@ async def _data_apps_git(slug: str, path: str, request: Request):
         is_owner = user.get("id") == app_row.get("owner_user_id")
         admin = is_user_admin(user["id"])
         collaborator = is_data_app_collaborator(user["id"], app_row)
-        is_push = _is_push_request(request, path)
+        is_push = is_push_request(request, path)
         if is_push:
             # `git_write: false` denies the push outright, ownership or not.
             # The container's credential is minted FOR the app's owner, so

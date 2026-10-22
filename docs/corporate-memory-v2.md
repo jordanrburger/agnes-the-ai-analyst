@@ -146,7 +146,7 @@ used elsewhere in the API.
 
 ## CLI surface
 
-`agnes admin memory proposals list|show|approve|reject` and
+`agnes admin memory proposals list|show|approve|reject|edit` and
 `agnes admin memory items list|show|retire` — a thin client over the REST
 surface above, with the same person-credential and curation rules applied
 server-side.
@@ -666,12 +666,26 @@ below).
 | `GET /api/sync/manifest` → `memory_domains[].md5` | The md5 of exactly the per-domain body above |
 | `knowledge_search` | Every selected item, ranked lexically (no embeddings needed) |
 
-**The core set.** The core set is chosen within the existing 6,000-token
-bundle budget, estimated over each item's title and statement. Items are ranked by the number of distinct people whose
+**The core set.** Items are ranked by the number of distinct people whose
 conversations support them, then by how many conversations retrieved them
-through `knowledge_search` in the last 30 days, then by recency; anything that does not fit stays reachable
-through `knowledge_search`. Personal Memory Notes (`agnes_memory.md`) keep
-their own budget; one allocator across both is separate work (spec §8.3).
+through `knowledge_search` in the last 30 days, then by recency, and the core
+set is what fits the memory budget, estimated at four characters a token over
+each item's title, identity line and statement. Anything that does not fit
+stays reachable through `knowledge_search`.
+
+**One memory budget.** A chat session's memory is one selection cut by one
+budget (`app/chat/session_memory.py`, `src/corporate_memory/allocation.py`):
+the organisation's items, the person's own notes (`agnes_memory.md`) and the
+agent's notes (`agent_memory.md`) share `memory.rules_budget_tokens`
+(default 15,000), split by `memory.rules_share_organisation`,
+`memory.rules_share_personal` and `memory.rules_share_agent` (defaults 0.4,
+0.4, 0.2). A share a part leaves unused goes to the parts that still have
+items, in proportion to their shares; within a part, notes are taken newest
+first. Every key is read per call and editable in `/admin/server-config`; a
+mistyped value is clamped, never trusted. Paths with only organisation items
+(`GET /api/memory/bundle`, `agnes pull`, the workspace convergence, memory
+check runs) receive the whole budget. The company decisions file keeps its
+own budget (`company_decisions.bundle_token_budget`).
 
 **Attribution.** `memory_item_usage` records, per chat conversation, the item
 revisions it was delivered (when its rules are materialised for a solo or
@@ -959,6 +973,7 @@ is M6's scheduled re-check.
 | `GET` | `/api/memory/checks` | List checks, filtered by `proposal_id`, `item_id` and `status` |
 | `GET` | `/api/memory/checks/{check_id}` | One check with its latest runs |
 | `POST` | `/api/memory/proposals/{proposal_id}/evaluations` | Re-queue the proposal's evaluation |
+| `PUT` | `/api/memory/proposals/{proposal_id}/statement` | Rewrite a waiting proposal's statement; its drafted checks are retired and run again on the new text |
 
 Proposal detail carries a `verification` block. The CLI is
 `agnes admin memory checks list|show|run`. The read audit action is
@@ -1009,13 +1024,13 @@ strip (nav label "Improvement", under Library in the admin sidebar):
 | Tab | Path | Who | What |
 |---|---|---|---|
 | Review | `/admin/improvement` | admins and memory curators | Proposals by view (Waiting, Applied, Rejected) with action, support, check result, a narrower suggested audience and directive findings. Admins also see semantic-layer proposals. |
-| Proposal | `/admin/improvement/proposals/{id}` | the same | Statement (beside the current item's for an update or conflict), evidence, checks and their runs, and for a semantic proposal its edit. Approve opens an edit-then-approve dialog; Reject, Re-run checks and (admins, semantic proposals) Move to memory are in the menu. |
+| Proposal | `/admin/improvement/proposals/{id}` | the same | Statement (beside the current item's for an update or conflict), evidence, checks and their runs, and for a semantic proposal its edit. Approve opens an edit-then-approve dialog; Edit statement rewrites a waiting memory proposal and runs its checks again; Reject, Re-run checks and (admins, semantic proposals) Move to memory are in the menu. |
 | Corporate memory (items) | `/admin/improvement/items` and `/items/{id}` | the same | Active and retired items; an item shows its revisions, the evidence of the proposals behind them, its checks and the chat conversations that were delivered or retrieved it, with session analysis's outcome for each. Retire is in the menu. |
 | Conflicts | `/admin/improvement/conflicts` | the same | `resolve_conflict` proposals, open and settled, naming the items involved. |
 | Source gaps | `/admin/improvement/source-gaps` | admins | Open semantic-layer proposals and the annotations already written. |
 | Open questions | `/admin/improvement/questions` | admins | Open knowledge questions, answered or dismissed here. |
 | Loop health | `/admin/improvement/health` | admins | Whether each job of the loop runs, what memory costs, the signals arriving and how reviewers judged each kind; see *Loop health and Impact* below. |
-| Impact | `/admin/improvement/impact` | admins | Spec §10 criterion 7: proposals created and approved, the share verified, items delivered, and chat conversations that used an item beside comparable ones. |
+| Impact | `/admin/improvement/impact` | admins | Spec §10 criterion 7: proposals created and approved, the share verified, items delivered, and conversations that used an item beside comparable ones, per Conversation Theme, Category and Topic. |
 
 Who reaches the page is the `memory_reviewer` check: an admin, or anyone
 holding a `memory_domain_curation` grant on at least one domain. Curators who
@@ -1216,13 +1231,16 @@ never applies `retire`, so a person decides each one.
 [--json]`) and the *Impact* tab give criterion 7's numbers: proposals
 created in the window, the share approved (applied ÷ decided), the share
 verified (verified ÷ checked by their memory checks), items delivered, and
-the chat conversations that used an item with their success rate (session
-analysis's `task_succeeded`). Beside them is the success rate of comparable
-conversations that used no item: those in the same topics when topic
-clustering has an active run (`basis: same_topics`), otherwise all chat
-conversations (`basis: all_conversations`), labelled on the page. Only chat
-conversations are attributed: analyst sessions have no record of which items
-they used yet. Both routes are admin only; on the DuckDB app-state backend
+the chat and analyst conversations that used an item with their success
+rate (session analysis's `task_succeeded`). Beside them is the success rate
+of comparable conversations that used no item: those in the same
+Conversation Topics when topic clustering has an active run (`basis:
+same_topics`), otherwise all conversations (`basis: all_conversations`),
+labelled on the page. The comparison is listed per Topic and rolled up to
+Category and Theme, by durable taxonomy node, so it holds across refits
+(`docs/session-analysis.md` → *Impact per node*). An analyst corpus with no
+recorded usage in the window is shown as not attributable yet and left out
+of the comparison. Both routes are admin only; on the DuckDB app-state backend
 they answer the typed `501`.
 
 ## Enabling corporate memory on an instance

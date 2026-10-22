@@ -1,0 +1,16 @@
+{
+  "data": [],
+  "agent_runs_available": true,
+  "default_channel_id": null,
+  "surfaces": {
+    "agnes": true,
+    "telegram": false,
+    "slack": false
+  },
+  "surface_status": {
+    "agnes": "ready",
+    "telegram": "not_configured",
+    "slack": "not_configured"
+  },
+  "max_channels": 20
+}

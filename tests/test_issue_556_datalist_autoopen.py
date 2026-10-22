@@ -23,7 +23,7 @@ def _keboola_admin_tables_html(seeded_app, monkeypatch):
     monkeypatch.setenv("DATA_SOURCE", "keboola")
     c = seeded_app["client"]
     token = seeded_app["admin_token"]
-    r = c.get("/admin/tables", headers=_auth(token))
+    r = c.get("/_legacy/admin/tables", headers=_auth(token))
     assert r.status_code == 200
     return r.text
 

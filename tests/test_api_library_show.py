@@ -336,6 +336,7 @@ def test_data_package_detail_has_tables_with_synced_state(client):
 
     ids = _seed_full_library("analyst1")
     table_id = "show_fixture_table"
+    upload_id = "collection_col_fixture_quarterly_sales_ab12cd34"
     table_registry_repo().register(
         id=table_id,
         name=table_id,
@@ -343,12 +344,21 @@ def test_data_package_detail_has_tables_with_synced_state(client):
         bucket="fixture",
         source_table="fixture",
     )
+    table_registry_repo().register(
+        id=upload_id,
+        name=upload_id,
+        source_type="collection",
+        bucket="col_fixture",
+        source_table=upload_id,
+        description="Uploaded file quarterly_sales in collection col_fixture",
+    )
     conn = get_system_db()
     try:
-        conn.execute(
-            "INSERT INTO data_package_tables (package_id, table_id) VALUES (?, ?)",
-            [ids["data_package"], table_id],
-        )
+        for member in (table_id, upload_id):
+            conn.execute(
+                "INSERT INTO data_package_tables (package_id, table_id) VALUES (?, ?)",
+                [ids["data_package"], member],
+            )
     finally:
         conn.close()
     sync_state_repo().update_sync(table_id, rows=1, file_size_bytes=1, hash="fixturehash", status="ok")
@@ -362,6 +372,10 @@ def test_data_package_detail_has_tables_with_synced_state(client):
     tables = {t["id"]: t for t in detail["tables"]}
     assert table_id in tables
     assert tables[table_id]["last_synced_at"] is not None, "last_synced_at must read sync_state.last_sync"
+    assert [(t["id"], t["display_name"]) for t in detail["tables"]] == [
+        (upload_id, "quarterly_sales"),
+        (table_id, table_id),
+    ]
 
 
 def test_memory_domain_detail_has_items_key(client):

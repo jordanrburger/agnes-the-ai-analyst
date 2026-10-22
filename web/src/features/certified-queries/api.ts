@@ -58,6 +58,13 @@ export function certifiedQueriesApi(api: ApiClient) {
           body: { reason },
         }),
       ),
+    setRefreshOnOpen: (id: string, refreshOnOpen: boolean): Promise<CertifiedQueryDetail> =>
+      unwrap(
+        api.PUT('/api/certified-queries/{query_id}/refresh-policy', {
+          params: { path: { query_id: id } },
+          body: { refresh_on_open: refreshOnOpen },
+        }),
+      ),
     assignOwner: (id: string, owner: string) =>
       unwrap(
         api.PUT('/api/admin/certified-query-owners/{query_id}', {

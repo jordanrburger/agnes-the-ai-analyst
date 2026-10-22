@@ -79,6 +79,14 @@ class InternalTable:
     # gets before writing SQL against the table — keep it factual and
     # disambiguating, not decorative.
     column_descriptions: dict[str, str] = field(default_factory=dict)
+    owner_only_rows: str | None = None
+
+
+def _personal_purpose_rows() -> str:
+    from src.observability.llm_context import PERSONAL_PURPOSES
+
+    listed = ", ".join("'" + purpose.replace("'", "''") + "'" for purpose in sorted(PERSONAL_PURPOSES))
+    return f"CAST(purpose AS VARCHAR) IN ({listed})"
 
 
 INTERNAL_TABLES: tuple[InternalTable, ...] = (
@@ -90,7 +98,7 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
         display_name="Agnes sessions",
         description=(
             "One row per Claude Code or chat session with activity counters and "
-            "summed token usage. You see your own sessions only (admins see all). "
+            "summed token usage. You see your own sessions only (an admin sees all from the browser or `agnes init --as-admin`). "
             "Server-side only — query with `agnes query`; there is no local copy."
         ),
         legacy_username_column="username",
@@ -131,7 +139,7 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
         display_name="Agnes telemetry events",
         description=(
             "One row per tool/skill/sub-agent/MCP/slash-command event from your own "
-            "sessions (admins see all users). No token columns — token usage lives "
+            "sessions (an admin sees all users from the browser or `agnes init --as-admin`). No token columns — token usage lives "
             "in agnes_sessions (per session) and agnes_turns (per turn). Server-side "
             "only; query with `agnes query`."
         ),
@@ -201,7 +209,7 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
         description=(
             "One row per assistant turn with its exact token usage incl. prompt "
             "cache, across Claude Code and every chat surface — your own rows only "
-            "(admins see all). The finest token granularity available; sums roll up "
+            "(an admin sees all from the browser or `agnes init --as-admin`). The finest token granularity available; sums roll up "
             "to agnes_sessions. Postgres-backed instances only. Server-side only; "
             "query with `agnes query`."
         ),
@@ -365,7 +373,7 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
         description=(
             "Problems, wrong answers, missing things and questions reported through "
             "'Report a problem', `agnes issue report` or the report_issue tool. "
-            "Own rows only — a reporter sees the issues they filed; admins see all. "
+            "Own rows only — a reporter sees the issues they filed; an admin sees all from the browser or `agnes init --as-admin`. "
             "Inside a chat sandbox this table is empty by design — an agent's "
             "restricted identity matches no reporter; use the report_issue / "
             "list_my_issues tools there instead. "
@@ -423,7 +431,7 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
         description=(
             "Public replies on issue reports — by the reporter or an admin. Own rows only: "
             "Empty inside a chat sandbox for the same reason as `agnes_issues`. "
-            "a reporter sees every comment on the issues they filed; admins see all. "
+            "a reporter sees every comment on the issues they filed; an admin sees all from the browser or `agnes init --as-admin`. "
             "Server-side only (Postgres backend); not synced by agnes pull."
         ),
         column_descriptions={
@@ -456,9 +464,11 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "builders, extraction, corporate memory and the rest — with the "
             "four token kinds, the USD cost as priced at write time and the "
             "ids that join it to a chat turn, a worker job or an exported "
-            "trace. Your own rows only (admins see all). Postgres-backed "
-            "instances only. Server-side only; query with `agnes query`."
+            "trace. Your own rows only (an admin sees all from the browser or `agnes init --as-admin`, except the calls made "
+            "for another person's own memory, which only that person sees). "
+            "Postgres-backed instances only. Server-side only; query with `agnes query`."
         ),
+        owner_only_rows=_personal_purpose_rows(),
         column_descriptions={
             "id": "Call id (uuid).",
             "created_at": "When the call ended (when the row was written).",
@@ -470,7 +480,7 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "user_id": "Canonical caller id (users.id); the row-level filter keys on this. Never an email.",
             "agent_id": "Owning agent profile id, when the call ran under one.",
             "job_id": "Worker job id, when the call ran inside a background job.",
-            "subject_id": "What the call is about: an entity id for a builder, a document id for extraction, a session id for auto-title.",
+            "subject_id": "What the call is about: an entity id for a builder, a document id for extraction, a session id for auto-title. A call made for a person's own memory carries an opaque personal:<random> id that leads nowhere.",
             "trace_id": "Exported span's trace id (hex), when OTLP export is on. NULL when export is off.",
             "span_id": "Exported span's own id (hex), when OTLP export is on. NULL when export is off.",
             "provider": "LLM SDK provider, e.g. anthropic, openai.",
@@ -550,7 +560,9 @@ def _filter_value(user: dict[str, Any], kind: str) -> str:
 def build_filter_clause(table: InternalTable, user: dict[str, Any], is_admin: bool) -> str:
     """Return the WHERE clause for one internal table.
 
-    Admins get an empty string (unscoped view). Everyone else get
+    Admins get an empty string (unscoped view), or, on a table with
+    ``owner_only_rows``, every row but the ones that predicate marks as
+    private to another person. Everyone else get
     ``WHERE <col> = '<value>'`` where value has been regex-validated —
     except an ``admin_only`` table (``filter_kind='admin_only'``), which has
     no per-row owner column at all: every non-admin gets the unconditional
@@ -567,7 +579,10 @@ def build_filter_clause(table: InternalTable, user: dict[str, Any], is_admin: bo
     ``legacy_username_column`` field can be removed.
     """
     if is_admin:
-        return ""
+        if table.owner_only_rows is None:
+            return ""
+        own = _filter_value(user, table.filter_kind).replace("'", "''")
+        return f"WHERE (NOT COALESCE({table.owner_only_rows}, FALSE) OR {table.filter_column} = '{own}')"
     if table.filter_kind == "admin_only":
         return "WHERE FALSE"
     value = _filter_value(user, table.filter_kind)

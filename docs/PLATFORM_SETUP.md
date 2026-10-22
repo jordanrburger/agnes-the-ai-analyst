@@ -115,7 +115,7 @@ agnes admin ask "which users haven't run anything in 14 days"
 agnes admin ask "top tools by error rate this month"
 ```
 
-The server translates the question to SELECT SQL, runs it read-only, and returns the SQL + result table. A SELECT-only validator blocks any mutating statement. Both the question and the generated SQL are audit-logged with row count.
+The server translates the question to SELECT SQL, checks it reads only the `usage_*` telemetry tables through allowlisted functions, runs it in a read-only transaction with a 30-second timeout and a 1,000-row cap, and returns the SQL + result table. The audit row records a SHA-256 of the SQL, the tables read and the row count, never the question or the SQL text. Details: [`HOWTO/04-feedback-and-ask.md`](HOWTO/04-feedback-and-ask.md#whats-enforced-server-side).
 
 ### Manual reprocess
 

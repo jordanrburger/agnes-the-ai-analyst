@@ -21,6 +21,7 @@ DEVIN_VERDICT_RE = re.compile(
     r"Devin Review: No Issues Found|found [0-9]+ (new )?potential issue|Devin Review: [0-9]+ security issue"
 )
 DEVIN_OUT_OF_DATE = "This report is out of date"
+DEVIN_ANALYSED_RE = re.compile(r"^Completed analysis")
 DEVIN_RETRY_COMMAND = "/devin review"
 BRIDGE_WORKFLOW = "devin-clean-approves.yml"
 BRIDGE_APPROVES = frozenset({"MEMBER", "OWNER"})
@@ -100,6 +101,7 @@ class State(StrEnum):
     DEVIN_NOT_STARTED = "devin-not-started"
     DEVIN_ANALYSING = "devin-analysing"
     DEVIN_ERRORED = "devin-errored"
+    DEVIN_SKIPPED = "devin-skipped"
     DEVIN_SETTLING = "devin-settling"
     DEVIN_FINDINGS_OPEN = "devin-findings-open"
     DEVIN_REPLY_UNRESOLVED = "devin-reply-unresolved"
@@ -512,6 +514,19 @@ RULES: tuple[Rule, ...] = (
         Verdict.ESCALATE,
         lambda s, now: not _devin_is("SUCCESS")(s, now),
         "Devin's status on {head} is {devin_state} ({devin_description}). " + TELL + "'Devin failed on PR #{n}.'",
+        author_can_clear=False,
+    ),
+    Rule(
+        State.DEVIN_SKIPPED,
+        Verdict.ESCALATE,
+        lambda s, now: (
+            s.review_decision != "APPROVED"
+            and s.devin_on_head is not None
+            and not DEVIN_ANALYSED_RE.search(s.devin_on_head.description)
+        ),
+        "Devin did not analyse {head} ({devin_description}), so the approval bridge will not approve it. "
+        + TELL
+        + "'Devin skipped the review of PR #{n}; it needs a person to review and approve it.'",
         author_can_clear=False,
     ),
     Rule(
