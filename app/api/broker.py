@@ -47,7 +47,7 @@ from app.api.broker_agent_policy import (
     check_model,
     check_model_value,
     check_run_budget,
-    mark_run_budget_refused,
+    mark_budget_refused,
     parse_usage,
     parse_usage_from_edges,
     run_budget_state,
@@ -1820,7 +1820,12 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
                 # NO Retry-After header — SDKs must not auto-retry a budget
                 # exhaustion (spec §3); `budget_headers` carries only the
                 # x-agnes-budget-* pair, never Retry-After.
-                raise HTTPException(status_code=429, detail={"code": budget_err}, headers=budget_headers or None)
+                await asyncio.to_thread(mark_budget_refused, row.get("session_id"), budget_err)
+                raise HTTPException(
+                    status_code=429,
+                    detail={"code": budget_err},
+                    headers={**budget_headers, "x-should-retry": "false"},
+                )
         # Per-RUN spend cap (agent execution profile, §E of the 2026-09-23
         # autonomous-coding-agents design): the priced `llm_calls` spend of
         # THIS chat session against the agent's `run_budget_usd`. Refused
@@ -1832,7 +1837,7 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
         run_err = check_run_budget(run_state)
         if run_err:
             budget_limit, spent = run_state  # type: ignore[misc]
-            await asyncio.to_thread(mark_run_budget_refused, row.get("session_id"))
+            await asyncio.to_thread(mark_budget_refused, row.get("session_id"), run_err)
             raise HTTPException(
                 status_code=429,
                 detail={"code": run_err},
