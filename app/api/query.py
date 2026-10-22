@@ -27,6 +27,7 @@ from app.api.v2_scan import _bq_dry_run_bytes, refuse_local_copy_in_passthrough
 from app.auth.access import is_unrestricted_admin, is_user_admin
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.session_principal import PRINCIPAL_TYPES
+from app.auth.super_admin import can_read_audit_log, can_read_transcripts
 from app.instance_config import get_value
 from connectors.bigquery.access import (
     BqAccessError,
@@ -61,7 +62,7 @@ from src.googlesql_lexer import googlesql_hidden_spans
 from src.orchestrator_security import escape_sql_string_literal
 from src.query_deadline import arm_query_deadline
 from src.query_error_hints import column_not_found_hint, unregistered_table_hint
-from src.rbac import get_accessible_tables, require_table_access
+from src.rbac import _credential_surface, get_accessible_tables, require_table_access
 from src.registry_view_name import view_name_for_registry_row
 from src.remote_engines import (
     SQL_RESERVED_NAMES,
@@ -920,6 +921,7 @@ def _run_internal_query(
     # filter yields zero rows for every internal table — correct behaviour
     # (co-sessions should not see any single user's internal rows).
     is_admin = is_unrestricted_admin(user, conn)
+    scoped_refs = _scoped_internal_refs(user, conn, internal_refs)
     if isinstance(user, PRINCIPAL_TYPES):
         filter_user = {"id": "session.none", "email": "session.none@internal"}
     try:
@@ -930,6 +932,8 @@ def _run_internal_query(
             sql=request.sql,
             limit=request.limit,
             timeout_s=timeout_s,
+            unscoped_tables=frozenset(internal_refs).difference(scoped_refs),
+            withhold_transcript_derived=internal_transcript_derived_withheld(user, conn),
         )
     except InternalAccessError as exc:
         raise HTTPException(status_code=400, detail=f"Internal query rejected: {exc}")
@@ -970,11 +974,35 @@ def _run_internal_query(
         rows=serializable,
         row_count=len(serializable),
         truncated=truncated,
-        row_scope=None if is_admin else _internal_row_scope(internal_refs),
+        row_scope=_internal_row_scope(scoped_refs),
     )
 
 
-def _internal_row_scope(internal_refs: list[str]) -> dict:
+AUDIT_LOG_TABLE_ID = "agnes_audit"
+
+
+def internal_rows_unscoped(user, table_id: str, conn) -> bool:
+    if table_id == AUDIT_LOG_TABLE_ID:
+        return (
+            isinstance(user, dict)
+            and not isinstance(user, PRINCIPAL_TYPES)
+            and _credential_surface(user) == "all"
+            and can_read_audit_log(user["id"], conn)
+        )
+    return is_unrestricted_admin(user, conn)
+
+
+def internal_transcript_derived_withheld(user, conn) -> bool:
+    return is_unrestricted_admin(user, conn) and not can_read_transcripts(user["id"], conn)
+
+
+def _scoped_internal_refs(user, conn, internal_refs: list[str]) -> list[str]:
+    return [ref for ref in internal_refs if not internal_rows_unscoped(user, ref, conn)]
+
+
+def _internal_row_scope(internal_refs: list[str]) -> dict | None:
+    if not internal_refs:
+        return None
     ids = list(dict.fromkeys(internal_refs))
     names = ", ".join(f"'{i}'" for i in ids)
     return {
@@ -2289,7 +2317,7 @@ def _catalog_request_prelude(
                 engine="duckdb",
                 estimated_bytes_note=_DRY_RUN_NOTE_LOCAL,
                 rewritten_sql=request.sql,
-                row_scope=None if is_unrestricted_admin(user, conn) else _internal_row_scope(internal_refs),
+                row_scope=_internal_row_scope(_scoped_internal_refs(user, conn, internal_refs)),
             )
             _audit_dry_run(user, request.sql, report, _t0)
             return request, sql_lower, QueryResult.planned(report, _t0)

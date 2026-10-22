@@ -26,10 +26,13 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
 from src.duckdb_sql_lexer import duckdb_lex
+from src.session_analysis.failure_issues import SOURCE_SURFACE as SESSION_ANALYSIS_SURFACE
+from src.session_analysis.failure_issues import SYSTEM_REPORTER_ID as SESSION_ANALYSIS_REPORTER_ID
 from src.sql_ident import quote_ident
 from src.sql_masking import strip_one_trailing_semicolon, terminate_subquery_body
 
@@ -80,6 +83,7 @@ class InternalTable:
     # disambiguating, not decorative.
     column_descriptions: dict[str, str] = field(default_factory=dict)
     owner_only_rows: str | None = None
+    transcript_derived_rows: str | None = None
 
 
 def _personal_purpose_rows() -> str:
@@ -175,8 +179,10 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
         display_name="Agnes audit log",
         description=(
             "Server-side audit trail of your own actions against this Agnes "
-            "instance — API calls, queries, syncs, admin operations (admins see "
-            "all users). Server-side only; query with `agnes query`."
+            "instance — API calls, queries, syncs, admin operations. You see "
+            "your own rows; everyone's rows need the audit log access right on "
+            "a full-surface credential (an admin holds it unless the instance "
+            "reserves it to named people). Server-side only; query with `agnes query`."
         ),
         column_descriptions={
             "timestamp": "When the action happened.",
@@ -369,11 +375,13 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
         source_table="issue_reports",
         filter_column="created_by",
         filter_kind="user_id",
+        transcript_derived_rows=f"source_surface = '{SESSION_ANALYSIS_SURFACE}'",
         display_name="My issue reports",
         description=(
             "Problems, wrong answers, missing things and questions reported through "
             "'Report a problem', `agnes issue report` or the report_issue tool. "
-            "Own rows only — a reporter sees the issues they filed; an admin sees all from the browser or `agnes init --as-admin`. "
+            "Own rows only — a reporter sees the issues they filed; an admin sees all from the browser or `agnes init --as-admin`, "
+            "except the issues session analysis files automatically, which need the transcript access right. "
             "Inside a chat sandbox this table is empty by design — an agent's "
             "restricted identity matches no reporter; use the report_issue / "
             "list_my_issues tools there instead. "
@@ -427,11 +435,13 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
         source_table="issue_comments",
         filter_column="issue_owner_id",
         filter_kind="user_id",
+        transcript_derived_rows=f"issue_owner_id = '{SESSION_ANALYSIS_REPORTER_ID}'",
         display_name="Comments on my issue reports",
         description=(
             "Public replies on issue reports — by the reporter or an admin. Own rows only: "
             "Empty inside a chat sandbox for the same reason as `agnes_issues`. "
-            "a reporter sees every comment on the issues they filed; an admin sees all from the browser or `agnes init --as-admin`. "
+            "a reporter sees every comment on the issues they filed; an admin sees all from the browser or `agnes init --as-admin`, "
+            "except the comments on issues session analysis files automatically, which need the transcript access right. "
             "Server-side only (Postgres backend); not synced by agnes pull."
         ),
         column_descriptions={
@@ -557,7 +567,13 @@ def _filter_value(user: dict[str, Any], kind: str) -> str:
     raise InternalAccessError(f"unknown filter_kind: {kind!r}")
 
 
-def build_filter_clause(table: InternalTable, user: dict[str, Any], is_admin: bool) -> str:
+def build_filter_clause(
+    table: InternalTable,
+    user: dict[str, Any],
+    is_admin: bool,
+    *,
+    withhold_transcript_derived: bool = False,
+) -> str:
     """Return the WHERE clause for one internal table.
 
     Admins get an empty string (unscoped view), or, on a table with
@@ -577,12 +593,18 @@ def build_filter_clause(table: InternalTable, user: dict[str, Any], is_admin: bo
     ``username`` (email local-part) for rows that pre-date the v45
     backfill.  Once all rows carry a non-NULL ``user_id`` the
     ``legacy_username_column`` field can be removed.
+
+    ``withhold_transcript_derived`` takes the rows ``transcript_derived_rows``
+    marks out of an unscoped read.
     """
     if is_admin:
-        if table.owner_only_rows is None:
-            return ""
-        own = _filter_value(user, table.filter_kind).replace("'", "''")
-        return f"WHERE (NOT COALESCE({table.owner_only_rows}, FALSE) OR {table.filter_column} = '{own}')"
+        conditions = []
+        if table.owner_only_rows is not None:
+            own = _filter_value(user, table.filter_kind).replace("'", "''")
+            conditions.append(f"(NOT COALESCE({table.owner_only_rows}, FALSE) OR {table.filter_column} = '{own}')")
+        if withhold_transcript_derived and table.transcript_derived_rows is not None:
+            conditions.append(f"NOT COALESCE({table.transcript_derived_rows}, FALSE)")
+        return f"WHERE {' AND '.join(conditions)}" if conditions else ""
     if table.filter_kind == "admin_only":
         return "WHERE FALSE"
     value = _filter_value(user, table.filter_kind)
@@ -794,7 +816,7 @@ def _select_list_with_json_as_text(source_table: str, physical_columns: list[str
     return ", ".join(parts)
 
 
-def _materialized_internal_duckdb(refs, user, is_admin):
+def _materialized_internal_duckdb(refs, where_clauses: Mapping[str, str]):
     """Build a fresh in-memory DuckDB holding ONLY the referenced internal
     source tables, each populated with the caller's RBAC-filtered rows read
     from Postgres. Returns ``(connection, close_callable)``.
@@ -818,7 +840,7 @@ def _materialized_internal_duckdb(refs, user, is_admin):
         with engine.connect() as pg:
             for table_id in refs:
                 table = INTERNAL_TABLES_BY_ID[table_id]
-                where_clause = build_filter_clause(table, user, is_admin)
+                where_clause = where_clauses[table_id]
                 # source_table values are trusted registry constants, never
                 # user input — safe to interpolate into the catalog lookup.
                 phys_cols = [
@@ -856,7 +878,7 @@ def _materialized_internal_duckdb(refs, user, is_admin):
         raise
 
 
-def _materialized_internal_duckdb_from_duckdb(refs, user, is_admin):
+def _materialized_internal_duckdb_from_duckdb(refs, where_clauses: Mapping[str, str]):
     """DuckDB-backend analog of :func:`_materialized_internal_duckdb`.
 
     Reads the caller's RBAC-filtered rows from the shared ``system.duckdb`` and
@@ -885,7 +907,7 @@ def _materialized_internal_duckdb_from_duckdb(refs, user, is_admin):
     try:
         for table_id in refs:
             table = INTERNAL_TABLES_BY_ID[table_id]
-            where_clause = build_filter_clause(table, user, is_admin)
+            where_clause = where_clauses[table_id]
             phys_cols = [
                 r[0]
                 for r in src.execute(
@@ -923,8 +945,16 @@ def execute_internal_query(
     sql: str,
     limit: int = 1000,
     timeout_s: float | None = None,
+    *,
+    unscoped_tables: frozenset[str] | None = None,
+    withhold_transcript_derived: bool = False,
 ) -> tuple[list[str], list[tuple], bool]:
     """Run a SELECT against per-request-scoped internal views.
+
+    ``unscoped_tables`` names the tables read without the row filter; left out,
+    that is every table for an admin and none otherwise. A statement that names
+    any other table runs with the non-admin guards. ``withhold_transcript_derived``
+    is passed on to :func:`build_filter_clause`.
 
     ``timeout_s`` arms the same wall-clock deadline the analytics path uses
     (:func:`src.query_deadline.arm_query_deadline`) on this statement's own
@@ -1003,7 +1033,10 @@ def execute_internal_query(
     #
     # Admin path is unaffected — admins have legitimate need to read
     # raw rows, and the filter clause is empty for them anyway.
-    if not is_admin:
+    if unscoped_tables is None:
+        unscoped_tables = frozenset(refs) if is_admin else frozenset()
+    restricted = not is_admin or any(table_id not in unscoped_tables for table_id in refs)
+    if restricted:
         stripped = _strip_sql_noise(sql)
         # Backend-aware denylist — never opens the system DuckDB on Postgres.
         sensitive = _sensitive_table_reference(stripped, _state_table_denylist())
@@ -1011,10 +1044,19 @@ def execute_internal_query(
             raise InternalAccessError(
                 f"non-admin SQL cannot reference table {sensitive!r}; query one of the agnes_* aliases instead"
             )
+    where_clauses = {
+        table_id: build_filter_clause(
+            INTERNAL_TABLES_BY_ID[table_id],
+            user,
+            table_id in unscoped_tables,
+            withhold_transcript_derived=withhold_transcript_derived,
+        )
+        for table_id in refs
+    }
     cte_parts = []
     for table_id in refs:
         table = INTERNAL_TABLES_BY_ID[table_id]
-        where_clause = build_filter_clause(table, user, is_admin)
+        where_clause = where_clauses[table_id]
         # Identical on both backends: the agnes_* alias selects from the source
         # table. On PG that table is a per-request DuckDB copy holding only the
         # caller's RBAC-filtered rows (built by _materialized_internal_duckdb),
@@ -1026,15 +1068,15 @@ def execute_internal_query(
     wrapped = f"{cte_prefix} SELECT * FROM ({terminate_subquery_body(sql)}) AS _agnes_user_query"
 
     if pg:
-        conn, _close = _materialized_internal_duckdb(refs, user, is_admin)
-    elif not is_admin:
+        conn, _close = _materialized_internal_duckdb(refs, where_clauses)
+    elif restricted:
         # DuckDB backend, non-admin: allowlist-by-construction. Materialise ONLY
         # the RBAC-filtered agnes_* source tables into a fresh :memory: DuckDB so
         # a reference to any non-agnes_* state table cannot resolve. This is the
         # PRIMARY defense against the SQL-lexer desync class (dollar-quoted / E''
         # escape strings smuggling a base-table reference past the regex
         # denylist above, which is kept only as defense-in-depth).
-        conn, _close = _materialized_internal_duckdb_from_duckdb(refs, user, is_admin)
+        conn, _close = _materialized_internal_duckdb_from_duckdb(refs, where_clauses)
     else:
         # DuckDB backend, admin: read directly against the shared system.duckdb
         # singleton (authorised to read raw rows; no row-cap materialisation).

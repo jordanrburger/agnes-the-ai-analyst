@@ -7,7 +7,8 @@
     "spa": true,
     "title": "Audit log",
     "chrome": "admin",
-    "admin": true
+    "admin": true,
+    "requires": "audit_log_access"
   },
   "mirror": {
     "legacy_route": "/_legacy/admin/activity",
