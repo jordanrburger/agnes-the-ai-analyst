@@ -526,10 +526,16 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
     if (failed > 0)
       return `${failed} ${failed === 1 ? 'scope' : 'scopes'} could not be shared. The rest were applied — try again for the rest.`
     if (relist && widened.length > 0) {
-      await client
+      const relistError = await client
         .spExtract(connectionId, { resync: true })
-        .then(() => toast.success('Listing every folder again — queued.'))
-        .catch((e: unknown) => toast.error(`Could not list the folders again: ${detailOf(e)}`))
+        .then(() => {
+          toast.success('Listing every folder again — queued.')
+          setRelist(false)
+          return null
+        })
+        .catch((e: unknown) => detailOf(e))
+      if (relistError)
+        return `The scopes were saved, but listing the folders again could not be queued: ${relistError}. Untick the option to finish, or use Run now → List every folder again.`
     }
     setShared(scopeList.length)
     return null
@@ -665,7 +671,7 @@ export function SharePointPanel({ open, onOpenChange, client, entry }: SharePoin
     .filter((scope) => {
       const id = scope.source_scope_id ?? ''
       if (!(id in dates)) return false
-      const before = (scope.min_modified?.own_value ?? '').slice(0, 10)
+      const before = (scope.min_modified?.value ?? scope.min_modified?.own_value ?? '').slice(0, 10)
       const after = dates[id] ?? ''
       return before !== '' && (after === '' || after < before)
     })

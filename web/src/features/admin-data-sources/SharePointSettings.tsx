@@ -25,7 +25,7 @@ import { formatTimestamp } from '../../patterns/timeFormat'
 import { toast } from '../../patterns/toast'
 import type { AdminDataSourcesClient } from './api'
 import { PEM_ACCEPT, pemCheck } from './sharepoint'
-import { VAULT_MISSING } from './SourceActions'
+import { VAULT_MISSING, configOf } from './SourceActions'
 import {
   PROVIDERS,
   RETRY_MODES,
@@ -71,7 +71,10 @@ export function SharePointSettings({ source, client, connection }: Props) {
   const forms = useFormSections()
   const cert = source.file_source?.certificate ?? null
   const stored = extractionConfig(connection)
-  const recordKey = `${id}:${connection ? JSON.stringify(rawExtraction(connection)) : ''}`
+  const recordKey = id
+  const secret =
+    (cert?.auth_method ?? (configOf(connection).auth_method as string | undefined)) ===
+    'client_secret'
   const [dialog, setDialog] = useState<Dialog>(null)
 
   const refresh = () =>
@@ -92,7 +95,7 @@ export function SharePointSettings({ source, client, connection }: Props) {
   return (
     <>
       <SidePanelSection
-        title={cert?.auth_method === 'client_secret' ? 'Client secret' : 'Credential'}
+        title={secret ? 'Client secret' : 'Credential'}
         end={
           <Button
             type="button"
@@ -161,6 +164,7 @@ export function SharePointSettings({ source, client, connection }: Props) {
                     visibleWhen: (values) => values.choice === 'custom',
                   },
                 ],
+                revision: stored.schedule ?? '',
                 values: {
                   choice: scheduleChoice(stored.schedule),
                   custom: stored.schedule && stored.schedule !== 'off' ? stored.schedule : '',
@@ -205,6 +209,7 @@ export function SharePointSettings({ source, client, connection }: Props) {
                     } Leave empty and save to remove the filter. Widening this date later needs “List every folder again” on the next crawl.`,
                   },
                 ],
+                revision: stored.minModified ?? '',
                 values: { since: stored.minModified ?? '' },
                 submitLabel: 'Save filter',
                 disableSubmitUntilDirty: true,
@@ -235,6 +240,7 @@ export function SharePointSettings({ source, client, connection }: Props) {
                     visibleWhen: (values) => values.provider === 'vertex',
                   },
                 ],
+                revision: JSON.stringify(stored.facts),
                 values: stored.facts,
                 disableSubmitUntilDirty: true,
                 onSubmit: async (values) => {
@@ -244,7 +250,10 @@ export function SharePointSettings({ source, client, connection }: Props) {
                       retry_mode: String(values.retry_mode ?? ''),
                       transport: String(values.transport ?? ''),
                       provider: String(values.provider ?? ''),
-                      vertex_region: String(values.vertex_region ?? ''),
+                      vertex_region:
+                        values.provider === 'vertex'
+                          ? String(values.vertex_region ?? '')
+                          : undefined,
                     }),
                   )
                   await refresh()
@@ -266,7 +275,7 @@ export function SharePointSettings({ source, client, connection }: Props) {
 
       <SidePanelSection
         title="Configuration"
-        description="Read-only — the extraction block is deploy-time configuration."
+        description="Read-only view of the effective configuration; settings fixed at deploy time are marked."
         end={
           <>
             <ButtonInline onClick={() => setDialog('config')}>View configuration</ButtonInline>
@@ -280,7 +289,7 @@ export function SharePointSettings({ source, client, connection }: Props) {
         <CredentialDialog
           client={client}
           connectionId={id}
-          secret={cert?.auth_method === 'client_secret'}
+          secret={secret}
           onClose={() => setDialog(null)}
           onSaved={() => void refresh()}
         />
@@ -300,13 +309,6 @@ export function SharePointSettings({ source, client, connection }: Props) {
 
 function fieldError(field: string, text: string): ApiError {
   return new ApiError(text, 400, [{ field, message: text }])
-}
-
-function rawExtraction(connection: SourceConnection): unknown {
-  const config = connection.config
-  return config && typeof config === 'object'
-    ? (config as Record<string, unknown>).extraction
-    : null
 }
 
 function CredentialDialog({

@@ -72,13 +72,15 @@ export function factsPolicyBody(form: {
   retry_mode: string
   transport: string
   provider: string
-  vertex_region: string
+  vertex_region: string | undefined
 }): FactsConfigPatch {
   return {
     retry_mode: overrideOf(form.retry_mode),
     transport: overrideOf(form.transport),
     provider: overrideOf(form.provider),
-    vertex_region: form.vertex_region.trim() || null,
+    ...(form.vertex_region === undefined
+      ? {}
+      : { vertex_region: form.vertex_region.trim() || null }),
   }
 }
 
@@ -176,7 +178,7 @@ export function configRows(raw: unknown): ConfigRow[] {
     const origin = str(e.origin)
     const value = e.value
     return {
-      key: String(e.key ?? i),
+      key: `${String(e.key ?? 'row')}-${i}`,
       label: String(e.label ?? e.key ?? ''),
       value:
         value === null || value === undefined || value === ''
