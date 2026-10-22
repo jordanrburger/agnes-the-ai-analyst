@@ -147,12 +147,13 @@ def audited(seeded_app):
     from src.repositories import audit_repo
 
     ensure_internal_package_seeded(newly_registered=ensure_internal_tables_registered())
-    for user_id in ("admin1", *OTHERS):
+    for user_id in ("admin1", "analyst1", *OTHERS):
         audit_repo().log(user_id=user_id, action="probe.seed", resource="r")
     conn = get_system_db()
     try:
         for session_file, session_id, username, user_id in (
             ("admin/s1.jsonl", "s-ad-1", "admin", "admin1"),
+            ("analyst/s1.jsonl", "s-an-1", "analyst", "analyst1"),
             ("one/s1.jsonl", "s-c1-1", "one", OTHERS[0]),
             ("two/s1.jsonl", "s-c2-1", "two", OTHERS[1]),
         ):
@@ -167,26 +168,71 @@ def audited(seeded_app):
     return seeded_app
 
 
-def _query(app: dict, sql: str, *, dry_run: bool = False):
+def _grant_usage_package(user_id: str) -> None:
+    from connectors.internal.registry import USAGE_PACKAGE_SLUG
+    from src.repositories import data_packages_repo, resource_grants_repo
+
+    group = _new_group(f"Usage {user_id}")
+    _join(user_id, group)
+    package = data_packages_repo().get_by_slug(USAGE_PACKAGE_SLUG)
+    resource_grants_repo().create(
+        group_id=group["id"],
+        resource_type="data_package",
+        resource_id=package["id"],
+        assigned_by="test",
+        requirement="required",
+    )
+
+
+def _stack_surface_pat(user_id: str, email: str) -> str:
+    import hashlib
+    import uuid
+
+    from app.auth.jwt import create_access_token
+    from src.repositories import access_token_repo
+
+    token_id = str(uuid.uuid4())
+    token = create_access_token(user_id, email, token_id=token_id, typ="pat")
+    access_token_repo().create(
+        id=token_id,
+        user_id=user_id,
+        name="stack-surface-pat",
+        token_hash=hashlib.sha256(token.encode()).hexdigest(),
+        prefix=token_id.replace("-", "")[:8],
+        surface="stack",
+    )
+    return token
+
+
+def _query(app: dict, sql: str, *, dry_run: bool = False, token: str | None = None):
     body = {"sql": sql, "dry_run": True} if dry_run else {"sql": sql}
-    return app["client"].post("/api/query", json=body, headers=_bearer(app["admin_token"]))
+    return app["client"].post("/api/query", json=body, headers=_bearer(token or app["admin_token"]))
 
 
-def _audit_users(app: dict) -> set[str]:
-    response = _query(app, "SELECT DISTINCT user_id FROM agnes_audit")
+def _audit_users(app: dict, token: str | None = None) -> set[str]:
+    response = _query(app, "SELECT DISTINCT user_id FROM agnes_audit", token=token)
     assert response.status_code == 200, response.text
     return {row[0] for row in response.json()["rows"]}
 
 
+def _sampled_users(app: dict, table_id: str, token: str | None = None) -> set[str]:
+    response = app["client"].get(f"/api/v2/sample/{table_id}?n=100", headers=_bearer(token or app["admin_token"]))
+    assert response.status_code == 200, response.text
+    return {row["user_id"] for row in response.json()["rows"]}
+
+
+EVERYONE = {"admin1", "analyst1", *OTHERS}
+
+
 def test_agnes_audit_rows_are_own_only_without_the_right(audited, super_admin_on):
-    assert _audit_users(audited) >= {"admin1", *OTHERS}
+    assert _audit_users(audited) >= EVERYONE
 
     super_admin_on(["root@test.com"])
     assert _audit_users(audited) == {"admin1"}
 
     sessions = _query(audited, "SELECT COUNT(*) FROM agnes_sessions")
     assert sessions.status_code == 200, sessions.text
-    assert sessions.json()["rows"][0][0] == 3
+    assert sessions.json()["rows"][0][0] == 4
 
 
 def test_agnes_audit_scope_is_decided_per_table_in_one_statement(audited, super_admin_on):
@@ -196,7 +242,7 @@ def test_agnes_audit_scope_is_decided_per_table_in_one_statement(audited, super_
         "SELECT (SELECT COUNT(DISTINCT user_id) FROM agnes_audit), (SELECT COUNT(*) FROM agnes_sessions)",
     )
     assert response.status_code == 200, response.text
-    assert response.json()["rows"] == [[1, 3]]
+    assert response.json()["rows"] == [[1, 4]]
     assert response.json()["row_scope"]["policied_tables"] == ["agnes_audit"]
 
 
@@ -211,21 +257,31 @@ def test_agnes_audit_dry_run_reports_the_scope_a_real_run_applies(audited, super
     assert dry.json()["row_scope"] == real.json()["row_scope"] is not None
 
 
-def test_a_scoped_table_makes_the_whole_statement_run_as_a_restricted_one(audited):
-    from connectors.internal.access import InternalAccessError, execute_internal_query
+def _run_internal(sql: str, user_id: str, **kwargs) -> set[str]:
+    from connectors.internal.access import execute_internal_query
     from src.db import _get_state_dir
 
-    kwargs = {
-        "system_db_path": str(_get_state_dir() / "system.duckdb"),
-        "user": {"id": "admin1", "email": "admin@test.com"},
-        "is_admin": True,
-        "scoped_tables": frozenset({"agnes_audit"}),
-    }
-    _, rows, _ = execute_internal_query(sql="SELECT DISTINCT user_id FROM agnes_audit", **kwargs)
-    assert {row[0] for row in rows} == {"admin1"}
+    _, rows, _ = execute_internal_query(
+        system_db_path=str(_get_state_dir() / "system.duckdb"),
+        user={"id": user_id, "email": f"{user_id}@test.com"},
+        sql=sql,
+        **kwargs,
+    )
+    return {row[0] for row in rows}
 
+
+def test_the_tables_a_statement_reads_unscoped_are_named_by_the_caller(audited):
+    from connectors.internal.access import InternalAccessError
+
+    audit = "SELECT DISTINCT user_id FROM agnes_audit"
+    holder = {"is_admin": False, "unscoped_tables": frozenset({"agnes_audit"})}
+    assert _run_internal(audit, "analyst1", **holder) >= EVERYONE
+    assert _run_internal("SELECT DISTINCT user_id FROM agnes_sessions", "analyst1", **holder) == {"analyst1"}
     with pytest.raises(InternalAccessError, match="audit_log"):
-        execute_internal_query(sql="SELECT DISTINCT audit_log.user_id FROM audit_log, agnes_audit", **kwargs)
+        _run_internal("SELECT DISTINCT audit_log.user_id FROM audit_log, agnes_audit", "analyst1", **holder)
+
+    assert _run_internal(audit, "admin1", is_admin=True) >= EVERYONE
+    assert _run_internal(audit, "admin1", is_admin=True, unscoped_tables=frozenset()) == {"admin1"}
 
 
 def test_holder_reads_everyones_audit_rows(audited, super_admin_on):
@@ -233,31 +289,69 @@ def test_holder_reads_everyones_audit_rows(audited, super_admin_on):
     assert _audit_users(audited) == {"admin1"}
 
     _give_right("admin1")
-    assert _audit_users(audited) >= {"admin1", *OTHERS}
+    assert _audit_users(audited) >= EVERYONE
+
+
+def test_non_admin_holder_reads_everyones_audit_rows_but_only_their_own_of_the_rest(audited, super_admin_on):
+    super_admin_on(["root@test.com"])
+    _grant_usage_package("analyst1")
+    token = audited["analyst_token"]
+    assert _audit_users(audited, token) == {"analyst1"}
+    assert _sampled_users(audited, "agnes_audit", token) == {"analyst1"}
+
+    _give_right("analyst1")
+    assert _audit_users(audited, token) >= EVERYONE
+    assert _sampled_users(audited, "agnes_audit", token) >= EVERYONE
+    assert _sampled_users(audited, "agnes_sessions", token) == {"analyst1"}
+
+    sessions = _query(audited, "SELECT COUNT(*) FROM agnes_sessions", token=token)
+    assert sessions.status_code == 200, sessions.text
+    assert sessions.json()["rows"][0][0] == 1
+
+
+def test_dry_run_scope_of_a_non_admin_follows_the_right(audited, super_admin_on):
+    super_admin_on(["root@test.com"])
+    _grant_usage_package("analyst1")
+    token = audited["analyst_token"]
+    sql = "SELECT COUNT(*) FROM agnes_audit"
+
+    before = _query(audited, sql, token=token)
+    assert before.json()["row_scope"] == _query(audited, sql, dry_run=True, token=token).json()["row_scope"] is not None
+
+    _give_right("analyst1")
+    assert _query(audited, sql, token=token).json()["row_scope"] is None
+    assert _query(audited, sql, dry_run=True, token=token).json()["row_scope"] is None
+
+
+def test_a_stack_surface_credential_stays_own_only_even_with_the_right(audited, super_admin_on):
+    super_admin_on(["root@test.com"])
+    _grant_usage_package("analyst1")
+    _give_right("analyst1")
+    token = _stack_surface_pat("analyst1", "analyst@test.com")
+    sql = "SELECT COUNT(*) FROM agnes_audit"
+
+    assert _audit_users(audited, token) == {"analyst1"}
+    assert _sampled_users(audited, "agnes_audit", token) == {"analyst1"}
+    real = _query(audited, sql, token=token)
+    dry = _query(audited, sql, dry_run=True, token=token)
+    assert dry.json()["row_scope"] == real.json()["row_scope"] is not None
+
+    assert _audit_users(audited, audited["analyst_token"]) >= EVERYONE
 
 
 def test_sample_of_agnes_audit_is_own_only_without_the_right(audited, super_admin_on):
-    headers = _bearer(audited["admin_token"])
-
-    def sampled_users() -> set[str]:
-        response = audited["client"].get("/api/v2/sample/agnes_audit?n=100", headers=headers)
-        assert response.status_code == 200, response.text
-        return {row["user_id"] for row in response.json()["rows"]}
-
-    assert sampled_users() >= {"admin1", *OTHERS}
+    assert _sampled_users(audited, "agnes_audit") >= EVERYONE
 
     super_admin_on(["root@test.com"])
-    assert sampled_users() == {"admin1"}
+    assert _sampled_users(audited, "agnes_audit") == {"admin1"}
 
     _give_right("admin1")
-    assert sampled_users() >= {"admin1", *OTHERS}
+    assert _sampled_users(audited, "agnes_audit") >= EVERYONE
 
 
 def test_sample_of_other_internal_tables_stays_unscoped(audited, super_admin_on):
     super_admin_on(["root@test.com"])
-    response = audited["client"].get("/api/v2/sample/agnes_sessions?n=100", headers=_bearer(audited["admin_token"]))
-    assert response.status_code == 200, response.text
-    assert len(response.json()["rows"]) == 3
+    assert _sampled_users(audited, "agnes_sessions") == EVERYONE
 
 
 def test_cli_error_names_the_missing_right_on_a_403(capsys):

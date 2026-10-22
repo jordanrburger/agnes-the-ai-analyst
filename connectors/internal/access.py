@@ -179,8 +179,10 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
         display_name="Agnes audit log",
         description=(
             "Server-side audit trail of your own actions against this Agnes "
-            "instance — API calls, queries, syncs, admin operations (admins see "
-            "all users). Server-side only; query with `agnes query`."
+            "instance — API calls, queries, syncs, admin operations. You see "
+            "your own rows; everyone's rows need the audit log access right on "
+            "a full-surface credential (an admin holds it unless the instance "
+            "reserves it to named people). Server-side only; query with `agnes query`."
         ),
         column_descriptions={
             "timestamp": "When the action happened.",
@@ -378,7 +380,8 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
         description=(
             "Problems, wrong answers, missing things and questions reported through "
             "'Report a problem', `agnes issue report` or the report_issue tool. "
-            "Own rows only — a reporter sees the issues they filed; an admin sees all from the browser or `agnes init --as-admin`. "
+            "Own rows only — a reporter sees the issues they filed; an admin sees all from the browser or `agnes init --as-admin`, "
+            "except the issues session analysis files automatically, which need the transcript access right. "
             "Inside a chat sandbox this table is empty by design — an agent's "
             "restricted identity matches no reporter; use the report_issue / "
             "list_my_issues tools there instead. "
@@ -437,7 +440,8 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
         description=(
             "Public replies on issue reports — by the reporter or an admin. Own rows only: "
             "Empty inside a chat sandbox for the same reason as `agnes_issues`. "
-            "a reporter sees every comment on the issues they filed; an admin sees all from the browser or `agnes init --as-admin`. "
+            "a reporter sees every comment on the issues they filed; an admin sees all from the browser or `agnes init --as-admin`, "
+            "except the comments on issues session analysis files automatically, which need the transcript access right. "
             "Server-side only (Postgres backend); not synced by agnes pull."
         ),
         column_descriptions={
@@ -591,8 +595,7 @@ def build_filter_clause(
     ``legacy_username_column`` field can be removed.
 
     ``withhold_transcript_derived`` takes the rows ``transcript_derived_rows``
-    marks out of an unscoped read: a caller who may not read transcripts must
-    not read what is derived from them either.
+    marks out of an unscoped read.
     """
     if is_admin:
         conditions = []
@@ -943,15 +946,15 @@ def execute_internal_query(
     limit: int = 1000,
     timeout_s: float | None = None,
     *,
-    scoped_tables: frozenset[str] = frozenset(),
+    unscoped_tables: frozenset[str] | None = None,
     withhold_transcript_derived: bool = False,
 ) -> tuple[list[str], list[tuple], bool]:
     """Run a SELECT against per-request-scoped internal views.
 
-    ``scoped_tables`` names tables the caller reads as a non-admin even though
-    ``is_admin`` is true; a statement that touches one runs with the non-admin
-    guards for every table it names. ``withhold_transcript_derived`` is passed
-    on to :func:`build_filter_clause` for the tables the caller reads unscoped.
+    ``unscoped_tables`` names the tables read without the row filter; left out,
+    that is every table for an admin and none otherwise. A statement that names
+    any other table runs with the non-admin guards. ``withhold_transcript_derived``
+    is passed on to :func:`build_filter_clause`.
 
     ``timeout_s`` arms the same wall-clock deadline the analytics path uses
     (:func:`src.query_deadline.arm_query_deadline`) on this statement's own
@@ -1030,7 +1033,9 @@ def execute_internal_query(
     #
     # Admin path is unaffected — admins have legitimate need to read
     # raw rows, and the filter clause is empty for them anyway.
-    restricted = not is_admin or any(table_id in scoped_tables for table_id in refs)
+    if unscoped_tables is None:
+        unscoped_tables = frozenset(refs) if is_admin else frozenset()
+    restricted = not is_admin or any(table_id not in unscoped_tables for table_id in refs)
     if restricted:
         stripped = _strip_sql_noise(sql)
         # Backend-aware denylist — never opens the system DuckDB on Postgres.
@@ -1043,7 +1048,7 @@ def execute_internal_query(
         table_id: build_filter_clause(
             INTERNAL_TABLES_BY_ID[table_id],
             user,
-            is_admin and table_id not in scoped_tables,
+            table_id in unscoped_tables,
             withhold_transcript_derived=withhold_transcript_derived,
         )
         for table_id in refs

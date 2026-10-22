@@ -62,7 +62,7 @@ from src.googlesql_lexer import googlesql_hidden_spans
 from src.orchestrator_security import escape_sql_string_literal
 from src.query_deadline import arm_query_deadline
 from src.query_error_hints import column_not_found_hint, unregistered_table_hint
-from src.rbac import get_accessible_tables, require_table_access
+from src.rbac import _credential_surface, get_accessible_tables, require_table_access
 from src.registry_view_name import view_name_for_registry_row
 from src.remote_engines import (
     SQL_RESERVED_NAMES,
@@ -932,7 +932,7 @@ def _run_internal_query(
             sql=request.sql,
             limit=request.limit,
             timeout_s=timeout_s,
-            scoped_tables=frozenset(scoped_refs),
+            unscoped_tables=frozenset(internal_refs).difference(scoped_refs),
             withhold_transcript_derived=internal_transcript_derived_withheld(user, conn),
         )
     except InternalAccessError as exc:
@@ -982,11 +982,14 @@ AUDIT_LOG_TABLE_ID = "agnes_audit"
 
 
 def internal_rows_unscoped(user, table_id: str, conn) -> bool:
-    if not is_unrestricted_admin(user, conn):
-        return False
     if table_id == AUDIT_LOG_TABLE_ID:
-        return can_read_audit_log(user["id"], conn)
-    return True
+        return (
+            isinstance(user, dict)
+            and not isinstance(user, PRINCIPAL_TYPES)
+            and _credential_surface(user) == "all"
+            and can_read_audit_log(user["id"], conn)
+        )
+    return is_unrestricted_admin(user, conn)
 
 
 def internal_transcript_derived_withheld(user, conn) -> bool:
