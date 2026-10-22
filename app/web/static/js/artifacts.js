@@ -2411,7 +2411,7 @@
               : target.querySelector("input:not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled])");
             const x = sheet.querySelector(".ds-drawer__x");
             (field || x).focus({ preventScroll: true });
-          }, 0);
+          }, 120);
         } else {
           const x = sheet.querySelector(".ds-drawer__x");
           if (x) x.focus();
