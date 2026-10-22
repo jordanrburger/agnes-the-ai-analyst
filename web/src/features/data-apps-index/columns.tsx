@@ -56,6 +56,16 @@ export const dataAppColumns: Column<DataAppRow>[] = [
   },
 ]
 
+export function plainDescription(source: string | null | undefined): string {
+  return (source ?? '')
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/^\s{0,3}#{1,6}\s*/gm, '')
+    .replace(/[*_`>~]+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
 export function stateLabel(row: DataAppRow): string {
   return row.kind === 'linked' ? 'Linked' : appState(row).label
 }
@@ -94,7 +104,7 @@ export function dataAppCard(
         ) : undefined
       }
       title={row.name}
-      description={row.effective_description || undefined}
+      description={plainDescription(row.effective_description) || undefined}
       detail={
         <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-x-1.5">
           {stateBadge(row)}

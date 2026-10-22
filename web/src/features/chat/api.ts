@@ -133,7 +133,7 @@ export const chatApi = (api: ApiClient) => {
         ),
       ).messages,
     sessions: async (): Promise<SessionRow[]> => {
-      const body = await call(api.GET('/api/chat/sessions'))
+      const body = await call(api.GET('/api/chat/sessions', { params: { query: { collapse: true } } }))
       return Array.isArray(body) ? body : body.sessions
     },
     create: (agentSlug?: string): Promise<CreatedSession> =>

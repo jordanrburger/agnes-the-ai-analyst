@@ -99,12 +99,13 @@ function CoverImage({ url, title }: { url: string; title: string | null | undefi
         height={630}
         loading="lazy"
         decoding="async"
+        className="artifact-cover-image"
         style={{
           display: 'block',
           width: '100%',
           height: '100%',
-          objectFit: 'cover',
-          objectPosition: 'left top',
+          objectFit: 'contain',
+          objectPosition: 'center',
         }}
       />
     </div>

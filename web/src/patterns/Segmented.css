@@ -116,3 +116,8 @@
   background: transparent;
   color: var(--ds-text-primary);
 }
+
+:root[data-look='next'] .segmented > button:focus-visible,
+:root[data-look='next'] .segmented > [role='radio']:focus-visible {
+  box-shadow: 0 0 0 2px var(--ds-primary);
+}

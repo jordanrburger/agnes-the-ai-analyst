@@ -3135,6 +3135,11 @@ html[data-ui-layout="rail"] .rail-i-attn {
     font-variant-numeric: tabular-nums;
 }
 
+html[data-ui-layout="rail"] .rail-i-attn.is-quiet {
+    background: var(--ds-surface-sunken);
+    color: var(--ds-text-secondary);
+}
+
 html[data-ui-layout="rail"] .rail-i-dot {
     flex: 0 0 auto;
     width: 8px;
@@ -4063,6 +4068,9 @@ html[data-ui-layout="rail"] .rail-collapse-toggle-close {
         border-radius: var(--ds-radius-pill, 999px);
         background: var(--ds-primary);
         box-shadow: 0 0 0 2px var(--ds-surface);
+    }
+    html[data-ui-layout="rail"] .rail-collapse-toggle.has-unread.is-quiet::after {
+        background: var(--ds-text-muted);
     }
     html[data-ui-layout="rail"] .rail-collapse-toggle.has-unread[aria-expanded="true"]::after {
         display: none;

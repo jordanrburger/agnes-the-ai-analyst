@@ -98093,6 +98093,8 @@ export interface operations {
                 subject?: string | null;
                 /** @description With profile=artifact-companion: the bound artifact version the conversation is about */
                 version?: number | null;
+                /** @description Show only the newest of several conversations that asked the same single question, as the web sidebar does. Off by default, so every conversation is listed */
+                collapse?: boolean;
             };
             header?: {
                 authorization?: string | null;

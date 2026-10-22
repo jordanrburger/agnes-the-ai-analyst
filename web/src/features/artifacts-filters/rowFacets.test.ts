@@ -10,12 +10,24 @@ const app = (state: string, kind = 'hosted') =>
 describe('status facet for apps', () => {
   const status = rowFacets(null, 'all').find((f) => f.key === 'state')!
 
-  it('offers only the words app rows show', () => {
-    expect(status.values(app('sleeping'))).toEqual([])
+  it('lets running and sleeping apps be picked too', () => {
+    expect(status.values(app('running'))).toEqual(['Running'])
+    expect(status.values(app('sleeping'))).toEqual(['Sleeping'])
+    expect(status.values(app('deploying'))).toEqual(['Publishing'])
     expect(status.values(app('linked', 'linked'))).toEqual([])
     expect(status.values(app('error'))).toEqual(['Failed'])
     expect(status.values(app('stopped'))).toEqual(['Stopped'])
     expect(status.values(app('created'))).toEqual(['Not published yet'])
+  })
+})
+
+describe('hosting facet', () => {
+  const hosting = rowFacets(null, 'all').find((f) => f.key === 'hosting')!
+
+  it('tells hosted apps from linked ones and leaves pages out', () => {
+    expect(hosting.values(app('running'))).toEqual(['Hosted'])
+    expect(hosting.values(app('linked', 'linked'))).toEqual(['Linked'])
+    expect(hosting.values({ id: 'p1', title: 'Page' })).toEqual([])
   })
 })
 

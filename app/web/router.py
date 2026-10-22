@@ -8865,9 +8865,14 @@ def _chat_page_render(request: Request, user: dict, conn: duckdb.DuckDBPyConnect
         "view_as": chat_parts[2],
         "ident": fingerprint(user) or "",
     }
-    from src.chat_upload_types import picker_accept
+    from app.api.chat_uploads import MAX_CHAT_UPLOAD_BYTES
+    from app.api.store import MAX_ZIP_SIZE
+    from src.chat_upload_types import picker_accept, picker_hint
 
     ctx["upload_accept"] = picker_accept("image", "document")
+    ctx["upload_hint"] = picker_hint("image", "document")
+    ctx["chat_upload_max_mb"] = MAX_CHAT_UPLOAD_BYTES // (1024 * 1024)
+    ctx["store_upload_max_mb"] = MAX_ZIP_SIZE // (1024 * 1024)
     # The streaming painter's kill switch (`features.chat_stream_block_sealing`),
     # stamped on <body> for chat.js. Resolved per request, not at import, so an
     # admin's flip in /admin/server-config reaches the next page load.

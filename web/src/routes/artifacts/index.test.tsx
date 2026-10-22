@@ -506,6 +506,63 @@ describe('ArtifactsFiltersPage', () => {
     expect(share).not.toHaveAttribute('href')
   })
 
+  it('filters apps by hosting and by running state, and lets an app manager share from the row', async () => {
+    const user = userEvent.setup()
+    const dataApp = (slug: string, name: string, over = {}) => ({
+      id: slug,
+      slug,
+      name,
+      effective_description: '',
+      owner_user_id: 'u-me',
+      owner_email: 'ada@example.com',
+      kind: 'hosted',
+      state: 'running',
+      state_label: 'running',
+      url: `https://apps.example.com/${slug}/`,
+      reachable: true,
+      my_role: 'owner',
+      can_edit: true,
+      sent_to_me: false,
+      visibility: 'private',
+      updated_at: '2026-10-02T10:00:00Z',
+      ...over,
+    })
+    const { history } = mount({
+      'GET /api/data-apps': () =>
+        json([
+          dataApp('planner', 'Shift planner'),
+          dataApp('napper', 'Night report', { state: 'sleeping', state_label: 'sleeping' }),
+          dataApp('crm', 'CRM board', {
+            kind: 'linked',
+            state: 'linked',
+            my_role: 'viewer',
+            can_edit: false,
+          }),
+        ]),
+    })
+    await screen.findByText('Shift planner')
+    await user.keyboard('f')
+    const menu = await screen.findByRole('menu', { name: 'Filter artifacts' })
+    await user.click(within(menu).getByRole('button', { name: /^Hosting/ }))
+    await user.click(within(menu).getByRole('checkbox', { name: /^Linked/ }))
+    await user.click(within(menu).getByRole('button', { name: 'Done' }))
+    await waitFor(() => expect(history.location.search).toContain('hosting=Linked'))
+    expect(screen.getByText('CRM board')).toBeInTheDocument()
+    expect(screen.queryByText('Shift planner')).not.toBeInTheDocument()
+    expect(screen.queryByText('Rough notes')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Clear Hosting filter' }))
+    await user.keyboard('f')
+    const again = await screen.findByRole('menu', { name: 'Filter artifacts' })
+    await user.click(within(again).getByRole('button', { name: /^Status/ }))
+    await user.click(within(again).getByRole('checkbox', { name: /^Sleeping/ }))
+    await user.click(within(again).getByRole('button', { name: 'Done' }))
+    await waitFor(() => expect(history.location.search).toContain('state=Sleeping'))
+    expect(screen.getByText('Night report')).toBeInTheDocument()
+    expect(screen.queryByText('Shift planner')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Actions for Night report' }))
+    expect(await screen.findByRole('menuitem', { name: 'Share…' })).toBeInTheDocument()
+  }, 20_000)
+
   it('sends an old ?sel= link for an artifact to its page', async () => {
     const replace = vi.fn()
     vi.stubGlobal('location', { ...window.location, replace })

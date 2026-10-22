@@ -86,6 +86,7 @@ import {
   appInPlace,
   appMatches,
   appToRow,
+  canOpenApp,
   mergeRows,
 } from './appRows'
 import { findSystem, SystemsList, systemSel } from './Systems'
@@ -94,6 +95,8 @@ import { SearchBox } from './SearchBox'
 import { NewArtifactDialog } from './NewArtifactDialog'
 import { WatchChannelDialog } from './WatchChannelDialog'
 import { ShareDialog } from '../share-dialog/ShareDialog'
+import { CollaboratorsEditor } from '../data-app-detail/collaborators'
+import { SHARING_QUERY_KEYS } from '../data-app-detail/keys'
 import { ArtifactQuickLook } from './ArtifactQuickLook'
 import { watchChannelApi } from './watchChannelApi'
 import type { TagCount } from './TagsField'
@@ -106,7 +109,7 @@ import {
   useSavedViews,
   type SavedView,
 } from './Views'
-import { PAGE_ONLY_FACETS, rowFacets } from './rowFacets'
+import { APP_ONLY_FACETS, PAGE_ONLY_FACETS, rowFacets } from './rowFacets'
 import {
   AskSearchField,
   AskSearchHint,
@@ -169,6 +172,12 @@ export function bulkEligible(action: BulkAction, row: ArtifactRowData): boolean 
   if (action === 'restore') return canEdit && trashed
   if (action === 'final' || action === 'draft') return canEdit && !trashed && row.status !== action
   return canEdit && !trashed
+}
+
+function withoutAppFacets(selection: FacetSelection): FacetSelection {
+  return Object.fromEntries(
+    Object.entries(selection).filter(([key]) => key !== 'kind' && key !== 'hosting'),
+  )
 }
 
 function readableError(error: unknown): string {
@@ -507,6 +516,7 @@ export function ArtifactsFiltersPage({
   const pageRows = sharedPlace ? loaded.filter(isSentToMe) : loaded
   const baseRows = mergeRows(pageRows, appRows, sortOf(search), search.q)
   const truncated = list.hasNextPage
+  const appsOff = apps.data?.enabled === false
   const facets = rowFacets(me, place, {
     match: search.tagmatch ?? 'all',
     onMatchChange: (match) =>
@@ -514,8 +524,12 @@ export function ArtifactsFiltersPage({
     topicMatch: search.topicmatch ?? 'any',
     onTopicMatchChange: (match) =>
       patch({ topicmatch: match === 'all' ? 'all' : undefined }, { replace: true }),
-  })
-  const selection = selectionOf(search)
+  }).filter(
+    (f) =>
+      !(appsOff && f.key === 'kind') &&
+      !(APP_ONLY_FACETS.has(f.key) && (appsOff || (appRows.length === 0 && !search[f.key]))),
+  )
+  const selection = appsOff ? withoutAppFacets(selectionOf(search)) : selectionOf(search)
   const lookNext = useLookNext()
   for (const row of baseRows) {
     const name = ownerName(row, me)
@@ -533,9 +547,7 @@ export function ArtifactsFiltersPage({
         deck: PAGE,
         document: PAGE,
         doc: PAGE,
-        app: APP,
-        dashboard: APP,
-        tool: APP,
+        ...(appsOff ? {} : { app: APP, dashboard: APP, tool: APP }),
       },
       people: owners.map((name) => ({
         id: name,
@@ -1933,7 +1945,34 @@ export function ArtifactsFiltersPage({
             }}
           />
         )}
-        {shareTarget && (
+        {shareTarget?.app && (
+          <ShareDialog
+            api={client}
+            request={{
+              resourceType: 'data_app',
+              resourceId: shareTarget.app.slug,
+              title: shareTarget.app.name,
+              linkUrl: canOpenApp(shareTarget.app)
+                ? new URL(shareTarget.app.url, window.location.origin).toString()
+                : null,
+            }}
+            onClose={() => setShareTarget(null)}
+            onDeclinesSeen={() => undefined}
+            extra={
+              shareTarget.app.is_draft ? undefined : (
+                <CollaboratorsEditor api={client} slug={shareTarget.app.slug} />
+              )
+            }
+            onSaved={() => {
+              const slug = shareTarget.app?.slug ?? ''
+              setShareTarget(null)
+              for (const queryKey of SHARING_QUERY_KEYS(slug)) {
+                void queryClient.invalidateQueries({ queryKey })
+              }
+            }}
+          />
+        )}
+        {shareTarget && !shareTarget.app && (
           <ShareDialog
             api={client}
             request={{

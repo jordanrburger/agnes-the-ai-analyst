@@ -1415,8 +1415,13 @@
   display: block;
   width: 100%;
   height: 100%;
-  object-fit: cover;
-  object-position: left top;
+  object-fit: contain;
+  object-position: center;
+}
+
+:root[data-theme='dark'] .landing-artifact__media > img,
+:root[data-theme='dark'] .artifact-cover-image {
+  filter: brightness(0.85);
 }
 
 .landing-artifact__body {
@@ -1605,10 +1610,16 @@
     font-size: var(--fs-24, 24px);
   }
 
+  .landing-hero__head {
+    flex-direction: column-reverse;
+    align-items: stretch;
+    gap: 4px;
+  }
+
   .landing-hero__aside {
     position: static;
-    justify-content: center;
-    margin-top: 8px;
+    align-self: flex-end;
+    justify-content: flex-end;
   }
 
   .landing-hero__text {
@@ -2109,6 +2120,10 @@
 
 .landing-arrange[data-editing] .landing-arrange__grip {
   scroll-margin-block: calc(var(--app-header-height, 0px) + 16px) 96px;
+}
+
+:root[data-arrange-menu] [data-sonner-toaster] {
+  visibility: hidden;
 }
 
 :root[data-arrange-bar] [data-sonner-toaster][data-y-position='bottom'] {

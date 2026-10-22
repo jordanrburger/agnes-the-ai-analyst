@@ -676,6 +676,33 @@ html[data-look="next"] .rail:not(.rail-icon-mode) .rail-admin-group__link.on:fir
     display: none;
 }
 
+:root[data-look="next"] [data-slot="tabs-root"] > [data-slot="scroll-area"]:has([data-goo-tabs]) {
+    border-bottom: 0;
+}
+
+:root[data-look="next"] [data-goo-tabs] > [data-slot="tabs-trigger-group"] {
+    position: relative;
+    z-index: 1;
+}
+
+:root[data-look="next"] [data-goo-tabs] > [data-slot="tabs-trigger-group"] > [role="tab"] {
+    margin: 0;
+    padding: 6px 14px;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    box-shadow: none;
+    color: var(--ds-text-secondary);
+    font-size: inherit;
+    font-weight: var(--fw-500, 500);
+    white-space: nowrap;
+}
+
+:root[data-look="next"] [data-goo-tabs] > [data-slot="tabs-trigger-group"] > [role="tab"]:is(:hover, [data-state="active"]) {
+    border: 0;
+    color: var(--ds-text-primary);
+}
+
 :root[data-look="next"] [data-goo-tabs] > .tab-flow__arrow {
     position: relative;
     z-index: 1;

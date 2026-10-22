@@ -653,8 +653,15 @@ export function LandingArrangeMenu({
   onSelect: (key: string) => void
 }) {
   const picked = useRef(false)
+  const [open, setOpen] = useState(false)
+  useEffect(() => {
+    if (!open) return
+    const html = document.documentElement
+    html.setAttribute('data-arrange-menu', '')
+    return () => html.removeAttribute('data-arrange-menu')
+  }, [open])
   return (
-    <DropdownMenu>
+    <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenu.Trigger asChild>
         <Button
           variant="invisible"

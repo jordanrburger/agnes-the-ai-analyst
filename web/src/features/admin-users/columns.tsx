@@ -112,11 +112,13 @@ export function userColumns({ now, writing, onToggle }: UserColumnContext): Colu
     {
       id: 'created',
       header: 'Created',
-      cell: (user) => <Timestamp value={user.created_at} />,
+      className: 'tw:whitespace-nowrap',
+      cell: (user) => <Timestamp value={user.created_at} dateOnly />,
     },
     {
       id: 'deactivated',
       header: 'Deactivated',
+      className: 'tw:whitespace-nowrap',
       cell: (user) => <Timestamp value={user.deactivated_at} />,
     },
   ]

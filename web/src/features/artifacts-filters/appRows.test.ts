@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import type { DataAppRow } from '../data-apps-index/types'
-import { appInPlace, appStatus, appToRow, isUnpublished, kindOf, mergeRows } from './appRows'
+import {
+  appInPlace,
+  appStatus,
+  appToRow,
+  isUnpublished,
+  kindOf,
+  mergeRows,
+  visibleAsAdmin,
+} from './appRows'
 import type { ArtifactRowData } from './types'
 
 function app(over: Partial<DataAppRow> = {}): DataAppRow {
@@ -47,14 +55,39 @@ describe('appToRow', () => {
     expect(row.owner_name).toBe('Dana Novak')
     expect(row.updated_at).toBe('2026-10-17T18:38:00')
     expect(row.access_label).toBe('everyone')
-    expect(row.capabilities).toBeNull()
+    expect(row.capabilities).toEqual({
+      share: false,
+      edit: false,
+      public_links: false,
+      ask_agnes: false,
+    })
+  })
+
+  it('lets the people who manage an app share it from the list', () => {
+    expect(appToRow(app({ can_edit: true, my_role: 'owner' })).capabilities?.share).toBe(true)
+    expect(appToRow(app({ can_edit: true, my_role: 'admin' })).capabilities?.share).toBe(true)
+  })
+
+  it('shows a Markdown description as plain text', () => {
+    const row = appToRow(
+      app({ effective_description: '## Weekly **revenue** by [region](https://example.com)' }),
+    )
+    expect(row.head_summary).toBe('Weekly revenue by region')
   })
 
   it('links a published app to itself and an unpublished one nowhere', () => {
     expect(appToRow(app()).url).toBe('https://ceo-scorecard.apps.example.com/')
-    const draft = appToRow(app({ state: 'created' }))
+    const draft = appToRow(app({ state: 'created', reachable: false }))
     expect(draft.url).toBeNull()
     expect(draft.head_summary).toBe('Not published yet')
+  })
+
+  it('offers Open only when the server says the app answers', () => {
+    expect(appToRow(app({ state: 'running', reachable: false })).url).toBeNull()
+    expect(appToRow(app({ state: 'stopped', reachable: true })).url).toBe(
+      'https://ceo-scorecard.apps.example.com/',
+    )
+    expect(appToRow(app({ kind: 'linked', state: 'linked', url: '' })).url).toBeNull()
   })
 
   it('credits a linked app to the person who added it', () => {
@@ -71,6 +104,18 @@ describe('appStatus', () => {
     expect(appStatus(app({ state: 'sleeping' }))).toBeNull()
     expect(appStatus(app({ state: 'created' }))).toBeNull()
     expect(isUnpublished(app({ state: 'created' }))).toBe(true)
+  })
+})
+
+describe('visibleAsAdmin', () => {
+  it('marks an app an admin sees only because they are an admin', () => {
+    expect(visibleAsAdmin(app({ my_role: 'admin', visibility: 'private' }))).toBe(true)
+    expect(visibleAsAdmin(app({ my_role: 'admin', visibility: 'shared', sent_to_me: true }))).toBe(
+      false,
+    )
+    expect(visibleAsAdmin(app({ my_role: 'admin', visibility: 'workspace' }))).toBe(false)
+    expect(visibleAsAdmin(app({ my_role: 'owner', visibility: 'private' }))).toBe(false)
+    expect(visibleAsAdmin({ ...app({ my_role: 'admin' }), visible_as_admin: false })).toBe(false)
   })
 })
 

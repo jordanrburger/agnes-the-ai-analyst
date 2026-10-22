@@ -128,8 +128,10 @@ html[data-look="next"][data-ui-layout="rail"] .rail-admin-nav__label {
     color: var(--shell-label);
 }
 
-html[data-look="next"][data-ui-layout="rail"] .rail-chatsec-hd {
-    background: var(--shell-canvas);
+@media (min-width: 1025px) {
+    html[data-look="next"][data-ui-layout="rail"] .rail-chatsec-hd {
+        background: var(--shell-canvas);
+    }
 }
 
 html[data-look="next"][data-ui-layout="rail"] .rail-account {
@@ -162,6 +164,11 @@ html[data-look="next"] .site-footer.rail-help-foot {
     text-align: left;
     color: var(--ds-text-muted, #646a7e);
     overflow-wrap: anywhere;
+}
+
+html[data-look="next"] .rail-help-foot .site-footer__build {
+    display: inline-block;
+    white-space: nowrap;
 }
 
 html[data-look="next"] .rail-help-foot a {

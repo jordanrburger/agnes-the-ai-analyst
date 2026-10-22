@@ -1,6 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { detailBackFor } from '../../bootstrap'
 import { DetailPage, Note } from '../../patterns'
 import { useFormSections } from '../../patterns/FormPage'
@@ -11,7 +11,11 @@ import { CoverMark } from '../../features/data-app-detail/CoverMark'
 import { DescriptionLine } from '../../features/data-app-detail/DescriptionLine'
 import { DescriptionDialog } from '../../features/data-app-detail/DescriptionDialog'
 import { useDataAppHeaderActions } from '../../features/data-app-detail/headerActions'
-import { DETAIL_QUERY_KEY } from '../../features/data-app-detail/keys'
+import {
+  DEPLOYMENTS_QUERY_KEY,
+  DETAIL_QUERY_KEY,
+  READINESS_QUERY_KEY,
+} from '../../features/data-app-detail/keys'
 import { appFacts, appStatus } from '../../features/data-app-detail/present'
 import { asideSections, mainSections } from '../../features/data-app-detail/sections'
 import type { DataAppDetail } from '../../features/data-app-detail/types'
@@ -36,6 +40,22 @@ function DataAppDetailRoute() {
     queryKey: DETAIL_QUERY_KEY(slug),
     queryFn: () => client.get(slug),
   })
+
+  const queryClient = useQueryClient()
+  const deploying = query.data?.state === 'deploying'
+  const readiness = useQuery({
+    queryKey: READINESS_QUERY_KEY(slug),
+    queryFn: () => client.readiness(slug),
+    enabled: deploying,
+    refetchInterval: deploying ? 4000 : false,
+  })
+
+  useEffect(() => {
+    if (deploying && readiness.data && readiness.data.state !== 'deploying') {
+      void queryClient.invalidateQueries({ queryKey: DETAIL_QUERY_KEY(slug) })
+      void queryClient.invalidateQueries({ queryKey: DEPLOYMENTS_QUERY_KEY(slug) })
+    }
+  }, [deploying, readiness.data, queryClient, slug])
 
   useEffect(() => {
     if (query.data) {

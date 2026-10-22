@@ -7,6 +7,7 @@
     "spa": true,
     "title": "Apps",
     "chrome": "app",
+    "guard": "data_apps",
     "admin": false,
     "redirect": "apps_into_artifacts",
     "legacy": false

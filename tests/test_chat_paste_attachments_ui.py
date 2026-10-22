@@ -406,8 +406,9 @@ def test_picked_files_land_as_cards_straight_away():
       (async () => {
         const csv = { name: "Q3 sales.csv", type: "text/csv", size: 2048 };
         const added = ChatAttachments.addPicked([csv, png]);
-        const cardsBeforeUpload = strip.kids.length;
-        const statesBeforeUpload = strip.kids.map((k) => k.dataset.state);
+        const cards = strip.kids.filter((k) => k.className === "cloud-chat-attachment");
+        const cardsBeforeUpload = cards.length;
+        const statesBeforeUpload = cards.map((k) => k.dataset.state);
         await ChatAttachments.settle(ChatAttachments.take());
         console.log(JSON.stringify({ added, cardsBeforeUpload, statesBeforeUpload, kinds: calls.map((c) => c.kind) }));
       })();
