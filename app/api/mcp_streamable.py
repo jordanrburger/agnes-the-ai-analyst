@@ -286,11 +286,7 @@ class _PublicClientRevocationHandler(RevocationHandler):
     Maintenance: the ``mcp>=1.28.1`` floor in pyproject.toml is load-bearing
     here — older SDK lines have no ``authenticate_request`` (only
     ``authenticate(client_id, client_secret)``, with form validation running
-    *before* client auth). On an SDK bump, re-diff this method against the
-    SDK's ``RevocationHandler.handle`` (kept 1:1 minus the model and the
-    access-token loader, which skips the deactivated-subject gate so a revoke
-    always lands) so semantics the SDK adds are not silently dropped, and delete the whole patch once
-    upstream makes ``client_secret`` truly optional.
+    *before* client auth).
     """
 
     provider: AgnesMCPOAuthProvider

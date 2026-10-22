@@ -174,6 +174,8 @@ _RBAC_CAPABILITY = "Never do more than your own Agnes permissions allow"
 AGNES_PAT_CLIENT_ID = "agnes-pat"
 KAI_BROKER_CLIENT_ID = "kai-agent-broker"
 NATIVE_SANDBOX_BROKER_CLIENT_ID = "native-sandbox-broker"
+_BROKER_CLIENT_IDS = frozenset({KAI_BROKER_CLIENT_ID, NATIVE_SANDBOX_BROKER_CLIENT_ID})
+AGENT_SESSION_SUBJECT_PREFIX = "agent-session:"
 
 # The coarse scope the streamable transport requires of every credential
 # (``required_scopes=["read"]`` in app/api/mcp_streamable.py). A PAT carries no
@@ -277,24 +279,21 @@ def _live_access_token(token: str, row: dict) -> AccessToken | None:
     )
 
 
-def _subject_user(subject: str | None) -> dict | None:
+def _active_subject(subject: str | None) -> dict | None:
     if not subject:
         return None
     from src.repositories import users_repo
 
-    return users_repo().get_by_id(subject)
-
-
-def _active_subject(subject: str | None) -> dict | None:
-    user = _subject_user(subject)
+    user = users_repo().get_by_id(subject)
     if not user or not bool(user.get("active", True)):
         return None
     return user
 
 
-def _subject_deactivated(subject: str | None) -> bool:
-    user = _subject_user(subject)
-    return user is not None and not bool(user.get("active", True))
+def _subject_may_connect(client_id: str, subject: str | None) -> bool:
+    if client_id in _BROKER_CLIENT_IDS and subject and subject.startswith(AGENT_SESSION_SUBJECT_PREFIX):
+        return True
+    return _active_subject(subject) is not None
 
 
 def issued_access_token(token: str) -> AccessToken | None:
@@ -693,7 +692,7 @@ class AgnesMCPOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, 
         if row is None:
             return _access_token_from_pat(token)
         access = _live_access_token(token, row)
-        if access is None or _subject_deactivated(access.subject):
+        if access is None or not _subject_may_connect(access.client_id, access.subject):
             return None
         return access
 
