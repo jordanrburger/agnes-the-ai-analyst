@@ -314,7 +314,11 @@ const onFrame = (
         })),
       }
     case 'activity':
-      return { ...state, turnInFlight: true, activity: frame.kind }
+      return {
+        ...state,
+        turnInFlight: true,
+        activity: { kind: frame.kind, tool: frame.tool ?? null },
+      }
     case 'tool_call':
       return { ...state, turnInFlight: true, activity: null, items: onToolCall(state, frame, now) }
     case 'tool_result':

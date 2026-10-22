@@ -1,10 +1,32 @@
 {
   "path": "/chat",
   "status": {
-    "state": "jinja"
+    "state": "building"
+  },
+  "route": {
+    "spa": false,
+    "title": "Chat",
+    "chrome": "app",
+    "admin": false,
+    "app_screen": true
   },
   "gate": {
     "maxDiffRatio": 0.001,
     "masks": []
+  },
+  "staged": {
+    "heads": {
+      "jinja": [
+        "app/web/templates/chat.html",
+        "app/web/static/js/chat.js",
+        "app/web/static/js/chat_errors.js",
+        "app/web/static/js/chat_turn_status.js"
+      ],
+      "react": [
+        "web/src/routes/chat.tsx",
+        "web/src/features/chat/"
+      ]
+    },
+    "shared": []
   }
 }

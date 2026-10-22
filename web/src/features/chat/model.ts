@@ -54,10 +54,15 @@ export type TranscriptItem =
 
 export type ActivityKind = 'starting' | 'thinking' | 'compacting' | 'tool_input'
 
+export interface Activity {
+  kind: ActivityKind
+  tool: string | null
+}
+
 export interface TranscriptState {
   items: TranscriptItem[]
   turnInFlight: boolean
-  activity: ActivityKind | null
+  activity: Activity | null
   title: string | null
   readOnly: boolean
 }

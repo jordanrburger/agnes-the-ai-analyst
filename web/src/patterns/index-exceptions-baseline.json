@@ -13,6 +13,7 @@
     "agents/index.tsx",
     "features/index.tsx",
     "features/$slug.tsx",
-    "home.tsx"
+    "home.tsx",
+    "chat.tsx"
   ]
 }
