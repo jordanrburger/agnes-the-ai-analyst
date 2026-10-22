@@ -168,7 +168,7 @@ export interface SavedLayout {
 
 export interface RemoteLayoutStore {
   load: () => Promise<SavedLayout>
-  save: (layout: Record<string, unknown>) => Promise<SavedLayout>
+  save: (layout: Record<string, unknown>, ifUpdatedAt: string | null) => Promise<SavedLayout>
   clear: () => Promise<unknown>
 }
 
@@ -235,6 +235,43 @@ export function reconcileLayout(
   return isDefaultLayout(local) ? { kind: 'clear' } : { kind: 'push' }
 }
 
+export const RETRY_DELAYS_MS = [2_000, 5_000, 15_000]
+
+const UNAVAILABLE = new Set([401, 403, 404, 405, 501])
+
+const statusOf = (error: unknown) =>
+  error && typeof error === 'object' && 'status' in error && typeof error.status === 'number'
+    ? error.status
+    : 0
+
+const sameLayout = (a: HomeLayout, b: HomeLayout) => JSON.stringify(a) === JSON.stringify(b)
+
+function mergeFlags<T>(
+  base: Partial<Record<string, T>> | undefined,
+  local: Partial<Record<string, T>> | undefined,
+  server: Partial<Record<string, T>> | undefined,
+) {
+  const out: Partial<Record<string, T>> = { ...server }
+  const before = base ?? {}
+  const after = local ?? {}
+  for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
+    if (before[key] === after[key]) continue
+    if (after[key] === undefined) delete out[key]
+    else out[key] = after[key]
+  }
+  return out
+}
+
+export function mergeLayout(base: HomeLayout, local: HomeLayout, server: HomeLayout): HomeLayout {
+  const orderChanged = JSON.stringify(base.order ?? []) !== JSON.stringify(local.order ?? [])
+  return parseLayout({
+    sections: mergeFlags(base.sections, local.sections, server.sections),
+    today: mergeFlags(base.today, local.today, server.today),
+    order: orderChanged ? local.order : server.order,
+    widths: mergeFlags(base.widths, local.widths, server.widths),
+  })
+}
+
 export function useHomeLayout(
   userId: string,
   remote?: RemoteLayoutStore,
@@ -242,86 +279,170 @@ export function useHomeLayout(
 ) {
   const [layout, setLayout] = useState(() => store.read(userId))
   const latest = useRef(layout)
-  const online = useRef(false)
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const pending = useRef(false)
-
-  const push = useCallback(
-    (next: HomeLayout) => {
-      if (!remote || !online.current) return
-      const request = isDefaultLayout(next)
-        ? remote.clear().then((): SavedLayout => ({}))
-        : remote.save(toSaved(next))
-      request.then(
-        (saved) => {
-          if (latest.current !== next) return
-          writeSync(userId, { at: saved.updated_at ?? null, dirty: false })
-        },
-        () => {
-          online.current = false
-        },
-      )
-    },
-    [remote, userId],
-  )
+  const edit = useRef<((next: HomeLayout) => void) | null>(null)
 
   useEffect(() => {
-    if (!remote) return
     let live = true
-    online.current = false
-    remote.load().then(
-      (saved) => {
-        if (!live) return
-        online.current = true
-        const local = latest.current
-        const sync = readSync(userId)
-        const plan = reconcileLayout(local, sync, saved)
-        if (plan.kind === 'take') {
-          latest.current = plan.layout
-          setLayout(plan.layout)
-          store.write(userId, plan.layout)
-          writeSync(userId, { at: plan.at, dirty: false })
-        } else if (plan.kind === 'push' || plan.kind === 'clear') push(local)
-        else if (!sync.at && saved.updated_at)
-          writeSync(userId, { at: saved.updated_at, dirty: false })
-      },
-      () => {
-        online.current = false
-      },
-    )
-    return () => {
-      live = false
+    const s = {
+      loaded: false,
+      loading: false,
+      disabled: !remote,
+      inflight: false,
+      touched: false,
+      attempt: 0,
+      base: readSync(userId).at,
+      synced: latest.current,
+      debounce: null as ReturnType<typeof setTimeout> | null,
+      retry: null as ReturnType<typeof setTimeout> | null,
     }
-  }, [remote, userId, store, push])
-
-  useEffect(
-    () => () => {
-      if (timer.current) clearTimeout(timer.current)
-      if (pending.current) push(latest.current)
-      pending.current = false
-    },
-    [push],
-  )
+    const apply = (next: HomeLayout) => {
+      latest.current = next
+      if (live) setLayout(next)
+      store.write(userId, next)
+    }
+    const stopRetry = () => {
+      if (s.retry) clearTimeout(s.retry)
+      s.retry = null
+    }
+    const failed = (error: unknown, again: () => void) => {
+      if (UNAVAILABLE.has(statusOf(error))) {
+        s.disabled = true
+        return
+      }
+      const delay = RETRY_DELAYS_MS[s.attempt]
+      if (delay === undefined || !live) return
+      s.attempt += 1
+      stopRetry()
+      s.retry = setTimeout(() => {
+        s.retry = null
+        again()
+      }, delay)
+    }
+    const confirmed = (at: string | null, layout: HomeLayout) => {
+      s.base = at
+      s.synced = layout
+      const dirty = !sameLayout(latest.current, layout)
+      if (!dirty) s.touched = false
+      writeSync(userId, { at, dirty })
+      return dirty
+    }
+    const flush = () => {
+      if (s.debounce) clearTimeout(s.debounce)
+      s.debounce = null
+      if (!remote || s.disabled) return
+      if (!s.loaded) return load()
+      if (s.inflight) return
+      const sent = latest.current
+      s.inflight = true
+      const request = isDefaultLayout(sent)
+        ? remote.clear().then((): SavedLayout => ({}))
+        : remote.save(toSaved(sent), s.base)
+      request.then(
+        (saved) => {
+          s.inflight = false
+          s.attempt = 0
+          if (confirmed(saved.updated_at ?? null, sent) && live) flush()
+        },
+        (error: unknown) => {
+          s.inflight = false
+          if (statusOf(error) !== 409) return failed(error, flush)
+          s.loaded = false
+          load()
+        },
+      )
+    }
+    const load = () => {
+      if (!remote || s.disabled || s.loading || !live) return
+      s.loading = true
+      remote.load().then(
+        (saved) => {
+          s.loading = false
+          if (!live) return
+          s.attempt = 0
+          s.loaded = true
+          const server = saved.layout ? parseLayout(saved.layout) : DEFAULT_LAYOUT
+          const at = saved.updated_at ?? null
+          if (s.touched && at !== s.base) {
+            const merged = mergeLayout(s.synced, latest.current, server)
+            if (!sameLayout(merged, latest.current)) apply(merged)
+            if (confirmed(at, server)) flush()
+            return
+          }
+          const plan = reconcileLayout(latest.current, { ...readSync(userId), at: s.base }, saved)
+          if (plan.kind === 'take') {
+            apply(plan.layout)
+            confirmed(plan.at, plan.layout)
+          } else if (plan.kind === 'keep') confirmed(at, latest.current)
+          else {
+            s.base = at
+            s.synced = server
+            s.touched = true
+            flush()
+          }
+        },
+        (error: unknown) => {
+          s.loading = false
+          failed(error, load)
+        },
+      )
+    }
+    const resume = () => {
+      s.attempt = 0
+      stopRetry()
+      if (!s.loaded) load()
+      else if (!sameLayout(latest.current, s.synced)) flush()
+    }
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === layoutKey(userId)) {
+        const next = store.read(userId)
+        if (sameLayout(next, latest.current)) return
+        if (s.debounce) clearTimeout(s.debounce)
+        s.debounce = null
+        s.touched = false
+        latest.current = next
+        setLayout(next)
+      } else if (event.key === syncKey(userId)) {
+        const sync = readSync(userId)
+        if (sync.dirty || sync.at === s.base) return
+        s.base = sync.at
+        s.synced = latest.current
+        s.touched = false
+      }
+    }
+    edit.current = (next) => {
+      apply(next)
+      writeSync(userId, { at: s.base, dirty: true })
+      s.touched = true
+      s.attempt = 0
+      stopRetry()
+      if (!remote || s.disabled) return
+      if (!s.loaded) return load()
+      if (s.debounce) clearTimeout(s.debounce)
+      s.debounce = setTimeout(flush, isDefaultLayout(next) ? 0 : LAYOUT_SAVE_DELAY_MS)
+    }
+    window.addEventListener('storage', onStorage)
+    window.addEventListener('online', resume)
+    load()
+    return () => {
+      const pending = s.debounce !== null
+      live = false
+      edit.current = null
+      stopRetry()
+      window.removeEventListener('storage', onStorage)
+      window.removeEventListener('online', resume)
+      if (pending) flush()
+    }
+  }, [remote, userId, store])
 
   const update = useCallback(
     (next: HomeLayout) => {
+      if (edit.current) return edit.current(next)
       latest.current = next
       setLayout(next)
       store.write(userId, next)
       writeSync(userId, { at: readSync(userId).at, dirty: true })
-      if (!remote) return
-      if (timer.current) clearTimeout(timer.current)
-      pending.current = true
-      timer.current = setTimeout(
-        () => {
-          timer.current = null
-          pending.current = false
-          push(next)
-        },
-        isDefaultLayout(next) ? 0 : LAYOUT_SAVE_DELAY_MS,
-      )
     },
-    [userId, store, remote, push],
+    [userId, store],
   )
   return { layout, update }
 }

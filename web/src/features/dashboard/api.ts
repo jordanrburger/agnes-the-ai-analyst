@@ -85,8 +85,11 @@ export function homeDashboardApi(api: ApiClient) {
         }),
       ),
     layout: (): Promise<SavedLayout> => unwrap(api.GET('/api/me/home/layout')),
-    saveLayout: (layout: Record<string, unknown>): Promise<SavedLayout> =>
-      unwrap(api.PUT('/api/me/home/layout', { body: { layout } })),
+    saveLayout: (
+      layout: Record<string, unknown>,
+      ifUpdatedAt?: string | null,
+    ): Promise<SavedLayout> =>
+      unwrap(api.PUT('/api/me/home/layout', { body: { layout, if_updated_at: ifUpdatedAt } })),
     resetLayout: () => unwrap(api.DELETE('/api/me/home/layout')),
     suggestions: async (): Promise<Suggestion[]> =>
       (await unwrap(api.GET('/api/chat/suggestions'))).items,

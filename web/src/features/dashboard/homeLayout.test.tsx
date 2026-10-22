@@ -10,6 +10,8 @@ import {
   useHomeLayout,
   writeSync,
   LAYOUT_SAVE_DELAY_MS,
+  RETRY_DELAYS_MS,
+  mergeLayout,
   type RemoteLayoutStore,
   type SavedLayout,
   sectionWidth,
@@ -274,5 +276,97 @@ describe('home layout follows the account', () => {
     expect(readLayout('admin')).toEqual(moved)
     expect(readSync('admin').dirty).toBe(true)
     vi.useRealTimers()
+  })
+
+  it('follows a change another tab made in this browser and does not save it again', async () => {
+    writeSync('tabs', { at: T1, dirty: false })
+    const remote = fakeRemote({ layout: null, updated_at: T1 })
+    const { result } = renderHook(() => useHomeLayout('tabs', remote))
+    await waitFor(() => expect(remote.load).toHaveBeenCalled())
+    writeLayout('tabs', moved)
+    act(() => {
+      window.dispatchEvent(new StorageEvent('storage', { key: layoutKey('tabs') }))
+    })
+    expect(result.current.layout).toEqual(moved)
+    expect(remote.save).not.toHaveBeenCalled()
+  })
+
+  it('re-applies its own change on top of a newer save from elsewhere', async () => {
+    const server = { layout: { version: 1, ...hidden } as Record<string, unknown>, at: T1 }
+    const conflict = Object.assign(new Error('409'), { status: 409 })
+    const remote = {
+      load: vi.fn(() => Promise.resolve({ layout: server.layout, updated_at: server.at })),
+      save: vi.fn((layout: Record<string, unknown>, base: string | null) => {
+        if (base !== server.at) return Promise.reject(conflict)
+        server.layout = layout
+        server.at = base === T1 ? T2 : '2026-10-22T10:00:00Z'
+        return Promise.resolve({ layout, updated_at: server.at })
+      }),
+      clear: vi.fn(() => Promise.resolve()),
+    } satisfies RemoteLayoutStore
+    const { result } = renderHook(() => useHomeLayout('race', remote))
+    await waitFor(() => expect(result.current.layout).toEqual(hidden))
+    server.layout = { version: 1, ...toggled(hidden, 'section:needs', false) }
+    server.at = T2
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    act(() => result.current.update(widened(hidden, 'pickup', 'half')))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(LAYOUT_SAVE_DELAY_MS)
+    })
+    await waitFor(() => expect(remote.save).toHaveBeenCalledTimes(2))
+    const saved = remote.save.mock.calls[1]?.[0] as Record<string, unknown>
+    expect(saved.sections).toEqual({ new: false, needs: false })
+    expect(saved.widths).toEqual({ pickup: 'half' })
+    expect(result.current.layout.sections).toEqual({ new: false, needs: false })
+    vi.useRealTimers()
+  })
+
+  it('merges only what this browser changed', () => {
+    const local = widened(hidden, 'pickup', 'half')
+    const server = toggled(DEFAULT_LAYOUT, 'section:needs', false)
+    expect(mergeLayout(hidden, local, server)).toEqual({
+      sections: { needs: false },
+      today: {},
+      widths: { pickup: 'half' },
+    })
+  })
+
+  it('keeps trying after a failed save and again when the network returns', async () => {
+    const remote = fakeRemote({ layout: null, updated_at: null })
+    let fail = 2
+    const save = remote.save.getMockImplementation()!
+    remote.save.mockImplementation((layout: Record<string, unknown>) =>
+      fail-- > 0 ? Promise.reject(new Error('offline')) : save(layout),
+    )
+    const { result } = renderHook(() => useHomeLayout('flaky', remote))
+    await waitFor(() => expect(remote.load).toHaveBeenCalled())
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    act(() => result.current.update(moved))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(LAYOUT_SAVE_DELAY_MS)
+    })
+    expect(remote.save).toHaveBeenCalledTimes(1)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(RETRY_DELAYS_MS[0]!)
+    })
+    expect(remote.save).toHaveBeenCalledTimes(2)
+    act(() => {
+      window.dispatchEvent(new Event('online'))
+    })
+    await waitFor(() => expect(remote.save).toHaveBeenCalledTimes(3))
+    await waitFor(() => expect(readSync('flaky')).toEqual({ at: T2, dirty: false }))
+    vi.useRealTimers()
+  })
+
+  it('keeps a change made before the saved layout arrived', async () => {
+    let answer: (saved: SavedLayout) => void = () => undefined
+    const remote = fakeRemote({ layout: null, updated_at: null })
+    remote.load.mockImplementation(() => new Promise<SavedLayout>((done) => (answer = done)))
+    writeSync('early', { at: T1, dirty: false })
+    const { result } = renderHook(() => useHomeLayout('early', remote))
+    act(() => result.current.update(hidden))
+    await act(async () => answer({ layout: { version: 1, ...moved }, updated_at: T2 }))
+    await waitFor(() => expect(remote.save).toHaveBeenCalledTimes(1))
+    expect(result.current.layout).toEqual({ ...moved, sections: { new: false } })
   })
 })
