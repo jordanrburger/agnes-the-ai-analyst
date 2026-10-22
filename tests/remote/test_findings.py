@@ -198,7 +198,7 @@ def test_package_editor_access_summary_follows_grants(admin, seeded_tables):
 
 
 def test_whats_new_links_resolve(analyst_a):
-    response = analyst_a.get("/api/whats-new")
+    response = analyst_a.get("/api/whats-new?page=1")
     assert response.status_code == 200, f"W2B-18 setup: /api/whats-new; {brief(response)}"
     base = analyst_a.base_url + "/whats-new"
     html = "".join(
