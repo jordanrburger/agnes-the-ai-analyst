@@ -363,3 +363,26 @@ class TestArtifactMenuEntry:
         monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
         body = api_client.get("/chat").text
         assert 'data-upload-action="artifact"' in body
+
+
+class TestUploadMenuSaysWhatTheServerAccepts:
+    def test_menu_lists_the_servers_accepted_types_and_limit(self, api_client: TestClient):
+        from app.api.chat_uploads import MAX_CHAT_UPLOAD_BYTES
+        from app.api.store import MAX_ZIP_SIZE
+        from src.chat_upload_types import picker_hint
+
+        body = api_client.get("/chat").text
+        chat_mb = MAX_CHAT_UPLOAD_BYTES // (1024 * 1024)
+        store_mb = MAX_ZIP_SIZE // (1024 * 1024)
+        assert picker_hint("image", "document") in body
+        assert f'data-upload-max-mb="{chat_mb}"' in body
+        assert f'data-store-upload-max-mb="{store_mb}"' in body
+        assert f"Max {store_mb} MB" in body
+
+    def test_menu_says_files_stay_in_this_conversation(self, api_client: TestClient):
+        from app.api.chat_uploads import MAX_CHAT_UPLOAD_BYTES
+
+        body = api_client.get("/chat").text
+        note = body.split('class="cloud-chat-plus-menu-note"')[1].split("</li>")[0]
+        assert "stay in this conversation" in note
+        assert f"{MAX_CHAT_UPLOAD_BYTES // (1024 * 1024)} MB" in note

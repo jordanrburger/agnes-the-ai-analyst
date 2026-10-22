@@ -20231,7 +20231,9 @@ const ChatAttachments = (() => {
   // Mirrors MAX_CHAT_UPLOAD_BYTES in app/api/chat_uploads.py. Checked here so
   // a 40 MB paste fails instantly against a local number instead of after the
   // whole body has been pushed up the wire for the server to reject.
-  const MAX_BYTES = 20 * 1024 * 1024;
+  const MAX_MB = Number(document.body && document.body.dataset && document.body.dataset.uploadMaxMb) || 20;
+  const MAX_BYTES = MAX_MB * 1024 * 1024;
+  const _TABLE_EXTS = ["csv", "parquet", "xlsx"];
   // A composer holds a handful of screenshots, not a photo album. The cap is
   // about the strip staying readable above the pill.
   const MAX_ITEMS = 8;
@@ -20321,6 +20323,24 @@ const ChatAttachments = (() => {
     // names it at all — a filename that says nothing. Call it what it is.
     if (!stem || stem.toLowerCase() === "image") stem = "pasted";
     return `${stem}-${stampFor(date)}-${seq}.${ext}`;
+  }
+
+  function tableNameFor(name) {
+    const raw = String(name || "");
+    const dot = raw.lastIndexOf(".");
+    const stem = (dot > 0 ? raw.slice(0, dot) : raw)
+      .replace(/[^A-Za-z0-9_]+/g, "_")
+      .replace(/_+/g, "_")
+      .replace(/^_|_$/g, "");
+    if (!stem) return "upload";
+    return /^[0-9]/.test(stem) ? `t_${stem}` : stem;
+  }
+
+  function canSaveAsTable(item) {
+    if (!item || item.kind !== "data" || !item.file || item.status === "error") return false;
+    const name = String(item.file.name || item.uploadName || "");
+    const dot = name.lastIndexOf(".");
+    return dot > 0 && _TABLE_EXTS.includes(name.slice(dot + 1).toLowerCase());
   }
 
   /** The ``kind`` form field for this file — the same three-way split the
@@ -20496,9 +20516,65 @@ const ChatAttachments = (() => {
     return note;
   }
 
+  function _renderTableRow(item) {
+    const row = document.createElement("div");
+    row.className = "cloud-chat-attachment-table";
+    if (item.table) {
+      row.dataset.state = "saved";
+      row.textContent = `Saved as table ${item.table}. You can query it in this conversation.`;
+      return { row, input: null };
+    }
+    const saving = item.tableState === "saving";
+    const toggle = document.createElement("label");
+    toggle.className = "cloud-chat-attachment-table-toggle";
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.checked = !!item.tableWanted;
+    box.disabled = saving;
+    box.addEventListener("change", () => {
+      item.tableWanted = !!box.checked;
+      _render();
+    });
+    toggle.appendChild(box);
+    const caption = document.createElement("span");
+    caption.textContent = "Save as queryable table";
+    toggle.appendChild(caption);
+    row.appendChild(toggle);
+    if (!item.tableWanted) return { row, input: null };
+    const input = document.createElement("input");
+    input.type = "text";
+    input.className = "cloud-chat-attachment-table-name";
+    input.value = item.tableName || "";
+    input.disabled = saving;
+    input.spellcheck = false;
+    input.autocomplete = "off";
+    input.dataset.tableFor = item.id;
+    input.setAttribute("aria-label", "Table name");
+    input.addEventListener("input", () => {
+      item.tableName = input.value;
+    });
+    input.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter") return;
+      e.preventDefault();
+      saveAsTable(item.id);
+    });
+    const save = document.createElement("button");
+    save.type = "button";
+    save.className = "btn btn-secondary btn-sm";
+    save.disabled = saving;
+    save.textContent = saving ? "Saving…" : "Save table";
+    save.addEventListener("click", () => saveAsTable(item.id));
+    row.appendChild(input);
+    row.appendChild(save);
+    return { row, input };
+  }
+
   function _render() {
     const strip = _strip();
     if (!strip) return;
+    const active = document.activeElement;
+    const focusedTable = active && active.dataset ? active.dataset.tableFor : null;
+    let refocus = null;
     const nodes = [];
     for (const item of _items) {
       nodes.push(_renderChip(item));
@@ -20506,8 +20582,14 @@ const ChatAttachments = (() => {
         nodes.push(_renderDeliveryWarning(item));
         item.warningShown = true;
       }
+      if (canSaveAsTable(item)) {
+        const { row, input } = _renderTableRow(item);
+        nodes.push(row);
+        if (input && focusedTable === item.id) refocus = input;
+      }
     }
     strip.replaceChildren(...nodes);
+    if (refocus && refocus.focus) refocus.focus();
     strip.hidden = _items.length === 0;
     _scheduleConversionPoll();
   }
@@ -20607,7 +20689,7 @@ const ChatAttachments = (() => {
         _announceUpload();
       } else {
         let msg = "Upload failed.";
-        if (res.status === 413) msg = "Too large — max 20 MB per attachment.";
+        if (res.status === 413) msg = `Too large — max ${MAX_MB} MB per attachment.`;
         // 415 used to be a fixed "that file type can't be attached" with no
         // reason and no accepted list — indistinguishable from every other
         // refusal. The server's own detail already names the rejected
@@ -20634,7 +20716,7 @@ const ChatAttachments = (() => {
       return false;
     }
     if (file.size > MAX_BYTES) {
-      showToast(`${file.name || "That file"} is over the 20 MB attachment limit.`, "warn", {
+      showToast(`${file.name || "That file"} is over the ${MAX_MB} MB attachment limit.`, "warn", {
         durationMs: 6000,
       });
       return false;
@@ -20646,6 +20728,10 @@ const ChatAttachments = (() => {
       file,
       uploadName,
       kind: kindFor(file.name || uploadName, file.type),
+      tableName: tableNameFor(file.name || uploadName),
+      tableWanted: false,
+      tableState: null,
+      table: null,
       status: "uploading",
       path: null,
       error: null,
@@ -20704,6 +20790,60 @@ const ChatAttachments = (() => {
     return true;
   }
 
+  async function _saveTable(item, upload) {
+    if (upload) await upload;
+    if (item.status !== "ready") {
+      item.tableState = null;
+      _render();
+      return;
+    }
+    const name = String(item.tableName || "").trim() || tableNameFor(item.file.name || item.uploadName);
+    let data = null;
+    try {
+      const fd = new FormData();
+      fd.append("file", item.file, item.uploadName);
+      fd.append("kind", "data");
+      fd.append("chat_id", item.uploadChatId || "");
+      fd.append("register_as_table", "true");
+      fd.append("table_name", name);
+      const res = await fetch("/api/chat/uploads", { method: "POST", body: fd, credentials: "same-origin" });
+      if (res.ok) data = await res.json();
+    } catch (_err) {
+      data = null;
+    }
+    if (data && data.table_name) {
+      item.table = data.table_name;
+      item.tableName = data.table_name;
+      if (data.upload_id) item.uploadId = data.upload_id;
+      if (data.workspace_path) item.path = data.workspace_path;
+    } else {
+      item.tableWanted = false;
+      showToast(
+        `Couldn't save ${readableUploadName(item.uploadName)} as a table. The file is still attached. Check that it's a valid CSV, Parquet or Excel export.`,
+        "warn",
+        { durationMs: 9000 },
+      );
+    }
+    item.tableState = null;
+    _render();
+  }
+
+  function _registerTable(item, upload) {
+    if (item.table) return Promise.resolve();
+    if (item.tableState === "saving") return item.tablePromise;
+    item.tableState = "saving";
+    _render();
+    item.tablePromise = _saveTable(item, upload);
+    return item.tablePromise;
+  }
+
+  function saveAsTable(id) {
+    const item = _items.find((i) => i.id === id);
+    if (!item || !canSaveAsTable(item)) return Promise.resolve();
+    item.tableWanted = true;
+    return _registerTable(item, item.promise);
+  }
+
   function remove(id) {
     const item = _items.find((i) => i.id === id);
     if (item && item.previewUrl) URL.revokeObjectURL(item.previewUrl);
@@ -20730,6 +20870,11 @@ const ChatAttachments = (() => {
    *  above an empty box reads as "this didn't go". */
   function take() {
     const taken = _items;
+    for (const item of taken) {
+      if (!item.tableWanted || item.table || !canSaveAsTable(item)) continue;
+      const upload = item.promise;
+      item.promise = item.tableState === "saving" ? item.tablePromise : _registerTable(item, upload);
+    }
     _items = [];
     _render();
     return taken;
@@ -21100,6 +21245,7 @@ const ChatAttachments = (() => {
     add,
     addPicked,
     addUploaded,
+    saveAsTable,
     count,
     readyUploads,
     canAdd,
@@ -21121,7 +21267,7 @@ const ChatAttachments = (() => {
     // under node against the shipped source).
     _pure: {
     safeUploadName, kindFor, composeText, splitUploadLines, stripLines, filesFromTransfer, stampFor,
-    dragHasFiles: _dragHasFiles, urlFromTransfer,
+    dragHasFiles: _dragHasFiles, urlFromTransfer, tableNameFor, canSaveAsTable,
   },
   };
 })();
@@ -21491,9 +21637,9 @@ if (_recoveredDraftAttachments.length) {
   }
 
   wireDropZone(storeDropEl, storeFileInput, (file) => {
-    const MAX = 50 * 1024 * 1024;
-    if (file.size > MAX) {
-      showDialogError(storeErrorEl, "File too large — max 50 MB for store submissions.", "warn");
+    const maxMb = Number(document.body.dataset.storeUploadMaxMb) || 50;
+    if (file.size > maxMb * 1024 * 1024) {
+      showDialogError(storeErrorEl, `File too large — max ${maxMb} MB for store submissions.`, "warn");
       return;
     }
     if (!/\.(zip|skill)$/i.test(file.name)) {
