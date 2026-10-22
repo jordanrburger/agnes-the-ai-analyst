@@ -7,7 +7,8 @@
     "spa": true,
     "title": "Session analysis",
     "chrome": "admin",
-    "admin": true
+    "admin": true,
+    "requires": "transcript_access"
   },
   "gate": {
     "maxDiffRatio": 0.001,

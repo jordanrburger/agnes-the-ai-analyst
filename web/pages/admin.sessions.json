@@ -7,7 +7,8 @@
     "spa": true,
     "title": "Analyst sessions",
     "chrome": "admin",
-    "admin": true
+    "admin": true,
+    "requires": "transcript_access"
   },
   "mirror": {
     "legacy_route": "/_legacy/admin/sessions",
