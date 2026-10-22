@@ -1543,6 +1543,8 @@ graph:
 knowledge:
   retrieval:
     # max_candidate_chunks: 5000
+    min_lexical: 0.3
+    min_cosine: 0.58
   packaging:
     # max_chunks: 300000
 

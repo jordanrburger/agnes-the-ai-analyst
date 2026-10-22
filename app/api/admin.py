@@ -3628,6 +3628,30 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
     },
     "knowledge": {
+        "retrieval": {
+            "kind": "object",
+            "hint": "How strictly search keeps only results that match the query.",
+            "fields": {
+                "min_lexical": {
+                    "kind": "float",
+                    "default": 0.3,
+                    "hint": (
+                        "Smallest share of the query's content words (0 to 1) a passage must match to be kept. "
+                        "A value outside 0 to 1 is ignored and the default is used. Only used while "
+                        "knowledge_search_relevance_floor is on. Read on every search."
+                    ),
+                },
+                "min_cosine": {
+                    "kind": "float",
+                    "default": 0.58,
+                    "hint": (
+                        "Smallest meaning similarity (0 to 1) that keeps a passage that matches few of the "
+                        "query's words. A value outside 0 to 1 is ignored and the default is used. Only used "
+                        "while knowledge_search_relevance_floor is on. Read on every search."
+                    ),
+                },
+            },
+        },
         "packaging": {
             "kind": "object",
             "hint": "Per-collection knowledge.duckdb artifacts that agnes pull downloads.",
@@ -6495,6 +6519,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "via the API."
             ),
         },
+        "knowledge_search_relevance_floor": {
+            "kind": "bool",
+            "default": _flag_default("features", "knowledge_search_relevance_floor", False),
+            "hint": (
+                "Knowledge and collection search return only results that match the query and show "
+                "each hit's own score. OFF by default: every candidate is returned and each source "
+                "is rescaled to 0 to 1. Takes effect on the next search."
+            ),
+        },
         "mcp_passthrough_cap": {
             "kind": "bool",
             "default": _flag_default("features", "mcp_passthrough_cap", False),
@@ -6502,6 +6535,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Shorten a tool result from a registered MCP source that is larger than "
                 "mcp.passthrough_max_chars before it reaches the chat model. OFF by default: "
                 "results reach the model unchanged. Takes effect on the next tool call."
+            ),
+        },
+        "agent_artifact_reach": {
+            "kind": "bool",
+            "default": _flag_default("features", "agent_artifact_reach", False),
+            "hint": (
+                "Let an agent profile read and comment on every artifact its owner can reach, not only the "
+                "ones it published. OFF by default. Takes effect on the next request."
             ),
         },
         "chat_data_overview": {

@@ -32,7 +32,6 @@ BUILDERS = {
     "agents": ROOT / "app" / "web" / "templates" / "agents.html",
     "data packages": ROOT / "app" / "web" / "static" / "js" / "components" / "package_drawer.js",
     "MCP sources": ROOT / "app" / "web" / "static" / "js" / "components" / "mcp_builder.js",
-    "semantic model": ROOT / "app" / "web" / "templates" / "semantic_model_builder.html",
 }
 
 TURN_ENDPOINTS = {

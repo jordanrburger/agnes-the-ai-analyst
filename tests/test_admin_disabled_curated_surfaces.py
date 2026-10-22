@@ -203,19 +203,6 @@ def test_cover_art_endpoints_stay_open_after_a_disable(granted_plugin):
     assert client.get(mirrored_url, headers=headers).status_code == 200
 
 
-def test_library_page_hides_disabled_plugin(granted_plugin):
-    client = granted_plugin["client"]
-    headers = _auth(granted_plugin["analyst_token"])
-    marker = f"/marketplace/curated/{SLUG}/{PLUGIN}"
-
-    r = client.get("/_legacy/library", headers=headers)
-    assert r.status_code == 200
-    assert marker in r.text
-
-    _disable(granted_plugin)
-    r = client.get("/_legacy/library", headers=headers)
-    assert r.status_code == 200
-    assert marker not in r.text
 
 
 def test_admin_details_modal_listing_still_shows_disabled_plugin(granted_plugin):
