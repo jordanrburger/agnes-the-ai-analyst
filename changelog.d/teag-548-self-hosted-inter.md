@@ -5,5 +5,6 @@
   An artifact whose design system links a font stylesheet still does, as
   before (`artifacts.design_systems.font_hosts`). The on-prem egress list
   (`docs/on-prem-deployment.md`, Appendix A) drops the Google Fonts row for
-  pages and names the Gravatar avatar requests on the People and Adoption admin
-  pages. (TEAG-548)
+  pages and documents Gravatar as an external browser dependency: which pages
+  request avatars from `secure.gravatar.com`, that each request carries a hash
+  of the person's email, and what blocking the host changes. (TEAG-548)

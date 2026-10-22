@@ -1553,7 +1553,7 @@ cannot work for them. Templates are in
 | Object store | Artifacts, only with an external S3 store (not with `local` disk, nor the SeaweedFS overlay on the compose network) | Use `local`, or SeaweedFS inside your network. |
 | Your git host | marketplace sync | Internal host is fine; the built-in marketplace needs no git. |
 | Curator asset URLs | marketplace sync, only if authors use remote URLs — fetched initially, then conditionally revalidated on later syncs, not once and never again | Ship assets in-repo under `.agnes/`. |
-| Gravatar (`secure.gravatar.com`) | browser, on the admin People and Adoption pages and an agent's sharing members: one image request per listed person, its URL carrying a SHA-256 hash of that person's email | Block the host; each avatar then shows its generated pattern. There is no setting to turn it off yet. |
+| Gravatar (`secure.gravatar.com`) | browser, on the admin People (`/admin/users`) and Adoption (`/admin/adoption`) pages, and wherever an agent share request lists its people (`/admin/agents`, `/admin/agents/requests` and the share-request notification): one avatar image request per listed person, its URL carrying a SHA-256 hash of that person's lowercased email | Block the host. Only the avatar photos are lost: each avatar keeps its generated pattern, with the browser's broken-image mark and the person's name drawn over it, and the pages otherwise work unchanged. There is no setting to turn the requests off. |
 | cdnjs (CodeMirror) | browser, `/admin/prompts` only | No. That editor does not work offline. |
 | npm + package index | sandbox image build only | Build elsewhere, ship the image. |
 | Directory / OAuth endpoints | only for the providers you enable | Use `password`. |
