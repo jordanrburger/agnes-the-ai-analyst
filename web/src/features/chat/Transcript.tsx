@@ -34,14 +34,15 @@ export const Transcript = ({
   onDiscard,
   onContinue,
 }: TranscriptProps) => {
-  const { ref, atBottom, onScroll, jump } = useStickToBottom(state)
+  const sent = state.items.filter((i) => i.kind === 'message' && i.message.role === 'user').length
+  const { ref, atBottom, onScroll, jump } = useStickToBottom(state, sent)
   const thinking = state.turnInFlight && !isAnswering(state)
   return (
-    <div className="tw:relative tw:flex tw:min-h-0 tw:flex-1 tw:flex-col">
+    <div className="tw:relative tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:overflow-hidden">
       <div
         ref={ref}
         onScroll={onScroll}
-        className="tw:flex-1 tw:overflow-y-auto tw:px-4 tw:py-6"
+        className="tw:relative tw:flex-1 tw:overflow-y-auto tw:px-4 tw:py-6"
         role="log"
         aria-live="polite"
         aria-label="Messages"

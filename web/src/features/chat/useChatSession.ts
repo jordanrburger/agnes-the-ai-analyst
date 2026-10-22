@@ -66,7 +66,7 @@ export const useChatSession = ({
     createChatStream({
       openSocket,
       mintTicket: (id) => live.current.client.ticket(id),
-      cancelTurns: (id) => live.current.client.cancel(id),
+      cancelTurns: (id, turnIds) => live.current.client.cancel(id, turnIds),
       isTurnInFlight: () => live.current.state.turnInFlight,
       onFrame: (frame) =>
         dispatch({ type: 'frame', frame, now: Date.now(), brand: live.current.brand }),
@@ -89,10 +89,16 @@ export const useChatSession = ({
 
   useEffect(() => {
     live.current.chatId = chatId
-    if (!chatId) return
-    if (created.current === chatId) return
-    let cancelled = false
+    if (created.current === chatId && chatId !== null) return
     dispatch({ type: 'reset' })
+    stream.close()
+    if (!chatId) {
+      created.current = null
+      setLoading(false)
+      setLoadError(null)
+      return
+    }
+    let cancelled = false
     setLoading(true)
     setLoadError(null)
     live.current.client

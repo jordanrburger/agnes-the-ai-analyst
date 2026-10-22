@@ -65,7 +65,7 @@ export interface UndeliveredSubmit {
 export interface StreamDeps {
   openSocket: OpenSocket
   mintTicket: (chatId: string) => Promise<Ticket>
-  cancelTurns: (chatId: string) => Promise<void>
+  cancelTurns: (chatId: string, turnIds: string[]) => Promise<void>
   isTurnInFlight: () => boolean
   onFrame: (frame: ServerFrame) => void
   onFullRefresh: () => void
@@ -116,6 +116,7 @@ export const createChatStream = (deps: StreamDeps) => {
   let stopTimer: ReturnType<typeof setTimeout> | null = null
   let quiesce: { startedAt: number; attempt: number } | null = null
   let readOnly = false
+  let lastTurnId: string | null = null
   const pending = new Map<string, string>()
 
   const status = (phase: StreamPhase, message?: string) => deps.onStatus({ phase, message })
@@ -223,6 +224,7 @@ export const createChatStream = (deps: StreamDeps) => {
       case 'rejected':
         status('failed', RECONNECT_FAILED_COPY)
         deps.onTurn(false)
+        restorePending()
         return
       case 'shutting_down':
         status('closed')
@@ -258,6 +260,7 @@ export const createChatStream = (deps: StreamDeps) => {
     if (isReplayDuplicate(frame, lastSeq)) return
     const seq = frameSeq(frame)
     if (seq !== null && (lastSeq === undefined || seq > lastSeq)) lastSeq = seq
+    if ('turn_id' in frame && typeof frame.turn_id === 'string') lastTurnId = frame.turn_id
     switch (frame.type) {
       case 'ready':
       case 'runner_ready':
@@ -364,6 +367,7 @@ export const createChatStream = (deps: StreamDeps) => {
     clearStop()
     if (chatId !== id) {
       lastSeq = undefined
+      lastTurnId = null
       readOnly = false
       pending.clear()
       quiesce = null
@@ -411,7 +415,9 @@ export const createChatStream = (deps: StreamDeps) => {
   }
 
   const cancelOverHttp = (id: string) => {
-    deps.cancelTurns(id).catch(() => status('failed', RECONNECT_FAILED_COPY))
+    deps
+      .cancelTurns(id, lastTurnId ? [lastTurnId] : [])
+      .catch(() => status('failed', RECONNECT_FAILED_COPY))
   }
 
   const stop = () => {

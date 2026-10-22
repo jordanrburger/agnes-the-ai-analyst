@@ -177,6 +177,22 @@ describe('transcript reducer', () => {
     expect(messages(state)[0]?.parts).toEqual([{ type: 'text', text: 'working' }])
   })
 
+  it('ends the turn when the only pending submit is refused', () => {
+    const state = run([
+      { type: 'send', clientMsgId: 'm1', text: 'hi', at: 'now' },
+      frame({ type: 'user_message_nack', client_msg_id: 'm1', reason: 'topic_closed' }),
+    ])
+    expect(state.turnInFlight).toBe(false)
+  })
+
+  it('keeps a live answer that a history reload has not caught up with', () => {
+    const state = run([
+      frame({ type: 'token', text: 'still coming', turn_id: 't9' }),
+      { type: 'history', messages: [{ id: 'u1', role: 'user', content: 'q' }] },
+    ])
+    expect(messages(state).map((m) => m.id)).toEqual(['u1', 'live-t9'])
+  })
+
   it('takes a live rename', () => {
     const state = run([frame({ type: 'session_renamed', chat_id: 'c1', title: 'Orders' })])
     expect(state.title).toBe('Orders')

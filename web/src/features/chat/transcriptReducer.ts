@@ -370,8 +370,13 @@ const onFrame = (
         ...state,
         items: setDelivery(state.items, frame.client_msg_id, undefined, frame.message_id),
       }
-    case 'user_message_nack':
-      return { ...state, items: setDelivery(state.items, frame.client_msg_id, 'failed') }
+    case 'user_message_nack': {
+      const items = setDelivery(state.items, frame.client_msg_id, 'failed')
+      const answering = openAssistantIndex(items) !== -1
+      return answering || hasSending({ ...state, items })
+        ? { ...state, items }
+        : endTurn(state, items)
+    }
     case 'session_renamed':
       return { ...state, title: frame.title }
     case 'user_msg':
@@ -406,6 +411,15 @@ const keepUnsent = (items: readonly TranscriptItem[], loaded: readonly ChatMessa
   )
 }
 
+const keepLiveAnswer = (items: readonly TranscriptItem[], loaded: readonly ChatMessage[]) => {
+  const item = items[openAssistantIndex(items)]
+  if (item?.kind !== 'message') return []
+  const turnId = item.message.turnId
+  const persisted =
+    turnId !== undefined && loaded.some((m) => m.turnId === turnId && m.role === 'assistant')
+  return persisted ? [] : [item]
+}
+
 export const transcriptReducer = (
   state: TranscriptState,
   action: TranscriptAction,
@@ -418,7 +432,14 @@ export const transcriptReducer = (
         const message = historyToMessage(row)
         return message ? [message] : []
       })
-      return { ...state, items: [...loaded.map(messageItem), ...keepUnsent(state.items, loaded)] }
+      return {
+        ...state,
+        items: [
+          ...loaded.map(messageItem),
+          ...keepUnsent(state.items, loaded),
+          ...keepLiveAnswer(state.items, loaded),
+        ],
+      }
     }
     case 'send':
       return {

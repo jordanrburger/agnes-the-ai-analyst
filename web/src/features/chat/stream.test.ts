@@ -237,10 +237,12 @@ describe('chat stream: close codes', () => {
   })
 
   it.each([CLOSE.sessionNotFound, CLOSE.refused])(
-    'does not retry a rejection (%i)',
+    'does not retry a rejection (%i) and gives the submit back',
     async (code) => {
       const t = await connected()
+      await t.stream.send('m1', 'kept')
       t.drop(code)
+      expect(t.deps.onUndelivered).toHaveBeenCalledWith([{ clientMsgId: 'm1', text: 'kept' }])
       expect(t.statuses.at(-1)).toEqual({ phase: 'failed', message: RECONNECT_FAILED_COPY })
       await vi.advanceTimersByTimeAsync(60_000)
       expect(t.sockets).toHaveLength(1)
@@ -323,24 +325,25 @@ describe('chat stream: cancel', () => {
     expect(t.deps.cancelTurns).not.toHaveBeenCalled()
   })
 
-  it('falls back to POST /turns/cancel when the socket stop goes unanswered', async () => {
+  it('falls back to POST /turns/cancel for the running turn when the socket stop goes unanswered', async () => {
     const t = await connected()
+    t.serve({ type: 'token', text: 'a', seq: 1, turn_id: 'turn-7' })
     t.stream.stop()
     await vi.advanceTimersByTimeAsync(STOP_FALLBACK_MS)
-    expect(t.deps.cancelTurns).toHaveBeenCalledWith('c1')
+    expect(t.deps.cancelTurns).toHaveBeenCalledWith('c1', ['turn-7'])
   })
 
   it('falls back at once when the runner is not there', async () => {
     const t = await connected()
     t.stream.stop()
     t.serve({ type: 'cancel_result', outcome: 'no_runner' })
-    expect(t.deps.cancelTurns).toHaveBeenCalledWith('c1')
+    expect(t.deps.cancelTurns).toHaveBeenCalledWith('c1', [])
   })
 
   it('stops over HTTP when there is no socket', async () => {
     const t = await connected()
     t.drop(CLOSE.normal)
     t.stream.stop()
-    expect(t.deps.cancelTurns).toHaveBeenCalledWith('c1')
+    expect(t.deps.cancelTurns).toHaveBeenCalledWith('c1', [])
   })
 })

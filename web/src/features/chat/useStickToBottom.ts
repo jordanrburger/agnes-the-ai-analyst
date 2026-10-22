@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 const NEAR_BOTTOM_PX = 80
 
-export const useStickToBottom = (contentKey: unknown) => {
+export const useStickToBottom = (contentKey: unknown, followKey: number) => {
   const ref = useRef<HTMLDivElement | null>(null)
   const [atBottom, setAtBottom] = useState(true)
 
@@ -18,6 +18,12 @@ export const useStickToBottom = (contentKey: unknown) => {
     el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
     setAtBottom(true)
   }, [])
+
+  const [followed, setFollowed] = useState(followKey)
+  if (followed !== followKey) {
+    setFollowed(followKey)
+    setAtBottom(true)
+  }
 
   useEffect(() => {
     const el = ref.current

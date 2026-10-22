@@ -61,7 +61,7 @@ export const ChatPage = ({ api, chatId, brand, viewer, onCreated }: ChatPageProp
     <div
       ref={viewport.ref}
       style={{ height: viewport.height }}
-      className="tw:flex tw:min-h-0 tw:flex-col"
+      className="tw:flex tw:min-h-0 tw:flex-col tw:overflow-hidden"
     >
       {session.loadError ? (
         <StateView state="not_found" message={session.loadError} />

@@ -36,7 +36,12 @@ export const AssistantMessage = ({
       <div className="tw:flex tw:flex-col tw:gap-3">
         {segments.map((segment, index) =>
           segment.kind === 'steps' ? (
-            <StepRun key={segment.key} parts={segment.parts} live={live} />
+            <StepRun
+              key={segment.key}
+              parts={segment.parts}
+              live={live}
+              recovered={segments.slice(index + 1).some((later) => later.kind === 'text')}
+            />
           ) : (
             <AnswerMarkdown
               key={segment.key}

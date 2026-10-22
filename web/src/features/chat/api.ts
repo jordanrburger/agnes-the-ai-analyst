@@ -23,11 +23,11 @@ export const chatApi = (api: ApiClient) => {
       const t = await unwrap(api.POST('/api/chat/sessions/{chat_id}/ticket', path(chatId)))
       return { wsUrl: t.ws_url, turnInFlight: t.turn_in_flight }
     },
-    cancel: async (chatId: string): Promise<void> => {
+    cancel: async (chatId: string, turnIds: string[]): Promise<void> => {
       await unwrap(
         api.POST('/api/chat/sessions/{chat_id}/turns/cancel', {
           ...path(chatId),
-          body: { turn_ids: [] },
+          body: { turn_ids: turnIds },
         }),
       )
     },
