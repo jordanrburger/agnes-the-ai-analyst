@@ -958,16 +958,12 @@ def _build_steps(data: dict | None, people: dict | None, access: dict | None) ->
                 else "No package has reached anyone besides admins yet."
             ),
             why=(
-                "Simulate a person to see the instance exactly as their groups leave it — the packages, "
+                "Open a person's page to see the instance exactly as their groups leave it — the packages, "
                 "tools and library they get — before they tell you something is missing."
             ),
             facts=[{"n": reached_people, "label": "reached"}],
-            # The Simulate LENS, not the Access workspace: Simulate is a real
-            # URL (`?lens=simulate`), and a CTA that says "Simulate a person"
-            # while landing on the grant editor is the one broken promise this
-            # step cannot afford — seeing it as they see it is its whole job.
-            href="/admin/access?lens=simulate",
-            cta="Simulate a person",
+            href="/admin/users",
+            cta="Check a person's access",
         )
     )
     return steps
