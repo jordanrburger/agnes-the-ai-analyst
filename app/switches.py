@@ -390,6 +390,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="maintainer_ops",
+        purpose="config",
+        config_keys=("features", "maintainer_ops"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="restart",
+        category="product",
+        editable=True,
+        description=(
+            "Aggregate operating numbers for the people who run the instance, readable without Admin: eight "
+            "tables named agnes_ops_* (LLM spend and errors, session outcomes, tool and action counts, extraction "
+            "runs, issue counts, active users, account counts) in a seeded agnes-ops data package, granted to a "
+            "seeded Maintainer group that starts with no members. They hold counts, sums and rates only: no "
+            "per-user row, no ids, no free text. Turning it off takes effect at once: nothing can query the tables, "
+            "admins included. Turning it on needs a restart, because the package, group and grant are seeded at "
+            "startup. Requires a Postgres-backed instance; on DuckDB the switch does nothing. The package and group "
+            "a previous run seeded stay and grant nothing while it is off."
+        ),
+    ),
+    Switch(
         name="onboarding",
         purpose="kill",
         config_keys=("features", "onboarding_enabled"),

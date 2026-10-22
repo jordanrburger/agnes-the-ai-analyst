@@ -1919,6 +1919,15 @@ FIELDS: dict[str, _Field] = {
         "and admin issues pages. Off by default. Also needs a support "
         "channel set up.",
     },
+    "features.maintainer_ops": {
+        "label": "Maintainer operating numbers",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "help": "Gives the Maintainer group aggregate operating numbers (spend, errors, "
+        "sessions, activity) with no per-user rows. Off by default. Needs a "
+        "Postgres-backed server. Turning it off takes effect at once; turning it on needs a restart.",
+    },
     "mcp.oauth_redirect_uri_allowlist": {
         "label": "Allowed MCP sign-in callbacks",
         "area": "integrations",

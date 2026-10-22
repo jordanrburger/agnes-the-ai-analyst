@@ -70,7 +70,7 @@ class InternalTable:
     registry_id: str
     source_table: str
     filter_column: str | None
-    filter_kind: str  # 'username' | 'user_id' | 'admin_only'
+    filter_kind: str
     display_name: str
     description: str
     legacy_username_column: str | None = None  # backward-compat OR fallback
@@ -504,6 +504,192 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "response_truncated": "True when this row's usage was recovered from bounded head/tail buffers after an oversized stream overflowed the full-body mirror — tokens and cost are still real, only the content summary was cut short.",
         },
     ),
+    InternalTable(
+        registry_id="agnes_ops_llm_daily",
+        source_table="ops_llm_daily",
+        filter_column=None,
+        filter_kind="aggregate",
+        display_name="Ops: LLM calls per day",
+        description=(
+            "Instance-wide LLM spend and errors, one row per UTC day, workload, purpose, model, "
+            "status and error type, over the last 90 days. An aggregate over every user: no "
+            "per-user, per-session or per-call row, no ids, no free text. Not scoped to the "
+            "caller; the agnes-ops grant decides who reads it. Postgres-backed instances only. "
+            "Server-side only; query with `agnes query`."
+        ),
+        column_descriptions={
+            "day": "UTC day the calls ended.",
+            "workload": "Coarse kind of work: chat, agent_api, builder, extraction, corporate_memory, …",
+            "purpose": "Fine-grained call-site label. Calls made for a person's own memory are folded into one `personal_memory` bucket.",
+            "model": "Model the caller asked for.",
+            "status": "ok or error.",
+            "error_type": "Error classification when status is error; NULL otherwise. `other` replaces any value that is not a short label.",
+            "calls": "Number of LLM calls in the bucket.",
+            "input_tokens": "Summed uncached input tokens.",
+            "output_tokens": "Summed output tokens.",
+            "cost_usd": "Summed USD cost as priced at write time.",
+            "p50_ms": "Median call latency in milliseconds; NULL when no call in the bucket measured it.",
+            "p95_ms": "95th percentile call latency in milliseconds; NULL when no call in the bucket measured it.",
+        },
+    ),
+    InternalTable(
+        registry_id="agnes_ops_sessions_daily",
+        source_table="ops_sessions_daily",
+        filter_column=None,
+        filter_kind="aggregate",
+        display_name="Ops: sessions per day",
+        description=(
+            "Instance-wide Claude Code and chat session outcomes, one row per UTC day, origin and "
+            "primary model, over the last 90 days. An aggregate over every user: no per-user or "
+            "per-session row, no ids, no paths. Not scoped to the caller; the agnes-ops grant "
+            "decides who reads it. Postgres-backed instances only. Server-side only; query with "
+            "`agnes query`."
+        ),
+        column_descriptions={
+            "day": "UTC day the sessions started.",
+            "origin": "Where the session ran: claude_code, web, slack, … `other` replaces any value that is not a short label.",
+            "model": "Model that served most of each session's turns.",
+            "sessions": "Number of sessions in the bucket.",
+            "user_messages": "Summed user prompts.",
+            "tool_calls": "Summed tool invocations.",
+            "tool_errors": "Summed tool invocations that returned an error.",
+            "mcp_calls": "Summed MCP tool calls.",
+            "input_tokens": "Summed uncached input tokens.",
+            "output_tokens": "Summed output tokens.",
+        },
+    ),
+    InternalTable(
+        registry_id="agnes_ops_actions_daily",
+        source_table="ops_actions_daily",
+        filter_column=None,
+        filter_kind="aggregate",
+        display_name="Ops: audited actions per day",
+        description=(
+            "Instance-wide audit-trail counts, one row per UTC day, action, result, client kind "
+            "and MCP target, over the last 90 days. An aggregate over every user: counts, a "
+            "distinct-account count and a latency percentile only. No account, resource, "
+            "parameter, IP or correlation id. Not scoped to the caller; the agnes-ops grant "
+            "decides who reads it. Postgres-backed instances only. Server-side only; query with "
+            "`agnes query`."
+        ),
+        column_descriptions={
+            "day": "UTC day the actions happened.",
+            "action": "Dotted action name from the audit catalog (e.g. query.local, mcp.tool_call).",
+            "result": "Outcome: success, denied, error:<type>, … `other` replaces any value that is not a short label.",
+            "client_kind": "Kind of caller credential: web session, PAT, scheduler, mcp, …",
+            "mcp_target": "For mcp.* actions, the tool the call targeted (`mcp_tool:<name>`) or `mcp_source` for a passthrough source call; NULL for every other action.",
+            "n": "Number of audited actions in the bucket.",
+            "distinct_users": "Number of distinct people (human accounts) behind those actions; service accounts and Agnes's own identities are not counted.",
+            "p95_ms": "95th percentile server-side duration in milliseconds; NULL when none was measured.",
+        },
+    ),
+    InternalTable(
+        registry_id="agnes_ops_active_users_daily",
+        source_table="ops_active_users_daily",
+        filter_column=None,
+        filter_kind="aggregate",
+        display_name="Ops: active users per day",
+        description=(
+            "Instance-wide daily activity, one row per UTC day and client kind, over the last 90 "
+            "days: how many distinct accounts did something and how many audited actions they "
+            "did. Counts only; no account is named. Not scoped to the caller; the agnes-ops grant "
+            "decides who reads it. Postgres-backed instances only. Server-side only; query with "
+            "`agnes query`."
+        ),
+        column_descriptions={
+            "day": "UTC day.",
+            "client_kind": "Kind of caller credential: web session, PAT, scheduler, mcp, …",
+            "active_users": "Distinct people (human accounts) with at least one audited action that day; service accounts and Agnes's own identities are not counted.",
+            "n": "Audited actions in the bucket.",
+        },
+    ),
+    InternalTable(
+        registry_id="agnes_ops_mcp_errors_daily",
+        source_table="ops_mcp_errors_daily",
+        filter_column=None,
+        filter_kind="aggregate",
+        display_name="Ops: tool events and errors per day",
+        description=(
+            "Instance-wide tool, skill, sub-agent and MCP event counts with their errors, one row "
+            "per UTC day, event type, tool and source, over the last 90 days. Chat messages are "
+            "excluded. Counts only: no session, user, path or argument. Not scoped to the "
+            "caller; the agnes-ops grant decides who reads it. Postgres-backed instances only. "
+            "Server-side only; query with `agnes query`."
+        ),
+        column_descriptions={
+            "day": "UTC day of the event.",
+            "event_type": "Kind of event: tool_use, slash_command, subagent, mcp_call, …",
+            "tool_name": "Tool invoked, when the event is a tool use; `other` replaces any value that is not a short label.",
+            "source": "Where the invoked item came from: curated | flea | builtin | server.",
+            "n": "Number of events in the bucket.",
+            "errors": "Events that returned an error.",
+        },
+    ),
+    InternalTable(
+        registry_id="agnes_ops_extraction_runs_daily",
+        source_table="ops_extraction_runs_daily",
+        filter_column=None,
+        filter_kind="aggregate",
+        display_name="Ops: extraction runs per day",
+        description=(
+            "Instance-wide extraction (crawl) run outcomes, one row per UTC day, status and phase, "
+            "over the last 90 days. Counts only: no connection, report, path or error text. Not "
+            "scoped to the caller; the agnes-ops grant decides who reads it. Postgres-backed "
+            "instances only. Server-side only; query with `agnes query`."
+        ),
+        column_descriptions={
+            "day": "UTC day the runs started.",
+            "status": "running | done | interrupted | failed.",
+            "phase": "Last observed phase: crawl | convert | anonymize | ingest | plan | finalizing.",
+            "runs": "Number of runs in the bucket.",
+        },
+    ),
+    InternalTable(
+        registry_id="agnes_ops_issues_daily",
+        source_table="ops_issues_daily",
+        filter_column=None,
+        filter_kind="aggregate",
+        display_name="Ops: reported issues per day",
+        description=(
+            "Instance-wide issue-report counts, one row per UTC day, status, surface and triage "
+            "category, over the last 90 days. Counts only: no title, body, reporter or page. Not "
+            "scoped to the caller; the agnes-ops grant decides who reads it. Postgres-backed "
+            "instances only. Server-side only; query with `agnes query`."
+        ),
+        column_descriptions={
+            "day": "UTC day the reports were filed.",
+            "status": "open | awaiting_customer | resolved.",
+            "source_surface": "web | cli | mcp — where the report was filed from.",
+            "external_category": "How the support tracker classified it at triage; NULL means no verdict yet. `other` replaces any value that is not a short label.",
+            "n": "Number of reports in the bucket.",
+        },
+    ),
+    InternalTable(
+        registry_id="agnes_ops_users_summary",
+        source_table="ops_users_summary",
+        filter_column=None,
+        filter_kind="aggregate",
+        display_name="Ops: account counts",
+        description=(
+            "One row of instance-wide account counts as of now: accounts, people, how many are "
+            "active, admins, newly created and recently pulled. Counts only; no account is named. "
+            "People means accounts people sign in as: service accounts and Agnes's own identities "
+            "are excluded from every figure except accounts_total. Not scoped to the caller; the "
+            "agnes-ops grant decides who reads it. Postgres-backed instances only. Server-side "
+            "only; query with `agnes query`."
+        ),
+        column_descriptions={
+            "accounts_total": "Every account row, service accounts and Agnes's own identities included.",
+            "persons": "Accounts a person signs in as.",
+            "active": "People whose account is active.",
+            "inactive": "People whose account is deactivated.",
+            "admins": "People in the Admin group.",
+            "new_7d": "People whose account was created in the last 7 days.",
+            "new_30d": "People whose account was created in the last 30 days.",
+            "pulled_7d": "People who ran `agnes pull` in the last 7 days.",
+            "with_data_packages": "People whose groups hold at least one data package grant.",
+        },
+    ),
 )
 
 INTERNAL_TABLES_BY_ID: dict[str, InternalTable] = {t.registry_id: t for t in INTERNAL_TABLES}
@@ -511,6 +697,11 @@ INTERNAL_TABLES_BY_ID: dict[str, InternalTable] = {t.registry_id: t for t in INT
 
 def is_internal_table(table_id: str) -> bool:
     return table_id in INTERNAL_TABLES_BY_ID
+
+
+def is_aggregate_table(table_id: str) -> bool:
+    table = INTERNAL_TABLES_BY_ID.get(table_id)
+    return table is not None and table.filter_kind == "aggregate"
 
 
 def internal_table_ids() -> tuple[str, ...]:
@@ -578,6 +769,8 @@ def build_filter_clause(table: InternalTable, user: dict[str, Any], is_admin: bo
     backfill.  Once all rows carry a non-NULL ``user_id`` the
     ``legacy_username_column`` field can be removed.
     """
+    if table.filter_kind == "aggregate":
+        return ""
     if is_admin:
         if table.owner_only_rows is None:
             return ""

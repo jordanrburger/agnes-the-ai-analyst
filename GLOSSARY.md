@@ -883,6 +883,14 @@ _Avoid_: Orphan subscription, phantom install
 A service account its instance's operator has marked so that an admin cannot deactivate it, delete it or remove it from a Group. Only its existence is protected: an admin can still change its tokens and what its Groups grant. Only someone with a shell on the host can set or clear the mark; no admin page, command or tool can.
 _Avoid_: Locked account, managed account, system account, immutable account
 
+**Maintainer**:
+A person or service account that runs an instance on its owner's behalf and reads its Ops Tables without being an admin. A Maintainer is a member of the Maintainer group, which an admin fills; membership gives no admin power and no access to anyone's rows.
+_Avoid_: Operator, support user, staff, ops user
+
+**Ops Tables**:
+The aggregate tables of instance-wide operating numbers a Maintainer reads: spend and errors, session outcomes, tool and action counts, extraction runs, issue counts, active people and account counts, per day over recent weeks. They hold counts, sums and rates, never a row about one person, session or document, and no one reads them through chat or an agent.
+_Avoid_: Admin tables, metrics tables, health tables, fleet tables
+
 **Membership Mode**:
 How a Group Source reads memberships: per user (ask the directory which groups each person is in) or per group (find the groups whose names start with a chosen prefix and read their members). Per user is the default.
 _Avoid_: Sync mode
