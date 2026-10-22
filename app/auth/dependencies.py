@@ -490,6 +490,11 @@ def _maybe_view_as(user: dict, conn: duckdb.DuckDBPyConnection) -> Optional[dict
     if not is_user_admin(ticket.viewer_user_id, conn):
         return None
 
+    from app.auth.view_as import viewer_still_permitted
+
+    if not viewer_still_permitted(ticket.viewer_user_id, ticket.target_user_id, conn):
+        return None
+
     from src.repositories import users_repo
 
     target = users_repo().get_by_id(ticket.target_user_id)

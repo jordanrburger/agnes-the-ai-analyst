@@ -30,6 +30,7 @@ from app.auth.access import is_user_admin, require_admin
 from src.request_memo import memoized
 from app.auth.dependencies import _get_db, get_current_user, get_optional_user
 from app.auth.read_scope import get_read_scope
+from app.auth.super_admin import guard_protected_account, require_transcript_access
 from app.instance_config import (
     feature_enabled,
     get_agent_profiles_enabled,
@@ -5607,6 +5608,7 @@ async def view_as_enter(
     next: str = Form(""),
     return_to: str = Form(""),
     user: dict = Depends(require_admin),
+    _transcripts: dict = Depends(require_transcript_access),
 ):
     """Begin a read-only view-as session for ``user_id``.
 
@@ -5648,6 +5650,7 @@ async def view_as_enter_json(
     request: Request,
     payload: ViewAsStartRequest,
     user: dict = Depends(require_admin),
+    _transcripts: dict = Depends(require_transcript_access),
 ):
     """Begin a read-only view-as session for ``user_id`` from the React admin pages.
 
@@ -5698,6 +5701,7 @@ def _begin_view_as(request: Request, user: dict, user_id: str, return_to: str) -
     target = users_repo().get_by_id(target_id)
     if not target:
         raise HTTPException(status_code=404, detail="User not found")
+    guard_protected_account(str(target["id"]), user)
     if not bool(target.get("active", True)):
         raise HTTPException(status_code=400, detail="view_as_inactive_user")
 
