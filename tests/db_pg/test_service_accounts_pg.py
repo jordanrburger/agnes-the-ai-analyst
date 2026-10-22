@@ -599,6 +599,7 @@ def test_protected_service_account_refuses_every_removal_until_released(tmp_path
     first = client.post(mint_url, json={"name": "first", "expires_in_days": 30}, headers=admin_headers).json()
     group = user_groups_repo().create(name="ops-bot-group")
     user_group_members_repo().add_member(sa["id"], group["id"], source="admin", added_by="admin1")
+    user_group_members_repo().add_member("analyst1", group["id"], source="admin", added_by="admin1")
 
     def audit_rows(action):
         rows, _ = audit_repo().query(action=action, limit=100)
@@ -634,6 +635,7 @@ def test_protected_service_account_refuses_every_removal_until_released(tmp_path
         "remove_from_group",
     }
     assert audit_rows("user.service_account_deactivate") == []
+    assert user_group_members_repo().count_members(group["id"]) == 2
     assert client.get("/auth/tokens", headers={"Authorization": f"Bearer {first['token']}"}).status_code == 200
 
     assert client.delete(f"/auth/admin/tokens/{first['id']}", headers=admin_headers).status_code == 204

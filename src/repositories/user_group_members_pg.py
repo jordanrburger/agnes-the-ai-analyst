@@ -336,7 +336,6 @@ class UserGroupMembersPgRepository:
     def delete_all_for_group(self, group_id: str) -> int:
         """Drop every membership row pointing at ``group_id``."""
         with self._engine.begin() as conn:
-            self._refuse_if_protected(conn, group_id=group_id)
             rows = conn.execute(
                 sa.text(
                     "DELETE FROM user_group_members m WHERE m.group_id = :g AND NOT EXISTS "
@@ -344,6 +343,7 @@ class UserGroupMembersPgRepository:
                 ),
                 {"g": group_id},
             ).all()
+            self._refuse_if_protected(conn, group_id=group_id)
         return len(rows)
 
     def list_groups_with_meta_for_user(self, user_id: str) -> List[Dict[str, Any]]:
