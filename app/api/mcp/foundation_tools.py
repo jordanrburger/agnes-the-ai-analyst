@@ -11446,6 +11446,8 @@ def register_foundation_tools(
         not an Editor. Mirrors ``GET /api/artifacts/{id}/comments`` and
         ``agnes artifact comments``.
         """
+        from src.artifacts.agent_access import COMMENT_UNTRUSTED_NOTICE, fence_comment_thread
+
         artifact_id = await _artifact_id(artifact_id)
         params: dict[str, Any] = {}
         if status is not None:
@@ -11464,7 +11466,15 @@ def register_foundation_tools(
                 timeout=30,
             )
             _raise_for_status_with_detail(r)
-            return r.json()
+            payload = r.json()
+        if isinstance(payload.get("data"), list):
+            payload = {
+                **payload,
+                "data": [fence_comment_thread(t) for t in payload["data"]],
+                "untrusted": True,
+                "notice": COMMENT_UNTRUSTED_NOTICE,
+            }
+        return payload
 
     @tool(read_only=True, title="Get Artifact Comment")
     async def artifact_comment_get(artifact_id: str, thread_id: str) -> dict:
@@ -11478,10 +11488,15 @@ def register_foundation_tools(
         Mirrors ``GET /api/artifacts/{id}/comments/{thread_id}`` and
         ``agnes artifact comments --thread <id>``.
         """
+        from src.artifacts.agent_access import COMMENT_UNTRUSTED_NOTICE, fence_comment_thread
+
         artifact_id = await _artifact_id(artifact_id)
-        return await _artifact_call(
+        thread = await _artifact_call(
             "get", f"/api/artifacts/{_path_segment(artifact_id)}/comments/{_path_segment(thread_id)}"
         )
+        if not isinstance(thread, dict):
+            return thread
+        return {**fence_comment_thread(thread), "untrusted": True, "notice": COMMENT_UNTRUSTED_NOTICE}
 
     # "comment" is not in _TITLE_VERBS — "add" is.
     @tool(read_only=False, title="Add Artifact Comment")

@@ -3092,6 +3092,15 @@ FIELDS: dict[str, _Field] = {
         "shortened, with a note saying so, before the chat model sees it.",
         "control": "toggle",
     },
+    "features.agent_artifact_reach": {
+        "label": "Agents reach their owner's artifacts",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "help": "An agent profile can read and comment on every artifact its owner can open, not only the ones it "
+        "published. A shared agent only reaches what both people can open.",
+        "control": "toggle",
+    },
     "features.chat_data_overview": {
         "label": "Start chats with a data overview",
         "area": "chat",
