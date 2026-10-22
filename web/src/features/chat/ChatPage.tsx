@@ -22,7 +22,12 @@ import { useComposerDraft } from './useComposerDraft'
 import { useComposerShortcuts } from './useComposerShortcuts'
 import { useIdlePrefetch } from './useIdlePrefetch'
 import { useViewportRest } from './useViewportRest'
+import { AutoNoted } from './AutoNoted'
+import { flushDeletes } from './userNotes'
+import type { Bootstrap } from '../../bootstrap'
 import { waitingOn } from './waitingOn'
+
+type UserMemory = NonNullable<Bootstrap['user_memory']>
 
 export interface ChatPageProps {
   api: ApiClient
@@ -31,6 +36,7 @@ export interface ChatPageProps {
   viewer: { name: string | undefined; email: string | undefined }
   embeddedAgent: string | null
   journeyMetrics: boolean
+  userMemory: UserMemory | undefined
   onCreated: (chatId: string) => void
   onNewChat: () => void
 }
@@ -44,6 +50,7 @@ export const ChatPage = ({
   viewer,
   embeddedAgent,
   journeyMetrics,
+  userMemory,
   onCreated,
   onNewChat,
 }: ChatPageProps) => {
@@ -111,6 +118,14 @@ export const ChatPage = ({
     }
     opened.current = chatId
   }, [chatId, journeys])
+
+  useEffect(() => () => flushDeletes(false), [chatId])
+
+  useEffect(() => {
+    const onHide = () => flushDeletes(true)
+    window.addEventListener('pagehide', onHide)
+    return () => window.removeEventListener('pagehide', onHide)
+  }, [])
 
   useEffect(() => {
     journeys.start('chat_load', 0)
@@ -329,11 +344,21 @@ export const ChatPage = ({
             decisionHandlers={{
               brand,
               client,
+              memory: userMemory?.on === true,
               onApproval: session.decide,
               onAnswer: session.answer,
               onDismiss: session.dismissQuestion,
             }}
           />
+          {!chatId && userMemory?.on && userMemory.agent_id && userMemory.auto_noted.length > 0 && (
+            <div className="tw:mx-auto tw:w-full tw:max-w-4xl tw:px-4 tw:pb-2">
+              <AutoNoted
+                notes={userMemory.auto_noted}
+                agentId={userMemory.agent_id}
+                client={client}
+              />
+            </div>
+          )}
           {session.line && (
             <div className="tw:mx-auto tw:w-full tw:max-w-4xl tw:px-4 tw:pb-2">
               <ChatNotice tone={session.line.tone}>{session.line.text}</ChatNotice>
@@ -342,7 +367,10 @@ export const ChatPage = ({
           <Composer
             value={draft.value}
             onValueChange={draft.setValue}
-            onSend={session.send}
+            onSend={(text) => {
+              flushDeletes(false)
+              session.send(text)
+            }}
             onStop={session.stop}
             onFocus={session.prewarm}
             onEscape={shortcuts.arm}

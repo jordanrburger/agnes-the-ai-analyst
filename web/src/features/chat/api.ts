@@ -11,6 +11,7 @@ export type TurnCancel = components['schemas']['TurnCancelResponse']
 export type ThreadView = components['schemas']['ThreadOut']
 export type SessionFiles = components['schemas']['SessionFilesResponse']
 export type RailConversation = components['schemas']['RailConversationOut']
+export type MemoryRow = components['schemas']['MemoryRow']
 export type JourneySample = components['schemas']['WebJourneySampleIn']
 
 export interface HistoryPage {
@@ -241,6 +242,29 @@ export const chatApi = (api: ApiClient) => {
           body,
         }),
       ),
+    memories: async (agentId: string): Promise<MemoryRow[]> =>
+      (
+        await call(
+          api.GET('/api/v1/agents/{agent_id}/memories', {
+            params: { path: { agent_id: agentId } },
+          }),
+        )
+      ).data,
+    memoryAction: (agentId: string, memoryId: string, action: string, content?: string) =>
+      call(
+        api.PATCH('/api/v1/agents/{agent_id}/memories/{memory_id}', {
+          params: { path: { agent_id: agentId, memory_id: memoryId } },
+          body: { action, ...(content !== undefined ? { content } : {}) },
+        }),
+      ),
+    deleteMemory: async (agentId: string, memoryId: string, keepalive = false): Promise<void> => {
+      const { response } = await api.DELETE('/api/v1/agents/{agent_id}/memories/{memory_id}', {
+        params: { path: { agent_id: agentId, memory_id: memoryId } },
+        keepalive,
+      })
+      if (!response.ok && response.status !== 404)
+        throw new ApiError(`${response.status} ${response.statusText}`, response.status)
+    },
     agents: async (): Promise<PickerAgent[]> => {
       const body: unknown = await call(
         api.GET('/api/v1/agents', { params: { query: { runnable: true, view: 'picker' } } }),

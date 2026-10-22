@@ -7,6 +7,7 @@ import { QuestionDecisionView } from './QuestionDecisionView'
 export interface DecisionHandlers {
   brand: string
   client: ChatApi
+  memory: boolean
   onApproval: (requestId: string, decision: 'allow' | 'deny') => void
   onAnswer: (requestId: string, answers: Record<string, string>) => void
   onDismiss: (requestId: string) => void

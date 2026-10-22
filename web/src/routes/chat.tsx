@@ -29,6 +29,7 @@ function ChatRoute() {
       viewer={{ name: user.name ?? undefined, email: user.email ?? undefined }}
       embeddedAgent={embedded === true ? (agent ?? null) : null}
       journeyMetrics={bootstrap.web_journey_metrics === true}
+      userMemory={bootstrap.user_memory}
       onCreated={(id) => void navigate({ search: { session: id }, replace: true })}
       onNewChat={() => void navigate({ search: {} })}
     />

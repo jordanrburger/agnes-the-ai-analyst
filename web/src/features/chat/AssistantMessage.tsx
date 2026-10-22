@@ -1,6 +1,8 @@
 import { MessageBubble } from '@keboola/design'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { AgentQuestionCard } from './AgentQuestionCard'
+import { notesOf } from './userNotes'
+import { UserNoteLine } from './UserNoteLine'
 import { AnswerFooter, type SendFeedback } from './AnswerFooter'
 import { AnswerMarkdown } from './AnswerMarkdown'
 import { DecisionView, type DecisionHandlers } from './DecisionView'
@@ -82,6 +84,11 @@ export const AssistantMessage = ({
             />
           )
         })}
+        {decisionHandlers.memory &&
+          !live &&
+          notesOf(message).map((note) => (
+            <UserNoteLine key={note.id} note={note} client={decisionHandlers.client} />
+          ))}
         {message.agentQuestion && (
           <AgentQuestionCard question={message.agentQuestion} client={decisionHandlers.client} />
         )}

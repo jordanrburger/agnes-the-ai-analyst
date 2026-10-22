@@ -65,6 +65,14 @@ export const BootstrapSchema = z.object({
   news: z.boolean().optional(),
   graph: z.boolean().optional(),
   web_journey_metrics: z.boolean().optional(),
+  user_memory: z
+    .object({
+      on: z.boolean(),
+      notes: z.number(),
+      agent_id: z.string().nullable(),
+      auto_noted: z.array(z.object({ id: z.string(), content: z.string() })),
+    })
+    .optional(),
 })
 
 export type Bootstrap = z.infer<typeof BootstrapSchema>
