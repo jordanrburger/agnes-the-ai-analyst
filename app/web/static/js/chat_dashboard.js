@@ -555,6 +555,19 @@ function _clearSuggestionFailure() {
 let _lastStarters = null;
 let _lastState = null;
 let _lastProvenance = true;
+let _lastNamed = false;
+let _chatStarters = null;
+
+export const CHAT_STARTERS_EVENT = "agnes:chat-starters";
+
+function _adoptChatStarters(items) {
+  _chatStarters = Array.isArray(items) ? items.filter((item) => item && typeof item.label === "string" && item.label.trim()) : null;
+}
+
+document.addEventListener(CHAT_STARTERS_EVENT, (e) => {
+  _adoptChatStarters(e.detail && e.detail.items);
+  updateDashboardSuggestions(null);
+});
 
 export function updateDashboardSuggestions(sessions, agentStarters, opts) {
   // STICKY. Two other callers repaint this row without knowing anything about
@@ -572,6 +585,7 @@ export function updateDashboardSuggestions(sessions, agentStarters, opts) {
   // Whether the per-row "from X" is worth printing — false when the reach line
   // above already names the one source everything came from (see chat.js).
   if (opts && "provenance" in opts) _lastProvenance = opts.provenance !== false;
+  if (opts && "named" in opts) _lastNamed = !!opts.named;
   const section = $("rdb-actions");
   const list = $("rdb-actions-list");
   if (!section || !list) return; // topnav, or dashboard markup not on this page
@@ -602,6 +616,16 @@ export function updateDashboardSuggestions(sessions, agentStarters, opts) {
     // Nothing this reader can reach, whichever agent is selected: the only
     // answerable questions left are about the product.
     actions = zeroInstanceActions(isAdmin);
+  } else if (!_lastNamed && _chatStarters && _chatStarters.length) {
+    actions = _chatStarters.map((item) => ({
+      id: `chat-starter-${item.id}`,
+      kind: "prompt",
+      title: item.label,
+      reason: item.reason || "",
+      icon: ICONS.chat,
+      available: true,
+      prompt: item.label,
+    }));
   } else if (starters.length) {
     actions = starters.map((s, i) => {
       const text = s.text;
@@ -650,6 +674,7 @@ export function initChatDashboard({ submitPrompt, fillComposer, capabilities, st
   _submitPrompt = submitPrompt;
   _fillComposer = fillComposer || null;
   _capabilities = capabilities || null;
+  if (window.agnesChatStarters) _adoptChatStarters(window.agnesChatStarters);
   fixGreeting();
   // Seed from the embedded default block, not from nothing.
   //

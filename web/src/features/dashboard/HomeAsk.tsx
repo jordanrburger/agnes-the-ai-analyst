@@ -8,16 +8,10 @@ import { toast } from '../../patterns/toast'
 export { askInChat }
 import { type HomeSummary, type homeDashboardApi } from './api'
 import { useLivePins } from './livePins'
-import {
-  agentResults,
-  dayOrder,
-  isResumableChat,
-  personalSuggestions,
-  type DaySignals,
-  type LastChat,
-} from './model'
+import { agentResults, type DaySignals } from './model'
+import { pickStarters, PROMPTS_SHOWN, RECENT_CHATS_KEY, recentChats } from './starters'
 
-export const PROMPTS_SHOWN = 3
+export { PROMPTS_SHOWN, RECENT_CHATS_KEY, recentChats }
 
 const MAX_FILES = 8
 
@@ -56,26 +50,7 @@ const TOOLS: { id: ChatTool; label: string; hint: string; icon: ReactNode }[] = 
   },
 ]
 
-declare global {
-  interface Window {
-    agnesSessionsSeen?: { at: number; promise: Promise<unknown> } | null
-  }
-}
-
-const RAIL_WAIT_MS = 800
-
 const DAY_WAIT_MS = 4_000
-
-export const RECENT_CHATS_KEY = ['home-dashboard', 'recent-chats'] as const
-
-export async function recentChats(): Promise<LastChat[]> {
-  if (!window.agnesSessionsSeen) await new Promise((done) => setTimeout(done, RAIL_WAIT_MS))
-  const seen = window.agnesSessionsSeen
-  if (!seen) return []
-  const list = await seen.promise.catch(() => null)
-  if (!Array.isArray(list)) return []
-  return (list as LastChat[]).filter(isResumableChat)
-}
 
 export function Composer({
   brand,
@@ -163,25 +138,20 @@ export function Composer({
     return () => clearTimeout(timer)
   }, [])
   const chats = useQuery({ queryKey: RECENT_CHATS_KEY, queryFn: recentChats })
-  const personal: AskSuggestion[] = personalSuggestions({
+  const starters = pickStarters({
     pins: pins.pins,
     results: agentResults(summary.schedules),
     chats: chats.data ?? [],
     day,
+    generic: generic.data ?? [],
   })
-  const fallback: AskSuggestion[] = dayOrder(generic.data ?? []).map((item) => ({
-    id: item.id,
-    label: item.label,
-    reason: item.description || 'Suggested',
-    tone: 'neutral',
-  }))
   const waiting =
     !pins.settled ||
     chats.isPending ||
-    (generic.isPending && personal.length < PROMPTS_SHOWN) ||
+    (generic.isPending && starters.length < PROMPTS_SHOWN) ||
     (!!day?.pending && !patience)
   const [shown, setShown] = useState<AskSuggestion[] | null>(null)
-  if (!shown && !waiting) setShown([...personal, ...fallback].slice(0, PROMPTS_SHOWN))
+  if (!shown && !waiting) setShown(starters)
   return (
     <div ref={box} className="tw:contents">
       <AskBar

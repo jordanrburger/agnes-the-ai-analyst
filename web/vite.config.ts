@@ -45,6 +45,7 @@ export default defineConfig({
         'agent-avatar': 'src/islands/agent-avatar/main.ts',
         'thinking-orb': 'src/islands/thinking-orb/main.tsx',
         'ask-anywhere': 'src/islands/ask-anywhere/main.ts',
+        'chat-starters': 'src/islands/chat-starters/main.ts',
         'run-cards': 'src/islands/run-cards/main.tsx',
         'agent-panel': 'src/islands/agent-panel/main.tsx',
       },
