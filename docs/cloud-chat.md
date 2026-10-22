@@ -1053,6 +1053,15 @@ deployment works once the host is in its `EGRESS_ALLOW_HOSTS`.
 
 ### Configuration
 
+The chat runtime reads its `chat:` section only from the admin overlay,
+`${STATE_DIR}/instance.yaml` (default `${DATA_DIR}/state/instance.yaml`).
+Unlike the rest of the app, it does not merge in the static
+`CONFIG_DIR/instance.yaml`, so a `chat:` block placed there is ignored and every
+`docker_*` key below runs on its default. When `provider: docker` is on and the
+overlay has no `chat:` section, startup logs a warning naming the path it
+read, the defaults in effect and, if the static file has a `chat:` section,
+that it was not read.
+
 ```yaml
 chat:
   enabled: true
@@ -1245,11 +1254,21 @@ server-side behind the broker, and per-session tickets arrive over stdin.
   of `chat.concurrency_per_user`; a spawn past it fails rather than
   oversubscribing the host.
 - Leftover containers from a crashed gateway are reconciled by ownership label
-  at gateway start and on the reaper tick. Only containers on this instance's
-  `chat.docker_network` (or its internal sibling) count as this instance's, so
-  two Agnes stacks sharing one Docker daemon need different networks. Each
-  stack destroys the other's running sandboxes when they share a network, and
-  so does any stack older than this network check, whatever its network.
+  at gateway start and on the reaper tick. The sweep removes only containers
+  this instance spawned: every sandbox carries an `agnes.instance` label with
+  the instance id (`instance.id`, else `AGNES_INSTANCE_ID`, else the id
+  persisted in `${STATE_DIR}/.instance_id`), and only containers on this
+  instance's `chat.docker_network` (or its internal sibling) are considered.
+  Two instances on one Docker daemon, even on the same `docker_network`,
+  therefore never sweep each other's sandboxes, though they share the
+  `docker_max_total_sandboxes` count for that network. A stack on an older
+  release still destroys the other stacks' sandboxes on its network (any
+  stack older than the network check does so on every network), so give such
+  stacks different networks until all of them are upgraded. A container
+  without the label, from a release before it existed, is never swept; remove
+  such leftovers with `docker rm`. The id is read once per process, so a
+  changed `instance.id` takes effect at the next restart, and the sandboxes
+  spawned under the old id are then unsweepable in the same way.
 
 ## kai-agent provider (embedded turn engine)
 
