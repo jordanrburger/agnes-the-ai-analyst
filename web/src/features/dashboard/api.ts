@@ -1,6 +1,6 @@
 import type { ApiClient } from '../../api/client'
 import { apiErrorCode } from '../../api/errorMessages'
-import { unwrap } from '../../api/errors'
+import { ApiError, unwrap } from '../../api/errors'
 import type { components } from '../../api/schema'
 import type { ScheduleRow } from '../agent-schedules/types'
 import type { AgentIndexRow } from '../agents-list/model'
@@ -58,23 +58,40 @@ const unlessOff =
 
 const retryOnce = <T>(request: () => Promise<T>): Promise<T> => request().catch(() => request())
 
+const agentsOff = (error: unknown) =>
+  error instanceof ApiError &&
+  typeof error.detail === 'object' &&
+  error.detail !== null &&
+  (error.detail as { kind?: unknown }).kind === 'agent_profiles_disabled'
+
 export function homeDashboardApi(api: ApiClient, features: HomeFeatures = ALL_FEATURES) {
   const artifacts = <T>(request: () => Promise<T>, fallback: T): Promise<T> =>
     features.artifacts ? request().catch(unlessOff(fallback)) : Promise.resolve(fallback)
+  const agents = async <T>(request: () => Promise<T>, fallback: T): Promise<T> => {
+    if (!features.agents) return fallback
+    try {
+      return await retryOnce(request)
+    } catch (error) {
+      if (agentsOff(error)) return fallback
+      throw error
+    }
+  }
   return {
     features,
-    agents: async (): Promise<AgentIndexRow[]> =>
-      (await retryOnce(() => unwrap(api.GET('/api/v1/agents/index')))).agents,
-    schedules: async (): Promise<ScheduleRow[]> =>
-      (
-        await retryOnce(() =>
-          unwrap(
-            api.GET('/api/v1/agent-schedules', {
-              params: { query: { include_last_success: true } },
-            }),
-          ),
-        )
-      ).data,
+    agents: (): Promise<AgentIndexRow[]> =>
+      agents(async () => (await unwrap(api.GET('/api/v1/agents/index'))).agents, []),
+    schedules: (): Promise<ScheduleRow[]> =>
+      agents(
+        async () =>
+          (
+            await unwrap(
+              api.GET('/api/v1/agent-schedules', {
+                params: { query: { include_last_success: true } },
+              }),
+            )
+          ).data,
+        [],
+      ),
     connections: async (): Promise<ConnectionSource[]> =>
       (await retryOnce(() => unwrap(api.GET('/api/me/connections', { params: { query: {} } }))))
         .sources,
