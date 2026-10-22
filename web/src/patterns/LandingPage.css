@@ -1415,8 +1415,13 @@
   display: block;
   width: 100%;
   height: 100%;
-  object-fit: cover;
-  object-position: left top;
+  object-fit: contain;
+  object-position: center;
+}
+
+:root[data-theme='dark'] .landing-artifact__media > img,
+:root[data-theme='dark'] .artifact-cover-image {
+  filter: brightness(0.85);
 }
 
 .landing-artifact__body {
