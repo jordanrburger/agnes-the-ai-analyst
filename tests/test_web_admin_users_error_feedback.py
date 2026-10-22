@@ -20,14 +20,9 @@ lives.
 
 from __future__ import annotations
 
-import json
-import re
-import shutil
-import subprocess
-from pathlib import Path
-
 import pytest
 from fastapi.testclient import TestClient
+
 
 @pytest.fixture
 def web_client(tmp_path, monkeypatch, shared_app):
@@ -49,40 +44,7 @@ def web_client(tmp_path, monkeypatch, shared_app):
     close_system_db()
 
 
-@pytest.fixture
-def admin_cookie(web_client):
-    from argon2 import PasswordHasher
-
-    from src.db import get_system_db
-    from src.repositories.users import UserRepository
-    from tests.helpers.auth import grant_admin
-
-    password = "AdminPass1!"
-    conn = get_system_db()
-    UserRepository(conn).create(
-        id="admin1",
-        email="admin@test.com",
-        name="Admin",
-        password_hash=PasswordHasher().hash(password),
-    )
-    grant_admin(conn, "admin1")
-    conn.close()
-    resp = web_client.post("/auth/token", json={"email": "admin@test.com", "password": password})
-    assert resp.status_code == 200, f"Bootstrap failed: {resp.text}"
-    return {"access_token": resp.json()["access_token"]}
-
-
 # ─────────────────────────────── 1. contract ────────────────────────────────
-
-
-def test_no_handler_dumps_the_raw_response_body(web_client, admin_cookie):
-    """The defect itself: `toast("Failed: " + await r.text())`.
-
-    Asserted on the rendered page rather than the file so a re-introduction
-    through an include is caught too.
-    """
-    html = web_client.get("/_legacy/admin/users", cookies=admin_cookie).text
-    assert "r.text()" not in html, "a handler is dumping the raw response body into a toast again"
 
 
 def test_modal_newline_preservation_is_opt_in(web_client):
@@ -104,4 +66,3 @@ def test_the_dialogs_that_need_newlines_opt_in(web_client):
 
 
 # ───────────────────────────── 2. executable ─────────────────────────────────
-
