@@ -456,8 +456,13 @@ def test_signed_link_serves_bytes_with_no_authorization_header(env):
 def test_a_link_minted_with_a_pat_dies_with_that_pat(env):
     from src.repositories import access_token_repo
 
-    _install_producing_turn(env)
-    session_id = _ask_sync(env)["session_id"]
+    from app.chat.workdir import session_dir_for
+
+    session_id = SYNC_SESSION
+    env["repo"].add(session_id, user_email=OWNER_EMAIL, agent_id=env["agent_id"])
+    outputs = session_dir_for(OWNER_EMAIL, session_id) / "outputs"
+    outputs.mkdir(parents=True, exist_ok=True)
+    (outputs / "deck.pptx").write_bytes(LARGE_BYTES)
     pat_id = str(uuid.uuid4())
     pat = create_access_token("owner1", OWNER_EMAIL, token_id=pat_id, typ="pat")
     access_token_repo().create(
