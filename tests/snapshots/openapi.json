@@ -55177,6 +55177,95 @@
         "title": "MemoryProposalListResponse",
         "type": "object"
       },
+      "MemoryProposalMergeIn": {
+        "additionalProperties": false,
+        "properties": {
+          "expected_other_statement": {
+            "description": "The other proposal's statement as the reviewer saw it; a different one is a 409.",
+            "maxLength": 4000,
+            "title": "Expected Other Statement",
+            "type": "string"
+          },
+          "expected_statement": {
+            "description": "This proposal's statement as the reviewer saw it; a different one is a 409.",
+            "maxLength": 4000,
+            "title": "Expected Statement",
+            "type": "string"
+          },
+          "other_id": {
+            "description": "The proposal merged into this one; it closes as merged.",
+            "maxLength": 200,
+            "title": "Other Id",
+            "type": "string"
+          },
+          "statement": {
+            "description": "The combined statement this proposal keeps.",
+            "maxLength": 4000,
+            "title": "Statement",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "other_id",
+          "statement",
+          "expected_statement",
+          "expected_other_statement"
+        ],
+        "title": "MemoryProposalMergeIn",
+        "type": "object"
+      },
+      "MemoryProposalMergeOut": {
+        "properties": {
+          "checks": {
+            "enum": [
+              "queued",
+              "waiting",
+              "budget_spent",
+              "disabled"
+            ],
+            "title": "Checks",
+            "type": "string"
+          },
+          "merged": {
+            "description": "The id of the proposal now closed as merged.",
+            "title": "Merged",
+            "type": "string"
+          },
+          "moved_evidence": {
+            "description": "Evidence rows moved over; rows this proposal already had are not repeated.",
+            "title": "Moved Evidence",
+            "type": "integer"
+          },
+          "proposal": {
+            "$ref": "#/components/schemas/MemoryProposalOut"
+          },
+          "retired_checks": {
+            "title": "Retired Checks",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "proposal",
+          "merged",
+          "moved_evidence",
+          "retired_checks",
+          "checks"
+        ],
+        "title": "MemoryProposalMergeOut",
+        "type": "object"
+      },
       "MemoryProposalOut": {
         "properties": {
           "action": {
@@ -55203,6 +55292,12 @@
             "default": false,
             "description": "Whether the signed-in reviewer may reject this proposal: an admin, the owner of the metric a semantic-layer finding is about, or a curator of every domain it names.",
             "title": "Can Decide",
+            "type": "boolean"
+          },
+          "can_merge": {
+            "default": false,
+            "description": "Whether the signed-in reviewer may merge this proposal with another open one of the same domains and scope: a waiting memory `create` or `update` they may decide, while proposal merging is on.",
+            "title": "Can Merge",
             "type": "boolean"
           },
           "check_wait": {
@@ -55369,6 +55464,26 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "merged_from": {
+            "description": "Ids of the proposals a reviewer merged into this one, oldest first.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Merged From",
+            "type": "array"
+          },
+          "merged_into": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a proposal closed as `merged`: the id of the proposal that now holds its knowledge.",
+            "title": "Merged Into"
           },
           "original_statement": {
             "anyOf": [
@@ -55567,6 +55682,12 @@
             "title": "Can Decide",
             "type": "boolean"
           },
+          "can_merge": {
+            "default": false,
+            "description": "Whether the signed-in reviewer may merge this proposal with another open one of the same domains and scope: a waiting memory `create` or `update` they may decide, while proposal merging is on.",
+            "title": "Can Merge",
+            "type": "boolean"
+          },
           "check_wait": {
             "anyOf": [
               {
@@ -55708,6 +55829,26 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "merged_from": {
+            "description": "Ids of the proposals a reviewer merged into this one, oldest first.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Merged From",
+            "type": "array"
+          },
+          "merged_into": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a proposal closed as `merged`: the id of the proposal that now holds its knowledge.",
+            "title": "Merged Into"
           },
           "original_statement": {
             "anyOf": [
@@ -165879,7 +166020,8 @@
                     "unverified",
                     "verified",
                     "rejected",
-                    "applied"
+                    "applied",
+                    "merged"
                   ],
                   "type": "string"
                 },
@@ -166222,6 +166364,81 @@
           }
         },
         "summary": "Request Memory Proposal Evaluation",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/api/memory/proposals/{proposal_id}/merge": {
+      "post": {
+        "description": "Merge another waiting memory proposal into this one, which keeps the given combined statement.\n\nFor two proposals that state one piece of knowledge, such as a recipe and its caveat. Needs a person's\ncredential and the right to decide both: an admin, or a curator of every domain they name. Both must be waiting\nmemory proposals that are not being checked (`409 proposal_evaluating`, `409 proposal_not_open`), name the same\ndomains (`422 different_domains`) and the same scope (`422 different_scope`), and be the same action on the\nsame target: two `create`s, or two `update`s of one item, neither naming a contradicted item\n(`422 not_mergeable`). This proposal keeps both\nevidence sets and the reviewer's statement, goes back to `drafted` with the checks drafted for the old\nstatement retired, and its checks are requested as after an edit (`checks`). The other proposal closes as\n`merged` with `merged_into` naming this one, so it is never approved or delivered. `expected_statement` and\n`expected_other_statement` are what the reviewer saw; a different current one is `409 statement_changed`.\n`404 proposal_merge_disabled` while proposal merging is off.",
+        "operationId": "merge_memory_proposal_api_memory_proposals__proposal_id__merge_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "title": "Proposal Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryProposalMergeIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryProposalMergeOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Merge Memory Proposal",
         "tags": [
           "memory"
         ]

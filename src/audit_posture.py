@@ -780,6 +780,7 @@ POSTURE: dict[str, str] = {
     "POST /api/memory/items/{item_id}/retire": "memory.item_retire",
     "PUT /api/memory/proposals/{proposal_id}/statement": "memory.proposal_statement_edited",
     "POST /api/memory/proposals/{proposal_id}/retargeting": "memory.proposal_retargeted",
+    "POST /api/memory/proposals/{proposal_id}/merge": "memory.proposals_merged",
     "POST /api/memory/proposals/{proposal_id}/promotion": "memory.source_gap_promoted",
     "POST /api/memory/open-questions/{question_id}/answer": "memory.open_question_answered",
     "PUT /api/memory/open-questions/{question_id}/dismissal": "memory.open_question_dismissed",

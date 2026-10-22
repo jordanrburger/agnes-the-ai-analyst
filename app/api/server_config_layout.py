@@ -3884,6 +3884,15 @@ FIELDS: dict[str, _Field] = {
         "once its memory check passes.",
         "control": "toggle",
     },
+    "corporate_memory_v2.proposal_merge": {
+        "label": "Merge related memory proposals",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Keep one piece of knowledge in one proposal: combine a caveat into the open proposal on the same "
+        "task, and let reviewers merge two waiting proposals of one domain.",
+        "control": "toggle",
+    },
     "corporate_memory_v2.check_daily_budget_usd": {
         "label": "Memory check budget per day",
         "area": "knowledge",

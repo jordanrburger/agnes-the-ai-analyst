@@ -22948,6 +22948,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/memory/proposals/{proposal_id}/merge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Merge Memory Proposal
+         * @description Merge another waiting memory proposal into this one, which keeps the given combined statement.
+         *
+         *     For two proposals that state one piece of knowledge, such as a recipe and its caveat. Needs a person's
+         *     credential and the right to decide both: an admin, or a curator of every domain they name. Both must be waiting
+         *     memory proposals that are not being checked (`409 proposal_evaluating`, `409 proposal_not_open`), name the same
+         *     domains (`422 different_domains`) and the same scope (`422 different_scope`), and be the same action on the
+         *     same target: two `create`s, or two `update`s of one item, neither naming a contradicted item
+         *     (`422 not_mergeable`). This proposal keeps both
+         *     evidence sets and the reviewer's statement, goes back to `drafted` with the checks drafted for the old
+         *     statement retired, and its checks are requested as after an edit (`checks`). The other proposal closes as
+         *     `merged` with `merged_into` naming this one, so it is never approved or delivered. `expected_statement` and
+         *     `expected_other_statement` are what the reviewer saw; a different current one is `409 statement_changed`.
+         *     `404 proposal_merge_disabled` while proposal merging is off.
+         */
+        post: operations["merge_memory_proposal_api_memory_proposals__proposal_id__merge_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/memory/proposals/{proposal_id}/promotion": {
         parameters: {
             query?: never;
@@ -51479,6 +51511,52 @@ export interface components {
                 [key: string]: number;
             };
         };
+        /** MemoryProposalMergeIn */
+        MemoryProposalMergeIn: {
+            /**
+             * Expected Other Statement
+             * @description The other proposal's statement as the reviewer saw it; a different one is a 409.
+             */
+            expected_other_statement: string;
+            /**
+             * Expected Statement
+             * @description This proposal's statement as the reviewer saw it; a different one is a 409.
+             */
+            expected_statement: string;
+            /**
+             * Other Id
+             * @description The proposal merged into this one; it closes as merged.
+             */
+            other_id: string;
+            /**
+             * Statement
+             * @description The combined statement this proposal keeps.
+             */
+            statement: string;
+            /** Title */
+            title?: string | null;
+        };
+        /** MemoryProposalMergeOut */
+        MemoryProposalMergeOut: {
+            /**
+             * Checks
+             * @enum {string}
+             */
+            checks: "queued" | "waiting" | "budget_spent" | "disabled";
+            /**
+             * Merged
+             * @description The id of the proposal now closed as merged.
+             */
+            merged: string;
+            /**
+             * Moved Evidence
+             * @description Evidence rows moved over; rows this proposal already had are not repeated.
+             */
+            moved_evidence: number;
+            proposal: components["schemas"]["MemoryProposalOut"];
+            /** Retired Checks */
+            retired_checks: number;
+        };
         /** MemoryProposalOut */
         MemoryProposalOut: {
             /** Action */
@@ -51496,6 +51574,12 @@ export interface components {
              * @default false
              */
             can_decide: boolean;
+            /**
+             * Can Merge
+             * @description Whether the signed-in reviewer may merge this proposal with another open one of the same domains and scope: a waiting memory `create` or `update` they may decide, while proposal merging is on.
+             * @default false
+             */
+            can_merge: boolean;
             check_wait?: components["schemas"]["MemoryCheckWaitOut"] | null;
             /** Conflict Item Ids */
             conflict_item_ids: string[];
@@ -51554,6 +51638,16 @@ export interface components {
             gap_kind?: ("fix" | "knowledge") | null;
             /** Id */
             id: string;
+            /**
+             * Merged From
+             * @description Ids of the proposals a reviewer merged into this one, oldest first.
+             */
+            merged_from?: string[];
+            /**
+             * Merged Into
+             * @description For a proposal closed as `merged`: the id of the proposal that now holds its knowledge.
+             */
+            merged_into?: string | null;
             /**
              * Original Statement
              * @description The statement as first proposed, kept once a reviewer has changed it (by editing it or by approving with a different one). Returned only by the detail answers an admin reads: never in a list, to a curator or metric owner, or in the approved item. Deleted when the editor discards it.
@@ -51618,6 +51712,12 @@ export interface components {
              * @default false
              */
             can_decide: boolean;
+            /**
+             * Can Merge
+             * @description Whether the signed-in reviewer may merge this proposal with another open one of the same domains and scope: a waiting memory `create` or `update` they may decide, while proposal merging is on.
+             * @default false
+             */
+            can_merge: boolean;
             check_wait?: components["schemas"]["MemoryCheckWaitOut"] | null;
             /** Conflict Item Ids */
             conflict_item_ids: string[];
@@ -51667,6 +51767,16 @@ export interface components {
             gap_kind?: ("fix" | "knowledge") | null;
             /** Id */
             id: string;
+            /**
+             * Merged From
+             * @description Ids of the proposals a reviewer merged into this one, oldest first.
+             */
+            merged_from?: string[];
+            /**
+             * Merged Into
+             * @description For a proposal closed as `merged`: the id of the proposal that now holds its knowledge.
+             */
+            merged_into?: string | null;
             /**
              * Original Statement
              * @description The statement as first proposed, kept once a reviewer has changed it (by editing it or by approving with a different one). Returned only by the detail answers an admin reads: never in a list, to a curator or metric owner, or in the approved item. Deleted when the editor discards it.
@@ -111785,7 +111895,7 @@ export interface operations {
     list_memory_proposals_api_memory_proposals_get: {
         parameters: {
             query?: {
-                status?: ("open" | "drafted" | "evaluating" | "unverified" | "verified" | "rejected" | "applied") | null;
+                status?: ("open" | "drafted" | "evaluating" | "unverified" | "verified" | "rejected" | "applied" | "merged") | null;
                 limit?: number;
                 cursor?: string | null;
                 q?: string | null;
@@ -111952,6 +112062,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MemoryEvaluationQueuedOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    merge_memory_proposal_api_memory_proposals__proposal_id__merge_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                proposal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemoryProposalMergeIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryProposalMergeOut"];
                 };
             };
             /** @description Not authenticated */

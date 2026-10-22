@@ -5511,6 +5511,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "approval_policy are not consulted. Everything else still waits for a person."
             ),
         },
+        "proposal_merge": {
+            "kind": "bool",
+            "default": False,
+            "hint": (
+                "Keep one piece of knowledge in one proposal: combine knowledge about the same task into the "
+                "open proposal of the same domain and scope, and let reviewers merge two waiting proposals."
+            ),
+        },
     },
     "wallet": {
         "enabled": {

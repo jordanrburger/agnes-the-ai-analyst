@@ -19,6 +19,7 @@ export const STATUS_LABELS: Record<string, string> = {
   verified: 'Waiting',
   applied: 'Applied',
   rejected: 'Rejected',
+  merged: 'Merged',
 }
 
 export const ACTION_LABELS: Record<string, string> = {
@@ -75,7 +76,7 @@ const REVIEWER_KIND = 'reviewer'
 
 export function statusColor(status: string): BadgeColor {
   if (status === 'applied') return 'green-inverse'
-  if (status === 'rejected') return 'gray-inverse'
+  if (status === 'rejected' || status === 'merged') return 'gray-inverse'
   return 'orange-inverse'
 }
 

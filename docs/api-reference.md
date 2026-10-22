@@ -8620,6 +8620,7 @@ the page is `/settings/profile`.
 - /api/memory/proposals
 - /api/memory/proposals/{proposal_id}
 - /api/memory/proposals/{proposal_id}/evaluations
+- /api/memory/proposals/{proposal_id}/merge
 - /api/memory/proposals/{proposal_id}/promotion
 - /api/memory/proposals/{proposal_id}/retargeting
 - /api/memory/proposals/{proposal_id}/statement
@@ -9019,6 +9020,47 @@ title differs. Evaluations from before the edit no longer count: `verification` 
 `evaluation` are `null` until the new run starts, and an approval before then
 is recorded `unverified`. The new statement and title have contact details redacted, as a new proposal's do. The proposal then carries `original_statement`, the wording as first proposed, in the detail answers an admin reads and never for a curator or in a list; `discard_original: true` deletes it (admins only; a curator gets `403 admin_only_option`; the audit event records only that it was discarded). It is never copied into the approved item. Audited as `memory.proposal_statement_edited`; the
 text itself is not logged.
+
+`POST /api/memory/proposals/{proposal_id}/merge` merges another waiting memory
+proposal into this one, for two proposals that state one piece of knowledge,
+such as a recipe and its caveat. Body: `{"other_id", "statement",
+"expected_statement", "expected_other_statement", "title"?}`; `statement` is
+the combined statement the reviewer wrote, and the two `expected_*` fields are
+the statements they saw. It needs a person's credential and the right to
+decide both proposals: an admin, or a curator of every domain they name. Both
+must be waiting memory proposals of the same domains and the same scope, and
+the same action on the same target: two `create`s, or two `update`s of one
+item. In one transaction this proposal takes the statement (and title), both
+entity lists, the narrower audience hint (a team hint is never loosened to
+organisation-wide, so a merge never makes a proposal auto-apply that would not
+have), upstream approval only when both proposals had it, the other proposal's
+evidence (rows it already had live are not repeated) and the checks
+a reviewer wrote for the other proposal; the checks the check runner drafted
+for either are retired, this proposal goes back to `drafted` and lists the
+other in `merged_from`, and the other closes with status `merged`, its
+`merged_into` naming this one, so it is never approved or delivered. Then the
+check run is requested. Answers `200 {proposal, merged, moved_evidence,
+retired_checks, checks}`, with `checks` as for a statement edit. Errors:
+`404 proposal_merge_disabled` while the `memory_proposal_merge` switch is off,
+`404 proposal_not_found`, `403 not_a_curator`, `422 same_proposal`,
+`422 unsupported_target_kind`, `409 proposal_not_open`, `409 proposal_evaluating`
+while either's checks run, `422 different_domains` (or a proposal in no
+domain), `422 different_scope`, `422 not_mergeable` (another action, a
+different target, or a proposal naming a contradicted item), `409 statement_changed` and `422 empty_statement`. The
+statement has contact details redacted. Every proposal carries `can_merge`,
+whether the signed-in reviewer may merge it, and `merged_from` / `merged_into`;
+`status=merged` lists the merged ones. Audited as `memory.proposals_merged`;
+the text itself is not logged.
+
+With the same switch on, the improvement agent keeps knowledge about one task
+in one proposal: before it opens a new `create` proposal it asks a model
+whether the knowledge belongs in one of the nearest open `create` proposals of
+exactly the same domains and scope (at most three), and if so writes one
+combined statement into that proposal, adds the new evidence and entities,
+keeps the narrower audience hint and requeues its checks, instead of opening a
+second one. A proposal whose checks are running,
+or that carries a conflict, a reopened rejection or upstream approval, is
+never combined into.
 
 ### `/api/metrics` — Metric catalog (user-facing)
 
