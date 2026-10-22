@@ -236,7 +236,7 @@ def test_concurrent_native_spawns_enforce_capacity_on_first_network_use(tmp_path
                 assert (await asyncio.wait_for(handle.stdout.readline(), timeout=30)).strip() == b"ready"
                 await handle._detach()
         finally:
-            for row in await providers[0].list_sandboxes(require_network_metadata=True):
+            for row in await providers[0].list_sandboxes():
                 await providers[0].destroy(sandbox_id=row["name"])
 
     with _sidecar() as base_url:
