@@ -9,8 +9,9 @@ import {
   LandingCustomize,
   LandingEmpty,
   LandingGroup,
+  LandingList,
   LandingPage,
-  LandingPickup,
+  LandingArtifacts,
   LandingRunRow,
   LandingSection,
 } from './LandingPage'
@@ -143,26 +144,49 @@ export const Home: Story = {
                 />
                 <LandingRunRow time="17:00" title="Pipeline digest" state="next" href="#" />
               </LandingGroup>
+              <LandingGroup title="Later">
+                <LandingList label="Later runs" shown={1}>
+                  {[
+                    <LandingRunRow key="a" time="18:00" title="Cash check" state="next" href="#" />,
+                    <LandingRunRow key="b" time="19:00" title="Churn scan" state="next" href="#" />,
+                  ]}
+                </LandingList>
+              </LandingGroup>
             </LandingCard>
           }
         />
-        <LandingSection title="Pick up where you left off">
-          <LandingPickup
-            label="Recent"
+        <LandingSection title="Recent artifacts">
+          <LandingArtifacts
+            label="Artifacts you worked on recently"
             items={[
               {
-                key: 'c',
-                kind: 'chat',
-                label: 'Why did MRR dip?',
-                meta: 'Chat · yesterday',
+                key: 'a',
+                title: 'Board deck appendix',
                 href: '#',
+                seed: 'a',
+                meta: 'You · 4 days ago',
               },
               {
-                key: 'a',
-                kind: 'artifact',
-                label: 'Board deck appendix',
-                meta: 'Artifact · 4 days',
+                key: 'b',
+                title: 'Northwind renewal model',
                 href: '#',
+                seed: 'b',
+                kind: 'app',
+                meta: 'Pipeline agent · yesterday',
+              },
+              {
+                key: 'c',
+                title: 'October close checklist',
+                href: '#',
+                seed: 'c',
+                meta: 'You · 2 h ago',
+              },
+              {
+                key: 'd',
+                title: 'EMEA invoice aging',
+                href: '#',
+                seed: 'd',
+                meta: 'You · last week',
               },
             ]}
           />

@@ -189,6 +189,7 @@ function Freshness({ updated, stale }: { updated?: string | null; stale?: boolea
 
 export function MetricTile({ label, state, source, updated, stale, menu, onAsk }: MetricTileProps) {
   const ask = onAsk && state.kind === 'ready'
+  const loud = stale || (state.kind === 'ready' && state.change?.tone === 'bad')
   return (
     <article className="metric-tile" data-state={state.kind} data-stale={stale ? '' : undefined}>
       <h3 className="metric-tile__label">{label}</h3>
@@ -204,6 +205,7 @@ export function MetricTile({ label, state, source, updated, stale, menu, onAsk }
             <button
               type="button"
               className="metric-tile__ask"
+              data-quiet={loud ? undefined : ''}
               onClick={onAsk}
               aria-label={`Ask why ${label} changed`}
             >

@@ -210,12 +210,13 @@ export {
   LandingEmpty,
   LandingGroup,
   LandingPage,
-  LandingPickup,
+  LandingArtifacts,
+  LandingList,
   LandingRunRow,
   LandingSection,
   type LandingCardProps,
   type LandingPageProps,
-  type LandingPickupItem,
+  type LandingArtifact,
   type LandingRunState,
   type LandingToggle,
   type LandingToggleGroup,
@@ -390,6 +391,7 @@ export {
   type SideNavProps,
 } from './SideNavPage'
 export { OutcomeView, type OutcomeViewProps } from './OutcomeView'
+export { SectionEmpty, type SectionEmptyProps } from './SectionEmpty'
 export {
   KeyHints,
   listKeyHints,

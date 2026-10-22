@@ -1,7 +1,8 @@
-import { Switch } from '@keboola/design'
-import { ArrowDown, ArrowUp, FileText, GripVertical, MessageSquare } from '@keboola/design/icons'
+import { ButtonInline, Switch } from '@keboola/design'
+import { ArrowDown, ArrowUp, GripVertical } from '@keboola/design/icons'
 import { useId, useState, type DragEvent, type ReactNode } from 'react'
 import { AppLink } from './AppLink'
+import { ArtifactCover, type ArtifactCoverKind } from './ArtifactCover'
 import { GlassIcon } from './GlassIcon'
 import { IconButton } from './IconButton'
 import { ListRow } from './ListRow'
@@ -205,33 +206,74 @@ export function LandingRunRow({
   )
 }
 
-export interface LandingPickupItem {
+export interface LandingArtifact {
   key: string
-  kind: 'chat' | 'artifact'
-  label: string
-  meta?: string
+  title: string
   href: string
+  seed: string
+  kind?: ArtifactCoverKind
+  cover?: string | null
+  meta?: string
 }
 
-export function LandingPickup({ label, items }: { label: string; items: LandingPickupItem[] }) {
+export function LandingArtifacts({ label, items }: { label: string; items: LandingArtifact[] }) {
   if (items.length === 0) return null
   return (
-    <ul className="landing-pickup" aria-label={label}>
+    <ul className="landing-artifacts" aria-label={label}>
       {items.map((item) => (
-        <li key={item.key}>
-          <AppLink
-            href={item.href}
-            className="landing-pickup__item"
-            title={item.meta ? `${item.label} · ${item.meta}` : item.label}
-          >
-            <span className="landing-pickup__mark" data-kind={item.kind} aria-hidden>
-              {item.kind === 'chat' ? <MessageSquare size={12} /> : <FileText size={12} />}
+        <li key={item.key} className="landing-artifacts__item">
+          <AppLink href={item.href} className="landing-artifact">
+            <span className="landing-artifact__media" aria-hidden="true">
+              {item.cover ? (
+                <img src={item.cover} alt="" loading="lazy" decoding="async" />
+              ) : (
+                <ArtifactCover title={item.title} kind={item.kind ?? 'page'} seed={item.seed} />
+              )}
             </span>
-            <span className="landing-pickup__label">{item.label}</span>
+            <span className="landing-artifact__body">
+              <span className="landing-artifact__title">{item.title}</span>
+              {item.meta && <span className="landing-artifact__meta">{item.meta}</span>}
+            </span>
           </AppLink>
         </li>
       ))}
     </ul>
+  )
+}
+
+export function LandingList({
+  label,
+  shown,
+  children,
+}: {
+  label: string
+  shown: number
+  children: ReactNode[]
+}) {
+  const id = useId()
+  const [all, setAll] = useState(false)
+  const hidden = Math.max(children.length - shown, 0)
+  return (
+    <>
+      <div id={id} className="landing-list" role="list" aria-label={label}>
+        {(all ? children : children.slice(0, shown)).map((child, index) => (
+          <div key={index} role="listitem">
+            {child}
+          </div>
+        ))}
+      </div>
+      {hidden > 0 && (
+        <ButtonInline
+          className="landing-list__more"
+          color="link"
+          aria-expanded={all}
+          aria-controls={id}
+          onClick={() => setAll(!all)}
+        >
+          {all ? 'Show fewer' : `Show all ${children.length}`}
+        </ButtonInline>
+      )}
+    </>
   )
 }
 

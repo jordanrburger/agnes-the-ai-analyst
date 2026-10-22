@@ -8,8 +8,14 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { AskBar } from './AskBar'
-import { LandingCustomize, LandingEmpty, LandingPickup, LandingRunRow } from './LandingPage'
-import { MetricTileSuggested } from './MetricTile'
+import {
+  LandingArtifacts,
+  LandingCustomize,
+  LandingEmpty,
+  LandingList,
+  LandingRunRow,
+} from './LandingPage'
+import { MetricTile, MetricTileSuggested } from './MetricTile'
 
 async function mount(node: ReactNode) {
   const history = createMemoryHistory({ initialEntries: ['/'] })
@@ -21,8 +27,8 @@ async function mount(node: ReactNode) {
   await screen.findAllByRole('link')
 }
 
-describe('LandingRunRow and LandingPickup', () => {
-  it('shows a run’s time, name, line and state word, and recent items with their kind', async () => {
+describe('LandingRunRow and LandingArtifacts', () => {
+  it('shows a run’s time, name, line and state word, and recent artifacts as cards', async () => {
     await mount(
       <>
         <LandingRunRow
@@ -32,20 +38,38 @@ describe('LandingRunRow and LandingPickup', () => {
           state="failed"
           href="/agents?open=a"
         />
-        <LandingPickup
+        <LandingArtifacts
           label="Recent"
-          items={[
-            { key: 'c', kind: 'chat', label: 'Why did MRR dip?', meta: 'Chat · 2 h', href: '/c' },
-          ]}
+          items={[{ key: 'c', title: 'MRR bridge', seed: 'c', meta: 'You · 2 h ago', href: '/c' }]}
         />
       </>,
     )
     expect(screen.getByText('Failed')).toHaveAttribute('data-state', 'failed')
     expect(screen.getByText('Notion sign-in expired.')).toBeInTheDocument()
-    const chip = screen.getByRole('link', { name: /Why did MRR dip\?/ })
-    expect(chip).toHaveAttribute('href', '/c')
-    expect(chip).toHaveAttribute('title', 'Why did MRR dip? · Chat · 2 h')
-    expect(screen.queryByText('Chat · 2 h')).toBeNull()
+    const card = screen.getByRole('link', { name: /MRR bridge/ })
+    expect(card).toHaveAttribute('href', '/c')
+    expect(card).toHaveTextContent('You · 2 h ago')
+  })
+})
+
+describe('LandingList', () => {
+  it('shows the first rows and expands in place to show all', () => {
+    render(
+      <LandingList label="Tasks" shown={2}>
+        {['One', 'Two', 'Three'].map((t) => (
+          <span key={t}>{t}</span>
+        ))}
+      </LandingList>,
+    )
+    expect(screen.queryByText('Three')).toBeNull()
+    const more = screen.getByRole('button', { name: 'Show all 3' })
+    expect(more).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(more)
+    expect(screen.getByText('Three')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Show fewer' })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    )
   })
 })
 
@@ -138,5 +162,30 @@ describe('LandingCustomize', () => {
     expect(onToggle).toHaveBeenCalledWith('today', false)
     expect(screen.getByRole('switch', { name: 'Messages · Slack' })).toBeDisabled()
     expect(screen.getByText('Coming with Slack')).toBeInTheDocument()
+  })
+})
+
+describe('MetricTile Why', () => {
+  it('keeps Why quiet on a calm tile and shows it on a bad change or a stale number', async () => {
+    const tile = (tone: 'good' | 'bad', stale = false) => (
+      <MetricTile
+        label={`${tone}${stale ? ' stale' : ''}`}
+        state={{ kind: 'ready', value: '1', change: { movement: 'up', tone, text: '+1' } }}
+        source={{ label: 'Report', href: '/r' }}
+        stale={stale}
+        onAsk={() => undefined}
+      />
+    )
+    await mount(
+      <>
+        {tile('good')}
+        {tile('bad')}
+        {tile('good', true)}
+      </>,
+    )
+    const why = (label: string) => screen.getByRole('button', { name: `Ask why ${label} changed` })
+    expect(why('good')).toHaveAttribute('data-quiet')
+    expect(why('bad')).not.toHaveAttribute('data-quiet')
+    expect(why('good stale')).not.toHaveAttribute('data-quiet')
   })
 })
