@@ -18,7 +18,11 @@ Most knobs resolve in this order — **first non-empty wins**:
    `SLACK_TRANSPORT`) — set in `.env` / by Terraform. **Overrides everything.**
 2. **`instance.yaml`** — the static base at `config/instance.yaml` deep-merged
    with the admin overlay written to `${DATA_DIR}/state/instance.yaml` by
-   `/admin/server-config`. The overlay wins per-leaf.
+   `/admin/server-config`. The overlay wins per-leaf. The one exception is
+   the `chat:` section: the chat runtime reads it from the overlay alone and
+   never from the static base, so a `chat:` block in `config/instance.yaml`
+   has no effect (see `docs/cloud-chat.md` → *Docker provider* →
+   *Configuration*).
    A `${VAR}` reference resolves wherever it appears in the static base. In
    the overlay it resolves only in a credential field (`api_key`,
    `client_secret`, `password`, …) outside `connectors`, and only for an env
@@ -147,6 +151,83 @@ overwrite a later admin edit. This is what actually migrates an
 already-deployed VM; the precedence flip above only decides which value wins
 once one exists.
 
+Table definitions are not configuration in this sense: registered tables live
+in the `table_registry` table of the app-state database, managed through
+`/admin/tables` or `POST /api/admin/register-table`, not in `instance.yaml`.
+
+---
+
+## Adding a configuration value or secret
+
+Configuration is spread over several layers with different precedence rules;
+[`planning/configuration-surface-map.md`](planning/configuration-surface-map.md)
+maps them and their disagreements. The target is one registry-driven store
+([proposal](superpowers/specs/2026-09-21-single-source-config-design.md)),
+which is not built yet. Until it is, every new configuration value or secret
+follows the rule below, so nothing added now widens the sprawl or has to be
+migrated twice.
+
+**The rule: an admin can change a new value on a running instance, and the
+change takes effect without restarting the container, pod or VM.**
+
+| What you are adding | Where it lives | How code reads it | How it is set |
+|---|---|---|---|
+| Non-secret setting (URL, timestamp, limit, mode, list) | a key in `instance.yaml`, with its default in the resolver code | `get_value("section", "key", default=...)` from `app/instance_config.py`, inside the function that uses it, on every call | `/admin/server-config`, wired in `app/api/admin.py`. Declare the key in `_KNOWN_FIELDS`: the panel renders only declared keys and keys the overlay already holds, and the declared kind stops a numeric or boolean key whose name contains `token`, `secret` or `key` from being masked as a credential. A new section also goes into `_STATIC_EDITABLE_SECTIONS` and gets a classification in `_SECTION_BASELINE_EFFECT`; an editable section without one fails the module import. An on/off/mode knob is a `Switch` in `app/switches.py` instead (see [`feature-flags.md`](feature-flags.md)). |
+| Secret (password, token, shared signing secret, API key) | a `system_secrets` vault row, Fernet-encrypted, named `<feature>/<name>` | `system_secrets_repo().get("<feature>/<name>")` on every call; `None` means the feature is off and fails clean | a write-only admin endpoint: `PUT` and `DELETE` plus a presence-only `GET`, gated by `require_admin`. The value is never returned and never written to the audit record. Take the route shape from `app/api/admin_slack_secrets.py`, but audit through `log_safe` (its `_audit` helper predates that rule). The endpoint also meets every new-endpoint row of the sync-map in [`CONTRIBUTING.md`](../CONTRIBUTING.md#sync-map): audit posture and catalog entry, a CLI command, an `_EXEMPT` classification with no MCP tool (vault writes are never MCP-exposed, see *API coverage* there), and the API reference. |
+
+Both paths already work at runtime. An overlay save is picked up within
+seconds by every process that shares the state disk, because
+`app/instance_config.py` re-reads the overlay when its `_overlay_fingerprint`
+(mtime and size) changes. A vault row is read from the database, so every
+replica sees a rotation on its next call.
+
+A new value does not use any of these, whatever an existing neighbour does:
+
+- a new environment variable, whether read as `os.environ.get(...)` or as an
+  `os.environ.get(X) or get_value(...)` override pair;
+- a Terraform variable, `runtime_secret_env`, a GCP Secret Manager entry, or a
+  fleet `tfvars` field — anything that needs an apply, a `vm_revision` bump or
+  a reboot to reach the app;
+- a hand edit of `/opt/agnes/.env`, which the startup script rewrites on every
+  boot;
+- a secret in `instance.yaml`, a `${VAR}` reference, or a `*_env` field that
+  holds the name of an environment variable;
+- reading the value once — at import, into a module-level constant, in
+  `create_app()`, or behind an `lru_cache` — which turns a live setting into a
+  restart-bound one. An object that is expensive to build keeps the value it
+  was built from and rebuilds when the current value differs;
+- `app.secrets.persist_overlay_token`, a legacy bridge that projects a vault
+  secret into `os.environ` for readers that still call `os.environ.get`
+  (marketplace PATs, the initial-workspace PAT, the Anthropic key). It stays
+  for those readers until they migrate; a new secret is read from the vault
+  directly.
+
+**Tier 0 is the one exception**: values needed before the store can be opened
+or its encrypted rows read. They are `DATA_DIR`, `STATE_DIR`, `CONFIG_DIR`,
+`DATABASE_URL`, `AGNES_VAULT_KEY`, `AGNES_OAUTH_ENC_KEY`, `AGNES_ROLE`,
+`AGNES_WORKER_LANES`, `AGNES_COORDINATION_BACKEND`, `AGNES_REDIS_URL`,
+`JWT_SECRET_KEY`, `SESSION_SECRET` and `AGNES_BOOTSTRAP_TOKEN`. A new tier-0
+value is rare, and its PR description says why it cannot live in the store.
+
+**Worked example: mirroring issue reports to an external tracker.** The
+settings (`intake_url`, `cutover_at`, `retry_interval`) are keys of the
+`support:` section, editable in `/admin/server-config`. The two shared secrets
+are the vault rows `support/intake_secret` and `support/push_secret`, set
+through the write-only `/api/admin/support-secrets` endpoint
+(`agnes admin support-secret`). All of them are read on every call, so turning
+the feature on for an instance is an admin action on that instance, with no
+Terraform, Secret Manager, fleet change or restart. The one part of
+`app/support_config.py` not to copy is its environment layer: each setting
+resolves an `AGNES_SUPPORT_*` variable first and then `support.<key>` in
+`instance.yaml`, and each secret resolves its variable first and then the
+vault. That env-first precedence predates this rule (the module docstring
+keeps the environment authoritative so a deployment that sets a variable keeps
+control of it); a new value has no environment source at all.
+
+Touching an existing value does not oblige you to migrate it, but do not add a
+second source for it either: a value that already has an env override keeps
+exactly the sources it has.
+
 ---
 
 ## Config ownership map
@@ -210,8 +291,8 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Product brand string (hero copy, CTAs, setup script) | `AGNES_INSTANCE_BRAND` | `instance.brand` | `Agnes` | `get_instance_brand()` |
 | Short brand for mid-sentence body copy; when it differs from the full brand, the `/home` hero appends "Call me {short}." | `AGNES_INSTANCE_BRAND_SHORT` | `instance.brand_short` | derived (= `instance.brand`) | `get_instance_brand_short()` |
 | Inline `<svg>` logo for the header brand slot | `AGNES_INSTANCE_LOGO_SVG` | `instance.logo_svg` | `""` (text brand) | `get_instance_logo_svg()` |
-| Inline `<svg>` brand MARK for slots a lockup doesn't fit (rail collapsed to 56px, the chat landing hero). Gradients and filters referenced by `url(#id)` are fine: each render site suffixes the referenced ids, so the copies on one page never resolve to each other | `AGNES_INSTANCE_LOGO_MARK_SVG` | `instance.logo_mark_svg` | `""` (initial derived from the brand) | `get_instance_logo_mark_svg()` |
-| Favicon href (`<link rel="icon">`). A `data:` URI or absolute URL is used as-is; anything else is resolved as a static asset under `app/web/static/` (same cache-busting `static_url()` every other asset gets) | `AGNES_INSTANCE_FAVICON` | `instance.favicon` | `img/agnes-orb.png` (resolved via `static_url()`) | `get_instance_favicon()` |
+| Inline `<svg>` brand MARK for slots a lockup doesn't fit (rail collapsed to 56px, the chat landing hero), or an `<img>` tag with an embedded image; a PNG or SVG file an admin uploads in Instance settings is stored as such a tag, so its scripts never run. Gradients and filters referenced by `url(#id)` are fine: each render site suffixes the referenced ids, so the copies on one page never resolve to each other | `AGNES_INSTANCE_LOGO_MARK_SVG` | `instance.logo_mark_svg` | `""` (initial derived from the brand) | `get_instance_logo_mark_svg()` |
+| Favicon href (`<link rel="icon">`). A `data:` URI or absolute URL is used as-is; an admin uploads a PNG, ICO or SVG file in Instance settings, stored as a `data:` URI of at most 50 KB; anything else is resolved as a static asset under `app/web/static/` (same cache-busting `static_url()` every other asset gets) | `AGNES_INSTANCE_FAVICON` | `instance.favicon` | `img/agnes-orb.png` (resolved via `static_url()`) | `get_instance_favicon()` |
 | Experience preset — retired (Wave 0, 2026-08) and no longer offered anywhere: the resolver returns `redesign` unconditionally, the switch-registry entry and the `/admin/server-config` field are gone, and a configured key/env is ignored (a value other than `redesign` also logs a one-time startup warning). Still supplies the DEFAULTS of `instance.theme` and `features.stack_auto_membership`; per-knob settings win | `AGNES_INSTANCE_EXPERIENCE` (ignored) | `instance.experience` (ignored) | `redesign` (always) | `get_experience()` |
 | UI theme/palette (`blue`/`navy`/`dark`/`auto`/`paper`) — still a live, independent axis; an explicit choice always wins | `AGNES_INSTANCE_THEME` | `instance.theme` | `paper` (explicit `blue`/`navy`/`dark`/`auto` still wins) | `get_instance_theme()` |
 | Chrome layout — retired (Wave 0, 2026-08): the rail chrome (fixed left sidebar) is the only chrome; `topnav` no longer exists. A configured value is tolerated but inert — ignored (a value other than `rail` also logs a one-time startup warning) | `AGNES_UI_LAYOUT` (ignored) | `instance.ui_layout` (ignored) | `rail` (always) | `get_ui_layout()` |
@@ -219,7 +300,7 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Brand file — a JSON brand (`app/brand_assets/brand.schema.json`) that recolors the chrome and supplies the default nav style from its `shell`. Explicit `theme:` keys and `instance.nav_style` win over it; unset means the bundled look exactly as before. Relative paths resolve against `CONFIG_DIR`. See [`branding.md`](branding.md) | `AGNES_BRAND_FILE` | `instance.brand_file` | unset (bundled `app/brand_assets/agnes-paper.json`, which emits no overrides) | `app.branding.get_brand()` |
 | Draw the Marketplace, Data Packages and Memory rows as their own rail entries beside Library. `false` (default): the three sections stay reachable at `/library?scope=available`, `?section=data_package` and `?section=memory_domain`, and the Library row highlights for all three instead of lighting nothing | `AGNES_RAIL_LIBRARY_BANDS` | `library.rail_bands` | `false` | `get_rail_library_bands_enabled()` |
 | Named browse destinations instead of a single Library: the rail draws Marketplace, Data Packages, Memory and Activity center as their own pages instead of Library bands / a hidden profile-menu page. `false` (default): the rail and `/library` render exactly as they do today. Wins over `rail_library_bands` when both are on | `AGNES_NAMED_BROWSE_DESTINATIONS` | `instance.named_browse_destinations` | `false` | `get_named_browse_destinations_enabled()` |
-| Opt-in leaderboard on the Activity center (`/me/activity`): ranks people by tokens used over the chosen period (then prompts, then active days) with per-team tokens and participation (teams from the imported org snapshot when one exists, else groups), plus a Skills section: the top skills by invocations with their author, and new and updated skills per week with the top contributors. Names colleagues, so `false` (default) renders no such section at all; the personal activity strip is unaffected. Never shows anyone's prompt text | `AGNES_ACTIVITY_LEADERBOARD` | `instance.activity_leaderboard` | `false` | `switch_value("activity_leaderboard")` |
+| Opt-in leaderboard on the Activity center (`/me/activity`): ranks people by tokens used over the chosen period (then prompts, then active days) with per-team tokens and participation (teams from groups, or from the imported directory when `instance.activity_leaderboard_teams` is `directory`), plus a Skills section: the top skills by invocations with their author, and new and updated skills per week with the top contributors. Names colleagues, so `false` (default) renders no such section at all; the personal activity strip is unaffected. Never shows anyone's prompt text | `AGNES_ACTIVITY_LEADERBOARD` | `instance.activity_leaderboard` | `false` | `switch_value("activity_leaderboard")` |
 | Stack membership mode (auto-membership vs. the classic subscribe model); an explicit `false` still wins over the default | `AGNES_STACK_AUTO_MEMBERSHIP` | `features.stack_auto_membership` | `true` (explicit `false` still wins) | `get_stack_auto_membership()` |
 | Analyst workspace folder name (`~/<name>`; ASCII letters, digits, `.`, `_` and `-` only, at most 64 — the install guide prints it unquoted in shell commands, so anything else is not used) | `AGNES_WORKSPACE_DIR_NAME` | `instance.workspace_dir` | derived from brand (non-alphanumerics stripped) | `get_workspace_dir_name()` |
 | The one word an analyst types to open that workspace — what `agnes init` installs as a launcher and what the install guide tells them to type. Derived, not configurable: the folder name stripped to lowercase alphanumerics, plus an `ai` suffix when the word would shadow a shell built-in or the `agnes`/`claude` binaries. Shared with the CLI via `src/launcher_word.py` | — (derived) | — (derived) | derived from the workspace folder name | `get_workspace_launcher_word()` |
@@ -231,6 +312,7 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Expose metric governance: metric approvals and owners, the Metrics catalog (`/metric-catalog`) and verified numbers from metrics in Artifacts. `false` makes the catalog pages and the approval and owner APIs answer 404 and restores the `All metrics` tab of `/semantic-layer`. See [`feature-flags.md`](feature-flags.md) | — | `features.metric_governance_enabled` | `false` | `get_metric_governance_enabled()` |
 | Expose the company decision log: binding decisions recorded by people with decision rights on a memory domain and delivered to agents as authority. `false` makes the decision API answer 404 and hides the `decisions_list` and `decision_get` MCP tools. Postgres-only. See [`feature-flags.md`](feature-flags.md) | — | `company_decisions.enabled` | `false` | `get_company_decisions_enabled()` |
 | Largest size, in tokens, of the company decisions file delivered to an agent (`.claude/rules/km_decisions.md`). Decisions that do not fit are listed by title, then counted. Clamped to 500 to 50000 | — | `company_decisions.bundle_token_budget` | `4000` | `get_company_decisions_bundle_token_budget()` |
+| One memory budget per chat session, in tokens (about four characters each), shared by the organisation's items, the person's notes and the agent's notes; `rules_share_organisation`, `rules_share_personal` and `rules_share_agent` (defaults 0.4, 0.4, 0.2) split it, normalised to sum to 1, and a share one part leaves unused goes to the others. Mistyped values are clamped (total 0 to 200000) | — | `memory.rules_budget_tokens` | `15000` | `get_memory_rules_budget()` |
 | How many decision requests one person, or their agents, may file a minute. Clamped to 1 to 120 | — | `company_decisions.request_file_per_minute` | `6` | `get_company_decisions_request_file_per_minute()` |
 | Expose the maintained-digests admin PAGE (`/admin/knowledge-digests`) and its nav row. Deliberately narrow: `/api/admin/knowledge-digests/*`, `agnes admin digest`, the digest scheduler job and `agnes pull`'s digest delivery are untouched, so an instance keeps running digests headlessly while the page is hidden | `AGNES_KNOWLEDGE_DIGESTS_ENABLED` | `features.knowledge_digests_enabled` | `false` | `get_knowledge_digests_ui_enabled()` |
 | Expose the paste-a-SKILL.md publish page (`/admin/contribute-skill`), the landing target for an external "Load skill to Agnes" button. While off, the page redirects home, so a stale external button cannot publish past it; the Library's skill builder is the supported path | `AGNES_CONTRIBUTE_SKILL_ENABLED` | `features.contribute_skill_enabled` | `false` | `get_contribute_skill_enabled()` |

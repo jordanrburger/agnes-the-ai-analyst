@@ -87,7 +87,7 @@ def va(monkeypatch, seeded_app):
 def _mint_csrf(client) -> str:
     """Load the Access page (which mints + sets the ``web_csrf`` cookie) and
     return the token, exactly as a browser would have it."""
-    r = client.get("/admin/access")
+    r = client.get("/_legacy/admin/access")
     assert r.status_code == 200, r.status_code
     token = client.cookies.get("web_csrf")
     assert token, "GET /admin/access must set the web_csrf double-submit cookie"
@@ -208,6 +208,32 @@ def test_entering_with_a_forged_csrf_token_is_refused(va):
     assert not client.cookies.get(VIEW_AS_COOKIE)
 
 
+def test_json_entry_opens_the_view_as_the_target(va):
+    client = va["client"]
+    csrf = _mint_csrf(client)
+
+    r = client.post(
+        "/api/admin/view-as",
+        json={"user_id": ANALYST, "next": "/me/profile"},
+        headers={"X-CSRF-Token": csrf},
+    )
+
+    assert r.status_code == 200, r.text
+    assert r.json() == {"redirect": "/me/profile"}
+    assert client.get("/api/me/profile").json()["account"]["email"] == ANALYST_EMAIL
+
+
+def test_json_entry_without_the_csrf_header_is_refused(va):
+    client = va["client"]
+    _mint_csrf(client)
+
+    r = client.post("/api/admin/view-as", json={"user_id": ANALYST})
+
+    assert r.status_code == 403
+    assert r.json()["detail"] == "csrf_check_failed"
+    assert not client.cookies.get(VIEW_AS_COOKIE)
+
+
 def test_exiting_without_a_csrf_token_is_refused_and_stays_in_view_as(va):
     client = va["client"]
     assert _enter(client).status_code == 303
@@ -234,12 +260,14 @@ def test_page_renders_as_the_target(va):
     client = va["client"]
     assert _enter(client).status_code == 303
 
-    r = client.get("/_legacy/me/profile")
+    r = client.get("/api/me/profile")
 
     assert r.status_code == 200
-    assert ANALYST_EMAIL in r.text
-    assert "Analysts" in r.text
-    assert ">Admin<" not in r.text
+    body = r.json()
+    assert body["account"]["email"] == ANALYST_EMAIL
+    names = [m["name"] for m in body["memberships"]]
+    assert "Analysts" in names
+    assert "Admin" not in names
 
 
 def test_effective_access_is_the_targets_not_the_admins(va):
@@ -791,7 +819,7 @@ class TestTheOfferIsWithheldWhereItCannotSucceed:
     def test_the_page_tells_the_lens_who_is_asking(self, va) -> None:
         """Withholding the offer needs the caller's id client-side; without
         it the guard cannot be written at all."""
-        r = va["client"].get("/admin/access", headers={"Accept": "text/html"})
+        r = va["client"].get("/_legacy/admin/access", headers={"Accept": "text/html"})
         assert r.status_code == 200
         # The id travels in the page's boot blob and is read by the module.
         # Both halves are asserted: the page must SEND it, and the script
@@ -858,7 +886,7 @@ class TestARefusalDuringViewAsSaysWhy:
         assert ANALYST_EMAIL in body
         # The wrong explanation and its dead-end action are both gone.
         assert "You paused admin mode" not in body
-        assert "/me/profile#admin-mode" not in body
+        assert "/settings/access#admin-mode" not in body
         # The way out is the banner's own control, which this page carries.
         assert 'action="/admin/view-as/exit"' in body
 
@@ -869,7 +897,7 @@ class TestARefusalDuringViewAsSaysWhy:
 
         src = Path("app/web/templates/error.html").read_text(encoding="utf-8")
         assert "You paused admin mode for this browser" in src
-        assert "/me/profile#admin-mode" in src
+        assert "/settings/access#admin-mode" in src
 
 
 def test_a_hostile_origin_at_entry_is_refused_not_signed(va):
@@ -953,6 +981,58 @@ def test_reads_made_while_in_view_as_are_attributed_to_the_viewer(va):
 
         params = json.loads(params)
     assert params.get("viewed_as") == ANALYST, "a row written through view-as says so"
+
+
+def _params(row: dict) -> dict:
+    params = row["params"]
+    if isinstance(params, str):
+        import json
+
+        params = json.loads(params)
+    return params or {}
+
+
+def test_reading_the_targets_own_records_in_view_as_is_audited_once_per_resource(va):
+    from app.middleware.audit_fallback import _VIEW_AS_READ_GATE
+
+    _VIEW_AS_READ_GATE.reset()
+    client = va["client"]
+    assert client.get("/api/me/effective-access").status_code == 200
+    assert not _audit_rows("view_as.read"), "an admin reading their own records is not a view-as read"
+
+    assert _enter(client).status_code == 303
+    for _ in range(3):
+        assert client.get("/api/me/effective-access").status_code == 200
+    client.get("/api/notifications/unread-count")
+
+    rows = _audit_rows("view_as.read")
+    by_route = {_params(r)["route"]: r for r in rows}
+    assert sorted(by_route) == ["/api/me/effective-access", "/api/notifications/unread-count"], rows
+    assert len(rows) == 2, "repeated reads of one resource inside the window collapse to one row"
+    row = by_route["/api/me/effective-access"]
+    assert row["user_id"] == ADMIN
+    assert _params(row)["viewed_as"] == ANALYST
+    assert _params(row)["status"] == 200
+
+    from src.repositories import user_group_members_repo
+
+    _VIEW_AS_READ_GATE.reset()
+    user_group_members_repo().remove_member(ADMIN, va["admin_gid"])
+    assert client.get("/api/me/effective-access").status_code == 200
+    assert len(_audit_rows("view_as.read")) == 2, "a ticket the auth layer ignored reads the admin's own records"
+
+
+def test_a_declared_read_written_by_the_fallback_in_view_as_names_the_viewer(va):
+    client = va["client"]
+    assert _enter(client).status_code == 303
+    assert client.get("/api/collections/search", params={"q": "view-as-probe"}).status_code == 200
+
+    from src.repositories import audit_repo
+
+    rows, _ = audit_repo().query(action="collection.search", limit=50)
+    assert rows, "the route's declared read action is written"
+    assert {r["user_id"] for r in rows} == {ADMIN}
+    assert _params(rows[0]).get("viewed_as") == ANALYST
 
 
 # ---------------------------------------------------------------------------
@@ -1236,3 +1316,36 @@ def test_the_configured_identity_fallback_is_off_outside_dev_mode(monkeypatch):
     monkeypatch.setattr("app.auth.dependencies.is_local_dev_mode", lambda: True)
     assert va_mod.local_dev_viewer_id() == "dev-user-1"
     assert va_mod.session_matches_viewer(None, ticket) is True
+
+
+def test_identity_fingerprint_cookie_follows_who_is_reading(va):
+    from app.auth.identity_fingerprint import COOKIE, HEADER
+
+    client = va["client"]
+
+    def read_as_current() -> str:
+        r = client.get("/me/profile")
+        assert r.status_code == 200
+        assert r.headers[HEADER] == client.cookies.get(COOKIE)
+        return r.headers[HEADER]
+
+    admin_fp = read_as_current()
+    assert ADMIN not in admin_fp and ADMIN_EMAIL not in admin_fp
+
+    csrf = _mint_csrf(client)
+    entered = _enter(client, csrf=csrf)
+    assert entered.status_code in (302, 303)
+    assert client.cookies.get(COOKIE) is None
+    viewing_fp = read_as_current()
+    assert viewing_fp != admin_fp
+
+    _exit(client)
+    assert client.cookies.get(COOKIE) is None
+    assert read_as_current() == admin_fp
+
+    client.cookies.set("access_token", va["analyst_token"])
+    analyst_fp = read_as_current()
+    assert analyst_fp not in (admin_fp, viewing_fp)
+
+    client.post("/auth/logout", data={"csrf_token": client.cookies.get("web_csrf") or ""}, follow_redirects=False)
+    assert client.cookies.get(COOKIE) is None

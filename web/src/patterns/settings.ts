@@ -169,26 +169,73 @@ function withoutTrailingDeclarations(text: string): string {
   }
 }
 
-function embeddedFileKind(value: string): string | null {
-  const text = value.trim().toLowerCase()
-  if (text.startsWith('data:image/')) return 'embedded image'
+const IMAGE_KINDS: Record<string, string> = {
+  'image/png': 'PNG',
+  'image/x-icon': 'ICO',
+  'image/vnd.microsoft.icon': 'ICO',
+  'image/svg+xml': 'SVG',
+}
+
+const IMG_SOURCE = /\bsrc\s*=\s*["'](data:image\/[^"']*)["']/i
+
+function dataUriBytes(uri: string): number {
+  const comma = uri.indexOf(',')
+  const header = uri.slice(0, comma).toLowerCase()
+  const payload = uri.slice(comma + 1)
+  if (!header.split(';').includes('base64')) {
+    const escapes = payload.match(/%[0-9a-f]{2}/gi)?.length ?? 0
+    return new TextEncoder().encode(payload.replace(/%[0-9a-f]{2}/gi, '')).length + escapes
+  }
+  const compact = payload.replace(/\s+/g, '')
+  const padding = compact.endsWith('==') ? 2 : compact.endsWith('=') ? 1 : 0
+  return Math.max(0, Math.floor((compact.length * 3) / 4) - padding)
+}
+
+function dataUriFile(uri: string): { kind: string; bytes: number } {
+  const [type = ''] = uri.slice(5, uri.indexOf(',')).split(';')
+  return {
+    kind: IMAGE_KINDS[type.trim().toLowerCase()] ?? 'embedded image',
+    bytes: dataUriBytes(uri),
+  }
+}
+
+function embeddedFile(value: string): { kind: string; bytes: number } | null {
+  const trimmed = value.trim()
+  const text = trimmed.toLowerCase()
+  if (text.startsWith('data:image/') && text.includes(',')) return dataUriFile(trimmed)
   const start = firstElementStart(text)
   if (start < 0) return null
   const body = withoutTrailingDeclarations(text)
   if (text.startsWith('<svg', start) && (body.endsWith('</svg>') || body.endsWith('/>'))) {
-    return 'SVG'
+    return { kind: 'SVG', bytes: new TextEncoder().encode(value).length }
   }
   const singleTag = body.indexOf('<', start + 1) < 0
-  if (text.startsWith('<img', start) && singleTag && text.includes('data:image/')) {
-    return 'embedded image'
-  }
+  const source = IMG_SOURCE.exec(trimmed)?.[1]
+  if (text.startsWith('<img', start) && singleTag && source?.includes(','))
+    return dataUriFile(source)
   return null
 }
 
+export function fileLabel(value: string): string | null {
+  const file = embeddedFile(value)
+  return file ? `${file.kind}, ${formatSize(file.bytes)}` : null
+}
+
 function embeddedFileLabel(value: string): string | null {
-  if (value.length <= EMBEDDED_FILE_MIN_LENGTH) return null
-  const kind = embeddedFileKind(value)
-  return kind ? `${kind}, ${formatSize(new TextEncoder().encode(value).length)}` : null
+  return value.length <= EMBEDDED_FILE_MIN_LENGTH ? null : fileLabel(value)
+}
+
+export function imageSource(value: SettingValue | undefined): string | null {
+  if (typeof value !== 'string') return null
+  const text = value.trim()
+  const lower = text.toLowerCase()
+  if (lower.startsWith('data:image/')) return text
+  const start = firstElementStart(lower)
+  if (start < 0) return null
+  if (lower.startsWith('<svg', start))
+    return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(text)}`
+  if (lower.startsWith('<img', start)) return IMG_SOURCE.exec(text)?.[1] ?? null
+  return null
 }
 
 export function formatValue(item: Displayable, value: SettingValue | undefined): string {

@@ -5,9 +5,12 @@ import { Fragment, type MouseEvent, type ReactNode } from 'react'
 import {
   AccessCell,
   AuthorTrust,
+  KindTile,
   TagChip,
   ResourceName,
   SHARING_PENDING,
+  SIGN_IN_WORDS,
+  SignInStatus,
   StatusLabel,
   type CardContext,
   type Column,
@@ -18,8 +21,9 @@ import {
   toDate,
 } from '../../patterns'
 import { AgentsUseIt, isAddedByAdmin, showsAgentsColumn } from './AgentsUseIt'
+import { McpIcon, mcpLogoSrc } from '../mcp-sources/McpIcon'
 import { accessLabel, accessProps, canMakePrivate, inReview, ownerLine } from './sharing'
-import { isChild, isFolder, isMovable, type Entry, type ViewId } from './types'
+import { isChild, isFolder, isMovable, signInState, type Entry, type ViewId } from './types'
 import { formatAbsolute } from '../../patterns/timeFormat'
 
 type FieldId =
@@ -150,6 +154,34 @@ export interface ColumnContext {
 export const toneOf = (entry: Entry) =>
   entry.section.key === 'files' ? undefined : entry.section.kind
 
+export function connectionMark(entry: Entry, size: number): ReactNode {
+  if (entry.section.key !== 'mcp_source') return undefined
+  return (
+    <McpIcon
+      slug={entry.connection?.catalog_slug}
+      name={entry.connection?.catalog_name || entry.name}
+      size={size}
+    />
+  )
+}
+
+export function connectionLogo(entry: Entry) {
+  if (entry.section.key !== 'mcp_source') return undefined
+  const slug = entry.connection?.catalog_slug
+  return {
+    src: mcpLogoSrc(slug),
+    seed: slug || entry.name,
+  }
+}
+
+export function EntryMark({ entry, size }: { entry: Entry; size: 32 | 40 }) {
+  return (
+    connectionMark(entry, size) ?? (
+      <KindTile kind={glyphOf(entry)} tone={toneOf(entry)} size={size} />
+    )
+  )
+}
+
 const FACT_SECTIONS = new Set(['memory_domain', 'mcp_source', 'data_package'])
 
 const kindText = (entry: Entry) => (isFolder(entry) ? 'Folder' : entry.page.type_label)
@@ -260,6 +292,7 @@ function NameCell({
     <ResourceName
       kind={glyphOf(entry)}
       tone={toneOf(entry)}
+      mark={connectionMark(entry, 32)}
       title={displayName(entry)}
       href={ctx.detailsHref(entry)}
       linkProps={detailsLink(entry, ctx)}
@@ -318,9 +351,11 @@ const FIELD_COLUMNS: Record<FieldId, FieldColumn> = {
   },
   marketplace: { width: '170px', text: (entry) => entry.page.marketplace_label },
   status: {
-    width: '150px',
+    width: '180px',
     text: statusText,
     cell: (entry) => {
+      const signIn = signInState(entry)
+      if (signIn) return <SignInStatus state={signIn} quiet />
       const text = statusText(entry)
       return text ? (
         <StatusLabel
@@ -367,7 +402,7 @@ const FIELD_COLUMNS: Record<FieldId, FieldColumn> = {
   },
 }
 
-const AGENTS_COLUMN_WIDTH = '130px'
+const AGENTS_COLUMN_WIDTH = '160px'
 
 export function makeColumns(ctx: ColumnContext): Column<Entry>[] {
   const present = ctx.fields.filter((key): key is FieldId => {
@@ -463,10 +498,8 @@ export function cardWhen(entry: Entry, now: Date = new Date()): string {
 
 export function cardAttention(entry: Entry): string {
   if (inReview(entry)) return SHARING_PENDING
-  const { connection } = entry
-  if (connection?.scope === 'per_user' && connection.state !== 'connected')
-    return connection.state === 'expired' ? 'Sign-in expired' : 'Sign in needed'
-  return ''
+  const signIn = signInState(entry)
+  return signIn && signIn !== 'connected' ? SIGN_IN_WORDS[signIn] : ''
 }
 
 function WhoMark({ who }: { who: string }) {
@@ -485,6 +518,7 @@ function trustLevel(entry: Entry, showUnverified: boolean): 'verified' | 'commun
 function CardFooter({ entry, ctx }: { entry: Entry; ctx: ColumnContext }) {
   const who = cardWho(entry)
   const attention = cardAttention(entry)
+  const signIn = signInState(entry)
   const trust = trustLevel(entry, ctx.showUnverifiedTrust)
   const muted = { color: 'var(--ds-text-muted)' }
   return (
@@ -507,7 +541,11 @@ function CardFooter({ entry, ctx }: { entry: Entry; ctx: ColumnContext }) {
       </span>
       {attention ? (
         <span className="tw:shrink-0 tw:whitespace-nowrap">
-          <StatusLabel status="warning" label={attention} />
+          {signIn ? (
+            <SignInStatus state={signIn} />
+          ) : (
+            <StatusLabel status="warning" label={attention} />
+          )}
         </span>
       ) : isAddedByAdmin(entry) ? (
         <Tooltip tooltip="Your admin added this for you. Your agents always use it." triggerAsChild>
@@ -581,6 +619,7 @@ export function card(ctx: ColumnContext) {
       variant="card"
       kind={glyphOf(entry)}
       tone={toneOf(entry)}
+      mark={connectionMark(entry, 40)}
       title={displayName(entry)}
       subtitle={cardKind(entry)}
       href={ctx.detailsHref(entry)}

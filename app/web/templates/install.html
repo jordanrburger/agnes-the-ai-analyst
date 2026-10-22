@@ -3,9 +3,6 @@
 {% block title %}Setup local agent — {{ config.INSTANCE_NAME }}{% endblock %}
 
 {% block head_extra %}
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
         /* ── Header (shared visual style with dashboard.html) ── */
         .header {
@@ -783,8 +780,8 @@
                     click. Mint one by hand here when you want a second token
                     for CI, or a shell-scoped one for the commands below.
                 </p>
-                <a href="/me/profile#tokens" class="btn-cta">
-                    Open /me/profile#tokens
+                <a href="/settings/api" class="btn-cta">
+                    Open Settings › API &amp; CLI
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                         <path d="M5 12h14M13 5l7 7-7 7"/>
                     </svg>
@@ -904,7 +901,7 @@
         <!-- ═══════════════ FOOTER LINK ═══════════════ -->
         <div class="footer-link">
             Running in CI or a headless environment? Skip the browser sign-in:
-            create a personal access token on <a href="/me/profile">your profile</a>,
+            create a personal access token in <a href="/settings/api">Settings › API &amp; CLI</a>,
             then set <code>AGNES_SERVER={{ server_url }}</code> and
             <code>AGNES_TOKEN</code> in the job's environment. On a fresh runner also
             set <code>AGNES_LOCAL_DIR</code> so <code>agnes pull</code> has a workspace

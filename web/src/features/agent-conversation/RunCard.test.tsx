@@ -1,6 +1,8 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
+import { FINISHED_WORD, STATUS_WORDS } from '../../patterns/statusWords'
+import { stopOffText } from '../agents-list/runStop'
 import { RunCard } from './RunCard'
 import type { RunCardData, RunCardHandlers, RunCardItem } from './runCardModel'
 
@@ -50,6 +52,13 @@ describe('RunCard', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Run details' }))
     expect(on.onAsk).toHaveBeenCalledWith(expect.objectContaining({ run_id: 'r1' }))
     expect(on.onDetails).toHaveBeenCalledWith('r1')
+  })
+
+  it('calls a run from before reports were recorded Finished, not a finding', () => {
+    render(<RunCard card={card({ type: 'finished' })} on={handlers()} />)
+    expect(screen.getByText(FINISHED_WORD)).toBeInTheDocument()
+    expect(screen.queryByText(STATUS_WORDS.found)).toBeNull()
+    expect(screen.getByText('Two accounts moved')).toBeInTheDocument()
   })
 
   it('hides Ask about this in a read-only conversation', () => {
@@ -189,6 +198,47 @@ describe('RunCard', () => {
     const dialog = await screen.findByRole('dialog')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Stop run' }))
     expect(on.onStop).toHaveBeenCalledWith(expect.objectContaining({ run_id: 'r1' }))
+  })
+
+  it('tells an admin where stopping is turned off instead of asking an admin', () => {
+    const hung = item({
+      live: true,
+      status: 'running',
+      can_cancel: false,
+      started_at: '2026-10-14T11:00:00Z',
+      moment: '2026-10-14T11:00:00Z',
+    })
+    const { rerender } = render(
+      <RunCard card={card({ type: 'live', items: [hung], admin: true })} on={handlers()} />,
+    )
+    expect(screen.getByText((text) => text.endsWith(stopOffText(true)))).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull()
+    rerender(<RunCard card={card({ type: 'live', items: [hung] })} on={handlers()} />)
+    expect(screen.getByText((text) => text.endsWith(stopOffText(false)))).toBeInTheDocument()
+  })
+
+  it('shows a run whose stop was already requested the same as one being stopped here', () => {
+    const hung = item({
+      live: true,
+      status: 'running',
+      can_cancel: false,
+      started_at: '2026-10-14T11:00:00Z',
+      moment: '2026-10-14T11:00:00Z',
+    })
+    const { container, rerender } = render(
+      <RunCard
+        card={card({ type: 'live', items: [hung], stopping: true, admin: true })}
+        on={handlers()}
+      />,
+    )
+    const stopping = container.textContent
+    rerender(
+      <RunCard
+        card={card({ type: 'live', items: [{ ...hung, cancel_requested: true }], admin: true })}
+        on={handlers()}
+      />,
+    )
+    expect(container.textContent).toBe(stopping)
   })
 
   it('shows a run still within its time as a quiet running line', () => {

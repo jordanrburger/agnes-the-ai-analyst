@@ -408,6 +408,8 @@ def run_report(row: Mapping[str, Any]) -> tuple[str | None, str | None]:
     if kind is not None:
         return kind, headline
     derived_kind, derived_headline = report_for(row.get("status"), row.get("summary"))
+    if derived_kind == "findings":
+        derived_kind = None
     return derived_kind, headline or derived_headline
 
 
@@ -482,6 +484,7 @@ _END_DETAIL_PUBLIC_KEYS = (
     "context_exhausted",
     "background_tasks_pending",
     "compactions_complete",
+    "sandbox_restarts",
 )
 
 
@@ -523,6 +526,7 @@ def coerce_end_detail(raw: Any) -> dict[str, Any] | None:
     out["result_attributed"] = raw.get("result_attributed") is not False
     out["background_tasks_pending"] = _bounded_int(raw.get("background_tasks_pending"), 0, 1000)
     out["compactions_complete"] = raw.get("compactions_complete") is True
+    out["sandbox_restarts"] = _bounded_int(raw.get("sandbox_restarts"), 0, 1000)
     return out
 
 

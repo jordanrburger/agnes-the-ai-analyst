@@ -37,22 +37,13 @@ def test_team_label_keeps_identity_and_statistics(name, label, initials):
     )
 
 
-def test_org_unit_is_the_team_else_the_tribe_else_the_empty_label():
-    snapshots = [
-        {"source": "brain", "imported_at": datetime(2026, 10, 18, tzinfo=UTC)},
-        {"source": "hris", "imported_at": datetime(2026, 10, 1, tzinfo=UTC)},
-    ]
-    members = {
-        "a": {"team": "Data Platform", "tribe": "Engineering", "source": "brain"},
-        "b": {"team": None, "tribe": "Engineering", "source": "brain"},
-        "c": {"team": None, "tribe": None, "source": "hris"},
-    }
+def test_directory_teams_are_the_units_sorted_with_the_unknown_last():
+    units = {"a": "Data Platform", "b": "Engineering", "c": act.NOT_IN_DIRECTORY, "d": act.NOT_IN_DIRECTORY}
     users = [{"id": uid} for uid in ("a", "b", "c", "d")]
-    assert act._org_unit_teams(snapshots, members, users) == [
+    assert act._directory_teams(users, units) == [
         ("Data Platform", ["a"]),
         ("Engineering", ["b"]),
-        (act.org_unit_empty_label("hris"), ["c"]),
-        (act.org_unit_empty_label("brain"), ["d"]),
+        (act.NOT_IN_DIRECTORY, ["c", "d"]),
     ]
 
 

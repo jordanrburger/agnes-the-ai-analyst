@@ -137,19 +137,24 @@ from cli.client import api_get, api_patch, api_post
 from cli.commands.admin_sharepoint_access import access_app, webhook_secret_app
 from cli.query_hints import sharepoint_connection_not_found_hint
 
-admin_sharepoint_app = typer.Typer(help="Admin: SharePoint connector maintenance triggers")
-scope_app = typer.Typer(help="SharePoint connect wizard scope management")
-connection_app = typer.Typer(help="SharePoint connection management")
-collections_app = typer.Typer(help="SharePoint per-scope collection management")
-acl_app = typer.Typer(help="SharePoint ACL-mirroring configuration")
-graph_app = typer.Typer(help="SharePoint facts-extraction ledger maintenance")
-admin_sharepoint_app.add_typer(scope_app, name="scope")
-admin_sharepoint_app.add_typer(connection_app, name="connection")
-admin_sharepoint_app.add_typer(collections_app, name="collections")
-admin_sharepoint_app.add_typer(acl_app, name="acl")
-admin_sharepoint_app.add_typer(graph_app, name="facts")
-admin_sharepoint_app.add_typer(access_app, name="access")
-admin_sharepoint_app.add_typer(webhook_secret_app, name="webhook-secret")
+admin_sharepoint_app = typer.Typer(help="Maintain SharePoint connections: crawls, facts, splits and permissions.")
+_SECTION_CRAWLS = "Crawls & facts"
+_SECTION_REPORTS = "Extraction reports"
+_SECTION_SPLITS = "Splitting large sites"
+_SECTION_SETTINGS = "Connections & settings"
+_SECTION_PERMISSIONS = "Document permissions"
+scope_app = typer.Typer(help="Manage the scopes a SharePoint connection crawls.")
+connection_app = typer.Typer(help="Manage SharePoint connections.")
+collections_app = typer.Typer(help="Manage a connection's per-scope collections.")
+acl_app = typer.Typer(help="Configure ACL mirroring for SharePoint connections.")
+graph_app = typer.Typer(help="Maintain the Claim Extraction ledger.")
+admin_sharepoint_app.add_typer(scope_app, name="scope", rich_help_panel=_SECTION_SETTINGS)
+admin_sharepoint_app.add_typer(connection_app, name="connection", rich_help_panel=_SECTION_SETTINGS)
+admin_sharepoint_app.add_typer(collections_app, name="collections", rich_help_panel=_SECTION_SETTINGS)
+admin_sharepoint_app.add_typer(acl_app, name="acl", rich_help_panel=_SECTION_PERMISSIONS)
+admin_sharepoint_app.add_typer(graph_app, name="facts", rich_help_panel=_SECTION_CRAWLS)
+admin_sharepoint_app.add_typer(access_app, name="access", rich_help_panel=_SECTION_PERMISSIONS)
+admin_sharepoint_app.add_typer(webhook_secret_app, name="webhook-secret", rich_help_panel=_SECTION_SETTINGS)
 
 # `runs` renders a nine-column table (connection through error). A default,
 # terminal-detected width truncates every cell to a few characters when
@@ -253,7 +258,7 @@ def _invalid_group_ids_hint(resp, mapping: dict[str, list[str]], edited: str | N
     return "\n".join(lines) or None
 
 
-@admin_sharepoint_app.command("extract")
+@admin_sharepoint_app.command("extract", rich_help_panel=_SECTION_CRAWLS)
 def extract(
     connection_id: str = typer.Argument(..., help="SharePoint source_connections id"),
     concurrency: Optional[int] = typer.Option(
@@ -365,12 +370,14 @@ def extract(
     typer.echo(f"Enqueued corpus-extraction job {body.get('job_id')} (status: {body.get('status')}{suffix})")
 
 
-@admin_sharepoint_app.command("retry-empty")
+@admin_sharepoint_app.command("retry-empty", rich_help_panel=_SECTION_CRAWLS)
 def retry_empty(
     connection_id: str = typer.Argument(..., help="SharePoint source_connections id"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Re-queue this connection's ``convert_empty`` backlog — documents that
+    """Re-queue documents that converted with no text for another pass.
+
+    Re-queue this connection's ``convert_empty`` backlog — documents that
     converted fine but carried no text (a scan with no text layer, most
     commonly) — for another conversion pass.
 
@@ -407,7 +414,7 @@ def retry_empty(
     )
 
 
-@admin_sharepoint_app.command("facts-extract")
+@admin_sharepoint_app.command("facts-extract", rich_help_panel=_SECTION_CRAWLS)
 def facts_extract(
     connection_id: str = typer.Argument(..., help="SharePoint source_connections id"),
     doc_id: List[str] = typer.Option(
@@ -421,7 +428,9 @@ def facts_extract(
     ),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Build the fact graph over this connection's ALREADY-INDEXED corpus,
+    """Build the Knowledge Graph over the already-indexed corpus, without a crawl.
+
+    Build the fact graph over this connection's ALREADY-INDEXED corpus,
     without running a crawl first.
 
     Enqueues the ``sharepoint-facts-extraction`` job — the same job a "run
@@ -470,7 +479,9 @@ def facts_reset(
     dry_run: bool = typer.Option(False, "--dry-run", help="Compute and report without writing anything back."),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Recovery surface for a facts-ledger entry a PRE-fix pass wrote as
+    """Reset a facts-ledger entry wrongly marked done so it is extracted again.
+
+    Recovery surface for a facts-ledger entry a PRE-fix pass wrote as
     ``done`` despite never landing a single claim in the fact graph — an
     ingest refusal, or a rejected/deferred citation, that happened AFTER the
     ledger's optimistic write. Left alone, the ledger's ``is_up_to_date``
@@ -564,7 +575,9 @@ def scope_bulk_add(
     ),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Confirm many folder paths as scopes in one call — the fast path for
+    """Confirm many folder paths as scopes in one call.
+
+    Confirm many folder paths as scopes in one call — the fast path for
     splitting one large SharePoint site across several connections, each
     with its own crawl and facts jobs, so they run in parallel (pair with
     ``agnes admin sharepoint connection clone`` above).
@@ -641,7 +654,9 @@ def scope_list(
     connection_id: str = typer.Argument(..., help="SharePoint source_connections id"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Every confirmed scope on this connection — path, collection, and its
+    """List this connection's confirmed scopes with their crawl filters.
+
+    Every confirmed scope on this connection — path, collection, and its
     "modified since" crawl filter (TCRD-296 gap #80): the scope's OWN
     override when it has one, else the connection-wide default it inherits
     (``(default)``), else ``-`` for no filter at all. CLI counterpart to
@@ -687,7 +702,9 @@ def connection_clone(
     name: str = typer.Option(..., "--name", help="Name for the new sibling connection"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Create a sibling SharePoint connection wired to the SAME credential
+    """Create a sibling connection with the same credentials and no scopes.
+
+    Create a sibling SharePoint connection wired to the SAME credential
     material as ``connection_id`` (tenant/client identity, and the
     certificate/client-secret — a vault-stored one is copied verbatim,
     never decrypted; an env-var-sourced one resolves on its own, nothing to
@@ -739,7 +756,9 @@ def collections_consolidate(
     ),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Fold this connection's own per-scope collections into ONE target —
+    """Fold this connection's per-scope collections into one.
+
+    Fold this connection's own per-scope collections into ONE target —
     the after-the-fact fix for a large site split across many bulk-added
     scopes that ended up one collection per scope (CLI counterpart to
     ``POST /api/admin/sharepoint/connections/{connection_id}/collections/
@@ -866,7 +885,7 @@ def _print_shard_plan(body: Dict[str, Any]) -> None:
             typer.echo(f"  ... and {len(loose) - 20} more")
 
 
-@admin_sharepoint_app.command("shard-plan")
+@admin_sharepoint_app.command("shard-plan", rich_help_panel=_SECTION_CRAWLS)
 def shard_plan_cmd(
     connection_id: str = typer.Argument(..., help="SharePoint source_connections id"),
     min_modified: Optional[str] = typer.Option(
@@ -876,7 +895,9 @@ def shard_plan_cmd(
     ),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Preview what ``agnes admin sharepoint extract`` would plan on its
+    """Preview the automatic parallel crawl plan without creating anything.
+
+    Preview what ``agnes admin sharepoint extract`` would plan on its
     own for this connection's site — the AUTOMATIC parallel crawl, no
     ``--n`` to choose, nothing created. CLI counterpart to
     ``GET /api/admin/sharepoint/connections/{connection_id}/shard-plan``.
@@ -909,13 +930,15 @@ def shard_plan_cmd(
 # ---------------------------------------------------------------------------
 
 
-@admin_sharepoint_app.command("acl-snapshot")
+@admin_sharepoint_app.command("acl-snapshot", rich_help_panel=_SECTION_PERMISSIONS)
 def acl_snapshot_cmd(
     connection_id: str = typer.Argument(..., help="SharePoint source_connections id"),
     show_scopes: bool = typer.Option(False, "--scopes", help="Also print every captured scope's own principal list"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Who SharePoint itself says can see this connection's scopes —
+    """Show who SharePoint says can see this connection's scopes.
+
+    Who SharePoint itself says can see this connection's scopes —
     captured periodically by the ``sharepoint-acl-sync`` job for EVERY
     scope, regardless of ``access_mode``. Informational only: this never
     changes what Agnes grants — only a scope confirmed with ``access_mode
@@ -1028,7 +1051,7 @@ def _print_split_plan(body: Dict[str, Any]) -> None:
             typer.echo(f"  ... and {len(loose) - 20} more")
 
 
-@admin_sharepoint_app.command("split-plan")
+@admin_sharepoint_app.command("split-plan", rich_help_panel=_SECTION_SPLITS)
 def split_plan_cmd(
     connection_id: str = typer.Argument(..., help="SharePoint source_connections id"),
     n: int = typer.Option(..., "--n", help="Number of sibling connections to divide the site's top-level folders into"),
@@ -1059,7 +1082,9 @@ def split_plan_cmd(
     ),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Preview how ``agnes admin sharepoint split`` would divide this
+    """Preview how split would divide this connection's site.
+
+    Preview how ``agnes admin sharepoint split`` would divide this
     connection's site — greedy-packs the drive root's top-level folders into
     ``--n`` groups of roughly equal document count, WITHOUT creating
     anything. CLI counterpart to
@@ -1095,7 +1120,7 @@ def split_plan_cmd(
     _print_split_plan(body)
 
 
-@admin_sharepoint_app.command("split")
+@admin_sharepoint_app.command("split", rich_help_panel=_SECTION_SPLITS)
 def split_cmd(
     connection_id: str = typer.Argument(..., help="SharePoint source_connections id to split"),
     n: int = typer.Option(..., "--n", help="Number of sibling connections to create"),
@@ -1135,7 +1160,9 @@ def split_cmd(
     ),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Create ``--n`` sibling SharePoint connections, each wired to the same
+    """Split a connection's site across several sibling connections.
+
+    Create ``--n`` sibling SharePoint connections, each wired to the same
     credential material as ``connection_id`` and given its own slice of the
     site's top-level folders as confirmed scopes — the fast path this
     automates being ``agnes admin sharepoint connection clone`` +
@@ -1201,7 +1228,7 @@ def split_cmd(
         typer.echo("Crawl enqueued for each connection (skipped silently if extraction is not currently usable).")
 
 
-@admin_sharepoint_app.command("split-merge")
+@admin_sharepoint_app.command("split-merge", rich_help_panel=_SECTION_SPLITS)
 def split_merge_cmd(
     target_id: str = typer.Argument(..., help="SharePoint source_connections id to merge the siblings INTO"),
     sibling: List[str] = typer.Option(
@@ -1235,7 +1262,9 @@ def split_merge_cmd(
     ),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Fold several sibling SharePoint connections — a large site manually
+    """Merge the sibling connections of a split site back into one.
+
+    Fold several sibling SharePoint connections — a large site manually
     split across them (``agnes admin sharepoint split``, or a hand-built
     ``connection clone`` + ``scope bulk-add`` split) — back into ONE,
     carrying over every sibling's crawl/facts progress so the merged
@@ -1373,7 +1402,7 @@ def _print_completeness_table(body: Dict[str, Any]) -> None:
         _console.print(f"[dim]note: {caveat}[/dim]")
 
 
-@admin_sharepoint_app.command("completeness")
+@admin_sharepoint_app.command("completeness", rich_help_panel=_SECTION_REPORTS)
 def completeness_cmd(
     connection_id: str = typer.Argument(..., help="SharePoint source_connections id"),
     min_modified: Optional[str] = typer.Option(
@@ -1384,7 +1413,9 @@ def completeness_cmd(
     refresh: bool = typer.Option(False, "--refresh", help="Bypass the 10-minute cache and recompute"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """ "Did we really get everything?" — Graph Search's own document count
+    """Compare SharePoint's document count per scope with what was indexed.
+
+    "Did we really get everything?" — Graph Search's own document count
     per scope (and, for a single whole-drive scope, per top-level folder)
     against what actually landed in the corpus, with the crawl's own
     failed/empty/skipped/oversize reasons applied before calling a gap
@@ -1525,7 +1556,7 @@ def _print_breakdown(
     _console.print(reason_table)
 
 
-@admin_sharepoint_app.command("breakdown")
+@admin_sharepoint_app.command("breakdown", rich_help_panel=_SECTION_REPORTS)
 def breakdown_cmd(
     connection_id: str = typer.Argument(..., help="SharePoint source_connections id"),
     since: Optional[str] = typer.Option(None, "--since", help="Only runs started on/after this ISO date/datetime"),
@@ -1533,7 +1564,9 @@ def breakdown_cmd(
     limit: int = typer.Option(20, "--limit", min=0, help="Cap failure-reason rows shown (0 = no cap)"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """ "How many documents did we get, how many did we not, broken down by
+    """Count indexed and missing documents by file type and failure reason.
+
+    "How many documents did we get, how many did we not, broken down by
     file type and by reason" — documents grouped by REAL file extension
     (parsed from ``corpus_files.path``, never ``filename``/``file_type``)
     against the crawl's own recorded failures (grouped by NORMALIZED reason,
@@ -1811,8 +1844,8 @@ def _print_fleet_table(body: Dict[str, Any], *, show_all: bool) -> None:
 # bare-invocation fleet dashboard (`agnes admin sharepoint runs`) AND a
 # `cancel` subcommand (`agnes admin sharepoint runs cancel <run_id>`) —
 # same shape as `activity_app` (`cli/commands/admin_activity.py`).
-runs_app = typer.Typer(help="Extraction fleet dashboard + run cancellation")
-admin_sharepoint_app.add_typer(runs_app, name="runs")
+runs_app = typer.Typer(help="Show the extraction fleet dashboard and cancel runs.")
+admin_sharepoint_app.add_typer(runs_app, name="runs", rich_help_panel=_SECTION_CRAWLS)
 
 
 @runs_app.callback(invoke_without_command=True)
@@ -1875,7 +1908,9 @@ def runs_cancel(
     run_id: str = typer.Argument(..., help="The run id (see `agnes admin sharepoint runs --json`)"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Force-close a run Stop alone cannot reach — a crawl whose loop is
+    """Force-close a run that Stop cannot reach.
+
+    Force-close a run Stop alone cannot reach — a crawl whose loop is
     genuinely stuck never observes the cooperative stop flag either (the
     2026-09-02 incident this command answers: an hour of `running` with no
     checkpoint, ended by hand via two SQL updates and a re-trigger).
@@ -1901,7 +1936,7 @@ def runs_cancel(
         )
 
 
-@admin_sharepoint_app.command("facts-config")
+@admin_sharepoint_app.command("facts-config", rich_help_panel=_SECTION_SETTINGS)
 def facts_config(
     connection_id: str = typer.Argument(..., help="SharePoint source_connections id"),
     retry_mode: Optional[str] = typer.Option(
@@ -1968,7 +2003,9 @@ def facts_config(
     ),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Set (or clear) this connection's own ``extraction.facts.retry_mode``,
+    """Set or clear this connection's Claim Extraction settings.
+
+    Set (or clear) this connection's own ``extraction.facts.retry_mode``,
     ``extraction.facts.transport``, ``extraction.facts.provider``,
     ``extraction.facts.vertex_region`` and/or
     ``extraction.facts.cache_user_turn``, overriding the instance-level
@@ -2100,7 +2137,7 @@ def facts_config(
         typer.echo(f"cache_user_turn: {resolved_cut.get('value')} (source: {resolved_cut.get('source')})")
 
 
-@admin_sharepoint_app.command("crawl-config")
+@admin_sharepoint_app.command("crawl-config", rich_help_panel=_SECTION_SETTINGS)
 def crawl_config(
     connection_id: str = typer.Argument(..., help="SharePoint source_connections id"),
     min_modified: Optional[str] = typer.Option(
@@ -2124,7 +2161,9 @@ def crawl_config(
     ),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Set (or clear) this connection's own ``extraction.crawl.min_modified``
+    """Set or clear this connection's crawl age filter and schedule.
+
+    Set (or clear) this connection's own ``extraction.crawl.min_modified``
     age filter — the DEFAULT for any scope that does not set its own
     (TCRD-296 gap #80; see ``agnes admin sharepoint scope list``) — and/or
     its own ``extraction.crawl.schedule`` cadence (D.16).
@@ -2209,7 +2248,9 @@ def scope_set_mode(
     ),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Flip ``access_mode`` on many of this connection's EXISTING scopes in
+    """Change the Read Model of many existing scopes in one call.
+
+    Flip ``access_mode`` on many of this connection's EXISTING scopes in
     one call — the fast path for turning ACL mirroring off across a site
     split across hundreds of bulk-added scopes, without a per-scope
     ``POST …/scopes`` round trip. CLI counterpart to
@@ -2267,7 +2308,9 @@ def acl_map_site_group(
     ),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Map (or unmap) ONE SharePoint site group to one or more Agnes groups
+    """Map or unmap one SharePoint site group to Agnes groups.
+
+    Map (or unmap) ONE SharePoint site group to one or more Agnes groups
     in this connection's ACL-mirroring site-group map.
 
     SharePoint site groups (Owners/Members/Visitors, or a custom one) are

@@ -106,3 +106,7 @@ export function SideNavPage({ nav, children }: SideNavPageProps) {
     </div>
   )
 }
+
+export function withSideNav(nav: ReactNode, page: ReactNode) {
+  return nav ? <SideNavPage nav={nav}>{page}</SideNavPage> : page
+}

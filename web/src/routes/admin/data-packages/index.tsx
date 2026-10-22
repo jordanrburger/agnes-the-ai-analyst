@@ -151,7 +151,11 @@ function DataPackagesIndexRoute() {
       primaryAction={{
         label: 'New',
         menu: [
-          { label: 'New package', href: '/admin/data-packages/new?from=admin' },
+          {
+            label: 'New package',
+            href: '/admin/data-packages/new?from=admin',
+            hint: 'Governed tables analysts can query',
+          },
           {
             label: 'New memory domain',
             href: '/admin/corporate-memory',

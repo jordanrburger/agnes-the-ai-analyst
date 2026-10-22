@@ -11,6 +11,7 @@ export interface SectionCardProps {
   tone?: 'danger'
   collapsible?: 'open' | 'closed'
   icon?: ReactNode
+  leading?: ReactNode
   open?: boolean
   onOpenChange?: (open: boolean) => void
   divider?: boolean
@@ -26,6 +27,7 @@ export function SectionCard({
   tone,
   collapsible,
   icon,
+  leading,
   open: controlledOpen,
   onOpenChange,
   divider = true,
@@ -70,6 +72,7 @@ export function SectionCard({
       className="pattern-section__header"
       style={icon ? { paddingLeft: 10 } : undefined}
     >
+      {leading && <span className="pattern-section__leading">{leading}</span>}
       <div className="pattern-section__heading">
         {badges ? (
           <div className="pattern-section__title-row">

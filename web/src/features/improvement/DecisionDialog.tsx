@@ -1,8 +1,13 @@
-import { Button, FormGroup, Label, Select, TextInput, Textarea } from '@keboola/design'
-import { useEffect, useState } from 'react'
+import { Button, FormGroup, Label, Select, Textarea } from '@keboola/design'
+import { useState } from 'react'
 import { DialogShell } from '../../patterns/DialogShell'
+import { DecisionWarnings } from './DecisionWarnings'
 import { DomainPicker } from './DomainPicker'
-import type { DecisionBody, Domain, Proposal, ShareTarget } from './types'
+import { draftOfStatement, statementEditChanged, type StatementDraft } from './edit-statement'
+import { decisionWarnings } from './format'
+import { ProposalFields } from './ProposalFields'
+import { StatementChangedNote } from './StatementChangedNote'
+import type { DecisionBody, Domain, ProposalSummary, ShareTarget } from './types'
 
 const EVERYONE = 'all'
 const GROUP_PREFIX = 'group:'
@@ -16,7 +21,7 @@ interface Draft {
   note: string
 }
 
-function draftOf(proposal: Proposal): Draft {
+function draftOf(proposal: ProposalSummary): Draft {
   return {
     title: proposal.title,
     statement: proposal.statement,
@@ -37,7 +42,12 @@ function scopeItems(targets: ShareTarget[], current: string) {
   return items
 }
 
-export function decisionBody(proposal: Proposal, draft: Draft): DecisionBody {
+export function decisionBody(
+  proposal: ProposalSummary,
+  draft: Draft,
+  seen: StatementDraft,
+  asNewItem = false,
+): DecisionBody {
   const note = draft.note.trim() || null
   if (proposal.target_kind === 'semantic_model') {
     return { decision: 'approve', new_text: draft.newText, note }
@@ -49,15 +59,19 @@ export function decisionBody(proposal: Proposal, draft: Draft): DecisionBody {
     scope: draft.scope,
     domain_ids: draft.domainIds,
     note,
+    expected_statement: seen.statement,
+    expected_title: seen.title,
+    ...(asNewItem ? { as_new_item: true } : {}),
   }
 }
 
 export interface DecisionDialogProps {
   open: boolean
-  proposal: Proposal
+  proposal: ProposalSummary
   domains: Domain[]
   audiences: ShareTarget[]
   busy: boolean
+  asNewItem?: boolean
   onCancel: () => void
   onApprove: (body: DecisionBody) => void
 }
@@ -68,18 +82,26 @@ export function DecisionDialog({
   domains,
   audiences,
   busy,
+  asNewItem = false,
   onCancel,
   onApprove,
 }: DecisionDialogProps) {
   const [draft, setDraft] = useState<Draft>(() => draftOf(proposal))
-  useEffect(() => {
-    if (open) setDraft(draftOf(proposal))
-  }, [open, proposal])
+  const [seen, setSeen] = useState<StatementDraft>(() => draftOfStatement(proposal))
   const set = (patch: Partial<Draft>) => setDraft((current) => ({ ...current, ...patch }))
   const semantic = proposal.target_kind === 'semantic_model'
-  const blocked = semantic
-    ? draft.newText.trim() === '' || draft.note.trim() === ''
-    : draft.statement.trim() === ''
+  const latest = draftOfStatement(proposal)
+  const changedMeanwhile = !semantic && statementEditChanged(latest, seen)
+  const warnings = decisionWarnings(proposal)
+  const blocked =
+    changedMeanwhile ||
+    (semantic
+      ? draft.newText.trim() === '' || draft.note.trim() === ''
+      : draft.statement.trim() === '')
+  const useLatest = () => {
+    set(latest)
+    setSeen(latest)
+  }
 
   return (
     <DialogShell
@@ -93,14 +115,29 @@ export function DecisionDialog({
             Cancel
           </Button>
           <Button
-            onClick={() => onApprove(decisionBody(proposal, draft))}
+            onClick={() => onApprove(decisionBody(proposal, draft, seen, asNewItem))}
             disabled={busy || blocked}
           >
-            {busy ? 'Applying…' : 'Approve and apply'}
+            {busy
+              ? 'Applying…'
+              : asNewItem
+                ? 'Add as a new item'
+                : warnings.length > 0
+                  ? 'Approve anyway'
+                  : 'Approve and apply'}
           </Button>
         </>
       }
     >
+      {changedMeanwhile && (
+        <StatementChangedNote
+          latest={latest}
+          mine={draft}
+          onUseLatest={useLatest}
+          onKeepMine={() => setSeen(latest)}
+        />
+      )}
+      {warnings.length > 0 && <DecisionWarnings warnings={warnings} />}
       {semantic ? (
         <FormGroup>
           <Label htmlFor="imp-new-text">Text</Label>
@@ -114,26 +151,13 @@ export function DecisionDialog({
         </FormGroup>
       ) : (
         <>
-          <FormGroup>
-            <Label htmlFor="imp-title">Title</Label>
-            <TextInput
-              id="imp-title"
-              value={draft.title}
-              maxLength={200}
-              disabled={busy}
-              onValueChange={(title) => set({ title })}
-            />
-          </FormGroup>
-          <FormGroup>
-            <Label htmlFor="imp-statement">Statement</Label>
-            <Textarea
-              id="imp-statement"
-              value={draft.statement}
-              onValueChange={(statement) => set({ statement })}
-              maxLength={4000}
-              disabled={busy}
-            />
-          </FormGroup>
+          <ProposalFields
+            title={draft.title}
+            statement={draft.statement}
+            disabled={busy}
+            onTitleChange={(title) => set({ title })}
+            onStatementChange={(statement) => set({ statement })}
+          />
           <FormGroup>
             <Label htmlFor="imp-scope">Scope</Label>
             <Select

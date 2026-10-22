@@ -1,3 +1,6 @@
+import { createElement } from 'react'
+import { KindTile } from '../../patterns/KindTile'
+import type { KindGlyphName } from '../../patterns/KindGlyph'
 import type { ViewId } from './types'
 import type { PageAction, PrimaryAction } from '../../patterns'
 import type { Entry, LibraryPage } from './types'
@@ -10,6 +13,12 @@ export type Dialog =
   | { type: 'share'; entry: Entry }
   | { type: 'private'; entry: Entry }
 
+const ADMIN = 'Admin'
+export const UPLOAD_LABEL = 'Upload files'
+
+const menuTile = (kind: KindGlyphName, tone: string) =>
+  createElement(KindTile, { kind, tone, size: 28 })
+
 export function addMenu(
   data: LibraryPage | undefined,
   open: (dialog: Dialog) => void,
@@ -17,100 +26,96 @@ export function addMenu(
 ): PrimaryAction | undefined {
   if (!data) return undefined
   const menu = data.add_menu
-  const items: Array<[boolean, PageAction, readonly ViewId[]]> = [
+  const items: Array<[boolean, PageAction, ViewId, boolean?]> = [
     [
-      menu.upload,
+      menu.build,
       {
-        label: 'Upload files',
-        hint: 'Yours alone, and your agents can search it',
-        onClick: () => open({ type: 'upload' }),
+        label: 'Build a skill',
+        icon: menuTile('doc', 'skill'),
+        hint: 'One skill or a bundle of several',
+        href: '/skills?type=skill',
       },
-      ['files'],
+      'skills',
     ],
     [
       menu.upload,
       {
-        label: 'New folder',
-        hint: 'A place to group files',
-        onClick: () => open({ type: 'folder' }),
+        label: UPLOAD_LABEL,
+        icon: menuTile('doc', 'file'),
+        hint: 'Documents your agents can search',
+        onClick: () => open({ type: 'upload' }),
       },
-      ['files'],
+      'files',
     ],
     [
       menu.source,
       {
-        label: 'Connect a source',
-        hint: 'Warehouse, BigQuery, Databricks, files',
+        label: 'Connect a data source',
+        icon: menuTile('connection', 'data'),
+        hint: 'Keboola, BigQuery, Snowflake, Databricks',
         href: '/admin/data-sources?add=1',
       },
-      ['data'],
-    ],
-    [
-      menu.tools,
-      {
-        label: 'Connect a tool server',
-        hint: 'Tools an agent can call',
-        href: '/admin/mcp-sources/new',
-      },
-      ['connections'],
+      'data',
+      true,
     ],
     [
       menu.package,
       {
         label: 'New data package',
+        icon: menuTile('data', 'data'),
         hint: 'Governed tables analysts can query',
         href: '/admin/data-packages/new',
       },
-      ['data'],
+      'data',
+      true,
     ],
     [
       menu.apps,
       {
-        label: 'Publish external apps',
-        hint: 'Apps a connected server lists, cataloged here',
+        label: 'Add an app from a tool',
+        icon: menuTile('app', 'app'),
+        hint: 'Apps a connected tool offers',
         href: '/admin/linked-apps',
       },
-      ['apps'],
+      'apps',
+      true,
     ],
     [
-      menu.build,
+      menu.tools,
       {
-        label: 'Build a skill',
-        hint: 'Instructions an agent loads on demand',
-        href: '/skills?type=skill',
+        label: 'Connect a tool',
+        icon: menuTile('connection', 'plugin'),
+        hint: 'Notion, Linear, Slack and more',
+        href: '/admin/mcp-sources?add=1',
       },
-      ['skills'],
-    ],
-    [
-      menu.build,
-      {
-        label: 'Build a plugin',
-        hint: 'One install that hands over several things',
-        href: '/skills?type=plugin',
-      },
-      ['skills'],
-    ],
-    [
-      menu.agent,
-      {
-        label: 'Start an agent from a template',
-        hint: 'Browse ready-made and shared agent templates',
-        href: '/agents?view=templates',
-      },
-      ['skills'],
-    ],
-    [
-      menu.agent,
-      {
-        label: 'Build an agent',
-        hint: 'An assistant configured for your own use',
-        href: '/agents?new=1',
-      },
-      [],
+      'connections',
+      true,
     ],
   ]
-  const shown = items
-    .filter(([on, , views]) => on && (view === 'all' || views.includes(view)))
-    .map(([, action]) => action)
-  return shown.length > 0 ? { label: 'Add', menu: shown } : undefined
+  const shown = items.filter(([on, , tab]) => on && (view === 'all' || tab === view))
+  const [first] = shown
+  if (!first) return undefined
+  if (shown.length === 1) return first[1]
+  const mixed = shown.some(([, , , admin]) => !admin)
+  return {
+    label: 'Add',
+    menu: shown.map(([, action, , admin]) =>
+      mixed && admin ? { ...action, group: ADMIN } : action,
+    ),
+  }
+}
+
+export function offersUpload(action: PrimaryAction | undefined): boolean {
+  if (!action) return false
+  const items = 'menu' in action ? action.menu : [action]
+  return items.some((item) => item.label === UPLOAD_LABEL)
+}
+
+export function newFolderAction(
+  data: LibraryPage | undefined,
+  open: (dialog: Dialog) => void,
+  view: ViewId,
+): PageAction | undefined {
+  if (!data?.add_menu.upload || view !== 'files') return undefined
+  return { label: 'New folder', onClick: () => open({ type: 'folder' }) }
 }

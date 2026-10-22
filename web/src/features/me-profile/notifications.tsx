@@ -58,7 +58,13 @@ function BrowserControl() {
   }
   return (
     <span className="tw:flex tw:items-center tw:gap-3">
-      <span>{blocked ? 'Blocked in browser settings' : enabled ? 'Enabled' : 'Off'}</span>
+      <span>
+        {blocked
+          ? 'Blocked. Allow notifications for this site in your browser settings.'
+          : enabled
+            ? 'On'
+            : 'Off'}
+      </span>
       {blocked ? null : (
         <Button variant="secondary" size="small" onClick={() => void toggle()}>
           {enabled ? 'Disable' : 'Enable'}
@@ -150,7 +156,7 @@ function TelegramControl({ profile, api }: { profile: Profile; api: MeProfileApi
           maxLength={6}
           autoComplete="one-time-code"
           value={code}
-          onChange={(value) => setCode(String(value))}
+          onValueChange={(value) => setCode(String(value))}
         />
       </FormGroup>
       {error ? <Note tone="warn">{error}</Note> : null}
@@ -167,7 +173,7 @@ function TelegramControl({ profile, api }: { profile: Profile; api: MeProfileApi
 }
 
 export const notificationsMeta = (profile: Profile) =>
-  profile.telegram.linked ? 'Connected' : 'Not set up'
+  profile.telegram.linked ? 'Telegram connected' : undefined
 
 export function NotificationsBody({
   profile,
@@ -186,16 +192,17 @@ export function NotificationsBody({
       value: <TelegramControl profile={profile} api={api} />,
     })
   if (hasNotificationApi())
-    facts.push({ key: 'browser', label: 'Browser', value: <BrowserControl /> })
-  facts.push({ key: 'macos', label: 'macOS app (private beta)', value: 'Not linked' })
+    facts.push({ key: 'browser', label: 'This browser', value: <BrowserControl /> })
   return (
     <div>
       {profile.telegram.bot_username || profile.telegram.linked ? null : (
         <Note tone="neutral">
-          {`Telegram isn't configured on this instance yet — ask your admin to enable it if you'd like ${brand} to reach you there.`}
+          {profile.is_admin
+            ? `Telegram isn't set up on this instance. To turn it on, set TELEGRAM_BOT_TOKEN and TELEGRAM_BOT_USERNAME on the server.`
+            : `Telegram isn't set up on this instance. Ask your admin if you'd like ${brand} to reach you there.`}
         </Note>
       )}
-      <FactList facts={facts} layout="rows" />
+      <FactList facts={facts} layout="columns" />
     </div>
   )
 }

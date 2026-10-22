@@ -13,10 +13,13 @@ from __future__ import annotations
 import logging
 import os
 import subprocess
+from contextlib import contextmanager
 from pathlib import Path
 
 import sqlalchemy as sa
 from alembic import command
+
+from src.sql_ident import quote_ident, quote_literal
 
 logger = logging.getLogger(__name__)
 
@@ -25,6 +28,41 @@ _state: dict[str, str | bool | None] = {"dump": None, "disabled": False}
 _baseline: dict | None = None
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+
+RESET_LOCK_TIMEOUT = "10s"
+
+_LOCK_NOT_AVAILABLE = "55P03"
+
+_END_OPEN_TRANSACTIONS_SQL = sa.text(
+    "SELECT pid, date_trunc('second', now() - xact_start), left(query, 200), pg_terminate_backend(pid, 5000) "
+    "FROM pg_stat_activity WHERE datname = current_database() AND pid NOT IN (pg_backend_pid(), :waiting) "
+    "AND state LIKE 'idle in transaction%' ORDER BY xact_start"
+)
+
+
+class LeakedTransactionError(RuntimeError):
+    pass
+
+
+@contextmanager
+def _waiting_at_most_the_reset_lock_timeout(conn: sa.Connection):
+    waiting = conn.execute(
+        sa.text("SELECT pg_backend_pid() FROM set_config('lock_timeout', :timeout, true)"),
+        {"timeout": RESET_LOCK_TIMEOUT},
+    ).scalar()
+    try:
+        yield
+    except sa.exc.OperationalError as exc:
+        if getattr(exc.orig, "sqlstate", None) != _LOCK_NOT_AVAILABLE:
+            raise
+        with conn.engine.connect() as admin:
+            ended = admin.execute(_END_OPEN_TRANSACTIONS_SQL, {"waiting": waiting}).all()
+        found = "; ".join(f"pid {pid}, open {age}, last query: {query}" for pid, age, query, _ in ended)
+        raise LeakedTransactionError(
+            f"the test-database reset waited {RESET_LOCK_TIMEOUT} for a lock. A connection an earlier "
+            f"test left inside an open transaction holds it; terminated {len(ended)}: {found or 'none found'}"
+        ) from exc
+
 
 _FINGERPRINT_SQL = sa.text(
     """
@@ -55,6 +93,10 @@ _FINGERPRINT_SQL = sa.text(
     ))
     """
 )
+
+
+def url_string(engine: sa.Engine) -> str:
+    return engine.url.render_as_string(hide_password=False)
 
 
 def _pg_dump_bin() -> str:
@@ -132,7 +174,8 @@ def _record_dump(url) -> None:
 
 def drop_public(engine: sa.Engine) -> None:
     with engine.connect() as conn:
-        conn.execute(sa.text("DROP SCHEMA IF EXISTS public CASCADE"))
+        with _waiting_at_most_the_reset_lock_timeout(conn):
+            conn.execute(sa.text("DROP SCHEMA IF EXISTS public CASCADE"))
         conn.execute(sa.text("CREATE SCHEMA public"))
         conn.execute(sa.text("GRANT ALL ON SCHEMA public TO public"))
         conn.commit()
@@ -158,15 +201,18 @@ def _user_tables(conn: sa.Connection) -> list[str]:
 def dirty_tables(conn: sa.Connection, tables: list[str]) -> list[str]:
     if not tables:
         return []
-    probe = " UNION ALL ".join(f"SELECT '{name}' WHERE EXISTS (SELECT 1 FROM \"{name}\")" for name in tables)
+    probe = " UNION ALL ".join(
+        f"SELECT {quote_literal(name)} WHERE EXISTS (SELECT 1 FROM {quote_ident(name)})" for name in tables
+    )
     return [row[0] for row in conn.execute(sa.text(probe))]
 
 
 def truncate_dirty(conn: sa.Connection, tables: list[str], *, restart_identity: bool = False) -> list[str]:
-    dirty = dirty_tables(conn, tables)
-    if dirty:
-        names = ", ".join(f'"{name}"' for name in dirty)
-        conn.execute(sa.text(f"TRUNCATE TABLE {names}{' RESTART IDENTITY' if restart_identity else ''} CASCADE"))
+    with _waiting_at_most_the_reset_lock_timeout(conn):
+        dirty = dirty_tables(conn, tables)
+        if dirty:
+            names = ", ".join(quote_ident(name) for name in dirty)
+            conn.execute(sa.text(f"TRUNCATE TABLE {names}{' RESTART IDENTITY' if restart_identity else ''} CASCADE"))
     return dirty
 
 
@@ -216,11 +262,11 @@ def _record_baseline(engine: sa.Engine) -> None:
                         "SELECT quote_ident(attname) FROM pg_attribute WHERE attrelid = to_regclass(:t) "
                         "AND attnum > 0 AND NOT attisdropped AND attgenerated = '' ORDER BY attnum"
                     ),
-                    {"t": f'public."{name}"'},
+                    {"t": f"public.{quote_ident(name)}"},
                 )
             ]
             rows = conn.execute(
-                sa.text(f"SELECT coalesce(jsonb_agg(to_jsonb(t)), '[]'::jsonb)::text FROM \"{name}\" t")
+                sa.text(f"SELECT coalesce(jsonb_agg(to_jsonb(t)), '[]'::jsonb)::text FROM {quote_ident(name)} t")
             ).scalar()
             seeds.append((name, ", ".join(columns), rows))
         _baseline = {
@@ -236,7 +282,8 @@ def _restore_data(conn: sa.Connection, baseline: dict) -> None:
     for name, columns, rows in baseline["seeds"]:
         conn.execute(
             sa.text(
-                f'INSERT INTO "{name}" ({columns}) SELECT {columns} FROM jsonb_populate_recordset(NULL::"{name}", CAST(:rows AS jsonb))'
+                f"INSERT INTO {quote_ident(name)} ({columns}) SELECT {columns} "
+                f"FROM jsonb_populate_recordset(NULL::{quote_ident(name)}, CAST(:rows AS jsonb))"
             ),
             {"rows": rows},
         )
@@ -260,7 +307,7 @@ def _head_config(engine: sa.Engine):
 
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
-    cfg.attributes["sqlalchemy.url"] = str(engine.url)
+    cfg.attributes["sqlalchemy.url"] = url_string(engine)
     return cfg
 
 
@@ -273,14 +320,14 @@ def _forget_snapshots_keyed_on_database_state() -> None:
 def is_at_head(engine: sa.Engine) -> bool:
     if _baseline is None:
         return False
-    with engine.connect() as conn:
+    with engine.connect() as conn, _waiting_at_most_the_reset_lock_timeout(conn):
         return _fingerprint(conn) == _baseline["fingerprint"]
 
 
 def reset_to_head(engine: sa.Engine) -> bool:
     global _baseline
     if _baseline is not None:
-        with engine.begin() as conn:
+        with engine.begin() as conn, _waiting_at_most_the_reset_lock_timeout(conn):
             if _fingerprint(conn) == _baseline["fingerprint"]:
                 _restore_data(conn, _baseline)
                 _forget_snapshots_keyed_on_database_state()

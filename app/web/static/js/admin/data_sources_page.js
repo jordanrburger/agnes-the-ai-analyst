@@ -1380,11 +1380,31 @@ function spAclRefresh(connId) {
   return _spSimplePost(connId, "/access/acl-refresh", "Permission refresh queued.");
 }
 
+function spMembershipRefresh(connId) {
+  return _spSimplePost(connId, "/access/membership-refresh", "Membership refresh queued.");
+}
+
 const _num = (v) => _esc(String(v ?? 0));
 
 function _spCountsText(obj) {
   const parts = Object.entries(obj || {}).map(([k, v]) => `${_esc(String(k))} ${_esc(typeof v === "object" ? JSON.stringify(v) : String(v ?? ""))}`);
   return parts.length ? parts.join(", ") : "none";
+}
+
+const _spTime = (v) => (v ? new Date(v).toLocaleString() : "never");
+
+function _spMembershipTrackingHtml(tracking) {
+  if (!tracking) return "";
+  const off = (tracking.resources || []).filter((r) => r.state === "off");
+  const permission = { groups: "GroupMember.Read.All", users: "User.Read.All" };
+  const detail = off
+    .map((r) => ` — ${_esc(r.resource)} changes are not read: grant ${_esc(permission[r.resource] || "")} to the app; next try after ${_esc(_spTime(r.consent_denied_until))}`)
+    .join("");
+  const subs = tracking.subscriptions || [];
+  const push = subs.length
+    ? ` · change notifications on ${subs.map((s) => `${_esc(s.resource)} until ${_esc(_spTime(s.expires_at))}`).join(", ")}`
+    : " · no change notifications (read every 5 min)";
+  return `<li><b>Membership Change Tracking</b>: ${_esc(tracking.state)} · last read ${_esc(_spTime(tracking.last_ok_at))}${push}${detail}</li>`;
 }
 
 function _spDocPermissionsHtml(body) {
@@ -1414,7 +1434,8 @@ function _spDocPermissionsHtml(body) {
     <li><b>Redeemed organization links</b>: ${_num(e.redeemed_link_items)} item(s) in SharePoint, ${_num(e.redeemed_link_files)} document(s) in Agnes, ${_num(e.redeemed_link_redeemers)} redeemer(s) — they grant nothing in Agnes</li>
     <li><b>Site groups</b>: ${_spCountsText(body.site_groups)}</li>
     <li><b>Custom levels without “Open Items”</b>: ${levels.length ? levels.map((s) => `${_esc(s.web_url)}: ${_esc((s.levels_without_open_items || []).join(", "))}`).join("; ") + " — not hidden: SharePoint may report such a level as read, and Agnes may then let its holders read the content. Discuss how the level is used with the tenant's IT before switching to the document read model." : "none"}</li>
-    <li><b>Membership snapshots</b>: ${_spCountsText(body.membership_snapshots)}</li>
+    <li><b>Membership snapshots</b>: ${_spCountsText(body.membership_snapshots)} <button type="button" class="btn btn-secondary" data-connection-id="${_esc(body.connection_id)}" onclick="spMembershipRefresh(this.dataset.connectionId)">Refresh memberships now</button></li>
+    ${_spMembershipTrackingHtml(body.membership_change_tracking)}
     <li><b>SharePoint files with no binding</b>: ${_num(files.unbound)} (without a source anchor: ${_num(files.unanchored)})</li>
     <li><b>Ready for the document read model</b>: classification pending ${_num(r.origin_classification_pending)} · every drive walked ${r.drives_walked ? "yes" : "no"} · every drive fresh ${r.drives_fresh ? "yes" : "no"} · files hidden until their drive is ready ${_num(r.files_not_ready)}</li>
   </ul>`;

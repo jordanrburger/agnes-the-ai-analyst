@@ -1,6 +1,7 @@
 """Personal access token endpoints (#12)."""
 
 import hashlib
+import logging
 import uuid
 from datetime import datetime, timezone, timedelta
 from typing import Optional, List
@@ -20,6 +21,8 @@ from src.repositories import (
     client_sessions_repo,
     audit_repo,
 )
+
+logger = logging.getLogger(__name__)
 
 MAX_PAT_TTL_DAYS = 365
 _MAX_PAT_TTL_SECONDS = MAX_PAT_TTL_DAYS * 86400
@@ -299,6 +302,17 @@ async def get_token(
     return _row_to_item(row)
 
 
+def disable_push_devices(token_id: str, reason: str) -> None:
+    from src.repositories import RequiresPostgresBackend, push_devices_repo
+
+    try:
+        push_devices_repo().disable_for_token(token_id, reason)
+    except RequiresPostgresBackend:
+        return
+    except Exception:
+        logger.exception("could not disable push devices bound to revoked token %s", token_id)
+
+
 @router.delete("/{token_id}", status_code=204)
 async def revoke_token(
     token_id: str,
@@ -310,6 +324,7 @@ async def revoke_token(
     if not row or row["user_id"] != user["id"]:
         raise HTTPException(status_code=404, detail="Token not found")
     repo.revoke(token_id)
+    disable_push_devices(token_id, "token_revoked")
     _audit(conn, user["id"], "token.revoke", token_id)
 
 
@@ -339,4 +354,5 @@ async def admin_revoke_token(
     if not row:
         raise HTTPException(status_code=404, detail="Token not found")
     repo.revoke(token_id)
+    disable_push_devices(token_id, "token_revoked_by_admin")
     _audit(conn, user["id"], "token.admin_revoke", token_id, {"owner_id": row["user_id"]})

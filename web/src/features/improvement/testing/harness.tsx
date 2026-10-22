@@ -45,7 +45,11 @@ export async function bodyOf(method: string, path: string) {
 export function renderAt(
   path: string,
   routes: Record<string, Handler>,
-  options: { isAdmin?: boolean } = {},
+  options: {
+    isAdmin?: boolean
+    canChat?: boolean
+    memoryReview?: { curator: boolean; metric_owner: boolean }
+  } = {},
 ) {
   handlers.set('GET /api/memory/domains', () =>
     json({ domains: [{ id: 'md_finance', slug: 'finance', name: 'Finance' }] }),
@@ -59,11 +63,22 @@ export function renderAt(
   })
   const api = createApiClient('csrf-test', 'http://localhost')
   const bootstrap: Bootstrap = {
-    user: { id: '1', email: 'ada@example.com', name: 'Ada', is_admin: options.isAdmin ?? true },
+    user: {
+      id: '1',
+      email: 'ada@example.com',
+      name: 'Ada',
+      is_admin: options.isAdmin ?? true,
+      can_chat: options.canChat,
+    },
     csrf_token: 'csrf-test',
+    memory_review: options.memoryReview,
     instance: { name: 'Acme Analyst', brand: 'Agnes' },
     route: path,
-    routes: [{ path: new URL(path, 'http://localhost').pathname, spa: true }],
+    routes: [
+      { path: new URL(path, 'http://localhost').pathname, spa: true },
+      { path: '/admin/improvement', spa: true },
+      { path: '/admin/improvement/{rest:path}', spa: true },
+    ],
   }
   const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [path] }))
   render(
@@ -101,6 +116,8 @@ export function proposal(overrides: Record<string, unknown> = {}) {
     conflict_item_ids: [],
     support_distinct_users: 2,
     evidence_count: 3,
+    evidence_people: 2,
+    evidence_conversations: 3,
     signal_kinds: { user_corrected: 3 },
     shared_with: {
       kind: 'groups',
@@ -117,6 +134,7 @@ export function proposal(overrides: Record<string, unknown> = {}) {
     semantic: null,
     evaluation: null,
     retargeted_from: null,
+    can_decide: true,
     ...overrides,
   }
 }

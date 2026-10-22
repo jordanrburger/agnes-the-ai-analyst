@@ -97,6 +97,13 @@ A 403 here means the SA is missing `dataViewer` or `jobUser`; fix in IAM and re-
 
 **Cost guardrail:** `bq_max_scan_bytes` (default 5 GiB) refuses queries whose pre-execution scan estimate exceeds the cap. Configurable in `/admin/server-config`. When an analyst hits the cap, the response includes a hint to use `agnes snapshot create --where '<predicate>'` to materialise a scoped subset locally.
 
+**How a remote statement executes** (`app/api/query.py::_bq_remote_execution_plan`):
+
+- A statement whose remote tables are all BigQuery rows is rewritten into one `bigquery_query()` call — a single BigQuery job, however many of them it joins — so `WHERE`, projection and `LIMIT` run inside BigQuery. It is still subject to the scan cap.
+- On a `VIEW` or `MATERIALIZED_VIEW`, BigQuery does not push `LIMIT` into the view body, so even `SELECT * … LIMIT 1` scans the underlying tables; a `remote_scan_too_large` refusal says so. Filter with `WHERE`, or snapshot.
+- A statement that also references a local (non-BigQuery) table cannot be wrapped and falls back to the ATTACH-catalog Storage Read API path, which streams the whole remote table and is much slower. Snapshot the remote side first and join locally.
+- A statement that touches remote tables on two engines (BigQuery and Databricks) is refused with `remote_cross_engine_unsupported` (`src/remote_engines.py`). `agnes snapshot create` each remote input with a filtered `--select`/`--where`, then join the snapshots with a plain `agnes query`.
+
 ### BigQuery — `query_mode: materialized`
 
 The server runs a scheduled SQL aggregate against BigQuery and writes the result to a parquet on the Agnes filesystem. Analysts get the parquet via `agnes pull` like any other local table.

@@ -279,3 +279,127 @@ def test_rotating_after_a_rollback_to_collection_stays_in_the_vault(world):
     assert rotated.status_code == 200 and "secret" not in rotated.json()
     assert webhook_secret(conn_id) not in (None, SECRET)
     assert not _config(conn_id).get("webhook_secret")
+
+
+class _DirectoryGraph:
+    def __init__(self, listed: list[dict]) -> None:
+        self.listed = listed
+        self.creates: list[dict] = []
+        self.patches: list[str] = []
+        self.deletes: list[str] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        import json
+
+        path = request.url.path
+        if request.method == "GET" and path == "/v1.0/subscriptions":
+            return httpx.Response(200, json={"value": self.listed})
+        if request.method == "POST" and path == "/v1.0/subscriptions":
+            body = json.loads(request.content)
+            self.creates.append(body)
+            return httpx.Response(201, json={"id": f"dir-{len(self.creates)}", **body})
+        if request.method == "PATCH":
+            self.patches.append(path.rsplit("/", 1)[-1])
+            return httpx.Response(200, json=json.loads(request.content))
+        if request.method == "DELETE":
+            self.deletes.append(path.rsplit("/", 1)[-1])
+            return httpx.Response(204)
+        raise AssertionError(f"unexpected Graph call: {request.method} {path}")
+
+
+def _ensure_directory(world, graph: _DirectoryGraph) -> dict:
+    from connectors.sharepoint.access.http import AccessHttp
+    from connectors.sharepoint.directory_subscriptions import ensure_directory_subscriptions
+    from connectors.sharepoint.settings import resolve_sharepoint_settings
+    from src.repositories import source_connections_repo
+
+    settings = resolve_sharepoint_settings(source_connections_repo().get(world["conn_id"]))
+
+    async def run():
+        async with AccessHttp(settings, transport=httpx.MockTransport(graph)) as http:
+            return await ensure_directory_subscriptions(http, world["conn_id"], datetime.datetime.now(datetime.UTC))
+
+    return asyncio.run(run())
+
+
+def _directory_rows(world) -> dict:
+    from src.repositories import sharepoint_directory_sync_repo
+
+    return sharepoint_directory_sync_repo().rows(world["conn_id"])
+
+
+def test_a_directory_notification_requests_a_read_before_202_and_never_a_corpus_extraction(world):
+    from src.repositories import jobs_repo
+
+    response = world["client"].post(
+        f"{RECEIVER}/{world['conn_id']}",
+        json={
+            "value": [
+                {"clientState": SECRET, "subscriptionId": "dir-g", "resource": "Groups/g1", "changeType": "updated"},
+                {"clientState": "forged", "subscriptionId": "dir-u", "resource": "Users/u1", "changeType": "updated"},
+            ]
+        },
+    )
+
+    assert response.status_code == 202
+    rows = _directory_rows(world)
+    assert set(rows) == {"groups"}
+    assert rows["groups"]["requested_gen"] > rows["groups"]["completed_gen"]
+    assert rows["groups"]["oldest_unprocessed_at"] is not None
+    assert [j["idempotency_key"] for j in jobs_repo().list(kind="sp-directory-delta")] == [
+        f"sp-directory-delta:{world['conn_id']}"
+    ]
+    assert jobs_repo().list(kind="corpus-extraction") == []
+
+
+def test_directory_subscriptions_are_created_once_and_orphans_go_without_touching_drive_subscriptions(world):
+    from src.repositories import sharepoint_directory_sync_repo
+
+    conn_id = world["conn_id"]
+    url = f"{PUBLIC_ORIGIN}{RECEIVER}/{conn_id}"
+    sharepoint_directory_sync_repo().request_reads(conn_id, datetime.datetime.now(datetime.UTC))
+    graph = _DirectoryGraph(
+        [
+            {"id": "orphan-groups", "resource": "/groups", "notificationUrl": url},
+            {"id": "sub-m", "resource": "drives/drive-managed/root", "notificationUrl": url},
+            {"id": "other-instance", "resource": "/users", "notificationUrl": "https://other.example.com/x"},
+        ]
+    )
+
+    first = _ensure_directory(world, graph)
+    second = _ensure_directory(world, graph)
+
+    assert first == {"groups": "created", "users": "created"}
+    assert second == {"groups": "unchanged", "users": "unchanged"}
+    assert graph.deletes == ["orphan-groups"]
+    assert [(c["resource"], c["changeType"], c["lifecycleNotificationUrl"]) for c in graph.creates] == [
+        ("/groups", "updated,deleted", url),
+        ("/users", "updated,deleted", url),
+    ]
+    rows = _directory_rows(world)
+    assert {r: rows[r]["subscription_id"] for r in rows} == {"groups": "dir-1", "users": "dir-2"}
+
+
+def test_a_reauthorization_event_renews_and_a_rotated_secret_recreates(world):
+    from connectors.sharepoint.webhook_secret import set_webhook_secret
+    from src.repositories import sharepoint_directory_sync_repo
+
+    conn_id = world["conn_id"]
+    graph = _DirectoryGraph([])
+
+    sharepoint_directory_sync_repo().request_reads(conn_id, datetime.datetime.now(datetime.UTC))
+    _ensure_directory(world, graph)
+
+    response = world["client"].post(
+        f"{RECEIVER}/{conn_id}",
+        json={
+            "value": [{"clientState": SECRET, "subscriptionId": "dir-2", "lifecycleEvent": "reauthorizationRequired"}]
+        },
+    )
+    assert response.status_code == 202
+    assert _ensure_directory(world, graph) == {"groups": "unchanged", "users": "renewed"}
+    assert graph.patches == ["dir-2"]
+
+    set_webhook_secret(conn_id, "rotated-secret-0123456789abcdef")
+    assert _ensure_directory(world, graph) == {"groups": "created", "users": "created"}
+    assert sorted(graph.deletes) == ["dir-1", "dir-2"]

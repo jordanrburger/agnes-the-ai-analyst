@@ -288,10 +288,10 @@ async def send_magic_link_web(
     # _generate_and_deliver_magic_link silently skips delivery. Reachable
     # without a fresh GET (stale form, bookmark, scripted client), so the
     # POST must refuse on its own (Devin Review on PR #1288).
-    if not is_available():
-        return RedirectResponse(url="/login?error=email_not_configured", status_code=303)
-
     next_path = safe_next_path(next, default="")
+    next_suffix = f"&next={quote(next_path, safe='')}" if next_path else ""
+    if not is_available():
+        return RedirectResponse(url=f"/login?error=email_not_configured{next_suffix}", status_code=303)
 
     # Offload the blocking SMTP send off the event loop — same Tier-1
     # rationale as the JSON /send-link variant.
@@ -307,7 +307,7 @@ async def send_magic_link_web(
         # Same trade as the JSON sibling: a configured-but-failing transport
         # must not render the "we sent a link" page. send_error is only set
         # for existing accounts, so unknown addresses keep the generic page.
-        return RedirectResponse(url="/login?error=email_send_failed", status_code=303)
+        return RedirectResponse(url=f"/login?error=email_send_failed{next_suffix}", status_code=303)
     if console_mode:
         logger.warning("=" * 60)
         logger.warning("Magic link for %s (LOCAL_DEV_MODE fallback):", email)

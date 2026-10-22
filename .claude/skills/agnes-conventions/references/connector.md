@@ -38,8 +38,10 @@ for the attached catalog and logs "Skipping master view … — no inner object"
 
 - **local** — write `data/<table_name>.parquet` and a view
   `CREATE OR REPLACE VIEW "<table_name>" AS SELECT * FROM read_parquet(...)`.
-- **remote** — the view references an external ATTACH alias; requires
-  `_remote_attach` (below).
+- **remote** — the view references an external ATTACH alias and requires
+  `_remote_attach` (below). An engine that ships each statement to the upstream
+  instead (Databricks, `connectors/databricks/remote.py`, dispatched by
+  `src/remote_engines.py`) writes `_remote_attach` only for an optional ATTACH.
 - **materialized** — written by the scheduled sync pass, not the extractor; the
   extractor skips these rows.
 
@@ -67,7 +69,7 @@ path, e.g. BigQuery's GCE metadata server). **Gotcha:** the `extension` must be 
    / `TableRegistryRepository` — read by the sync trigger, not by `rebuild()`.
 4. Run the extractor and confirm the `_meta` rows and that `rebuild()` creates
    the master views. A fixture test only for a data transform running it does
-   not show (`CLAUDE.md` → *Tests are the exception, not the default*,
+   not show (`CONTRIBUTING.md` → *Tests are the exception, not the default*,
    exception 3).
 
 ## Anchors

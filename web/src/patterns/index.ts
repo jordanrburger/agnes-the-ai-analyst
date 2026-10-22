@@ -63,6 +63,21 @@ export { TranscriptView, type TranscriptViewProps } from './TranscriptView'
 export { ConfirmAction, type ConfirmActionProps } from './ConfirmAction'
 export { CopyValue, type CopyValueProps } from './CopyValue'
 export {
+  ResourcePicker,
+  pickerKey,
+  type PickerItem,
+  type PickerKind,
+  type ResourcePickerProps,
+} from './ResourcePicker'
+export {
+  PersonPicker,
+  invitableEmail,
+  personLabel,
+  type PersonInvite,
+  type PersonOption,
+  type PersonPickerProps,
+} from './PersonPicker'
+export {
   DetailPage,
   type DetailHeader,
   type DetailPageProps,
@@ -142,10 +157,12 @@ export {
   SHARING_LEVELS,
   SHARING_PENDING,
   SHARING_PENDING_HELP,
+  TIER_LABEL,
   levelOfReach,
   levelOfVisibility,
   sharingLabel,
   sharingTooltip,
+  type GrantTier,
   type SharingGroups,
   type SharingLevel,
 } from './sharing'
@@ -194,6 +211,8 @@ export {
   type QuietRowActions,
   type RowActionsProp,
   type RowSelection,
+  selectColumn,
+  type SelectColumnOptions,
 } from './IndexBody'
 export { type IndexDisplay, type IndexGrouping, type IndexOrdering } from './indexDisplay'
 export {
@@ -278,6 +297,7 @@ export {
   type ResourceState,
 } from './ResourceChip'
 export { ResultDialog, type ResultDialogProps } from './ResultDialog'
+export { ResultTable, resultCellText, type ResultCell, type ResultTableProps } from './ResultTable'
 export {
   ListRow,
   type ListRowButtonProps,
@@ -316,10 +336,15 @@ export {
 } from './DateRangeFilter'
 export { TimeRange, type TimeRangeOption, type TimeRangeProps } from './TimeRange'
 export { StatusMark, type StatusMarkProps } from './StatusMark'
+export { SignInStatus } from './SignInStatus'
 export {
+  FINISHED_WORD,
   isMutedTone,
   RUN_FILTER_WORDS,
   runStatus,
+  SIGN_IN_WORDS,
+  signInStatus,
+  type SignInState,
   STATUS_WORDS,
   type ReportKind as RunReportKind,
   type StatusTone,

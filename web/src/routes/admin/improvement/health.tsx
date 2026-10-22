@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import { FactStrip, IndexPage, IndexSection, SectionTabs, ViewTabs } from '../../../patterns'
 import { improvementApi } from '../../../features/improvement/api'
+import { CheckBudgetNote } from '../../../features/improvement/check-budget'
 import {
   captureCounts,
   COST_COLUMNS,
@@ -10,17 +11,26 @@ import {
   counts,
   JUDGEMENT_COLUMNS,
   money,
+  signalCounts,
   slice,
   STAGE_COLUMNS,
+  totalCost,
   UNBACKED_COLUMNS,
   windowSearch,
   windowTabs,
 } from '../../../features/improvement/loop-columns'
-import { HEALTH_PATH, improvementTabs } from '../../../features/improvement/paths'
+import { EmbeddingsNote } from '../../../features/improvement/EmbeddingsNote'
+import {
+  HEALTH_PATH,
+  improvementTabs,
+  REVIEW_GUIDE_MENU,
+} from '../../../features/improvement/paths'
+import { UnclampedSubtitle } from '../../../features/improvement/UnclampedSubtitle'
 
 const DEFAULT_DAYS = 7
+
 const SUBTITLE =
-  'Whether the improvement loop is running: each job’s last run, what memory costs, the signals arriving, how many memory signals found in conversations were stored or dropped, open proposals whose evidence no stored signal backs, and how reviewers judged each kind of signal.'
+  'Whether the improvement loop is running and what it costs. Numbers cover the last 7, 14 or 30 days unless they say otherwise.'
 
 export const Route = createFileRoute('/admin/improvement/health')({
   validateSearch: (raw: Record<string, unknown>) => windowSearch(raw),
@@ -41,12 +51,15 @@ function HealthRoute() {
   const signalsTotal = data
     ? Object.values(data.signals.by_kind).reduce((sum, n) => sum + n, 0)
     : undefined
-  const openTotal = data?.judgement.reduce((sum, row) => sum + row.open, 0)
   const failed = pipeline.error ? 'Failed to load: ' + pipeline.error.message : undefined
 
   return (
     <IndexPage
-      header={{ title: 'Improvement', subtitle: SUBTITLE }}
+      header={{
+        title: 'Improvement',
+        subtitle: <UnclampedSubtitle text={SUBTITLE} />,
+        menu: REVIEW_GUIDE_MENU,
+      }}
       tabs={<SectionTabs items={improvementTabs(bootstrap, HEALTH_PATH)} />}
       views={
         <ViewTabs
@@ -65,55 +78,90 @@ function HealthRoute() {
           <FactStrip
             label="Loop health"
             facts={[
-              { label: `Signals, last ${days} days`, value: signalsTotal ?? 0 },
               {
-                label: 'Memory signals stored',
-                value: `${data.captures.stored} of ${data.captures.refs}`,
+                label: `Signals stored, last ${days} days`,
+                value: signalsTotal ?? 0,
+                hint: `Memory signals stored in the last ${days} days from every source, including notes imported from Keboola Kai.`,
               },
-              { label: 'Proposals opened and still open', value: openTotal ?? 0 },
               {
-                label: 'Open proposals to review before auto-approval',
+                label: `Stored from conversations, last ${days} days`,
+                value: `${data.captures.stored} of ${data.captures.refs}`,
+                hint: 'Of the knowledge references found in conversations, how many were stored. The breakdown is under Memory signals from conversations.',
+              },
+              {
+                label: 'Proposals made, still open',
+                value: data.proposals_open,
+                hint: `Memory proposals created in the last ${days} days that nobody has decided yet.`,
+              },
+              {
+                label: 'Proposals with unbacked evidence',
                 value: data.unbacked_evidence.count,
+                hint: 'Open proposals whose conversation evidence no stored signal backs. Review them before switching approval to automatic.',
               },
               {
                 label: 'Memory checks today',
                 value: `${money(data.check_spent_today_usd)} of ${money(data.check_budget_usd)}`,
               },
               {
-                label: 'Embeddings',
-                value: data.embeddings.available ? 'on' : `${data.embeddings.fallback} fallback`,
+                label: 'Memory search',
+                value: data.embeddings.available ? 'By meaning' : 'Keywords only',
+                hint: data.embeddings.available
+                  ? 'The embeddings add-on is installed, so memory search matches meaning, not just words.'
+                  : 'Embeddings are unavailable (the add-on is missing or its model failed to load), so memory search matches words only.',
               },
             ]}
           />
         ) : null
       }
+      notice={
+        data ? (
+          <>
+            <CheckBudgetNote pipeline={data} />
+            {data.embeddings.available ? null : <EmbeddingsNote />}
+          </>
+        ) : null
+      }
       sections={
         <>
           <IndexSection
-            title="Runs"
+            title="Jobs"
+            meta={`last ${days} days`}
             query={slice(pipeline, (d) => d.stages)}
             body={{
               columns: STAGE_COLUMNS,
               rowKey: (row) => row.kind,
-              messages: { loading: 'Loading runs', empty: 'No job has run yet.', failed },
+              messages: {
+                loading: 'Loading jobs',
+                empty: `No job has run in the last ${days} days.`,
+                failed,
+              },
             }}
           />
           <IndexSection
-            title="Cost"
+            title={`Cost, last ${days} days`}
+            meta={data ? totalCost(data.cost) : undefined}
             query={slice(pipeline, (d) => d.cost)}
             body={{
               columns: COST_COLUMNS,
               rowKey: (row) => row.purpose ?? 'unlabelled',
-              messages: { loading: 'Loading cost', empty: 'Nothing spent in this window.', failed },
+              messages: {
+                loading: 'Loading cost',
+                empty: `Nothing spent in the last ${days} days.`,
+                failed,
+              },
             }}
           />
           <IndexSection
             title="Signals"
-            query={slice(pipeline, (d) => counts(d.signals.by_kind))}
+            query={slice(pipeline, (d) => signalCounts(d.signals.by_kind))}
             body={{
               columns: COUNT_COLUMNS,
               rowKey: (row) => row.name,
-              messages: { loading: 'Loading signals', empty: 'No signal in this window.', failed },
+              messages: {
+                loading: 'Loading signals',
+                empty: `No signal in the last ${days} days.`,
+                failed,
+              },
             }}
           />
           <IndexSection
@@ -173,14 +221,25 @@ function HealthRoute() {
             }}
           />
           <IndexSection
-            title="Kai notes"
+            title="Notes imported from Keboola Kai"
+            meta="all time"
             query={slice(pipeline, (d) =>
-              counts({ active: d.kai.active, withdrawn: d.kai.withdrawn }),
+              d.kai.active + d.kai.withdrawn === 0
+                ? []
+                : counts({
+                    'Active, approved in Kai': d.kai.active,
+                    'Withdrawn, removed in Kai': d.kai.withdrawn,
+                  }),
             )}
             body={{
               columns: COUNT_COLUMNS,
               rowKey: (row) => row.name,
-              messages: { loading: 'Loading Kai notes', empty: 'No Kai note imported.', failed },
+              messages: {
+                loading: 'Loading Kai notes',
+                empty:
+                  'No notes imported. Kai is the assistant inside Keboola projects; knowledge approved there is imported here as memory signals.',
+                failed,
+              },
             }}
           />
         </>

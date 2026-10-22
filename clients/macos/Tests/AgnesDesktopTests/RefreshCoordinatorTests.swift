@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 
+@testable import AgnesCore
 @testable import AgnesDesktop
 
 /// A `RefreshScheduling` double that suspends on every `sleep(_:)` call

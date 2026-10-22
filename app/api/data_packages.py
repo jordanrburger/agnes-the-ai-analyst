@@ -48,7 +48,7 @@ def _validate_color(value: Optional[str]) -> Optional[str]:
 from app.auth.access import require_admin
 from app.auth.dependencies import _get_db
 from app.services.data_packages_overview import DataPackagesOverview, build_data_packages_overview
-from app.services.package_overview import PackageOverview, build_package_overview
+from app.services.package_overview import PackageOverview, build_package_overview, named_package_tables
 from src.data_apps.tables_service import table_membership_guard
 from src.repositories import (
     audit_repo,
@@ -534,7 +534,7 @@ async def get_data_package(
     if not pkg:
         raise HTTPException(status_code=404, detail="data_package_not_found")
     out = _serialize(pkg, conn)
-    out["tables"] = repo.list_tables(pkg_id)
+    out["tables"] = named_package_tables(pkg_id)
     out["related_tools"] = repo.list_tools(pkg_id)
     return out
 

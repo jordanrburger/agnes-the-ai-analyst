@@ -55,7 +55,7 @@ Group membership is not mocked. The dev user (`dev@localhost`, or
 `LOCAL_DEV_USER_EMAIL`) is seeded at startup by `app/main.py` and made an
 `Admin`, so every group-gated code path answers as an admin. Memberships for
 any other user come from `user_group_members` exactly as in production — the
-OAuth callback writes them via `app/auth/group_sync.py`, and `/me/profile`
+OAuth callback writes them via `app/auth/group_sync.py`, and `/settings/profile`
 lists those rows. To exercise a *non-admin* group path in dev, add a group
 and members with `agnes admin group …` (or `/admin/access`) and use
 `/admin/view-as` to browse as that user.
@@ -97,4 +97,4 @@ If you ever see the dev banner in a real deployment's logs, treat it as a P0 inc
 - [`docs/auth-google-oauth.md`](auth-google-oauth.md) — full Google OAuth setup for non-dev environments (client ID, scopes, redirect URIs).
 - [`docs/auth-microsoft-oauth.md`](auth-microsoft-oauth.md) — Microsoft Entra ID OAuth setup, single-tenant enforcement, and the guest-account trust model.
 - [`docs/QUICKSTART.md`](QUICKSTART.md) — first-time setup for a real (non-dev) instance.
-- [`CLAUDE.md`](../CLAUDE.md) — repo-wide engineering conventions (changelog discipline, vendor-agnostic OSS rules, project structure).
+- [`CLAUDE.md`](../CLAUDE.md) — the hard rules for changing this repository and a map to where each area's rules live.

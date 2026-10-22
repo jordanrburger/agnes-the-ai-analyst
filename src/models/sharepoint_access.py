@@ -316,9 +316,38 @@ class SpMembershipSnapshot(Base):
     last_attempt_at: Mapped[datetime | None] = _ts()
     last_attempt_status: Mapped[str | None] = mapped_column(String, nullable=True)
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    refresh_requested_at: Mapped[datetime | None] = _ts()
+    attempt_started_at: Mapped[datetime | None] = _ts()
 
     __table_args__ = (
         _enum_check("last_attempt_status", ATTEMPT_STATUSES, "ck_sp_membership_snapshots_last_attempt_status"),
+    )
+
+
+DIRECTORY_RESOURCES = ("groups", "users")
+
+
+class SpDirectorySync(Base):
+    __tablename__ = "sp_directory_sync"
+
+    connection_id: Mapped[str] = mapped_column(String, primary_key=True)
+    resource: Mapped[str] = mapped_column(String, primary_key=True)
+    delta_link: Mapped[str | None] = mapped_column(Text, nullable=True)
+    next_link: Mapped[str | None] = mapped_column(Text, nullable=True)
+    requested_gen: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+    completed_gen: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+    escalated_gen: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default=text("0"))
+    oldest_unprocessed_at: Mapped[datetime | None] = _ts()
+    last_ok_at: Mapped[datetime | None] = _ts()
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    consent_denied_until: Mapped[datetime | None] = _ts()
+    subscription_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    subscription_expires_at: Mapped[datetime | None] = _ts()
+    client_state_fp: Mapped[str | None] = mapped_column(String, nullable=True)
+
+    __table_args__ = (
+        _enum_check("resource", DIRECTORY_RESOURCES, "ck_sp_directory_sync_resource"),
+        Index("ix_sp_directory_sync_subscription", "subscription_id"),
     )
 
 

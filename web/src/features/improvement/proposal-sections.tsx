@@ -8,29 +8,40 @@ import {
   Timestamp,
   type OverflowMenuItem,
 } from '../../patterns'
+import { canOpenAccess } from './access'
 import type { ImprovementApi } from './api'
+import { checkState } from './check-state'
+import { CheckMark } from './CheckMark'
 import { ChecksList, evaluationFacts } from './checks'
+import { DomainCell } from './DomainCell'
 import { EvidenceTable } from './evidence'
+import { canEditStatement } from './edit-statement'
+import { nextStepNoteActions } from './next-step-action'
 import {
+  evidenceCountsText,
   label,
-  nextStep,
   proposalChange,
-  SharedWithCell,
+  SIGNAL_LABELS,
   STATUS_LABELS,
   statusColor,
   WAITING_STATUSES,
   whyText,
 } from './format'
-import { IMPROVEMENT_PATH, itemPath, SOURCE_GAPS_PATH } from './paths'
+import { StatementBody } from './StatementBody'
+import { itemPath, SOURCE_GAPS_PATH } from './paths'
+import { ReachCell } from './ReachCell'
 import type { Domain, Item, Proposal } from './types'
+import { decidedByText, viewerNextStep } from './who-decides'
 
 const REEVALUABLE = ['unverified', 'verified']
 
 export interface ProposalHandlers {
   isAdmin: boolean
+  approveLabel?: string
   approve: () => void
   reject: () => void
   requeue: () => void
+  edit: () => void
   retarget: () => void
   promote: () => void
 }
@@ -39,14 +50,54 @@ export function isOpen(proposal: Proposal): boolean {
   return WAITING_STATUSES.includes(proposal.status)
 }
 
-export function proposalHeader(proposal: Proposal, handlers: ProposalHandlers): DetailHeader {
+function rejectButton(proposal: Proposal, handlers: ProposalHandlers) {
+  const gap = proposal.target_kind === 'source_gap'
+  return (
+    <Button variant="secondary" onClick={handlers.reject}>
+      {gap ? 'Dismiss' : 'Reject'}
+    </Button>
+  )
+}
+
+function primaryButton(proposal: Proposal, handlers: ProposalHandlers) {
+  if (proposal.target_kind !== 'source_gap')
+    return proposal.can_decide ? (
+      <Button onClick={handlers.approve}>{handlers.approveLabel ?? 'Approve'}</Button>
+    ) : undefined
+  return proposal.gap_kind === 'fix' ? undefined : (
+    <Button onClick={handlers.promote}>Promote</Button>
+  )
+}
+
+export const proposalBack = (
+  proposal: Proposal,
+  isAdmin: boolean,
+  reviewHref: string,
+): { href: string; label: string } => {
+  const gap = proposal.target_kind === 'source_gap'
+  if (gap && isAdmin) return { href: SOURCE_GAPS_PATH, label: 'Source gaps' }
+  if (gap || proposal.evidence_withheld) return { href: '/metric-catalog', label: 'Metrics' }
+  return { href: reviewHref, label: 'Review' }
+}
+
+export function proposalHeader(
+  proposal: Proposal,
+  handlers: ProposalHandlers,
+  domains: Domain[],
+  reviewHref: string,
+): DetailHeader {
   const open = isOpen(proposal)
   const semantic = proposal.target_kind === 'semantic_model'
   const gap = proposal.target_kind === 'source_gap'
+  const step = gap
+    ? null
+    : viewerNextStep(proposal, domains, canOpenAccess({ is_admin: handlers.isAdmin }))
+  const requeueIsRecommended = step?.action?.kind === 'requeue'
+  const editIsRecommended = step?.secondaryAction?.kind === 'edit'
   const menu: OverflowMenuItem[] = []
-  if (open)
-    menu.push({ label: gap ? 'Dismiss' : 'Reject', danger: true, onSelect: handlers.reject })
-  if (!semantic && !gap && REEVALUABLE.includes(proposal.status))
+  if (canEditStatement(proposal) && !editIsRecommended)
+    menu.push({ label: 'Edit statement', onSelect: handlers.edit })
+  if (!semantic && !gap && REEVALUABLE.includes(proposal.status) && !requeueIsRecommended)
     menu.push({ label: 'Re-run checks', onSelect: handlers.requeue })
   if (semantic && open && handlers.isAdmin)
     menu.push({ label: 'Move to memory', onSelect: handlers.retarget })
@@ -54,47 +105,63 @@ export function proposalHeader(proposal: Proposal, handlers: ProposalHandlers): 
     eyebrow: gap ? 'Source gap' : 'Improvement proposal',
     title: proposal.semantic?.address || proposal.title,
     subtitle: proposalChange(proposal, true),
-    back: gap
-      ? { href: SOURCE_GAPS_PATH, label: 'Source gaps' }
-      : { href: IMPROVEMENT_PATH, label: 'Review' },
+    back: proposalBack(proposal, handlers.isAdmin, reviewHref),
     status: { label: label(STATUS_LABELS, proposal.status), color: statusColor(proposal.status) },
     facts: [
+      ...(proposal.target_kind === 'memory'
+        ? [{ label: 'Check', value: <CheckMark proposal={proposal} /> }]
+        : []),
       { label: 'Why', value: whyText(proposal) },
       { label: 'Created', value: <Timestamp value={proposal.created_at} /> },
       ...(proposal.decided_at
         ? [{ label: 'Decided', value: <Timestamp value={proposal.decided_at} /> }]
         : []),
     ],
-    primaryAction: !open ? undefined : gap ? (
-      <Button onClick={handlers.promote}>Promote</Button>
-    ) : (
-      <Button onClick={handlers.approve}>Approve</Button>
-    ),
+    primaryAction: open ? primaryButton(proposal, handlers) : undefined,
+    secondaryAction: open && proposal.can_decide ? rejectButton(proposal, handlers) : undefined,
     menu: menu.length ? menu : undefined,
   }
 }
 
-export function proposalNotes(proposal: Proposal, domains: Domain[]) {
-  const step = proposal.target_kind === 'source_gap' ? null : nextStep(proposal, domains)
+export function proposalNotes(proposal: Proposal, domains: Domain[], handlers: ProposalHandlers) {
+  const step =
+    proposal.target_kind === 'source_gap'
+      ? null
+      : viewerNextStep(proposal, domains, canOpenAccess({ is_admin: handlers.isAdmin }))
+  const actions = step
+    ? nextStepNoteActions(step, {
+        isAdmin: handlers.isAdmin,
+        canDecide: proposal.can_decide,
+        canEdit: canEditStatement(proposal),
+        approve: handlers.approve,
+        reject: handlers.reject,
+        edit: handlers.edit,
+        requeue: handlers.requeue,
+      })
+    : []
   return (
     <>
       {step && (
-        <Note tone={step.href ? 'warn' : 'neutral'} heading={`Next step: ${step.label}`}>
-          {step.detail}
-          {step.href && (
-            <>
-              {' '}
-              <AppLink href={step.href}>Open Access</AppLink>
-            </>
-          )}
+        <Note
+          tone={step.href ? 'warn' : 'neutral'}
+          heading={step.detail ? `Next step: ${step.label}` : undefined}
+          actions={actions.length > 0 ? actions : undefined}
+        >
+          {step.detail ?? `Next step: ${step.label}`}
         </Note>
       )}
-      {proposal.target_kind === 'source_gap' && (
-        <Note tone="neutral">
-          A source gap found in conversation. It enters Review only when an admin promotes it, into
-          memory or the semantic layer.
-        </Note>
-      )}
+      {proposal.target_kind === 'source_gap' &&
+        (proposal.gap_kind === 'fix' ? (
+          <Note tone="neutral">
+            A fix to make, found in conversation. It is never promoted into memory: whoever it went
+            to makes the fix and dismisses it.
+          </Note>
+        ) : (
+          <Note tone="neutral">
+            A source gap found in conversation. It enters Review only when an admin promotes it,
+            into memory or the semantic layer.
+          </Note>
+        ))}
       {proposal.retargeted_from && (
         <Note tone="neutral">
           Moved over from the semantic layer. Only admins see this proposal, because its evidence
@@ -116,23 +183,49 @@ export function proposalNotes(proposal: Proposal, domains: Domain[]) {
   )
 }
 
+function originalFact(proposal: Proposal) {
+  return proposal.original_statement
+    ? [
+        {
+          label: 'Originally proposed',
+          value: <StatementBody statement={proposal.original_statement} />,
+        },
+      ]
+    : []
+}
+
 function statementSection(proposal: Proposal, current: Item | null): DetailSection {
-  const statement = proposal.statement || '–'
+  const original = proposal.original_statement
   return {
     id: 'statement',
     title: 'Statement',
     body: current ? (
       <FactList
+        layout="columns"
         facts={[
-          { label: 'Now', value: current.statement },
-          { label: 'Proposed', value: statement },
+          {
+            label: current.status === 'active' ? 'Now' : 'Retired item',
+            value: <StatementBody statement={current.statement} />,
+          },
+          { label: 'Proposed', value: <StatementBody statement={proposal.statement} /> },
+          ...originalFact(proposal),
+        ]}
+      />
+    ) : original ? (
+      <FactList
+        layout="columns"
+        facts={[
+          { label: 'Statement', value: <StatementBody statement={proposal.statement} /> },
+          ...originalFact(proposal),
         ]}
       />
     ) : (
-      <p>{statement}</p>
+      <StatementBody statement={proposal.statement} />
     ),
     footer: current ? (
-      <AppLink href={itemPath(current.id)}>Open the current item</AppLink>
+      <AppLink href={itemPath(current.id)}>
+        {current.status === 'active' ? 'Open the current item' : 'Open the retired item'}
+      </AppLink>
     ) : undefined,
   }
 }
@@ -167,13 +260,22 @@ function checksSection(proposal: Proposal, client: ImprovementApi): DetailSectio
   return {
     id: 'checks',
     title: 'Checks',
-    meta: evaluation ? undefined : 'Not evaluated yet',
+    meta: evaluation ? undefined : <CheckMark proposal={proposal} />,
     body: (
       <>
         {evaluation && (
           <FactList layout="grid" facts={evaluationFacts(proposal.status, evaluation)} />
         )}
-        <ChecksList client={client} params={{ proposal_id: proposal.id }} />
+        <ChecksList
+          client={client}
+          params={{ proposal_id: proposal.id }}
+          emptyText={
+            evaluation
+              ? undefined
+              : (checkState(proposal).detail ?? 'Its checks are written on the first check run.')
+          }
+          worse={evaluation?.worse_checks.map((check) => check.check_id)}
+        />
       </>
     ),
   }
@@ -181,20 +283,54 @@ function checksSection(proposal: Proposal, client: ImprovementApi): DetailSectio
 
 export function proposalSections(
   proposal: Proposal,
-  ctx: { client: ImprovementApi; current: Item | null },
+  ctx: { client: ImprovementApi; current: Item | null; isAdmin: boolean },
 ): DetailSection[] {
   const sections: (DetailSection | null)[] = [
     statementSection(proposal, ctx.current),
     semanticSection(proposal),
-    {
-      id: 'evidence',
-      title: 'Evidence',
-      meta: `${proposal.evidence.length} row${proposal.evidence.length === 1 ? '' : 's'}`,
-      body: <EvidenceTable rows={proposal.evidence} empty="No evidence recorded." />,
-    },
+    evidenceSection(proposal, ctx.isAdmin),
     checksSection(proposal, ctx.client),
   ]
   return sections.filter((s): s is DetailSection => s !== null)
+}
+
+function evidenceSection(proposal: Proposal, isAdmin: boolean): DetailSection {
+  const summary = proposal.evidence_summary
+  if (proposal.evidence_withheld && summary) {
+    const signals = Object.entries(summary.signal_kinds)
+      .map(([kind, count]) => `${label(SIGNAL_LABELS, kind)} ${count}`)
+      .join(', ')
+    return {
+      id: 'evidence',
+      title: 'Evidence',
+      meta: evidenceCountsText(proposal) || undefined,
+      body: (
+        <>
+          <Note tone="neutral">
+            The evidence quotes other people's conversations, so you see how many there were. Admins
+            see the conversations.
+          </Note>
+          <FactList
+            facts={[
+              { label: 'Conversations', value: summary.conversations },
+              { label: 'People', value: summary.people },
+              { label: 'First', value: <Timestamp value={summary.first_at ?? null} /> },
+              { label: 'Latest', value: <Timestamp value={summary.last_at ?? null} /> },
+              { label: 'Signals', value: signals || '—' },
+            ]}
+          />
+        </>
+      ),
+    }
+  }
+  return {
+    id: 'evidence',
+    title: 'Evidence',
+    meta: evidenceCountsText(proposal) || undefined,
+    body: (
+      <EvidenceTable rows={proposal.evidence} empty="No evidence recorded." isAdmin={isAdmin} />
+    ),
+  }
 }
 
 export function proposalAside(proposal: Proposal, domains: Domain[]): DetailSection[] {
@@ -206,27 +342,33 @@ export function proposalAside(proposal: Proposal, domains: Domain[]): DetailSect
         <FactList
           facts={[
             {
-              label: 'Shared with',
+              label: 'Reaches',
+              value: <ReachCell shared={proposal.shared_with} domains={domains} />,
+            },
+            {
+              label: 'Domain',
               value: (
-                <SharedWithCell
-                  shared={proposal.shared_with}
+                <DomainCell
                   domainIds={proposal.domain_ids}
+                  unsharedIds={proposal.shared_with.unshared_domains}
                   domains={domains}
+                  emptyText="None (admins decide it)"
                 />
               ),
             },
-            ...(proposal.domain_ids.length === 0
-              ? [{ label: 'Domains', value: 'None (admins decide it)' }]
+            ...(proposal.who_decides
+              ? [
+                  {
+                    label: 'Decided by',
+                    value: decidedByText(proposal.who_decides, domains),
+                  },
+                ]
               : []),
             ...(proposal.decided_by
               ? [
                   {
                     label: 'Decided by',
-                    value: (
-                      <span title={proposal.decided_by}>
-                        {proposal.decided_by_name ?? 'Unknown person'}
-                      </span>
-                    ),
+                    value: proposal.decided_by_name ?? 'Unknown person',
                   },
                 ]
               : []),

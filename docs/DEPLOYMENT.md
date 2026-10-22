@@ -1171,6 +1171,23 @@ The app refuses to start otherwise, naming what is missing. Probes:
 hysteresis; point LB health checks here). `/api/health` is unchanged.
 Try it: `./scripts/dev/mtier-smoke.sh`.
 
+With hosted data apps on, something on the `agnes-dataapps-internal` network
+must answer the name `app` on port 8000: app containers clone their
+repository from `http://app:8000` and send their Agnes API calls there
+(`src/data_apps/spec.py::AGNES_INTERNAL_URL`). A split that retires the `app`
+service gives every service that runs the `api` role an `app` alias on that
+network (`api` below; `api1` and `api2` under `docker-compose.mtier.yml`, where
+both replicas take the alias and Docker DNS returns either):
+
+```yaml
+api:
+  networks:
+    agnes-dataapps-internal:
+      aliases: [app]
+```
+
+Without it every deploy fails with `Could not resolve host: app`.
+
 The `worker` role runs the durable job queue's worker runtime instead of
 handling HTTP traffic: three lanes — heavy (`data-refresh`, `jira-refresh`),
 light (`marketplaces-sync`, `session-collector`, `corporate-memory-improve`) and
@@ -1975,12 +1992,33 @@ the chat surfaces to gateway-role upstreams:
   route); and
 - `/api/v1/chat-channel-threads/*/messages` — posting into a Chat Channel
   thread, which starts the agent's turn and so needs a `ChatManager` (on an
-  api replica the post is stored and answered `503 chat_disabled`).
+  api replica the post is stored and answered `503 chat_disabled`);
+- the agent session API — `/api/v1/agents/*/sessions` (create, what
+  `agnes chat` opens) and everything under `/api/v1/sessions/*` (messages,
+  approvals, questions, cancel, delete);
+- the one-shot and delegated agent calls — `/api/v1/agents/*/responses`,
+  `/api/v1/agents/*/delegate` — and `/api/v1/agents/*/conversation`;
+- `/api/artifacts/*/action-runs/*/approval`, which resumes a paused action
+  run in its session;
+- the LLM broker the chat sandboxes and the kai-agent engine call through
+  the public host, `/api/broker/anthropic` and `/api/broker/anthropic/*`
+  (it resolves the ticket's session through the `ChatManager`); the other
+  broker surfaces, OTLP among them, stay on the api replicas;
+- the kai-agent engine's callbacks, `/api/kai/*`;
+- `/api/admin/semantic-auto-draft-sweep`, which runs a headless chat
+  session, and the `/admin/chat` pages.
 
 The reference `deploy/caddy/Caddyfile.mtier` implements this rule: a
 path-matcher-scoped `reverse_proxy` to the `gateway` upstream placed
 *before* the `api1`/`api2` catch-all (Caddy evaluates same-name directives
-in order of appearance). Slack webhooks that land on an api replica anyway
+in order of appearance). The shipped `Caddyfile` carries the same rule
+behind two environment variables the `caddy` compose service passes through
+from `.env`: `AGNES_GATEWAY_UPSTREAM` for the gateway surfaces above and
+`AGNES_API_UPSTREAM` for everything else (the hosted data apps site in
+`deploy/caddy/Caddyfile.apps-subdomain` included), both defaulting to `app:8000`, so a
+single-process deployment is unchanged and a deployment that runs a
+`gateway` and an `api` service sets `AGNES_GATEWAY_UPSTREAM=gateway:8000`
+and `AGNES_API_UPSTREAM=api:8000` without forking the Caddyfile. Slack webhooks that land on an api replica anyway
 do not crash: the handlers detect the missing `ChatManager` and degrade to
 a **thin-producer** path — resolve/create the session row, enforce the
 same sender limits, persist the user message, and publish it to the

@@ -1,0 +1,93 @@
+name: CI cost report
+
+on:
+  schedule:
+    - cron: "30 4 * * *"
+    - cron: "0 5 * * 1"
+  workflow_dispatch:
+    inputs:
+      days:
+        description: "Window length in days (1 = daily, 7 = weekly)"
+        required: false
+        default: "7"
+
+permissions: {}
+
+concurrency:
+  group: ci-cost-report
+  cancel-in-progress: false
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
+    env:
+      COST_SLACK_GREEN: "#2EB67D"
+      COST_SLACK_RED: "#E01E5A"
+      COST_SLACK_MAX_DRIVERS: "5"
+      COST_SLACK_TIMEOUT_S: "30"
+      REPORT_DAYS: ${{ github.event_name == 'workflow_dispatch' && inputs.days || (github.event.schedule == '0 5 * * 1' && '7' || '1') }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
+
+      - name: Restore the per-run job cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .ci-cost-cache
+          key: ci-cost-jobs-${{ github.run_id }}
+          restore-keys: ci-cost-jobs-
+
+      - name: Build the report
+        run: >
+          python3 -m scripts.ci.actions_cost
+          --cache-dir .ci-cost-cache
+          --days "$REPORT_DAYS"
+          --budget "${CI_MONTHLY_BUDGET_USD:-3000}"
+          --markdown report.md --json report.json
+          >> "$GITHUB_STEP_SUMMARY"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          CI_MONTHLY_BUDGET_USD: ${{ vars.CI_MONTHLY_BUDGET_USD }}
+          KEBOOLA_CI_TEST_RESULTS_API_URL: ${{ vars.KEBOOLA_CI_TEST_RESULTS_API_URL }}
+          KEBOOLA_CI_TEST_RESULTS_BUCKET: ${{ vars.KEBOOLA_CI_TEST_RESULTS_BUCKET }}
+
+      - name: Upload the report
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ci-cost-report-${{ env.REPORT_DAYS }}d
+          path: |
+            report.md
+            report.json
+
+      - name: Build the Slack message
+        run: >-
+          python3 -m scripts.ci.actions_cost --slack-from report.json --slack-out "$RUNNER_TEMP/cost-slack.json"
+          --green "$COST_SLACK_GREEN" --red "$COST_SLACK_RED" --max-drivers "$COST_SLACK_MAX_DRIVERS"
+
+      - name: Check the message for secrets
+        id: scan
+        continue-on-error: true
+        run: python3 scripts/rc/scan_secrets.py "$RUNNER_TEMP/cost-slack.json"
+
+      - name: Rebuild the message without job names
+        if: steps.scan.outcome == 'failure'
+        run: >-
+          python3 -m scripts.ci.actions_cost --slack-from report.json --slack-out "$RUNNER_TEMP/cost-slack.json"
+          --green "$COST_SLACK_GREEN" --red "$COST_SLACK_RED" --max-drivers "$COST_SLACK_MAX_DRIVERS"
+          --withhold-details
+          && python3 scripts/rc/scan_secrets.py "$RUNNER_TEMP/cost-slack.json"
+
+      - name: Send the message to Slack
+        env:
+          CI_NIGHTLY_SLACK_WEBHOOK: ${{ secrets.CI_NIGHTLY_SLACK_WEBHOOK }}
+        run: >-
+          python3 scripts/rc/slack_message.py --payload "$RUNNER_TEMP/cost-slack.json"
+          --webhook-env CI_NIGHTLY_SLACK_WEBHOOK --timeout-s "$COST_SLACK_TIMEOUT_S"

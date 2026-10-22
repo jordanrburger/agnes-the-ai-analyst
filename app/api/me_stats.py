@@ -396,7 +396,9 @@ def list_self_sessions(
 
     since = _since(days)
     if since is not None:
-        all_rows = [r for r in all_rows if _on_or_after(r.get("started_at"), since)]
+        all_rows = [
+            r for r in all_rows if _on_or_after(r.get("started_at"), since) or _on_or_after(r.get("ended_at"), since)
+        ]
     all_rows.sort(
         key=lambda r: r.get("started_at") or "",
         reverse=True,

@@ -67,7 +67,7 @@ export type FormField =
         kind: 'text'
         required?: boolean
         placeholder?: string
-        type?: 'email'
+        type?: 'email' | 'date'
       })
   | (FieldBase & { kind: 'number'; required?: boolean; min?: number; max?: number })
   | (FieldBase &
@@ -143,7 +143,7 @@ export interface FormSection {
   submitLabel?: string
   submitDisabled?: boolean
   disableSubmitUntilDirty?: boolean
-  submitConfirm?: SubmitConfirm | ((values: FormValues) => SubmitConfirm)
+  submitConfirm?: SubmitConfirm | ((values: FormValues) => SubmitConfirm | null)
   test?: SectionTest
   onSubmit: (values: FormValues) => Promise<unknown>
 }
@@ -823,8 +823,10 @@ function SectionForm({
     section.fields.some((field) => field.kind !== 'readonly')
   const [confirming, setConfirming] = useState(false)
   const confirm = section.submitConfirm
+  const confirmFor = (values: FormValues) =>
+    typeof confirm === 'function' ? confirm(values) : (confirm ?? null)
   const askFirst = (event: FormEvent) => {
-    if (!confirm || section.submitDisabled) return
+    if (section.submitDisabled || !confirmFor(form.state.values as FormValues)) return
     event.preventDefault()
     event.stopPropagation()
     setConfirming(true)
@@ -864,15 +866,26 @@ function SectionForm({
               </Button>
             ) : confirm ? (
               <form.Subscribe selector={(state) => state.values}>
-                {(values) => (
-                  <ConfirmedSubmit
-                    confirm={typeof confirm === 'function' ? confirm(values) : confirm}
-                    label={section.submitLabel ?? 'Save'}
-                    open={confirming}
-                    setOpen={setConfirming}
-                    submit={() => form.handleSubmit()}
-                  />
-                )}
+                {(values) => {
+                  const resolved = confirmFor(values)
+                  return resolved ? (
+                    <ConfirmedSubmit
+                      confirm={resolved}
+                      label={section.submitLabel ?? 'Save'}
+                      open={confirming}
+                      setOpen={setConfirming}
+                      submit={() => form.handleSubmit()}
+                    />
+                  ) : (
+                    <form.Subscribe selector={(state) => state.isSubmitting}>
+                      {(submitting) => (
+                        <Button type="submit" form={formId} disabled={submitting}>
+                          {section.submitLabel ?? 'Save'}
+                        </Button>
+                      )}
+                    </form.Subscribe>
+                  )
+                }}
               </form.Subscribe>
             ) : (
               <form.Subscribe

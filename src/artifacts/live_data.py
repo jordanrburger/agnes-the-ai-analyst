@@ -64,6 +64,7 @@ from uuid import uuid4
 from src.artifacts import certified_entries, provenance, result_records, verified_metrics
 from src.artifacts.errors import ArtifactError
 from src.artifacts.queries import HARD_MAX_ROWS, Manifest, parse_manifest, validate_manifest
+from src.product_events import emit as product_events
 from src.semantic.metric_compiler import CompileError
 from src.source_access import bq_references
 
@@ -468,29 +469,45 @@ class LiveDataService:
         from src.repositories import RequiresPostgresBackend, metric_execution_policies_repo
 
         metric_queries = [q for q in manifest.queries if q.metric is not None]
-        if not metric_queries:
+        certified_queries = [q for q in manifest.queries if q.certified is not None]
+        if not metric_queries and not certified_queries:
             return set()
         try:
-            allowed = metric_execution_policies_repo().refresh_on_open_ids([q.metric_id for q in metric_queries])
+            allowed = (
+                metric_execution_policies_repo().refresh_on_open_ids([q.metric_id for q in metric_queries])
+                if metric_queries
+                else set()
+            )
+            floor = timedelta(seconds=self._interval(artifact))
+            due: set[str] = set()
+            for query in metric_queries:
+                if query.metric_id not in allowed:
+                    continue
+                approval, metric = verified_metrics.load_pinned(query)
+                if verified_metrics.lapse_reason(query, approval, metric) is not None:
+                    continue
+                if self._older_than(rows.get(query.name), now, floor):
+                    due.add(query.name)
+            registry_rows = self.catalog.list_all() if certified_queries else []
+            for query in certified_queries:
+                row = rows.get(query.name)
+                if self._older_than(row, now, floor) and certified_entries.refreshable_on_open(
+                    query, now, row, registry_rows
+                ):
+                    due.add(query.name)
         except RequiresPostgresBackend:
             return set()
-        floor = timedelta(seconds=self._interval(artifact))
-        due: set[str] = set()
-        for query in metric_queries:
-            if query.metric_id not in allowed:
-                continue
-            approval, metric = verified_metrics.load_pinned(query)
-            if verified_metrics.lapse_reason(query, approval, metric) is not None:
-                continue
-            row = rows.get(query.name) or {}
-            stamps = [
-                stamp
-                for stamp in (_aware(row.get("refreshed_at")), _aware(row.get("last_attempt_at")))
-                if stamp is not None
-            ]
-            if not stamps or now - max(stamps) >= floor:
-                due.add(query.name)
         return due
+
+    @staticmethod
+    def _older_than(row: dict | None, now: datetime, floor: timedelta) -> bool:
+        row = row or {}
+        stamps = [
+            stamp
+            for stamp in (_aware(row.get("refreshed_at")), _aware(row.get("last_attempt_at")))
+            if stamp is not None
+        ]
+        return not stamps or now - max(stamps) >= floor
 
     def auto_refresh_candidates(self, artifact: dict) -> list[str]:
         if (artifact.get("data_mode") or "none") != "shared":
@@ -516,6 +533,7 @@ class LiveDataService:
         ``by_principal``: the refresh was requested by a restricted principal
         (agent / co-session / data-app viewer), not by the person behind it —
         the usage event then carries no personal identity."""
+        run_started = time.perf_counter()
         self._require_mode(artifact, "shared")
         pid = artifact["id"]
         pending = self.next_allowed_at(artifact) if only is None else None
@@ -704,7 +722,14 @@ class LiveDataService:
         refresh_actor: dict | None = None
         if actor_user_id:
             refresh_actor = {"id": actor_user_id, **({"principal": "requested_by_principal"} if by_principal else {})}
-        _emit_refresh(artifact, "shared", results, actor=refresh_actor)
+        _emit_refresh(
+            artifact,
+            "shared",
+            results,
+            actor=refresh_actor,
+            duration_ms=int((time.perf_counter() - run_started) * 1000),
+            auto=auto,
+        )
         return {
             "generation": generation,
             "results": results,
@@ -713,6 +738,7 @@ class LiveDataService:
         }
 
     def refresh_viewer(self, artifact: dict, *, viewer: dict, http_request: Any = None) -> dict:
+        run_started = time.perf_counter()
         self._require_mode(artifact, "viewer")
         self.refuse_view_as_passthrough(artifact, viewer)
         self.require_person_session(artifact, viewer, http_request)
@@ -791,7 +817,13 @@ class LiveDataService:
             # both come from the stored stamps.
             self.cache.kv_set(key, json.dumps(payload, allow_nan=False), ttl_s=ttl_s)
             self._retain_viewer_results(conn, artifact, viewer, results, enforcement_mode, ttl_s)
-        _emit_refresh(artifact, "viewer", results, actor=viewer)
+        _emit_refresh(
+            artifact,
+            "viewer",
+            results,
+            actor=viewer,
+            duration_ms=int((time.perf_counter() - run_started) * 1000),
+        )
         return {
             "generation": 0,
             # Carried-forward rows pass the same serve-time check as cached
@@ -1573,6 +1605,55 @@ class LiveDataService:
                 return "the access policy on this query's data changed; refresh to see what it allows now"
         return None
 
+    def _stored_dependencies(self, artifact: dict, query_name: str, found: dict, viewer: dict, runs: Any) -> tuple:
+        result_id = found.get("result_id")
+        entry = None
+        if result_id:
+            raw = result_records.ResultIndex(self.cache, result_records.VIEWER_INDEX_PREFIX).get(result_id)
+            try:
+                entry = json.loads(raw) if raw else None
+            except ValueError:
+                entry = None
+            if not isinstance(entry, dict) and runs is not None:
+                return runs.stored_dependencies(str(result_id))
+        if not isinstance(entry, dict):
+            cached = self._viewer_cached(artifact, viewer)
+            entry = ((cached or {}).get("results") or {}).get(query_name)
+        if not isinstance(entry, dict):
+            return None, None
+        return entry.get("tables"), entry.get("policies")
+
+    def entitlement_bindings(
+        self, artifact: dict, query_name: str, found: dict, viewer: dict, runs: Any = None
+    ) -> dict[str, Any]:
+        stored_tables, stored_policies = self._stored_dependencies(artifact, query_name, found, viewer, runs)
+        if not isinstance(stored_tables, list) or not isinstance(stored_policies, dict):
+            raise ValueError("the result carries no record of the policy it was computed under")
+        query = self.manifest(artifact).get(query_name)
+        resolved = self._query_table_ids(query) if query is not None else []
+        tables = list(dict.fromkeys([*stored_tables, *resolved]))
+        for table_id in tables:
+            if table_id not in stored_policies or stored_policies[table_id] != self._policy_revision(table_id, viewer):
+                raise ValueError("the access policy changed after this result was computed")
+        return {"tables": tables, "policies": {t: stored_policies[t] for t in tables}}
+
+    def entitlement_denial(self, viewer: dict, binding: Any) -> str | None:
+        try:
+            tables = binding["tables"]
+            policies = binding["policies"]
+            for table_id in tables:
+                if not self._can_read(viewer, table_id):
+                    from src.rbac import table_not_in_stack_message
+
+                    return table_not_in_stack_message(table_id)
+            for table_id in tables:
+                if table_id not in policies or policies[table_id] != self._policy_revision(table_id, viewer):
+                    return "the access policy on this data changed"
+        except Exception:
+            log.warning("artifacts: could not re-check an action input", exc_info=True)
+            return "your access to this data could not be verified"
+        return None
+
     def _entitled(self, manifest: Manifest, viewer: dict, results: dict[str, Any]) -> dict[str, Any]:
         """``results`` with every query the viewer may no longer be served emptied.
 
@@ -1864,19 +1945,44 @@ class LiveDataService:
         return str(detail if detail is not None else exc)[:500]
 
 
-def _emit_refresh(artifact: dict, mode: str, results: dict[str, Any], *, actor: Any) -> None:
+def _emit_refresh(
+    artifact: dict,
+    mode: str,
+    results: dict[str, Any],
+    *,
+    actor: Any,
+    duration_ms: int | None = None,
+    error_type: str | None = None,
+    auto: bool = False,
+) -> None:
     """One ``agnes.artifact.data_refresh`` usage event for a completed run
     (spec §2): the mode and whether every query succeeded — never a query,
     a row or an error text. Never raises."""
     try:
         from src.artifacts import usage_telemetry
 
-        ok = all(not (r or {}).get("error") for r in results.values())
+        ok = error_type is None and all(not (r or {}).get("error") for r in results.values())
         usage_telemetry.emit(
             usage_telemetry.EVENT_DATA_REFRESH,
             artifact,
             actor=actor,
             attributes={"agnes.data.mode": mode, "agnes.data.ok": ok},
+        )
+        artifact_id = artifact["id"]
+        attempt = datetime.now(UTC).strftime("%Y%m%dT%H%M%S")
+        data_generation = artifact.get("data_generation")
+        by_principal = isinstance(actor, dict) and bool(actor.get("principal"))
+        product_events.record(
+            "artifact.data_refreshed",
+            actor=None if by_principal else actor,
+            actor_kind="agent" if by_principal else ("schedule" if auto and actor is None else None),
+            object_id=artifact_id,
+            ok=ok,
+            error_type=error_type,
+            duration_ms=duration_ms,
+            client_kind="scheduler" if auto else ("agent" if by_principal else None),
+            source_ref=("artifact_refresh", f"{artifact_id}:{data_generation}:{attempt}"),
+            attrs={"data_mode": mode, "auto": auto},
         )
     except Exception:
         log.warning("artifacts: usage telemetry for the refresh of %s failed", artifact.get("id"), exc_info=True)
