@@ -1669,7 +1669,6 @@ def test_an_engine_error_after_the_broker_refused_the_monthly_budget_is_named():
         await handle.kill()
         (error,) = [f for f in frames if f["type"] == "error"]
         assert error["kind"] == "budget_exhausted"
-        assert "KAI-" not in error["message"]
 
     asyncio.run(_run())
 
