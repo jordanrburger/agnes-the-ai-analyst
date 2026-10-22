@@ -101,6 +101,7 @@ export function AgentsList({
   templateFilter,
   mainOpen = true,
   under,
+  canChat = false,
 }: {
   brand: string
   rows: AgentIndexRow[]
@@ -136,6 +137,7 @@ export function AgentsList({
   templateFilter?: TemplateFilter
   mainOpen?: boolean
   under?: (agent: AgentIndexRow) => ReactNode
+  canChat?: boolean
 }) {
   const phone = useNarrow(PHONE_QUERY)
   const nextLook = useMotionEnv().look
@@ -198,7 +200,7 @@ export function AgentsList({
           }
         />
       )
-    if (all && rows.length === 0) return <NoAgentsYet onNew={onNew} />
+    if (all && rows.length === 0) return <NoAgentsYet onNew={onNew} canChat={canChat} />
     if (shown.length === 0) {
       if (!term && emptyMine && onlyOwner(selection, OWNER_MINE)) return emptyMine
       if (!term && !scheduledView && rows.length > 0 && onlyOwner(selection, OWNER_SHARED))
@@ -206,7 +208,9 @@ export function AgentsList({
       if (term || (!scheduledView && appliedCount(selection) > 0))
         return <NoMatches term={term} onClear={onClearSearch} />
       if (visible.length > 0 && all) return <NoMatches onClear={onResetDisplay} />
-      return <EmptyView view={view} onNew={onNew} hasShared={rows.some(isRecipient)} />
+      return (
+        <EmptyView view={view} onNew={onNew} hasShared={rows.some(isRecipient)} canChat={canChat} />
+      )
     }
     if (scheduledView)
       return (

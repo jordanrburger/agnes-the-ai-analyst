@@ -1053,6 +1053,7 @@ function AgentsRoute() {
       onShowDrafts={setShowDrafts}
       onResetDisplay={() => setSearch({ group: undefined, order: undefined, drafts: undefined })}
       onNew={() => void startNew()}
+      canChat={canChat}
       onOpen={(agent) =>
         void navigate({
           search: (s) => ({
