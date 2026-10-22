@@ -101,7 +101,6 @@ export function dataAppCard(
   row: DataAppRow,
   menu: OverflowMenuItem[] = [],
   onActivate?: () => void,
-  showKind = true,
 ) {
   const deployed = row.kind === 'linked' ? null : row.last_deploy_at
   const opens = opensOf(row)
@@ -126,20 +125,18 @@ export function dataAppCard(
           ) : (
             <AppArt name={row.name} slug={row.slug} description={row.effective_description} />
           )}
-          {showKind && (
-            <span style={{ position: 'absolute', left: 8, bottom: 8 }}>
-              <Badge color={row.kind === 'linked' ? 'gray-inverse' : 'blue-inverse'}>
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                  {row.kind === 'linked' ? (
-                    <Link2 aria-hidden size={12} />
-                  ) : (
-                    <Server aria-hidden size={12} />
-                  )}
-                  {row.kind === 'linked' ? 'Linked' : 'Hosted'}
-                </span>
-              </Badge>
-            </span>
-          )}
+          <span style={{ position: 'absolute', left: 8, bottom: 8 }}>
+            <Badge color={row.kind === 'linked' ? 'gray-inverse' : 'blue-inverse'}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                {row.kind === 'linked' ? (
+                  <Link2 aria-hidden size={12} />
+                ) : (
+                  <Server aria-hidden size={12} />
+                )}
+                {row.kind === 'linked' ? 'Linked' : 'Hosted'}
+              </span>
+            </Badge>
+          </span>
         </div>
       }
       actions={

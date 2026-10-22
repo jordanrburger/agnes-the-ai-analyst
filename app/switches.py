@@ -278,24 +278,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="data_apps_kind_views",
-        purpose="rollout",
-        issue=5013,
-        introduced="2026-10-22",
-        config_keys=("features", "data_apps_kind_views"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "The Hosted and Linked tabs on the Apps page, the Kind column in its list and the "
-            "Hosted/Linked mark on its tiles. Off by default: the page shows only All I can see, "
-            "My work and Sent to me. Hides UI only: apps keep their kind in the API."
-        ),
-    ),
-    Switch(
         name="mcp_passthrough_cap",
         purpose="rollout",
         issue=4458,

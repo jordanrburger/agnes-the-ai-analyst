@@ -91,11 +91,7 @@ function AppsIndexRoute() {
   }, [term, search.q, navigate])
 
   const userId = bootstrap.user.id ?? ''
-  const kindViews = bootstrap.data_apps_kind_views === true
-  const viewIds: readonly ViewId[] = kindViews
-    ? VIEW_IDS
-    : VIEW_IDS.filter((id) => id !== 'hosted' && id !== 'linked')
-  const view: ViewId = search.view && viewIds.includes(search.view as ViewId) ? search.view : 'all'
+  const view: ViewId = search.view ?? 'all'
   const sort: SortId = search.sort ?? 'deployed'
   const all = page.data?.apps
   const inScope = useMemo(
@@ -146,7 +142,7 @@ function AppsIndexRoute() {
       }}
       views={
         <ViewTabs
-          views={viewIds.map((id) => ({
+          views={VIEW_IDS.map((id) => ({
             id,
             label: VIEW_LABELS[id],
             count: viewCount(id),
@@ -195,8 +191,7 @@ function AppsIndexRoute() {
         />
       }
       cards={{
-        card: (row: DataAppRow) =>
-          dataAppCard(row, menuFor(row), () => update({ sel: row.slug }), kindViews),
+        card: (row: DataAppRow) => dataAppCard(row, menuFor(row), () => update({ sel: row.slug })),
         view: layout,
         onViewChange: setLayout,
         switchable: false,
@@ -208,7 +203,7 @@ function AppsIndexRoute() {
         error: page.error,
       }}
       body={{
-        columns: kindViews ? dataAppColumns : dataAppColumns.filter((c) => c.id !== 'kind'),
+        columns: dataAppColumns,
         rowKey: (r) => r.slug,
         messages: {
           loading: 'Loading apps…',
