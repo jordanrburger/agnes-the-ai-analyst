@@ -274,23 +274,7 @@ class _PublicClientRevocationRequest(RevocationRequest):
 
 
 class _PublicClientRevocationHandler(RevocationHandler):
-    """The SDK's RevocationHandler with the lenient request model above.
-
-    ``handle`` mirrors the SDK implementation except for the model swap —
-    client *authentication* is already auth-method-aware
-    (``ClientAuthenticator.authenticate_request`` skips the secret check for
-    public clients), so only the post-auth form validation needed fixing.
-    Confidential clients are unaffected: a stored secret is still enforced by
-    the authenticator before the form is ever validated.
-
-    Maintenance: the ``mcp>=1.28.1`` floor in pyproject.toml is load-bearing
-    here — older SDK lines have no ``authenticate_request`` (only
-    ``authenticate(client_id, client_secret)``, with form validation running
-    *before* client auth). On an SDK bump, re-diff this method against the
-    SDK's ``RevocationHandler.handle`` (kept 1:1 minus the model) so semantics
-    the SDK adds are not silently dropped, and delete the whole patch once
-    upstream makes ``client_secret`` truly optional.
-    """
+    provider: AgnesMCPOAuthProvider
 
     async def handle(self, request: Request) -> Response:
         from collections.abc import Awaitable, Callable
@@ -327,7 +311,7 @@ class _PublicClientRevocationHandler(RevocationHandler):
             )
 
         loaders: list[Callable[[str], Awaitable[AccessToken | RefreshToken | None]]] = [
-            self.provider.load_access_token,
+            self.provider.load_access_token_for_revocation,
             partial(self.provider.load_refresh_token, client),
         ]
         if revocation_request.token_type_hint == "refresh_token":
