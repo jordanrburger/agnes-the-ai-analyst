@@ -44,7 +44,7 @@ jobs:
   # behavior). The actual glob-matching rules live in a tested script —
   # `scripts/ci/docs_only_change.py` — rather than bash-in-YAML.
   decide:
-    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-2gb-05cpu' || 'ubuntu-latest' }}
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu' || 'ubuntu-latest' }}
     permissions:
       contents: read
     outputs:
@@ -81,7 +81,7 @@ jobs:
         github.event_name == 'workflow_dispatch' ||
         (github.event_name == 'push' && needs.decide.outputs.build != 'false')
       )
-    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-2gb-05cpu' || 'ubuntu-latest' }}
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu' || 'ubuntu-latest' }}
     permissions:
       contents: read
     outputs:

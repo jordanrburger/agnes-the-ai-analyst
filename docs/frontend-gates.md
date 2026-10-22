@@ -37,8 +37,9 @@ diff can affect; the path maps it reads live in
 The jobs run on GitHub-hosted `ubuntu-latest` runners or, when the repository
 variable `AGNES_CI_SELF_HOSTED` is `true`, on the self-hosted ARC scale sets
 on GKE that `ci.yml` uses: `decide` on `agnes-ci-4gb-1cpu`, each gate shard on
-`agnes-ci-8gb-2cpu` (Chromium, the dev-mode server and two Playwright workers
-need the memory), the `frontend-gates` aggregate on `agnes-ci-2gb-05cpu`. The
+`agnes-ci-4gb-2cpu` (Chromium, the dev-mode server and two Playwright workers
+need the 2 CPUs; a shard peaks at about 3.75 GiB), the `frontend-gates`
+aggregate on `agnes-ci-4gb-1cpu`. The
 check names are the same on either runner.
 
 - **Pull request: selective.** A changed file under `web/src/` is followed up

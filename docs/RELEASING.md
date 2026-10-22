@@ -963,7 +963,7 @@ the on-VM Postgres side-car.
 **Where the jobs run.** With the repository variable `AGNES_CI_SELF_HOSTED`
 set to `true`, the Linux jobs of `release.yml` run on the self-hosted ARC scale
 sets on GKE that `ci.yml` uses, and on `ubuntu-latest` otherwise: `decide` and
-`identity` on `agnes-ci-2gb-05cpu`; `build-and-push`, `smoke-test` and
+`identity` on `agnes-ci-4gb-1cpu`; `build-and-push`, `smoke-test` and
 `e2e-bind-mount` on `agnes-ci-4gb-1cpu-docker`, the only scale set with a
 Docker daemon (a Docker-in-Docker sidecar that shares the pod's network, so
 `localhost:8000` reaches the compose stack, and its `/tmp`, so the bind-mount
