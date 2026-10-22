@@ -398,7 +398,7 @@ class TestAdminUiWiring:
 
     def test_the_page_ships_the_crawl_filter_panel(self, seeded_app):
         client, token = seeded_app["client"], seeded_app["admin_token"]
-        resp = client.get("/admin/data-sources", headers=_auth(token))
+        resp = client.get("/_legacy/admin/data-sources", headers=_auth(token))
         assert resp.status_code == 200
         # The panel's own JS moved into an extracted static asset (perf
         # follow-up, 2026-09-03) — `read_admin_data_sources_source()`
@@ -422,7 +422,7 @@ class TestAdminUiWiring:
         exactly one place this value can be set from, and it can never
         drift from a second copy."""
         client, token = seeded_app["client"], seeded_app["admin_token"]
-        resp = client.get("/admin/data-sources", headers=_auth(token))
+        resp = client.get("/_legacy/admin/data-sources", headers=_auth(token))
         assert resp.status_code == 200
         source = read_admin_data_sources_source()
         assert "_extRenderCrawlFilter" in source

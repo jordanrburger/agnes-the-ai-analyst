@@ -82,7 +82,7 @@ PAGES = (
     ("/login", None),
     ("/privacy", None),
     ("/mcp-connect", "analyst_token"),
-    ("/admin/data-sources", "admin_token"),
+    ("/_legacy/admin/data-sources", "admin_token"),
     ("/admin/mcp-sources", "admin_token"),
 )
 

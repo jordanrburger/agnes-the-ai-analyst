@@ -3074,6 +3074,15 @@ FIELDS: dict[str, _Field] = {
         "help": "Lets chat sandboxes use Agnes's built-in tools; turn off to cut "
         "that access, including for chats already running.",
     },
+    "features.knowledge_search_relevance_floor": {
+        "label": "Hide weak search results",
+        "area": "knowledge",
+        "group": "Knowledge & memory",
+        "tier": "advanced",
+        "help": "Search returns only results that match the query, and shows each result's own score "
+        "instead of a 0 to 1 rescale per source.",
+        "control": "toggle",
+    },
     "features.mcp_passthrough_cap": {
         "label": "Shorten oversized MCP tool results",
         "area": "integrations",
@@ -3293,6 +3302,24 @@ FIELDS: dict[str, _Field] = {
         "group": "AI",
         "tier": "advanced",
         "help": "Queues every agent run, including quick ones, so a restart or crash can't lose it.",
+    },
+    "knowledge.retrieval.min_lexical": {
+        "label": "Search: words a result must match",
+        "area": "knowledge",
+        "group": "Knowledge & memory",
+        "tier": "advanced",
+        "control": "number",
+        "help": "From 0 to 1. Lower it if people miss documents they expect; raise it if unrelated results show up. "
+        "Only used while Hide weak search results is on.",
+    },
+    "knowledge.retrieval.min_cosine": {
+        "label": "Search: meaning a result must match",
+        "area": "knowledge",
+        "group": "Knowledge & memory",
+        "tier": "advanced",
+        "control": "number",
+        "help": "From 0 to 1. Lower it if people miss documents they expect; raise it if unrelated results show up. "
+        "Only used while Hide weak search results is on.",
     },
     "knowledge.packaging.max_chunks": {
         "label": "Largest collection to package",
@@ -3911,6 +3938,7 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
         ("push.apns.", "push.max_devices_per_user", "push.registrations_per_hour"),
         {"key": "push.apns.enabled", "values": [True]},
     ),
+    (("knowledge.retrieval.",), {"key": "features.knowledge_search_relevance_floor", "values": [True]}),
     (("wallet.",), {"key": "wallet.enabled", "values": [True]}),
     (("instance.activity_leaderboard_teams",), {"key": "instance.activity_leaderboard", "values": [True]}),
     (("session_analysis.",), {"key": "session_analysis.enabled", "values": [True]}),

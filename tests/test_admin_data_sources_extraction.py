@@ -188,7 +188,7 @@ class TestCardAnchors:
         c = seeded_app["client"]
         c.cookies.set("access_token", seeded_app["admin_token"])
         try:
-            resp = c.get("/admin/data-sources", headers={"Accept": "text/html"})
+            resp = c.get("/_legacy/admin/data-sources", headers={"Accept": "text/html"})
         finally:
             c.cookies.clear()
         assert resp.status_code == 200, resp.text
