@@ -1846,7 +1846,11 @@ organisational signal kind (`user_taught`, `user_corrected`, `source_gap`,
 retrieved in). A conversation counts toward the node its row in
 `session_conversation_paths` places it under, resolved at read time, so a
 signal follows its conversation when Topics move or merge. Probes and
-unplaced conversations count toward no node. Signals are the session-analysis
+conversations outside every Topic count toward no node. At `category` and
+`theme` level, `unplaced` carries the same health for the conversations in a
+Topic with no Conversation Category, so the Category rows plus `unplaced` add
+up to the Topic rows; a Category with no live Theme counts toward no Theme.
+`unplaced` is `null` at `topic` level. Signals are the session-analysis
 captures that are not withdrawn, limited to the latest complete prompt
 version when the conversation has a complete capture. A node with nothing in the window is still listed, with zero counts
 and `null` rates.

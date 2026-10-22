@@ -87348,6 +87348,16 @@
             "title": "Since",
             "type": "string"
           },
+          "unplaced": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TaxonomyHealthMetrics"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "until": {
             "format": "date-time",
             "title": "Until",
@@ -87362,6 +87372,116 @@
           "nodes"
         ],
         "title": "TaxonomyHealth",
+        "type": "object"
+      },
+      "TaxonomyHealthMetrics": {
+        "properties": {
+          "attributed_conversations": {
+            "title": "Attributed Conversations",
+            "type": "integer"
+          },
+          "attributed_share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attributed Share"
+          },
+          "behavioral_failures": {
+            "title": "Behavioral Failures",
+            "type": "integer"
+          },
+          "behavioral_share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Behavioral Share"
+          },
+          "conversations": {
+            "title": "Conversations",
+            "type": "integer"
+          },
+          "failure_types": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Failure Types",
+            "type": "object"
+          },
+          "failures": {
+            "title": "Failures",
+            "type": "integer"
+          },
+          "knowledge_missing": {
+            "title": "Knowledge Missing",
+            "type": "integer"
+          },
+          "signals": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Signals",
+            "type": "object"
+          },
+          "signals_per_conversation": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Signals Per Conversation",
+            "type": "object"
+          },
+          "succeeded": {
+            "title": "Succeeded",
+            "type": "integer"
+          },
+          "success_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Success Rate"
+          },
+          "users": {
+            "title": "Users",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "conversations",
+          "users",
+          "succeeded",
+          "success_rate",
+          "failures",
+          "behavioral_failures",
+          "behavioral_share",
+          "failure_types",
+          "signals",
+          "signals_per_conversation",
+          "knowledge_missing",
+          "attributed_conversations",
+          "attributed_share"
+        ],
+        "title": "TaxonomyHealthMetrics",
         "type": "object"
       },
       "TaxonomyNode": {
@@ -87717,10 +87837,6 @@
           }
         },
         "required": [
-          "node_id",
-          "name",
-          "parent_id",
-          "status",
           "conversations",
           "users",
           "succeeded",
@@ -87733,7 +87849,11 @@
           "signals_per_conversation",
           "knowledge_missing",
           "attributed_conversations",
-          "attributed_share"
+          "attributed_share",
+          "node_id",
+          "name",
+          "parent_id",
+          "status"
         ],
         "title": "TaxonomyNodeHealth",
         "type": "object"
@@ -123119,7 +123239,7 @@
     },
     "/api/admin/session-analysis/taxonomy/health": {
       "get": {
-        "description": "Per-node health of the conversation taxonomy over a trailing window.\n\nOne row per live Conversation Theme, Category or Topic at `level`: conversations and\ndistinct users, success rate, the behavioural share of failures and the failure-type mix,\nmemory signals per conversation by kind, and the share of conversations an attributed\nmemory item reached. A conversation counts toward the node its current path places it\nin; probes and unplaced conversations count toward none.",
+        "description": "Per-node health of the conversation taxonomy over a trailing window.\n\nOne row per live Conversation Theme, Category or Topic at `level`: conversations and\ndistinct users, success rate, the behavioural share of failures and the failure-type mix,\nmemory signals per conversation by kind, and the share of conversations an attributed\nmemory item reached. A conversation counts toward the node its current path places it\nin; probes and conversations outside every Topic count toward none.\n\nAt `category` and `theme` level, `unplaced` carries the same health for the conversations\nin a Topic that has no Conversation Category, so the Category rows plus `unplaced` add up to\nthe Topic rows. A Category with no live Theme counts toward no Theme. `unplaced` is `null`\nat `topic` level.",
         "operationId": "get_taxonomy_health_api_admin_session_analysis_taxonomy_health_get",
         "parameters": [
           {

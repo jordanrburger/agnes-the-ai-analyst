@@ -7925,7 +7925,12 @@ export interface paths {
          *     distinct users, success rate, the behavioural share of failures and the failure-type mix,
          *     memory signals per conversation by kind, and the share of conversations an attributed
          *     memory item reached. A conversation counts toward the node its current path places it
-         *     in; probes and unplaced conversations count toward none.
+         *     in; probes and conversations outside every Topic count toward none.
+         *
+         *     At `category` and `theme` level, `unplaced` carries the same health for the conversations
+         *     in a Topic that has no Conversation Category, so the Category rows plus `unplaced` add up to
+         *     the Topic rows. A Category with no live Theme counts toward no Theme. `unplaced` is `null`
+         *     at `topic` level.
          */
         get: operations["get_taxonomy_health_api_admin_session_analysis_taxonomy_health_get"];
         put?: never;
@@ -62478,11 +62483,47 @@ export interface components {
              * Format: date-time
              */
             since: string;
+            unplaced?: components["schemas"]["TaxonomyHealthMetrics"] | null;
             /**
              * Until
              * Format: date-time
              */
             until: string;
+        };
+        /** TaxonomyHealthMetrics */
+        TaxonomyHealthMetrics: {
+            /** Attributed Conversations */
+            attributed_conversations: number;
+            /** Attributed Share */
+            attributed_share: number | null;
+            /** Behavioral Failures */
+            behavioral_failures: number;
+            /** Behavioral Share */
+            behavioral_share: number | null;
+            /** Conversations */
+            conversations: number;
+            /** Failure Types */
+            failure_types: {
+                [key: string]: number;
+            };
+            /** Failures */
+            failures: number;
+            /** Knowledge Missing */
+            knowledge_missing: number;
+            /** Signals */
+            signals: {
+                [key: string]: number;
+            };
+            /** Signals Per Conversation */
+            signals_per_conversation: {
+                [key: string]: number | null;
+            };
+            /** Succeeded */
+            succeeded: number;
+            /** Success Rate */
+            success_rate: number | null;
+            /** Users */
+            users: number;
         };
         /** TaxonomyNode */
         TaxonomyNode: {
