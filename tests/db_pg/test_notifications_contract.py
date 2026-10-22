@@ -5,7 +5,7 @@ import sqlalchemy as sa
 
 
 @pytest.fixture(params=["duckdb", "pg"])
-def notif(request, tmp_path, monkeypatch):
+def notif(request, tmp_path):
     if request.param == "duckdb":
         from src.db import _ensure_schema
         from src.duckdb_conn import _open_duckdb
@@ -23,12 +23,7 @@ def notif(request, tmp_path, monkeypatch):
         yield TelegramRepository(conn), PendingCodeRepository(conn), add_user
         conn.close()
     else:
-        engine_at_head = request.getfixturevalue("pg_engine_at_head")
-        monkeypatch.setenv("AGNES_DB_URL", str(engine_at_head.url))
-        from src import db_pg
-
-        db_pg.dispose()
-        engine = db_pg.get_engine()
+        engine = request.getfixturevalue("pg_engine_at_head")
         from src.repositories.notifications_pg import PendingCodePgRepository, TelegramPgRepository
 
         def add_user(user_id: str, active: bool = True) -> None:

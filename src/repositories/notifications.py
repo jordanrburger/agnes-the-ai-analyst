@@ -20,12 +20,12 @@ class TelegramRepository:
         )
 
     def link_with_code(self, user_id: str, code: str, ttl_seconds: int) -> tuple[str, Optional[int]]:
-        now = datetime.now(timezone.utc).replace(tzinfo=None)
         self.conn.execute("BEGIN TRANSACTION")
         try:
             row = self.conn.execute(
                 "DELETE FROM pending_codes WHERE code = ? RETURNING chat_id, created_at", [code]
             ).fetchone()
+            now = datetime.now(timezone.utc).replace(tzinfo=None)
             if not row or row[0] <= 0 or row[1] < now - timedelta(seconds=ttl_seconds):
                 self.conn.execute("COMMIT")
                 return "invalid", None

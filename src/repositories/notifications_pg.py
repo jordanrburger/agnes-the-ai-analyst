@@ -31,7 +31,6 @@ class TelegramPgRepository:
             )
 
     def link_with_code(self, user_id: str, code: str, ttl_seconds: int) -> tuple[str, Optional[int]]:
-        now = datetime.now(timezone.utc)
         with self._engine.connect() as conn:
             with conn.begin():
                 conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext('telegram_links'))"))
@@ -39,6 +38,7 @@ class TelegramPgRepository:
                     sa.text("DELETE FROM pending_codes WHERE code = :c RETURNING chat_id, created_at"),
                     {"c": code},
                 ).mappings().first()
+                now = datetime.now(timezone.utc)
                 if not row or row["chat_id"] <= 0 or row["created_at"] < now - timedelta(seconds=ttl_seconds):
                     return "invalid", None
                 chat_id = int(row["chat_id"])
