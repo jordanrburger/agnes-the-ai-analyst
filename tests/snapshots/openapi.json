@@ -44105,6 +44105,35 @@
         "title": "HomePinCreate",
         "type": "object"
       },
+      "HomePinFromQuery": {
+        "properties": {
+          "sql": {
+            "description": "The read-only statement the chat answer ran.",
+            "maxLength": 20000,
+            "minLength": 1,
+            "title": "Sql",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The tile's name; defaults to a generic one.",
+            "title": "Title"
+          }
+        },
+        "required": [
+          "sql"
+        ],
+        "title": "HomePinFromQuery",
+        "type": "object"
+      },
       "HomePinList": {
         "properties": {
           "limit": {
@@ -162469,6 +162498,72 @@
           }
         },
         "summary": "Create Pin",
+        "tags": [
+          "me-home"
+        ]
+      }
+    },
+    "/api/me/home/pins/from-query": {
+      "post": {
+        "description": "Pin a chat answer's single number to the caller's Home.\n\nRuns the statement as the caller (their own data access, never more than\nthey could query in chat) and refuses anything that is not one row with\none number. Then it makes a private, script-free live-data artifact owned\nby the caller, pinned to their Home. While that artifact stays private to\nits owner and script-free, its value shows without the live-data author\napproval and security review (`src/artifacts/owner_only_data.py`); sharing\nit or adding code ends that. The same statement pinned again reuses the\nartifact and the pin.",
+        "operationId": "create_pin_from_query_api_me_home_pins_from_query_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HomePinFromQuery"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HomePin"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Pin From Query",
         "tags": [
           "me-home"
         ]

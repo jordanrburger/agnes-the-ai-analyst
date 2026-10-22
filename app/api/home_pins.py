@@ -6,7 +6,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
-from app.api.artifacts import _list_filters, _require_reader_data_parity, _service
+from app.api.artifacts import _actor, _list_filters, _require_reader_data_parity, _service, _translate
 from app.api.artifacts_models import ArtifactQueryResult
 from app.artifacts import access as pub_access
 from app.artifacts.access import human_id
@@ -18,6 +18,7 @@ from src.repositories import artifacts_repo, home_pins_repo
 from src.repositories.home_pins_pg import HomePinLimitReached
 
 CANDIDATE_LIMIT = 200
+CHAT_PIN_QUERY = "value"
 
 UnavailableReason = Literal["removed", "no_access", "query_gone", "no_live_data"]
 
@@ -59,6 +60,11 @@ class HomePinList(BaseModel):
 class HomePinCreate(BaseModel):
     artifact_id: str = Field(min_length=1, max_length=200)
     query_name: str = Field(min_length=1, max_length=200)
+
+
+class HomePinFromQuery(BaseModel):
+    sql: str = Field(min_length=1, max_length=20_000, description="The read-only statement the chat answer ran.")
+    title: str | None = Field(default=None, max_length=500, description="The tile's name; defaults to a generic one.")
 
 
 class HomePinOrder(BaseModel):
@@ -193,6 +199,145 @@ def create_pin(
     else:
         response.status_code = 200
     return _view(user, row)
+
+
+def _normalized_sql(sql: str) -> str:
+    text = sql.strip().rstrip(";").strip()
+    if not text:
+        raise HTTPException(status_code=422, detail={"error": "invalid_query", "message": "sql is empty"})
+    return text
+
+
+def _single_number(result: Any) -> bool:
+    """Exactly one row holding exactly one finite number (a bool is not one)."""
+    import math
+
+    rows = list(getattr(result, "rows", []) or [])
+    if len(rows) != 1 or len(rows[0]) != 1 or getattr(result, "truncated", False):
+        return False
+    value = rows[0][0]
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, (int, float)):
+        return math.isfinite(value)
+    from decimal import Decimal
+
+    return isinstance(value, Decimal) and value.is_finite()
+
+
+@router.post("/pins/from-query", response_model=HomePin, status_code=201)
+def create_pin_from_query(
+    body: HomePinFromQuery,
+    request: Request,
+    response: Response,
+    user: Any = Depends(get_current_user),
+    svc: Any = Depends(_service),
+) -> HomePin:
+    """Pin a chat answer's single number to the caller's Home.
+
+    Runs the statement as the caller (their own data access, never more than
+    they could query in chat) and refuses anything that is not one row with
+    one number. Then it makes a private, script-free live-data artifact owned
+    by the caller, pinned to their Home. While that artifact stays private to
+    its owner and script-free, its value shows without the live-data author
+    approval and security review (`src/artifacts/owner_only_data.py`); sharing
+    it or adding code ends that. The same statement pinned again reuses the
+    artifact and the pin.
+    """
+    import hashlib
+
+    from app.api.query import run_catalog_query
+    from src.artifacts import owner_only_data as exempt
+    from src.source_access.principal import is_view_as
+
+    uid = pub_access.require_person(user)
+    if is_view_as(user):
+        raise HTTPException(status_code=403, detail={"error": "view_as_read_only"})
+    sql = _normalized_sql(body.sql)
+    query_key = hashlib.sha256(sql.encode("utf-8")).hexdigest()[:32]
+    repo = _repo()
+    artifacts = artifacts_repo()
+
+    pub = artifacts.find_chat_pin(uid, query_key)
+    if pub is not None and not exempt.owner_only_chat_live_data(
+        pub, artifacts.get_version(pub["id"], pub["head_version"])
+    ):
+        pub = None
+    if pub is None:
+        if len(repo.list_for_user(uid)) >= HOME_PIN_LIMIT:
+            raise HTTPException(
+                status_code=409, detail={"error": "pin_limit", "message": f"at most {HOME_PIN_LIMIT} pins"}
+            )
+        result = run_catalog_query(sql, user=user, max_rows=2, timeout_s=60, http_request=request)
+        if not _single_number(result):
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "error": "not_a_single_number",
+                    "message": "only a result of one row and one number can be pinned",
+                },
+            )
+        title = exempt.clean_title(body.title)
+        actor = {**_actor(user), "context": exempt.context_for(uid, query_key)}
+        try:
+            pub = svc.create(
+                actor=actor,
+                title=title,
+                content={"html": exempt.placeholder_html(title)},
+                visibility="instance",
+                instance_audience="shared",
+                comments_open=False,
+                comments_visible=False,
+                reader_menu=False,
+                password=None,
+                design_system_ref=None,
+                queries=[{"name": CHAT_PIN_QUERY, "sql": sql, "description": title, "max_rows": 2}],
+            )
+            svc.set_data_settings(actor=_actor(user), artifact_id=pub["id"], data_mode="viewer")
+        except ArtifactError as exc:
+            raise _translate(exc) from exc
+        log_safe(
+            user_id=uid,
+            action="artifact.create",
+            resource=pub["id"],
+            params={"visibility": "instance", "source": exempt.CHAT_PIN_SOURCE},
+        )
+        pub = artifacts.get(pub["id"]) or pub
+    try:
+        row, created = repo.add(uid, pub["id"], CHAT_PIN_QUERY, limit=HOME_PIN_LIMIT)
+    except HomePinLimitReached:
+        raise HTTPException(
+            status_code=409, detail={"error": "pin_limit", "message": f"at most {HOME_PIN_LIMIT} pins"}
+        ) from None
+    if created:
+        log_safe(
+            user_id=uid,
+            action="home.pin.add",
+            resource=f"artifact:{pub['id']}",
+            params={"pin_id": row["id"], "query_name": CHAT_PIN_QUERY, "from": "chat"},
+        )
+    else:
+        response.status_code = 200
+    _prime_value(user, pub, request)
+    return _view(user, row)
+
+
+def _prime_value(user: Any, pub: dict, request: Request) -> None:
+    """Compute the caller's first value now, so the tile has it on first paint."""
+    from src.artifacts.agent_access import read_query
+
+    try:
+        read_query(
+            pub,
+            CHAT_PIN_QUERY,
+            level="owner",
+            viewer=user,
+            schedule_review=False,
+            http_request=request,
+            compute=True,
+        )
+    except (ArtifactError, HTTPException):
+        return
 
 
 @router.put("/pins/order", response_model=HomePinList)
