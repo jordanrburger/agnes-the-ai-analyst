@@ -1224,12 +1224,13 @@ def _try_attach_extension(
 
 
 def _detach_aliases(conn: duckdb.DuckDBPyConnection, aliases: list[str]) -> None:
-    while aliases:
-        alias = aliases.pop()
+    for alias in list(aliases):
         try:
-            conn.execute(f"DETACH {alias}")
+            conn.execute(f"DETACH {quote_ident(alias)}")
         except Exception as e:
             logger.warning("DETACH %s failed: %s", alias, e)
+        else:
+            aliases.remove(alias)
 
 
 @contextlib.contextmanager

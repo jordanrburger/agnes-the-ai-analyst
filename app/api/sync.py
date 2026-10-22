@@ -1078,7 +1078,7 @@ try:
     result = run(str(data_dir / "extracts" / "keboola"), configs, url, token, merge=merge)
 except SystemExit as exc:
     _leave(exc.code if isinstance(exc.code, int) else 1)
-except BaseException:
+except Exception:
     traceback.print_exc()
     _leave(1)
 print(json.dumps(result))
