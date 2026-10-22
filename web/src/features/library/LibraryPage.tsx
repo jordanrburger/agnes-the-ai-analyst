@@ -44,6 +44,7 @@ import { emptyMessage } from './emptyStates'
 import { ADMIN_VISIBLE, buildFacets, entrySearchText, matchesTerm } from './facets'
 import { useFolderRows } from './FolderRows'
 import { libraryAside } from './LibraryDrawer'
+import { KnowledgeMapCard, knowledgeAside, useKnowledge } from './KnowledgeMapCard'
 import { LibraryDialogs } from './LibraryDialogs'
 import {
   ALL_VIEW,
@@ -55,6 +56,7 @@ import {
   inSlice,
   inView,
   isNarrowed,
+  joinValues,
   LAYOUT_STORAGE_KEY,
   nextSearch,
   ORDERINGS,
@@ -158,6 +160,8 @@ export function useLibraryPage({
   const data = query.data
   const actions = useLibraryActions(client)
   const narrow = useNarrow()
+  const knowledgeOn = surface === 'library' && data?.knowledge_map === true
+  const knowledge = useKnowledge(api, knowledgeOn, knowledgeOn ? search.entity : undefined)
 
   const [layout, setLayout] = useState<DisplayLayout>(() =>
     readStored(
@@ -264,6 +268,10 @@ export function useLibraryPage({
     autoOpen: !narrow && layout === 'list',
   })
   const byKey = useMemo(() => new Map(everyEntry.map((e) => [e.key, e])), [everyEntry])
+  const folderSlugs = useMemo(
+    () => new Map(everyEntry.filter(isFolder).map((e) => [e.id, e.page.slug])),
+    [everyEntry],
+  )
   const lookup = (key: string | undefined) =>
     key === undefined ? undefined : (byKey.get(key) ?? folderRows.childOf(key))
 
@@ -271,6 +279,7 @@ export function useLibraryPage({
     (patch: Partial<LibrarySearch>) =>
       onSearch((previous) => {
         const next = { ...previous, ...patch }
+        if (patch.sel !== undefined && !('entity' in patch)) next.entity = undefined
         if ('sel' in patch && patch.sel !== previous.sel)
           Object.assign(next, { connected: undefined, connect_error: undefined, retry: undefined })
         return nextSearch(next)
@@ -619,6 +628,17 @@ export function useLibraryPage({
   const showDrafts = surface === 'plugins' && (!data || !narrowedPage || data.add_menu.build)
 
   const selected = lookup(search.sel)
+  const overview = knowledge.overview.data
+  const selectEntity = (id: string | null) => change({ entity: id ?? undefined, sel: undefined })
+  const knowledgeCard =
+    knowledgeOn && overview && overview.nodes.length > 0 && slice === null && !narrowed ? (
+      <KnowledgeMapCard
+        brand={brand}
+        overview={overview}
+        selectedId={search.entity ?? null}
+        onSelect={selectEntity}
+      />
+    ) : null
 
   const primaryAction = addMenu(
     data,
@@ -804,26 +824,45 @@ export function useLibraryPage({
           ) : undefined,
       },
     },
-    aside: libraryAside({
-      entry: selected ?? null,
-      client,
-      onClose: () => change({ sel: undefined }),
-      instanceName,
-      brand,
-      isAdmin: user.isAdmin,
-      api,
-      arrival: {
-        connected: search.connected,
-        connect_error: search.connect_error,
-        retry: search.retry,
-      },
-      onShare: (entry) => setDialog({ type: 'share', entry }),
-      onMakePrivate: (entry) => setDialog({ type: 'private', entry }),
-      onToggleAgents: actions.toggleAgents,
-      onMove: (entry) => setDialog({ type: 'move', files: [entry] }),
-      onCopyLink: copyLink,
-      catalog,
-    }),
+    intro: knowledgeCard,
+    aside:
+      knowledgeOn && search.entity
+        ? knowledgeAside({
+            entityId: search.entity,
+            client: knowledge.client,
+            overview,
+            neighbourhood: knowledge.neighbourhood.data,
+            neighbourhoodPending: knowledge.neighbourhood.isPending,
+            groups: overview?.groups ?? [],
+            fileHref: (corpusId, fileId) => {
+              const slug = folderSlugs.get(corpusId)
+              return slug ? `/library/${slug}/f/${fileId}?from=library` : undefined
+            },
+            onSelect: selectEntity,
+            onShowInLibrary: (param, value) =>
+              change({ [param]: joinValues([value]), entity: undefined, view: undefined }),
+            onClose: () => change({ entity: undefined }),
+          })
+        : libraryAside({
+            entry: selected ?? null,
+            client,
+            onClose: () => change({ sel: undefined }),
+            instanceName,
+            brand,
+            isAdmin: user.isAdmin,
+            api,
+            arrival: {
+              connected: search.connected,
+              connect_error: search.connect_error,
+              retry: search.retry,
+            },
+            onShare: (entry) => setDialog({ type: 'share', entry }),
+            onMakePrivate: (entry) => setDialog({ type: 'private', entry }),
+            onToggleAgents: actions.toggleAgents,
+            onMove: (entry) => setDialog({ type: 'move', files: [entry] }),
+            onCopyLink: copyLink,
+            catalog,
+          }),
   }
 
   const close = () => {

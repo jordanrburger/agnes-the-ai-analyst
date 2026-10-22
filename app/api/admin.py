@@ -6516,6 +6516,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "without a chat grant). Hides UI only."
             ),
         },
+        "library_knowledge_map": {
+            "kind": "bool",
+            "default": _flag_default("features", "library_knowledge_map", False),
+            "hint": (
+                "A 'What Agnes knows' map of the Knowledge Graph at the top of the "
+                "Library, with a panel per entity and the documents behind it. Needs "
+                "the graph on. OFF by default. Hides UI only."
+            ),
+        },
         "chat_data_overview": {
             "kind": "bool",
             "default": _flag_default("features", "chat_data_overview", False),

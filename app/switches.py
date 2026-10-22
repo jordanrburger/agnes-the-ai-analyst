@@ -299,6 +299,24 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="library_knowledge_map",
+        purpose="rollout",
+        introduced="2026-10-22",
+        config_keys=("features", "library_knowledge_map"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A 'What Agnes knows' card at the top of the Library's All view: a live map of the "
+            "Knowledge Graph (entities and how they connect, only what the reader may see), with "
+            "a panel per entity listing its connections and the documents behind it. Needs `graph` "
+            "on; with an empty graph the card stays hidden. Hides UI only."
+        ),
+    ),
+    Switch(
         name="chat_data_overview",
         purpose="rollout",
         introduced="2026-10-02",

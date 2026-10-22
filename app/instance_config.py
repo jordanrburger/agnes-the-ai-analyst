@@ -1235,6 +1235,14 @@ def get_home_dashboard_enabled() -> bool:
     return bool(switch_value("home_dashboard"))
 
 
+def get_library_knowledge_map_enabled() -> bool:
+    from app.switches import switch_value
+
+    if not switch_value("library_knowledge_map"):
+        return False
+    return feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False)
+
+
 def get_knowledge_digests_ui_enabled() -> bool:
     """Whether the maintained-digests ADMIN PAGE
     (``/admin/knowledge-digests``) and its nav entry are exposed.

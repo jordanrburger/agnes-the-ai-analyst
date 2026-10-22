@@ -48258,6 +48258,10 @@
             "title": "Is Admin",
             "type": "boolean"
           },
+          "knowledge_map": {
+            "title": "Knowledge Map",
+            "type": "boolean"
+          },
           "lede": {
             "title": "Lede",
             "type": "string"
@@ -48305,6 +48309,7 @@
           "connected",
           "show_unverified_trust",
           "entity_facets",
+          "knowledge_map",
           "add_menu",
           "narrowed",
           "lede",

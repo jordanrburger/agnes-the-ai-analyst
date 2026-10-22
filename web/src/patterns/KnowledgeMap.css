@@ -1,0 +1,115 @@
+.knowledge-map {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  margin-block: 4px 16px;
+  padding: 18px 20px 16px;
+  border: 1px solid color-mix(in srgb, var(--ds-border) 70%, transparent);
+  border-radius: var(--ds-radius-card);
+  background: var(--ds-surface);
+}
+
+.knowledge-map--bare {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.knowledge-map__head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+}
+
+.knowledge-map__text {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.knowledge-map__title {
+  margin: 0;
+  font-family: var(--font-display, inherit);
+  font-size: var(--fs-17, 17px);
+  font-weight: var(--fw-700, 700);
+  color: var(--ds-text-primary);
+}
+
+.knowledge-map__meta {
+  margin: 0;
+  font-size: var(--fs-13, 13px);
+  color: var(--ds-text-secondary);
+}
+
+.knowledge-map__actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+}
+
+.knowledge-map__canvas {
+  position: relative;
+  overflow: hidden;
+  min-width: 0;
+  border-radius: var(--ds-radius-md);
+  background: radial-gradient(
+    ellipse 70% 80% at 50% 45%,
+    color-mix(in srgb, var(--ds-ai-blue) 7%, var(--ds-surface)),
+    var(--ds-surface) 75%
+  );
+  transition: height 240ms ease-out;
+}
+
+.knowledge-map--bare .knowledge-map__canvas {
+  background: var(--ds-surface-sunken);
+}
+
+.knowledge-map__canvas[data-pointer='node'] {
+  cursor: pointer;
+}
+
+.knowledge-map__canvas canvas {
+  display: block;
+}
+
+.knowledge-map__legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--fs-13, 13px);
+  color: var(--ds-text-secondary);
+}
+
+.knowledge-map__key {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.knowledge-map__dot {
+  width: 9px;
+  height: 9px;
+  border-radius: var(--ds-radius-pill);
+  background: var(--knowledge-map-dot);
+}
+
+.knowledge-map__count {
+  font-weight: var(--fw-600, 600);
+  color: var(--ds-text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .knowledge-map__canvas {
+    transition: none;
+  }
+}

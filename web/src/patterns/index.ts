@@ -131,6 +131,14 @@ export {
 export { ViewTabs, type ViewPlace, type ViewTab, type ViewTabsProps } from './ViewTabs'
 export { ToolbarButton, type ToolbarButtonProps } from './ToolbarButton'
 export { IconButton, InfoTip, type IconButtonProps } from './IconButton'
+export {
+  KnowledgeMap,
+  knowledgeMapColor,
+  type KnowledgeMapGroup,
+  type KnowledgeMapLink,
+  type KnowledgeMapNode,
+  type KnowledgeMapProps,
+} from './KnowledgeMap'
 export { DialogShell, type DialogShellProps } from './DialogShell'
 export {
   PageSkeleton,

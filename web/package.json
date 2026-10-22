@@ -36,6 +36,7 @@
     "qrcode-generator": "2.0.4",
     "react": "19.3.0",
     "react-dom": "19.3.0",
+    "react-force-graph-2d": "1.29.2",
     "remark-breaks": "4.0.0",
     "thinking-orbs": "0.3.2",
     "voice-glow": "0.3.0",
