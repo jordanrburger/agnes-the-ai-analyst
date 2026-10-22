@@ -64,6 +64,8 @@ declare global {
 
 const RAIL_WAIT_MS = 800
 
+const DAY_WAIT_MS = 4_000
+
 export const RECENT_CHATS_KEY = ['home-dashboard', 'recent-chats'] as const
 
 export async function recentChats(): Promise<LastChat[]> {
@@ -139,6 +141,11 @@ export function Composer({
     staleTime: 5 * 60_000,
   })
   const pins = useLivePins(client)
+  const [patience, setPatience] = useState(false)
+  useEffect(() => {
+    const timer = setTimeout(() => setPatience(true), DAY_WAIT_MS)
+    return () => clearTimeout(timer)
+  }, [])
   const chats = useQuery({ queryKey: RECENT_CHATS_KEY, queryFn: recentChats })
   const personal: AskSuggestion[] = personalSuggestions({
     pins: pins.pins,
@@ -152,6 +159,13 @@ export function Composer({
     reason: item.description || 'Suggested',
     tone: 'neutral',
   }))
+  const waiting =
+    !pins.settled ||
+    chats.isPending ||
+    (generic.isPending && personal.length < PROMPTS_SHOWN) ||
+    (!!day?.pending && !patience)
+  const [shown, setShown] = useState<AskSuggestion[] | null>(null)
+  if (!shown && !waiting) setShown([...personal, ...fallback].slice(0, PROMPTS_SHOWN))
   return (
     <AskBar
       label={`Ask ${brand}`}
@@ -160,12 +174,8 @@ export function Composer({
       onChange={setValue}
       onSend={send}
       asking={asking}
-      suggestions={[...personal, ...fallback].slice(0, PROMPTS_SHOWN)}
-      suggestionsLoading={
-        !pins.settled || chats.isPending || (generic.isPending && personal.length < PROMPTS_SHOWN)
-          ? PROMPTS_SHOWN
-          : 0
-      }
+      suggestions={shown ?? []}
+      suggestionsLoading={shown ? 0 : PROMPTS_SHOWN}
       addMenu={TOOLS.map((tool) => ({
         id: tool.id,
         label: tool.label,

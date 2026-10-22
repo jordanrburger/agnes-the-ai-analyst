@@ -56,6 +56,9 @@ export function useNeedsYou(api: ApiClient, isAdmin: boolean, timing: NeedsYouTi
   const group: NeedsYouList = needsYouGroup(summary)
   const settled = group.state === 'ready' && (!isAdmin || !signals.isPending)
   const total = needsYouTotal(group, counts.data)
+  const failed = [notifications, agents, ...(isAdmin ? [signals] : [])].some(
+    (query) => query.isError || query.failureCount > 0,
+  )
   const bell = counts.data
   const fetchedAt = counts.dataUpdatedAt
   useEffect(() => {
@@ -72,6 +75,7 @@ export function useNeedsYou(api: ApiClient, isAdmin: boolean, timing: NeedsYouTi
     summary,
     group,
     total: settled ? total : undefined,
+    failed,
     retryAgents: () => {
       void agents.refetch()
       void schedules.refetch()

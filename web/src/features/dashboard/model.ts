@@ -200,6 +200,7 @@ export interface DaySignals {
   tasks?: DayTask[]
   agents?: AgentIndexRow[] | null
   needs?: { title: string; action: DayAction }[]
+  pending?: boolean
 }
 
 export interface DayMeeting {
@@ -285,6 +286,12 @@ function taskQuestion(tasks: DayTask[], now: Date): PersonalSuggestion | null {
   }
 }
 
+const MEETING_WORD =
+  /\b(meeting|call|sync|review|standup|stand-up|1:1|one-on-one|interview|demo|kickoff|kick-off|retro|check-in|workshop|briefing|catch-up|offsite|all-hands|townhall|town hall|planning|session)\b/i
+
+export const briefLabel = (title: string) =>
+  MEETING_WORD.test(title) ? `Brief me for the ${title}` : `Brief me for the ${title} meeting`
+
 function meetingQuestion(meetings: DayMeeting[], now: Date): PersonalSuggestion | null {
   const at = now.getTime()
   const next = meetings
@@ -297,7 +304,7 @@ function meetingQuestion(meetings: DayMeeting[], now: Date): PersonalSuggestion 
   return {
     id: `meeting:${next.id}`,
     kind: 'meeting',
-    label: `Brief me for ${keepAcronyms(next.title.trim())}`,
+    label: briefLabel(keepAcronyms(next.title.trim())),
     reason: `Meeting at ${clock(toDate(next.start)!)}`,
     tone: 'info',
   }

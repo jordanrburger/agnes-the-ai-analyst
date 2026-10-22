@@ -3,6 +3,7 @@ import type { ScheduleRow } from '../agent-schedules/types'
 import type { AgentIndexRow } from '../agents-list/model'
 import type { HomePin, HomeSummary, InboxItem, ScheduleRun } from './api'
 import {
+  briefLabel,
   withoutFigure,
   agentDayRows,
   agentResults,
@@ -426,7 +427,7 @@ describe('personalSuggestions', () => {
     const out = personalSuggestions({ pins: [], results: [], day, now })
     expect(out.map((s) => s.label)).toEqual([
       'What’s blocking the Tailspin credit note?',
-      'Brief me for Northwind renewal pricing',
+      'Brief me for the Northwind renewal pricing meeting',
       'Why did Pipeline digest fail?',
     ])
     expect(out[1]?.reason).toMatch(/^Meeting at /)
@@ -624,5 +625,14 @@ describe('suggestedNumbers skips work counts', () => {
       } as ScheduleRun,
     })
     expect(suggestedNumbers(agentResults([row], NOW), 2, NOW)).toEqual([])
+  })
+})
+
+describe('meeting brief wording', () => {
+  it('names the meeting naturally', () => {
+    expect(briefLabel('Northwind renewal pricing')).toBe(
+      'Brief me for the Northwind renewal pricing meeting',
+    )
+    expect(briefLabel('Weekly pipeline review')).toBe('Brief me for the Weekly pipeline review')
   })
 })

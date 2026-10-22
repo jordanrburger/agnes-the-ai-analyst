@@ -24,11 +24,11 @@ function DashboardRoute() {
   const { layout, update } = useHomeLayout(bootstrap.user.id ?? '', remote)
   const [arranging, setArranging] = useState(false)
   const change = useCallback(
-    (next: HomeLayout) => {
+    (next: HomeLayout, message = 'Layout changed') => {
       const before = layout
       if (JSON.stringify(before) === JSON.stringify(next)) return
       update(next)
-      toast('Layout changed', '', {
+      toast(message, '', {
         id: 'home-layout',
         action: { label: 'Undo', onClick: () => update(before) },
       })
@@ -60,7 +60,15 @@ function DashboardRoute() {
   return (
     <LandingPage
       title={first ? `${greeting(now.getHours())}, ${first}` : greeting(now.getHours())}
-      aside={arranging ? undefined : <CustomizeLink onClick={() => setArranging(true)} />}
+      aside={
+        arranging ? (
+          <span className="tw:pointer-events-none tw:opacity-0" aria-hidden="true" inert>
+            <CustomizeLink onClick={() => undefined} />
+          </span>
+        ) : (
+          <CustomizeLink onClick={() => setArranging(true)} />
+        )
+      }
       lead={<TodayLine client={client} home={home} layout={layout} />}
       hero={
         bootstrap.user.can_chat !== false ? (

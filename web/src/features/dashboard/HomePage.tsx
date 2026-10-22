@@ -61,7 +61,7 @@ export function useHomeSummary(api: ApiClient, client: Client, isAdmin = false) 
   const summary: HomeSummary = { ...needs.summary, connections: loaded(connections) }
   return {
     summary,
-    needs: { group: needs.group, total: needs.total },
+    needs: { group: needs.group, total: needs.total, failed: needs.failed },
     updatesUnread: needs.counts.data?.updates_unread,
     retryAgents: needs.retryAgents,
     retrySchedules: needs.retrySchedules,
@@ -110,6 +110,11 @@ export function daySignals(
         : [],
     agents: home.summary.agents,
     needs: home.needs.group.items,
+    pending:
+      meeting?.state === 'loading' ||
+      tasks.state === 'loading' ||
+      home.summary.agents === undefined ||
+      home.needs.group.state === 'loading',
   }
 }
 
@@ -123,7 +128,8 @@ export function TodayLine({
   layout: HomeLayout
 }) {
   const live = useLivePins(client)
-  if (home.needs.total === undefined || !live.settled) return null
+  const needsGone = home.needs.failed && home.needs.total === undefined
+  if ((home.needs.total === undefined && !needsGone) || !live.settled) return null
   const meeting = sectionOn(layout, 'today') ? dayGroups(home.summary, layout)[0] : undefined
   const tasks = sectionOn(layout, 'tasks') ? tasksGroup(home.summary) : undefined
   const facts = dayLine({
@@ -233,7 +239,7 @@ export function HomeBlocks({
   onCustomize: () => void
   askHref?: string
   editing?: boolean
-  onLayout?: (layout: HomeLayout) => void
+  onLayout?: (layout: HomeLayout, message?: string) => void
 }) {
   const now = new Date()
   const { summary } = home
@@ -309,7 +315,7 @@ export function HomeBlocks({
     ]
   })
   const hidden = sectionOrder(layout)
-    .filter((key) => !blocks[key])
+    .filter((key) => !sectionOn(layout, key))
     .map((key) => ({ key, label: sectionLabel(key) }))
   if (items.length === 0 && !editing)
     return (
@@ -330,8 +336,24 @@ export function HomeBlocks({
       onWidth={
         onLayout ? (key, width) => onLayout(widened(layout, key as HomeSection, width)) : undefined
       }
-      onHide={onLayout ? (key) => onLayout(toggled(layout, `section:${key}`, false)) : undefined}
-      onShow={onLayout ? (key) => onLayout(toggled(layout, `section:${key}`, true)) : undefined}
+      onHide={
+        onLayout
+          ? (key) =>
+              onLayout(
+                toggled(layout, `section:${key}`, false),
+                `${sectionLabel(key as HomeSection)} hidden`,
+              )
+          : undefined
+      }
+      onShow={
+        onLayout
+          ? (key) =>
+              onLayout(
+                toggled(layout, `section:${key}`, true),
+                `${sectionLabel(key as HomeSection)} shown`,
+              )
+          : undefined
+      }
     />
   )
 }
