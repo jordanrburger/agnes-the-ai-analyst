@@ -170,7 +170,8 @@ export function KnowledgeMap({
   const [hover, setHover] = useState<string | null>(null)
   const [expanded, setExpanded] = useState(false)
   const [ink, setInk] = useState<Ink>(() => readInk(null))
-  const shownHeight = expanded ? Math.max(560, Math.round(height * 1.8)) : height
+  const fitHeight = width > 0 && width < 560 ? Math.min(height, Math.round(width * 0.8)) : height
+  const shownHeight = expanded ? Math.max(560, Math.round(fitHeight * 1.8)) : fitHeight
 
   useEffect(() => {
     const element = frame.current
