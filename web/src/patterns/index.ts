@@ -345,6 +345,7 @@ export {
   type ArtifactFrameProps,
   type ArtifactFrameState,
 } from './ArtifactFrame'
+export { QuickLook, type QuickLookProps } from './QuickLook'
 export { ListSearch, LongList, type ListSearchProps, type LongListProps } from './LongList'
 export { LogoOrMonogram, type LogoOrMonogramProps } from './LogoOrMonogram'
 export { BulkBar, type BulkAction, type BulkBarProps } from './BulkBar'

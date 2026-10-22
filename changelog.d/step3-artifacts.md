@@ -10,3 +10,6 @@
   anyone with the link where public links are allowed), the link to copy and who opened it recently, all
   saved with one Save. The artifact page's Share button and the Artifacts card menu open it; apps show
   their link in it too. The page's own group and people editors are gone.
+- **Quick look on Artifacts.** Press Space on a focused artifact, or the expand button on a card or row,
+  to see a large live preview with who made it and when; ← and → step through the list, Esc or Space
+  closes, and Open page / Open take you to the artifact.

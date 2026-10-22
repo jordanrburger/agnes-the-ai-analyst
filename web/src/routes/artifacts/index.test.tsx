@@ -552,6 +552,35 @@ describe('ArtifactsFiltersPage', () => {
     expect(document.querySelectorAll('.index-card')).toHaveLength(0)
   })
 
+  it('opens a quick look with Space on a focused artifact and steps with the arrow keys', async () => {
+    const user = userEvent.setup()
+    mount({
+      'GET /api/artifacts': listHandler([
+        artifact('q1', 'First look', 'draft', { head_version: 1 }),
+        artifact('q2', 'Second look', 'final', { head_version: 2 }),
+      ]),
+      'POST /api/artifacts/q1/embed-codes': async () => json({ codes: { '1': 'c1' } }),
+      'POST /api/artifacts/q2/embed-codes': async () => json({ codes: { '2': 'c2' } }),
+    })
+    const title = await screen.findByRole('link', { name: /^First look/ })
+    title.focus()
+    await user.keyboard(' ')
+    const dialog = await screen.findByRole('dialog', { name: 'First look' })
+    expect(within(dialog).getByText('1 of 2')).toBeInTheDocument()
+    await waitFor(() =>
+      expect(dialog.querySelector('iframe')?.getAttribute('src')).toBe(
+        'https://artifacts.example.com/p/q1/v/1/embed?c=c1',
+      ),
+    )
+    await user.keyboard('{ArrowRight}')
+    expect(await screen.findByRole('dialog', { name: 'Second look' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Open page' }).getAttribute('href')).toMatch(
+      /^\/artifacts\/q2\?return=/,
+    )
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  })
+
   it('shows a read-only preview of each artifact in the grid, through a one-time code', async () => {
     window.localStorage.setItem('agnes.artifacts-filters.layout', 'grid')
     const minted: string[] = []

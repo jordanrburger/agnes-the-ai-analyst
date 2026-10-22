@@ -7,6 +7,7 @@ import {
   Eye,
   Globe,
   Lock,
+  Maximize2,
   MessageSquare,
   Users,
 } from '@keboola/design/icons'
@@ -16,6 +17,7 @@ import { readableName } from '../library/ask'
 import { STATUS_WORDS } from '../../patterns/statusWords'
 import { APP, KIND_HINTS, NOT_PUBLISHED, PAGE, appStatus, isUnpublished } from './appRows'
 import { Snippet } from './Snippet'
+import { canPreview } from './ArtifactPreview'
 import { plural } from './format'
 import { T } from './styles'
 import type { ArtifactRowData } from './types'
@@ -39,6 +41,7 @@ export interface RowContext {
   onTrash: (row: ArtifactRowData) => void
   onRestore: (row: ArtifactRowData) => void
   onShare: (row: ArtifactRowData) => void
+  onQuickLook?: (row: ArtifactRowData) => void
 }
 
 export function readerUrl(row: ArtifactRowData): string | null {
@@ -450,6 +453,24 @@ export function WatchButton({ row, ctx }: { row: ArtifactRowData; ctx: RowContex
   )
 }
 
+export function QuickLookButton({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
+  if (!ctx.onQuickLook || row.app || !canPreview(row)) return null
+  const open = ctx.onQuickLook
+  return (
+    <Tooltip tooltip="Quick look (Space)" triggerAsChild>
+      <Button
+        type="button"
+        variant="invisible"
+        size="small"
+        aria-label={`Quick look at ${row.title || 'Untitled artifact'}`}
+        onClick={() => open(row)}
+      >
+        <Maximize2 aria-hidden size={15} />
+      </Button>
+    </Tooltip>
+  )
+}
+
 export function RowMenu({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
   const app = row.app
   const title = row.title || 'Untitled artifact'
@@ -545,6 +566,7 @@ function GridPreview({
         <SelectCell row={row} ctx={ctx} />
       </span>
       <span className="artifact-card__actions" data-row-actions>
+        <QuickLookButton row={row} ctx={ctx} />
         <WatchButton row={row} ctx={ctx} />
         <RowMenu row={row} ctx={ctx} />
       </span>
@@ -621,11 +643,12 @@ export function columns(
       header: <span className="tw:sr-only">Actions</span>,
       cell: (row) => (
         <span className="tw:flex tw:items-center tw:justify-end">
+          <QuickLookButton row={row} ctx={ctx} />
           <WatchButton row={row} ctx={ctx} />
           <RowMenu row={row} ctx={ctx} />
         </span>
       ),
-      col: { width: '84px' },
+      col: { width: '116px' },
     },
   ]
   const optional = new Set<string>(['status', 'made_by', 'access', 'created', 'opens', 'edited'])

@@ -59,7 +59,7 @@ import {
   type DisplayPrefs,
 } from './Display'
 import { ArtifactExamples, ArtifactExamplesButton, useArtifactsGuide } from './ArtifactExamples'
-import { ArtifactPreview } from './ArtifactPreview'
+import { ArtifactPreview, canPreview } from './ArtifactPreview'
 import {
   AddContentSystemPanel,
   ContentSystemDetails,
@@ -87,6 +87,7 @@ import { SearchBox } from './SearchBox'
 import { NewArtifactDialog } from './NewArtifactDialog'
 import { WatchChannelDialog } from './WatchChannelDialog'
 import { ShareDialog } from '../share-dialog/ShareDialog'
+import { ArtifactQuickLook } from './ArtifactQuickLook'
 import { watchChannelApi } from './watchChannelApi'
 import type { TagCount } from './TagsField'
 import {
@@ -715,6 +716,19 @@ export function ArtifactsFiltersPage({
   const [watchTarget, setWatchTarget] = useState<{ id: string; title: string } | null>(null)
   const [watchDialogOpen, setWatchDialogOpen] = useState(false)
   const [shareTarget, setShareTarget] = useState<ArtifactRowData | null>(null)
+  const [quickLookId, setQuickLookId] = useState<string | null>(null)
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== ' ' || event.metaKey || event.ctrlKey || event.altKey) return
+      const target = event.target instanceof HTMLElement ? event.target : null
+      const id = target?.closest<HTMLElement>('[data-row-title]')?.dataset.rowTitle
+      if (!id) return
+      event.preventDefault()
+      setQuickLookId(id)
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [])
   const [pendingWatches, setPendingWatches] = useState<ArtifactRowData[]>([])
   const refresh = () => queryClient.invalidateQueries({ queryKey: KEYS.all })
   const fail = (error: unknown) => {
@@ -974,6 +988,7 @@ export function ArtifactsFiltersPage({
       if (!restore.isPending) restore.mutate(row)
     },
     onShare: setShareTarget,
+    onQuickLook: (row) => setQuickLookId(row.id),
   }
 
   const askToMake = canChat ? <AskAgnesButton prompt="Make me a weekly revenue report" /> : null
@@ -1083,6 +1098,9 @@ export function ArtifactsFiltersPage({
     </>
   ) : null
   const drawn = rows.slice(0, shownCount)
+  const lookable = drawn.filter((row) => !row.app && canPreview(row))
+  const lookIndex = quickLookId ? lookable.findIndex((row) => row.id === quickLookId) : -1
+  const looking = lookIndex >= 0 ? lookable[lookIndex] : undefined
   const footer =
     rows.length > drawn.length ? (
       <div className="tw:mt-3">
@@ -1873,6 +1891,34 @@ export function ArtifactsFiltersPage({
                 ),
               })
               return refresh()
+            }}
+          />
+        )}
+        {looking && (
+          <ArtifactQuickLook
+            row={looking}
+            api={client}
+            me={me}
+            pageHref={detailsHref(looking)}
+            position={{ index: lookIndex, total: lookable.length }}
+            onPrev={
+              lookIndex > 0 ? () => setQuickLookId(lookable[lookIndex - 1]?.id ?? null) : undefined
+            }
+            onNext={
+              lookIndex < lookable.length - 1
+                ? () => setQuickLookId(lookable[lookIndex + 1]?.id ?? null)
+                : undefined
+            }
+            onClose={() => {
+              const id = looking.id
+              setQuickLookId(null)
+              window.setTimeout(
+                () =>
+                  document
+                    .querySelector<HTMLElement>(`[data-row-title="${CSS.escape(id)}"]`)
+                    ?.focus(),
+                0,
+              )
             }}
           />
         )}
