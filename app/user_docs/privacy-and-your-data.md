@@ -58,7 +58,14 @@ for a workspace created before the policy existed. Set
 `"session_content_export"` to `false` in that file and `agnes push` uploads no
 session content and no `CLAUDE.local.md`, whoever runs it. Sessions you mark
 private are never uploaded either way, and `agnes update` still removes a
-server copy of a session you marked private after it was uploaded.
+server copy of a session you marked private after it was uploaded. When it
+cannot, its report names each such session and why (the HTTP status, a failed
+request, or a server that cannot remove an uploaded copy yet); a request the
+server did not answer in time is reported as not confirmed, because the server
+may have finished it. Either way a later update tries again. When the server
+answered that it could not erase all of a session's live telemetry, the next
+tries to erase it wait 1, 5 and 15 minutes, then an hour; an update that skips
+a try says when the next one is due.
 
 A transcript contains your prompts, the agent's replies and the tools it
 called, with their results. Whatever appeared in the session is part of it,
@@ -166,7 +173,9 @@ telemetry of it.
   They use them to find where {{ brand }} struggles and to close knowledge
   gaps. Admins can also see everyone's usage numbers, and can open
   {{ brand }} read-only as a particular person to check what that person has
-  access to. Entering and leaving that view is recorded in the audit log.
+  access to. Entering and leaving that view is recorded in the audit log,
+  and so is each of your own records they open while in it, such as your
+  conversations, uploads or profile.
 - **Automatic analysis, if your instance turns it on.** {{ brand }} can
   summarize conversations into short labels, such as the kind of task and
   whether it succeeded, so admins can spot patterns across many

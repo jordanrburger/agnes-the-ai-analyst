@@ -494,8 +494,13 @@ def _latest_unseen_declines(resource_type: str, resource_ids: Collection[str]) -
         return {}
     try:
         from src.repositories import share_requests_repo
+        from src.request_memo import memoized
 
-        rows = share_requests_repo().list_latest_per_group(resource_type, sorted(set(resource_ids)))
+        ids = sorted(set(resource_ids))
+        rows = memoized(
+            ("share_requests_latest_per_group", resource_type, tuple(ids)),
+            lambda: share_requests_repo().list_latest_per_group(resource_type, ids),
+        )
     except Exception:
         return {}
     carrier = carrier_group_id()

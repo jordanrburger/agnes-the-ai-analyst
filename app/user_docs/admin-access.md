@@ -125,7 +125,9 @@ To go one step further, **View a page as them** opens {{ brand }} with that
 person's access, read-only, behind a banner with an exit button. Admin
 powers are switched off while you view, and every change is refused. It
 shows their Library, catalog and empty states exactly as they see them.
-Starting and stopping the view is recorded in the [Audit log](/admin/activity).
+Starting and stopping the view is recorded in the [Audit log](/admin/activity),
+and so is each of the person's own records you open while viewing (their
+conversations, uploads, profile and the like), under your name.
 
 ## Row and column access policies
 

@@ -28,7 +28,7 @@ While the agent works, the team topic says who asked and that an answer is on it
 
 ## The data a channel uses
 
-When you create a channel you declare its **scope**: the data packages, tables and collections the agent may use. Agnes expands them once into the concrete tables and collections they hold, and the scope never changes afterwards; a table added to a package later is not in the channel. Only data you can read yourself, and the agent can read, may be declared, and data with a row-level policy or per-document access cannot, because it looks different to each person.
+When you create a channel you declare its **scope**: the data packages, tables and collections the agent may use. Agnes expands them once into the concrete tables and collections they hold, and the scope never changes afterwards; a table added to a package later is not in the channel. Only data you can read yourself, and the agent can read, may be declared, and data with a row-level policy or per-document access cannot, because it looks different to each person. A channel may also have no data at all: its agent then uses no table or collection there and works from its instructions and the documentation, which suits an agent whose job is not analysing tables.
 
 A person can be added only if they can already read all of it. If a member later loses part of it, that member can no longer read the channel and the agent stops answering for everyone until an owner or manager fixes it, by removing the member or by getting the access back. If a row-level policy or per-document access is added to a table in the scope, the channel is **sealed**: its history is hidden from every member until that rule is lifted or the channel is archived. Owners and managers see who lost what; other members see only that the agent is paused.
 
@@ -56,7 +56,7 @@ The agent answers one question at a time in a team topic. While it works the tea
 
 ## Creating and managing a channel
 
-Open [New channel](/channels/new), choose the agent, name the channel and tick the data it may use. Only agents you may run and whose owner allows channels are offered, and only data both you and the agent can read, without row-level or per-document restrictions. The data cannot be changed afterwards: for different data, create a new channel.
+Open [New channel](/channels/new), choose the agent, name the channel and tick the data it may use. Only agents you may run and whose owner allows channels are offered, and only data both you and the agent can read, without row-level or per-document restrictions. Tick nothing to create a channel without data. The data cannot be changed afterwards: for different data, create a new channel.
 
 In a private conversation with one of your own agents, where the agent panel is turned on, choose the agent's name in the header to open it; its **Schedules** tab lists that agent's schedules.
 

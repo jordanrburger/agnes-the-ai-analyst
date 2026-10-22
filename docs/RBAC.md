@@ -91,9 +91,9 @@ table for the visibility half, and forks in two for the row half:
   the MCP `query` tool, which proxy to it).
 - **Which rows, own-rows tables** (`agnes_sessions`, `agnes_telemetry`,
   `agnes_audit`, `agnes_turns`) = unchanged and independent of the grant: a
-  non-admin sees only their own rows, an admin sees the unscoped table.
-  There is no "grantee sees everyone" tier — granting the package never
-  widens row scope.
+  non-admin sees only their own rows, an admin on a full-surface credential
+  sees the unscoped table. There is no "grantee sees everyone" tier —
+  granting the package never widens row scope.
 - **Which rows, admin-only tables** (`agnes_extraction_runs`,
   `agnes_facts_ingest_runs`) = a DIFFERENT model, deliberately: neither
   table has a per-row owner column. A crawl run is keyed on a data-source
@@ -103,12 +103,25 @@ table for the visibility half, and forks in two for the row half:
   admin-only. Inventing a per-user filter here would claim a scoping
   guarantee the columns cannot back up, so instead every non-admin caller
   gets an unconditional zero-row result — the query still succeeds (the
-  grant makes the TABLE visible), it simply never returns a row. An admin
-  needs no grant and sees every run, including the LLM-token-usage columns
-  (`usage` / `llm_usage`) this table pair exists to make queryable — see
+  grant makes the TABLE visible), it simply never returns a row. A
+  full-surface admin needs no grant and sees every run, including the
+  LLM-token-usage columns (`usage` / `llm_usage`) this table pair exists to
+  make queryable — see
   [`observability.md`](observability.md#self-service-usage-data-the-agnes-usage-package).
-- **Admins** need no grant (god-mode short-circuit), so admin usage
-  dashboards are unaffected.
+- **Full-surface admins** (a browser session, a regular PAT,
+  `agnes init --as-admin`) need no grant (god-mode short-circuit), so admin
+  usage dashboards are unaffected.
+- **A narrowed admin credential** (`surface='stack'`: the PAT `agnes init` /
+  `agnes login` mint by default, the web-chat sandbox, a Claude Desktop or
+  claude.ai MCP connector) is treated like any analyst on both halves: the
+  table is visible only through the `agnes-usage` package in the admin's
+  stack, and the rows are filtered exactly as for a non-admin — own rows on
+  the own-rows tables, zero rows on the admin-only ones — on `/api/query`
+  (and the CLI and MCP `query` tool behind it), its dry run (which reports
+  the same `row_scope`) and `/api/v2/sample`. This is the same rule every
+  other admin bypass follows
+  ([`table-access-policies.md`](table-access-policies.md#the-admin-bypass));
+  to read everyone's rows, use a full-surface credential.
 - **Agents and co-sessions** (`SessionPrincipal` / `AgentPrincipal`) keep
   reaching the internal tables without the package — a deliberate carve-out:
   a principal has no personal stack, its authority is already owner grants ∩
@@ -420,6 +433,11 @@ counts-only reader and no admin reader, and the isolation sweep
 (`tests/db_pg/test_knowledge_repository_isolation_pg.py`) fails if any route
 returns repository content to anyone but its owner.
 
+The Repository Writer Lease (`/api/me/knowledge-repository/lease`) follows the
+same rule: only the owner takes, renews, releases or force-releases it, through
+the owner reader. There is no admin route to it, so an admin can neither free
+nor take a person's lease; their own calls reach only their own repository.
+
 ### Admin elevation consent gate
 
 The short-circuit is subject to a per-browser consent gate
@@ -616,7 +634,8 @@ It is a *view*, never a "become user". The rules, and where they live:
 | Every non-GET/HEAD request is refused with a typed `view_as_read_only` 403, WebSocket handshakes included — by method, never a route list | `app/middleware/view_as_readonly.py` |
 | The Admin god-mode short-circuit is suppressed for the viewed identity, so authority is that person's **explicit grants** and viewing as another admin confers nothing | `app.auth.access.is_user_admin` + `app.auth.elevation.elevation_paused` |
 | The ticket carries no authority, is signed and expires (30 min), dies with the browser session, and is bound to the admin who minted it | `app/auth/view_as.py` |
-| Entry and exit are audited (`view_as.start` / `view_as.end`), and every row written while viewing is attributed to the **viewer** with `params.viewed_as` naming the target | `src/audit_context.py::apply_view_as_attribution` |
+| Entry and exit are audited (`view_as.start` / `view_as.end`), and every row written while viewing is attributed to the **viewer** with `params.viewed_as` naming the target, including the rows the audit fallback writes after the request | `src/audit_context.py::apply_view_as_attribution`, `app/middleware/audit_fallback.py` |
+| A read of the person's own records (a route whose read posture is `exempt:self`, such as their conversations, uploads or profile) writes `view_as.read` under the viewer with `params.viewed_as`, `params.route` and `params.status`; repeats of one resource collapse to one row per five minutes, so the page's polling does not flood the trail | `app/middleware/audit_fallback.py` |
 
 Deliberately browser-only: there is no CLI command and no MCP tool for it.
 Leaving is `POST /admin/view-as/exit` (the banner's button) — the one

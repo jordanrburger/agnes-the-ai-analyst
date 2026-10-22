@@ -30,6 +30,7 @@ env:
   CANDIDATE_DIGEST: ${{ inputs.candidate_digest }}
   CANDIDATE_COMMIT: ${{ inputs.candidate_commit }}
   RC_TEST_TIMEOUT_MINUTES: "120"
+  RC_PURGE_TIMEOUT_MINUTES: "10"
   RC_BASELINE_MAX_AGE_HOURS: "24"
   RC_PYTEST_MARKERS: remote and not codex
   RC_LLM: "1"
@@ -128,6 +129,18 @@ jobs:
           pytest tests/remote -m "${RC_PYTEST_MARKERS}" -p no:cacheprovider \
             --junitxml="${GITHUB_WORKSPACE}/${RESULTS}/junit.xml" || code=$?
           echo "exit=${code}" >> "${GITHUB_OUTPUT}"
+
+      - name: Remove what the run left on the instance
+        if: always() && steps.pytest.outcome != 'skipped'
+        continue-on-error: true
+        timeout-minutes: ${{ fromJSON(env.RC_PURGE_TIMEOUT_MINUTES) }}
+        env:
+          AGNES_RC_URL: ${{ vars.RC_QA_URL }}
+          AGNES_RC_TOKEN: ${{ secrets.RC_QA_ADMIN_PAT }}
+          AGNES_RC_RUN_ID: gh-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          python -m tests.remote._purge || { echo "::warning::the purge left objects of ${AGNES_RC_RUN_ID} on the instance"; exit 1; }
 
       - name: Scan the report for secrets
         id: scan

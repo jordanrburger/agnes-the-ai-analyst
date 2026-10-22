@@ -55,6 +55,7 @@ from app.auth.provider_registry import provider_allowed
 from app.branding import brand_spa_tokens_css, bundled_spa_theme, get_brand, is_operator_brand, spa_theme_tokens_css
 from app.chat.agent_conversations import conversations_enabled
 from app.instance_config import (
+    feature_enabled_with_legacy,
     get_agent_profiles_enabled,
     get_agnes_features_enabled,
     get_contribute_skill_enabled,
@@ -282,11 +283,14 @@ def _local_dev_login_redirect(_request: Request, _user: dict[str, Any] | None) -
     return resolve_post_login_redirect(dev_user["id"]) if dev_user else None
 
 
-def _email_login_redirect(_request: Request, _user: dict[str, Any] | None) -> str | None:
+def _email_login_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
+    from app.auth._common import safe_next_path
     from app.auth.providers.email import is_available
 
     if provider_allowed("email") and not is_available():
-        return "/login?error=email_not_configured"
+        next_path = safe_next_path(request.query_params.get("next", ""), default="")
+        next_suffix = f"&next={quote(next_path, safe='')}" if next_path else ""
+        return f"/login?error=email_not_configured{next_suffix}"
     return None
 
 
@@ -1306,6 +1310,10 @@ def build_bootstrap(
         bootstrap["agent_conversations"] = True
     if route.path == "/me/personal-agent" and _standing_instructions_enabled():
         bootstrap["standing_instructions"] = True
+    if get_news_enabled():
+        bootstrap["news"] = True
+    if _graph_enabled():
+        bootstrap["graph"] = True
     if route.path.startswith("/admin/improvement") and uid is not None:
         bootstrap["memory_review"] = _memory_review_roles(user)
     if route.guard == "password_change" and uid is not None:
@@ -1317,6 +1325,10 @@ def _memory_review_roles(user: dict[str, Any]) -> dict[str, bool]:
     from src.corporate_memory.curation import memory_reviewer_visible, metric_owner_scope
 
     return {"curator": memory_reviewer_visible(user), "metric_owner": bool(metric_owner_scope(user))}
+
+
+def _graph_enabled() -> bool:
+    return feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False)
 
 
 def _standing_instructions_enabled() -> bool:

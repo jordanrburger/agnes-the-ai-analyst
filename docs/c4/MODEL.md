@@ -951,25 +951,26 @@ The one place that decides which corpus files, chunks, claims and aliases a call
 
 *Component · FastAPI, git*
 
-git smart HTTP at /knowledge-repository.git over git http-backend, with the person's own token as the Basic password. The address names no user: it always resolves the caller's own repository, and agent, sandbox, connector and service-account tokens and view-as get 404. Before git sees a push it indexes the pack in a quarantine and refuses, with nothing written, anything but a fast-forward of main, a Local-Only Path, a secret file or a size over the limits.
+git smart HTTP at /knowledge-repository.git over git http-backend, with the person's own token as the Basic password. The address names no user: it always resolves the caller's own repository, and agent, sandbox, connector and service-account tokens and view-as get 404. Before git sees a push it indexes the pack in a quarantine and refuses, with nothing written, anything but a fast-forward of main, a Local-Only Path, a secret file or a size over the limits. Once the repository has had a writer lease, it updates main only for the current lease token and generation, checked under a Postgres advisory lock keyed on the repository. The push holds that lock from the lease check until its metadata is recorded, and the first lease, the erase and Local-Only Path edits take the same lock on every replica.
 
 - Uses:
   - → `apiKnowledgeRepository` Personal Knowledge Repository API — The caller's own repository row and Local-Only Paths [in-process]
   - → `stateDisk` Instance data disk — One bare repository per person under DATA_DIR/knowledge-repositories [git]
+  - → `appState` App state — Writer lease check and the per-repository advisory lock held for the whole push [SQL]
 
 ##### Personal Knowledge Repository API — `apiKnowledgeRepository`
 
 *Component · FastAPI*
 
-/api/me/knowledge-repository: create, status, delete and the person's Local-Only Paths (a server commit removes newly covered files from main); /api/admin/knowledge-repositories counts and sizes and the admin erase. Repository data is read only through RepositoryReader, which has an owner reader and a counts-only reader and no admin reader.
+/api/me/knowledge-repository: create, status, delete and the person's Local-Only Paths (a server commit removes newly covered files from main); the Repository Writer Lease (acquire, renew, release, the owner's force release; the first lease turns push enforcement on for good); /api/admin/knowledge-repositories counts and sizes and the admin erase. Repository data is read only through RepositoryReader, which has an owner reader and a counts-only reader and no admin reader.
 
 - Uses:
-  - → `appState` App state — knowledge_repositories rows [SQL]
+  - → `appState` App state — knowledge_repositories and knowledge_repository_leases rows [SQL]
   - → `stateDisk` Instance data disk — Creates and erases bare repositories; commits removals of Local-Only Paths [git]
 - Used by:
   - ← `apiKnowledgeRepositoryGit` Personal Knowledge Repository git — The caller's own repository row and Local-Only Paths [in-process]
   - ← `apiIdentityApi` Users, groups and tokens API — Deleting a user erases their repository [in-process]
-  - ← `cliKnowledge` Knowledge, semantics and sources commands — agnes knowledge-repo: the caller's own repository and Local-Only Paths [HTTPS]
+  - ← `cliKnowledge` Knowledge, semantics and sources commands — agnes knowledge-repo: the caller's own repository, Local-Only Paths and writer lease [HTTPS]
   - ← `cliAdminContent` Admin commands for content and observability — Personal Knowledge Repository counts and erase [HTTPS]
 
 #### Agents and MCP
@@ -2964,7 +2965,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `dataMigrate` DuckDB-to-Postgres copy — Copies its rows into Postgres [SQL]
   - ← `oneShotExtract` One-shot extract — Registered keboola rows, the vault storage token when the environment has none, sync_state [SQL]
   - ← `telegramBot` Telegram bot — Resolves users and writes audit rows [SQL]
-  - ← `nativeRuntimeHost` Native runtime host operations — Verifies conversation revisions and backup restoration before provider switching [SQL]
+  - ← `nativeRuntimeHost` Native runtime host operations — Verifies conversation revisions and backup restoration [SQL]
   - ← `apiAppFactory` App factory and process roles — Polls process_restart_requests and signals the addressed process [SQL]
   - ← `apiConfig` Runtime configuration, switches and secrets — Fernet-encrypted system_secrets rows; first-boot seed of source_connections [SQL]
   - ← `apiMiddleware` HTTP middleware — Writes the route's declared audit action when the handler wrote none [SQL]
@@ -3028,7 +3029,8 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `apiVoice` Voice calls — voice_calls, phone numbers and vault secrets [SQL]
   - ← `apiWeb` Web pages — Page data [SQL]
   - ← `apiSharepointAccess` SharePoint read scope — corpus_files origin, content dependencies and the read model's inputs [SQL]
-  - ← `apiKnowledgeRepository` Personal Knowledge Repository API — knowledge_repositories rows [SQL]
+  - ← `apiKnowledgeRepository` Personal Knowledge Repository API — knowledge_repositories and knowledge_repository_leases rows [SQL]
+  - ← `apiKnowledgeRepositoryGit` Personal Knowledge Repository git — Writer lease check and the per-repository advisory lock held for the whole push [SQL]
   - ← `gwChatApi` Chat API — chat_sessions and chat_messages [SQL]
   - ← `gwAgentSessions` Agent sessions API — agent_runs, jobs, session artifacts, main conversations, topics and post receipts [SQL]
   - ← `gwChatChannels` Chat Channels — chat_channels, members, scope items, threads, messages, turns and the seat session rows [SQL]
@@ -3170,7 +3172,7 @@ Operator-invoked portable migration with quiescence, verified backups, complete 
 
 - Uses:
   - → `stateDisk` Instance data disk — Reads the admin-selected runtime settings and imports verified conversation workspaces [File]
-  - → `appState` App state — Verifies conversation revisions and backup restoration before provider switching [SQL]
+  - → `appState` App state — Verifies conversation revisions and backup restoration [SQL]
   - → `appsRunner` apps-runner — Recreates the pinned runner as part of the selected host topology [Docker socket]
   - → `kaiAgent` kai-agent engine — Stops the old engine and disables restart on native cutover; restores its preserved topology on rollback [Docker socket]
 
@@ -3291,7 +3293,7 @@ Commands over semantic models, the glossary, collections, the fact graph, in-app
   - → `apiCatalog` Catalog and table metadata API — Glossary [HTTPS]
   - → `apiCollectionsApi` Collections and fact graph API — Collections and the fact graph [HTTPS]
   - → `apiDecisions` Company decisions API — /api/decisions, /api/decision-requests [HTTPS]
-  - → `apiKnowledgeRepository` Personal Knowledge Repository API — agnes knowledge-repo: the caller's own repository and Local-Only Paths [HTTPS]
+  - → `apiKnowledgeRepository` Personal Knowledge Repository API — agnes knowledge-repo: the caller's own repository, Local-Only Paths and writer lease [HTTPS]
   - → `apiOnboarding` Onboarding and self-service API — Documentation and the connector manifest [HTTPS]
   - → `apiManifest` Distribution and sync API — Connector attachments [HTTPS]
   - → `apiSourceConnections` Source connections — Per-user data-source credentials [HTTPS]

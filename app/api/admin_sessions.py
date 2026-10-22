@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, BeforeValidator, Field
 
+from app.api.activity import audit_filtered_read
 from app.api.admin_sessions_models import (
     SessionAnnotation,
     SessionFacetsResponse,
@@ -630,7 +631,8 @@ def list_sessions(
     ),
     category: str | None = Query(
         default=None,
-        description="Filter by the analyzed task category (see /admin/session-analysis). Postgres-only.",
+        description="Filter by Conversation Category (see /admin/session-analysis), matched by id or name; "
+        "`__unplaced__` selects analysed conversations with none. Postgres-only.",
     ),
     tag: str | None = Query(
         default=None,
@@ -801,7 +803,8 @@ def search_sessions(
     ),
     category: str | None = Query(
         default=None,
-        description="Filter by the analyzed task category before searching. Postgres-only.",
+        description="Filter by Conversation Category (see /admin/session-analysis), matched by id or name; "
+        "`__unplaced__` selects analysed conversations with none. Postgres-only.",
     ),
     tag: str | None = Query(
         default=None,
@@ -1009,7 +1012,8 @@ def kpis(
     ),
     category: str | None = Query(
         default=None,
-        description="Filter by the analyzed task category (see /admin/session-analysis). Postgres-only.",
+        description="Filter by Conversation Category (see /admin/session-analysis), matched by id or name; "
+        "`__unplaced__` selects analysed conversations with none. Postgres-only.",
     ),
     tag: str | None = Query(
         default=None,
@@ -1024,7 +1028,7 @@ def kpis(
         default=None, pattern="^(good|bad)$", description="A reviewer's own thumb. Postgres-only."
     ),
     anchor: str = Query(default="uploaded", pattern="^(started|uploaded)$"),
-    _user: dict = Depends(require_admin),
+    user: dict = Depends(require_admin),
 ):
     since = _window_since(since_minutes)
     filters = {
@@ -1109,6 +1113,25 @@ def kpis(
         for t in repo.sessions_failing_tools(filters, limit=5)
     ]
 
+    if username:
+        audit_filtered_read(
+            user,
+            "admin.sessions_kpis",
+            {
+                "username": username,
+                "window_minutes": since_minutes,
+                "model": model,
+                "only_errors": only_errors,
+                "source": source,
+                "outcome": outcome,
+                "category": category,
+                "tag": tag,
+                "review": review,
+                "rating": rating,
+                "anchor": anchor,
+            },
+            text_filter=q,
+        )
     return {
         "sessions_total": k["sessions_total"],
         "distinct_users": k["distinct_users"],
