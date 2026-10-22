@@ -1695,7 +1695,13 @@ _METRIC_INDEX_FIELDS: frozenset[str] = frozenset(
 #: mentions the flag — the common case.
 _FEATURE_GATED_TOOL_GROUPS: tuple[tuple[frozenset[str], str, str, str, bool], ...] = (
     (GRAPH_TOOL_NAMES, "graph", "enabled", "AGNES_GRAPH_ENABLED", False),
-    (frozenset({"knowledge_repository_lease"}), "knowledge_repository", "enabled", "", False),
+    (
+        frozenset({"knowledge_repository_lease"}) | KNOWLEDGE_REPOSITORY_TOOL_NAMES,
+        "knowledge_repository",
+        "enabled",
+        "",
+        False,
+    ),
     (frozenset(DATA_APP_TOOL_NAMES) | {"data_app_link"}, "data_apps", "enabled", "AGNES_DATA_APPS_ENABLED", False),
     (ARTIFACT_TOOL_NAMES, "artifacts", "enabled", "AGNES_ARTIFACTS_ENABLED", False),
     (AGENT_PROFILE_TOOL_NAMES, "agent_profiles", "enabled", "AGNES_AGENT_PROFILES_ENABLED", True),
@@ -1804,14 +1810,6 @@ def feature_hidden_tool_names() -> frozenset[str]:
     if not memory_available:
         hidden |= CHAT_SESSION_TOOL_NAMES
         hidden |= PERSONAL_HISTORY_TOOL_NAMES
-    try:
-        from src.knowledge_repository.settings import feature_enabled as knowledge_repository_enabled
-
-        repository_on = knowledge_repository_enabled()
-    except Exception:  # noqa: BLE001
-        repository_on = False
-    if not repository_on:
-        hidden |= KNOWLEDGE_REPOSITORY_TOOL_NAMES
     try:
         from app.switches import switch_value
 
