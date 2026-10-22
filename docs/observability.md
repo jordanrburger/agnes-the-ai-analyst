@@ -260,8 +260,8 @@ What this does not cover:
   duplicate written before version 13 and sorts after the other holder, both
   rows stay.
 
-The first five tables are filtered to the caller's own rows (admins see
-everyone). `agnes_extraction_runs` and `agnes_facts_ingest_runs` are
+The first five tables are filtered to the caller's own rows (a full-surface
+admin sees everyone; a `surface='stack'` admin credential sees its own rows). `agnes_extraction_runs` and `agnes_facts_ingest_runs` are
 **admin/operator data, not per-user data**: a crawl run belongs to a
 data-source connection and an ingest batch belongs to a set of collections —
 neither belongs to a person, so there is no "own rows" for a non-admin to
@@ -282,8 +282,12 @@ Grant the package to a group (`/admin/access`, or `agnes admin grant create
 <group> data_package <pkg-id>`) and its members can read the five own-rows
 tables, still filtered to their own rows; without the grant every table in
 the package is absent from `agnes catalog` and a `SELECT` against any of them
-returns 403 naming the package. Admins are unaffected (god-mode) and keep the
-unscoped view on all seven tables. Agents and co-sessions also keep access
+returns 403 naming the package. Admins on a full-surface credential (a
+browser session, a regular PAT, `agnes init --as-admin`) are unaffected
+(god-mode) and keep the unscoped view on all seven tables; an admin on a
+narrowed `surface='stack'` credential (the default `agnes init` PAT, the
+web-chat sandbox, an MCP connector) needs the grant and is filtered exactly
+like a non-admin grantee. Agents and co-sessions also keep access
 without the grant — their authority is already owner grants ∩ scope. Full
 model: [`RBAC.md`](RBAC.md#internal-usage-tables-the-agnes-usage-package).
 
