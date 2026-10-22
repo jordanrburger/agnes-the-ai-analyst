@@ -330,11 +330,20 @@ def test_preflight_inventory_includes_archived_profiles_and_current_engine_alias
             assert conn is None
 
         def list_runtime_migration_sessions(self):
-            return [SimpleNamespace(id=_session().id, sandbox_id=None)]
+            return [SimpleNamespace(id=_session().id, sandbox_id="kai-engine:stale-source")]
 
     monkeypatch.setattr(persistence, "ChatRepository", Repo)
     assert _cli().main(["--inventory"]) == 0
     assert json.loads(capsys.readouterr().out) == [{"chat_id": _session().id, "engine_chat_id": current}]
+
+    (state / "instance.yaml").write_text("chat:\n  provider: docker\n")
+    assert _cli().main(["--background", "--inventory"]) == 0
+    assert json.loads(capsys.readouterr().out) == [
+        {"chat_id": _session().id, "engine_chat_id": current, "prepared": False}
+    ]
+    runtime_handoff.note_native_runtime_entry(_session().id)
+    assert _cli().main(["--background", "--inventory"]) == 0
+    assert json.loads(capsys.readouterr().out) == []
 
 
 def test_archive_restores_empty_directories_modes_and_root_git(tmp_path, monkeypatch):

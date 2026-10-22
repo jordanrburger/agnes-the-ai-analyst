@@ -34,7 +34,12 @@ def main(argv: list[str] | None = None) -> int:
     from app.chat.config import load_chat_config
     from app.chat.persistence import ChatRepository
     from app.chat.runtime_handoff import ENGINE_REF_PREFIX, engine_chat_key, runtime_state
-    from app.chat.runtime_workspace import WorkspaceTransferError, import_workspace_archive, prepared
+    from app.chat.runtime_workspace import (
+        WorkspaceTransferError,
+        background_import_refusal,
+        import_workspace_archive,
+        prepared,
+    )
     from app.secrets import _state_dir
     from src.repositories import chat_session_repo, use_pg
 
@@ -54,6 +59,8 @@ def main(argv: list[str] | None = None) -> int:
 
             rows = []
             for session in repo.list_runtime_migration_sessions():
+                if args.background and background_import_refusal(session) is not None:
+                    continue
                 state = runtime_state(session.id)
                 try:
                     UUID(session.id)

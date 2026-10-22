@@ -58,6 +58,12 @@ An already missing source has the separate, explicitly approved procedure below.
 
 ## Background imports after the provider switch
 
+This is an operator-run host migration tool, not an application feature or an
+automatically scheduled job. It runs only when explicitly invoked with
+`--background` and a supplied archive and source-quiescence attestation. Internal
+tooling is exempt from rollout switches under `CONTRIBUTING.md`; no additional
+instance switch is required.
+
 This mode requires Postgres and `chat.provider: docker`. It does not require an
 application outage. Source Kai turns must have drained and all writers inside
 each exported source sandbox must have stopped; keep the sources and recovery

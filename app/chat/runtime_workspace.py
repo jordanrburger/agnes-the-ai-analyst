@@ -321,15 +321,21 @@ def restore_workspace(chat_id: str, destination: Path, *, revision: str) -> None
         os.close(destination_fd)
 
 
-def _require_background_candidate(session) -> None:
+def background_import_refusal(session) -> str | None:
     from app.chat.runtime_handoff import is_engine_born, runtime_of_ref, runtime_state
 
     runtime = runtime_state(session.id).get("runtime")
     reference_runtime = runtime_of_ref(getattr(session, "sandbox_id", None))
     if runtime == "docker" or reference_runtime == "docker":
-        raise WorkspaceTransferError("Conversation already entered the native runtime; background import refused")
+        return "Conversation already entered the native runtime; background import refused"
     if runtime != "kai-agent" and reference_runtime != "kai-agent" and not is_engine_born(session.id):
-        raise WorkspaceTransferError("Background import requires an existing Kai conversation")
+        return "Background import requires an existing Kai conversation"
+    return None
+
+
+def _require_background_candidate(session) -> None:
+    if reason := background_import_refusal(session):
+        raise WorkspaceTransferError(reason)
     if prepared(session.id):
         raise WorkspaceTransferError("Workspace is already prepared; background imports never replace it")
 
