@@ -430,8 +430,10 @@ reviewed by and assigned to the owner, mentioning the culprit PR's author.
 Nothing is merged automatically, at most 4 revert PRs open per day, and a
 release-cut PR is never reverted by the bot.
 
-Slack, not an issue, carries the news, through the `CI_NIGHTLY_SLACK_WEBHOOK`
-secret (the nightly run's webhook), and only when the state of `main` changes:
+Slack, not an issue, carries the news, through the `POSTMERGE_SLACK_WEBHOOK`
+secret (an incoming webhook of the channel that should get these messages; when
+it is unset the nightly run's `CI_NIGHTLY_SLACK_WEBHOOK` is used), and only when
+the state of `main` changes:
 a message when `main` turned red (failing tests, the ones that passed on the
 re-run named as flaky, link to the run); a bisect result (culprit merge and PR
 with the revert PR link, or why none was opened: cap reached, release cut,

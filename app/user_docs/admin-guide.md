@@ -576,6 +576,30 @@ every one of them:
 
 In `collection` mode all of these behave exactly as before.
 
+**Not everything follows the document permissions yet.** Some features,
+mostly those that build something new from many documents, do not yet follow
+each person's SharePoint permissions in every case:
+
+- an agent's triggers and schedules run with the agent owner's access, and a
+  Slack answer uses the access of the person who asked while everyone in the
+  channel can read it;
+- a chat that continues after a person lost access still has its earlier
+  answers;
+- memory review shows curators and admins the text of proposals and items
+  without the document check, and a proposal that contradicts existing items
+  copies their text into a decision request for the domain's owners and
+  voters;
+- a chat file saved to the Library and a file published as an artifact are
+  new content with their own access: whoever saves or publishes the copy
+  decides who can read it;
+- admin views of conversations (session transcripts, session analysis, the
+  conversation export) show document passages from tool results;
+- a person who can read one document of a collection sees the collection's
+  name, description and the list of SharePoint folders it covers;
+- an admin who paused admin mode still reads everything;
+- a document whose SharePoint origin is not proven follows only the
+  collection rule.
+
 **Restricted site access and restricted content discovery are not
 enforced.** SharePoint Advanced Management can limit a whole site to some
 groups or hide it from search. {{ brand }} cannot read either setting with
