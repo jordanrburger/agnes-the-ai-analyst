@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom'
 import { GripVertical } from '@keboola/design/icons'
 import {
   useCallback,
@@ -408,15 +409,18 @@ export function LandingArrangeBar({
   return (
     <>
       <div className="landing-arrange-bar__clearance" aria-hidden="true" />
-      <div className="landing-arrange-bar">
-        <div className="landing-arrange-bar__card" role="group" aria-label={title}>
-          <span className="landing-arrange-bar__text">
-            <span className="landing-arrange-bar__title">{title}</span>
-            {hint && <span className="landing-arrange-bar__hint">{hint}</span>}
-          </span>
-          <span className="landing-arrange-bar__actions">{children}</span>
-        </div>
-      </div>
+      {createPortal(
+        <div className="landing-arrange-bar">
+          <div className="landing-arrange-bar__card" role="group" aria-label={title}>
+            <span className="landing-arrange-bar__text">
+              <span className="landing-arrange-bar__title">{title}</span>
+              {hint && <span className="landing-arrange-bar__hint">{hint}</span>}
+            </span>
+            <span className="landing-arrange-bar__actions">{children}</span>
+          </div>
+        </div>,
+        document.body,
+      )}
     </>
   )
 }
