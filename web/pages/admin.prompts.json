@@ -7,43 +7,11 @@
     "spa": true,
     "title": "Prompts",
     "chrome": "admin",
-    "admin": true
-  },
-  "mirror": {
-    "legacy_route": "/_legacy/admin/prompts",
-    "flipped": "2026-10-13",
-    "heads": {
-      "jinja": [
-        "app/web/templates/admin_prompts.html",
-        "app/web/templates/_admin_prompts_repo_pane.html",
-        "app/web/templates/_admin_prompts_repo_styles.html",
-        "app/web/static/css/ds_dropdown.css"
-      ],
-      "react": [
-        "web/src/routes/admin/prompts.tsx",
-        "web/src/features/admin-prompts/"
-      ]
-    },
-    "shared": []
+    "admin": true,
+    "legacy": false
   },
   "gate": {
     "maxDiffRatio": 0.001,
-    "masks": [
-      ".tab-strip",
-      "[role=\"tablist\"]",
-      ".prompt-toggle",
-      "#install-form > :first-child",
-      "#workspace-form > :first-child",
-      "#content-label",
-      ".prompt-editor",
-      ".cm-theme",
-      ".prompt-guidance",
-      ".form-page__intro",
-      ".prompt-actions [data-action=\"save\"]",
-      ".prompt-actions [data-action=\"reset\"]",
-      ".form-page__actions",
-      "section[data-kind=\"facts-extraction\"]"
-    ],
-    "reason": "Tabs are links on the twin and UrlTabs buttons in React. The source is an Editor/Git toggle on the twin and a labelled Source select in React. The editor is CodeMirror 5 over a hidden textarea on the twin, CodeMirror 6 under a Prompt label in React, so line records differ. Guidance is a details summary on the twin and a collapsible note in React, and the missing-repo hint is hidden on the twin but shown in React. Save is disabled until dirty on the twin; Reset appears in React only when an override exists. The facts-extraction card is PG-only: the twin shows it with an error on DuckDB, React omits it."
+    "masks": []
   }
 }

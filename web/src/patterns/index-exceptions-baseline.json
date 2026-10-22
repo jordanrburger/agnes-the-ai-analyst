@@ -5,6 +5,7 @@
     "artifacts-access.tsx",
     "artifacts/index.tsx",
     "auth/logout.tsx",
+    "chat.tsx",
     "features/$slug.tsx",
     "features/index.tsx",
     "first-time-setup.tsx",

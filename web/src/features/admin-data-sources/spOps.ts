@@ -13,14 +13,21 @@ export interface SpStatus {
   runs_total: number
   files_per_min: number | null
   crawl_job: { id?: string; status?: string } | null
-  facts_job: { job_id?: string; status?: string; created_at?: string } | null
+  facts_job: {
+    id?: string
+    job_id?: string
+    status?: string
+    created_at?: string
+    started_at?: string
+  } | null
   facts_jobs: { status?: string }[]
   facts_pending_documents: number | null
+  facts_pass_running: boolean
   facts_passes_running: number | null
   facts_passes_total: number | null
   facts_docs_per_hour: number | null
   facts_eta_seconds: number | null
-  provider_limit: { message?: string; kind?: string } | null
+  provider_limit: { provider?: string; reason?: string } | null
   can_stop: boolean
   failed_items_count: number
   empty_items_count: number
@@ -46,6 +53,7 @@ export function spStatusFrom(raw: unknown): SpStatus {
     facts_job: obj(r.facts_job),
     facts_jobs: Array.isArray(r.facts_jobs) ? (r.facts_jobs as { status?: string }[]) : [],
     facts_pending_documents: num(r.facts_pending_documents),
+    facts_pass_running: r.facts_pass_running === true,
     facts_passes_running: num(r.facts_passes_running),
     facts_passes_total: num(r.facts_passes_total),
     facts_docs_per_hour: num(r.facts_docs_per_hour),
@@ -155,6 +163,17 @@ export function liveLine(status: SpStatus): string | null {
     }
   }
   return parts.join(' · ')
+}
+
+export function spentByStage(status: SpStatus): { stage: string; usd: number }[] {
+  const usage = (status.last_completed as Record<string, unknown> | null)?.usage
+  if (!usage || typeof usage !== 'object') return []
+  return Object.entries(usage as Record<string, unknown>)
+    .map(([stage, entry]) => ({
+      stage,
+      usd: num(obj<Record<string, unknown>>(entry)?.estimated_cost_usd),
+    }))
+    .filter((e): e is { stage: string; usd: number } => e.usd !== null)
 }
 
 export function spentUsd(status: SpStatus): number | null {
@@ -272,11 +291,18 @@ export function runSummary(run: SpRun): string {
   const changes = [
     ['new', r.new],
     ['changed', r.changed],
+    ['unchanged', r.unchanged],
+    ['renamed', r.renamed],
     ['deleted', r.deleted],
+    ['older than the since-date', r.filtered_by_age],
   ]
     .filter(([, v]) => (num(v) ?? 0) > 0)
     .map(([k, v]) => `${count(num(v))} ${String(k)}`)
   if (changes.length > 0) parts.push(changes.join(', '))
+  const bytes = str(r.bytes_downloaded_human)
+  if (bytes) parts.push(`${bytes} downloaded`)
+  if (r.mode === 'sharded' && num(r.shards_total) !== null)
+    parts.push(`${num(r.shards_done) ?? 0}/${num(r.shards_total)} shards`)
   const errors = num(r.errors)
   if (errors) parts.push(`${count(errors)} ${errors === 1 ? 'error' : 'errors'}`)
   const skips = num(r.skips_total)
@@ -328,4 +354,213 @@ export function statusVersion(status: SpStatus | undefined): string {
     status.crawl_job?.id ?? '-',
     claimExtractionBusy(status) ? 'facts' : '-',
   ].join('|')
+}
+
+export function factsEta(seconds: number | null): string | null {
+  if (seconds === null) return null
+  if (seconds < 60) return '<1m'
+  const hours = Math.floor(seconds / 3600)
+  const minutes = Math.floor((seconds % 3600) / 60)
+  return hours > 0 ? `~${hours}h ${minutes}m` : `~${minutes}m`
+}
+
+export function factsLines(status: SpStatus): { text: string; warn: boolean }[] {
+  const lines: { text: string; warn: boolean }[] = []
+  const job = status.facts_job
+  if (job) {
+    const running = job.status === 'running'
+    lines.push({
+      text: `Claim extraction pass ${running ? 'running' : 'queued'} · job ${job.id ?? job.job_id ?? ''}`,
+      warn: false,
+    })
+  }
+  const limit = status.provider_limit
+  if (limit) {
+    lines.push({
+      text: `Paused: provider limit (${limit.provider || 'provider'} — ${limit.reason || ''})`,
+      warn: true,
+    })
+    return lines
+  }
+  const n = status.facts_pending_documents
+  if (n !== null && n > 0) {
+    const parts: string[] = []
+    if (status.facts_passes_total !== null && status.facts_passes_total > 1)
+      parts.push(`${status.facts_passes_running ?? 0}/${status.facts_passes_total} passes running`)
+    if (status.facts_docs_per_hour !== null)
+      parts.push(`${Math.round(status.facts_docs_per_hour).toLocaleString()} documents/h`)
+    const eta = factsEta(status.facts_eta_seconds)
+    if (eta) parts.push(`ETA ${eta}`)
+    lines.push({
+      text: `${n.toLocaleString()} ${n === 1 ? 'document' : 'documents'} waiting for claim extraction · ${status.facts_pass_running ? 'continuing' : 'not running'}${parts.length ? ` · ${parts.join(', ')}` : ''}`,
+      warn: !status.facts_pass_running,
+    })
+  } else if (!job) {
+    lines.push({ text: '0 documents waiting.', warn: false })
+  }
+  return lines
+}
+
+export interface RunDiagnostics {
+  warnings: string[]
+  phase: string | null
+  current: string | null
+  recent: { path: string; outcome: string }[]
+}
+
+export function runDiagnostics(run: SpRun | null): RunDiagnostics {
+  const r = (run ?? {}) as Record<string, unknown>
+  const warnings: string[] = []
+  const throttled = num(r.http_429)
+  if (throttled) {
+    const waited = num(r.throttle_wait_s)
+    warnings.push(
+      `Throttled — ${throttled.toLocaleString()}× HTTP 429${waited ? `, ${Math.round(waited)} s waited` : ''}`,
+    )
+  }
+  const ocr = str(obj<Record<string, unknown>>(r.scan_ocr)?.disabled_reason)
+  if (ocr) warnings.push(`OCR paused — provider refused (${ocr})`)
+  const activity = obj<Record<string, unknown>>(r.activity)
+  const recent = Array.isArray(activity?.recent) ? (activity.recent as unknown[]) : []
+  return {
+    warnings,
+    phase: str(activity?.phase),
+    current: str(activity?.current_path),
+    recent: recent.slice(0, 5).map((entry) => {
+      const e = obj<Record<string, unknown>>(entry) ?? {}
+      return { path: str(e.path) ?? '(redacted)', outcome: str(e.outcome) ?? '' }
+    }),
+  }
+}
+
+export interface ShardRow {
+  key: string
+  label: string
+  text: string
+  warn: boolean
+}
+
+export function shardRows(run: SpRun | null): ShardRow[] {
+  const shards = Array.isArray((run as Record<string, unknown> | null)?.shards)
+    ? ((run as Record<string, unknown>).shards as unknown[])
+    : []
+  return shards.map((entry, i) => {
+    const s = obj<Record<string, unknown>>(entry) ?? {}
+    const expected = num(s.expected)
+    const parts = [
+      str(s.outcome) ?? 'unknown',
+      `${count(num(s.files_done))}/${count(num(s.files_seen))} documents`,
+      expected === null ? '≈ ?' : `≈ ${count(expected)}`,
+    ]
+    if (s.stuck) parts.push('stuck?')
+    const error = str(s.error)
+    if (error) parts.push(error)
+    return {
+      key: String(s.index ?? i),
+      label: str(s.label) ?? `shard ${String(s.index ?? i + 1)}`,
+      text: parts.join(' · '),
+      warn: s.stuck === true || error !== null,
+    }
+  })
+}
+
+export interface RunItem {
+  path: string
+  reason: string
+}
+
+export interface RunItemGroup {
+  key: string
+  heading: string
+  items: RunItem[]
+  truncated: boolean
+}
+
+export function runItemGroups(report: unknown): RunItemGroup[] {
+  const r = obj<Record<string, unknown>>(report) ?? {}
+  const groups: [string, string][] = [
+    ['failed_items', 'Conversion failures — retried by Retry failed'],
+    ['skipped_items', 'Skipped — no conversion backend for this file type (not an error)'],
+    [
+      'skipped_doomed_items',
+      'Given up — skipped without a download; re-process every document to retry',
+    ],
+  ]
+  return groups
+    .map(([key, heading]) => ({
+      key,
+      heading,
+      items: (Array.isArray(r[key]) ? (r[key] as unknown[]) : []).map((entry) => {
+        const e = obj<Record<string, unknown>>(entry) ?? {}
+        return {
+          path: str(e.path) ?? '(redacted)',
+          reason: str(e.reason) ?? str(e.reason_type) ?? '',
+        }
+      }),
+      truncated: r[`${key}_truncated`] === true,
+    }))
+    .filter((g) => g.items.length > 0)
+}
+
+const REJECTION_REASON: Record<string, string> = {
+  verbatim_gate_failed:
+    "Quote not found in the document's text — the claim was rejected, nothing was stored. Usually the producer cited text outside the uploaded content (e.g. a filename).",
+  quote_not_meaningful:
+    'Quote was too short or not a real word or phrase (e.g. a bare file extension or punctuation) — rejected as evidence, even though it was found in the document.',
+  unresolved_doc_id:
+    "The cited document isn't registered in any collection — upload it or fix the producer's corpus map.",
+  ambiguous_cross_collection_doc_id:
+    "The document exists in multiple collections and the batch didn't say which — rejected rather than guessed.",
+  not_https:
+    "The producer sent a source_url that isn't https — dropped rather than stored, so the claim was written but has no citation link. Fix the producer to send an https deep link.",
+  no_host:
+    'The producer sent a source_url with no host — dropped rather than stored, so the claim was written but has no citation link.',
+  too_long:
+    'The producer sent a source_url over the length cap — dropped rather than stored, so the claim was written but has no citation link.',
+  unparseable:
+    "The producer sent a source_url Agnes couldn't parse — dropped rather than stored, so the claim was written but has no citation link.",
+}
+
+export const REJECTION_CATEGORIES = [
+  ['rejected_quotes', 'Rejected quotes'],
+  ['deferred', 'Deferred'],
+  ['protocol_errors', 'Protocol errors'],
+  ['source_urls_rejected', 'Citation links rejected'],
+] as const
+
+export type RejectionCategory = (typeof REJECTION_CATEGORIES)[number][0]
+
+export interface RejectionGroup {
+  key: string
+  document: string
+  count: number
+  reason: string
+}
+
+export function rejectionGroups(
+  rows: readonly {
+    doc_id?: string | null
+    reason?: string | null
+    doc?: { name?: string | null; collection?: string | null } | null
+  }[],
+): RejectionGroup[] {
+  const groups = new Map<string, RejectionGroup>()
+  for (const row of rows) {
+    const key = `${row.doc_id ?? ''}\u0000${row.reason ?? ''}`
+    const existing = groups.get(key)
+    if (existing) {
+      existing.count += 1
+      continue
+    }
+    const document = row.doc?.name
+      ? `${row.doc.name} · ${row.doc.collection || 'not in any collection'}`
+      : `${row.doc_id ?? 'unknown document'} — not in any collection`
+    groups.set(key, {
+      key,
+      document,
+      count: 1,
+      reason: (row.reason && REJECTION_REASON[row.reason]) || row.reason || '',
+    })
+  }
+  return [...groups.values()]
 }

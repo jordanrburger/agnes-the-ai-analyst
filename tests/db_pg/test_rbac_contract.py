@@ -130,6 +130,27 @@ def test_ensure_group_stamps_created_by_and_noops_on_existing(rbac_repos):
     assert google["created_by"] == "system:google-sync"
 
 
+def test_create_if_absent_inserts_once_on_postgres_and_refuses_on_duckdb(rbac_repos):
+    repos, _, backend = rbac_repos
+    groups = repos["groups"]
+    if backend == "duckdb":
+        from src.repository_errors import RequiresPostgresBackend
+
+        with pytest.raises(RequiresPostgresBackend):
+            groups.create_if_absent("once", "d", "system:seed", True, conn=None)
+        return
+
+    import src.db_pg as db_pg
+
+    with db_pg.get_engine().begin() as conn:
+        first = groups.create_if_absent("once", "d", "system:seed", True, conn=conn)
+        second = groups.create_if_absent("once", "other", "someone", False, conn=conn)
+        assert groups.get_by_name("once", conn=conn)["id"] == first
+    assert first is not None
+    assert second is None
+    assert groups.get_by_name("once")["created_by"] == "system:seed"
+
+
 def test_add_member_then_list_members_returns_user(rbac_repos):
     repos, _, _ = rbac_repos
     users = repos["users"]

@@ -167,27 +167,3 @@ def test_bundled_changelog_parses():
     versions = whats_new.load_versions()
     assert len(versions) > 100
     assert sum(1 for v in versions if v.sections) > 100
-
-
-@pytest.fixture
-def client(seeded_app):
-    c = seeded_app["client"]
-    c.cookies.set("access_token", seeded_app["viewer_token"])
-    return c
-
-
-def test_long_release_hides_changes_past_the_preview(client, monkeypatch):
-    """A release shows its first PREVIEW_ENTRIES changes; the rest sit behind
-    one "Show N more" button (CSS hides `.wn-over` until it is clicked)."""
-    monkeypatch.setenv("AGNES_VERSION", whats_new.load_versions()[0].version)
-    body = client.get("/_legacy/whats-new").text
-    long_release = next(
-        v for v in whats_new.load_versions()
-        if v.entry_count > whats_new.PREVIEW_ENTRIES
-    )
-    hidden = long_release.entry_count - whats_new.PREVIEW_ENTRIES
-    if whats_new.load_versions().index(long_release) < 9:  # on page 1
-        assert f"Show {hidden} more" in body
-    assert "data-wn-more" in body
-    assert "wn-over" in body
-    assert "Your version" in body

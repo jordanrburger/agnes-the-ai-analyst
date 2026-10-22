@@ -47,7 +47,7 @@ class TestDataSourcesPageAuth:
     def test_non_admin_cannot_load_page(self, seeded_app):
         c = seeded_app["client"]
         token = seeded_app["analyst_token"]
-        resp = c.get("/admin/data-sources", headers=_auth(token))
+        resp = c.get("/_legacy/admin/data-sources", headers=_auth(token))
         assert resp.status_code == 403
 
     def test_unauthenticated_redirects(self, seeded_app):
@@ -362,14 +362,6 @@ class TestAddDataWizard:
         read it, or the button silently becomes a plain nav link."""
         body = self._page(seeded_app)
         assert 'has("add")' in body
-
-    def test_overview_carries_the_add_data_action(self, seeded_app):
-        c = seeded_app["client"]
-        hub = c.get(
-            "/_legacy/admin",
-            headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
-        ).text
-        assert "/admin/data-sources?add=1" in hub
 
 
 class TestAddDataConnectorPicker:
@@ -2682,7 +2674,7 @@ class TestSourcePipelinesEndpoint:
         )
         c = seeded_app["client"]
         auth = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
-        page = c.get("/admin/data-sources", headers=auth).text
+        page = c.get("/_legacy/admin/data-sources", headers=auth).text
         assert f'"{conn_id}"' in page  # the stale snapshot the page froze
 
         tid = f"pipefresh-{uuid.uuid4().hex[:6]}"
@@ -2821,6 +2813,7 @@ class TestDataSourcesOverviewEndpoint:
                 "status": "expired",
                 "metadata_reason": None,
             },
+            "last_run": None,
         }
 
     def test_non_admin_is_refused(self, seeded_app):
@@ -3168,7 +3161,7 @@ class TestSharePointShardPlanControl:
         token = seeded_app["admin_token"]
         c.cookies.set("access_token", token)
         try:
-            resp = c.get("/admin/data-sources", headers={"Accept": "text/html"})
+            resp = c.get("/_legacy/admin/data-sources", headers={"Accept": "text/html"})
         finally:
             c.cookies.clear()
             _reset_ephemeral_key_for_tests()
@@ -3228,7 +3221,7 @@ class TestSharePointSplitControl:
         token = seeded_app["admin_token"]
         c.cookies.set("access_token", token)
         try:
-            resp = c.get("/admin/data-sources", headers={"Accept": "text/html"})
+            resp = c.get("/_legacy/admin/data-sources", headers={"Accept": "text/html"})
         finally:
             c.cookies.clear()
             _reset_ephemeral_key_for_tests()

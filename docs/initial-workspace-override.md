@@ -639,7 +639,6 @@ not flag these as regressions.
 For implementation details, see:
 - `app/api/initial_workspace.py` — admin + analyst endpoints (`_do_sync` shared by the manual `/sync` route and the nightly `/sync-if-configured` wrapper)
 - `app/web/router.py` — `/admin/prompts` page route (`/admin/initial-workspace` is a 308 redirect to `/admin/prompts?tab=repo`)
-- `app/web/templates/_admin_prompts_repo_pane.html` (included by `admin_prompts.html`) — the admin pane (register / sync / delete + prompt-bindings provenance)
 - `services/scheduler/__main__.py` — `_iw_sync_schedule()` + the `initial-workspace` nightly job tuple
 - `src/scheduler.py` — `is_valid_schedule()` cadence validator + grammar
 - `src/initial_workspace.py` — clone/validate/zip

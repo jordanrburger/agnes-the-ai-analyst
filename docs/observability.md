@@ -297,6 +297,10 @@ model: [`RBAC.md`](RBAC.md#internal-usage-tables-the-agnes-usage-package).
 restores the previous behaviour exactly, since the per-row filter was and
 remains what separates one user's rows from another's.
 
+### Operating numbers for maintainers — the `agnes-ops` package
+
+The instance-wide aggregates a Maintainer reads without Admin (LLM spend and errors, sessions, actions, extraction runs, issues, active users, people counts, analysed conversations, the memory loop, and lists of recent calls and failures) are the `agnes_ops_*` tables, read-only views over the ledgers above. See [`RBAC.md`](RBAC.md#maintainer-ops-tables-the-agnes-ops-package).
+
 ## Chat cost — measured, not modelled
 
 ```bash
@@ -1057,8 +1061,8 @@ sample identically — see the table below.
 
 | Series | Kind | Labels (beyond `role`/`replica`) | Scope | Correct cross-replica aggregation |
 |---|---|---|---|---|
-| `agnes_http_requests_total` | Counter | `method`, `path_template`, `status` | Per-replica | `sum() by (...)` — additive. |
-| `agnes_http_request_duration_seconds` | Histogram | `method`, `path_template` | Per-replica | `sum() by (...)` (rate/histogram_quantile as usual) — additive. |
+| `agnes_http_requests_total` | Counter | `method`, `path_template`, `status` | Per-replica | `sum() by (...)` — additive. Shipped to Datadog as `agnes.http.requests.count`, without `replica`. |
+| `agnes_http_request_duration_seconds` | Histogram | `method`, `path_template` | Per-replica | `sum() by (...)` (rate/histogram_quantile as usual) — additive. Shipped to Datadog as `agnes.http.request.duration.sum` and `.count`, without buckets. |
 | `agnes_jobs_queued` | Gauge | `kind` | **Global.** Sampled at scrape time from the shared job queue — every replica reports the same value each scrape. | `max() by (kind)` — `sum()` N-counts the true depth by however many replicas were scraped. |
 | `agnes_jobs_queued_capped` | Gauge | — | **Global.** 1 if the last scrape hit the bounded-scan cap (see the metric's own help text), else 0. | `max() by (...)` — same reasoning as above. |
 | `agnes_jobs_oldest_queued_age_seconds` | Gauge | `kind` | **Global.** `now - min(created_at)` by kind, sampled at scrape time from the SAME bounded scan `agnes_jobs_queued` uses (no second DB hit) — every replica reports the same value each scrape. When `agnes_jobs_queued_capped=1`, the scan (ordered `created_at DESC`) may have scanned the true oldest row(s) out of its window, so this value can UNDERSTATE the real oldest-queued age — uncapped, it's exact. Absent for a kind with no queued jobs (same as `agnes_jobs_queued`). | `max() by (kind)` — same reasoning as `agnes_jobs_queued`; never `sum()`, which is meaningless for an age value and N-counts the same reading by however many replicas were scraped. |
@@ -1107,14 +1111,33 @@ Terraform change or VM recreate; without an agent the label is inert. The
 agent reaches the container over the compose `default` network
 (`%%host_agnes_default%%`, i.e. a compose project named `agnes`, as on every
 module VM under `/opt/agnes`), so no host port is needed behind Caddy. It keeps
-only the chat start-latency histograms, as `agnes.chat.first_token_seconds` and
-`agnes.chat.model_start_seconds` distributions plus their `.sum` and `.count`:
-`sum / count` is the exact mean, while percentiles are only as accurate as the
-bucket a value falls in, because the agent places each bucket's samples at
-about the bucket's lower bound. The Prometheus `role` label is renamed to
-`process_role` so it does not collide with the module's `role` (prod/dev) host
-tag. Every other series stays local, because per-route HTTP histograms would
-each become billable custom metrics. Per-turn values (to the millisecond, for
+two groups of series, each its own check instance in the label:
+
+- the chat start-latency histograms, as `agnes.chat.first_token_seconds` and
+  `agnes.chat.model_start_seconds` distributions plus their `.sum` and `.count`:
+  `sum / count` is the exact mean, while percentiles are only as accurate as
+  the bucket a value falls in, because the agent places each bucket's samples
+  at about the bucket's lower bound;
+- the HTTP request series, as `agnes.http.request.duration.sum` and
+  `agnes.http.request.duration.count` (tags `method`, `path_template`,
+  `process_role`) and `agnes.http.requests.count` (the same plus `status`).
+  `path_template` is the matched route template, so a dashboard reads latency
+  and errors per endpoint. The recorded duration is the time until the
+  response headers are sent (the middleware stops the clock when the route
+  returns), so a streamed body is not included; `sum / count` is the exact mean
+  of that, including requests longer than the histogram's largest bucket
+  (10 s). The buckets are not
+  shipped: as a distribution they would cost five custom metrics per
+  route-and-method combination and could not place anything above 10 s, while
+  `.sum` and `.count` cost two. A busy instance has about 200 route-and-method
+  combinations and 230 with status, so about 650 custom metrics. No
+  percentiles or maximum per endpoint. The `replica` label is dropped; every
+  module VM runs one app process.
+
+The Prometheus `role` label is renamed to `process_role` so it does not collide
+with the module's `role` (prod/dev) host tag. Every other series stays local.
+Percentiles of the chat distributions are queryable only once they are
+enabled on the metric in Datadog, which neither is. Per-turn values (to the millisecond, for
 every turn that produced a token) come from the `chat_turn_start_latency` log
 line above, which reaches Datadog with the container logs. See
 [`DEPLOYMENT.md`](DEPLOYMENT.md) → *Host monitoring with Datadog*.
@@ -1605,11 +1628,73 @@ covered by this sweep: that table has no single "last changed" timestamp
 column to sweep on, only separate `created_at`/`activated_at`/`archived_at`
 markers for each lifecycle step.
 
+## Maintainer ops tables — operating numbers, pulled by the operator
+
+An instance can expose a set of `agnes_ops_*` tables of operating numbers about
+how it runs, so whoever operates the host can see whether it is healthy without
+an admin account and without reading its conversations, files or documents.
+They are the tables of the seeded `agnes-ops` data package, granted to the
+seeded `Maintainer` group, and they exist behind the `maintainer_ops` switch
+(`features.maintainer_ops`, off by default, turning it on applies after a
+restart and turning it off applies at once, Postgres only;
+[`feature-flags.md`](feature-flags.md#maintainer_ops)). Off, nothing can query
+them, admins included. Column lists are in the table descriptions (`agnes
+catalog`, `agnes schema <table>`) and in `connectors/internal/access.py`.
+
+| Family | Tables | What they hold |
+|---|---|---|
+| Daily totals | `llm_daily`, `sessions_daily`, `actions_daily`, `active_users_daily`, `mcp_errors_daily`, `extraction_runs_daily`, `issues_daily` | one row per UTC day (last 90 days) and a few labelled dimensions: LLM calls, tokens, USD cost and latency percentiles; session, tool and MCP counts; audited-action counts with distinct people; extraction and issue counts |
+| People | `users_summary` | one row: counts of people (human accounts: active, admins, new, pulled recently) and one total of all accounts |
+| Recent lists | `llm_errors_recent`, `llm_calls_recent`, `audit_errors_recent`, `sessions_recent` | the most recent calls, failures and sessions, one row each, with opaque trace, span, session, correlation and job ids; no account, prompt or response |
+| Analysed conversations | `facets_daily`, `facets_by_category`, `facets_by_failure_type`, `facets_by_sentiment`, `facets_by_source` | counts of conversations session analysis has analysed over the last 30 days, by task category, failure type, sentiment and source; no conversation text |
+| Company memory | `signal_counts`, `signals_recent`, `proposals_recent`, `memory_items_recent`, `memory_checks_active`, `memory_jobs_daily`, `memory_signals_daily`, `memory_judgement_daily`, `memory_proposals_daily`, `memory_captures_daily`, `memory_capture_status_daily`, `memory_delivered_daily`, `memory_health` | the memory loop's counts, statuses and health, for organisation-wide memory only; a person's own memory and agent notebooks are excluded, and no note text is carried |
+
+Not available to a Maintainer: the memory embeddings status, the memory check
+budget and queue state, and per-topic impact attribution.
+
+Every table is an aggregate or a list with no account id, e-mail address, path
+or IP and no column holding a prompt, message, title, body or query text, and
+none is scoped to the caller, so the package grant decides who reads it. That
+is not the same as unlinkable. The opaque ids in the recent lists can be matched
+against logs the operator holds, small cells are real (on an instance with one
+active person, a day's totals are that person's numbers), and every text column
+passes a label filter that accepts any short identifier-like text and turns
+anything else into `other`, with some labels (tool, origin, model) reported by
+clients, so a label is not guaranteed free of names. Calls made for a person's
+own memory fold into one `personal_memory` purpose or are left out of the
+lists; "people" are accounts of kind human, so service accounts are not counted
+as people. The tables are server-side only (`agnes pull` never carries them),
+they are not members of `agnes-usage`, and a chat or agent session is refused
+them. The reader is normally the operator's service account; a person an admin
+adds to `Maintainer` uses `agnes query` like for any other table.
+
+How this differs from the other ways numbers leave the instance:
+
+| | Direction | What it carries | Default |
+|---|---|---|---|
+| Product events (`product_events`) | pushed by the worker to a receiver an admin enters | one metadata line per action; the person is a hashed id and an e-mail domain, or absent with `include_person: false` | off |
+| OTLP traces | pushed to a collector the operator sets | one span per LLM completion; text only under the content policy above | off |
+| Conversation corpus export | pulled by an admin, or pushed by the worker to an endpoint set in `instance.yaml` | conversation content, under the content policy above | the push is off; the pull is admin-only |
+| Maintainer ops tables (`maintainer_ops`) | **pulled** by the operator's service account over `POST /api/query` | operating numbers: daily totals and a few recent lists with opaque ids; no account ids, no message text | off |
+
+The instance sends nothing for this feature and opens no connection of its
+own, so there is no endpoint to configure and no row in the instance's
+outbound allowlist. Each pull is recorded in the audit log as an internal query
+(`query.internal`) by the service account, naming the tables it read, so an
+admin can see when it ran. Setting it up is the operator's one-time task:
+[`runbooks/maintainer-ops-service-account.md`](runbooks/maintainer-ops-service-account.md).
+Who may reach the tables:
+[`RBAC.md`](RBAC.md#maintainer-ops-tables-the-agnes-ops-package). How the
+service account is protected from removal by an organization admin:
+[`runbooks/protected-identity.md`](runbooks/protected-identity.md).
+
 ## No telemetry vendor
 
 Agnes sends nothing to a third-party analytics or error-tracking service, and
 has no key for one. The OTLP export above goes only where the operator
-points it, with the operator's credential, and is off until they do. An
+points it, with the operator's credential, and is off until they do. The
+maintainer ops tables above are not sent anywhere either: the operator's
+service account pulls them, and only while `maintainer_ops` is on. An
 optional integration with a hosted product-analytics vendor existed until
 0.96 and was removed (see `CHANGELOG.md`): it was off on every deployment,
 it never saw the failures that mattered — a handled error is not a 500, so
