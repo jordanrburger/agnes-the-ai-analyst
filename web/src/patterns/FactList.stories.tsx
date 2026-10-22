@@ -27,6 +27,17 @@ export const Grid: Story = {
   args: { layout: 'grid' },
 }
 
+export const WrapLabels: Story = {
+  args: {
+    wrapLabels: true,
+    facts: [
+      { label: 'crm_salesforce_opportunity_line_items_daily_snapshot_history', value: '1,204' },
+      { label: 'finance.ledger_entries', value: '312' },
+      { label: 'Ad-hoc SQL', value: '18' },
+    ],
+  },
+}
+
 export const WarnTone: Story = {
   args: {
     facts: [

@@ -213,6 +213,15 @@ answer has really stopped, and then lets you continue. Only one server runs a
 conversation at a time, so a page that reaches the wrong server waits and
 retries for up to two minutes before it asks you to reload.
 
+### If the sandbox stops while an answer is being written
+
+If the sandbox running an answer stops partway through, {{ brand }} starts a
+new one and continues the answer by itself, up to two times. The conversation
+keeps what the stopped sandbox had done, marked "The sandbox stopped at this
+point", and the answer continues below it. Files the answer wrote are kept;
+software it installed may have to be installed again. If the sandbox stops a
+third time, the answer ends there and you can ask again.
+
 ### Stopping an answer
 
 Press **Stop** while an answer is being written. When your administrator has

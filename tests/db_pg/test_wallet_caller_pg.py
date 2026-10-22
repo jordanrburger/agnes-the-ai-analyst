@@ -8,6 +8,7 @@ from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
 from app.auth.jwt import create_access_token
+from tests.helpers.auth import mint_mcp_oauth_token
 
 
 @pytest.fixture
@@ -123,9 +124,7 @@ def test_resolver_identity_per_credential_kind(env):
     }
 
     own = _session("uc")
-    bridge = create_access_token(
-        user_id="uc", email="uc@test.com", extra_claims={"scope": "mcp-oauth", "chat_session_id": own}
-    )
+    bridge = mint_mcp_oauth_token("uc", "uc@test.com", chat_session_id=own)
     body = _get(env, bridge).json()
     assert (body["credential_kind"], body["agent_id"], body["funding_user_id"], body["session_id"]) == (
         "mcp_bridge",
@@ -186,9 +185,7 @@ def test_unresolved_identities_are_refused(env):
         assert r.status_code == 403, (session_id, r.text)
         assert r.json()["detail"]["code"] == "caller_unresolved"
     assert _get(env, token(co)).status_code == 401
-    bridge = create_access_token(
-        user_id="uc", email="uc@test.com", extra_claims={"scope": "mcp-oauth", "chat_session_id": other}
-    )
+    bridge = mint_mcp_oauth_token("uc", "uc@test.com", chat_session_id=other)
     r = _get(env, bridge)
     assert r.status_code == 403 and r.json()["detail"]["code"] == "caller_unresolved"
 

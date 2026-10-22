@@ -153,7 +153,7 @@ from src.repositories import (
     users_repo,
     wallet_repo,
 )
-from src.repositories.agent_job_protocol_pg import UNKNOWN_OUTCOME_ERROR
+from src.repositories.agent_job_protocol_pg import UNKNOWN_OUTCOME_ERRORS
 from src.repositories.agent_runs_pg import MAX_LIMIT as MAX_RUN_LIMIT
 from src.repositories.agent_runs_pg import RUN_CANCELLED, RunDispatchRefused
 from src.sharepoint_access import turn_marks
@@ -1297,7 +1297,7 @@ def _durable_sync_response(
             response.headers["Retry-After"] = str(_EVALUATOR_RETRY_AFTER_S)
             return 503, serialized
         return 502, serialized
-    code = "outcome_unknown" if error == UNKNOWN_OUTCOME_ERROR else "job_failed"
+    code = "outcome_unknown" if error in UNKNOWN_OUTCOME_ERRORS else "job_failed"
     return 502, {"code": code, "message": error}
 
 
@@ -1724,6 +1724,7 @@ class AgentRunEndDetailOut(BaseModel):
     context_exhausted: bool = False
     background_tasks_pending: int | None = None
     compactions_complete: bool = False
+    sandbox_restarts: int | None = None
 
 
 class AgentRunOut(BaseModel):

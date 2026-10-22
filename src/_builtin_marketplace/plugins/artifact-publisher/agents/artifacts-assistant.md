@@ -75,7 +75,10 @@ reader link, so pass whatever the user gave you.
 - **Watch a document and react.** A watch (any reader) or a change webhook
   (owner, Editors) tells the user's agent that a document it cares about,
   such as a travel policy, has a new version; read the diff and tell the
-  user what changed for them.
+  user what changed for them. A receiver that only accepts calls with its
+  own key (an automation or agent platform's webhook trigger with a Bearer
+  key) is reached directly: add the webhook or URL channel with one auth
+  header (`references/notifications.md`), no relay needed.
 
 ## Rules you never break
 

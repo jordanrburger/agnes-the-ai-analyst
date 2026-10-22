@@ -1,7 +1,7 @@
 """memory_item_links: a promoted note's private link to the signal it submitted, withdrawn with the signal
 
-Revision ID: 0376_memory_item_links
-Revises: 0375_memory_item_source
+Revision ID: 0377_memory_item_links
+Revises: 0376_memory_item_source
 Create Date: 2026-10-21
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0376_memory_item_links"
-down_revision: str | Sequence[str] | None = "0375_memory_item_source"
+revision: str = "0377_memory_item_links"
+down_revision: str | Sequence[str] | None = "0376_memory_item_source"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

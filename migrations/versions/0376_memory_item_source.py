@@ -1,7 +1,7 @@
 """memory items: where a note came from, and when its source became private
 
-Revision ID: 0375_memory_item_source
-Revises: 0374_knowledge_repository_leases
+Revision ID: 0376_memory_item_source
+Revises: 0375_artifact_auth_headers
 Create Date: 2026-10-21
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB
 
-revision: str = "0375_memory_item_source"
-down_revision: str | Sequence[str] | None = "0374_knowledge_repository_leases"
+revision: str = "0376_memory_item_source"
+down_revision: str | Sequence[str] | None = "0375_artifact_auth_headers"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
