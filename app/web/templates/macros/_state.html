@@ -60,7 +60,7 @@
      data-state-kind="{{ kind }}"
      {% if id %}id="{{ id }}"{% endif %}
      {% if hidden %}hidden{% endif %}>
-  <span class="state-panel__icon" aria-hidden="true">{{ _icon(icon or kind) }}</span>
+  <span class="state-panel__icon" aria-hidden="true">{% if icon == 'switch_off' %}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="6"/><circle cx="8" cy="12" r="2"/></svg>{% else %}{{ _icon(icon or kind) }}{% endif %}</span>
   <div class="state-panel__body">
     <p class="state-panel__title">{{ title }}</p>
     {% if body %}<p class="state-panel__text">{{ body }}</p>{% endif %}

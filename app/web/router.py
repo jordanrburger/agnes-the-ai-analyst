@@ -2198,7 +2198,7 @@ async def news_page(
     # from before the flip should land somewhere useful. Same shape as the
     # /me/ai-connector gate above.
     if not get_news_enabled():
-        return RedirectResponse("/", status_code=302)
+        return _feature_off_page(request, user, "news") or RedirectResponse("/", status_code=302)
 
     news = news_template_repo().get_current_published()
     ctx = _build_context(
@@ -2257,7 +2257,7 @@ def admin_news_editor(
     versions table. JS hits the /api/admin/news/* endpoints for the
     write paths."""
     if not get_news_enabled():
-        return RedirectResponse("/", status_code=302)
+        return _feature_off_page(request, user, "news") or RedirectResponse("/", status_code=302)
 
     repo = news_template_repo()
     ctx = _build_context(
@@ -3280,7 +3280,7 @@ async def agents_page(
     not — and capabilities hydrate client-side from
     ``/api/marketplace/items?tab=my`` (the caller's subscribed plugins)."""
     if not get_agent_profiles_enabled():
-        return RedirectResponse("/", status_code=302)
+        return _feature_off_page(request, user, "agent_profiles") or RedirectResponse("/", status_code=302)
 
     open_id = request.query_params.get("open")
     if request.url.path == "/agents/build" and open_id:
@@ -5030,6 +5030,21 @@ _STATE_BADGE_CLASS = {
 }
 
 
+def _feature_off_page(request: Request, user: dict | None, guard: str) -> Response | None:
+    from app.web.feature_off import feature_off, off_payload
+    from app.web.spa import support_parts
+
+    off = feature_off(guard, user, request.url.path)
+    if off is None:
+        return None
+    ctx = _chrome_ctx(request, user)
+    ctx.update(
+        off=off_payload(off, user, request.url.path),
+        ask_href=next((part["href"] for part in support_parts() if part["href"]), None),
+    )
+    return templates.TemplateResponse(request, "feature_off.html", ctx, status_code=404)
+
+
 def _size_current(serialized: dict) -> dict:
     from src.data_apps import sizes
 
@@ -5193,7 +5208,7 @@ async def me_artifact_watches_page(
     js/artifact_watch.js fetches everything from
     ``/api/me/artifact-watch-channels`` and ``/api/me/artifact-watches``."""
     if not _artifacts_nav_enabled():
-        return RedirectResponse(url="/", status_code=302)
+        return _feature_off_page(request, user, "artifacts") or RedirectResponse(url="/", status_code=302)
     return templates.TemplateResponse(request, "me_artifact_watches.html", _chrome_ctx(request, user))
 
 
@@ -5216,7 +5231,7 @@ async def studio(
     own guardrail/review pipeline instead.
     """
     if not get_studio_enabled():
-        return RedirectResponse("/")
+        return _feature_off_page(request, user, "studio") or RedirectResponse("/")
     spec = get_studio_domain(domain)
     if spec is None:
         raise HTTPException(status_code=404, detail="unknown studio domain")

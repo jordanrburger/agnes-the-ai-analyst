@@ -349,8 +349,8 @@ def test_studio_routes_redirect_when_disabled(seeded_app, monkeypatch):
     c = seeded_app["client"]
     for path in ("/admin/studio", "/admin/studio/data-package", "/admin/studio/suggestions"):
         resp = c.get(path, headers=_auth(seeded_app["admin_token"]), follow_redirects=False)
-        assert resp.status_code in (302, 307), path
-        assert resp.headers.get("location", "") == "/", path
+        assert resp.status_code == 404, path
+        assert "isn’t turned on here" in resp.text or '"feature_off"' in resp.text, path
 
 
 def test_studio_search_entry_hidden_when_disabled(seeded_app, monkeypatch):

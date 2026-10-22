@@ -137,3 +137,8 @@
 :root[data-look="next"] .state-panel--page .state-panel__title {
   font-family: var(--ln-display, inherit); letter-spacing: -0.025em;
 }
+
+.feature-off-page {
+  display: flex; align-items: center; justify-content: center;
+  min-height: min(70vh, 640px);
+}

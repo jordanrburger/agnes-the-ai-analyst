@@ -94,8 +94,8 @@ class TestThePage:
         monkeypatch.setitem(spa.GUARDS, "agent_profiles", lambda: False)
         for path in ("/agents/schedules",):
             resp = web_client.get(path, cookies=admin_cookie, follow_redirects=False)
-            assert resp.status_code == 302, path
-            assert resp.headers["location"] == "/", path
+            assert resp.status_code == 404, path
+            assert '"feature_off"' in resp.text, path
 
 
 class TestTheAssembly:
