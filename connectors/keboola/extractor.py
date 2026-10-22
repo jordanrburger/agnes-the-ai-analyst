@@ -1223,6 +1223,15 @@ def _try_attach_extension(
         return False
 
 
+def _detach_aliases(conn: duckdb.DuckDBPyConnection, aliases: list[str]) -> None:
+    while aliases:
+        alias = aliases.pop()
+        try:
+            conn.execute(f"DETACH {alias}")
+        except Exception as e:
+            logger.warning("DETACH %s failed: %s", alias, e)
+
+
 @contextlib.contextmanager
 def _extract_write_lock(output_path: Path):
     """Blocking, cross-process advisory lock serializing every writer to
@@ -1342,10 +1351,13 @@ def _run_locked(
     # Storage-API fallback. Drained in a parallel pool below the per-table
     # serial loop. Items are `(tc, pq_path)` tuples.
     legacy_queue: list[tuple] = []
+    attached_aliases: list[str] = []
 
     try:
         # Try DuckDB Keboola extension
         use_extension = _try_attach_extension(conn, keboola_url, keboola_token)
+        if use_extension:
+            attached_aliases.append(_KBC_GLOBAL_ALIAS)
 
         if merge:
             # Merge mode: keep foreign `_meta` rows (previous credential
@@ -1385,6 +1397,8 @@ def _run_locked(
         remote_use_extension = use_extension and (
             remote_alias == _KBC_GLOBAL_ALIAS or _try_attach_extension(conn, keboola_url, keboola_token, remote_alias)
         )
+        if remote_use_extension and remote_alias != _KBC_GLOBAL_ALIAS:
+            attached_aliases.append(remote_alias)
         if has_remote and remote_use_extension:
             if merge:
                 _ensure_remote_attach_row(conn, keboola_url, remote_alias)
@@ -1651,12 +1665,7 @@ def _run_locked(
                 stats["tables_failed"] += 1
                 stats["errors"].append({"table": table_name, "error": str(e)})
 
-        # Detach Keboola if extension was used
-        if use_extension:
-            try:
-                conn.execute("DETACH kbc")
-            except Exception:
-                pass
+        _detach_aliases(conn, attached_aliases)
 
         # Phase 2: legacy fallback in parallel. Keboola Storage API export
         # jobs are independent per table — a worker pool of N workers fans
@@ -1715,6 +1724,7 @@ def _run_locked(
                     stats["errors"].append({"table": tn, "error": str(e)})
 
     finally:
+        _detach_aliases(conn, attached_aliases)
         conn.execute("CHECKPOINT")
         conn.close()
 
