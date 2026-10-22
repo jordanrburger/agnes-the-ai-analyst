@@ -313,3 +313,42 @@ class TestThemeOverrideRenderedOnPage:
             "operator theme override must render AFTER design-tokens.css's <link> "
             "so equal-specificity ties resolve in its favour"
         )
+
+
+class TestLookNextAccent:
+    @pytest.fixture(autouse=True)
+    def _isolate_config(self, monkeypatch):
+        import app.instance_config as ic
+
+        monkeypatch.setattr(ic, "_instance_config", {})
+
+    def _with_primary(self, monkeypatch, primary):
+        import app.instance_config as ic
+
+        monkeypatch.setattr(ic, "_instance_config", {"theme": {"primary": primary}})
+        return ic.get_look_next_accent()
+
+    def test_no_primary_keeps_the_agnes_pair(self):
+        from app.instance_config import get_look_next_accent
+
+        assert get_look_next_accent() is None
+
+    def test_brand_primary_and_its_neighbour_hue(self, monkeypatch):
+        assert self._with_primary(monkeypatch, "#0F8A5F") == {"primary": "#0f8a5f", "secondary": "#0f6b8a"}
+
+    @pytest.mark.parametrize("primary", ["#111827", "#808080", "#f4f4f8", "rgb(15, 138, 95)"])
+    def test_grey_dark_light_or_unmeasurable_primary_keeps_the_agnes_pair(self, monkeypatch, primary):
+        assert self._with_primary(monkeypatch, primary) is None
+
+    def test_page_renders_the_new_look_accent_after_look_next_css(self, web_client, admin_cookie, monkeypatch):
+        import app.instance_config as ic
+
+        monkeypatch.setattr(ic, "_instance_config", {"theme": {"primary": "#0f8a5f"}})
+        html = web_client.get("/library", cookies=admin_cookie).text
+        block = html.index(':root[data-look="next"][data-palette="next"] {\n        --ln-blue: #0f8a5f;')
+        assert "--ln-violet: #0f6b8a;" in html
+        assert block > html.index("css/look-next.css")
+
+    def test_page_without_a_brand_renders_no_new_look_accent(self, web_client, admin_cookie, no_yaml_config):
+        html = web_client.get("/library", cookies=admin_cookie).text
+        assert "--ln-violet:" not in html

@@ -53,6 +53,7 @@ from app.instance_config import (
     get_instance_support,
     get_instance_theme,
     get_knowledge_digests_ui_enabled,
+    get_look_next_accent,
     get_mcp_connector_ui_enabled,
     get_metric_governance_enabled,
     get_named_browse_destinations_enabled,
@@ -131,6 +132,7 @@ from src.repositories import (
     user_store_installs_repo,
     users_repo,
 )
+from src.request_memo import memoized
 from src.semantic.keboola_sources import KEBOOLA_SEMANTIC_LAYER_SOURCES
 from src.sharepoint_access.scope import ReadScope, read_scope_for_request
 from src.store_guardrails import review_marker
@@ -1431,6 +1433,9 @@ def _config_proxy() -> type:
             # the legacy `--*` family and the matching `--ds-*` design-system
             # tokens. See app.instance_config.get_theme_css_overrides.
             return get_theme_css_overrides()
+        @staticmethod
+        def look_next_accent():
+            return get_look_next_accent()
 
     return ConfigProxy
 

@@ -2586,6 +2586,25 @@ def _primary_button_hover_for(primary: str, ink: str, hover: str | None) -> str 
             return None  # an unmeasurable hover is left as written
     away = "#000000" if ink == _PRIMARY_INKS[0] else "#ffffff"
     return f"color-mix(in srgb, {primary} 90%, {away})"
+def get_look_next_accent() -> dict[str, str] | None:
+    import colorsys
+
+    from app.branding import hex_to_rgb_triplet, rgb_triplet_to_hex
+
+    primary = get_theme_css_overrides().get("--ds-primary")
+    if not primary:
+        return None
+    try:
+        triplet = hex_to_rgb_triplet(str(primary))
+    except ValueError:
+        return None
+    r, g, b = (int(c) / 255 for c in triplet.split())
+    hue, light, sat = colorsys.rgb_to_hls(r, g, b)
+    if sat < 0.3 or not 0.2 <= light <= 0.75:
+        return None
+    turned = colorsys.hls_to_rgb((hue + 0.1) % 1.0, light, sat)
+    secondary = rgb_triplet_to_hex(" ".join(str(round(c * 255)) for c in turned))
+    return {"primary": rgb_triplet_to_hex(triplet), "secondary": secondary}
 
 
 def get_auth_config() -> dict:
@@ -4244,9 +4263,7 @@ def get_session_analysis_taxonomy_policy() -> MatchPolicy:
     if not math.isfinite(threshold):
         threshold = DEFAULT_MATCH_THRESHOLD
     retire_after = _clamped_int(
-        get_value(
-            "session_analysis", "taxonomy", "retire_after_cold_refits", default=DEFAULT_RETIRE_AFTER_COLD_REFITS
-        ),
+        get_value("session_analysis", "taxonomy", "retire_after_cold_refits", default=DEFAULT_RETIRE_AFTER_COLD_REFITS),
         default=DEFAULT_RETIRE_AFTER_COLD_REFITS,
         lo=1,
         hi=100,
@@ -4259,7 +4276,9 @@ def get_session_analysis_taxonomy_config() -> NamingPolicy:
     defaults = NamingPolicy()
 
     def _int(key: str, default: int, lo: int, hi: int) -> int:
-        return _clamped_int(get_value("session_analysis", "taxonomy", key, default=default), default=default, lo=lo, hi=hi)
+        return _clamped_int(
+            get_value("session_analysis", "taxonomy", key, default=default), default=default, lo=lo, hi=hi
+        )
 
     def _float(key: str, default: float, lo: float, hi: float) -> float:
         return _clamped_float(

@@ -291,6 +291,10 @@ ADMIN_NAV_SECTIONS: list[dict] = [
                 "label": "By resource",
                 "href": "/admin/access/resources",
                 "match": ["/admin/access/resources"],
+            },
+            {
+                "label": "By person",
+                "href": "/admin/access?by=person",
                 "match": ["/admin/access"],
             },
         ],
