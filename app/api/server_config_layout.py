@@ -3062,7 +3062,7 @@ FIELDS: dict[str, _Field] = {
     },
     "features.agent_artifact_reach": {
         "label": "Agents reach their owner's artifacts",
-        "area": "agents",
+        "area": "ai",
         "group": "Agents",
         "tier": "advanced",
         "help": "An agent profile can read and comment on every artifact its owner can open, not only the ones it "
