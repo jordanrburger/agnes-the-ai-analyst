@@ -56,10 +56,28 @@ def table_not_in_stack_message(
     there at all, so the package sentence would send the analyst to an admin
     for a grant they may already hold and that could never surface the table.
     """
-    from connectors.internal.access import is_internal_table
+    from connectors.internal.access import is_aggregate_table, is_internal_table
 
     if is_internal_table(table_id):
-        from connectors.internal.registry import USAGE_PACKAGE_SLUG, internal_table_available
+        from connectors.internal.registry import (
+            MAINTAINER_GROUP,
+            OPS_PACKAGE_SLUG,
+            USAGE_PACKAGE_SLUG,
+            internal_table_available,
+        )
+
+        if is_aggregate_table(table_id):
+            if not internal_table_available(table_id):
+                return (
+                    f"Table '{table_id}' is not available on this instance: the maintainer ops tables need "
+                    f"a Postgres-backed instance with the `maintainer_ops` switch turned on."
+                )
+            return (
+                f"Table '{table_id}' is not in your stack. It carries instance-wide operating numbers — "
+                f"ask an admin to add you to the '{MAINTAINER_GROUP}' group, which holds the "
+                f"'{OPS_PACKAGE_SLUG}' Data Package. It is queryable server-side only (`agnes query`), "
+                f"never synced to your laptop."
+            )
 
         if not internal_table_available(table_id):
             return (
@@ -194,7 +212,10 @@ def can_access_table(
     from app.auth.session_principal import PRINCIPAL_TYPES
 
     if isinstance(user, PRINCIPAL_TYPES):
-        from connectors.internal.access import is_internal_table
+        from connectors.internal.access import is_aggregate_table, is_internal_table
+
+        if is_aggregate_table(table_id):
+            return False
 
         # Deliberate carve-out (spec §2) for the CHAT principals (co-session
         # / agent-session): they have no personal stack, so "is the package
@@ -227,6 +248,14 @@ def can_access_table(
     user_id = user.get("id")
     if not user_id:
         return False
+
+    from connectors.internal.access import is_aggregate_table
+
+    if is_aggregate_table(table_id):
+        from connectors.internal.registry import internal_table_available
+
+        if not internal_table_available(table_id):
+            return False
 
     # On Postgres never open the system DuckDB — the RBAC helpers below
     # (is_user_admin / StackResolver / data_packages_repo) route through the
@@ -391,13 +420,12 @@ def get_accessible_tables(
 
     if isinstance(user, PRINCIPAL_TYPES):
         from app.resource_types import ResourceType
+        from connectors.internal.access import INTERNAL_TABLES, is_aggregate_table
 
-        result = list(user.intersection.get(ResourceType.TABLE.value, frozenset()))
+        result = [t for t in user.intersection.get(ResourceType.TABLE.value, frozenset()) if not is_aggregate_table(t)]
         if getattr(user, "internal_tables_reachable", False):
-            from connectors.internal.access import INTERNAL_TABLES
-
             for t in INTERNAL_TABLES:
-                if t.registry_id not in result:
+                if not is_aggregate_table(t.registry_id) and t.registry_id not in result:
                     result.append(t.registry_id)
         return result
 
