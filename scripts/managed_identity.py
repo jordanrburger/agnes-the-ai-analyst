@@ -6,6 +6,8 @@ import re
 import sys
 from typing import Any
 
+from src.audit_helpers import log_safe
+from src.repositories import use_pg, users_repo
 from src.service_accounts import SERVICE_ACCOUNT_KIND
 from src.user_identity import normalize_email
 
@@ -20,8 +22,6 @@ def _operator() -> str:
 
 
 def _audit(action: str, account: dict[str, Any], **params: Any) -> None:
-    from src.audit_helpers import log_safe
-
     log_safe(
         user_id=None,
         action=action,
@@ -32,20 +32,18 @@ def _audit(action: str, account: dict[str, Any], **params: Any) -> None:
 
 
 def _find(email: str) -> dict[str, Any] | None:
-    from src.repositories import users_repo
-
-    return users_repo().get_by_email_ci(normalize_email(email))
+    account = users_repo().get_by_email_ci(normalize_email(email))
+    if account is None:
+        print(f"managed_identity: no account with email {normalize_email(email)!r}", file=sys.stderr)
+    return account
 
 
 def _protect(email: str, label: str) -> int:
-    from src.repositories import users_repo
-
     if not LABEL_PATTERN.match(label):
         print("managed_identity: label must be 1-64 letters, digits, '.', '_' or '-'", file=sys.stderr)
         return 2
     account = _find(email)
     if account is None:
-        print(f"managed_identity: no account with email {normalize_email(email)!r}", file=sys.stderr)
         return 1
     if account.get("kind") != SERVICE_ACCOUNT_KIND:
         print("managed_identity: only a service account can be protected", file=sys.stderr)
@@ -61,11 +59,8 @@ def _protect(email: str, label: str) -> int:
 
 
 def _release(email: str) -> int:
-    from src.repositories import users_repo
-
     account = _find(email)
     if account is None:
-        print(f"managed_identity: no account with email {normalize_email(email)!r}", file=sys.stderr)
         return 1
     previous = account.get("managed_by")
     if not previous:
@@ -78,8 +73,6 @@ def _release(email: str) -> int:
 
 
 def _list() -> int:
-    from src.repositories import users_repo
-
     rows = users_repo().list_protected()
     for row in rows:
         state = "active" if row["active"] else "deactivated"
@@ -103,8 +96,6 @@ def _parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str]) -> int:
     args = _parser().parse_args(argv)
-    from src.repositories import use_pg
-
     if not use_pg():
         print("managed_identity: protected identities need the Postgres app-state backend", file=sys.stderr)
         return 2
