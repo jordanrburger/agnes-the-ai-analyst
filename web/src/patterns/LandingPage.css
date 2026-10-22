@@ -127,6 +127,35 @@
   min-width: 0;
 }
 
+.fact-line {
+  width: 100%;
+  margin: 0;
+  text-align: center;
+  font-size: var(--fs-15, 15px);
+  line-height: 1.5;
+  color: var(--ds-text-muted);
+  text-wrap: balance;
+}
+
+.fact-line__fact {
+  color: var(--ds-text-primary);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 28%, transparent);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  transition: text-decoration-color 120ms ease;
+}
+
+.fact-line__fact:hover {
+  text-decoration-color: currentColor;
+}
+
+.fact-line__fact:focus-visible {
+  border-radius: 2px;
+  outline: var(--ds-focus-outline, 2px solid var(--brand-blue));
+  outline-offset: 2px;
+}
+
 .landing-hero__head {
   display: flex;
   align-items: center;

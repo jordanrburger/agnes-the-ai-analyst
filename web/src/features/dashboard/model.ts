@@ -248,7 +248,7 @@ export function personalSuggestions({
 
 const FIGURE = /^\s*([\d.,]+)\s?(%|pt)/
 
-function subjectOf(label: string): string {
+export function subjectOf(label: string): string {
   const plain = label.replace(/\s+vs\.?\s+target$/i, '').trim()
   const first = plain.split(/\s+/)[0] ?? ''
   return first.length > 1 && first === first.toUpperCase()

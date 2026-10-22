@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import { useQuery, type UseQueryResult } from '@tanstack/react-query'
 import {
   AppLink,
+  FactLine,
   LandingArrange,
   LandingArtifacts,
   LandingCard,
@@ -18,6 +19,7 @@ import { toolHref } from '../my-connections/toolCard'
 import { NeedsYouCard, TasksCard, TodayCard } from './YourDay'
 import { connectionGroup, type DayGroup } from './dayModel'
 import { useNeedsYou } from './needsYouSource'
+import { dayLine } from './dayLine'
 import type { ApiClient } from '../../api/client'
 import { agentResults, newForYou, recentArtifacts, seesNoData, todayRuns } from './model'
 import { InboxMark } from '../notifications/InboxMark'
@@ -81,6 +83,28 @@ export function useNoData(client: Client, summary: HomeSummary): boolean {
     staleTime: 5 * 60_000,
   })
   return seesNoData({ summary, pins: pins.data?.pins, tables: tables.data })
+}
+
+export function TodayLine({
+  client,
+  home,
+  layout,
+}: {
+  client: Client
+  home: ReturnType<typeof useHomeSummary>
+  layout: HomeLayout
+}) {
+  const pins = useQuery({ queryKey: PINS_KEY, queryFn: client.pins })
+  if (home.needs.total === undefined || pins.isPending) return null
+  const meeting = sectionOn(layout, 'today') ? dayGroups(home.summary, layout)[0] : undefined
+  const tasks = sectionOn(layout, 'tasks') ? tasksGroup(home.summary) : undefined
+  const facts = dayLine({
+    needs: sectionOn(layout, 'needs') ? home.needs.total : undefined,
+    meetings: meeting?.state === 'ready' ? meeting.items : undefined,
+    pins: sectionOn(layout, 'numbers') ? pins.data?.pins : undefined,
+    tasks: tasks?.state === 'ready' ? tasks.items : undefined,
+  })
+  return <FactLine facts={facts} label="Today in one line" />
 }
 
 const RECENT_ARTIFACTS_KEY = ['home-dashboard', 'recent-artifacts'] as const
