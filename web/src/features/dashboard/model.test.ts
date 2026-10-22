@@ -392,14 +392,57 @@ describe('personalSuggestions', () => {
       now: NOW,
     })
     expect(out.map((s) => [s.label, s.reason, s.tone])).toEqual([
+      ['Why is open tickets up 26%?', 'Your number · Open tickets', 'bad'],
       [
         'What’s behind “Revenue is 2% ahead” in the Morning variance scan report?',
         'From Morning variance scan',
         'good',
       ],
-      ['Why is open tickets up 26%?', 'Your number · Open tickets', 'violet'],
     ])
     expect(out.some((s) => 'prompt' in s || s.label.startsWith('Pick up'))).toBe(false)
+  })
+
+  it('asks first about what changed today: an overdue task, a meeting soon, a failed agent', () => {
+    const now = new Date('2026-10-22T09:10:00')
+    const day = {
+      tasks: [
+        { id: 't2', title: 'Write the Q4 forecast commentary', due: '2026-10-23T17:00:00' },
+        { id: 't1', title: 'Approve Tailspin credit note', due: '2026-10-21T17:00:00' },
+      ],
+      meetings: [
+        {
+          id: 'm1',
+          title: 'Northwind renewal pricing',
+          start: '2026-10-22T10:30:00',
+          end: '2026-10-22T11:30:00',
+        },
+      ],
+      agents: [
+        { id: 'a1', name: 'Pipeline digest', failed: true },
+        { id: 'a2', name: 'Cash watch', failed: true },
+      ] as AgentIndexRow[],
+      needs: [{ title: 'Cash watch', action: { label: 'See why', href: '#' } }],
+    }
+    const out = personalSuggestions({ pins: [], results: [], day, now })
+    expect(out.map((s) => s.label)).toEqual([
+      'What’s blocking the Tailspin credit note?',
+      'Brief me for Northwind renewal pricing',
+      'Why did Pipeline digest fail?',
+    ])
+    expect(out[1]?.reason).toMatch(/^Meeting at /)
+    const later = personalSuggestions({
+      pins: [],
+      results: [],
+      day: {
+        ...day,
+        needs: [{ title: 'Pipeline digest', action: { label: 'See why', href: '#' } }],
+      },
+      now: new Date('2026-10-22T16:00:00'),
+    })
+    expect(later.map((s) => s.label)).toEqual([
+      'What’s blocking the Tailspin credit note?',
+      'Why did Cash watch fail?',
+    ])
   })
 
   it('drops the report question once any recent chat already asked it', () => {

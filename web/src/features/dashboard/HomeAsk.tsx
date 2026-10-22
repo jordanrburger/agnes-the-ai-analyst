@@ -12,6 +12,7 @@ import {
   dayOrder,
   isResumableChat,
   personalSuggestions,
+  type DaySignals,
   type LastChat,
 } from './model'
 
@@ -77,10 +78,12 @@ export function Composer({
   brand,
   client,
   summary,
+  day,
 }: {
   brand: string
   client: ReturnType<typeof homeDashboardApi>
   summary: HomeSummary
+  day?: DaySignals
 }) {
   const [value, setValue] = useState('')
   const [asking, setAsking] = useState(false)
@@ -140,6 +143,7 @@ export function Composer({
     pins: pins.data?.pins ?? [],
     results: agentResults(summary.schedules),
     chats: chats.data ?? [],
+    day,
   })
   const fallback: AskSuggestion[] = dayOrder(generic.data ?? []).map((item) => ({
     id: item.id,

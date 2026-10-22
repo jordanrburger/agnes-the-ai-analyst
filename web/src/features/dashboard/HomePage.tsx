@@ -21,7 +21,14 @@ import { connectionGroup, type DayGroup } from './dayModel'
 import { useNeedsYou } from './needsYouSource'
 import { dayLine } from './dayLine'
 import type { ApiClient } from '../../api/client'
-import { agentResults, newForYou, recentArtifacts, seesNoData, todayRuns } from './model'
+import {
+  agentResults,
+  newForYou,
+  recentArtifacts,
+  seesNoData,
+  todayRuns,
+  type DaySignals,
+} from './model'
 import { InboxMark } from '../notifications/InboxMark'
 import { CustomizeLink, TodaySources } from './HomeCustomize'
 import { Tiles } from './Tiles'
@@ -83,6 +90,26 @@ export function useNoData(client: Client, summary: HomeSummary): boolean {
     staleTime: 5 * 60_000,
   })
   return seesNoData({ summary, pins: pins.data?.pins, tables: tables.data })
+}
+
+export function daySignals(
+  home: ReturnType<typeof useHomeSummary>,
+  layout: HomeLayout,
+): DaySignals {
+  const meeting = dayGroups(home.summary, layout)[0]
+  const tasks = tasksGroup(home.summary)
+  return {
+    meetings:
+      meeting?.state === 'ready'
+        ? meeting.items.flatMap((item) => (item.kind === 'meeting' ? [item] : []))
+        : [],
+    tasks:
+      tasks.state === 'ready'
+        ? tasks.items.flatMap((item) => (item.kind === 'task' ? [item] : []))
+        : [],
+    agents: home.summary.agents,
+    needs: home.needs.group.items,
+  }
 }
 
 export function TodayLine({

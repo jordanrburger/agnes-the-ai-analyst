@@ -1,4 +1,4 @@
-import { daysFrom, keepAcronyms, relativeAgo, toDate } from '../../patterns'
+import { clock, daysFrom, keepAcronyms, relativeAgo, toDate } from '../../patterns'
 import { needsAttention } from '../agent-schedules/attention'
 import type { ScheduleRow } from '../agent-schedules/types'
 import { agentStatusLabel, needsYou, type AgentIndexRow } from '../agents-list/model'
@@ -161,7 +161,7 @@ export interface PersonalSuggestion {
   href?: string
   reason: string
   tone: SuggestionTone
-  kind: 'number' | 'report'
+  kind: 'number' | 'report' | 'task' | 'meeting' | 'agent'
 }
 
 export interface LastChat {
@@ -195,55 +195,174 @@ export function sameQuestion(a: string, b: string): boolean {
   return x === y || (Math.min(x.length, y.length) >= 24 && (x.startsWith(y) || y.startsWith(x)))
 }
 
+export interface DaySignals {
+  meetings?: DayMeeting[]
+  tasks?: DayTask[]
+  agents?: AgentIndexRow[] | null
+  needs?: { title: string; action: DayAction }[]
+}
+
+export interface DayMeeting {
+  id: string
+  title: string
+  start: string
+  end?: string
+}
+
+export interface DayTask {
+  id: string
+  title: string
+  due?: string | null
+  status?: string
+}
+
+const SOON_MS = 3 * 60 * 60 * 1000
+
+const TASK_VERBS =
+  /^(approve|send|write|reconcile|move|review|fix|finish|update|prepare|draft|check|close|sign|file|book|submit|create|set up|follow up on)\s+(the\s+)?/i
+
+export function taskSubject(title: string): string {
+  const plain = title.trim().replace(/[.!?]+$/, '')
+  const match = TASK_VERBS.exec(plain)
+  if (!match || match[0].length >= plain.length) return `“${plain}”`
+  return `the ${plain.slice(match[0].length)}`
+}
+
+function pinQuestion(
+  pins: HomePin[],
+  tones: ('good' | 'bad' | 'neutral')[],
+): PersonalSuggestion | null {
+  const moves = pins.flatMap((pin) => {
+    if (!pin.available || !pin.last_value) return []
+    const { state } = tileView(pin.last_value)
+    if (state.kind !== 'ready' || !state.change) return []
+    const { movement, tone } = state.change
+    if ((movement !== 'up' && movement !== 'down') || !tones.includes(tone)) return []
+    const size = Number.parseFloat(
+      (/[\d.,]+/.exec(state.change.text)?.[0] ?? '0').replace(/,/g, ''),
+    )
+    return [{ pin, change: state.change, movement, size: Number.isFinite(size) ? size : 0 }]
+  })
+  const pick = moves.sort((a, b) => b.size - a.size)[0]
+  if (!pick) return null
+  const label = tileLabel(pick.pin.query_name, pick.pin.query_description)
+  return {
+    id: `number:${pick.pin.id}`,
+    kind: 'number',
+    label: numberQuestion(label, pick.change.text, pick.movement),
+    reason: `Your number · ${label}`,
+    tone: pick.change.tone === 'bad' ? 'bad' : 'violet',
+  }
+}
+
+function staleQuestion(pins: HomePin[]): PersonalSuggestion | null {
+  const pin = pins.find((p) => p.available && p.last_value && tileView(p.last_value).stale)
+  if (!pin) return null
+  const label = tileLabel(pin.query_name, pin.query_description)
+  return {
+    id: `stale:${pin.id}`,
+    kind: 'number',
+    label: `Why hasn’t ${subjectOf(label)} updated lately?`,
+    reason: `Your number · ${label}`,
+    tone: 'neutral',
+  }
+}
+
+function taskQuestion(tasks: DayTask[], now: Date): PersonalSuggestion | null {
+  const overdue = tasks
+    .filter((task) => {
+      const due = toDate(task.due)
+      return !!due && daysFrom(due, now) < 0
+    })
+    .sort((a, b) => Date.parse(a.due!) - Date.parse(b.due!))[0]
+  if (!overdue) return null
+  return {
+    id: `task:${overdue.id}`,
+    kind: 'task',
+    label: `What’s blocking ${taskSubject(overdue.title)}?`,
+    reason: 'Overdue task',
+    tone: 'bad',
+  }
+}
+
+function meetingQuestion(meetings: DayMeeting[], now: Date): PersonalSuggestion | null {
+  const at = now.getTime()
+  const next = meetings
+    .filter((m) => {
+      const start = toDate(m.start)?.getTime()
+      if (start === undefined) return false
+      const end = toDate(m.end)?.getTime() ?? start + 30 * 60 * 1000
+      return end > at && start - at <= SOON_MS
+    })
+    .sort((a, b) => Date.parse(a.start) - Date.parse(b.start))[0]
+  if (!next) return null
+  return {
+    id: `meeting:${next.id}`,
+    kind: 'meeting',
+    label: `Brief me for ${keepAcronyms(next.title.trim())}`,
+    reason: `Meeting at ${clock(toDate(next.start)!)}`,
+    tone: 'info',
+  }
+}
+
+function agentQuestion(
+  agents: AgentIndexRow[],
+  needs: { title: string; action: DayAction }[],
+): PersonalSuggestion | null {
+  const oneClick = new Set(needs.filter((n) => n.action.label === 'See why').map((n) => n.title))
+  const agent = agents.find((a) => a.failed && !oneClick.has(keepAcronyms(a.name)))
+  if (!agent) return null
+  return {
+    id: `agent:${agent.id}`,
+    kind: 'agent',
+    label: `Why did ${keepAcronyms(agent.name)} fail?`,
+    reason: 'Agent run failed',
+    tone: 'bad',
+  }
+}
+
+function reportQuestion(results: AgentResult[]): PersonalSuggestion | null {
+  const report = results[0]
+  if (!report) return null
+  const headline = reportHeadline(report.run.summary)
+  const name = report.schedule.name
+  const finding = headline ? unquote(withoutFigure(headline, keyFigure(headline))) : null
+  return {
+    id: `report:${report.run.id}`,
+    kind: 'report',
+    label: finding
+      ? `What’s behind “${finding}” in the ${name} report?`
+      : `What did the latest ${name} report find?`,
+    reason: `From ${name}`,
+    tone: 'good',
+  }
+}
+
 export function personalSuggestions({
   pins,
   results,
   chats = [],
+  day = {},
+  now = new Date(),
 }: {
   pins: HomePin[]
   results: AgentResult[]
   chats?: LastChat[]
+  day?: DaySignals
   now?: Date
 }): PersonalSuggestion[] {
-  const out: PersonalSuggestion[] = []
   const recent = chats.filter(isResumableChat)
   const asked = (label: string) => recent.some((chat) => sameQuestion(chat.title!, label))
-  const report = results[0]
-  if (report) {
-    const headline = reportHeadline(report.run.summary)
-    const name = report.schedule.name
-    const finding = headline ? unquote(withoutFigure(headline, keyFigure(headline))) : null
-    const label = finding
-      ? `What’s behind “${finding}” in the ${name} report?`
-      : `What did the latest ${name} report find?`
-    if (!asked(label))
-      out.push({
-        id: `report:${report.run.id}`,
-        kind: 'report',
-        label,
-        reason: `From ${name}`,
-        tone: 'good',
-      })
-  }
-  for (const pin of pins) {
-    if (!pin.available || !pin.last_value) continue
-    const { state } = tileView(pin.last_value)
-    const movement = state.kind === 'ready' ? state.change?.movement : undefined
-    if (state.kind !== 'ready' || !state.change) continue
-    if (movement !== 'up' && movement !== 'down') continue
-    const label = tileLabel(pin.query_name, pin.query_description)
-    const question = numberQuestion(label, state.change.text, movement)
-    if (asked(question)) break
-    out.push({
-      id: `number:${pin.id}`,
-      kind: 'number',
-      label: question,
-      reason: `Your number · ${label}`,
-      tone: 'violet',
-    })
-    break
-  }
-  return out
+  const urgent = pinQuestion(pins, ['bad']) ?? staleQuestion(pins)
+  const candidates = [
+    urgent,
+    taskQuestion(day.tasks ?? [], now),
+    meetingQuestion(day.meetings ?? [], now),
+    agentQuestion(day.agents ?? [], day.needs ?? []),
+    reportQuestion(results),
+    urgent ? null : pinQuestion(pins, ['good', 'neutral']),
+  ]
+  return candidates.filter((c): c is PersonalSuggestion => !!c && !asked(c.label))
 }
 
 const FIGURE = /^\s*([\d.,]+)\s?(%|pt)/
