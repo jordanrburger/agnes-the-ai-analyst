@@ -23,6 +23,7 @@ function DashboardRoute() {
   )
   const { layout, update } = useHomeLayout(bootstrap.user.id ?? '', remote)
   const [arranging, setArranging] = useState(false)
+  const [draft, setDraft] = useState<{ text: string; caret: number; at: number } | null>(null)
   const change = useCallback(
     (next: HomeLayout, message = 'Layout changed') => {
       const before = layout
@@ -77,6 +78,7 @@ function DashboardRoute() {
             client={client}
             summary={home.summary}
             day={daySignals(home, layout)}
+            draft={draft}
           />
         ) : undefined
       }
@@ -90,9 +92,21 @@ function DashboardRoute() {
         askHref={askHref}
         editing={arranging}
         onLayout={change}
+        userId={bootstrap.user.id ?? ''}
+        brand={brand}
+        onTrack={
+          bootstrap.user.can_chat !== false
+            ? (text) => setDraft({ text, caret: text.indexOf(' for me'), at: Date.now() })
+            : undefined
+        }
       />
       {arranging && (
-        <HomeArrangeBar onReset={() => change(DEFAULT_LAYOUT)} onDone={() => setArranging(false)} />
+        <HomeArrangeBar
+          layout={layout}
+          onLayout={change}
+          onReset={() => change(DEFAULT_LAYOUT)}
+          onDone={() => setArranging(false)}
+        />
       )}
     </LandingPage>
   )

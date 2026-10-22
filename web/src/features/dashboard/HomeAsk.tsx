@@ -82,13 +82,29 @@ export function Composer({
   client,
   summary,
   day,
+  draft,
 }: {
   brand: string
   client: ReturnType<typeof homeDashboardApi>
   summary: HomeSummary
   day?: DaySignals
+  draft?: { text: string; caret: number; at: number } | null
 }) {
   const [value, setValue] = useState('')
+  const box = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    if (!draft) return
+    setValue(draft.text)
+    const frame = requestAnimationFrame(() => {
+      const field = box.current?.querySelector<HTMLTextAreaElement>('textarea')
+      if (!field) return
+      field.scrollIntoView({ block: 'center', behavior: 'smooth' })
+      field.focus({ preventScroll: true })
+      const at = draft.caret >= 0 ? draft.caret : draft.text.length
+      field.setSelectionRange(at, at)
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [draft])
   const [asking, setAsking] = useState(false)
   const [files, setFiles] = useState<{ id: string; file: File; preview?: string }[]>([])
   const previews = useRef(new Set<string>())
@@ -167,42 +183,44 @@ export function Composer({
   const [shown, setShown] = useState<AskSuggestion[] | null>(null)
   if (!shown && !waiting) setShown([...personal, ...fallback].slice(0, PROMPTS_SHOWN))
   return (
-    <AskBar
-      label={`Ask ${brand}`}
-      placeholder={`Ask ${brand} anything…`}
-      value={value}
-      onChange={setValue}
-      onSend={send}
-      asking={asking}
-      suggestions={shown ?? []}
-      suggestionsLoading={shown ? 0 : PROMPTS_SHOWN}
-      addMenu={TOOLS.map((tool) => ({
-        id: tool.id,
-        label: tool.label,
-        hint: tool.hint,
-        icon: tool.icon,
-        accept: PICK_ACCEPT[tool.id],
-        onSelect: () => openChatTool(tool.id, value),
-      }))}
-      attachments={files.map((item) => ({
-        id: item.id,
-        name: item.file.name,
-        size: item.file.size,
-        type: item.file.type,
-        previewUrl: item.preview,
-      }))}
-      onFiles={addFiles}
-      onRemoveAttachment={(id) =>
-        setFiles((current) =>
-          current.filter((item) => {
-            if (item.id === id && item.preview) {
-              URL.revokeObjectURL(item.preview)
-              previews.current.delete(item.preview)
-            }
-            return item.id !== id
-          }),
-        )
-      }
-    />
+    <div ref={box} className="tw:contents">
+      <AskBar
+        label={`Ask ${brand}`}
+        placeholder={`Ask ${brand} anything…`}
+        value={value}
+        onChange={setValue}
+        onSend={send}
+        asking={asking}
+        suggestions={shown ?? []}
+        suggestionsLoading={shown ? 0 : PROMPTS_SHOWN}
+        addMenu={TOOLS.map((tool) => ({
+          id: tool.id,
+          label: tool.label,
+          hint: tool.hint,
+          icon: tool.icon,
+          accept: PICK_ACCEPT[tool.id],
+          onSelect: () => openChatTool(tool.id, value),
+        }))}
+        attachments={files.map((item) => ({
+          id: item.id,
+          name: item.file.name,
+          size: item.file.size,
+          type: item.file.type,
+          previewUrl: item.preview,
+        }))}
+        onFiles={addFiles}
+        onRemoveAttachment={(id) =>
+          setFiles((current) =>
+            current.filter((item) => {
+              if (item.id === id && item.preview) {
+                URL.revokeObjectURL(item.preview)
+                previews.current.delete(item.preview)
+              }
+              return item.id !== id
+            }),
+          )
+        }
+      />
+    </div>
   )
 }

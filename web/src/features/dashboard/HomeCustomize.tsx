@@ -1,9 +1,45 @@
 import { Button, Popover } from '@keboola/design'
-import { Check, LayoutDashboard, RotateCcw, SlidersHorizontal } from '@keboola/design/icons'
-import { LandingArrangeBar, LandingToggles } from '../../patterns'
+import {
+  Bell,
+  CalendarDays,
+  ChartLine,
+  Check,
+  FileText,
+  Inbox,
+  LayoutDashboard,
+  LayoutTemplate,
+  ListChecks,
+  Plus,
+  RotateCcw,
+  SlidersHorizontal,
+} from '@keboola/design/icons'
+import type { ReactNode } from 'react'
+import { LandingArrangeBar, LandingArrangeMenu, LandingToggles } from '../../patterns'
 import { usePointerOpen } from '../../patterns/triggerFocus'
 import type { ConnectionSource } from '../my-connections/api'
-import { todaySources, toggled, type HomeLayout } from './homeLayout'
+import {
+  LAYOUT_PRESETS,
+  presetOf,
+  sectionDescription,
+  sectionLabel,
+  sectionOn,
+  sectionOrder,
+  todaySources,
+  toggled,
+  withPreset,
+  type HomeLayout,
+  type HomeSection,
+  type LayoutPreset,
+} from './homeLayout'
+
+const SECTION_ICON: Record<HomeSection, ReactNode> = {
+  numbers: <ChartLine size={16} />,
+  needs: <Bell size={16} />,
+  today: <CalendarDays size={16} />,
+  tasks: <ListChecks size={16} />,
+  new: <Inbox size={16} />,
+  pickup: <FileText size={16} />,
+}
 
 export function CustomizeLink({ onClick }: { onClick: () => void }) {
   return (
@@ -49,12 +85,61 @@ export function TodaySources({
   )
 }
 
-export function HomeArrangeBar({ onReset, onDone }: { onReset: () => void; onDone: () => void }) {
+export function HomeArrangeBar({
+  layout,
+  onLayout,
+  onReset,
+  onDone,
+}: {
+  layout: HomeLayout
+  onLayout: (layout: HomeLayout, message?: string) => void
+  onReset: () => void
+  onDone: () => void
+}) {
+  const hidden = sectionOrder(layout).filter((key) => !sectionOn(layout, key))
+  const current = presetOf(layout)
   return (
     <LandingArrangeBar
       title="Arranging Home"
       hint="Drag sections and numbers by their handles, hide what you don’t need"
     >
+      <LandingArrangeMenu
+        label="Layouts"
+        heading="Start from a layout"
+        icon={<LayoutTemplate size={14} aria-hidden />}
+        options={LAYOUT_PRESETS.map((preset) => ({
+          key: preset.key,
+          label: preset.label,
+          description: preset.description,
+          current: preset.key === current,
+        }))}
+        onSelect={(key) => {
+          const preset = LAYOUT_PRESETS.find((p) => p.key === key)
+          onLayout(withPreset(layout, key as LayoutPreset), `${preset?.label ?? 'Layout'} applied`)
+        }}
+      />
+      <LandingArrangeMenu
+        add
+        keepFocus
+        label="Add section"
+        heading="Hidden sections"
+        empty="All sections are on Home"
+        icon={<Plus size={14} aria-hidden />}
+        count={hidden.length}
+        countLabel={`${hidden.length} hidden`}
+        options={hidden.map((key) => ({
+          key,
+          label: sectionLabel(key),
+          description: sectionDescription(key),
+          icon: SECTION_ICON[key],
+        }))}
+        onSelect={(key) =>
+          onLayout(
+            toggled(layout, `section:${key}`, true),
+            `${sectionLabel(key as HomeSection)} shown`,
+          )
+        }
+      />
       <Button variant="invisible" size="small" aria-label="Reset layout" onClick={onReset}>
         <RotateCcw size={14} aria-hidden />
         <span className="landing-arrange-bar__label">Reset</span>

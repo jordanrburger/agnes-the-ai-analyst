@@ -24,14 +24,96 @@ export const SECTION_WIDTH: Record<HomeSection, SectionWidth> = {
   pickup: 'full',
 }
 
-export const HOME_SECTIONS: { key: HomeSection; label: string }[] = [
-  { key: 'numbers', label: 'Your numbers' },
-  { key: 'needs', label: 'Needs you' },
-  { key: 'today', label: 'Today' },
-  { key: 'tasks', label: 'Tasks' },
-  { key: 'new', label: 'New for you' },
-  { key: 'pickup', label: 'Recent artifacts' },
+export const HOME_SECTIONS: { key: HomeSection; label: string; description: string }[] = [
+  { key: 'numbers', label: 'Your numbers', description: 'Live numbers you pinned from artifacts' },
+  {
+    key: 'needs',
+    label: 'Needs you',
+    description: 'Approvals, failed runs and questions waiting on you',
+  },
+  { key: 'today', label: 'Today', description: 'Your meetings and agent runs for today' },
+  { key: 'tasks', label: 'Tasks', description: 'Your open tasks from Linear' },
+  { key: 'new', label: 'New for you', description: 'Unread updates from your Inbox' },
+  { key: 'pickup', label: 'Recent artifacts', description: 'Artifacts you worked on recently' },
 ]
+
+export const sectionDescription = (key: HomeSection) =>
+  HOME_SECTIONS.find((section) => section.key === key)?.description ?? ''
+
+export type LayoutPreset = 'day' | 'numbers' | 'inbox'
+
+export const LAYOUT_PRESETS: {
+  key: LayoutPreset
+  label: string
+  description: string
+  order: HomeSection[]
+  widths: Record<HomeSection, SectionWidth>
+}[] = [
+  {
+    key: 'day',
+    label: 'My day',
+    description: 'Today and what needs you on top, then tasks and numbers',
+    order: ['today', 'needs', 'tasks', 'new', 'numbers', 'pickup'],
+    widths: {
+      today: 'half',
+      needs: 'half',
+      tasks: 'half',
+      new: 'half',
+      numbers: 'full',
+      pickup: 'full',
+    },
+  },
+  {
+    key: 'numbers',
+    label: 'Numbers first',
+    description: 'Your numbers and recent artifacts on top, the day below',
+    order: ['numbers', 'pickup', 'needs', 'today', 'tasks', 'new'],
+    widths: {
+      numbers: 'full',
+      pickup: 'full',
+      needs: 'half',
+      today: 'half',
+      tasks: 'half',
+      new: 'half',
+    },
+  },
+  {
+    key: 'inbox',
+    label: 'Inbox zero',
+    description: 'What needs you and what’s new first, everything else after',
+    order: ['needs', 'new', 'today', 'tasks', 'numbers', 'pickup'],
+    widths: {
+      needs: 'half',
+      new: 'half',
+      today: 'half',
+      tasks: 'half',
+      numbers: 'full',
+      pickup: 'full',
+    },
+  },
+]
+
+export function withPreset(layout: HomeLayout, key: LayoutPreset): HomeLayout {
+  const preset = LAYOUT_PRESETS.find((p) => p.key === key)
+  if (!preset) return layout
+  const sections = Object.fromEntries(
+    Object.entries(layout.sections).filter(([, on]) => on !== false),
+  )
+  let next: HomeLayout = { ...layout, sections, order: [...preset.order] }
+  delete next.widths
+  for (const section of preset.order) next = widened(next, section, preset.widths[section])
+  return next
+}
+
+export function presetOf(layout: HomeLayout): LayoutPreset | undefined {
+  if (HOME_SECTIONS.some(({ key }) => !sectionOn(layout, key))) return undefined
+  const order = sectionOrder(layout)
+  return LAYOUT_PRESETS.find(
+    (preset) =>
+      preset.order.every((key, i) => order[i] === key) &&
+      preset.order.every((key) => sectionWidth(layout, key) === preset.widths[key]),
+  )?.key
+}
 
 export const sectionLabel = (key: HomeSection) =>
   HOME_SECTIONS.find((section) => section.key === key)?.label ?? key

@@ -3,6 +3,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ConnectionSource } from '../my-connections/api'
 import {
   DEFAULT_LAYOUT,
+  LAYOUT_PRESETS,
+  presetOf,
+  withPreset,
   layoutKey,
   readLayout,
   readSync,
@@ -368,5 +371,22 @@ describe('home layout follows the account', () => {
     await act(async () => answer({ layout: { version: 1, ...moved }, updated_at: T2 }))
     await waitFor(() => expect(remote.save).toHaveBeenCalledTimes(1))
     expect(result.current.layout).toEqual({ ...moved, sections: { new: false } })
+  })
+})
+
+describe('layout presets', () => {
+  it('applies a preset, keeps Today sources and marks it as current', () => {
+    const start = toggled(toggled(DEFAULT_LAYOUT, 'section:new', false), 'runs', false)
+    const next = withPreset(start, 'inbox')
+    expect(sectionOrder(next).slice(0, 2)).toEqual(['needs', 'new'])
+    expect(sectionOn(next, 'new')).toBe(true)
+    expect(next.today).toEqual({ runs: false })
+    expect(presetOf(next)).toBe('inbox')
+    expect(presetOf(start)).toBeUndefined()
+  })
+
+  it('recognises each preset after it is applied', () => {
+    for (const preset of LAYOUT_PRESETS)
+      expect(presetOf(withPreset(DEFAULT_LAYOUT, preset.key))).toBe(preset.key)
   })
 })

@@ -1,5 +1,5 @@
-import { Button, ButtonInline } from '@keboola/design'
-import { ChartLine, Plus } from '@keboola/design/icons'
+import { Button, ButtonInline, Skeleton } from '@keboola/design'
+import { ChartLine, Check, Plus, Sparkles } from '@keboola/design/icons'
 import {
   useMutation,
   useQueries,
@@ -7,7 +7,7 @@ import {
   useQueryClient,
   type UseQueryResult,
 } from '@tanstack/react-query'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { ApiError } from '../../api/errors'
 import { apiErrorCode, humanError } from '../../api/errorMessages'
 import {
@@ -243,16 +243,68 @@ function PinnedTile({
   )
 }
 
+function useSeen<T extends Element>() {
+  const ref = useRef<T | null>(null)
+  const [seen, setSeen] = useState(typeof IntersectionObserver === 'undefined')
+  useEffect(() => {
+    const el = ref.current
+    if (seen || !el) return
+    const watch = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) setSeen(true)
+    })
+    watch.observe(el)
+    return () => watch.disconnect()
+  }, [seen])
+  return { ref, seen }
+}
+
+function CandidateValue({ client, candidate }: { client: Client; candidate: TileCandidate }) {
+  const { ref, seen } = useSeen<HTMLSpanElement>()
+  const data = useQuery({
+    queryKey: ['home-dashboard', 'tile', candidate.artifact_id, candidate.query_name],
+    queryFn: () => client.tileData(candidate.artifact_id, candidate.query_name),
+    enabled: seen,
+    staleTime: 60_000,
+    retry: false,
+  })
+  const view = data.data ? tileView(data.data) : null
+  const state = view?.state
+  return (
+    <span ref={ref} className="metric-candidate__value">
+      {!data.data && !data.isError ? (
+        <Skeleton className="metric-candidate__skeleton" />
+      ) : state?.kind === 'ready' ? (
+        <>
+          <span className="metric-candidate__figure">{state.value}</span>
+          {state.change?.short && (
+            <span className="metric-candidate__change" data-tone={state.change.tone}>
+              {state.change.short}
+            </span>
+          )}
+        </>
+      ) : (
+        <span className="metric-candidate__none">
+          {waitsForApproval(apiErrorCode(data.error)) ? 'Waiting for approval' : 'No value yet'}
+        </span>
+      )}
+    </span>
+  )
+}
+
 function AddTileDialog({
   open,
   client,
   full,
   onClose,
+  brand,
+  onTrack,
 }: {
   open: boolean
   client: Client
   full: boolean
   onClose: () => void
+  brand: string
+  onTrack?: (text: string) => void
 }) {
   const queryClient = useQueryClient()
   const [term, setTerm] = useState('')
@@ -273,11 +325,30 @@ function AddTileDialog({
   })
   const shown = useMemo(
     () =>
-      (candidates.data ?? []).filter((c) =>
-        matchesAllTerms([c.artifact_title ?? '', c.query_name, c.description ?? ''], term),
-      ),
+      (candidates.data ?? [])
+        .filter((c) =>
+          matchesAllTerms([c.artifact_title ?? '', c.query_name, c.description ?? ''], term),
+        )
+        .sort((a, b) => Number(a.pinned) - Number(b.pinned)),
     [candidates.data, term],
   )
+  const subject = term.trim()
+  const track =
+    onTrack && !full ? (
+      <ListRow
+        mark={
+          <span className="metric-candidate__ask" aria-hidden="true">
+            <Sparkles size={16} />
+          </span>
+        }
+        title={subject ? `Ask ${brand} to track “${subject}”…` : `Ask ${brand} to track a number…`}
+        sub="Describe it and it gets built with live data you can pin here"
+        onClick={() => {
+          onClose()
+          onTrack(subject ? `Track ${subject} for me` : 'Track  for me')
+        }}
+      />
+    ) : null
   return (
     <DialogShell
       open={open}
@@ -307,12 +378,18 @@ function AddTileDialog({
         ) : candidates.isError ? (
           <StateView state="failed" message="Numbers you can pin could not be loaded." />
         ) : candidates.data.length === 0 ? (
-          <StateView
-            state="empty"
-            message="No artifact you can open has live data yet. Ask Agnes to build a dashboard with live numbers, then pin them here."
-          />
+          <>
+            <StateView
+              state="empty"
+              message="No artifact you can open has live data yet. Numbers you can pin show up here."
+            />
+            {track}
+          </>
         ) : shown.length === 0 ? (
-          <StateView state="nothing_found" message="Nothing matches your search." />
+          <>
+            <StateView state="nothing_found" message="Nothing matches your search." />
+            {track}
+          </>
         ) : (
           <div className="tw:flex tw:flex-col tw:gap-1">
             {shown.map((c) => (
@@ -325,9 +402,13 @@ function AddTileDialog({
                 ]
                   .filter(Boolean)
                   .join(' · ')}
+                trailing={<CandidateValue client={client} candidate={c} />}
                 action={
                   c.pinned ? (
-                    <span className="tw:text-sm tw:text-muted-foreground">On Home</span>
+                    <span className="metric-candidate__on">
+                      <Check size={14} aria-hidden />
+                      On Home
+                    </span>
                   ) : (
                     <Button
                       variant="secondary"
@@ -342,6 +423,7 @@ function AddTileDialog({
                 }
               />
             ))}
+            {track && <div className="metric-candidate__track">{track}</div>}
           </div>
         )}
       </div>
@@ -376,11 +458,15 @@ export function Tiles({
   isAdmin = false,
   editing = false,
   results = [],
+  brand = 'Agnes',
+  onTrack,
 }: {
   client: Client
   isAdmin?: boolean
   editing?: boolean
   results?: AgentResult[]
+  brand?: string
+  onTrack?: (text: string) => void
 }) {
   const queryClient = useQueryClient()
   const [adding, setAdding] = useState(false)
@@ -612,6 +698,8 @@ export function Tiles({
         client={client}
         full={list.length >= limit}
         onClose={() => setAdding(false)}
+        brand={brand}
+        onTrack={onTrack}
       />
     </LandingSection>
   )

@@ -1,4 +1,4 @@
-import { Button } from '@keboola/design'
+import { Button, ButtonInline } from '@keboola/design'
 import type { ReactNode } from 'react'
 import { useQuery, type UseQueryResult } from '@tanstack/react-query'
 import {
@@ -16,6 +16,8 @@ import { PINS_KEY, type HomeSummary, type homeDashboardApi } from './api'
 import { authorizeHref } from '../my-connections/ConnectionCard'
 import type { ConnectionSource } from '../my-connections/api'
 import { toolHref } from '../my-connections/toolCard'
+import { toast } from '../../patterns/toast'
+import { movedOrder, urgentSections, useUrgentDay, type MovedUp } from './urgent'
 import { NeedsYouCard, TasksCard, TodayCard } from './YourDay'
 import { connectionGroup, type DayGroup } from './dayModel'
 import { useNeedsYou } from './needsYouSource'
@@ -231,6 +233,9 @@ export function HomeBlocks({
   askHref = '/library',
   editing = false,
   onLayout,
+  userId = '',
+  onTrack,
+  brand,
 }: {
   client: Client
   home: ReturnType<typeof useHomeSummary>
@@ -240,10 +245,23 @@ export function HomeBlocks({
   askHref?: string
   editing?: boolean
   onLayout?: (layout: HomeLayout, message?: string) => void
+  userId?: string
+  onTrack?: (text: string) => void
+  brand?: string
 }) {
   const now = new Date()
   const { summary } = home
   const noData = useNoData(client, summary)
+  const meetingGroup = dayGroups(summary, layout)[0]
+  const urgent = useUrgentDay(
+    userId,
+    urgentSections({
+      needs: home.needs.group.state === 'ready' ? home.needs.group.items : [],
+      meetings: meetingGroup?.state === 'ready' ? meetingGroup.items : [],
+      now,
+    }),
+    now,
+  )
   const pins = useQuery({ queryKey: PINS_KEY, queryFn: client.pins })
   const updates = useQuery({ queryKey: UPDATES_KEY, queryFn: client.updates })
   const artifacts = useQuery({ queryKey: RECENT_ARTIFACTS_KEY, queryFn: client.recentArtifacts })
@@ -279,6 +297,8 @@ export function HomeBlocks({
         isAdmin={isAdmin}
         editing={editing}
         results={summary.schedules ? agentResults(summary.schedules, now) : []}
+        onTrack={onTrack}
+        brand={brand}
       />
     ) : null,
     needs,
@@ -297,7 +317,49 @@ export function HomeBlocks({
     new: updates.isPending,
     pickup: artifacts.isPending,
   }
-  const items = sectionOrder(layout).flatMap((key) => {
+  const own = sectionOrder(layout).filter((key) => blocks[key])
+  const lifted = movedOrder(own, urgent.moved)
+  const flagged = new Map<HomeSection, MovedUp>(
+    urgent.moved
+      .filter(
+        (m) => lifted.indexOf(m.section) >= 0 && lifted.indexOf(m.section) < own.indexOf(m.section),
+      )
+      .map((m) => [m.section, m]),
+  )
+  const keep = (key: HomeSection) => {
+    urgent.setKept(true)
+    toast('Keeping your order today', '', {
+      id: 'home-urgent',
+      action: { label: 'Undo', onClick: () => urgent.setKept(false) },
+    })
+    requestAnimationFrame(() => {
+      const heading = document.querySelector<HTMLElement>(
+        `.landing-arrange__item[data-key="${key}"] :is(h2, h3)`,
+      )
+      if (!heading) return
+      heading.tabIndex = -1
+      heading.focus({ preventScroll: true })
+    })
+  }
+  const flag = (key: HomeSection) => {
+    const moved = flagged.get(key)
+    if (!moved) return undefined
+    return editing ? (
+      <>
+        <span className="landing-arrange__flag-label">Moved up today</span>
+        <span>because {moved.reason}. Here it stays in your order.</span>
+      </>
+    ) : (
+      <>
+        <span className="landing-arrange__flag-label">Moved up today</span>
+        <span>{moved.reason}</span>
+        <ButtonInline color="link" onClick={() => keep(key)}>
+          Keep my order
+        </ButtonInline>
+      </>
+    )
+  }
+  const items = (editing ? own : lifted).flatMap((key) => {
     const node = blocks[key]
     if (!node) return []
     return [
@@ -306,6 +368,7 @@ export function HomeBlocks({
         label: sectionLabel(key),
         width: sectionWidth(layout, key),
         node,
+        note: flag(key),
         loading: loading[key],
         tools:
           key === 'today' && onLayout ? (
@@ -342,15 +405,6 @@ export function HomeBlocks({
               onLayout(
                 toggled(layout, `section:${key}`, false),
                 `${sectionLabel(key as HomeSection)} hidden`,
-              )
-          : undefined
-      }
-      onShow={
-        onLayout
-          ? (key) =>
-              onLayout(
-                toggled(layout, `section:${key}`, true),
-                `${sectionLabel(key as HomeSection)} shown`,
               )
           : undefined
       }
