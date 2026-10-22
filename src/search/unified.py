@@ -345,12 +345,23 @@ def unified_search(
     # Same cap and the same pre-filtered-by-the-caller contract as metrics.
     buckets.append(_plugin_scores(query, plugins or [])[:_sem_cap] if plugins else [])
 
+    from src.ingest.retrieval import relevance_floor_enabled
+
     glossary_hits: List[Dict[str, Any]] = []
     if glossary_visible is None:
         glossary_rows = _glossary_search(query, limit=k)
     else:
         glossary_rows = _glossary_search_visible(query, k, glossary_visible)
+    glossary_terms = _content_terms(query)
+    keep_source_scores = relevance_floor_enabled()
     for rank, g in enumerate(glossary_rows[:_sem_cap]):
+        glossary_score = 1.0 / (1 + rank)
+        if keep_source_scores:
+            haystack = set(_tokenize(f"{g.get('term', '')} {_plain(g, 'definition')}"))
+            overlap = len(glossary_terms & haystack)
+            if not overlap:
+                continue
+            glossary_score = overlap / len(glossary_terms)
         glossary_hits.append(
             {
                 "type": "glossary",
@@ -364,7 +375,7 @@ def unified_search(
                 # through the MCP `search` tool. Flatten before truncating, or
                 # the cut lands mid-tag.
                 "definition": _plain(g, "definition")[:280],
-                "score": 1.0 / (1 + rank),
+                "score": glossary_score,
             }
         )
     buckets.append(glossary_hits)
@@ -394,9 +405,6 @@ def unified_search(
             keep = {id(h) for h in named[:_sem_cap]}
             buckets[0] = [h for h in buckets[0] if h.get("matched_on") != "filename" or id(h) in keep]
 
-    from src.ingest.retrieval import relevance_floor_enabled
-
-    keep_source_scores = relevance_floor_enabled()
     merged: List[Dict[str, Any]] = []
     for bucket in buckets:
         if keep_source_scores:

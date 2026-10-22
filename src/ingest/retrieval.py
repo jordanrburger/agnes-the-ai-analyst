@@ -421,6 +421,7 @@ def rank_chunks(
     *,
     k: int = 10,
     q_vec: Any = _Q_VEC_UNSET,
+    relevance_floor: bool | None = None,
 ) -> tuple[list[tuple[float, dict[str, Any]]], str]:
     """Score+rank a candidate chunk set (the #756 hybrid pipeline).
 
@@ -468,7 +469,7 @@ def rank_chunks(
     # Keep only candidates with a real signal (raw, not normalized — the
     # degenerate all-zero-becomes-uniform case in `_minmax_normalize` must
     # never resurrect a chunk with no actual lexical or vector match).
-    if relevance_floor_enabled():
+    if relevance_floor_enabled() if relevance_floor is None else relevance_floor:
         content_terms = q_terms - _QUERY_STOP_TOKENS
         lex_content = _lexical_scores(content_terms, texts)
         min_lexical = _float_setting("min_lexical", _DEFAULT_MIN_LEXICAL)

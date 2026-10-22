@@ -532,3 +532,16 @@ def test_relevance_floor_keeps_each_hits_own_score_and_ignores_question_words(mo
     )
     scores = {h["name"]: h["score"] for h in two if h["type"] == "table"}
     assert 0.0 < scores["orders"] < scores["web_sessions"]
+
+
+def test_relevance_floor_scores_a_glossary_hit_by_term_overlap(monkeypatch):
+    from src.ingest import retrieval
+    from src.search import unified
+
+    monkeypatch.setattr(retrieval, "relevance_floor_enabled", lambda: True)
+    monkeypatch.setattr(unified, "_chunk_search", lambda scope, query, k=10: [])
+    monkeypatch.setattr(unified, "_glossary_search", _fake_glossary)
+    partial = unified.unified_search("recurring churn", scope=collection_scope([]), tables=[])
+    assert [h["score"] for h in partial if h["type"] == "glossary"] == [0.5]
+    none = unified.unified_search("sourdough bread", scope=collection_scope([]), tables=[])
+    assert not [h for h in none if h["type"] == "glossary"]
