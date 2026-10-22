@@ -6,7 +6,7 @@ import {
   LandingBoard,
   LandingCard,
   LandingCardGrid,
-  LandingCustomize,
+  LandingToggles,
   LandingEmpty,
   LandingGroup,
   LandingList,
@@ -14,6 +14,7 @@ import {
   LandingArtifacts,
   LandingRunRow,
   LandingSection,
+  LandingSkeletonRows,
 } from './LandingPage'
 import { MetricTile, MetricTileAdd, MetricTileGrid, MetricTileSuggested } from './MetricTile'
 import { Note } from './Note'
@@ -233,40 +234,42 @@ export const Board: Story = {
   },
 }
 
-export const Customize: Story = {
+export const Toggles: Story = {
   args: {
     children: (
-      <LandingCustomize
-        open
-        onOpenChange={() => undefined}
-        title="Customize Home"
-        onToggle={() => undefined}
-        groups={[
-          {
-            title: 'Sections',
-            items: [
-              { key: 'numbers', label: 'Your numbers', checked: true },
-              { key: 'needs', label: 'Needs you', checked: true },
-              { key: 'today', label: 'Today', checked: false },
-            ],
-          },
-          {
-            title: 'Show in Today',
-            description: 'Only you see these.',
-            items: [
-              { key: 'runs', label: 'Agent runs', checked: true },
-              { key: 'meeting', label: 'Meetings · Google Calendar', checked: true },
-              {
-                key: 'more:slack',
-                label: 'Messages · Slack',
-                description: 'Coming with Slack',
-                checked: false,
-                disabled: true,
-              },
-            ],
-          },
-        ]}
-      />
+      <div style={{ maxWidth: 320 }}>
+        <LandingToggles
+          label="Show in Today"
+          onToggle={() => undefined}
+          items={[
+            { key: 'runs', label: 'Agent runs', checked: true },
+            { key: 'meeting', label: 'Meetings · Google Calendar', checked: true },
+            {
+              key: 'more:slack',
+              label: 'Messages · Slack',
+              description: 'Coming with Slack',
+              checked: false,
+              disabled: true,
+            },
+          ]}
+        />
+      </div>
+    ),
+  },
+}
+
+export const EmptyAndLoadingCards: Story = {
+  args: {
+    children: (
+      <div style={{ display: 'grid', gap: 16, maxWidth: 560 }}>
+        <LandingCard
+          title="New for you"
+          link={{ label: 'Inbox', href: '#' }}
+          empty="You’re caught up"
+        />
+        <LandingCard title="Needs you" loading />
+        <LandingSkeletonRows rows={2} />
+      </div>
     ),
   },
 }

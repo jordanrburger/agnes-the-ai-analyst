@@ -1,3 +1,4 @@
+import { Skeleton } from '@keboola/design'
 import { Sparkles } from '@keboola/design/icons'
 import { useRef, useState } from 'react'
 import { AppLink } from './AppLink'
@@ -23,6 +24,7 @@ export interface AskBarProps {
   onSend: (text: string) => void
   asking?: boolean
   suggestions?: AskSuggestion[]
+  suggestionsLoading?: number
   addMenu?: ComposerMenuItem[]
   attachments?: ComposerAttachment[]
   onFiles?: (files: File[]) => void
@@ -55,6 +57,7 @@ export function AskBar({
   onSend,
   asking = false,
   suggestions = [],
+  suggestionsLoading = 0,
   addMenu,
   attachments = [],
   onFiles,
@@ -104,7 +107,17 @@ export function AskBar({
         attachments={attachments}
         onRemoveAttachment={onRemoveAttachment}
       />
-      {suggestions.length > 0 && (
+      {suggestionsLoading > 0 && (
+        <div className="ask-bar__prompts" aria-busy="true" aria-label="Loading suggestions">
+          {Array.from({ length: suggestionsLoading }, (_, i) => (
+            <span key={i} className="ask-prompt" data-skeleton="">
+              <Skeleton className="ask-prompt__skeleton-line" />
+              <Skeleton className="ask-prompt__skeleton-reason" />
+            </span>
+          ))}
+        </div>
+      )}
+      {suggestionsLoading === 0 && suggestions.length > 0 && (
         <div className="ask-bar__prompts" role="group" aria-label="Suggestions">
           {suggestions.map((s) =>
             s.href ? (

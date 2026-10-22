@@ -10,7 +10,8 @@ import { describe, expect, it, vi } from 'vitest'
 import { AskBar } from './AskBar'
 import {
   LandingArtifacts,
-  LandingCustomize,
+  LandingCard,
+  LandingToggles,
   LandingEmpty,
   LandingList,
   LandingRunRow,
@@ -130,38 +131,49 @@ describe('AskBar suggestions', () => {
   })
 })
 
-describe('LandingCustomize', () => {
-  it('lists each group’s switches and reports a change by key', async () => {
+describe('LandingToggles and LandingCard', () => {
+  it('lists switches and reports a change by key', () => {
     const onToggle = vi.fn()
     render(
-      <LandingCustomize
-        open
-        onOpenChange={() => undefined}
-        title="Customize Home"
+      <LandingToggles
+        label="Show in Today"
         onToggle={onToggle}
-        groups={[
-          { title: 'Sections', items: [{ key: 'today', label: 'Today', checked: true }] },
+        items={[
+          { key: 'runs', label: 'Agent runs', checked: true },
           {
-            title: 'Show in Today',
-            items: [
-              {
-                key: 'more:slack',
-                label: 'Messages · Slack',
-                description: 'Coming with Slack',
-                checked: false,
-                disabled: true,
-              },
-            ],
+            key: 'more:slack',
+            label: 'Messages · Slack',
+            description: 'Coming with Slack',
+            checked: false,
+            disabled: true,
           },
         ]}
       />,
     )
-    const today = await screen.findByRole('switch', { name: 'Today' })
-    expect(today).toBeChecked()
-    fireEvent.click(today)
-    expect(onToggle).toHaveBeenCalledWith('today', false)
+    const runs = screen.getByRole('switch', { name: 'Agent runs' })
+    expect(runs).toBeChecked()
+    fireEvent.click(runs)
+    expect(onToggle).toHaveBeenCalledWith('runs', false)
     expect(screen.getByRole('switch', { name: 'Messages · Slack' })).toBeDisabled()
     expect(screen.getByText('Coming with Slack')).toBeInTheDocument()
+  })
+
+  it('folds an empty card into one line and shows skeleton rows while loading', () => {
+    const { container, rerender } = render(
+      <LandingCard title="New for you" empty="You’re caught up">
+        <p>Row</p>
+      </LandingCard>,
+    )
+    expect(screen.getByText('You’re caught up')).toBeInTheDocument()
+    expect(screen.queryByText('Row')).toBeNull()
+    expect(container.querySelector('.landing-card--strip')).not.toBeNull()
+    rerender(
+      <LandingCard title="New for you" empty="You’re caught up" loading>
+        <p>Row</p>
+      </LandingCard>,
+    )
+    expect(screen.getByLabelText('Loading')).toBeInTheDocument()
+    expect(container.querySelector('.landing-card--strip')).toBeNull()
   })
 })
 
@@ -188,5 +200,26 @@ describe('MetricTile Why', () => {
       expect(why(label)).toBeInTheDocument()
       expect(why(label)).not.toHaveAttribute('data-quiet')
     }
+  })
+})
+
+describe('MetricTile anatomy', () => {
+  it('keeps the short change for narrow tiles and shows a failed refresh with its action', () => {
+    render(
+      <MetricTile
+        label="Revenue"
+        state={{
+          kind: 'ready',
+          value: '€1.2M',
+          change: { movement: 'up', tone: 'good', text: '8.0% vs previous', short: '+8.0%' },
+        }}
+        stale
+        problem={{ text: 'Couldn’t refresh', action: <button type="button">Retry</button> }}
+      />,
+    )
+    expect(screen.getByText('8.0% vs previous')).toBeInTheDocument()
+    expect(screen.getByText('+8.0%')).toHaveAttribute('aria-hidden', 'true')
+    expect(screen.getByText('Couldn’t refresh')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
   })
 })

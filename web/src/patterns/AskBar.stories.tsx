@@ -19,7 +19,7 @@ const meta = {
       },
       {
         id: 'b',
-        label: 'Why did pipeline coverage drop to 3.1×?',
+        label: 'Why is pipeline coverage down to 3.1×?',
         reason: 'Your number · Pipeline coverage',
         tone: 'violet',
       },
@@ -38,3 +38,5 @@ export const Typed: Story = { args: { value: 'How did SG&A compare to plan last 
 export const Asking: Story = {
   args: { value: 'How did SG&A compare to plan last month?', asking: true },
 }
+
+export const LoadingSuggestions: Story = { args: { suggestionsLoading: 3 } }

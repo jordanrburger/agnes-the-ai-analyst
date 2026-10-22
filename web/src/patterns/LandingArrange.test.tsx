@@ -34,10 +34,41 @@ describe('LandingArrange', () => {
     expect(onWidth).toHaveBeenCalledWith('a', 'full')
   })
 
-  it('leaves room beside a lone half while arranging', () => {
+  it('lets a lone half fill its row and says so while arranging', () => {
     const { container } = render(
-      <LandingArrange label="Sections" items={[items[0]!, items[2]!]} editing />,
+      <LandingArrange label="Sections" items={[items[0]!, items[2]!]} editing onWidth={vi.fn()} />,
     )
-    expect(container.querySelector('.landing-arrange__room')).not.toBeNull()
+    expect(container.querySelector('[data-span="alone"]')).not.toBeNull()
+    expect(screen.getByText('Fills the row until another half joins')).toBeInTheDocument()
+    expect(screen.getAllByRole('radio', { name: 'Half' })[0]).toBeChecked()
+  })
+
+  it('hides a section with its eye and shows hidden ones as chips', async () => {
+    const onHide = vi.fn()
+    const onShow = vi.fn()
+    render(
+      <LandingArrange
+        label="Sections"
+        items={items}
+        editing
+        hidden={[{ key: 'd', label: 'Tasks' }]}
+        onHide={onHide}
+        onShow={onShow}
+      />,
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Hide Today' }))
+    expect(onHide).toHaveBeenCalledWith('b')
+    await userEvent.click(screen.getByRole('button', { name: 'Show Tasks' }))
+    expect(onShow).toHaveBeenCalledWith('d')
+  })
+
+  it('announces a keyboard move and says when a section is already first', async () => {
+    render(<LandingArrange label="Sections" items={items} editing onReorder={vi.fn()} />)
+    screen.getByRole('button', { name: 'Move Today' }).focus()
+    await userEvent.keyboard('{ArrowUp}')
+    expect(screen.getByText('Today moved to 1 of 3')).toBeInTheDocument()
+    screen.getByRole('button', { name: 'Move Needs you' }).focus()
+    await userEvent.keyboard('{ArrowUp}')
+    expect(screen.getByText('Needs you is already first')).toBeInTheDocument()
   })
 })

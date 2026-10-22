@@ -15,6 +15,12 @@ export interface MetricChange {
   movement: MetricMovement
   tone: MetricTone
   text: string
+  short?: string
+}
+
+export interface MetricProblem {
+  text: string
+  action?: ReactNode
 }
 
 export interface MetricCount {
@@ -32,7 +38,13 @@ export type MetricTileState =
       note?: ReactNode
     }
   | { kind: 'loading' }
-  | { kind: 'unavailable'; title: string; message: ReactNode; action?: ReactNode }
+  | {
+      kind: 'unavailable'
+      title: string
+      message?: ReactNode
+      action?: ReactNode
+      last?: string
+    }
 
 export interface MetricTileProps {
   label: string
@@ -42,6 +54,7 @@ export interface MetricTileProps {
   stale?: boolean
   menu?: OverflowMenuItem[]
   onAsk?: () => void
+  problem?: MetricProblem
 }
 
 const COUNT_MS = 700
@@ -132,47 +145,94 @@ function Spark({ values }: { values: number[] }) {
   )
 }
 
-function Ready({ state }: { state: Extract<MetricTileState, { kind: 'ready' }> }) {
+function Trend({
+  spark,
+  note,
+  problem,
+}: {
+  spark?: number[]
+  note?: ReactNode
+  problem?: MetricProblem
+}) {
+  return (
+    <div className="metric-tile__trend" data-problem={problem ? '' : undefined}>
+      {problem ? (
+        <p className="metric-tile__problem">
+          <span className="metric-tile__problem-text" title={problem.text}>
+            {problem.text}
+          </span>
+          {problem.action}
+        </p>
+      ) : spark && spark.length > 1 ? (
+        <Spark values={spark} />
+      ) : note ? (
+        <p className="metric-tile__why">{note}</p>
+      ) : null}
+    </div>
+  )
+}
+
+function Ready({
+  state,
+  problem,
+}: {
+  state: Extract<MetricTileState, { kind: 'ready' }>
+  problem?: MetricProblem
+}) {
   const shown = useCountUp(state.count, state.value)
   const flat = state.change?.movement === 'flat'
   return (
     <>
       <div className="metric-tile__top">
         <p className="metric-tile__value">{shown}</p>
-        {state.change && <Change change={state.change} />}
       </div>
-      {state.spark && state.spark.length > 1 && !flat && <Spark values={state.spark} />}
-      {state.note && <p className="metric-tile__why">{state.note}</p>}
+      <div className="metric-tile__chips">{state.change && <Change change={state.change} />}</div>
+      <Trend spark={flat ? undefined : state.spark} note={state.note} problem={problem} />
     </>
   )
 }
 
-function Body({ state }: { state: MetricTileState }) {
+function Body({ state, problem }: { state: MetricTileState; problem?: MetricProblem }) {
   if (state.kind === 'loading')
     return (
-      <div className="metric-tile__top" aria-busy="true">
-        <Skeleton className="metric-tile__skeleton-value" />
-      </div>
+      <>
+        <div className="metric-tile__top" aria-busy="true">
+          <Skeleton className="metric-tile__skeleton-value" />
+        </div>
+        <div className="metric-tile__chips">
+          <Skeleton className="metric-tile__skeleton-chip" />
+        </div>
+        <div className="metric-tile__trend" />
+      </>
     )
   if (state.kind === 'unavailable')
     return (
       <div className="metric-tile__unavailable">
-        <p className="metric-tile__unavailable-title" title={textOf(state.message)}>
-          {state.title}
-        </p>
-        {state.action}
+        {state.last && <p className="metric-tile__value metric-tile__value--last">{state.last}</p>}
+        <p className="metric-tile__unavailable-title">{state.title}</p>
+        {state.message && <p className="metric-tile__unavailable-line">{state.message}</p>}
+        {state.action && <div className="metric-tile__unavailable-actions">{state.action}</div>}
       </div>
     )
-  return <Ready state={state} />
+  return <Ready state={state} problem={problem} />
 }
 
-const textOf = (node: ReactNode) => (typeof node === 'string' ? node : undefined)
-
 function Change({ change }: { change: MetricChange }) {
+  const short = change.short && change.short !== change.text ? change.short : undefined
   return (
-    <p className="metric-tile__change" data-tone={change.tone} title={change.text}>
+    <p
+      className="metric-tile__change"
+      data-tone={change.tone}
+      data-short={short ? '' : undefined}
+      title={change.text}
+    >
       <MovementIcon movement={change.movement} />
       <span className="metric-tile__change-text">{change.text}</span>
+      {short && (
+        <span className="metric-tile__change-short" aria-hidden="true">
+          {short}
+        </span>
+      )}
     </p>
   )
 }
@@ -188,16 +248,25 @@ function Freshness({ updated, stale }: { updated?: string | null; stale?: boolea
   )
 }
 
-export function MetricTile({ label, state, source, updated, stale, menu, onAsk }: MetricTileProps) {
+export function MetricTile({
+  label,
+  state,
+  source,
+  updated,
+  stale,
+  menu,
+  onAsk,
+  problem,
+}: MetricTileProps) {
   const ask = onAsk && state.kind === 'ready'
   return (
     <article className="metric-tile" data-state={state.kind} data-stale={stale ? '' : undefined}>
       <h3 className="metric-tile__label">{label}</h3>
-      <Body state={state} />
+      <Body state={state} problem={problem} />
       {(source || updated || stale || ask) && (
         <p className="metric-tile__foot">
           {source && (
-            <AppLink href={source.href} className="metric-tile__source">
+            <AppLink href={source.href} className="metric-tile__source" title={source.label}>
               {source.label}
             </AppLink>
           )}
@@ -225,8 +294,10 @@ export function MetricTile({ label, state, source, updated, stale, menu, onAsk }
 
 export function MetricTileGrid({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="metric-tile-grid" role="group" aria-label={label}>
-      {children}
+    <div className="metric-tile-frame">
+      <div className="metric-tile-grid" role="group" aria-label={label}>
+        {children}
+      </div>
     </div>
   )
 }
@@ -310,15 +381,32 @@ export function MetricTileSuggested({
       </span>
       <span className="metric-tile__top">
         <span className="metric-tile__value">{value}</span>
+      </span>
+      <span className="metric-tile__chips">
         {change && (
-          <span className="metric-tile__change" data-tone={change.tone} title={change.text}>
+          <span
+            className="metric-tile__change"
+            data-tone={change.tone}
+            data-short={change.short && change.short !== change.text ? '' : undefined}
+            title={change.text}
+          >
             <MovementIcon movement={change.movement} />
             <span className="metric-tile__change-text">{change.text}</span>
+            {change.short && change.short !== change.text && (
+              <span className="metric-tile__change-short" aria-hidden="true">
+                {change.short}
+              </span>
+            )}
           </span>
         )}
       </span>
+      <span className="metric-tile__trend" />
       <span className="metric-tile__foot">
-        {from && <span className="metric-tile__source">{from}</span>}
+        {from && (
+          <span className="metric-tile__source" title={from}>
+            {from}
+          </span>
+        )}
         <Freshness updated={at} stale={stale} />
       </span>
     </AppLink>

@@ -1,15 +1,18 @@
 import { createPortal } from 'react-dom'
-import { GripVertical } from '@keboola/design/icons'
+import { Button } from '@keboola/design'
+import { EyeOff, GripVertical, Plus } from '@keboola/design/icons'
 import {
   useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
   useState,
+  type CSSProperties,
   type KeyboardEvent,
   type PointerEvent,
   type ReactNode,
 } from 'react'
+import { IconButton } from './IconButton'
 import { Segmented } from './Segmented'
 import './LandingPage.css'
 
@@ -18,21 +21,34 @@ export type LandingWidth = 'half' | 'full'
 export interface LandingArrangeItem {
   key: string
   label: string
-  width: LandingWidth
+  width?: LandingWidth
   node: ReactNode
+  tools?: ReactNode
+  loading?: boolean
+}
+
+export interface LandingArrangeHidden {
+  key: string
+  label: string
 }
 
 export interface LandingArrangeProps {
   label: string
   items: LandingArrangeItem[]
   editing?: boolean
+  kind?: 'sections' | 'tiles'
+  hidden?: LandingArrangeHidden[]
+  trailing?: ReactNode
+  memory?: string
   onReorder?: (keys: string[]) => void
   onWidth?: (key: string, width: LandingWidth) => void
+  onHide?: (key: string) => void
+  onShow?: (key: string) => void
 }
 
 type Span = 'full' | 'half' | 'alone'
 
-export function arrangeSpans(widths: LandingWidth[], editing: boolean): Span[] {
+export function arrangeSpans(widths: LandingWidth[]): Span[] {
   const spans: Span[] = []
   for (let i = 0; i < widths.length; i++) {
     if (widths[i] !== 'half') {
@@ -44,7 +60,7 @@ export function arrangeSpans(widths: LandingWidth[], editing: boolean): Span[] {
       i++
       continue
     }
-    spans.push(editing ? 'alone' : 'full')
+    spans.push('alone')
   }
   return spans
 }
@@ -94,21 +110,74 @@ function scrollParent(el: HTMLElement | null): HTMLElement {
 const sameOrder = (a: string[], b: string[]) =>
   a.length === b.length && a.every((key, i) => key === b[i])
 
+const heightsKey = (memory: string) => `agnes.arrange.heights.${memory}`
+
+const sizeOf = (key: string, span: string) =>
+  `${key}:${span}:${typeof window === 'undefined' ? 0 : Math.round(window.innerWidth / 160)}`
+
+function readHeights(memory: string | undefined): Record<string, number> {
+  if (!memory) return {}
+  try {
+    const parsed = JSON.parse(localStorage.getItem(heightsKey(memory)) ?? '{}') as unknown
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+    return Object.fromEntries(
+      Object.entries(parsed).filter(
+        (entry): entry is [string, number] => typeof entry[1] === 'number',
+      ),
+    )
+  } catch {
+    return {}
+  }
+}
+
+function useHeights(memory: string | undefined) {
+  const heights = useRef<Record<string, number> | null>(null)
+  if (heights.current === null) heights.current = readHeights(memory)
+  const timer = useRef(0)
+  const remember = useCallback(
+    (size: string, height: number) => {
+      const known = heights.current ?? {}
+      if (!memory || Math.abs((known[size] ?? 0) - height) < 2) return
+      heights.current = { ...known, [size]: Math.round(height) }
+      window.clearTimeout(timer.current)
+      timer.current = window.setTimeout(() => {
+        try {
+          localStorage.setItem(heightsKey(memory), JSON.stringify(heights.current))
+        } catch {
+          return
+        }
+      }, 400)
+    },
+    [memory],
+  )
+  useEffect(() => () => window.clearTimeout(timer.current), [])
+  return { heights, remember }
+}
+
 export function LandingArrange({
   label,
   items,
   editing = false,
+  kind = 'sections',
+  hidden = [],
+  trailing,
+  memory,
   onReorder,
   onWidth,
+  onHide,
+  onShow,
 }: LandingArrangeProps) {
   const root = useRef<HTMLDivElement | null>(null)
   const nodes = useRef(new Map<string, HTMLDivElement>())
   const boxes = useRef(new Map<string, Box>())
   const drag = useRef<Drag | null>(null)
   const frame = useRef(0)
+  const reveal = useRef<string | null>(null)
   const [dragKey, setDragKey] = useState<string | null>(null)
   const [preview, setPreview] = useState<string[] | null>(null)
   const [said, setSaid] = useState('')
+  const { heights, remember } = useHeights(memory)
+  const tiles = kind === 'tiles'
 
   const keys = items.map((item) => item.key)
   const order = preview ?? keys
@@ -117,10 +186,9 @@ export function LandingArrange({
     const item = byKey.get(key)
     return item ? [item] : []
   })
-  const spans = arrangeSpans(
-    shown.map((item) => item.width),
-    editing,
-  )
+  const spans: Span[] = tiles
+    ? shown.map(() => 'half')
+    : arrangeSpans(shown.map((item) => item.width ?? 'full'))
 
   const place = useCallback(() => {
     const current = drag.current
@@ -190,7 +258,33 @@ export function LandingArrange({
     })
     boxes.current = next
     place()
+    const key = reveal.current
+    reveal.current = null
+    if (key) nodes.current.get(key)?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
   })
+
+  const loadingKeys = items
+    .filter((item) => item.loading)
+    .map((item) => item.key)
+    .join()
+  const shownKeys = keys.join()
+  useEffect(() => {
+    if (!memory || editing || typeof ResizeObserver === 'undefined') return
+    const loading = new Set(loadingKeys.split(','))
+    const watch = new ResizeObserver((entries) => {
+      entries.forEach((entry) => {
+        const item = (entry.target as HTMLElement).parentElement
+        const key = item?.dataset.key
+        if (!item || !key || loading.has(key)) return
+        remember(sizeOf(key, item.dataset.span ?? 'full'), item.offsetHeight)
+      })
+    })
+    nodes.current.forEach((el) => {
+      const body = el.querySelector<HTMLElement>(':scope > .landing-arrange__body')
+      if (body) watch.observe(body)
+    })
+    return () => watch.disconnect()
+  }, [memory, editing, loadingKeys, shownKeys, remember])
 
   useEffect(() => () => cancelAnimationFrame(frame.current), [])
 
@@ -223,7 +317,7 @@ export function LandingArrange({
     cancelAnimationFrame(frame.current)
     drag.current = null
     const el = nodes.current.get(current.key)
-    const final = preview ?? keys
+    const final = commit ? (preview ?? keys) : keys
     if (el) {
       const from = el.style.transform
       el.style.transform = ''
@@ -233,20 +327,35 @@ export function LandingArrange({
     setDragKey(null)
     setPreview(null)
     document.documentElement.removeAttribute('data-arranging')
+    const item = byKey.get(current.key)
     if (commit && !sameOrder(final, keys)) {
       onReorder?.(final)
-      const item = byKey.get(current.key)
       if (item)
         setSaid(`${item.label} moved to ${final.indexOf(current.key) + 1} of ${final.length}`)
-    }
+    } else if (!commit && item) setSaid(`${item.label} stays where it was`)
   }
+  const finishRef = useRef(finish)
+  finishRef.current = finish
+
+  useEffect(() => {
+    if (!dragKey) return
+    const cancel = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      event.stopPropagation()
+      finishRef.current(false)
+    }
+    window.addEventListener('keydown', cancel, true)
+    return () => window.removeEventListener('keydown', cancel, true)
+  }, [dragKey])
 
   const start = (key: string) => (event: PointerEvent<HTMLDivElement>) => {
     if (!editing || !onReorder || event.button !== 0) return
-    if ((event.target as HTMLElement).closest('.landing-arrange__width')) return
+    if ((event.target as HTMLElement).closest('.landing-arrange__control')) return
     const el = nodes.current.get(key)
     if (!el) return
     event.preventDefault()
+    event.stopPropagation()
     try {
       event.currentTarget.setPointerCapture(event.pointerId)
     } catch {
@@ -284,21 +393,20 @@ export function LandingArrange({
         : event.key === 'ArrowDown' || event.key === 'ArrowRight'
           ? 1
           : 0
-    if (event.key === 'Escape' && drag.current) {
-      event.preventDefault()
-      finish(false)
-      return
-    }
     if (!by) return
     event.preventDefault()
     const from = keys.indexOf(key)
     const to = from + by
-    if (from < 0 || to < 0 || to >= keys.length) return
+    const item = byKey.get(key)
+    if (from < 0 || to < 0 || to >= keys.length) {
+      if (item) setSaid(`${item.label} is already ${to < 0 ? 'first' : 'last'}`)
+      return
+    }
     const next = [...keys]
     next.splice(from, 1)
     next.splice(to, 0, key)
+    reveal.current = key
     onReorder(next)
-    const item = byKey.get(key)
     if (item) setSaid(`${item.label} moved to ${to + 1} of ${next.length}`)
   }
 
@@ -307,74 +415,122 @@ export function LandingArrange({
     else nodes.current.delete(key)
   }
 
+  const reserve = (item: LandingArrangeItem, span: Span): CSSProperties | undefined => {
+    if (!item.loading) return undefined
+    const known = heights.current?.[sizeOf(item.key, span)]
+    return known ? { minHeight: known } : undefined
+  }
+
   return (
     <div
-      ref={root}
-      className="landing-arrange"
-      role="group"
-      aria-label={label}
+      className={tiles ? 'landing-arrange metric-tile-frame' : 'landing-arrange'}
+      data-kind={kind}
       data-editing={editing ? '' : undefined}
       data-dragging={dragKey ? '' : undefined}
     >
-      {shown.flatMap((item, index) => {
-        const span = spans[index] ?? 'full'
-        const dragging = item.key === dragKey
-        return [
-          <div
-            key={item.key}
-            ref={nodeRef(item.key)}
-            className="landing-arrange__item"
-            data-span={span}
-            data-dragging={dragging ? '' : undefined}
-          >
-            {editing && (
-              <div
-                className="landing-arrange__bar"
-                onPointerDown={start(item.key)}
-                onPointerMove={move}
-                onPointerUp={() => finish(true)}
-                onPointerCancel={() => finish(false)}
-                onLostPointerCapture={() => finish(true)}
-              >
-                <button
-                  type="button"
-                  className="landing-arrange__grip"
-                  aria-label={`Move ${item.label}`}
-                  aria-keyshortcuts="ArrowUp ArrowDown"
-                  title="Drag to move, or use the arrow keys"
-                  onKeyDown={step(item.key)}
+      <div
+        ref={root}
+        className={tiles ? 'landing-arrange__grid metric-tile-grid' : 'landing-arrange__grid'}
+        role="group"
+        aria-label={label}
+      >
+        {shown.map((item, index) => {
+          const span = spans[index] ?? 'full'
+          const dragging = item.key === dragKey
+          return (
+            <div
+              key={item.key}
+              ref={nodeRef(item.key)}
+              className="landing-arrange__item"
+              data-key={item.key}
+              data-span={span}
+              data-dragging={dragging ? '' : undefined}
+              style={reserve(item, span)}
+            >
+              {editing && (
+                <div
+                  className="landing-arrange__bar"
+                  onPointerDown={start(item.key)}
+                  onPointerMove={move}
+                  onPointerUp={() => finish(true)}
+                  onPointerCancel={() => finish(false)}
+                  onLostPointerCapture={() => finish(true)}
                 >
-                  <GripVertical size={16} aria-hidden />
-                </button>
-                {onWidth && (
-                  <Segmented
-                    type="single"
-                    size="small"
-                    className="landing-arrange__width"
-                    aria-label={`${item.label} width`}
-                    value={item.width}
-                    onValueChange={(value: string) =>
-                      value && onWidth(item.key, value as LandingWidth)
-                    }
+                  <button
+                    type="button"
+                    className="landing-arrange__grip"
+                    aria-label={`Move ${item.label}`}
+                    aria-keyshortcuts={tiles ? 'ArrowLeft ArrowRight' : 'ArrowUp ArrowDown'}
+                    title="Drag to move, or use the arrow keys"
+                    onKeyDown={step(item.key)}
                   >
-                    <Segmented.Item value="half">Half</Segmented.Item>
-                    <Segmented.Item value="full">Full</Segmented.Item>
-                  </Segmented>
-                )}
+                    <GripVertical size={16} aria-hidden />
+                  </button>
+                  {!tiles && (
+                    <span className="landing-arrange__controls">
+                      {span === 'alone' && onWidth && (
+                        <span className="landing-arrange__note">
+                          Fills the row until another half joins
+                        </span>
+                      )}
+                      {item.tools && <span className="landing-arrange__control">{item.tools}</span>}
+                      {onWidth && (
+                        <Segmented
+                          type="single"
+                          size="small"
+                          className="landing-arrange__control landing-arrange__width"
+                          aria-label={`${item.label} width`}
+                          value={item.width ?? 'full'}
+                          onValueChange={(value: string) =>
+                            value && onWidth(item.key, value as LandingWidth)
+                          }
+                        >
+                          <Segmented.Item value="half">Half</Segmented.Item>
+                          <Segmented.Item value="full">Full</Segmented.Item>
+                        </Segmented>
+                      )}
+                      {onHide && (
+                        <span className="landing-arrange__control">
+                          <IconButton
+                            variant="invisible"
+                            size="icon-sm"
+                            label={`Hide ${item.label}`}
+                            onClick={() => onHide(item.key)}
+                          >
+                            <EyeOff size={16} aria-hidden />
+                          </IconButton>
+                        </span>
+                      )}
+                    </span>
+                  )}
+                </div>
+              )}
+              <div className="landing-arrange__body" aria-busy={item.loading ? true : undefined}>
+                {item.node}
               </div>
-            )}
-            <div className="landing-arrange__body">{item.node}</div>
-          </div>,
-          ...(span === 'alone'
-            ? [
-                <div key={`${item.key}:room`} className="landing-arrange__room" aria-hidden="true">
-                  Room for another half-width section
-                </div>,
-              ]
-            : []),
-        ]
-      })}
-      {dragKey && <DropSlot el={nodes.current.get(dragKey)} order={order.join()} />}
+            </div>
+          )
+        })}
+        {trailing}
+        {editing && onShow && hidden.length > 0 && (
+          <div className="landing-arrange__hidden" role="group" aria-label="Hidden sections">
+            <span className="landing-arrange__hidden-title">Hidden</span>
+            {hidden.map((section) => (
+              <Button
+                key={section.key}
+                variant="secondary"
+                size="small"
+                aria-label={`Show ${section.label}`}
+                onClick={() => onShow(section.key)}
+              >
+                <Plus size={14} aria-hidden />
+                {section.label}
+              </Button>
+            ))}
+          </div>
+        )}
+        {dragKey && <DropSlot el={nodes.current.get(dragKey)} order={order.join()} />}
+      </div>
       <span className="tw:sr-only" aria-live="polite">
         {said}
       </span>

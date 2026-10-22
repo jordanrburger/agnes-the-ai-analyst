@@ -1,12 +1,9 @@
-import { ButtonInline, Switch } from '@keboola/design'
-import { ArrowDown, ArrowUp, GripVertical } from '@keboola/design/icons'
-import { useEffect, useId, useRef, useState, type DragEvent, type ReactNode } from 'react'
+import { ButtonInline, Skeleton, Switch } from '@keboola/design'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { AppLink } from './AppLink'
 import { ArtifactCover, type ArtifactCoverKind } from './ArtifactCover'
 import { GlassIcon } from './GlassIcon'
-import { IconButton } from './IconButton'
 import { ListRow } from './ListRow'
-import { SidePanel, SidePanelSection } from './SidePanel'
 import { StateView } from './StateView'
 import { FINISHED_WORD, STATUS_WORDS } from './statusWords'
 import { Iridescence } from './motion'
@@ -78,7 +75,9 @@ export interface LandingCardProps {
   tint?: 'blue' | 'violet' | 'teal'
   count?: number
   link?: { label: string; href: string }
-  children: ReactNode
+  empty?: ReactNode
+  loading?: boolean
+  children?: ReactNode
 }
 
 const TINT_COLOUR = {
@@ -100,9 +99,12 @@ export function LandingCard({
   tint = 'blue',
   count,
   link,
+  empty,
+  loading = false,
   children,
 }: LandingCardProps) {
   const body = useRef<HTMLDivElement | null>(null)
+  const strip = empty !== undefined && empty !== null && empty !== false && !loading
   useEffect(() => {
     const el = body.current
     if (!el) return
@@ -110,6 +112,8 @@ export function LandingCard({
       const more = el.scrollHeight - el.clientHeight - el.scrollTop > 2
       if (more) el.setAttribute('data-more', '')
       else el.removeAttribute('data-more')
+      if (el.scrollTop > 2) el.setAttribute('data-scrolled', '')
+      else el.removeAttribute('data-scrolled')
     }
     mark()
     el.addEventListener('scroll', mark, { passive: true })
@@ -122,7 +126,22 @@ export function LandingCard({
       resize?.disconnect()
       changes?.disconnect()
     }
-  }, [])
+  }, [strip])
+  const linkNode = link && (
+    <AppLink href={link.href} className="landing-card__link">
+      {link.label}
+    </AppLink>
+  )
+  if (strip)
+    return (
+      <article id={id} className="landing-card landing-card--strip" data-plain="">
+        <header className="landing-card__head">
+          <h3 className="landing-card__title">{title}</h3>
+          <span className="landing-card__strip-note">{empty}</span>
+          {linkNode}
+        </header>
+      </article>
+    )
   return (
     <article id={id} className="landing-card" data-tint={tint} data-plain={icon ? undefined : ''}>
       <header className="landing-card__head">
@@ -139,16 +158,25 @@ export function LandingCard({
         )}
         <h3 className="landing-card__title">{title}</h3>
         {count ? <span className="landing-card__count">{count}</span> : null}
-        {link && (
-          <AppLink href={link.href} className="landing-card__link">
-            {link.label}
-          </AppLink>
-        )}
+        {linkNode}
       </header>
       <div ref={body} className="landing-card__body">
-        {children}
+        {loading ? <LandingSkeletonRows /> : children}
       </div>
     </article>
+  )
+}
+
+export function LandingSkeletonRows({ rows = 3 }: { rows?: number }) {
+  return (
+    <div className="landing-day__loading" aria-busy="true" aria-label="Loading">
+      {Array.from({ length: rows }, (_, i) => (
+        <div key={i} className="landing-day__skeleton">
+          <Skeleton className="landing-day__skeleton-mark" />
+          <Skeleton className="landing-day__skeleton-line" />
+        </div>
+      ))}
+    </div>
   )
 }
 
@@ -239,7 +267,30 @@ export interface LandingArtifact {
   meta?: string
 }
 
-export function LandingArtifacts({ label, items }: { label: string; items: LandingArtifact[] }) {
+export function LandingArtifacts({
+  label,
+  items,
+  loading = false,
+}: {
+  label: string
+  items: LandingArtifact[]
+  loading?: boolean
+}) {
+  if (loading)
+    return (
+      <ul className="landing-artifacts" aria-label={label} aria-busy="true">
+        {[0, 1, 2, 3].map((i) => (
+          <li key={i} className="landing-artifacts__item">
+            <span className="landing-artifact" data-skeleton="">
+              <Skeleton className="landing-artifact__media" />
+              <span className="landing-artifact__body">
+                <Skeleton className="landing-artifact__skeleton-line" />
+              </span>
+            </span>
+          </li>
+        ))}
+      </ul>
+    )
   if (items.length === 0) return null
   return (
     <ul className="landing-artifacts" aria-label={label}>
@@ -324,96 +375,22 @@ export interface LandingToggle {
   disabled?: boolean
 }
 
-export interface LandingToggleGroup {
-  title: string
-  description?: string
-  orderable?: boolean
-  items: LandingToggle[]
-}
-
-interface RowOrder {
-  index: number
-  count: number
-  onMove: (key: string, to: number) => void
-  dragging: boolean
-  over: boolean
-  onDragStart: (index: number) => void
-  onDragOver: (index: number) => void
-  onDrop: (index: number) => void
-  onDragEnd: () => void
-}
-
 function ToggleRow({
   item,
   onToggle,
-  order,
 }: {
   item: LandingToggle
   onToggle: (key: string, on: boolean) => void
-  order?: RowOrder
 }) {
   const id = useId()
-  const drag = order
-    ? {
-        draggable: true,
-        onDragStart: (event: DragEvent) => {
-          event.dataTransfer.effectAllowed = 'move'
-          event.dataTransfer.setData('text/plain', item.key)
-          order.onDragStart(order.index)
-        },
-        onDragOver: (event: DragEvent) => {
-          event.preventDefault()
-          order.onDragOver(order.index)
-        },
-        onDrop: (event: DragEvent) => {
-          event.preventDefault()
-          order.onDrop(order.index)
-        },
-        onDragEnd: order.onDragEnd,
-      }
-    : {}
   return (
-    <div
-      className="landing-toggle"
-      data-disabled={item.disabled ? '' : undefined}
-      data-orderable={order ? '' : undefined}
-      data-dragging={order?.dragging ? '' : undefined}
-      data-over={order?.over ? '' : undefined}
-      {...drag}
-    >
-      {order && (
-        <span className="landing-toggle__grip" aria-hidden="true">
-          <GripVertical size={16} />
-        </span>
-      )}
+    <div className="landing-toggle" data-disabled={item.disabled ? '' : undefined}>
       <span className="landing-toggle__text">
         <span id={id} className="landing-toggle__label">
           {item.label}
         </span>
         {item.description && <span className="landing-toggle__hint">{item.description}</span>}
       </span>
-      {order && (
-        <span className="landing-toggle__move">
-          <IconButton
-            variant="invisible"
-            size="icon"
-            label={`Move ${item.label} up`}
-            disabled={order.index === 0}
-            onClick={() => order.onMove(item.key, order.index - 1)}
-          >
-            <ArrowUp aria-hidden size={15} />
-          </IconButton>
-          <IconButton
-            variant="invisible"
-            size="icon"
-            label={`Move ${item.label} down`}
-            disabled={order.index === order.count - 1}
-            onClick={() => order.onMove(item.key, order.index + 1)}
-          >
-            <ArrowDown aria-hidden size={15} />
-          </IconButton>
-        </span>
-      )}
       <Switch
         size="small"
         aria-labelledby={id}
@@ -425,80 +402,20 @@ function ToggleRow({
   )
 }
 
-function ToggleList({
-  group,
+export function LandingToggles({
+  label,
+  items,
   onToggle,
-  onMove,
 }: {
-  group: LandingToggleGroup
+  label: string
+  items: LandingToggle[]
   onToggle: (key: string, on: boolean) => void
-  onMove?: (key: string, to: number) => void
 }) {
-  const [from, setFrom] = useState<number | null>(null)
-  const [over, setOver] = useState<number | null>(null)
-  const reset = () => {
-    setFrom(null)
-    setOver(null)
-  }
-  const orderable = group.orderable && onMove
   return (
-    <div className="landing-toggles">
-      {group.items.map((item, index) => (
-        <ToggleRow
-          key={item.key}
-          item={item}
-          onToggle={onToggle}
-          order={
-            orderable
-              ? {
-                  index,
-                  count: group.items.length,
-                  onMove,
-                  dragging: from === index,
-                  over: over === index && from !== null && from !== index,
-                  onDragStart: setFrom,
-                  onDragOver: setOver,
-                  onDrop: (to) => {
-                    const dragged = from === null ? undefined : group.items[from]
-                    if (dragged && from !== to) onMove(dragged.key, to)
-                    reset()
-                  },
-                  onDragEnd: reset,
-                }
-              : undefined
-          }
-        />
+    <div className="landing-toggles" role="group" aria-label={label}>
+      {items.map((item) => (
+        <ToggleRow key={item.key} item={item} onToggle={onToggle} />
       ))}
     </div>
-  )
-}
-
-export function LandingCustomize({
-  open,
-  onOpenChange,
-  title,
-  groups,
-  onToggle,
-  onMove,
-  footer,
-}: {
-  open: boolean
-  onOpenChange: (open: boolean) => void
-  title: string
-  groups: LandingToggleGroup[]
-  onToggle: (key: string, on: boolean) => void
-  onMove?: (key: string, to: number) => void
-  footer?: ReactNode
-}) {
-  return (
-    <SidePanel open={open} onOpenChange={onOpenChange} title={title} footer={footer}>
-      <div className="landing-customize">
-        {groups.map((group) => (
-          <SidePanelSection key={group.title} title={group.title} description={group.description}>
-            <ToggleList group={group} onToggle={onToggle} onMove={onMove} />
-          </SidePanelSection>
-        ))}
-      </div>
-    </SidePanel>
   )
 }
