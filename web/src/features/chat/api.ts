@@ -9,7 +9,7 @@ export type SessionRow = components['schemas']['ChatSessionRow']
 export type TurnStatus = components['schemas']['TurnStatusResponse']
 export type TurnCancel = components['schemas']['TurnCancelResponse']
 export type ThreadView = components['schemas']['ThreadOut']
-export type SessionFile = components['schemas']['SessionFileEntry']
+export type SessionFiles = components['schemas']['SessionFilesResponse']
 export type RailConversation = components['schemas']['RailConversationOut']
 export type JourneySample = components['schemas']['WebJourneySampleIn']
 
@@ -214,12 +214,8 @@ export const chatApi = (api: ApiClient) => {
           body,
         }),
       ),
-    files: async (chatId: string): Promise<SessionFile[]> =>
-      (
-        await call(
-          api.GET('/api/chat/sessions/{chat_id}/files', { params: { path: path(chatId) } }),
-        )
-      ).files,
+    files: (chatId: string): Promise<SessionFiles> =>
+      call(api.GET('/api/chat/sessions/{chat_id}/files', { params: { path: path(chatId) } })),
     rail: (): Promise<RailConversation[]> => call(api.GET('/api/v1/agent-conversations')),
     agents: async (): Promise<PickerAgent[]> => {
       const body: unknown = await call(

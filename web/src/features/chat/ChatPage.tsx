@@ -149,12 +149,16 @@ export const ChatPage = ({
     if (!session.loading) journeys.end('chat_load')
   }, [session.loading, journeys])
 
-  const pickerAgent = agents.data?.find((a) => a.id === row?.agent_id)
+  const pickerAgent = agents.data?.find(
+    (a) => a.id === (row?.agent_id ?? railRow?.agent_id ?? topic.data?.agent_id),
+  )
   const paused = isAgentPaused(pickerAgent)
-  const isDefault = row?.agent_is_default ?? true
+  const isDefault = row?.agent_is_default ?? railRow?.is_default ?? true
   const agent: ThreadAgent = {
-    seed: row?.agent_id ?? brand,
-    label: isDefault ? brand : (row?.agent_name ?? row?.agent_label ?? brand),
+    seed: row?.agent_id ?? railRow?.agent_id ?? brand,
+    label: isDefault
+      ? brand
+      : (row?.agent_name ?? row?.agent_label ?? railRow?.agent_name ?? brand),
     isDefault,
   }
   const title = session.state.title ?? topic.data?.title ?? row?.title ?? 'Untitled chat'

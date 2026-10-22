@@ -7,6 +7,11 @@ import { SidePanel } from '../../patterns/SidePanel'
 import { formatBytes } from '../catalog-common/format'
 import type { ChatApi } from './api'
 
+const UNSUPPORTED =
+  "Files for this conversation live in the engine's sandbox, and the engine connected to this instance doesn't expose them yet. Ask the assistant to include the content in its reply, or ask your operator about an engine upgrade."
+const EMPTY =
+  'No files here yet — when the assistant generates a document in this conversation, it shows up in this list.'
+
 const downloadHref = (chatId: string, path: string) =>
   `/api/chat/sessions/${encodeURIComponent(chatId)}/files/download?path=${encodeURIComponent(path)}`
 
@@ -49,11 +54,18 @@ export const SessionFilesPanel = ({
         <StateView state="loading" message="Loading session files…" />
       ) : files.isError ? (
         <StateView state="failed" message="The session files could not be listed." />
-      ) : files.data.length === 0 ? (
-        <StateView state="empty" message="No files in this conversation yet." />
+      ) : !files.data.supported ? (
+        <StateView state="blocked" message={UNSUPPORTED} />
+      ) : files.data.files.length === 0 ? (
+        <StateView state="empty" message={EMPTY} />
       ) : (
         <div className="tw:flex tw:flex-col tw:items-start tw:gap-2">
-          {files.data.map((file) => (
+          {files.data.truncated && (
+            <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
+              Showing the most recent files only.
+            </p>
+          )}
+          {files.data.files.map((file) => (
             <ResourceChip
               key={file.path}
               kind="data"
