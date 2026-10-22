@@ -1310,6 +1310,8 @@ def build_bootstrap(
         bootstrap["agent_conversations"] = True
     if route.path == "/me/personal-agent" and _standing_instructions_enabled():
         bootstrap["standing_instructions"] = True
+    if route.guard == "data_apps":
+        bootstrap["data_apps_kind_views"] = _data_apps_kind_views_enabled()
     if get_news_enabled():
         bootstrap["news"] = True
     if _graph_enabled():
@@ -1325,6 +1327,15 @@ def _memory_review_roles(user: dict[str, Any]) -> dict[str, bool]:
     from src.corporate_memory.curation import memory_reviewer_visible, metric_owner_scope
 
     return {"curator": memory_reviewer_visible(user), "metric_owner": bool(metric_owner_scope(user))}
+
+
+def _data_apps_kind_views_enabled() -> bool:
+    from app.switches import switch_value
+
+    try:
+        return bool(switch_value("data_apps_kind_views"))
+    except Exception:
+        return False
 
 
 def _graph_enabled() -> bool:
