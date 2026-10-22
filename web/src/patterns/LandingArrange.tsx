@@ -172,7 +172,8 @@ export function LandingArrange({
   const boxes = useRef(new Map<string, Box>())
   const drag = useRef<Drag | null>(null)
   const frame = useRef(0)
-  const reveal = useRef<string | null>(null)
+  const reveal = useRef<{ key: string; from: string } | null>(null)
+  const focusAfter = useRef<{ key: string; target: 'chip' | 'grip' } | null>(null)
   const [dragKey, setDragKey] = useState<string | null>(null)
   const [preview, setPreview] = useState<string[] | null>(null)
   const [said, setSaid] = useState('')
@@ -242,6 +243,28 @@ export function LandingArrange({
 
   useLayoutEffect(() => {
     const animate = !reduced()
+    const moved = reveal.current
+    if (moved && moved.from !== keys.join()) {
+      reveal.current = null
+      const el = nodes.current.get(moved.key)
+      el?.getAnimations?.().forEach((animation) => animation.cancel())
+      const grip = el?.querySelector<HTMLElement>('.landing-arrange__grip') ?? el
+      grip?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+    }
+    const want = focusAfter.current
+    if (want) {
+      const target =
+        want.target === 'grip'
+          ? nodes.current.get(want.key)?.querySelector<HTMLElement>('.landing-arrange__grip')
+          : root.current?.querySelector<HTMLElement>(
+              `.landing-arrange__hidden [data-key="${CSS.escape(want.key)}"]`,
+            )
+      if (target) {
+        focusAfter.current = null
+        target.focus({ preventScroll: true })
+        if (want.target === 'grip') target.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+      }
+    }
     const next = new Map<string, Box>()
     nodes.current.forEach((el, key) => {
       const box = boxOf(el)
@@ -258,9 +281,6 @@ export function LandingArrange({
     })
     boxes.current = next
     place()
-    const key = reveal.current
-    reveal.current = null
-    if (key) nodes.current.get(key)?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
   })
 
   const loadingKeys = items
@@ -370,6 +390,7 @@ export function LandingArrange({
       x: event.clientX,
       y: event.clientY,
     }
+    reveal.current = null
     setDragKey(key)
     setPreview(keys)
     document.documentElement.setAttribute('data-arranging', '')
@@ -405,7 +426,7 @@ export function LandingArrange({
     const next = [...keys]
     next.splice(from, 1)
     next.splice(to, 0, key)
-    reveal.current = key
+    reveal.current = { key, from: keys.join() }
     onReorder(next)
     if (item) setSaid(`${item.label} moved to ${to + 1} of ${next.length}`)
   }
@@ -413,6 +434,20 @@ export function LandingArrange({
   const nodeRef = (key: string) => (el: HTMLDivElement | null) => {
     if (el) nodes.current.set(key, el)
     else nodes.current.delete(key)
+  }
+
+  const hide = (item: LandingArrangeItem) => {
+    if (!onHide) return
+    focusAfter.current = onShow ? { key: item.key, target: 'chip' } : null
+    onHide(item.key)
+    setSaid(`${item.label} hidden`)
+  }
+
+  const show = (section: LandingArrangeHidden) => {
+    if (!onShow) return
+    focusAfter.current = { key: section.key, target: 'grip' }
+    onShow(section.key)
+    setSaid(`${section.label} shown`)
   }
 
   const reserve = (item: LandingArrangeItem, span: Span): CSSProperties | undefined => {
@@ -495,7 +530,7 @@ export function LandingArrange({
                             variant="invisible"
                             size="icon-sm"
                             label={`Hide ${item.label}`}
-                            onClick={() => onHide(item.key)}
+                            onClick={() => hide(item)}
                           >
                             <EyeOff size={16} aria-hidden />
                           </IconButton>
@@ -521,7 +556,8 @@ export function LandingArrange({
                 variant="secondary"
                 size="small"
                 aria-label={`Show ${section.label}`}
-                onClick={() => onShow(section.key)}
+                data-key={section.key}
+                onClick={() => show(section)}
               >
                 <Plus size={14} aria-hidden />
                 {section.label}
@@ -562,6 +598,11 @@ export function LandingArrangeBar({
   hint?: string
   children: ReactNode
 }) {
+  useEffect(() => {
+    const html = document.documentElement
+    html.setAttribute('data-arrange-bar', '')
+    return () => html.removeAttribute('data-arrange-bar')
+  }, [])
   return (
     <>
       <div className="landing-arrange-bar__clearance" aria-hidden="true" />

@@ -1,4 +1,4 @@
-import { ButtonInline, Skeleton, Tooltip } from '@keboola/design'
+import { Skeleton, Tooltip } from '@keboola/design'
 import { ArrowDownRight, ArrowRight, ArrowUpRight, Plus } from '@keboola/design/icons'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { AppLink } from './AppLink'
@@ -217,7 +217,9 @@ function Body({ state, problem }: { state: MetricTileState; problem?: MetricProb
             {state.action}
             {state.detail && (
               <Tooltip tooltip={state.detail} triggerAsChild>
-                <ButtonInline color="link">Details</ButtonInline>
+                <button type="button" className="landing-card__link metric-tile__details">
+                  Details
+                </button>
               </Tooltip>
             )}
           </div>

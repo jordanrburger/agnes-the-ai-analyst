@@ -632,6 +632,16 @@
   margin-top: 6px;
 }
 
+.metric-tile__unavailable-actions .metric-tile__details {
+  margin-left: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-family: inherit;
+  line-height: inherit;
+  cursor: pointer;
+}
+
 .metric-tile--notice {
   justify-content: center;
   gap: 6px;
@@ -1797,6 +1807,21 @@
 
 .landing-arrange-bar__clearance {
   height: 72px;
+}
+
+.landing-arrange[data-editing] .landing-arrange__grip,
+.landing-arrange[data-editing] .landing-arrange__hidden {
+  scroll-margin-block: calc(var(--app-header-height, 0px) + 16px) 96px;
+}
+
+:root[data-arrange-bar] [data-sonner-toaster][data-y-position='bottom'] {
+  bottom: 88px;
+}
+
+@media (max-width: 600px) {
+  :root[data-arrange-bar] [data-sonner-toaster][data-y-position='bottom'] {
+    bottom: 76px;
+  }
 }
 
 @container landing-sections (max-width: 759px) {
