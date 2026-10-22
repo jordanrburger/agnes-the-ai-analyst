@@ -1,7 +1,7 @@
 import { OutcomeView, StatusMark, Timestamp } from '../../../patterns'
 import type { NotificationItem } from '../api'
 import { activityAt } from '../format'
-import { KindTile } from '../KindTile'
+import { InboxMark } from '../InboxMark'
 import { PageLink } from '../PageLink'
 import { isHandled } from '../state'
 import { summaryFor } from './summaryFor'
@@ -19,9 +19,7 @@ export function KindSummary({ item, now, onOpenPage, onMarkRead }: KindSummaryPr
   const at = activityAt(item)
   return (
     <OutcomeView
-      mark={
-        <KindTile kind={item.kind} targetType={item.target_type} size={64} glyph={28} radius={16} />
-      }
+      mark={<InboxMark kind={item.kind} targetType={item.target_type} size={44} />}
       title={view.headline}
       description={
         <>

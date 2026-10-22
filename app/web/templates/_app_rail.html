@@ -350,6 +350,53 @@
     {% endset %}
     {% set _on_activity = _path.startswith('/me/activity') or _path == '/activity' %}
 
+    {% set _chats_row %}
+        {% if can_chat %}
+        {# Chats — the way to /chats while the rail is COLLAPSED, and only then.
+
+           The conversation region below is text end to end (two labels plus
+           titles), so it has no icon form and the 56px strip cannot show it.
+           This row is that region's glyph: one speech bubble standing in for
+           the whole zone while the rail is narrow, and folded away the moment
+           the rail is expanded, where the real lists answer the same question better. So the zone
+           reads as ONE thing at both widths — never an icon row stacked above
+           the lists that duplicate it.
+
+           `.rail-i--collapsed-only` is what folds it (height + opacity, see
+           rail.css); it is otherwise an ORDINARY `.rail-i`, peer of Library and
+           Agents at the same 1.7 stroke, so the collapsed strip reads as one
+           set. Not a second plus (New chat owns that) and not two bubbles,
+           which reads as "several people" rather than "your own history".
+
+           `.on` on /chats and nowhere else: /chat's pre-conversation state
+           belongs to New chat above, and an open conversation is marked in the
+           list below. #}
+        {# FLYOUT TRIGGER as well as a link ───────────────────────────────
+           Left an <a href="/chats"> on purpose. Without JS, on a middle-click,
+           or on a Cmd/Ctrl-click it is the plain navigation it has always been;
+           with JS, a left-click while the rail is collapsed opens the flyout
+           beside the strip instead (js/rail_menu.js intercepts and
+           preventDefault()s only in that state). A <button> would have bought
+           the popover semantics at the cost of open-in-new-tab and the no-JS
+           path, on the row that is the collapsed rail's only route to the
+           conversations — the exact failure this row exists to prevent.
+
+           `aria-haspopup`/`aria-expanded`/`aria-controls` are written by the
+           script rather than rendered here, for the same reason: they are true
+           only where the flyout is wired and the rail is narrow. #}
+        {# Under `named_browse_destinations` the conversation list below is not
+           rendered (see the `.rail-flat` note in the header comment), so this
+           row is no longer a stand-in for it: it is THE way to the chat list,
+           an ordinary row at every width. `rail-i--collapsed-only` — the
+           fold-away-when-expanded behaviour — is therefore the off-state's
+           alone. #}
+        <a class="rail-i {% if not named_browse_destinations %}rail-i--collapsed-only {% endif %}{% if _path.startswith('/chats') %}on{% endif %}"
+           id="nav-chats" href="/chats"{% if _path.startswith('/chats') %} aria-current="page"{% endif %} data-chats-flyout-trigger>
+            {{ agnes.icon('chats') }}
+            <span class="rail-i-label">Chats</span>
+        </a>
+        {% endif %}
+    {% endset %}
     {% set _search_row %}
         <button type="button" class="rail-i rail-search-row" id="rail-search-trigger"
                 aria-haspopup="dialog" aria-controls="agnes-search" aria-keyshortcuts="Meta+K Control+K">
@@ -420,54 +467,18 @@
         {% endif %}
         {{ _inbox_row }}
         {{ _search_row }}
-        {% if can_chat %}
-        {# Chats — the way to /chats while the rail is COLLAPSED, and only then.
-
-           The conversation region below is text end to end (two labels plus
-           titles), so it has no icon form and the 56px strip cannot show it.
-           This row is that region's glyph: one speech bubble standing in for
-           the whole zone while the rail is narrow, and folded away the moment
-           the rail is expanded, where the real lists answer the same question better. So the zone
-           reads as ONE thing at both widths — never an icon row stacked above
-           the lists that duplicate it.
-
-           `.rail-i--collapsed-only` is what folds it (height + opacity, see
-           rail.css); it is otherwise an ORDINARY `.rail-i`, peer of Library and
-           Agents at the same 1.7 stroke, so the collapsed strip reads as one
-           set. Not a second plus (New chat owns that) and not two bubbles,
-           which reads as "several people" rather than "your own history".
-
-           `.on` on /chats and nowhere else: /chat's pre-conversation state
-           belongs to New chat above, and an open conversation is marked in the
-           list below. #}
-        {# FLYOUT TRIGGER as well as a link ───────────────────────────────
-           Left an <a href="/chats"> on purpose. Without JS, on a middle-click,
-           or on a Cmd/Ctrl-click it is the plain navigation it has always been;
-           with JS, a left-click while the rail is collapsed opens the flyout
-           beside the strip instead (js/rail_menu.js intercepts and
-           preventDefault()s only in that state). A <button> would have bought
-           the popover semantics at the cost of open-in-new-tab and the no-JS
-           path, on the row that is the collapsed rail's only route to the
-           conversations — the exact failure this row exists to prevent.
-
-           `aria-haspopup`/`aria-expanded`/`aria-controls` are written by the
-           script rather than rendered here, for the same reason: they are true
-           only where the flyout is wired and the rail is narrow. #}
-        {# Under `named_browse_destinations` the conversation list below is not
-           rendered (see the `.rail-flat` note in the header comment), so this
-           row is no longer a stand-in for it: it is THE way to the chat list,
-           an ordinary row at every width. `rail-i--collapsed-only` — the
-           fold-away-when-expanded behaviour — is therefore the off-state's
-           alone. #}
-        <a class="rail-i {% if not named_browse_destinations %}rail-i--collapsed-only {% endif %}{% if _path.startswith('/chats') %}on{% endif %}"
-           id="nav-chats" href="/chats"{% if _path.startswith('/chats') %} aria-current="page"{% endif %} data-chats-flyout-trigger>
-            {{ agnes.icon('chats') }}
-            <span class="rail-i-label">Chats</span>
+        {% if home_dashboard_enabled() %}
+        <a class="rail-i {% if _path == '/dashboard' %}on{% endif %}" id="nav-home" href="/dashboard"{% if _path == '/dashboard' %} aria-current="page"{% endif %}>
+            {{ agnes.icon('home') }}
+            <span class="rail-i-label">Home</span>
         </a>
         {% endif %}
+        {{ _inbox_row }}
+        {% if named_browse_destinations %}{{ _chats_row }}{% endif %}
         {% if named_browse_destinations and can_agent_profiles %}{{ _agents_row }}{% endif %}
     </div>
     <div class="rail-nav rail-nav-browse">
+        {% if can_agent_profiles and not named_browse_destinations %}{{ _agents_row }}{% endif %}
         {% if can_artifacts %}
         <a class="rail-i {% if _on_artifacts %}on{% endif %}" href="/artifacts" id="nav-artifacts"{% if _on_artifacts %} aria-current="page"{% endif %}>
             {{ agnes.icon('artifacts') }}
@@ -525,6 +536,13 @@
             <span class="rail-i-label">Wallet</span>
         </a>
         {% endif %}
+        {% if not named_browse_destinations %}
+        <a class="rail-i {% if _on_plugins %}on{% endif %}" href="/plugins" id="nav-plugins"{% if _on_plugins %} aria-current="page"{% endif %}>
+            {{ agnes.icon('plugin') }}
+            <span class="rail-i-label">Plugins</span>
+        </a>
+        {% endif %}
+        {% if not named_browse_destinations %}{{ _chats_row }}{% endif %}
         {% if named_browse_destinations %}
         <div class="rail-divider" aria-hidden="true"></div>
         <a class="rail-i {% if _on_activity %}on{% endif %}" href="/me/activity" id="nav-activity"{% if _on_activity %} aria-current="page"{% endif %}>
@@ -1143,6 +1161,7 @@
                 <button type="button" class="rail-help-item has-ico" role="menuitem"
                         id="rail-restart-onboarding">{{ _mi('checklist') }}<span>Restart getting started</span></button>
                 {% endif %}
+                <div class="rail-help-sep rail-help-foot-sep" role="separator"></div>
                 {% with footer_class = 'rail-help-foot', footer_skip_modal = true, footer_build = (session.user.is_admin and 'member' not in dev_preview_on), footer_build_plain = true %}{% include '_footer.html' %}{% endwith %}
             </div>
             </div>
@@ -1284,6 +1303,7 @@
 {# Same co-located JS as _app_header.html — id-driven, works for both
    chromes. Defer keeps it non-blocking. #}
 <script src="{{ static_url('app.js') }}" defer></script>
+<script src="{{ static_url('js/rail_tab.js') }}" defer></script>
 <script src="{{ static_url('js/global_search.js') }}" defer></script>
 <script src="{{ static_url('js/goo_tabs.js') }}" defer></script>
 <script src="{{ static_url('js/rail_toggle.js') }}" defer></script>

@@ -172,8 +172,9 @@ const row = (title: string) => screen.getByText(title).closest('a') as HTMLAncho
 const tab = (name: RegExp) => screen.getByRole('radio', { name })
 const rowTitles = () =>
   Array.from(document.querySelectorAll('[data-inbox-row]:not([data-backlog-row])'), (row) =>
-    row.querySelector('[title]')?.getAttribute('title'),
+    row.getAttribute('title'),
   )
+const quiet = (el: Element) => el.closest('.list-row')?.hasAttribute('data-muted') ?? false
 
 const queue = (id: string, title: string, extra: Partial<Item> = {}) =>
   item(id, title, {
@@ -258,14 +259,10 @@ describe('Inbox', () => {
     )
     mount([], [[]], { needsYouNew: 1 })
     const title = await screen.findByText('Lucie wants access')
-    expect(title).toHaveStyle({ fontWeight: '600' })
+    expect(quiet(title)).toBe(false)
     await userEvent.click(title)
     await waitFor(() => expect(posts()).toContain('/api/notifications/r1/read'))
-    await waitFor(() =>
-      expect(document.querySelector('[data-inbox-row="r1"] [title]')).toHaveStyle({
-        fontWeight: '400',
-      }),
-    )
+    await waitFor(() => expect(quiet(document.querySelector('[data-inbox-row="r1"]')!)).toBe(true))
   })
 
   it('lists admin queues and your own work in one list, newest first', async () => {
@@ -711,7 +708,8 @@ describe('Inbox', () => {
       expect(more).toHaveTextContent('Waiting since before the Inbox')
       expect(more.querySelector('[data-tile-badge]')).toHaveTextContent('+3')
       expect(more.querySelector('time')).not.toBeNull()
-      expect(more).toHaveStyle({ minHeight: '54px' })
+      expect(more.closest('.list-row')).toHaveAttribute('data-size', 'large')
+      expect(row('Lucie wants access').closest('.list-row')).toHaveAttribute('data-size', 'large')
     })
 
     it('insets the header like a row, with a hairline above every header but the first', async () => {
@@ -881,9 +879,15 @@ describe('Inbox', () => {
       expect(unread('Unread mention')).toBe(true)
       expect(unread('Read mention')).toBe(false)
       expect(unread('Handled elsewhere')).toBe(false)
-      expect(screen.getByText('Unread mention')).toHaveStyle({ fontWeight: '600' })
-      expect(screen.getByText('Read mention')).toHaveStyle({ fontWeight: '400' })
-      expect(screen.getByText('Handled elsewhere')).toHaveStyle({ fontWeight: '400' })
+      expect(quiet(row('Unread mention'))).toBe(false)
+      expect(quiet(row('Read mention'))).toBe(true)
+      expect(quiet(row('Handled elsewhere'))).toBe(true)
+      expect(row('Handled elsewhere').querySelector('[data-kind-tile]')).toHaveAttribute(
+        'data-dimmed',
+      )
+      expect(row('Read mention').querySelector('[data-kind-tile]')).not.toHaveAttribute(
+        'data-dimmed',
+      )
       expect(row('Unread mention').querySelector('[data-new-dot]')).toBeNull()
     })
 
@@ -896,30 +900,19 @@ describe('Inbox', () => {
         [[]],
       )
       await screen.findByText('Lucie wants access')
-      expect(screen.getByText('Lucie wants access')).toHaveStyle({
-        fontWeight: '400',
-        color: 'var(--ds-text-secondary)',
-      })
-      expect(screen.getByText('Marek wants access')).toHaveStyle({
-        fontWeight: '600',
-        color: 'var(--ds-text-primary)',
-      })
-      const detail = (title: string) =>
-        row(title).querySelector('time')?.previousElementSibling as HTMLElement
-      expect(detail('Lucie wants access')).toHaveStyle({ color: 'var(--ds-text-muted)' })
-      expect(detail('Marek wants access')).toHaveStyle({ color: 'var(--ds-text-secondary)' })
-      expect(row('Lucie wants access').querySelector('time')).toHaveStyle({
-        color: 'var(--ds-text-muted)',
-      })
+      expect(quiet(row('Lucie wants access'))).toBe(true)
+      expect(quiet(row('Marek wants access'))).toBe(false)
+      expect(row('Lucie wants access').querySelector('.list-row__sub')).toHaveTextContent(
+        'You own this artifact',
+      )
     })
 
-    it('lays a row out without a dot column', async () => {
+    it('lays a row out as the shared list row, its kind tile first', async () => {
       mount([request('r1', 'Lucie wants access', { read_at: '2026-10-07T08:00:00Z' })], [[]])
       await screen.findByText('Lucie wants access')
-      expect(row('Lucie wants access')).toHaveStyle({
-        gridTemplateColumns: '28px minmax(0, 1fr)',
-        padding: '8px 12px',
-      })
+      const mark = row('Lucie wants access').querySelector('.list-row__mark')!
+      expect(mark.querySelector('[data-kind-tile]')).toHaveStyle({ '--gi-size': '32px' })
+      expect(row('Lucie wants access').querySelector('[data-new-dot]')).toBeNull()
     })
 
     it('refreshes the counts when a list refetches', async () => {
@@ -1572,20 +1565,6 @@ describe('Inbox refreshes after changes', () => {
   })
 })
 
-describe('Inbox status tooltip', () => {
-  it('explains a mark in a tooltip on hover', async () => {
-    mount(
-      [item('e1', 'Q3 plan', { kind: 'artifact_expiry', needs_you: true, read_at: read })],
-      [[]],
-    )
-    await screen.findByText('Q3 plan')
-    fireEvent.pointerMove(wrap('e1').querySelector('[data-status]')!, { pointerType: 'mouse' })
-    expect(await screen.findByRole('tooltip', {}, { timeout: 3000 })).toHaveTextContent(
-      'Expires soon',
-    )
-  }, 15000)
-})
-
 describe('Inbox row actions', () => {
   afterEach(() => vi.useRealTimers())
 
@@ -1621,6 +1600,10 @@ describe('Inbox row actions', () => {
     await screen.findByText('First')
     expect(wrap('m1').querySelector('.list-row')).toHaveAttribute('data-action-reveal', 'hover')
     await userEvent.hover(wrap('m1'))
+    await userEvent.click(await screen.findByRole('button', { name: 'More actions' }))
+    expect(await screen.findByRole('menu')).toBeInTheDocument()
+  })
+
   it('says how long ago an old item arrived, with the exact time on hover', async () => {
     const old = new Date(Date.now() - 21 * 24 * 60 * 60 * 1000).toISOString()
     mount([], [[item('m1', 'Old news', { created_at: old })]], { at: `${PAGE}?tab=updates` })

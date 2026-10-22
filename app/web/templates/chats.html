@@ -1,4 +1,5 @@
 {% extends "base_index.html" %}
+{% import "macros/_state.html" as state %}
 {# ── Chats — the caller's conversations as a managed inventory ─────────────────
    The rail holds New chat, the pinned shelf and the last few conversations; that
    is the right amount for "get back to what I was doing" and the wrong amount
@@ -483,17 +484,14 @@
   {# "or another view" until the four views became two filter groups — there is
      no view to send anyone to any more. Names the two things that can actually
      be narrowing the list, in the order they are most likely to be the cause. #}
-  <div class="ch-empty" id="ch-noresults" hidden>
-    <h3>Nothing matches these filters</h3>
-    <p>Try a shorter search term, or take a filter off above.</p>
-    <button type="button" class="cc-btn" data-fbar-reset>Clear search and filters</button>
-  </div>
+  {{ state.panel('nothing_found', 'Nothing matches these filters',
+                 body='Try a shorter search term, or take a filter off above.',
+                 cta_label='Clear search and filters', cta_attrs='data-fbar-reset',
+                 id='ch-noresults', hidden=True, page=True) }}
   {% else %}
-  <div class="ch-empty">
-    <h3>No conversations yet</h3>
-    <p>Start one and it lands here — with the agent that ran it, when you last touched it, and everything you said in it, searchable.</p>
-    <a class="cc-btn cc-btn--primary" href="/chat">Start a chat</a>
-  </div>
+  {{ state.panel('empty', 'No conversations yet',
+                 body='Start one and it lands here, with the agent that ran it, when you last touched it, and everything you said in it, searchable.',
+                 cta_label='Start a chat', cta_href='/chat', cta_primary=True, page=True) }}
   {% endif %}
 
   {# ── Bulk bar ──────────────────────────────────────────────────────────────

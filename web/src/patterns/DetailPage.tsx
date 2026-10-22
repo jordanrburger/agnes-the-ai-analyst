@@ -24,7 +24,7 @@ export interface DetailSection {
   tone?: 'danger'
 }
 
-export type DetailHeader = Omit<PageHeaderProps, 'eyebrow'> & { eyebrow: string }
+export type DetailHeader = PageHeaderProps
 
 export interface DetailPageProps<T> {
   query: QueryLike<T>

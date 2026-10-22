@@ -216,7 +216,6 @@ function UserMemoriesRoute() {
     <IndexPage
       nav={settingsNav(bootstrap, 'memory')}
       header={{
-        eyebrow: 'Settings',
         title: 'Memory',
         subtitle: `Notes ${bootstrap.instance.brand_short || bootstrap.instance.brand} uses at the start of every conversation. Only you can see them.`,
       }}

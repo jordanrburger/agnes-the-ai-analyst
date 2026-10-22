@@ -33,7 +33,6 @@ function SettingsApiRoute() {
       failed="Your tokens could not be loaded. Reload to try again."
       notFound={query.error instanceof ApiError && query.error.status === 404}
       header={() => ({
-        eyebrow: 'Settings',
         title: 'API & CLI',
         subtitle: 'Tokens for the agnes CLI, scripts and editors.',
       })}

@@ -103,6 +103,7 @@
        attribute on <html>, so default topnav/blue instances load them
        inert with zero visual change. #}
     <link rel="stylesheet" href="{{ static_url('css/rail.css') }}">
+    <link rel="stylesheet" href="{{ static_url('css/shell.css') }}">
     <link rel="stylesheet" href="{{ static_url('css/look-next.css') }}">
     <link rel="stylesheet" href="{{ static_url('css/paper-skin.css') }}">
     {# Shared resource-detail layout (the editorial header + two-column
@@ -173,6 +174,7 @@
        (`_app_header.html`) was retired in Wave 0 (2026-08); rail is the
        only layout now. #}
     {% if not embed %}{% include '_app_rail.html' %}{% endif %}
+    {% if not embed %}<div class="shell-frame shell-frame--panel" aria-hidden="true"></div><div class="shell-mask shell-mask--top" aria-hidden="true"></div><div class="shell-mask shell-mask--right" aria-hidden="true"></div><div class="shell-frame shell-frame--edge" aria-hidden="true"></div>{% endif %}
 
     {# "Report a problem" dialog — hidden by default, opened by
        #rail-report-issue / #rail-report-issue-menu (issue_report.js). Same
