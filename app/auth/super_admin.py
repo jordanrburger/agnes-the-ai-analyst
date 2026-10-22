@@ -26,6 +26,7 @@ INTERNAL_DATA_RIGHTS: tuple[ResourceType, ...] = (ResourceType.TRANSCRIPT_ACCESS
 _PROTECTED_GROUP_NAMES = frozenset(name.casefold() for name in (SYSTEM_ADMIN_GROUP, SYSTEM_SUPER_ADMIN_GROUP))
 _MODE_ON_GROUP_LABELS = {SYSTEM_ADMIN_GROUP: "Content admin", SYSTEM_SUPER_ADMIN_GROUP: "Super admin"}
 SUPER_ADMIN_MEMBERSHIP_SOURCE = "super_admin"
+SUPER_ADMIN_GROUP_DESCRIPTION = "System: super admins"
 _SUPER_ADMIN_MEMBERSHIP_SOURCES = frozenset({SUPER_ADMIN_MEMBERSHIP_SOURCE, "system_seed", "cli_break_glass"})
 _refusals_logged: set[str] = set()
 
@@ -270,5 +271,103 @@ def guard_listed_email(email: str, actor: dict, conn: Any = None) -> None:
 def guard_right_grant(resource_type: str, actor: dict, conn: Any = None) -> None:
     if resource_type not in {right.value for right in INTERNAL_DATA_RIGHTS}:
         return
-    if not super_admin_mode() or not _actor_is_super_admin(actor, conn):
+    guard_super_admin_change(actor, conn)
+
+
+def is_super_admin_session(actor: Any, conn: Any = None) -> bool:
+    return super_admin_mode() and _actor_is_super_admin(actor, conn)
+
+
+def guard_super_admin_change(actor: Any, conn: Any = None) -> None:
+    if not is_super_admin_session(actor, conn):
         _refuse(SUPER_ADMIN_REQUIRED)
+
+
+def guard_membership_change(group: dict, actor: dict, conn: Any = None) -> None:
+    if is_super_admin_group(group):
+        guard_super_admin_change(actor, conn)
+    guard_protected_group(group, actor, conn)
+
+
+def is_super_admin_group(group: dict) -> bool:
+    return bool(group.get("is_system")) and group.get("name") == SYSTEM_SUPER_ADMIN_GROUP
+
+
+def is_reserved_group_name(name: str) -> bool:
+    return (name or "").strip().casefold() == SYSTEM_SUPER_ADMIN_GROUP.casefold()
+
+
+def is_listed_account(account: dict | None) -> bool:
+    return bool(account) and str(account.get("email") or "").strip().lower() in listed_super_admin_emails()
+
+
+def protected_group_ids(groups: list[dict]) -> frozenset[str]:
+    if not super_admin_mode():
+        return frozenset()
+    from src.repositories import resource_grants_repo
+
+    grants = resource_grants_repo()
+    holders = {
+        row["group_id"]
+        for right in INTERNAL_DATA_RIGHTS
+        for row in grants.list_all(resource_type=right.value)
+        if row.get("resource_id") == right.value
+    }
+    return frozenset(
+        group["id"]
+        for group in groups
+        if str(group.get("name") or "").casefold() in _PROTECTED_GROUP_NAMES or group["id"] in holders
+    )
+
+
+class SuperAdminGroupUnavailable(RuntimeError):
+    pass
+
+
+def _seeded_super_admin_group() -> dict | None:
+    from src.repositories import user_groups_repo
+
+    row = user_groups_repo().get_by_name(SYSTEM_SUPER_ADMIN_GROUP)
+    return row if row and row.get("is_system") else None
+
+
+def _membership_in(user_id: str, group_id: str) -> dict | None:
+    from src.repositories import user_group_members_repo
+
+    rows = user_group_members_repo().list_groups_with_meta_for_user(user_id)
+    return next((row for row in rows if row["id"] == group_id), None)
+
+
+def list_super_admin_members() -> list[dict]:
+    group = _seeded_super_admin_group()
+    if group is None:
+        return []
+    from src.repositories import user_group_members_repo
+
+    rows = user_group_members_repo().list_members_for_group(group["id"])
+    return [row for row in rows if row.get("source") in _SUPER_ADMIN_MEMBERSHIP_SOURCES]
+
+
+def add_super_admin_member(user_id: str, source: str, added_by: str | None) -> bool:
+    from src.repositories import user_group_members_repo, user_groups_repo
+
+    group = user_groups_repo().ensure_system_strict(SYSTEM_SUPER_ADMIN_GROUP, SUPER_ADMIN_GROUP_DESCRIPTION)
+    if group is None:
+        raise SuperAdminGroupUnavailable(SYSTEM_SUPER_ADMIN_GROUP)
+    current = _membership_in(user_id, group["id"])
+    if current is not None and current.get("source") in _SUPER_ADMIN_MEMBERSHIP_SOURCES:
+        return False
+    members = user_group_members_repo()
+    if current is not None:
+        members.remove_member(user_id, group["id"])
+    members.add_member(user_id=user_id, group_id=group["id"], source=source, added_by=added_by)
+    return True
+
+
+def remove_super_admin_member(user_id: str) -> bool:
+    group = _seeded_super_admin_group()
+    if group is None:
+        return False
+    from src.repositories import user_group_members_repo
+
+    return user_group_members_repo().remove_member(user_id, group["id"])
