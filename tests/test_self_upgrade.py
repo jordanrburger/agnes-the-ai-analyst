@@ -1160,3 +1160,104 @@ def test_the_pin_falls_back_to_the_running_version(tmp_path, monkeypatch):
 
     monkeypatch.setattr(sys, "_base_executable", str(tmp_path / "missing"), raising=False)
     assert su._running_base_python() == f"{sys.version_info.major}.{sys.version_info.minor}"
+
+
+def _as_packaged_install(monkeypatch, tmp_path, base_python):
+    from cli.commands import self_upgrade as su
+
+    dirs = {
+        "UV_TOOL_DIR": str(tmp_path / "agnes-uv" / "tools"),
+        "UV_TOOL_BIN_DIR": str(tmp_path / "bin"),
+        "UV_PYTHON_INSTALL_DIR": str(tmp_path / "agnes-uv" / "python"),
+    }
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin" / "agnes.exe").write_text("old launcher")
+    monkeypatch.setattr(su.sys, "platform", "win32")
+    monkeypatch.setattr(su.sys, "prefix", _WIN_PACKAGED_ROAMING + "\\uv\\tools\\agnes-the-ai-analyst")
+    monkeypatch.setattr(su.sys, "base_prefix", "C:\\Python312")
+    monkeypatch.setenv("LOCALAPPDATA", _WIN_PROFILE + "\\Local")
+    monkeypatch.setattr(su, "_agnes_uv_dirs", lambda: dict(dirs))
+    monkeypatch.setattr(su, "_running_base_python", lambda: base_python)
+    monkeypatch.setattr(su.shutil, "which", lambda name: "C:\\uv\\uv.exe" if name == "uv" else None)
+    monkeypatch.setattr(
+        su,
+        "_resolve_info",
+        lambda force: UpdateInfo(
+            installed="9.0.0", latest="9.0.1", download_url="http://s/agnes_the_ai_analyst-9.0.1-py3-none-any.whl"
+        ),
+    )
+
+    def fake_download(url, dest, *, quiet):
+        wheel = Path(dest) / "agnes.whl"
+        wheel.write_bytes(b"wheel")
+        return wheel
+
+    monkeypatch.setattr(su, "_download_wheel", fake_download)
+    return dirs
+
+
+@pytest.mark.no_routing_override
+@pytest.mark.parametrize(
+    ("base_python", "python_arg", "preference"),
+    [
+        ("visible", "pinned", None),
+        (
+            _WIN_PACKAGED_ROAMING + "\\uv\\python\\cpython-3.12\\python.exe",
+            f"{sys.version_info[0]}.{sys.version_info[1]}",
+            "only-managed",
+        ),
+    ],
+)
+def test_packaged_install_moves_itself_into_the_agnes_dirs(monkeypatch, tmp_path, base_python, python_arg, preference):
+    from cli.commands import self_upgrade as su
+
+    if base_python == "visible":
+        base_python = str(tmp_path / "python.exe")
+        Path(base_python).write_text("")
+        python_arg = base_python
+    dirs = _as_packaged_install(monkeypatch, tmp_path, base_python)
+    calls = []
+
+    def fake_run(cmd, **kw):
+        calls.append((cmd, kw.get("env") or {}))
+        if cmd[1:3] == ["tool", "install"]:
+            venv = Path(dirs["UV_TOOL_DIR"]) / "agnes-the-ai-analyst"
+            venv.mkdir(parents=True)
+            (venv / "pyvenv.cfg").write_text(f"home = {dirs['UV_PYTHON_INSTALL_DIR']}\n")
+            (Path(dirs["UV_TOOL_BIN_DIR"]) / "agnes.exe").write_text("new launcher")
+            return MagicMock(returncode=0, stdout="", stderr="")
+        return MagicMock(returncode=0, stdout="agnes 9.0.1\n", stderr="")
+
+    monkeypatch.setattr(su.subprocess, "run", fake_run)
+    row = su.relocate_out_of_package(quiet=True)
+
+    assert row["status"] == "ok", row
+    install_cmd, install_env = calls[0]
+    assert install_cmd[1:5] == ["tool", "install", "--force", "--python"]
+    assert install_cmd[5] == python_arg
+    assert {k: install_env[k] for k in dirs} == dirs
+    assert install_env.get("UV_PYTHON_PREFERENCE") == preference
+    assert (tmp_path / "bin" / "agnes.exe").read_text() == "new launcher"
+    assert [p.read_text() for p in (tmp_path / "bin").glob("agnes.exe.old-*")] == ["old launcher"]
+    assert su.relocate_out_of_package(quiet=True) is None
+    assert su.relocated_already() is True
+
+
+@pytest.mark.no_routing_override
+def test_failed_move_restores_the_old_launcher(monkeypatch, tmp_path):
+    from cli.commands import self_upgrade as su
+
+    _as_packaged_install(monkeypatch, tmp_path, "C:\\Python312\\python.exe")
+
+    def fake_run(cmd, **kw):
+        (tmp_path / "bin" / "agnes.exe").write_text("half-written launcher")
+        return MagicMock(returncode=2, stdout="", stderr="error: Access is denied. (os error 5)")
+
+    monkeypatch.setattr(su.subprocess, "run", fake_run)
+    row = su.relocate_out_of_package(quiet=True)
+
+    assert row["status"] == "failed"
+    assert "os error 5" in row["detail"]
+    assert (tmp_path / "bin" / "agnes.exe").read_text() == "old launcher"
+    assert not list((tmp_path / "bin").glob("agnes.exe.old-*"))
+    assert su.relocated_already() is False

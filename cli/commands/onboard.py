@@ -754,6 +754,16 @@ def _install_hint(binary: str) -> str:
     return "claude: npm i -g @anthropic-ai/claude-code   (see https://docs.claude.com/claude-code)"
 
 
+def _step_relocate(server_url: str) -> list[dict]:
+    from cli.commands.self_upgrade import relocate_out_of_package, relocated_already
+
+    relocation = relocate_out_of_package(quiet=True)
+    if relocation is not None and relocation["status"] == "ok":
+        return [_row("install", "ok", relocation["detail"])]
+    problem = None if relocated_already() else install_problem(server_url)
+    return [_row("install", "warning", problem)] if problem else []
+
+
 def _step_preflight(clients: list[str] | None = None) -> dict:
     wanted = list(dict.fromkeys(["git", *(_CLIENT_BINARY[c] for c in (clients or [DEFAULT_CLIENT]))]))
     missing = [name for name in wanted if _client_command(name) is None]
@@ -1277,9 +1287,7 @@ def onboard(
         raise typer.Exit(EXIT_INIT_FAILED) from exc
 
     # --- Steps 2-5: reported, never fatal ---------------------------------
-    cli_install_problem = install_problem(resolved_server)
-    if cli_install_problem:
-        rows.append(_row("install", "warning", cli_install_problem))
+    rows.extend(_step_relocate(resolved_server))
     required = False if telemetry else _telemetry_required(quiet=quiet)
     if telemetry or required:
         rows.extend(_step_telemetry(quiet=quiet, required=required))

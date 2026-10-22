@@ -141,8 +141,15 @@ can see, so the `agnes` command and the helper that sends your
 [sessions](/documentation/session-telemetry) fail everywhere else.
 `agnes diagnose`, run inside the desktop app, reports it as `cli-install`.
 
-Reinstall the CLI once from a normal PowerShell window. Your sign-in, settings
-and workspace stay as they are. Close the Claude desktop app first, then run:
+The CLI repairs this by itself: the next time a Claude Code session starts in
+the desktop app, it moves itself to `.agnes\uv` in your user folder, and from
+then on it works everywhere. A CLI older than this fix first upgrades itself at
+one session start and moves itself at the next. To do it right away, run
+`agnes self-upgrade` in a Claude Code session in the desktop app. Your sign-in,
+settings and workspace stay as they are.
+
+If `agnes diagnose` still reports `cli-install` after that, reinstall the CLI
+from a normal PowerShell window. Close the Claude desktop app first, then run:
 
 ```powershell
 $d = Join-Path $env:TEMP ("agnes-cli-" + [guid]::NewGuid()); New-Item -ItemType Directory $d | Out-Null

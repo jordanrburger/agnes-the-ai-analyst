@@ -20,7 +20,14 @@ import typer
 
 from cli.config import _config_dir, get_server_url
 from cli.lib.hooks import maybe_refresh_claude_hooks
-from cli.lib.windows_install import agnes_uv_env, path_is_within, unredirected_path, user_profile
+from cli.lib.windows_install import (
+    agnes_uv_env,
+    container_only_family,
+    package_family,
+    path_is_within,
+    unredirected_path,
+    user_profile,
+)
 from cli.update_check import UpdateInfo, check, format_outdated_notice
 from cli.upgrade_status import record_outcome, stage_pending_hint
 from cli.win_app_control import block_reason, is_app_control_block
@@ -660,6 +667,175 @@ def _spawn_windows_deferred_update(info: UpdateInfo, prior_meta: dict, *, quiet:
     return True
 
 
+_RELOCATED_MARKER = "relocated-from-package.json"
+_PARKED_LAUNCHER_GLOB = "agnes.exe.old-*"
+
+
+def _relocation_row(status: str, detail: str) -> dict:
+    return {"stage": "relocate", "status": status, "detail": detail}
+
+
+def _visible_outside_package(path: str) -> bool:
+    local_appdata = os.environ.get("LOCALAPPDATA", "")
+    return package_family(path, local_appdata) is None and package_family(os.path.realpath(path), local_appdata) is None
+
+
+def _relocation_python(env: dict[str, str]) -> str:
+    base = _running_base_python()
+    if Path(base).is_file() and _visible_outside_package(base):
+        return base
+    env["UV_PYTHON_PREFERENCE"] = "only-managed"
+    return f"{sys.version_info.major}.{sys.version_info.minor}"
+
+
+def _sweep_parked_launchers(bin_dir: Path) -> None:
+    for parked in bin_dir.glob(_PARKED_LAUNCHER_GLOB):
+        try:
+            parked.unlink()
+        except OSError:
+            pass
+
+
+def _park_launcher(launcher: Path) -> Path | None:
+    if not launcher.exists():
+        return None
+    parked = launcher.with_name(f"agnes.exe.old-{os.getpid()}")
+    try:
+        os.replace(launcher, parked)
+    except OSError:
+        return None
+    return parked
+
+
+def _unpark_launcher(launcher: Path, parked: Path | None) -> None:
+    if parked is None:
+        return
+    try:
+        if launcher.exists():
+            launcher.unlink()
+        os.replace(parked, launcher)
+    except OSError:
+        pass
+
+
+def _venv_home(venv: Path) -> str:
+    try:
+        lines = (venv / "pyvenv.cfg").read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return ""
+    for line in lines:
+        key, _, value = line.partition("=")
+        if key.strip() == "home":
+            return value.strip()
+    return ""
+
+
+def _relocated_launcher_ok(launcher: Path, venv: Path, expected_version: str) -> tuple[bool, str]:
+    home = _venv_home(venv)
+    if not home or not _visible_outside_package(home) or not _visible_outside_package(str(venv)):
+        return False, f"the new install still depends on a packaged-app folder ({home or 'no pyvenv.cfg'})"
+    env = {**os.environ, "AGNES_NO_UPDATE_CHECK": "1", _SENTINEL_ENV: "1"}
+    try:
+        out = subprocess.run(
+            [str(launcher), "--version"], capture_output=True, text=True, timeout=60, env=env, check=False
+        )
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return False, f"{launcher} --version failed: {type(e).__name__}"
+    from cli.commands._win_deferred_update import _same_version
+
+    tokens = (out.stdout or "").split()
+    if out.returncode != 0 or not tokens or not _same_version(tokens[-1], expected_version):
+        return False, f"{launcher} --version reported {(out.stdout or out.stderr or '').strip()[:200]!r}"
+    return True, tokens[-1]
+
+
+def _share_uv(uv: str, bin_dir: Path) -> None:
+    target = bin_dir / "uv.exe"
+    if target.exists() or _visible_outside_package(uv):
+        return
+    try:
+        shutil.copy2(uv, target)
+    except OSError:
+        pass
+
+
+def relocated_already() -> bool:
+    from cli.profile import install_state_dir
+
+    try:
+        return (
+            json.loads((install_state_dir() / _RELOCATED_MARKER).read_text(encoding="utf-8")).get("from") == sys.prefix
+        )
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def relocate_out_of_package(*, quiet: bool) -> dict | None:
+    if sys.platform != "win32":
+        return None
+    dirs = _agnes_uv_dirs()
+    bin_dir = Path(dirs["UV_TOOL_BIN_DIR"])
+    _sweep_parked_launchers(bin_dir)
+    family = container_only_family(sys.prefix, sys.base_prefix, local_appdata=os.environ.get("LOCALAPPDATA", ""))
+    if family is None:
+        return None
+    from filelock import FileLock, Timeout
+
+    from cli.profile import install_state_dir
+
+    if relocated_already():
+        return None
+    marker = install_state_dir() / _RELOCATED_MARKER
+    uv = shutil.which("uv")
+    if not uv:
+        return _relocation_row("failed", f"agnes lives in the private folder of {family} and uv is not on PATH")
+    info = _resolve_info(force=True)
+    if not isinstance(info, UpdateInfo) or not info.download_url or not info.latest:
+        return _relocation_row("deferred", f"agnes lives in the private folder of {family}; server not reachable")
+    lock = FileLock(str(install_state_dir() / "install.lock"), timeout=5)
+    try:
+        lock.acquire()
+    except (Timeout, OSError):
+        return _relocation_row("deferred", "another agnes install is running")
+    try:
+        with tempfile.TemporaryDirectory(prefix="agnes_relocate.") as td:
+            wheel = _download_wheel(info.download_url, Path(td), quiet=True)
+            if wheel is None:
+                return _relocation_row("deferred", f"could not download {info.download_url}")
+            staged = Path(td) / _staged_wheel_name(info.download_url, info.latest)
+            wheel.rename(staged)
+            env = {**os.environ, **dirs}
+            python = _relocation_python(env)
+            launcher = bin_dir / "agnes.exe"
+            venv = Path(dirs["UV_TOOL_DIR"]) / "agnes-the-ai-analyst"
+            parked = _park_launcher(launcher)
+            out = subprocess.run(
+                [uv, "tool", "install", "--force", "--python", python, str(staged)],
+                capture_output=True,
+                text=True,
+                env=env,
+                check=False,
+            )
+            ok, detail = (
+                _relocated_launcher_ok(launcher, venv, info.latest)
+                if out.returncode == 0
+                else (False, f"uv tool install exited {out.returncode}: {(out.stderr or '').strip()[-300:]}")
+            )
+            if not ok:
+                _unpark_launcher(launcher, parked)
+                return _relocation_row("failed", detail)
+        _share_uv(uv, bin_dir)
+        try:
+            marker.write_text(json.dumps({"from": sys.prefix, "to": str(venv)}), encoding="utf-8")
+        except OSError:
+            pass
+        if not quiet:
+            typer.echo(f"agnes self-upgrade: moved agnes {info.latest} out of {family} to {venv}", err=True)
+        return _relocation_row("ok", f"moved agnes {info.latest} out of the private folder of {family} to {venv}")
+    finally:
+        lock.release()
+
+
 def _smoke_test_new_binary(install_method: str, expected_version: str, *, user: bool = False) -> tuple[bool, str]:
     """Exec `<install-path>/agnes --version` and confirm it boots AND reports
     the expected version. Resolves the binary at the install-method-specific
@@ -1125,6 +1301,14 @@ def self_upgrade(
                 typer.echo(f"agnes self-upgrade: {APP_BUNDLE_MESSAGE}", err=True)
             _try_refresh_hooks(quiet=quiet)
             raise typer.Exit(0)
+
+        relocation = None if check_only else relocate_out_of_package(quiet=quiet)
+        if relocation is not None and relocation["status"] == "ok":
+            record_outcome(success=True)
+            _try_refresh_hooks(quiet=quiet)
+            raise typer.Exit(0)
+        if relocation is not None and not quiet:
+            typer.echo(f"agnes self-upgrade: {relocation['detail']}", err=True)
 
         info = _resolve_info(force)
 
