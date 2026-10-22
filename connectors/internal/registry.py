@@ -29,6 +29,7 @@ from src.repositories import (
     resource_grants_repo,
     table_registry_repo,
     use_pg,
+    user_group_members_repo,
     user_groups_repo,
 )
 
@@ -223,8 +224,6 @@ def maintainer_ops_enabled() -> bool:
 
 
 def internal_table_available(table_id: str) -> bool:
-    """True when *table_id* can exist in ``table_registry`` on THIS instance: a Postgres-only id needs the
-    Postgres backend, and an aggregate ops id also needs the ``maintainer_ops`` switch."""
     if is_aggregate_table(table_id):
         return maintainer_ops_enabled()
     return table_id not in PG_ONLY_INTERNAL_TABLE_IDS or use_pg()
@@ -430,24 +429,45 @@ def _seed_package(spec: _PackageSpec, tables: tuple[InternalTable, ...], fresh: 
 def _seed_maintainer_group(ops_package_id: str) -> None:
     try:
         groups = user_groups_repo()
-        existing = groups.get_by_name(MAINTAINER_GROUP)
-        if existing is not None:
-            if not (existing.get("is_system") and existing.get("created_by") == SEED_ACTOR):
-                logger.warning(
-                    "ensure_internal_package_seeded: a group named '%s' already exists and was not created by "
-                    "the seed; not granting it the '%s' package",
-                    MAINTAINER_GROUP,
-                    OPS_PACKAGE_SLUG,
+        group = groups.get_by_name(MAINTAINER_GROUP)
+        if group is None:
+            try:
+                group = groups.create(
+                    name=MAINTAINER_GROUP,
+                    description=MAINTAINER_GROUP_DESCRIPTION,
+                    created_by=SEED_ACTOR,
+                    is_system=True,
                 )
+            except Exception:
+                if groups.get_by_name(MAINTAINER_GROUP) is None:
+                    raise
+                return
+        elif not (group.get("is_system") and group.get("created_by") == SEED_ACTOR):
+            logger.warning(
+                "ensure_internal_package_seeded: a group named '%s' already exists and was not created by "
+                "the seed; not granting it the '%s' package",
+                MAINTAINER_GROUP,
+                OPS_PACKAGE_SLUG,
+            )
             return
-        group = groups.create(
-            name=MAINTAINER_GROUP,
-            description=MAINTAINER_GROUP_DESCRIPTION,
-            created_by=SEED_ACTOR,
-            is_system=True,
+        elif user_group_members_repo().count_members(group["id"]) or resource_grants_repo().list_all(
+            group_id=group["id"]
+        ):
+            return
+        _grant_ops_package(group["id"], ops_package_id)
+    except Exception:
+        logger.exception(
+            "ensure_internal_package_seeded: seeding the '%s' group failed; grant '%s' from /admin/access",
+            MAINTAINER_GROUP,
+            OPS_PACKAGE_SLUG,
         )
-        resource_grants_repo().create(
-            group_id=group["id"],
+
+
+def _grant_ops_package(group_id: str, ops_package_id: str) -> None:
+    grants = resource_grants_repo()
+    try:
+        grants.create(
+            group_id=group_id,
             resource_type="data_package",
             resource_id=ops_package_id,
             assigned_by=SEED_ACTOR,
@@ -455,11 +475,8 @@ def _seed_maintainer_group(ops_package_id: str) -> None:
             source=SYSTEM_SEED,
         )
     except Exception:
-        logger.exception(
-            "ensure_internal_package_seeded: seeding the '%s' group failed; grant '%s' from /admin/access",
-            MAINTAINER_GROUP,
-            OPS_PACKAGE_SLUG,
-        )
+        if not grants.has_grant([group_id], "data_package", ops_package_id, include_everyone=False):
+            raise
 
 
 def _create_package(repo, spec: _PackageSpec) -> str | None:

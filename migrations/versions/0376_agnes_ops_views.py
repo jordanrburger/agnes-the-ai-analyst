@@ -1,10 +1,3 @@
-"""aggregate-only operations views for the Maintainer ops package
-
-Revision ID: 0376_agnes_ops_views
-Revises: 0375_artifact_auth_headers
-Create Date: 2026-10-21
-"""
-
 from __future__ import annotations
 
 from collections.abc import Sequence
@@ -359,7 +352,9 @@ SELECT id,
        agnes_ops_label(origin) AS origin,
        agnes_ops_label(source) AS source,
        confirmed_by_user,
-       consumed_by_proposal_id
+       CASE WHEN EXISTS (
+           SELECT 1 FROM improvement_proposals p WHERE p.id = consumed_by_proposal_id AND {ORG_PROPOSAL}
+       ) THEN consumed_by_proposal_id END AS consumed_by_proposal_id
 FROM memory_signals
 WHERE origin IN {ORG_ORIGINS} AND owner_user_id IS NULL AND {SIGNAL_VERSION}
 ORDER BY created_at DESC, id
@@ -410,7 +405,9 @@ SELECT i.id,
                   OR (jsonb_typeof(d.payload->'conflict_item_ids') = 'array'
                       AND d.payload->'conflict_item_ids' @> to_jsonb(i.id)))
        ) AS disputed,
-       r.proposal_id
+       CASE WHEN EXISTS (
+           SELECT 1 FROM improvement_proposals p WHERE p.id = r.proposal_id AND {ORG_PROPOSAL}
+       ) THEN r.proposal_id END AS proposal_id
 FROM memory_items i
 JOIN memory_item_revisions r ON r.item_id = i.id AND r.revision = i.current_revision
 WHERE {ORG_ITEM}
@@ -431,11 +428,10 @@ SELECT c.id,
 FROM memory_checks c
 WHERE c.status = 'active'
   AND (c.item_id IS NOT NULL OR c.proposal_id IS NOT NULL)
-  AND NOT EXISTS (SELECT 1 FROM memory_items i WHERE i.id = c.item_id AND NOT {ORG_ITEM})
-  AND NOT EXISTS (
-      SELECT 1 FROM improvement_proposals p
-      WHERE p.id = c.proposal_id AND ({ORG_PROPOSAL}) IS NOT TRUE
-  )
+  AND (c.item_id IS NULL OR EXISTS (SELECT 1 FROM memory_items i WHERE i.id = c.item_id AND {ORG_ITEM}))
+  AND (c.proposal_id IS NULL OR EXISTS (
+      SELECT 1 FROM improvement_proposals p WHERE p.id = c.proposal_id AND {ORG_PROPOSAL}
+  ))
 ORDER BY c.created_at, c.id
 LIMIT 200
 """,
@@ -551,11 +547,12 @@ GROUP BY 1, 2
     ),
     (
         "ops_memory_delivered_daily",
-        """
-SELECT CAST((first_seen_at AT TIME ZONE 'UTC') AS date) AS day,
-       count(DISTINCT item_id) AS items_delivered
-FROM memory_item_usage
-WHERE kind = 'delivered' AND first_seen_at >= agnes_ops_window_start()
+        f"""
+SELECT CAST((u.first_seen_at AT TIME ZONE 'UTC') AS date) AS day,
+       count(DISTINCT u.item_id) AS items_delivered
+FROM memory_item_usage u
+JOIN memory_items i ON i.id = u.item_id
+WHERE u.kind = 'delivered' AND u.first_seen_at >= agnes_ops_window_start() AND {ORG_ITEM}
 GROUP BY 1
 """,
     ),
@@ -577,8 +574,8 @@ SELECT (SELECT count(*)
                         = lower(regexp_replace(trim(e.statement), '\s+', ' ', 'g'))
               )
           )) AS unbacked_evidence,
-       (SELECT count(*) FROM memory_signals WHERE source = 'keboola_kai_memory' AND withdrawn_at IS NULL) AS kai_active,
-       (SELECT count(*) FROM memory_signals WHERE source = 'keboola_kai_memory' AND withdrawn_at IS NOT NULL) AS kai_withdrawn
+       (SELECT count(*) FROM memory_signals WHERE source = 'keboola_kai_memory' AND owner_user_id IS NULL AND withdrawn_at IS NULL) AS kai_active,
+       (SELECT count(*) FROM memory_signals WHERE source = 'keboola_kai_memory' AND owner_user_id IS NULL AND withdrawn_at IS NOT NULL) AS kai_withdrawn
 """,
     ),
 )

@@ -279,15 +279,23 @@ def test_memory_views_show_organisation_memory_only(seeded_app_both, switch_on):
                 "INSERT INTO memory_signals (id, source, thread_id, signal_ordinal, prompt_version, signal_kind, subject, "
                 "statement, origin, owner_user_id) VALUES "
                 "('sig-org', 'chat', 't1', 0, 5, 'correction', 'secret subject', 'secret statement', 'session_analysis', NULL), "
-                "('sig-own', 'chat', 't2', 0, 6, 'correction', 'mine', 'mine', 'personal_capture', 'analyst1')"
+                "('sig-own', 'chat', 't2', 0, 6, 'correction', 'mine', 'mine', 'personal_capture', 'analyst1'), "
+                "('sig-orphan', 'chat', 't3', 0, 6, 'correction', 'mine', 'mine', 'personal_capture', NULL)"
             )
         )
+        conn.execute(sa.text("UPDATE memory_signals SET consumed_by_proposal_id = 'prop-own' WHERE id = 'sig-org'"))
         conn.execute(
             sa.text(
                 "INSERT INTO improvement_proposals (id, action, status, subject, payload) VALUES "
                 "('prop-org', 'create', 'unverified', 'secret subject', "
                 'CAST(\'{"scope": "all", "title": "secret title"}\' AS jsonb)), '
                 "('prop-own', 'create', 'unverified', 'mine', CAST('{\"scope\": \"user:analyst1\"}' AS jsonb))"
+            )
+        )
+        conn.execute(
+            sa.text(
+                "INSERT INTO improvement_proposals (id, action, status, subject, payload) VALUES "
+                "('prop-gone', 'create', 'unverified', 'mine', CAST('{\"scope\": \"user:analyst1\"}' AS jsonb))"
             )
         )
         conn.execute(
@@ -303,17 +311,43 @@ def test_memory_views_show_organisation_memory_only(seeded_app_both, switch_on):
                 "('rev-own', 'item-own', 1, 'mine', 'mine', 'user:analyst1', 'prop-own')"
             )
         )
+        conn.execute(
+            sa.text(
+                "INSERT INTO memory_checks (id, question, expectations, origin, proposal_id, item_id, status, "
+                "runs_per_check) VALUES "
+                "('chk-org', 'q', CAST('{}' AS jsonb), 'authored', 'prop-org', NULL, 'active', 1), "
+                "('chk-own', 'q', CAST('{}' AS jsonb), 'authored', 'prop-own', NULL, 'active', 1), "
+                "('chk-mixed', 'q', CAST('{}' AS jsonb), 'authored', 'prop-own', 'item-org', 'active', 1), "
+                "('chk-gone', 'q', CAST('{}' AS jsonb), 'authored', 'prop-gone', NULL, 'active', 1), "
+                "('chk-none', 'q', CAST('{}' AS jsonb), 'authored', NULL, NULL, 'active', 1)"
+            )
+        )
+        conn.execute(sa.text("DELETE FROM improvement_proposals WHERE id = 'prop-gone'"))
+        conn.execute(
+            sa.text(
+                "INSERT INTO memory_item_usage (source, thread_id, item_id, revision, kind) VALUES "
+                "('chat', 'u1', 'item-org', 1, 'delivered'), ('chat', 'u2', 'item-own', 1, 'delivered')"
+            )
+        )
     token = _maintainer_token(seeded_app_both)
 
     signals = _query(seeded_app_both, token, "SELECT id FROM agnes_ops_signals_recent").json()
     counts = _query(seeded_app_both, token, "SELECT SUM(n) FROM agnes_ops_signal_counts").json()
     proposals = _query(seeded_app_both, token, "SELECT id, scope FROM agnes_ops_proposals_recent").json()
-    items = _query(seeded_app_both, token, "SELECT id, scope FROM agnes_ops_memory_items_recent").json()
+    items = _query(seeded_app_both, token, "SELECT id, scope, proposal_id FROM agnes_ops_memory_items_recent").json()
+    checks = _query(seeded_app_both, token, "SELECT id FROM agnes_ops_memory_checks_active ORDER BY 1").json()
+    consumed = _query(seeded_app_both, token, "SELECT consumed_by_proposal_id FROM agnes_ops_signals_recent").json()
+    delivered = _query(
+        seeded_app_both, token, "SELECT SUM(items_delivered) FROM agnes_ops_memory_delivered_daily"
+    ).json()
 
     assert signals["rows"] == [["sig-org"]]
     assert counts["rows"] == [[1]]
     assert proposals["rows"] == [["prop-org", "all"]]
-    assert items["rows"] == [["item-org", "all"]]
+    assert items["rows"] == [["item-org", "all", "prop-org"]]
+    assert checks["rows"] == [["chk-org"]]
+    assert consumed["rows"] == [[None]]
+    assert delivered["rows"] == [[1]]
 
 
 def test_usage_package_never_carries_an_ops_table(seeded_app_both, switch_on):
@@ -404,3 +438,34 @@ def test_principals_of_a_maintainer_are_refused_every_ops_table(seeded_app_both,
             build_sample(None, principal, LLM_DAILY, n=2, bq=None)
         with pytest.raises(PermissionError):
             build_schema(None, principal, LLM_DAILY, bq=None)
+
+
+def test_a_mixed_query_labels_only_the_caller_scoped_tables(seeded_app_both, switch_on):
+    _boot()
+    token, user_id = _maintainer(seeded_app_both, "human")
+    _grant_usage_package_to(user_id)
+
+    mixed = _query(seeded_app_both, token, "SELECT 1 FROM agnes_ops_llm_daily, agnes_sessions LIMIT 1").json()
+    ops_only = _query(seeded_app_both, token, "SELECT 1 FROM agnes_ops_llm_daily").json()
+
+    assert mixed["row_scope"]["policied_tables"] == ["agnes_sessions"]
+    assert "agnes_ops_llm_daily" not in mixed["row_scope"]["note"]
+    assert ops_only["row_scope"] is None
+
+
+def test_a_seeded_maintainer_group_missing_its_grant_is_repaired_until_someone_acts_on_it(seeded_app_both, switch_on):
+    _boot()
+    group = user_groups_repo().get_by_name(MAINTAINER_GROUP)
+    for grant in resource_grants_repo().list_all(group_id=group["id"]):
+        resource_grants_repo().delete(grant["id"])
+
+    _boot()
+    ops = data_packages_repo().get_by_slug(OPS_PACKAGE_SLUG)
+    assert resource_grants_repo().has_grant([group["id"]], "data_package", ops["id"], include_everyone=False)
+
+    user_group_members_repo().add_member("analyst1", group["id"], source="admin", added_by="test")
+    for grant in resource_grants_repo().list_all(group_id=group["id"]):
+        resource_grants_repo().delete(grant["id"])
+
+    _boot()
+    assert not resource_grants_repo().has_grant([group["id"]], "data_package", ops["id"], include_everyone=False)
