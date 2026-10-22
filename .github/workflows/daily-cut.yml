@@ -36,6 +36,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
+          fetch-depth: 0
+          fetch-tags: true
 
       # Two open cut PRs would fight over the same CHANGELOG rename, so one at
       # a time is right — but "skip while one is open" on its own has no way
@@ -52,6 +54,14 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/release_cut.py --version "$VERSION" --dry-run --json > /dev/null
+
+      - name: Refuse while a release-branch cut is not merged back
+        run: |
+          set -euo pipefail
+          if ! unreconciled="$(scripts/ci/unreconciled_release_cuts.sh origin/main)"; then
+            echo "::error::$(tr '\n' ' ' <<< "$unreconciled")is released from a release branch but not merged back into main; merge its back-merge PR first, so no fragment ships twice"
+            exit 1
+          fi
 
       - name: Skip, or replace a stale one, if an open release-cut PR exists
         id: existing

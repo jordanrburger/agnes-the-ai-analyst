@@ -33,13 +33,25 @@ class _FakeWebhooks:
         self._n = 0
 
     def create(
-        self, artifact_id: str, *, url: str, signing_key: str, events: list, created_by: str, cap=None
+        self,
+        artifact_id: str,
+        *,
+        url: str,
+        signing_key: str,
+        events: list,
+        created_by: str,
+        cap=None,
+        webhook_id=None,
+        auth_header_name=None,
+        auth_header_value_enc=None,
     ) -> dict | None:
         if cap is not None and len(self.list(artifact_id)) >= cap:
             return None
         self._n += 1
         row = {
-            "id": f"awh_{self._n}",
+            "id": webhook_id or f"awh_{self._n}",
+            "auth_header_name": auth_header_name,
+            "auth_header_value_enc": auth_header_value_enc,
             "artifact_id": artifact_id,
             "url": url,
             "signing_key": signing_key,
@@ -201,7 +213,13 @@ def test_public_webhook_strips_the_signing_key():
 
     row = {"id": "awh_1", "url": "https://example.com/hook", "signing_key": "k", "secret_hash": "h", "events": ["read"]}
 
-    assert public_webhook(row) == {"id": "awh_1", "url": "https://example.com/hook", "events": ["read"]}
+    assert public_webhook(row) == {
+        "id": "awh_1",
+        "url": "https://example.com/hook",
+        "events": ["read"],
+        "auth_header_name": None,
+        "auth_header_set": False,
+    }
     assert row["signing_key"] == "k"  # the caller's dict is not mutated
 
 
@@ -308,11 +326,13 @@ def test_a_receiver_verifies_with_the_plain_recipe_and_the_secret_it_was_shown()
 class _RecordingSender:
     def __init__(self, *, status: int = 204, raises: Exception | None = None) -> None:
         self.calls: list[tuple[str, str, dict]] = []
+        self.headers: list[dict | None] = []
         self._status = status
         self._raises = raises
 
-    def __call__(self, url: str, secret: str, payload: dict) -> int:
+    def __call__(self, url: str, secret: str, payload: dict, extra_headers: dict | None = None) -> int:
         self.calls.append((url, secret, payload))
+        self.headers.append(extra_headers)
         if self._raises is not None:
             raise self._raises
         return self._status
@@ -407,7 +427,7 @@ def test_post_signed_once_is_the_hardened_transport(monkeypatch):
         seen["validated"] = url
         return "203.0.113.7"
 
-    def _post(url: str, secret: str, pinned_ip: str, payload: dict) -> int:
+    def _post(url: str, secret: str, pinned_ip: str, payload: dict, extra_headers=None) -> int:
         seen["post"] = (url, secret, pinned_ip, payload)
         return 202
 
@@ -419,3 +439,309 @@ def test_post_signed_once_is_the_hardened_transport(monkeypatch):
     assert status == 202
     assert seen["validated"] == "https://example.com/hook"
     assert seen["post"] == ("https://example.com/hook", "k", "203.0.113.7", {"a": 1})
+
+
+_SYNTHETIC = "Bearer synthetic-test-credential-4722"
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["Authorization", "authorization", "AUTHORIZATION", "X-Api-Key", "x-custom-1"],
+)
+def test_auth_header_accepts_authorization_and_x_names(name):
+    from src.artifacts.auth_header import check_header
+
+    assert check_header(name, _SYNTHETIC) == (name, _SYNTHETIC)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "X-Agnes-Signature",
+        "x-AGNES-anything",
+        "X-Forwarded-For",
+        "x-real-ip",
+        "X-Original-URL",
+        "x-rewrite-url",
+        "Proxy-Authorization",
+        "Host",
+        "Content-Length",
+        "Content-Type",
+        "Cookie",
+        "Transfer-Encoding",
+        "Connection",
+        "Accept",
+        "X-Bad Name",
+        "X-Bad\r\nInjected",
+        "X-",
+        "x-" + "a" * 70,
+        "Authorizationé",
+        "",
+    ],
+)
+def test_auth_header_refuses_reserved_and_malformed_names(name):
+    from src.artifacts.auth_header import InvalidAuthHeader, check_header
+
+    with pytest.raises(InvalidAuthHeader) as exc:
+        check_header(name, _SYNTHETIC)
+    assert exc.value.status == 422 and exc.value.code == "invalid_auth_header"
+    assert _SYNTHETIC not in str(exc.value.as_dict()) and (not name or name not in exc.value.as_dict()["message"])
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["", " ", "  lead", "trail  ", "a\r\nb", "a\nb", "a\x00b", "café", "x" * 4097, "\tx"],
+)
+def test_auth_header_refuses_malformed_values_without_echoing_them(value):
+    from src.artifacts.auth_header import InvalidAuthHeader, check_header
+
+    with pytest.raises(InvalidAuthHeader) as exc:
+        check_header("Authorization", value)
+    body = str(exc.value.as_dict())
+    assert value.strip() == "" or value not in body
+
+
+def test_auth_header_value_may_carry_interior_spaces_up_to_the_bound():
+    from src.artifacts.auth_header import check_header
+
+    assert check_header("X-Token", "a b  c")[1] == "a b  c"
+    assert len(check_header("X-Token", "x" * 4096)[1]) == 4096
+
+
+def test_auth_header_envelope_binds_the_row_and_the_destination(monkeypatch):
+    from cryptography.fernet import Fernet
+
+    from src.artifacts import auth_header
+
+    monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+    sealed = auth_header.seal(
+        "artifact_webhook",
+        row_id="awh_1",
+        owner_id="art_1",
+        url="https://example.com/h",
+        name="Authorization",
+        value=_SYNTHETIC,
+    )
+    row = {
+        "id": "awh_1",
+        "artifact_id": "art_1",
+        "url": "https://example.com/h",
+        "auth_header_name": "authorization",
+        "auth_header_value_enc": sealed,
+    }
+    assert auth_header.headers_for_send("artifact_webhook", row) == {"authorization": _SYNTHETIC}
+    for change in (
+        {"id": "awh_2"},
+        {"artifact_id": "art_2"},
+        {"url": "https://example.com/other"},
+        {"auth_header_name": "x-other"},
+    ):
+        with pytest.raises(auth_header.AuthHeaderUnreadable):
+            auth_header.headers_for_send("artifact_webhook", {**row, **change})
+    with pytest.raises(auth_header.AuthHeaderUnreadable):
+        auth_header.headers_for_send("artifact_watch_channel", {**row, "user_id": "art_1"})
+    assert (
+        auth_header.headers_for_send("artifact_webhook", {"auth_header_name": None, "auth_header_value_enc": None})
+        is None
+    )
+
+
+def test_auth_header_seal_needs_a_configured_vault_key(monkeypatch):
+    from src.artifacts import auth_header
+    from src.artifacts.errors import ArtifactError
+
+    monkeypatch.delenv("AGNES_VAULT_KEY", raising=False)
+    with pytest.raises(ArtifactError) as exc:
+        auth_header.seal(
+            "artifact_webhook",
+            row_id="awh_1",
+            owner_id="a",
+            url="https://e.com",
+            name="Authorization",
+            value=_SYNTHETIC,
+        )
+    assert (exc.value.status, exc.value.code) == (409, "vault_key_not_configured")
+    monkeypatch.setenv("AGNES_VAULT_KEY", "not-a-fernet-key")
+    with pytest.raises(ArtifactError) as exc:
+        auth_header.seal(
+            "artifact_webhook",
+            row_id="awh_1",
+            owner_id="a",
+            url="https://e.com",
+            name="Authorization",
+            value=_SYNTHETIC,
+        )
+    assert (exc.value.status, exc.value.code) == (409, "vault_key_invalid")
+
+
+@pytest.fixture
+def vault_key(monkeypatch):
+    from cryptography.fernet import Fernet
+
+    monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+
+
+def _webhook_with_header(vault_key):
+    webhooks = _FakeWebhooks()
+    svc = _service(_pub(), webhooks=webhooks)
+    created = svc.create_webhook(
+        actor={"id": "u1"},
+        artifact_id="pub_1",
+        url="https://example.com/hook",
+        events=["version"],
+        auth_header={"name": "Authorization", "value": _SYNTHETIC},
+    )
+    return svc, webhooks, created
+
+
+def test_a_webhook_with_an_auth_header_reports_the_name_and_never_the_value(vault_key):
+    svc, webhooks, created = _webhook_with_header(vault_key)
+
+    assert created["auth_header_name"] == "Authorization" and created["auth_header_set"] is True
+    shown = [created, *svc.list_webhooks("pub_1")]
+    for row in shown:
+        assert "auth_header_value_enc" not in row and _SYNTHETIC not in str(row)
+    stored = webhooks.rows[created["id"]]["auth_header_value_enc"]
+    assert isinstance(stored, bytes) and _SYNTHETIC.encode() not in stored
+    from src.artifacts.service import public_webhook
+
+    assert public_webhook(public_webhook(webhooks.rows[created["id"]]))["auth_header_set"] is True
+    plain = svc.create_webhook(actor={"id": "u1"}, artifact_id="pub_1", url="https://example.com/other")
+    assert plain["auth_header_name"] is None and plain["auth_header_set"] is False
+
+
+def test_a_webhook_auth_header_needs_the_vault_key_and_a_valid_header(monkeypatch):
+    from src.artifacts.errors import ArtifactError
+
+    monkeypatch.delenv("AGNES_VAULT_KEY", raising=False)
+    svc = _service(_pub())
+    with pytest.raises(ArtifactError) as exc:
+        svc.create_webhook(
+            actor={"id": "u1"},
+            artifact_id="pub_1",
+            url="https://example.com/hook",
+            auth_header={"name": "Authorization", "value": _SYNTHETIC},
+        )
+    assert (exc.value.status, exc.value.code) == (409, "vault_key_not_configured")
+    with pytest.raises(ArtifactError) as exc:
+        svc.create_webhook(
+            actor={"id": "u1"},
+            artifact_id="pub_1",
+            url="https://example.com/hook",
+            auth_header={"name": "X-Agnes-Signature", "value": _SYNTHETIC},
+        )
+    assert (exc.value.status, exc.value.code) == (422, "invalid_auth_header")
+    assert svc.list_webhooks("pub_1") == []
+
+
+def test_send_test_webhook_carries_the_header_and_never_leaks_it(monkeypatch, vault_key):
+    svc, _webhooks, created = _webhook_with_header(vault_key)
+    sender = _RecordingSender(raises=RuntimeError(f"upstream said {_SYNTHETIC}"))
+    _with_sender(monkeypatch, sender)
+
+    result = svc.send_test_webhook(artifact_id="pub_1", webhook_id=created["id"])
+
+    assert sender.headers == [{"Authorization": _SYNTHETIC}]
+    assert result["ok"] is False and _SYNTHETIC not in str(result)
+
+    ok_sender = _RecordingSender()
+    _with_sender(monkeypatch, ok_sender)
+    assert svc.send_test_webhook(artifact_id="pub_1", webhook_id=created["id"])["ok"] is True
+    assert ok_sender.headers == [{"Authorization": _SYNTHETIC}]
+
+
+def test_send_test_webhook_does_not_send_when_the_header_cannot_be_opened(monkeypatch, vault_key):
+    svc, webhooks, created = _webhook_with_header(vault_key)
+    webhooks.rows[created["id"]]["url"] = "https://example.com/moved"
+    sender = _RecordingSender()
+    _with_sender(monkeypatch, sender)
+
+    result = svc.send_test_webhook(artifact_id="pub_1", webhook_id=created["id"])
+
+    assert sender.calls == [] and result["ok"] is False and "decrypted" in result["error"]
+
+
+def test_send_test_url_sends_the_header_without_storing_anything(monkeypatch):
+    monkeypatch.delenv("AGNES_VAULT_KEY", raising=False)
+    svc = _service(_pub())
+    sender = _RecordingSender()
+    _with_sender(monkeypatch, sender)
+    svc.repo.engine = _FakeEngine()
+    svc.repo.bump_counter = lambda conn, *args: 1
+
+    result = svc.send_test_url(
+        actor={"id": "u1"},
+        artifact_id="pub_1",
+        url="https://example.com/hook",
+        auth_header={"name": "X-Api-Key", "value": _SYNTHETIC},
+    )
+
+    assert result["ok"] is True and sender.headers == [{"X-Api-Key": _SYNTHETIC}]
+
+
+class _FakeEngine:
+    def begin(self):
+        import contextlib
+
+        return contextlib.nullcontext(object())
+
+
+class _WorkerRepo:
+    def __init__(self, row: dict) -> None:
+        self.row = row
+        self.failures = 0
+        self.successes = 0
+
+    def get(self, webhook_id: str) -> dict | None:
+        return dict(self.row)
+
+    def record_success(self, webhook_id: str) -> None:
+        self.successes += 1
+
+    def record_failure(self, webhook_id: str) -> int:
+        self.failures += 1
+        return self.failures
+
+    def disable(self, webhook_id: str) -> None:
+        pass
+
+
+def _worker(monkeypatch, row: dict):
+    posts: list[tuple] = []
+    repo = _WorkerRepo(row)
+    monkeypatch.setattr("src.repositories.artifact_webhooks_repo", lambda: repo)
+    monkeypatch.setattr("app.chat.webhook_delivery.validate_and_resolve", lambda url: "203.0.113.7")
+    monkeypatch.setattr(
+        "app.chat.webhook_delivery._post_to_pinned_ip",
+        lambda url, key, ip, body, extra_headers=None: posts.append((body, extra_headers)) or True,
+    )
+    return repo, posts
+
+
+def test_the_delivery_worker_sends_the_header_and_refuses_to_send_without_it(monkeypatch, vault_key, caplog):
+    from app.worker.kinds import _run_artifact_webhook_deliver
+
+    _svc, webhooks, created = _webhook_with_header(vault_key)
+    row = {**webhooks.rows[created["id"]], "active": True}
+    repo, posts = _worker(monkeypatch, row)
+
+    _run_artifact_webhook_deliver({"webhook_id": created["id"], "body": {"kinds": ["version"]}})
+    assert posts == [({"kinds": ["version"]}, {"Authorization": _SYNTHETIC})] and repo.successes == 1
+
+    posts.clear()
+    repo.row["auth_header_name"] = "x-other"
+    with pytest.raises(RuntimeError) as exc:
+        _run_artifact_webhook_deliver({"webhook_id": created["id"], "body": {"kinds": ["version"]}})
+    assert posts == [] and repo.failures == 1
+    assert _SYNTHETIC not in str(exc.value) and _SYNTHETIC not in caplog.text
+
+
+def test_a_url_refusal_carries_no_detail_when_an_auth_header_is_set():
+    from src.artifacts.auth_header import describe_send_error
+
+    exc = ValueError("webhook host 'synthetic-test-credential-4722.example' resolves to a forbidden address")
+
+    assert describe_send_error(exc, refused="webhook url refused", secrets=("Bearer synthetic-test-credential-4722",)) == (
+        "webhook url refused"
+    )
+    assert describe_send_error(exc, refused="webhook url refused").startswith("webhook url refused: webhook host")

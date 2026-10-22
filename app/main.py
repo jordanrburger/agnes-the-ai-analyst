@@ -2302,6 +2302,11 @@ async def lifespan(app):
 
         _chat_instance_yaml = _chat_state_dir() / "instance.yaml"
         app.state.chat_config = load_chat_config(_chat_instance_yaml)
+        from app.chat.config import docker_chat_config_warning
+
+        _chat_config_warning = docker_chat_config_warning(app.state.chat_config, _chat_instance_yaml)
+        if _chat_config_warning:
+            logging.getLogger("app.main").warning(_chat_config_warning)
 
         def _get_marketplace_sha() -> str:
             """Return combined SHA over all synced marketplace repos.

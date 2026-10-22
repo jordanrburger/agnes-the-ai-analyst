@@ -734,6 +734,13 @@ of your channels, or a new one (your agent, or a URL of yours). That choice
 becomes your default, so the next watch is one click. On everything you
 watch the eye sits on a filled background; select it again to stop.
 
+A channel that posts to a URL of yours can send one extra request header with
+every delivery, for a receiver that wants an API key (`Authorization` or an
+`X-…` header). The watches page shows the header's name, never its value. You
+set or remove it with the command line (`agnes artifact channel add` and
+`agnes artifact channel update`, with `--header-stdin` so the value stays out
+of your shell history) or by asking your agent.
+
 ### An artifact's details page
 
 Select **Open settings** (or **Open details**, if you cannot edit the
@@ -889,7 +896,8 @@ copies any of the four. In the command line the Knowledge map is
   every artifact the conversation read, commented on or published — see
   [Artifacts in a conversation](/documentation/chats#artifacts-in-a-conversation).
 - **Present** shows an artifact as slides — choose *Present as slides* in the
-  document menu.
+  document menu. A deck that runs its own slide controls opens as its
+  author built it, and *Present as slides* still works.
 - As the author, choose what readers see in the artifact's **For readers**
   panel: turn the whole document menu off, or untick individual *Menu
   shortcuts*. Hiding a shortcut only removes it from the menu — it does not

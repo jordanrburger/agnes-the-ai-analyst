@@ -592,6 +592,16 @@ export interface PagedProps<T> {
   onOffset: (offset: number) => void
 }
 
+function sessionDownloadHref(userId: string, sessionFile: string): string {
+  const slash = sessionFile.lastIndexOf('/')
+  if (slash < 0) {
+    return `/api/admin/users/${encodeURIComponent(userId)}/sessions/${encodeURIComponent(sessionFile)}/download`
+  }
+  const dir = sessionFile.slice(0, slash)
+  const file = sessionFile.slice(slash + 1)
+  return `/api/admin/sessions/${encodeURIComponent(dir)}/${encodeURIComponent(file)}/download`
+}
+
 function SessionsBody({
   userId,
   brand,
@@ -632,7 +642,7 @@ function SessionsBody({
             actions={[
               {
                 label: 'Download',
-                href: `/api/admin/users/${encodeURIComponent(userId)}/sessions/${encodeURIComponent(s.session_file)}/download`,
+                href: sessionDownloadHref(userId, s.session_file),
               },
             ]}
           />

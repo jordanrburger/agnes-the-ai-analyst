@@ -79,7 +79,7 @@ def expand_scope(declared: list[dict], *, limit: int) -> list[dict]:
             )
         if len(concrete) > limit:
             raise ScopeError("scope_too_large", {"limit": limit})
-    if not concrete:
+    if declared and not concrete:
         raise ScopeError("scope_required")
     items = sorted(concrete.values(), key=lambda i: (i["resource_type"], i["resource_id"]))
     states = chat_channel_repo().item_policy_states((i["resource_type"], i["resource_id"]) for i in items)

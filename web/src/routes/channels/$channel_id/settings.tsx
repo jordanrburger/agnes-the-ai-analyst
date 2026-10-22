@@ -43,6 +43,14 @@ function ScopeList({ scope }: { scope: ChannelScopeItem[] | null }) {
       <StateView state="blocked" message="The list of data is not available to you right now." />
     )
   }
+  if (scope.length === 0) {
+    return (
+      <StateView
+        state="empty"
+        message="No tables or collections: the agent uses none in this channel."
+      />
+    )
+  }
   return (
     <ul className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-1 tw:p-0">
       {scope.map((item) => (

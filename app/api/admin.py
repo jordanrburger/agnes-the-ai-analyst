@@ -19111,6 +19111,21 @@ class SourceCostCell(BaseModel):
     title: str | None = None
 
 
+class SourceCertificate(BaseModel):
+    origin: str | None = None
+    env_name: str | None = None
+    set_at: str | None = None
+    auth_method: str | None = None
+    error: str | None = None
+    thumbprint_x5t: str | None = None
+    thumbprint_sha1_hex: str | None = None
+    subject: str | None = None
+    not_after: str | None = None
+    expires_in_days: int | None = None
+    status: str | None = None
+    metadata_reason: str | None = None
+
+
 class SourceFileCell(BaseModel):
     """SharePoint status inputs; the full cell stays on ``/source-pipelines``."""
 
@@ -19126,6 +19141,7 @@ class SourceFileCell(BaseModel):
     facts_extraction_ready: bool = False
     facts_extraction_unready_switch: str | None = None
     next_run_at: str | None = None
+    certificate: SourceCertificate | None = None
 
 
 class SourceNextStep(BaseModel):
@@ -19181,6 +19197,13 @@ class DataSourcesOverview(BaseModel):
     sources: list[DataSourceCard]
 
 
+def _source_certificate(raw: Any) -> SourceCertificate | None:
+    if not isinstance(raw, dict):
+        return None
+    fields = SourceCertificate.model_fields
+    return SourceCertificate(**{key: value for key, value in raw.items() if key in fields})
+
+
 def _file_source_cell(cell: dict) -> SourceFileCell:
     in_agnes = (cell.get("schedule") or {}).get("in_agnes") or {}
     identity = cell.get("identity") or {}
@@ -19197,6 +19220,7 @@ def _file_source_cell(cell: dict) -> SourceFileCell:
         facts_extraction_ready=bool(in_agnes.get("facts_extraction_ready")),
         facts_extraction_unready_switch=in_agnes.get("facts_extraction_unready_switch"),
         next_run_at=in_agnes.get("next_run_at"),
+        certificate=_source_certificate(cell.get("certificate")),
     )
 
 

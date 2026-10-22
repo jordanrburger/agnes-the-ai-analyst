@@ -1,0 +1,13 @@
+{
+  "id": "<thread_id>",
+  "channel_id": "<channel_id>",
+  "title": "Q4 numbers",
+  "started_by_user_id": "admin1",
+  "message_count": 0,
+  "created_at": "<timestamp>",
+  "last_message_at": null,
+  "closed_at": null,
+  "turn": null,
+  "read_seq": 0,
+  "unread": 0
+}

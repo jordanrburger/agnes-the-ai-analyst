@@ -260,8 +260,8 @@ What this does not cover:
   duplicate written before version 13 and sorts after the other holder, both
   rows stay.
 
-The first five tables are filtered to the caller's own rows (admins see
-everyone). `agnes_extraction_runs` and `agnes_facts_ingest_runs` are
+The first five tables are filtered to the caller's own rows (a full-surface
+admin sees everyone; a `surface='stack'` admin credential sees its own rows). `agnes_extraction_runs` and `agnes_facts_ingest_runs` are
 **admin/operator data, not per-user data**: a crawl run belongs to a
 data-source connection and an ingest batch belongs to a set of collections —
 neither belongs to a person, so there is no "own rows" for a non-admin to
@@ -282,8 +282,12 @@ Grant the package to a group (`/admin/access`, or `agnes admin grant create
 <group> data_package <pkg-id>`) and its members can read the five own-rows
 tables, still filtered to their own rows; without the grant every table in
 the package is absent from `agnes catalog` and a `SELECT` against any of them
-returns 403 naming the package. Admins are unaffected (god-mode) and keep the
-unscoped view on all seven tables. Agents and co-sessions also keep access
+returns 403 naming the package. Admins on a full-surface credential (a
+browser session, a regular PAT, `agnes init --as-admin`) are unaffected
+(god-mode) and keep the unscoped view on all seven tables; an admin on a
+narrowed `surface='stack'` credential (the default `agnes init` PAT, the
+web-chat sandbox, an MCP connector) needs the grant and is filtered exactly
+like a non-admin grantee. Agents and co-sessions also keep access
 without the grant — their authority is already owner grants ∩ scope. Full
 model: [`RBAC.md`](RBAC.md#internal-usage-tables-the-agnes-usage-package).
 
@@ -677,7 +681,8 @@ agnes admin telemetry feedback --verdict down            # the thumbs-down queue
   for an admin) reads the same ledger as an ordinary `agnes query` table.
 
 **Personal-memory calls.** The calls made for a person's own memory — the
-personal signal pass and the check a captured note passes before it is saved
+personal signal pass, the check a captured note passes before it is saved, and
+the check that the conversation's own notes do not already say it
 (`PERSONAL_PURPOSES` in `src/observability/llm_context.py`) — are recorded
 with an opaque `personal:<random>` `subject_id` and no `session_id` or
 `turn_id`, so neither the ledger row nor its span names the conversation.
@@ -686,7 +691,7 @@ out another person's personal-memory calls, and so does `agnes_llm_calls` for
 an admin, so an admin summing that table gets less than `llm-cost`. The
 aggregates still count every call: `llm-cost` per user, per workload, per model
 and in total is exact, and `by=purpose` (with the memory pipeline view) shows
-the two purposes as one `personal_memory` group, so it gives cost and volume
+the three purposes as one `personal_memory` group, so it gives cost and volume
 but not how far a statement got. Migration `0371_llm_calls_personal_opaque`
 applies the same to ledger rows recorded before; spans an OTLP collector has
 already received are out of its reach.

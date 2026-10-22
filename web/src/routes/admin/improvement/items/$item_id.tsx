@@ -11,6 +11,7 @@ import {
   itemSections,
 } from '../../../../features/improvement/item-sections'
 import { NoteField } from '../../../../features/improvement/NoteField'
+import { RetireOpenProposals } from '../../../../features/improvement/RetireOpenProposals'
 
 export const Route = createFileRoute('/admin/improvement/items/$item_id')({
   component: ItemRoute,
@@ -67,6 +68,7 @@ function ItemRoute() {
         onCancel={() => setRetiring(false)}
         onConfirm={() => retire.mutate()}
       >
+        <RetireOpenProposals proposals={item.data?.open_proposals ?? []} />
         <NoteField id="imp-retire-note" label="Note (optional)" value={note} onChange={setNote} />
       </ConfirmAction>
     </DetailPage>

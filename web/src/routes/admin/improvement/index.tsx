@@ -194,6 +194,7 @@ function ReviewRoute() {
                 quick: (row: ProposalSummary) => (
                   <ProposalQuickActions
                     proposal={row}
+                    domains={domains.data ?? []}
                     onApprove={(proposal) => setDialog({ kind: 'approve-one', proposal })}
                     onReject={(proposal) => setDialog({ kind: 'reject-one', proposal })}
                   />
@@ -252,7 +253,7 @@ function ReviewRoute() {
       {dialog?.kind === 'approve-one' && (
         <DecisionDialog
           open
-          proposal={dialog.proposal}
+          proposal={rows?.find((row) => row.id === dialog.proposal.id) ?? dialog.proposal}
           domains={domains.data ?? []}
           audiences={audiences.data ?? []}
           busy={decisions.busy}
