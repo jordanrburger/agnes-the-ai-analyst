@@ -21,6 +21,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Collection
 from dataclasses import dataclass
+from uuid import uuid4
 
 from connectors.internal.access import INTERNAL_TABLES, InternalTable, is_aggregate_table
 from src.grant_sources import SYSTEM_SEED
@@ -29,8 +30,6 @@ from src.repositories import (
     resource_grants_repo,
     table_registry_repo,
     use_pg,
-    user_group_members_repo,
-    user_groups_repo,
 )
 
 logger = logging.getLogger(__name__)
@@ -427,56 +426,55 @@ def _seed_package(spec: _PackageSpec, tables: tuple[InternalTable, ...], fresh: 
 
 
 def _seed_maintainer_group(ops_package_id: str) -> None:
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+
     try:
-        groups = user_groups_repo()
-        group = groups.get_by_name(MAINTAINER_GROUP)
-        if group is None:
-            try:
-                group = groups.create(
-                    name=MAINTAINER_GROUP,
-                    description=MAINTAINER_GROUP_DESCRIPTION,
-                    created_by=SEED_ACTOR,
-                    is_system=True,
-                )
-            except Exception:
-                if groups.get_by_name(MAINTAINER_GROUP) is None:
-                    raise
+        with get_engine().begin() as conn:
+            existing = conn.execute(
+                sa.text("SELECT is_system, created_by FROM user_groups WHERE name = :name"),
+                {"name": MAINTAINER_GROUP},
+            ).first()
+            if existing is not None:
+                if not (existing.is_system and existing.created_by == SEED_ACTOR):
+                    logger.warning(
+                        "ensure_internal_package_seeded: a group named '%s' already exists and was not created by "
+                        "the seed; not granting it the '%s' package",
+                        MAINTAINER_GROUP,
+                        OPS_PACKAGE_SLUG,
+                    )
                 return
-        elif not (group.get("is_system") and group.get("created_by") == SEED_ACTOR):
-            logger.warning(
-                "ensure_internal_package_seeded: a group named '%s' already exists and was not created by "
-                "the seed; not granting it the '%s' package",
-                MAINTAINER_GROUP,
-                OPS_PACKAGE_SLUG,
+            group_id = uuid4().hex
+            created = conn.execute(
+                sa.text(
+                    "INSERT INTO user_groups (id, name, description, is_system, created_at, created_by) "
+                    "VALUES (:id, :name, :description, TRUE, now(), :created_by) "
+                    "ON CONFLICT (name) DO NOTHING RETURNING id"
+                ),
+                {
+                    "id": group_id,
+                    "name": MAINTAINER_GROUP,
+                    "description": MAINTAINER_GROUP_DESCRIPTION,
+                    "created_by": SEED_ACTOR,
+                },
+            ).first()
+            if created is None:
+                return
+            resource_grants_repo().create(
+                group_id=group_id,
+                resource_type="data_package",
+                resource_id=ops_package_id,
+                assigned_by=SEED_ACTOR,
+                requirement="required",
+                source=SYSTEM_SEED,
+                conn=conn,
             )
-            return
-        elif user_group_members_repo().count_members(group["id"]) or resource_grants_repo().list_all(
-            group_id=group["id"]
-        ):
-            return
-        _grant_ops_package(group["id"], ops_package_id)
     except Exception:
         logger.exception(
-            "ensure_internal_package_seeded: seeding the '%s' group failed; grant '%s' from /admin/access",
+            "ensure_internal_package_seeded: seeding the '%s' group failed; the next boot retries",
             MAINTAINER_GROUP,
-            OPS_PACKAGE_SLUG,
         )
-
-
-def _grant_ops_package(group_id: str, ops_package_id: str) -> None:
-    grants = resource_grants_repo()
-    try:
-        grants.create(
-            group_id=group_id,
-            resource_type="data_package",
-            resource_id=ops_package_id,
-            assigned_by=SEED_ACTOR,
-            requirement="required",
-            source=SYSTEM_SEED,
-        )
-    except Exception:
-        if not grants.has_grant([group_id], "data_package", ops_package_id, include_everyone=False):
-            raise
 
 
 def _create_package(repo, spec: _PackageSpec) -> str | None:

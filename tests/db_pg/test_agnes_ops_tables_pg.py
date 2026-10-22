@@ -453,19 +453,30 @@ def test_a_mixed_query_labels_only_the_caller_scoped_tables(seeded_app_both, swi
     assert ops_only["row_scope"] is None
 
 
-def test_a_seeded_maintainer_group_missing_its_grant_is_repaired_until_someone_acts_on_it(seeded_app_both, switch_on):
-    _boot()
-    group = user_groups_repo().get_by_name(MAINTAINER_GROUP)
-    for grant in resource_grants_repo().list_all(group_id=group["id"]):
-        resource_grants_repo().delete(grant["id"])
+def test_a_failure_between_the_group_and_its_grant_creates_neither(seeded_app_both, switch_on, monkeypatch):
+    def fail(self, *args, **kwargs):
+        raise RuntimeError("grant write failed")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(type(resource_grants_repo()), "create", fail)
+        _boot()
+
+    assert user_groups_repo().get_by_name(MAINTAINER_GROUP) is None
 
     _boot()
+    group = user_groups_repo().get_by_name(MAINTAINER_GROUP)
     ops = data_packages_repo().get_by_slug(OPS_PACKAGE_SLUG)
     assert resource_grants_repo().has_grant([group["id"]], "data_package", ops["id"], include_everyone=False)
 
-    user_group_members_repo().add_member("analyst1", group["id"], source="admin", added_by="test")
+
+def test_a_revoked_maintainer_grant_stays_revoked_even_on_an_empty_group(seeded_app_both, switch_on):
+    _boot()
+    group = user_groups_repo().get_by_name(MAINTAINER_GROUP)
+    ops = data_packages_repo().get_by_slug(OPS_PACKAGE_SLUG)
     for grant in resource_grants_repo().list_all(group_id=group["id"]):
         resource_grants_repo().delete(grant["id"])
 
     _boot()
+    _boot()
+
     assert not resource_grants_repo().has_grant([group["id"]], "data_package", ops["id"], include_everyone=False)
