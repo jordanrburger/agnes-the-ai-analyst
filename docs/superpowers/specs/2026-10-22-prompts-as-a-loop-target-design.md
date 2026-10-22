@@ -1,6 +1,6 @@
 # Agent instructions as a target of the improvement loop
 
-**Date:** 2026-10-22 · **Status:** draft, rulings open (§13) · **Refs:** TEAG-293, #4330 ·
+**Date:** 2026-10-22 · **Status:** approved design, rulings settled (§13) · **Refs:** TEAG-293, #4330 ·
 **Builds on:** [corporate memory rebuild](2026-10-01-corporate-memory-rebuild-design.md) §11 (phase 3),
 [Session Analysis v2](2026-10-14-session-analysis-v2-taxonomy-design.md) §3.5–3.6 (Topic Findings, skill
 proposals), SA2-14 (skill checks on a shadow agent; plan on branch `feat/sa2-14-skill-apply`),
@@ -119,7 +119,7 @@ An `improvement_proposals` row with `target_kind='prompt'` and `target_id='agent
 | Agent | Decides |
 |---|---|
 | Private (owner only) | the owner |
-| Shared with one or more groups | the owner **and** an admin (ruling R1) |
+| Shared with one or more groups | the owner **and** an admin, two different people (ruling R1) |
 | Personal agent | the owner. It is never shared, and only its non-built-in instructions qualify. |
 | Workspace prompt (later slice) | an admin |
 
@@ -304,12 +304,12 @@ brain migrations land one at a time.
 
 ## 13. Rulings
 
-**Open, for Jordan:**
+**Ruled on 2026-10-22** by the company-brain coordinator, as recommended:
 
-| # | Ruling | Recommendation |
-|---|---|---|
-| R1 | Who approves a change to a shared agent's instructions | Both the owner and an admin; one person cannot give both approvals |
-| R2 | Whose behaviour a correction improves | Only the agent whose conversations produced it; nothing reaches other agents or the workspace prompt in v1 |
+| # | Ruling |
+|---|---|
+| R1 | A change to a shared agent's instructions needs both the owner and an admin, and one person cannot give both approvals. A private agent's owner decides alone. Owners see only counts, Topic names and check results. |
+| R2 | A correction improves only the agent whose conversations produced the evidence. Nothing reaches other agents or the workspace prompt in v1. |
 
 **Settled as conservative defaults:**
 
