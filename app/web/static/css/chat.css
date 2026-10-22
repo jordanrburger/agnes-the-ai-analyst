@@ -959,7 +959,7 @@ html[data-agent-loading] #chat-form {
    pointer has to be over the bubble, and a touch screen has no hover at
    all, so on a phone they never appeared. The row stays muted (its own
    colour is unchanged); it simply no longer waits to be discovered. */
-.msg-assistant .msg-actions:has(.msg-feedback) { opacity: 1; }
+.msg-assistant .msg-actions { opacity: 1; }
 /* While the model is streaming, keep the actions hidden — a half-
    written turn has no stable content to copy. */
 .msg.is-streaming .msg-actions { display: none; }
@@ -1434,7 +1434,8 @@ a.msg-source-chip.is-link:focus-visible {
 
 .msg-time { font-variant-numeric: tabular-nums; }
 
-.msg-copy {
+.msg-copy,
+.msg-action {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1451,12 +1452,15 @@ a.msg-source-chip.is-link:focus-visible {
     color var(--transition-fast),
     transform var(--transition-fast);
 }
-.msg-copy:hover {
+.msg-copy:hover,
+.msg-action:hover {
   background: var(--ds-state-hover);
   color: var(--ds-text-primary);
 }
-.msg-copy:active { transform: translateY(1px); }
-.msg-copy:focus-visible {
+.msg-copy:active,
+.msg-action:active { transform: translateY(1px); }
+.msg-copy:focus-visible,
+.msg-action:focus-visible {
   outline: var(--ds-focus-outline);
   outline-offset: var(--ds-focus-outline-offset);
   opacity: 1;
@@ -1465,7 +1469,8 @@ a.msg-source-chip.is-link:focus-visible {
   color: var(--ds-accent-success-ink);
   background: var(--ds-accent-success-bg);
 }
-.msg-copy svg { width: 13px; height: 13px; }
+.msg-copy svg,
+.msg-action svg { width: 13px; height: 13px; }
 
 /* ---------- Code-block copy + syntax highlighting ----------
    highlight.js drops `.hljs` on each <code> and a per-language

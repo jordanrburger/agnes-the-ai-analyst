@@ -12551,14 +12551,10 @@ function attachMessageActions(article, copyText) {
   };
   wrap.appendChild(copy);
 
-  // Thumbs up/down on a completed assistant turn (LLM observability design
-  // §3.5) — only when the article carries the turn id the client learns
-  // from the WS frames (finalizeAssistantMessage / renderMessage stamp it
-  // onto `article.dataset.turnId`). A row with no turn id (a synthetic
-  // system card, an orphaned/interrupted turn) gets no thumbs — there is
-  // nothing to key the rating on.
-  if (article.classList.contains("msg-assistant") && article.dataset.turnId) {
-    wrap.appendChild(buildFeedbackControls(article.dataset.turnId));
+  const isAnswer = article.classList.contains("msg-assistant") && !!(copyText || "").trim();
+  if (isAnswer) {
+    wrap.appendChild(_answerAction("file", "Save as artifact", () => _saveAnswerAsArtifact(article, copyText)));
+    wrap.appendChild(_answerAction("zap", "Make it an agent", () => _makeAnswerAnAgent(article)));
   }
 
   // "↻ Ask again" — only meaningful on assistant turns; CSS keeps
@@ -12592,7 +12588,72 @@ function attachMessageActions(article, copyText) {
     _turnPinCandidates = [];
   }
 
+  if (article.classList.contains("msg-assistant") && article.dataset.turnId) {
+    wrap.appendChild(buildFeedbackControls(article.dataset.turnId));
+  }
+
   appendRow();
+}
+
+const NEW_ARTIFACT_DRAFT_KEY = "agnes.newArtifact.draft";
+const AGENT_BUILDER_BRIEF_KEY = "agnes.agentBuilder.brief";
+
+function _answerAction(icon, label, run) {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "msg-action";
+  btn.title = label;
+  btn.setAttribute("aria-label", label);
+  btn.appendChild(iconEl(icon));
+  btn.onclick = (e) => {
+    e.stopPropagation();
+    run();
+  };
+  return btn;
+}
+
+function _questionFor(article) {
+  for (let node = article.previousElementSibling; node; node = node.previousElementSibling) {
+    if (!node.classList || !node.classList.contains("msg-user")) continue;
+    const words = node.querySelector(".msg-selection-question") || node.querySelector(".msg-body");
+    const text = words ? words.textContent.replace(/\s+/g, " ").trim() : "";
+    if (text) return text;
+  }
+  return (lastUserText || "").replace(/\s+/g, " ").trim();
+}
+
+function _answerTitle(question) {
+  if (!question) return "";
+  return question.length > 120 ? `${question.slice(0, 119).trimEnd()}…` : question;
+}
+
+function _saveAnswerAsArtifact(article, copyText) {
+  const draft = {
+    title: _answerTitle(_questionFor(article)),
+    markdown: stripSourcesFence(copyText || ""),
+    at: Date.now(),
+  };
+  try {
+    localStorage.setItem(NEW_ARTIFACT_DRAFT_KEY, JSON.stringify(draft));
+  } catch (_) {
+    showToast("Couldn't hand the answer to the new artifact form.", "warn");
+    return;
+  }
+  window.open("/artifacts?new=1", "_blank", "noopener");
+}
+
+function _makeAnswerAnAgent(article) {
+  const question = _questionFor(article);
+  const brief = question
+    ? `An agent that answers this for me and tells me what changed since last time: ${question}`
+    : "";
+  try {
+    if (brief) sessionStorage.setItem(AGENT_BUILDER_BRIEF_KEY, brief);
+  } catch (_) {
+    showToast("Couldn't hand the question to the agent builder.", "warn");
+    return;
+  }
+  window.location.assign("/agents/build?new=1");
 }
 
 /** Build the thumbs up/down control for one completed assistant turn (LLM
