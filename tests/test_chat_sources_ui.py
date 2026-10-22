@@ -384,8 +384,9 @@ _ASSUMPTION = {
     ],
 )
 def test_every_origin_in_the_vocabulary_has_reader_facing_copy(origin, label):
-    (row,) = _render({"declared": True, "claims": [{**_ASSUMPTION, "origin": origin}]})
-    (chip,) = _chips(row)
+    row, panel = _render({"declared": True, "claims": [{**_ASSUMPTION, "origin": origin}]})
+    assert not _chips(row)
+    (chip,) = _chips(panel)
     badge = next(c for c in chip["children"] if "msg-source-origin" in c["cls"])
     assert badge["text"] == label
     assert f"is-origin-{origin}" in badge["cls"]
@@ -777,5 +778,11 @@ def test_the_strip_says_which_window_it_covers():
 
 def test_a_text_answer_with_no_source_shows_no_sources_row():
     rows = _render({"declared": True, "claims": [_ASSUMPTION]})
-    assert [r["cls"] for r in rows] == ["msg-sources is-assumptions is-collapsed"]
+    assert [r["cls"] for r in rows] == ["msg-sources", "msg-assumptions-list"]
+    assert not _find(rows[0], "msg-sources-label")
+    (toggle,) = _find(rows[0], "msg-assumptions-toggle")
+    assert "msg-foot-toggle " in toggle["cls"]
+    assert toggle["attrs"]["aria-expanded"] == "false"
+    assert toggle["attrs"]["aria-controls"].startswith("msg-assumptions-")
+    assert rows[1]["hidden"] is True
     assert not _find({"children": rows}, "is-none")

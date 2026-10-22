@@ -507,9 +507,8 @@ def test_the_bubble_tail_reads_sources_then_actions_then_suggestions():
     order = js[js.index("const _BUBBLE_TAIL_ORDER") : js.index("function _placeInTail")]
     for sel in (
         ".msg-sources",
-        # TCRD-289's assumptions row, which landed while this was in review
-        # and supersedes the prose line this branch first drew.
-        ".msg-sources.is-assumptions",
+        ".msg-trail",
+        ".msg-assumptions-list",
         ".msg-facts-scope",
         ".msg-actions",
         ".cloud-chat-next-actions",

@@ -1192,55 +1192,64 @@ a.msg-source-chip.is-link:focus-visible {
   font-weight: var(--font-semibold);
 }
 
-/* Assumptions get their own row under the sources row (TCRD-289). A `table:`
-   is something the answer READ; an `assumption:` is something it DECIDED —
-   and six `assumes …` chips filed under a SOURCES label read as neither. The
-   second row shares the first's voice but not its hairline: one rule, two
-   lists. */
-/* Rows, not a wrapping strip of pills — and closed until asked for. */
-.msg-sources.is-assumptions {
-  display: block;
-  margin-top: 6px;
-  padding-top: 0;
-  border-top: 0;
+.msg-foot-toggles {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
 }
-/* The label IS the control (chat.js), so it has to look like one without
-   growing a second button's worth of chrome next to the row above it. */
-.msg-assumptions-toggle {
+.msg-foot-toggles:first-child {
+  margin-left: -6px;
+}
+.msg-foot-toggle {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 2px 0;
-  border: 0;
-  background: none;
-  cursor: pointer;
-  font: inherit;
-  color: inherit;
-}
-.msg-assumptions-toggle:hover .msg-sources-label {
-  color: var(--ds-text);
-}
-.msg-assumptions-count {
-  font-size: var(--text-xs);
-  font-variant-numeric: tabular-nums;
-  color: var(--ds-text-secondary);
-  background: var(--ds-surface-dim);
-  border: 1px solid var(--ds-border);
-  border-radius: var(--ds-radius-pill);
+  gap: 5px;
+  height: 24px;
   padding: 0 6px;
-}
-/* The one thing that must not be buried by the collapse (see chat.js). */
-.msg-assumptions-judged {
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ds-text-secondary);
+  font: inherit;
   font-size: var(--text-xs);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+.msg-foot-toggle:hover {
+  background: var(--ds-state-hover);
+  color: var(--ds-text-primary);
+}
+.msg-foot-toggle[aria-expanded="true"] {
+  color: var(--ds-text-primary);
+}
+.msg-foot-toggle:focus-visible {
+  outline: var(--ds-focus-outline);
+  outline-offset: var(--ds-focus-outline-offset);
+}
+.msg-foot-toggle svg {
+  width: 12px;
+  height: 12px;
+  flex: 0 0 auto;
+}
+.msg-foot-toggle-count {
+  min-width: 16px;
+  padding: 0 5px;
+  border-radius: var(--ds-radius-pill);
+  background: var(--ds-surface-dim);
+  font-variant-numeric: tabular-nums;
+  line-height: 16px;
+  text-align: center;
+}
+.msg-assumptions-judged {
   font-weight: var(--font-semibold);
   color: var(--ds-accent-warn-ink);
 }
-.msg-assumptions-chevron {
-  display: inline-flex;
-  color: var(--ds-text-muted);
-  transition: transform 0.12s ease;
+.msg-foot-toggle-chevron {
+  transition: transform var(--transition-fast);
 }
-.msg-sources.is-assumptions:not(.is-collapsed) .msg-assumptions-chevron {
+.msg-foot-toggle[aria-expanded="true"] .msg-foot-toggle-chevron {
   transform: rotate(180deg);
 }
 /* Deliberately declares NO `display`. A plain div is block already, and any
@@ -1252,8 +1261,12 @@ a.msg-source-chip.is-link:focus-visible {
    DOM test passed. The explicit rule below is the belt to that brace, so a
    later `display:` added here cannot silently re-break the collapse. Same
    trap documented at `.cloud-chat-jump[hidden]` and in activity_center.css. */
+.msg-trail,
 .msg-assumptions-list {
-  margin-top: 4px;
+  margin-top: var(--space-2);
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--ds-surface-dim);
 }
 .msg-assumptions-list[hidden] {
   display: none;
@@ -1809,33 +1822,6 @@ pre.code-block-wrap code .hljs-deletion {
 .msg-pin-home svg { width: 12px; height: 12px; }
 :root[data-look="next"] .msg-pin-home { font-size: var(--ds-fs-caption); }
 
-.msg-trail-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  margin-left: auto;
-  padding: 0 6px;
-  height: 22px;
-  border: none;
-  background: transparent;
-  color: var(--ds-text-secondary);
-  border-radius: var(--radius-sm);
-  font: inherit;
-  font-size: var(--text-xs);
-  cursor: pointer;
-  transition: background var(--transition-fast), color var(--transition-fast);
-}
-.msg-trail-toggle:hover { background: var(--ds-state-hover); color: var(--ds-text-primary); }
-.msg-trail-toggle:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
-.msg-trail-toggle svg { width: 12px; height: 12px; }
-.msg-trail-chevron { transition: transform var(--transition-fast); }
-.msg-trail-toggle[aria-expanded="true"] .msg-trail-chevron { transform: rotate(180deg); }
-.msg-trail {
-  margin-top: var(--space-2);
-  padding: var(--space-3);
-  border-radius: var(--radius-md);
-  background: var(--ds-surface-dim);
-}
 .msg-trail[hidden] { display: none; }
 .msg-trail-steps {
   display: grid;
@@ -1928,7 +1914,7 @@ pre.code-block-wrap code .hljs-deletion {
   white-space: pre;
 }
 .msg-trail pre.code-block-wrap:hover .code-block-copy { opacity: 1; }
-:root[data-look="next"] .msg-trail-toggle,
+:root[data-look="next"] .msg-foot-toggle,
 :root[data-look="next"] .msg-trail-meta,
 :root[data-look="next"] .msg-trail-detail { font-size: var(--ds-fs-caption); }
 .cloud-chat-toast-sep { margin: 0 6px; color: var(--ds-text-muted); }

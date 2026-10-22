@@ -3582,7 +3582,7 @@ const _SOURCES_VISIBLE = 4;
 const _BUBBLE_TAIL_ORDER = [
   ".msg-sources",
   ".msg-trail",
-  ".msg-sources.is-assumptions",
+  ".msg-assumptions-list",
   ".msg-facts-scope",
   ".msg-actions",
   ".cloud-chat-notes",
@@ -3663,7 +3663,7 @@ function renderSourcesChips(bubble, verdict, steps) {
     wrap.appendChild(label);
   }
 
-  const showsSources = provenance.length > 0 || hasSteps;
+  const showsRow = provenance.length > 0 || hasSteps || assumptions.length > 0;
 
   const list = document.createElement("span");
   list.className = "msg-sources-list";
@@ -3773,43 +3773,49 @@ function renderSourcesChips(bubble, verdict, steps) {
     flag.appendChild(flagWord);
     wrap.appendChild(flag);
   }
-  if (hasSteps) wrap.appendChild(_trailToggle(bubble, steps));
-  if (showsSources) _placeInTail(bubble, wrap, ".msg-sources");
+  let assumptionsPanel = null;
+  if (hasSteps || assumptions.length) {
+    const toggles = document.createElement("span");
+    toggles.className = "msg-foot-toggles";
+    if (hasSteps) toggles.appendChild(_trailToggle(bubble, steps));
+    if (assumptions.length) {
+      const [toggle, panel] = _assumptionsToggle(assumptions);
+      toggles.appendChild(toggle);
+      assumptionsPanel = panel;
+    }
+    wrap.appendChild(toggles);
+  }
+  if (showsRow) _placeInTail(bubble, wrap, ".msg-sources");
+  if (assumptionsPanel) _placeInTail(bubble, assumptionsPanel, ".msg-assumptions-list");
+}
 
-  // The assumptions row is TCRD-289's, not a prose line of mine: an origin
-  // badge and a rationale per assumption say strictly more than "Assumes: …"
-  // could. It only joins the tail contract here (_placeInTail) so it cannot
-  // land under the follow-ups when those arrive first.
-  //
-  // COLLAPSED by default, and the label is the control. An assumption is
-  // something you check when you doubt the number, not something you read on
-  // the way past it — expanded it was the tallest thing under the answer,
-  // which put the method caveats above the answer's own provenance in the
-  // reading order. The count is on the toggle so the row still says how much
-  // is behind it: collapsing a thing to nothing is how the "none declared"
-  // signal drifted in the first place.
-  if (!assumptions.length) return;
-  const arow = document.createElement("div");
-  arow.className = "msg-sources is-assumptions is-collapsed";
+let _footSeq = 0;
 
-  const toggle = document.createElement("button");
-  toggle.type = "button";
-  toggle.className = "msg-assumptions-toggle";
-  toggle.setAttribute("aria-expanded", "false");
-  const alabel = document.createElement("span");
-  alabel.className = "msg-sources-label";
-  alabel.textContent = "Assumptions";
-  toggle.appendChild(alabel);
-  const acount = document.createElement("span");
-  acount.className = "msg-assumptions-count";
-  acount.textContent = String(assumptions.length);
-  toggle.appendChild(acount);
+function _footToggle(kind, iconName, labelText, count) {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = `msg-foot-toggle msg-${kind}-toggle`;
+  btn.setAttribute("aria-expanded", "false");
+  btn.appendChild(iconEl(iconName, "msg-foot-toggle-icon"));
+  const words = document.createElement("span");
+  words.className = "msg-foot-toggle-label";
+  words.textContent = labelText;
+  btn.appendChild(words);
+  if (count != null) {
+    const badge = document.createElement("span");
+    badge.className = "msg-foot-toggle-count";
+    badge.textContent = String(count);
+    btn.appendChild(badge);
+  }
+  return btn;
+}
 
-  // `judgment` is the one origin the reader most needs to notice — the
-  // answer's own choice, with nothing in the question, the definitions or the
-  // data behind it. Hiding that behind a collapse would undo the point of
-  // TCRD-289, so it is summarised ON the closed toggle, the same way the
-  // provenance row summarises "N unverified" once instead of per chip.
+function _footChevron(btn) {
+  btn.appendChild(iconEl("chevron-down", "msg-foot-toggle-chevron"));
+}
+
+function _assumptionsToggle(assumptions) {
+  const toggle = _footToggle("assumptions", "lightbulb", "Assumptions", assumptions.length);
   const judged = assumptions.filter((c) => c.origin === "judgment").length;
   if (judged) {
     const flag = document.createElement("span");
@@ -3818,33 +3824,22 @@ function renderSourcesChips(bubble, verdict, steps) {
     flag.title = "Chosen by the answer itself — nothing in the question, the definitions or the data settles it.";
     toggle.appendChild(flag);
   }
-  const chev = document.createElement("span");
-  chev.className = "msg-assumptions-chevron";
-  chev.setAttribute("aria-hidden", "true");
-  chev.appendChild(iconEl("chevron-down"));
-  toggle.appendChild(chev);
-  arow.appendChild(toggle);
+  _footChevron(toggle);
 
-  // A class of its own, NOT the provenance row's `msg-sources-list`. That
-  // class is `display: contents`, which cannot be hidden — an element that
-  // generates no box has no box to suppress — so borrowing it forced an
-  // author `display` override, and an author `display` outranks the UA
-  // stylesheet's `[hidden] { display: none }` on cascade ORIGIN. The row
-  // then opened expanded with `hidden` set and ignored. A plain div is
-  // block by default and `hidden` just works.
   const alist = document.createElement("div");
   alist.className = "msg-assumptions-list";
+  alist.id = `msg-assumptions-${++_footSeq}`;
   alist.hidden = true;
   for (const c of assumptions) alist.appendChild(_renderAssumptionChip(c));
-  arow.appendChild(alist);
+  toggle.setAttribute("aria-controls", alist.id);
 
-  toggle.onclick = () => {
-    const open = toggle.getAttribute("aria-expanded") === "true";
-    toggle.setAttribute("aria-expanded", open ? "false" : "true");
-    alist.hidden = open;
-    arow.classList.toggle("is-collapsed", open);
+  toggle.onclick = (e) => {
+    e.stopPropagation();
+    const open = toggle.getAttribute("aria-expanded") !== "true";
+    toggle.setAttribute("aria-expanded", open ? "true" : "false");
+    alist.hidden = !open;
   };
-  _placeInTail(bubble, arow, ".msg-sources.is-assumptions");
+  return [toggle, alist];
 }
 
 // ---------- Next-actions block ---------------------------------------------
@@ -4176,13 +4171,8 @@ function renderAnswerTrail(bubble, verdict, toolParts) {
 }
 
 function _trailToggle(bubble, steps) {
-  const btn = document.createElement("button");
-  btn.type = "button";
-  btn.className = "msg-trail-toggle";
-  btn.setAttribute("aria-expanded", "false");
-  const words = document.createElement("span");
-  words.textContent = "How I got this";
-  btn.append(iconEl("list-checks", "msg-trail-toggle-icon"), words, iconEl("chevron-down", "msg-trail-chevron"));
+  const btn = _footToggle("trail", "list-checks", "How I got this", null);
+  _footChevron(btn);
   let panel = null;
   btn.onclick = (e) => {
     e.stopPropagation();
