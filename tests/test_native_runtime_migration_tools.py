@@ -552,3 +552,60 @@ def test_unavailable_source_requires_scoped_acceptance_and_retains_local_archive
     (directory / "workspace.tar").unlink()
     with pytest.raises(ValueError):
         validate_exports([candidate], sealed, exports, "example-instance", "capture-2")
+
+
+def test_backup_waits_for_final_database_and_keeps_restore_errors_private(tmp_path, monkeypatch):
+    import json
+    import os
+    import subprocess
+    from types import SimpleNamespace
+
+    import maintenance
+
+    monkeypatch.setattr(maintenance, "RUNTIME_UID", os.getuid())
+    monkeypatch.setattr(maintenance, "RUNTIME_GID", os.getgid())
+    final_server = False
+    restore_error = ""
+
+    def docker_command(args, **kwargs):
+        nonlocal final_server
+        output = ""
+        status = 0
+        if args[1] == "info":
+            output = json.dumps({"MemTotal": 4096, "NCPU": 4})
+        elif "pg_dump" in args:
+            kwargs["stdout"].write(b"database-dump")
+        elif "pg_isready" in args:
+            final_server = "127.0.0.1" in args
+        elif "pg_restore" in args:
+            status = int(not final_server or bool(restore_error))
+            if status and kwargs["stderr"] != subprocess.DEVNULL:
+                kwargs["stderr"].write((restore_error or "temporary server stopped").encode())
+        elif "psql" in args:
+            output = "1\n"
+        return SimpleNamespace(returncode=status, stdout=output)
+
+    monkeypatch.setattr(subprocess, "run", docker_command)
+    row = {
+        "Id": "source",
+        "Image": "postgres:16-alpine",
+        "Config": {
+            "Env": ["POSTGRES_USER=agnes", "POSTGRES_DB=agnes"],
+            "Labels": {"com.docker.compose.service": "postgres"},
+        },
+    }
+    config = {
+        "state_root": str(tmp_path),
+        "maintenance_memory_bytes": 1024,
+        "maintenance_cpus": 1,
+        "reserve_memory_bytes": 1024,
+        "reserve_cpus": 1,
+    }
+    assert maintenance.backup_database(row, tmp_path, config, {})["restore_verified"] is True
+    restore_error = "private restore diagnostic"
+    with pytest.raises(ValueError, match="Database restore verification failed") as error:
+        maintenance.backup_database(row, tmp_path, config, {})
+    assert restore_error not in str(error.value)
+    diagnostic = tmp_path / "postgres.restore.log"
+    assert diagnostic.read_text() == restore_error
+    assert diagnostic.stat().st_mode & 0o777 == 0o600
