@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from app.auth.access import require_admin
+from app.auth.super_admin import require_super_admin
 from app.secrets_vault import VaultKeyInvalidError, VaultKeyNotConfiguredError
 from src.audit_helpers import log_safe
 from src.repositories import system_secrets_repo
@@ -43,7 +44,7 @@ async def ai_key_status(admin: dict = Depends(require_admin)) -> AiKeyStatus:
 
 
 @router.put("/key", status_code=204)
-async def set_ai_key(body: AiKeyBody, admin: dict = Depends(require_admin)) -> None:
+def set_ai_key(body: AiKeyBody, admin: dict = Depends(require_super_admin)) -> None:
     """Store the AI key in the secrets vault. The AI features use it on their next call, ahead of
     any `ai.api_key` in the configuration."""
     value = body.value.strip()
@@ -57,7 +58,7 @@ async def set_ai_key(body: AiKeyBody, admin: dict = Depends(require_admin)) -> N
 
 
 @router.delete("/key", status_code=204)
-async def remove_ai_key(admin: dict = Depends(require_admin)) -> None:
+def remove_ai_key(admin: dict = Depends(require_super_admin)) -> None:
     """Remove the AI key saved from the admin page. The `ai.api_key` in the configuration, if any,
     takes over."""
     system_secrets_repo().delete(AI_KEY_SECRET)
