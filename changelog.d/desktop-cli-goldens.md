@@ -1,0 +1,3 @@
+### Internal
+
+- A contract test between the CLI and the macOS desktop app. For every `--json` command the desktop runs, a manifest lists the fields its parser reads, each with its type and whether it is required. The command runs against a real Postgres-backed app and only those fields are checked, so added fields, changed text and reordered lists never fail it. The desktop's tests decode a recorded sample of each command through the production client, and prove the field list is complete: a sample stripped down to the listed fields must decode to the same result, and removing any required field must change it. Changes to the CLI commands and API routes the desktop uses now select the test on the pull request.

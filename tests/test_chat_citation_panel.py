@@ -426,6 +426,24 @@ def test_the_panel_and_the_table_page_resolve_columns_through_one_helper(seeded_
     assert "table_columns(conn, user, table_id, table)" in inspect.getsource(catalog_api.get_catalog_table_detail)
 
 
+def test_the_response_model_keeps_everything_a_table_citation_carries():
+    from app.api.chat_citation import Citation, _blank
+
+    body = _blank("table", "orders") | {
+        "status": "ok",
+        "title": "Orders",
+        "subtitle": "orders",
+        "facts": [{"label": "Rows", "value": "12"}],
+        "lists": [{"label": "Things to know", "items": ["Refunds are negative"], "code": False}],
+        "columns": [
+            {"name": "amount", "type": "DECIMAL", "nullable": True},
+            {"name": "email", "type": "VARCHAR", "nullable": True, "masked": True},
+        ],
+        "href": "/catalog/t/orders",
+    }
+    assert Citation.model_validate(body).model_dump(mode="json", exclude_unset=True) == body
+
+
 def test_the_schema_fallback_uses_the_resolver_that_can_actually_be_built():
     """Regression: the fallback was written as `BqAccess()`, whose constructor
     requires `projects` — so it raised TypeError on EVERY call and was

@@ -30,7 +30,7 @@ cleared after a save; `pinned` renders it read-only because an environment
 variable outranks it. A `file` field takes one file within `accept` and
 `maxSize`, names the `current` one and sends the `File` only when chosen.
 Text and multiline fields take `maxLength` (a live "N / max" counter) and a
-`pattern` with its message, and a text field takes `type: 'email'`; any field can take `visibleWhen` (a hidden field
+`pattern` with its message, and a text field takes `type: 'email'` or `type: 'date'`; any field can take `visibleWhen` (a hidden field
 is neither validated nor sent), and `help` or a read-only `value` can be a
 function of the current form values. A section can carry header `badges`, an `intro` above
 its fields and a `test` action ("Test connection") whose result is announced
@@ -55,7 +55,7 @@ schedule only some rows use) is `EditableRows` from the barrel: `choice`
 options can depend on the row), `toggle` (a checkbox sent as `'true'`/`'false'`)
 and `text` columns, `enabledWhen` per cell, and a `validate` on `text` and
 `select` columns that sees every row so a clash between rows is caught before
-`onSubmit`; `add` appends rows the page creates (with a unique `rowKey`),
+`onSubmit` (a single value saved the moment it changes is `selectColumn` in `IndexBody` instead, D50); `add` appends rows the page creates (with a unique `rowKey`),
 `removable` gives each row a Remove button and drops removed rows from the
 submit, `describe` is optional; a disabled cell is sent
 as an empty string, edits reset when `rows` changes (pass query data, not a
@@ -82,7 +82,7 @@ recent changes, and search
 across every area that can answer a question with a link to the right setting
 (`mode="history"` renders the full change history). `SettingsArea` is one area:
 its few essential settings on top as plain controls (choice cards, chips,
-segmented toggles, money and duration inputs, secrets, an SVG upload),
+segmented toggles, money and duration inputs, secrets, an image upload),
 connection cards for other services, and everything else folded into "Advanced
 settings" by group. Edits stay in a draft for that area only and are reviewed in
 a dialog before one save; a change marked `needsConfirmation` needs an

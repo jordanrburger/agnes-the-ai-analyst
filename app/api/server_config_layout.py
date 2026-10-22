@@ -629,6 +629,17 @@ FIELDS: dict[str, _Field] = {
         "unit": "days",
         "help": "Record an audit event for credentials that were not renewed this many days before expiry, 1 to 364 days.",
     },
+    "data_apps.host_memory_reserve_bytes": {
+        "label": "Host memory reserve",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "unit": "GiB",
+        "display_scale": 1073741824,
+        "help": "Memory kept free from container allocations. Zero disables shared admission. "
+        "Before enabling, the operator must set persistent memory limits on every active "
+        "container, including the HTTPS proxy and bots. Any uncapped container blocks new workloads.",
+    },
     "data_apps.deploy_wait_seconds": {
         "label": "Wait for app health check",
         "area": "server",
@@ -1067,6 +1078,15 @@ FIELDS: dict[str, _Field] = {
         "names, case-insensitive; empty means nobody. Meant for people whose machines are not "
         "under the organisation's device management.",
     },
+    "session_telemetry.purge_lock_timeout_seconds": {
+        "label": "Private-session erase lock and statement limit (seconds)",
+        "area": "privacy",
+        "group": "Session telemetry",
+        "tier": "advanced",
+        "help": "Limit (1-600 s) for erasing a private session's raw telemetry: how long it waits for a row "
+        "another operation holds, after which the background job runs again a minute later, and how long each "
+        "delete statement of the final step may run (twice this value), after which the job uses up one of its attempts.",
+    },
     "session_analysis.corpora": {
         "label": "Conversations to analyse",
         "area": "knowledge",
@@ -1194,6 +1214,15 @@ FIELDS: dict[str, _Field] = {
         "group": "Session analysis",
         "tier": "advanced",
         "help": "While more than this share of analysed conversations still waits for an embedding, naming waits. 0.0 to 1.0.",
+    },
+    "session_analysis.hierarchy.enabled": {
+        "label": "Show the Conversation Taxonomy on the page",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Shows every Theme, Category and Topic with its health on Session "
+        "analysis, with what changed, renaming, moving, merging and retiring, and "
+        "Theme, Topic and text search on Conversations. Off by default.",
     },
     "session_analysis.failure_issues.enabled": {
         "label": "File recurring tool failures as issue reports",
@@ -1919,6 +1948,15 @@ FIELDS: dict[str, _Field] = {
         "header. Off by default because addresses leak into logs and "
         "browser history.",
     },
+    "mcp.passthrough_max_chars": {
+        "label": "Largest MCP tool result",
+        "area": "integrations",
+        "group": "MCP access",
+        "tier": "advanced",
+        "help": "Largest tool result, in characters, that a registered MCP source may hand "
+        "to the chat model when the cap above is on. A bigger result is cut to this size and "
+        "says so. Default 100,000, minimum 1,000.",
+    },
     "mcp.session_pool": {
         "label": "Keep MCP servers warm",
         "area": "server",
@@ -2044,7 +2082,8 @@ FIELDS: dict[str, _Field] = {
         "area": "look",
         "group": "Branding",
         "tier": "advanced",
-        "help": "The small icon in the browser tab. Give a path, an embedded image or a full web address.",
+        "help": "The small icon in the browser tab. Upload a PNG, ICO or SVG file, or type a web address or a path.",
+        "control": "upload",
     },
     "instance.custom_scripts": {
         "label": "Custom page scripts",
@@ -2474,6 +2513,36 @@ FIELDS: dict[str, _Field] = {
         "re-analyzes past history once when turned on.",
         "control": "toggle",
         "essential": 28,
+    },
+    "memory.rules_budget_tokens": {
+        "label": "Memory budget per conversation",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "unit": "tokens",
+        "help": "How much memory one chat session receives: the organisation's items, the person's notes "
+        "and the agent's notes together. Between 0 and 200000.",
+    },
+    "memory.rules_share_organisation": {
+        "label": "Organisation share of the memory budget",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "The part kept for the organisation's items, from 0 to 1. Room a part leaves unused goes to the others.",
+    },
+    "memory.rules_share_personal": {
+        "label": "Personal share of the memory budget",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "The part kept for a person's own notes, from 0 to 1. Room a part leaves unused goes to the others.",
+    },
+    "memory.rules_share_agent": {
+        "label": "Agent share of the memory budget",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "The part kept for an agent's notes, from 0 to 1. Room a part leaves unused goes to the others.",
     },
     "company_decisions.enabled": {
         "label": "Company decision log",
@@ -2938,11 +3007,13 @@ FIELDS: dict[str, _Field] = {
         "hidden": "unused",
     },
     "instance.logo_mark_svg": {
-        "label": "Square logo mark (SVG)",
+        "label": "Square logo mark",
         "area": "look",
         "group": "Branding",
         "tier": "advanced",
-        "help": "A square version of your logo for small spaces. Paste the code of an SVG file, not a web address.",
+        "help": "A square version of your logo for the collapsed side menu and the chat welcome. "
+        "Upload a PNG or SVG file. It shows only when Logo is set.",
+        "control": "upload",
     },
     "instance.overview": {
         "label": "Home page overview",
@@ -2989,6 +3060,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Lets chat sandboxes use Agnes's built-in tools; turn off to cut "
         "that access, including for chats already running.",
+    },
+    "features.mcp_passthrough_cap": {
+        "label": "Shorten oversized MCP tool results",
+        "area": "integrations",
+        "group": "MCP access",
+        "tier": "advanced",
+        "help": "A tool result from a connected MCP source that is larger than the size below is "
+        "shortened, with a note saying so, before the chat model sees it.",
+        "control": "toggle",
     },
     "features.chat_data_overview": {
         "label": "Start chats with a data overview",
@@ -3450,6 +3530,54 @@ FIELDS: dict[str, _Field] = {
         "group": "Personal artifact agent",
         "tier": "advanced",
         "help": "IANA time zone, e.g. Europe/Prague, of the daily digest for everyone who has not chosen their own.",
+    },
+    "knowledge_repository.enabled": {
+        "label": "Host Personal Knowledge Repositories",
+        "area": "knowledge",
+        "group": "Personal Knowledge Repositories",
+        "tier": "advanced",
+        "help": "Lets people keep a private git copy of their Scout vault in Agnes that only they can fetch and push. "
+        "Admins see sizes and can erase one, never read it. Off by default. Needs the Postgres app-state backend.",
+    },
+    "knowledge_repository.include_groups": {
+        "label": "Offer a repository to these groups",
+        "area": "knowledge",
+        "group": "Personal Knowledge Repositories",
+        "tier": "advanced",
+        "help": "Only members of these groups may create a Personal Knowledge Repository. Empty means nobody.",
+    },
+    "knowledge_repository.max_repository_mb": {
+        "label": "Largest repository",
+        "area": "knowledge",
+        "group": "Personal Knowledge Repositories",
+        "tier": "advanced",
+        "unit": "MB",
+        "help": "A push that would make a repository larger than this is refused.",
+    },
+    "knowledge_repository.max_blob_mb": {
+        "label": "Largest file",
+        "area": "knowledge",
+        "group": "Personal Knowledge Repositories",
+        "tier": "advanced",
+        "unit": "MB",
+        "help": "A push carrying a file larger than this is refused.",
+    },
+    "knowledge_repository.default_local_only_paths": {
+        "label": "Default Local-Only Paths",
+        "area": "knowledge",
+        "group": "Personal Knowledge Repositories",
+        "tier": "advanced",
+        "help": "Extra folders (ending in /) and files a new repository never accepts, on top of the machine "
+        "plumbing that is always kept out. Empty by default. Each person can add their own afterwards.",
+    },
+    "knowledge_repository.lease_ttl_minutes": {
+        "label": "Writer lease length",
+        "area": "knowledge",
+        "group": "Personal Knowledge Repositories",
+        "tier": "advanced",
+        "unit": "minutes",
+        "help": "How long the writer lease of a repository lasts unless its holder renews it. After that, another "
+        "place, a laptop or a run in Agnes, may take it over.",
     },
     "personal_agent.include_groups": {
         "label": "Personal agent for these groups",

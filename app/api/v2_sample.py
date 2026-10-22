@@ -428,7 +428,7 @@ def build_sample(
     # is small + the per-request query is cheap, so skipping the cache
     # entirely is the right trade-off.
     if source_type == "internal":
-        from app.auth.access import is_user_admin as _is_admin
+        from app.auth.access import is_unrestricted_admin
         from app.auth.session_principal import PRINCIPAL_TYPES
         from connectors.internal.access import (
             INTERNAL_TABLES_BY_ID,
@@ -439,18 +439,11 @@ def build_sample(
         if table_id not in INTERNAL_TABLES_BY_ID:
             raise FileNotFoundError(table_id)
         internal_def = INTERNAL_TABLES_BY_ID[table_id]
-        # is_user_admin takes (user_id, conn) — earlier draft passed the
-        # whole user dict and crashed with TypeError on first request
-        # (review #278/2). Same fix as app/api/query.py:_run_internal_query.
         # A Principal has no .get("id") — treat co-session / agent-session as non-admin
         # for internal row-level filter. build_filter_clause expects a dict
         # so pass a shim when user is a principal.
-        if isinstance(user, PRINCIPAL_TYPES):
-            is_admin = False
-            user_dict_shim = {"id": "", "email": ""}
-        else:
-            is_admin = _is_admin(user.get("id"), conn) if user.get("id") else False
-            user_dict_shim = user
+        is_admin = is_unrestricted_admin(user, conn)
+        user_dict_shim = {"id": "", "email": ""} if isinstance(user, PRINCIPAL_TYPES) else user
         where_clause = build_filter_clause(internal_def, user_dict_shim, is_admin)
         # The source rows live in the active state backend (DuckDB or Postgres);
         # sample_internal_rows dispatches on use_pg() so the preview is correct

@@ -1,7 +1,6 @@
 import type { ApiClient } from '../../api/client'
-import { ApiError, unwrap } from '../../api/errors'
+import { unwrap } from '../../api/errors'
 import type {
-  Annotation,
   Check,
   CheckDetail,
   CheckListParams,
@@ -11,6 +10,7 @@ import type {
   Item,
   ItemDetail,
   ItemListParams,
+  ItemPage,
   Impact,
   OpenQuestion,
   Pipeline,
@@ -20,6 +20,8 @@ import type {
   PromoteBody,
   ProposalSummary,
   RetargetBody,
+  StatementEdit,
+  StatementEditBody,
   ShareTarget,
   UsageResponse,
 } from './types'
@@ -41,6 +43,13 @@ export function improvementApi(api: ApiClient) {
     decide: (id: string, body: DecisionBody): Promise<Decision> =>
       unwrap(
         api.PATCH('/api/memory/proposals/{proposal_id}', {
+          params: { path: { proposal_id: id } },
+          body,
+        }),
+      ),
+    editStatement: (id: string, body: StatementEditBody): Promise<StatementEdit> =>
+      unwrap(
+        api.PUT('/api/memory/proposals/{proposal_id}/statement', {
           params: { path: { proposal_id: id } },
           body,
         }),
@@ -73,9 +82,8 @@ export function improvementApi(api: ApiClient) {
       ).checks,
     check: (id: string): Promise<CheckDetail> =>
       unwrap(api.GET('/api/memory/checks/{check_id}', { params: { path: { check_id: id } } })),
-    items: async (params: ItemListParams = {}): Promise<Item[]> =>
-      (await unwrap(api.GET('/api/memory/items', { params: { query: { limit: 200, ...params } } })))
-        .items,
+    itemPage: (params: ItemListParams = {}): Promise<ItemPage> =>
+      unwrap(api.GET('/api/memory/items', { params: { query: { limit: 200, ...params } } })),
     item: (id: string): Promise<ItemDetail> =>
       unwrap(api.GET('/api/memory/items/{item_id}', { params: { path: { item_id: id } } })),
     itemUsage: (id: string): Promise<UsageResponse> =>
@@ -91,18 +99,6 @@ export function improvementApi(api: ApiClient) {
           body: note ? { note } : {},
         }),
       ),
-    annotations: async (): Promise<Annotation[] | null> => {
-      try {
-        return (
-          await unwrap(
-            api.GET('/api/admin/semantic-annotations', { params: { query: { limit: 200 } } }),
-          )
-        ).annotations
-      } catch (error) {
-        if (error instanceof ApiError && error.status === 409) return null
-        throw error
-      }
-    },
     domains: async (): Promise<Domain[]> => (await unwrap(api.GET('/api/memory/domains'))).domains,
     audiences: (): Promise<ShareTarget[]> => unwrap(api.GET('/api/sharing/groups')),
     openQuestions: async (includeDecided: boolean): Promise<OpenQuestion[]> =>

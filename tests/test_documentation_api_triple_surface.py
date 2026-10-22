@@ -37,6 +37,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/documentation/api-reference": ("docs api", "documentation_api"),
     "/api/documentation/{slug}": ("docs show", "documentation_get"),
     "/api/me/memory/notes": ("memory notes add", "remember"),
+    "/api/me/conversations/search": ("memory search-conversations", "past_conversations_search"),
     # The metric registry. Grandfathered until the MCP half existed: REST and
     # CLI have always been able to read a canonical metric definition, but no
     # agent surface could, so a chat sandbox without the `agnes` binary had to
@@ -407,7 +408,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     # landed for the `data_app` resource type. `GET /api/sharing/groups` is
     # shared plumbing (the audience picker), so it's asserted against the
     # `share` command rather than a bespoke one.
-    "/api/sharing/groups": ("app share", "data_app_share_get"),
+    "/api/sharing/groups": ("groups list", "data_app_share_get"),
     "/api/sharing/{resource_type}/{resource_id}": ("app share", "data_app_share"),
     # Issue reporting (step 1, docs/superpowers/specs/2026-09-09-issue-
     # reporting-step1-design.md) — "report a problem" from any surface.
@@ -578,6 +579,8 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/me/personal-agent/digests": ("personal-agent digests", "personal_agent_digests"),
     "/api/me/personal-agent/digests/{digest_id}": ("personal-agent digests", "personal_agent_digests"),
     "/api/me/personal-agent/missed": ("personal-agent missed", "personal_agent_report_missed"),
+    "/api/me/knowledge-repository/lease": ("knowledge-repo lease status", "knowledge_repository_lease"),
+    "/api/me/knowledge-repository/lease/renew": ("knowledge-repo lease renew", "knowledge_repository_lease"),
     # Artifacts GC (Task 8, spec §6, §18) — REST, CLI (`agnes admin artifacts gc`, Task 9) and MCP
     # (`admin_artifacts_gc`, Task 10) all shipped in the same plan.
     "/api/admin/artifacts/gc": ("admin artifacts gc", "admin_artifacts_gc"),
@@ -594,6 +597,15 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/chat/agents/{agent_ref}/conversation": ("chat conversation", "agent_conversation_get"),
     "/api/chat/agents/{agent_ref}/conversations": ("chat conversations", "agent_conversations_list"),
     "/api/chat/agents/{agent_ref}/runs": ("chat conversation-runs", "agent_conversation_runs"),
+    "/api/admin/session-analysis/taxonomy": ("admin session-analysis taxonomy list", "admin_session_taxonomy"),
+    "/api/admin/session-analysis/taxonomy/nodes/{node_id}": (
+        "admin session-analysis taxonomy show",
+        "admin_session_taxonomy",
+    ),
+    "/api/admin/session-analysis/taxonomy/events": (
+        "admin session-analysis taxonomy events",
+        "admin_session_taxonomy",
+    ),
 }
 
 
@@ -1330,6 +1342,24 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    "/api/me/knowledge-repository": (
+        "a person creates, reads the status of and deletes their own Personal Knowledge Repository with "
+        "`agnes knowledge-repo create|status|delete`; no MCP tool, because an agent never creates or deletes "
+        "a person's private git remote, and the tools that read it (search, read, links) arrive with the index "
+        "and are offered only in a Private Session"
+    ),
+    "/api/me/knowledge-repository/local-only-paths": (
+        "which folders never leave a person's computer is that person's own choice, made with "
+        "`agnes knowledge-repo local-only add|remove|list`; no agent tool may widen what reaches Agnes"
+    ),
+    "/api/admin/knowledge-repositories": (
+        "an admin read of repository counts and sizes is never an agent tool; it is reached by "
+        "`agnes admin knowledge-repo list`"
+    ),
+    "/api/admin/users/{user_id}/knowledge-repository": (
+        "an admin erase of a person's repository is never an agent tool; it is reached by "
+        "`agnes admin user knowledge-repo erase`"
+    ),
     "/api/desktop/macos/latest": (
         "desktop installer discovery and download, CLI-reachable (`agnes desktop download`); a person installs an "
         "app on their own computer, which no agent tool can do for them"
@@ -1413,19 +1443,20 @@ _EXEMPT: dict[str, str] = {
         "already reachable as `agnes admin semantic coverage|health|mutes` and their MCP tools, so it is REST-only"
     ),
     "/api/artifacts/{artifact_id}/actions/{action_id}/prepare": (
-        "preparing a report action freezes the reader's own results into a task and shows them on the trusted page; "
-        "it is a browser-session gesture (a PAT, an agent session or view-as is refused), so it has no CLI command "
-        "or MCP tool by design - the declarations and run status are `agnes artifact actions` and `artifact_actions`"
+        "preparing a report action freezes the reader's own results into a private preview of the task for the "
+        "trusted page; it is a browser-session gesture (a PAT, an agent session or view-as is refused), so it has "
+        "no CLI command or MCP tool by design - the declarations and legacy run status are `agnes artifact "
+        "actions` and `artifact_actions`"
+    ),
+    "/api/artifacts/{artifact_id}/actions/{action_id}/previews/{preview_id}": (
+        "a preview is the reader's own frozen task, read by the chat page to pre-fill its composer; it is a "
+        "browser-session read of private numbers, so it has no CLI command or MCP tool by design"
     ),
     "/api/artifacts/{artifact_id}/action-runs/{run_id}/confirm": (
-        "confirming a prepared action starts an agent that may act on an external system on the reader's behalf; "
-        "that must stay a human click on the trusted page and never something a token, CLI call or an agent's own "
-        "tool call can do, so it has no CLI command or MCP tool by design"
+        "retired: always answers 410 report_action_execution_retired, so it has no CLI command or MCP tool"
     ),
     "/api/artifacts/{artifact_id}/action-runs/{run_id}/approval": (
-        "allowing the one external change a running action asks to make is the initiating reader's own click on "
-        "the trusted page, bound to the exact call they were shown; a token, CLI call or an agent's own tool call "
-        "can never approve it, so it has no CLI command or MCP tool by design"
+        "retired: always answers 410 report_action_execution_retired, so it has no CLI command or MCP tool"
     ),
     "/api/me/memory/notes/{memory_id}": (
         "taking a note out of use is the person's own curation, reached by `agnes memory notes remove`; no MCP "
@@ -1456,6 +1487,11 @@ _EXEMPT: dict[str, str] = {
         "certifying a query is an owner/admin decision that runs it as its owner, reached by "
         "`agnes certified-query certify`; an agent reads the state in `certified_query_get` and cannot "
         "certify, so there is no MCP tool"
+    ),
+    "/api/certified-queries/{query_id}/refresh-policy": (
+        "the owner's refresh-on-open switch for a certified query, reached by `agnes certified-query "
+        "refresh-policy`; an agent reads it in `certified_query_get` and it is never agent-callable, so there is "
+        "no MCP tool"
     ),
     "/api/certified-queries/{query_id}/certification/revoke": (
         "revoking a certification is an owner/admin decision, reached by `agnes certified-query revoke`; "
@@ -1720,6 +1756,19 @@ _EXEMPT: dict[str, str] = {
         "admin-console action behind /admin/session-analysis: enqueues the "
         "clustering fit job, same posture as the backfill estimate above"
     ),
+    "/api/admin/session-analysis/taxonomy/nodes/{node_id}/rename": "taxonomy curation by an admin, not agent work",
+    "/api/admin/session-analysis/taxonomy/nodes/{node_id}/move": "taxonomy curation by an admin, not agent work",
+    "/api/admin/session-analysis/taxonomy/nodes/{node_id}/merge": "taxonomy curation by an admin, not agent work",
+    "/api/admin/session-analysis/taxonomy/nodes/{node_id}/retire": "taxonomy curation by an admin, not agent work",
+    "/api/admin/session-analysis/taxonomy/rebuilds": "taxonomy curation by an admin, not agent work",
+    "/api/admin/session-analysis/taxonomy/health": (
+        "admin-console read behind /admin/session-analysis: per-node health of "
+        "the conversation taxonomy, cross-user conversation-facet aggregates "
+        "with the same posture as /api/admin/session-analysis/summary above. "
+        "The taxonomy tree read carries the same health to the CLI "
+        "(admin session-analysis taxonomy list) and the admin MCP read tool "
+        "(admin_session_taxonomy)"
+    ),
     "/api/admin/agents": (
         "admin-only read model for the /admin/agents web page — the "
         "cross-owner inventory an admin opens when offboarding a person; the "
@@ -1747,6 +1796,22 @@ _EXEMPT: dict[str, str] = {
         "revoke-sessions below (the admin credential kill-switch, likewise no CLI "
         "verb and no MCP tool); the scriptable sibling is the owner's own "
         "`agnes agent token` flow over /api/v1/agents"
+    ),
+    "/api/admin/grants:batch": (
+        "the /admin/access grant picker and its 'grant/revoke all in this "
+        "block' controls sending one all-or-nothing request instead of a loop "
+        "of single grants. It HAS a CLI (`agnes admin grant batch`); like the "
+        "single-grant writes it is withheld from MCP, because a tool that "
+        "creates and revokes grants in bulk hands an agent a lever on who can "
+        "see what, and that decision stays with an admin"
+    ),
+    "/api/admin/view-as": (
+        "the JSON twin of the browser-only POST /admin/view-as for the React "
+        "admin pages: it starts a read-only view-as session, which needs an "
+        "interactive browser session and the web CSRF token and refuses a PAT "
+        "or service token. No CLI command and no MCP tool by design: a tool "
+        "that changes whose eyes the caller looks through is a "
+        "privilege-escalation seam, the same reason the form route has none"
     ),
     "/api/admin/grants/reconcile-everyone-scope": (
         "the operator action that finishes migration 0098's deferred "
@@ -3630,12 +3695,16 @@ _EXEMPT: dict[str, str] = {
         "never MCP: an agent never curates (spec §7)"
     ),
     "/api/memory/impact": (
-        "admin reads corporate memory's impact on chat conversations; CLI only (agnes admin memory impact), "
+        "admin reads corporate memory's impact on chat and analyst conversations; CLI only (agnes admin memory impact), "
         "never MCP: an agent never curates (spec §7)"
     ),
     "/api/memory/proposals/{proposal_id}/promotion": (
         "an admin promotes a source gap into a memory or semantic-layer proposal; CLI only "
         "(agnes admin memory proposals promote), never MCP: an agent never curates (spec §7)"
+    ),
+    "/api/memory/proposals/{proposal_id}/statement": (
+        "a reviewer rewrites a waiting memory proposal's statement and checks it again; CLI only "
+        "(agnes admin memory proposals edit), never MCP: an agent never curates (spec §7)"
     ),
     "/api/memory/proposals/{proposal_id}/retargeting": (
         "an admin moves a semantic-layer proposal to memory; CLI only (agnes admin memory proposals retarget), "

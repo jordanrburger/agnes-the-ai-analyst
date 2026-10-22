@@ -36,6 +36,7 @@ from cli.commands.admin_news import admin_news_app
 from cli.commands.admin_process import admin_process_app
 from cli.commands.admin_product_events import admin_product_events_app
 from cli.commands.admin_semantic import admin_semantic_app
+from cli.commands.admin_session_analysis import session_analysis_app
 from cli.commands.admin_service_account import service_account_app as admin_service_account_app
 from cli.commands.admin_sessions import sessions_app as admin_sessions_app
 from cli.commands.admin_sharepoint import admin_sharepoint_app
@@ -45,6 +46,7 @@ from cli.commands.admin_store import admin_store_app
 from cli.commands.admin_support import admin_support_secret_app
 from cli.commands.admin_ui_preview import admin_ui_preview_app
 from cli.commands.admin_usage import app as admin_usage_app
+from cli.commands.admin_knowledge_repo import admin_knowledge_repo_app
 from cli.commands.admin_user_memory import admin_user_app
 from cli.commands.admin_push import admin_push_secret_app
 from cli.commands.admin_voice import admin_voice_secret_app
@@ -104,6 +106,12 @@ admin_app.add_typer(
     help="Browse Claude Code sessions across all users.",
     rich_help_panel=_SECTION_MONITORING,
 )
+admin_app.add_typer(
+    session_analysis_app,
+    name="session-analysis",
+    help="Read and curate the Conversation Taxonomy.",
+    rich_help_panel=_SECTION_MONITORING,
+)
 admin_app.add_typer(admin_store_app, name="store", rich_help_panel=_SECTION_CONTENT)
 admin_app.add_typer(admin_news_app, name="news", rich_help_panel=_SECTION_CONTENT)
 admin_app.add_typer(memory_admin_app, name="memory", rich_help_panel=_SECTION_KNOWLEDGE)
@@ -151,7 +159,16 @@ admin_app.add_typer(
     rich_help_panel=_SECTION_MONITORING,
 )
 admin_app.add_typer(
-    admin_user_app, name="user", help="Inspect or erase one user's personal memory.", rich_help_panel=_SECTION_USERS
+    admin_user_app,
+    name="user",
+    help="Inspect or erase one user's personal memory or Personal Knowledge Repository.",
+    rich_help_panel=_SECTION_USERS,
+)
+admin_app.add_typer(
+    admin_knowledge_repo_app,
+    name="knowledge-repo",
+    help="Counts and sizes of Personal Knowledge Repositories, never their content.",
+    rich_help_panel=_SECTION_USERS,
 )
 admin_app.add_typer(
     admin_agents_app,
@@ -2206,6 +2223,55 @@ def grant_delete(
         typer.echo(f"Deleted grant {grant_id}")
         return
     _fail(resp)
+
+
+@grant_app.command("batch")
+def grant_batch(
+    path: str = typer.Argument(..., help="JSON file with the items, or - for stdin"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Create and revoke several grants in one all-or-nothing request.
+
+    The file holds a list of items (or ``{"items": [...]}``):
+
+    \b
+        [
+          {"op": "create", "group_id": "<id>", "resource_type": "data_package", "resource_id": "weekly-revenue"},
+          {"op": "delete", "grant_id": "<grant id>"}
+        ]
+
+    A create item also takes ``requirement`` and ``scope``. When any item is
+    refused nothing changes, and every refused item is listed with its error.
+    """
+    raw = typer.get_text_stream("stdin").read() if path == "-" else open(path, encoding="utf-8").read()
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        typer.echo(f"{path} is not valid JSON: {exc}", err=True)
+        raise typer.Exit(2)
+    items = data.get("items") if isinstance(data, dict) else data
+    if not isinstance(items, list) or not items:
+        typer.echo("Expected a non-empty list of items, or an object with an 'items' list.", err=True)
+        raise typer.Exit(2)
+    resp = api_post("/api/admin/grants:batch", json={"items": items})
+    if resp.status_code == 422:
+        detail = error_detail_object(resp) or {}
+        refused = detail.get("items") if isinstance(detail, dict) else None
+        if refused:
+            if as_json:
+                typer.echo(json.dumps(detail, indent=2))
+            else:
+                typer.echo(f"Nothing changed: {len(refused)} item(s) refused.", err=True)
+                for item in refused:
+                    typer.echo(f"  item {item['index']}: {item['error']} ({item['message']})", err=True)
+            raise typer.Exit(1)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    typer.echo(f"Created {len(body['created'])} grant(s), deleted {len(body['deleted'])}.")
 
 
 @grant_app.command("resource-types")

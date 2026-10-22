@@ -1,15 +1,17 @@
 # Preparing existing Kai workspaces for native chat
 
-The native runtime never calls Kai to recover an old conversation. Before changing
-`chat.provider` from `kai-agent` to `docker`, export every existing Kai workspace
-that must remain usable. A missing or stale prepared snapshot blocks that chat's
-handoff; it does not silently continue with an empty workspace.
+The native runtime never calls Kai to recover an old conversation. A missing or
+stale prepared snapshot blocks that chat's handoff; it does not silently continue
+with an empty workspace. Prepare all workspaces before switching if every old
+chat must be immediately available. On Postgres, operators can instead stage old
+workspaces in the background after switching, while new native chats run.
 
 This is currently an operator-assisted migration. Kai's file-browser API filters
 hidden/internal entries and refuses some downloads. Two identical browser listings
 do **not** prove that a sandbox was fully exported. This release cannot automate a
-complete export through that API alone. If the sandbox provider offers no complete
+complete export through that API alone. If an available sandbox provider offers no complete
 filesystem export, leave the instance on Kai until that export capability exists.
+An already missing source has the separate, explicitly approved procedure below.
 
 ## Preparation
 
@@ -54,6 +56,91 @@ filesystem export, leave the instance on Kai until that export capability exists
    invalidate the unchanged exported prefix. Changes to files alone cannot be
    detected after Kai is disconnected.
 
+## Managed host cutover with background migration
+
+The managed host tools keep the original offline behavior unless the operator
+creates the native descriptor with `configure_runtime.py descriptor --mode native
+--background` and the usual explicit release, capacity and host arguments. This
+records `workspace_migration: background` in the capture-bound descriptor. It is
+only valid when switching from Kai to native; a Kai rollback descriptor cannot
+use it. Omitting the option still requires all workspace imports before switching.
+
+For this mode, follow the normal rehearsal, runtime-overlay configuration and
+maintenance-window procedure, with these differences:
+
+1. The rehearsal report must also contain passing `background_import` evidence
+   for the pinned release. The existing history/file handoffs, reboot, Docker
+   recovery, concurrency and shared-host budget checks remain required.
+2. During the agreed maintenance window, `maintenance.py prepare` stops writers,
+   verifies database restores and captures the Kai conversation IDs, engine
+   generations and history hashes. The pending inventory is sealed in the
+   maintenance capture and bound to its descriptor. Keep the normal data snapshot
+   and source-retention steps; this inventory is not a file backup.
+3. Run the usual `proof` and `switch` steps without the offline `import` step.
+   They require verified runtime settings, verified database backups, stopped
+   writers and the captured pending inventory. Their result records
+   `background_migration_ready: true`, `migration_verified: false` and the number
+   of pending conversations. A changed or missing inventory refuses the switch.
+4. After native startup, run the per-conversation background imports below. New
+   chats are available immediately; each old chat remains unavailable until its
+   verified snapshot is prepared. Retain the capture inventory for reconciliation
+   with the current background inventory and the completed imports. The initial
+   pending count is an audit record, not a live progress counter.
+
+The separate resize/reboot still needs its own agreed outage. Create the final
+maintenance capture after any resize: a capture cannot be reused across boots.
+Background mode does not make the host transition itself outage-free and does
+not permit overwriting an already native workspace or deleting the Kai sources.
+
+## Background imports after the provider switch
+
+This is an operator-run host migration tool, not an application feature or an
+automatically scheduled job. It runs only when explicitly invoked with
+`--background` and a supplied archive and source-quiescence attestation. Internal
+tooling is exempt from rollout switches under `CONTRIBUTING.md`; no additional
+instance switch is required.
+
+This mode requires Postgres and `chat.provider: docker`. It does not require an
+application outage. Source Kai turns must have drained and all writers inside
+each exported source sandbox must have stopped; keep the sources and recovery
+archives intact. Do not restart Kai chat admission while exporting. A snapshot
+clone made before the last source write is only a rehearsal, not a migration.
+
+After the normal provider deployment, new chats run natively. Existing chats
+without a verified snapshot cannot continue yet. Their messages, uploads and
+artifacts remain in their existing stores. This is temporary unavailability of
+unprepared conversations, not uninterrupted service for every old chat.
+
+Inventory and import one conversation at a time from the instance's application
+environment, using its normal Postgres connection and shared data volume:
+
+```sh
+python scripts/ops/prepare_chat_runtime.py --background --inventory
+python scripts/ops/prepare_chat_runtime.py --background \
+  --chat-id '<Agnes conversation ID>' \
+  --archive '/secure/export/workspace.tar' \
+  --source-quiesced
+```
+
+The inventory includes a `prepared` flag. Resume a batch by skipping prepared
+conversations; ones that already entered native disappear from the migration
+inventory. A live gateway owner makes that conversation's import refuse: defer
+it and retry once the owner releases it. Process other conversations meanwhile.
+
+Background import writes a verified immutable snapshot only. It never replaces
+an active workspace. The native gateway installs the snapshot when that chat
+next starts. Publication is atomic and first-writer-only: a concurrent import,
+a retry or a different archive cannot replace a prepared snapshot. An already
+native conversation and a new native chat are refused. The native runtime makes
+no Kai requests to perform the restoration.
+
+Queued user messages after export remain supported. Any assistant/tool answer
+or modification of the captured history invalidates the snapshot. An invalid
+prepared snapshot needs operator investigation and a fresh quiescent capture;
+background retry deliberately does not overwrite it. The original stopped
+bulk-import procedure remains available, but must not be used to import into a
+running native instance because it installs files immediately.
+
 ## Data contract and recovery
 
 Imports reject traversal paths, duplicate entries, user symlinks/hardlinks,
@@ -94,3 +181,61 @@ an archive from an earlier runtime period. A successful import checks the bytes
 in the supplied archive; it cannot prove an operator selected the correct source
 sandbox or captured every file. Fully automatic, zero-loss switching remains
 blocked on a complete source export protocol with source-side quiescence.
+
+## An already missing source
+
+A confirmed missing source is different from an export failure, timeout or
+permission error. The stopped-instance bulk migration can accept the former
+only through a per-conversation operator decision. It still imports a verified
+archive of retained local files and verifies unchanged conversation history;
+it does not treat absent files as successfully recovered.
+
+1. Verify that the original sandbox is missing, inspect provider snapshots and
+   alternate backups, and retain the evidence. Obtain explicit acceptance of the
+   unavailable original files for this conversation. Do not infer acceptance for
+   other conversations or for future runtime generations.
+2. Under the normal stopped-writer capture, preserve all files that remain in the
+   conversation's host workspace and independently retain its backup. Use the
+   shipped `workspace_export.py` to export that actual directory, including
+   hidden user files, to `<exports>/<chat-id>/`. If no local workspace exists,
+   record that fact in the absence evidence before exporting an empty staging
+   directory. Never replace an existing workspace with an empty directory.
+   Existing upload/artifact stores and older recovery generations are retained.
+3. Write the normal `source.json` with the captured `chat_id`, `engine_chat_id`,
+   `history_sha256`, and `recovery_reference` for the retained local backup.
+   Add `"source_kind": "retained_local"`. Its `source_quiesced: true` refers to
+   the actual local directory exported, not the missing remote sandbox.
+4. Separately prepare an operator-controlled JSON list of acceptances. Each
+   entry contains the exact `instance`, `capture_id`, `chat_id`,
+   `engine_chat_id` and `history_sha256` from this capture, plus:
+
+   ```json
+   {
+     "accepted": true,
+     "accepted_by": "operator@example.com",
+     "acceptance_reference": "retained-operator-decision",
+     "evidence_reference": "retained-source-and-backup-absence-evidence",
+     "reason": "source_not_found"
+   }
+   ```
+
+   These are the additional fields, not a complete entry. References identify
+   retained evidence, never credentials. The tool validates scope and required
+   attestations; it cannot authenticate a human decision or independently query
+   every provider's backups. Keep this file and the sealed index in the trusted,
+   operator-owned capture, outside sandbox-writable storage.
+5. Seal the captured inventory with `assemble_exports.py` using the usual
+   `--instance`, `--capture-id`, `--inventory` and `--exports` arguments, plus
+   `--unavailable-sources <operator-acceptances.json>`. Unlisted conversations
+   still require their full original exports. Duplicate, stale, unknown or
+   differently scoped approvals are refused. Archive checksums, quiescence,
+   retained backup references and archive safety checks remain mandatory.
+
+Such an index uses format 2 so an older importer refuses it rather than ignoring
+its acceptance fields. Ordinary complete exports retain format 1. Bulk import
+uses the same history-preserving archive importer for both kinds, records each
+acceptance in its journal, and returns `accepted_unavailable_sources` separately
+from completion. Completion means every candidate was handled under its recorded
+policy, not that missing original files were recovered. A later provider switch
+requires fresh capture-bound evidence; this does not enable automatic fallback
+when a live sandbox becomes unavailable.

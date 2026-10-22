@@ -27,9 +27,9 @@ from app.auth.dependencies import _get_db, get_current_user
 from app.auth.elevation import elevation_paused
 from app.instance_config import get_stack_auto_membership
 from app.resource_types import ResourceType
+from app.services.package_overview import named_package_tables
 from app.services.stack_resolver import UNDELIVERABLE_STATUSES, StackResolver
 from src.rbac import get_accessible_ids
-from src.registry_view_name import display_name_for_registry_row
 from src.repositories import (
     data_packages_repo,
     memory_domains_repo,
@@ -54,6 +54,10 @@ class MemoryDomainItemSummary(BaseModel):
     revision: int | None = None
     scope: str | None = None
     audience: str | None = Field(None, description="Deprecated: the same value as scope; removed in the next release.")
+    disputed: bool = Field(
+        False,
+        description="An open proposal contradicts this item, so agents receive it marked as disputed until it is decided.",
+    )
 
 
 class MemoryDomainDetailResponse(BaseModel):
@@ -118,7 +122,7 @@ def package_detail_payload(pkg_id: str) -> dict | None:
     pkg = repo.get(pkg_id)
     if not pkg:
         return None
-    tables = repo.list_tables(pkg_id)
+    tables = named_package_tables(pkg_id)
     related_tools = repo.list_tools(pkg_id)
     return {
         "id": pkg["id"],
@@ -220,8 +224,7 @@ class DataPackageDetail(BaseModel):
 def _package_detail(pkg: dict, user: dict, conn) -> DataPackageDetail:
     effective_required, in_stack, materialized = package_stack_state(user, pkg["id"], conn)
 
-    pkg_repo = data_packages_repo()
-    table_rows = pkg_repo.list_tables(pkg["id"])
+    table_rows = named_package_tables(pkg["id"])
     table_repo = table_registry_repo()
     sync_states = {s["table_id"]: s for s in sync_state_repo().get_all_states()}
     tables = []
@@ -234,7 +237,7 @@ def _package_detail(pkg: dict, user: dict, conn) -> DataPackageDetail:
             {
                 "id": tr["id"],
                 "name": tr["name"],
-                "display_name": display_name_for_registry_row(full or tr),
+                "display_name": tr["display_name"],
                 "description": full.get("description"),
                 "query_mode": full.get("query_mode") or "local",
                 "source_type": full.get("source_type"),
@@ -249,8 +252,6 @@ def _package_detail(pkg: dict, user: dict, conn) -> DataPackageDetail:
                 "sample_questions": full.get("sample_questions") or [],
             }
         )
-
-    tables.sort(key=lambda t: t["display_name"])
 
     badges: list[str] = []
     created_at = pkg.get("created_at")
@@ -334,6 +335,7 @@ def domain_detail_payload(domain_id: str, user, conn=None) -> dict | None:
     Returns ``None`` for an unknown id. Domain-level RBAC and the
     `memory_domain.view` telemetry stay in the route below.
     """
+    from src.corporate_memory.delivery import mark_disputed
     from src.corporate_memory.domain_items import items_in_domain
 
     repo = memory_domains_repo()
@@ -351,10 +353,13 @@ def domain_detail_payload(domain_id: str, user, conn=None) -> dict | None:
             "revision": item.get("revision"),
             "scope": item.get("scope"),
             "audience": item.get("scope"),
+            "disputed": bool(item.get("disputed")),
         }
-        for item in sorted(
-            items_in_domain(domain_id, domain_item_audience(user, conn)),
-            key=lambda item: ((item.get("title") or "").lower(), item["id"]),
+        for item in mark_disputed(
+            sorted(
+                items_in_domain(domain_id, domain_item_audience(user, conn)),
+                key=lambda item: ((item.get("title") or "").lower(), item["id"]),
+            )
         )
     ]
     turn_marks.note_memory_items(items)

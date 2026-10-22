@@ -40,7 +40,7 @@ def test_builder_initialised_for_both_modals(seeded_app):
     hosts so the structured editor hydrates from / writes into the textarea."""
     c = seeded_app["client"]
     token = seeded_app["admin_token"]
-    html = c.get("/admin/tables", headers=_auth(token)).text
+    html = c.get("/_legacy/admin/tables", headers=_auth(token)).text
     assert "WhereFiltersBuilder.attach" in html
     # Both hosts referenced by id in the init wiring.
     assert "kbWhereFiltersBuilder" in html

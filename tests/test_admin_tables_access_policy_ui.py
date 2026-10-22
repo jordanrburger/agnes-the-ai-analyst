@@ -39,7 +39,7 @@ def _template_text() -> str:
 def test_access_column_header_present(seeded_app):
     c = seeded_app["client"]
     token = seeded_app["admin_token"]
-    r = c.get("/admin/tables", headers=_auth(token))
+    r = c.get("/_legacy/admin/tables", headers=_auth(token))
     assert r.status_code == 200, r.text
     assert "'<th>Access</th>'" in r.text
 
@@ -52,7 +52,7 @@ def test_access_column_renders_three_states(seeded_app):
     carries one."""
     c = seeded_app["client"]
     token = seeded_app["admin_token"]
-    r = c.get("/admin/tables", headers=_auth(token))
+    r = c.get("/_legacy/admin/tables", headers=_auth(token))
     body = r.text
     assert "function renderAccessPolicyChip" in body
     assert "access-chip--none" in body
@@ -69,7 +69,7 @@ def test_eligible_table_without_a_policy_gets_a_labelled_affordance(seeded_app):
     still opens the SAME editor (``openAccessPolicyModal``)."""
     c = seeded_app["client"]
     token = seeded_app["admin_token"]
-    r = c.get("/admin/tables", headers=_auth(token))
+    r = c.get("/_legacy/admin/tables", headers=_auth(token))
     body = r.text
     assert ">+ Add policy</button>" in body
     assert "This table is eligible for a row-level access policy — click to add one" in body
@@ -86,7 +86,7 @@ def test_eligible_no_policy_chip_hints_at_an_unpackaged_table(seeded_app):
     ``?unpackaged=1`` assign flow the /admin/data-packages banner opens."""
     c = seeded_app["client"]
     token = seeded_app["admin_token"]
-    r = c.get("/admin/tables", headers=_auth(token))
+    r = c.get("/_legacy/admin/tables", headers=_auth(token))
     body = r.text
     assert "access-chip-hint" in body
     assert "not in any package yet" in body
@@ -101,7 +101,7 @@ def test_ineligible_access_chip_label_is_unchanged(seeded_app):
     one: same label, same explanatory title, same modal."""
     c = seeded_app["client"]
     token = seeded_app["admin_token"]
-    r = c.get("/admin/tables", headers=_auth(token))
+    r = c.get("/_legacy/admin/tables", headers=_auth(token))
     body = r.text
     assert ">not available — distributed</button>" in body
     assert "table can carry an access policy — click to see the fix." in body
@@ -110,7 +110,7 @@ def test_ineligible_access_chip_label_is_unchanged(seeded_app):
 def test_internal_tables_get_a_fixed_non_interactive_access_chip(seeded_app):
     c = seeded_app["client"]
     token = seeded_app["admin_token"]
-    r = c.get("/admin/tables", headers=_auth(token))
+    r = c.get("/_legacy/admin/tables", headers=_auth(token))
     body = r.text
     assert "access-chip--fixed" in body
     assert "Internal tables use their own built-in row scoping" in body
@@ -119,7 +119,7 @@ def test_internal_tables_get_a_fixed_non_interactive_access_chip(seeded_app):
 def test_access_policy_modal_is_a_plain_textarea_no_syntax_highlighting(seeded_app):
     c = seeded_app["client"]
     token = seeded_app["admin_token"]
-    r = c.get("/admin/tables", headers=_auth(token))
+    r = c.get("/_legacy/admin/tables", headers=_auth(token))
     body = r.text
     assert 'id="accessPolicyModal"' in body
     assert '<textarea class="form-textarea" id="apSql"' in body
@@ -131,7 +131,7 @@ def test_access_policy_modal_is_a_plain_textarea_no_syntax_highlighting(seeded_a
 def test_access_policy_modal_shows_the_variable_vocabulary_and_prefill(seeded_app):
     c = seeded_app["client"]
     token = seeded_app["admin_token"]
-    r = c.get("/admin/tables", headers=_auth(token))
+    r = c.get("/_legacy/admin/tables", headers=_auth(token))
     body = r.text
     assert "$user_email" in body
     assert "$user_id" in body
@@ -146,7 +146,7 @@ def test_access_policy_note_is_required_before_save(seeded_app):
     surfaces that requirement inline before even calling the API."""
     c = seeded_app["client"]
     token = seeded_app["admin_token"]
-    r = c.get("/admin/tables", headers=_auth(token))
+    r = c.get("/_legacy/admin/tables", headers=_auth(token))
     body = r.text
     assert 'id="apNote"' in body
     assert "async function apSavePolicy" in body
@@ -156,7 +156,7 @@ def test_access_policy_note_is_required_before_save(seeded_app):
 def test_access_policy_save_and_clear_wired_to_registry_put(seeded_app):
     c = seeded_app["client"]
     token = seeded_app["admin_token"]
-    r = c.get("/admin/tables", headers=_auth(token))
+    r = c.get("/_legacy/admin/tables", headers=_auth(token))
     body = r.text
     assert "async function apClearPolicy" in body
     assert 'id="apClearBtn"' in body
@@ -171,7 +171,7 @@ def test_access_policy_inline_interlock_warning_mirrors_the_bq_pattern(seeded_ap
     the fix (set server_only, or query_mode='remote')."""
     c = seeded_app["client"]
     token = seeded_app["admin_token"]
-    r = c.get("/admin/tables", headers=_auth(token))
+    r = c.get("/_legacy/admin/tables", headers=_auth(token))
     body = r.text
     assert 'id="apInterlockWarning"' in body
     assert "function _apRenderInterlockWarning" in body
@@ -186,7 +186,7 @@ def test_access_policy_save_failure_renders_inline_not_as_a_toast(seeded_app):
     auto-hide ``showToast`` other saves use."""
     c = seeded_app["client"]
     token = seeded_app["admin_token"]
-    r = c.get("/admin/tables", headers=_auth(token))
+    r = c.get("/_legacy/admin/tables", headers=_auth(token))
     body = r.text
     assert 'id="apSaveError"' in body
     assert "function _apShowSaveError" in body
@@ -199,7 +199,7 @@ def test_access_policy_save_failure_renders_inline_not_as_a_toast(seeded_app):
 def test_access_policy_preview_is_wired_to_the_preview_endpoint(seeded_app):
     c = seeded_app["client"]
     token = seeded_app["admin_token"]
-    r = c.get("/admin/tables", headers=_auth(token))
+    r = c.get("/_legacy/admin/tables", headers=_auth(token))
     body = r.text
     assert "async function apRunPreview" in body
     assert "/policy/preview" in body
@@ -214,7 +214,7 @@ def test_access_policy_history_reads_the_existing_activity_endpoint(seeded_app):
     filters) rather than a new endpoint — zero backend plumbing added."""
     c = seeded_app["client"]
     token = seeded_app["admin_token"]
-    r = c.get("/admin/tables", headers=_auth(token))
+    r = c.get("/_legacy/admin/tables", headers=_auth(token))
     body = r.text
     assert "async function _apLoadHistory" in body
     assert 'id="apHistorySection"' in body
@@ -237,7 +237,7 @@ def test_access_policy_history_cleared_detection_survives_audit_redaction(seeded
     sentinel instead."""
     c = seeded_app["client"]
     token = seeded_app["admin_token"]
-    r = c.get("/admin/tables", headers=_auth(token))
+    r = c.get("/_legacy/admin/tables", headers=_auth(token))
     body = r.text
     assert "params.access_policy_sql === '<empty>'" in body
     assert "!params.access_policy_sql" not in body
@@ -250,7 +250,7 @@ def test_builder_scaffold_renders_when_flag_on(seeded_app):
     ship in the same static HTML; JS toggles which panel is visible."""
     c = seeded_app["client"]
     token = seeded_app["admin_token"]
-    r = c.get("/admin/tables", headers=_auth(token))
+    r = c.get("/_legacy/admin/tables", headers=_auth(token))
     body = r.text
     assert 'id="apBuilder"' in body
     assert 'id="apColList"' in body
@@ -264,7 +264,7 @@ def test_inline_eligibility_and_mapping_controls_render(seeded_app):
     from other policies' SQL) without dropping to the CLI."""
     c = seeded_app["client"]
     token = seeded_app["admin_token"]
-    r = c.get("/admin/tables", headers=_auth(token))
+    r = c.get("/_legacy/admin/tables", headers=_auth(token))
     body = r.text
     assert 'id="apMakeServerOnly"' in body
     assert 'id="apMappingToggle"' in body
@@ -279,7 +279,7 @@ def test_mapping_toggle_is_visually_separated_from_the_row_scope_section(seeded_
     does not change this table's own row visibility."""
     c = seeded_app["client"]
     token = seeded_app["admin_token"]
-    r = c.get("/admin/tables", headers=_auth(token))
+    r = c.get("/_legacy/admin/tables", headers=_auth(token))
     body = r.text
     assert "Use as input for other tables' policies" in body
     assert "does not change who sees which" in body
@@ -306,7 +306,7 @@ def test_registered_table_row_wires_the_access_chip_to_the_modal(seeded_app):
             "query_mode": "local",
         },
     )
-    r = c.get("/admin/tables", headers=_auth(token))
+    r = c.get("/_legacy/admin/tables", headers=_auth(token))
     assert "openAccessPolicyModal(" in r.text
 
 
@@ -316,7 +316,7 @@ def test_row_rule_builder_scaffold_renders_above_the_column_list(seeded_app):
     Builder tab, with an add-rule control and an AND/OR combine toggle."""
     c = seeded_app["client"]
     token = seeded_app["admin_token"]
-    r = c.get("/admin/tables", headers=_auth(token))
+    r = c.get("/_legacy/admin/tables", headers=_auth(token))
     body = r.text
     assert 'id="apBuilder"' in body
     assert 'id="apRowRules"' in body
@@ -335,7 +335,7 @@ def test_row_rule_builder_ops_cover_the_compiler_vocabulary(seeded_app):
     the common row-scoping cases."""
     c = seeded_app["client"]
     token = seeded_app["admin_token"]
-    r = c.get("/admin/tables", headers=_auth(token))
+    r = c.get("/_legacy/admin/tables", headers=_auth(token))
     body = r.text
     for op in ("in_caller_groups", "eq_caller_email", "eq_caller_id", "'eq'", "'in'"):
         assert op in body, f"missing row-rule op wiring: {op}"
@@ -347,7 +347,7 @@ def test_row_rule_builder_feeds_the_existing_compile_call(seeded_app):
     hard-coded ``row_rules: []`` placeholder from Slice 1 is gone."""
     c = seeded_app["client"]
     token = seeded_app["admin_token"]
-    r = c.get("/admin/tables", headers=_auth(token))
+    r = c.get("/_legacy/admin/tables", headers=_auth(token))
     body = r.text
     assert "async function _apCompileNow" in body
     assert "row_rules: []" not in body
@@ -361,7 +361,7 @@ def test_row_rule_controls_respect_the_eligibility_interlock(seeded_app):
     just as pointless as a mask on a table `agnes pull` can route around."""
     c = seeded_app["client"]
     token = seeded_app["admin_token"]
-    r = c.get("/admin/tables", headers=_auth(token))
+    r = c.get("/_legacy/admin/tables", headers=_auth(token))
     body = r.text
     assert "_apIsEligible(_apTable)" in body
     # The row-rule renderer computes its own disabled flag the same way
@@ -378,7 +378,7 @@ def test_row_rule_column_picker_has_a_filter_input(seeded_app):
     never changes the picker's selected value."""
     c = seeded_app["client"]
     token = seeded_app["admin_token"]
-    r = c.get("/admin/tables", headers=_auth(token))
+    r = c.get("/_legacy/admin/tables", headers=_auth(token))
     body = r.text
     assert 'class="ap-rr-col-filter"' in body
     assert "Filter columns…" in body
@@ -396,7 +396,7 @@ def test_row_rule_column_filter_matches_case_insensitively_and_never_writes_stat
     would drift out from under a keystroke."""
     c = seeded_app["client"]
     token = seeded_app["admin_token"]
-    r = c.get("/admin/tables", headers=_auth(token))
+    r = c.get("/_legacy/admin/tables", headers=_auth(token))
     body = r.text
     start = body.index("function _apFilterRowRuleColumnMenu")
     end = body.index("\n    }\n", start)
@@ -414,7 +414,7 @@ def test_column_mask_list_has_a_matching_filter_input(seeded_app):
     than leaving one of the two column pickers unfiltered."""
     c = seeded_app["client"]
     token = seeded_app["admin_token"]
-    r = c.get("/admin/tables", headers=_auth(token))
+    r = c.get("/_legacy/admin/tables", headers=_auth(token))
     body = r.text
     assert 'id="apColFilter"' in body
     assert 'class="ap-col-filter"' in body
@@ -436,7 +436,7 @@ def test_column_filter_never_reaches_the_compiled_policy_spec(seeded_app):
     filter is never silently dropped from a saved policy."""
     c = seeded_app["client"]
     token = seeded_app["admin_token"]
-    r = c.get("/admin/tables", headers=_auth(token))
+    r = c.get("/_legacy/admin/tables", headers=_auth(token))
     body = r.text
     compile_start = body.index("async function _apCompileNow")
     compile_end = body.index("\n    }\n", compile_start)
@@ -454,7 +454,7 @@ def test_preview_shows_before_after_on_the_raw_sample(seeded_app):
     in the header with an em-dash body for a hidden column."""
     c = seeded_app["client"]
     token = seeded_app["admin_token"]
-    r = c.get("/admin/tables", headers=_auth(token))
+    r = c.get("/_legacy/admin/tables", headers=_auth(token))
     body = r.text
     assert "base_sample_rows" in body
     assert "function _apMatchPreviewRows" in body
@@ -475,7 +475,7 @@ def test_make_server_only_button_recovers_from_a_failed_attempt(seeded_app):
     retry."""
     c = seeded_app["client"]
     token = seeded_app["admin_token"]
-    r = c.get("/admin/tables", headers=_auth(token))
+    r = c.get("/_legacy/admin/tables", headers=_auth(token))
     body = r.text
     fn = body[body.index("async function apMakeServerOnly") : body.index("async function apToggleMapping")]
     assert "} finally {" in fn
@@ -490,7 +490,7 @@ def test_builder_surfaces_compile_warnings(seeded_app):
     strings)."""
     c = seeded_app["client"]
     token = seeded_app["admin_token"]
-    r = c.get("/admin/tables", headers=_auth(token))
+    r = c.get("/_legacy/admin/tables", headers=_auth(token))
     body = r.text
     assert 'id="apCompileWarnings"' in body
     assert "function _apRenderCompileWarnings" in body
@@ -509,7 +509,7 @@ def test_save_confirms_before_storing_a_policy_that_filters_or_masks_nothing(see
     `compile_policy()` itself warns about (no WHERE, no EXCLUDE, no CASE)."""
     c = seeded_app["client"]
     token = seeded_app["admin_token"]
-    r = c.get("/admin/tables", headers=_auth(token))
+    r = c.get("/_legacy/admin/tables", headers=_auth(token))
     body = r.text
     assert "function _apSqlFiltersOrMasksNothing" in body
     fn = body[body.index("async function apSavePolicy") : body.index("async function apClearPolicy")]
@@ -533,7 +533,7 @@ def test_the_feature_flag_notice_has_exactly_one_implementation(seeded_app, monk
     """
     c = seeded_app["client"]
     token = seeded_app["admin_token"]
-    body = c.get("/admin/tables", headers=_auth(token)).text
+    body = c.get("/_legacy/admin/tables", headers=_auth(token)).text
 
     assert 'id="apFeatureDisabledWarning"' not in body
     assert "_apRenderFeatureDisabledWarning" not in body
@@ -545,7 +545,7 @@ def test_the_feature_flag_notice_has_exactly_one_implementation(seeded_app, monk
     assert 'id="apFlagDisabledNotice"' in body
 
     monkeypatch.setenv("AGNES_ACCESS_POLICIES_ENABLED", "1")
-    assert 'id="apFlagDisabledNotice"' not in c.get("/admin/tables", headers=_auth(token)).text
+    assert 'id="apFlagDisabledNotice"' not in c.get("/_legacy/admin/tables", headers=_auth(token)).text
 
 
 def test_preview_all_groups_button_is_wired_to_the_new_endpoint(seeded_app):
@@ -556,7 +556,7 @@ def test_preview_all_groups_button_is_wired_to_the_new_endpoint(seeded_app):
     run the single-persona preview once per group by hand."""
     c = seeded_app["client"]
     token = seeded_app["admin_token"]
-    r = c.get("/admin/tables", headers=_auth(token))
+    r = c.get("/_legacy/admin/tables", headers=_auth(token))
     body = r.text
     assert "async function apRunPreviewAllGroups" in body
     assert "/policy/preview-groups" in body
@@ -573,7 +573,7 @@ def test_preview_renderers_surface_the_mapping_warning(seeded_app):
     when a referenced ``policy_mapping`` table is empty or never synced."""
     c = seeded_app["client"]
     token = seeded_app["admin_token"]
-    r = c.get("/admin/tables", headers=_auth(token))
+    r = c.get("/_legacy/admin/tables", headers=_auth(token))
     body = r.text
     single = body[body.index("function _apRenderPreviewResult") : body.index("async function _apLoadHistory")]
     assert "body.mapping_warning" in single
@@ -591,7 +591,7 @@ def test_preview_only_diffs_samples_the_server_says_are_comparable(seeded_app):
     rather than inventing dropped rows."""
     c = seeded_app["client"]
     token = seeded_app["admin_token"]
-    r = c.get("/admin/tables", headers=_auth(token))
+    r = c.get("/_legacy/admin/tables", headers=_auth(token))
     body = r.text
     assert "base_sample_comparable" in body
     assert "ap-preview-note" in body
@@ -611,7 +611,7 @@ def test_a_failed_compile_does_not_lock_the_advanced_sql_tab(seeded_app):
     they typed themselves. Hand-editing the box takes ownership of its contents,
     which is what clears it."""
     c = seeded_app["client"]
-    r = c.get("/admin/tables", headers=_auth(seeded_app["admin_token"]))
+    r = c.get("/_legacy/admin/tables", headers=_auth(seeded_app["admin_token"]))
     body = r.text
     assert 'oninput="apSqlEdited()"' in body, "the SQL box does not report a manual edit"
     fn = body[body.index("function apSqlEdited") : body.index("async function apSavePolicy")]
@@ -630,7 +630,7 @@ def test_an_unreadable_schema_is_not_reported_as_an_empty_table(seeded_app):
     that read uses. "No columns found" sends the admin looking for a data
     problem; the endpoint now says which it was."""
     c = seeded_app["client"]
-    r = c.get("/admin/tables", headers=_auth(seeded_app["admin_token"]))
+    r = c.get("/_legacy/admin/tables", headers=_auth(seeded_app["admin_token"]))
     body = r.text
     assert "body.schema_available !== false" in body
     render = body[body.index("function _apRenderColList") :]
@@ -651,7 +651,7 @@ def test_the_one_click_starter_sql_clears_the_compile_block_like_typing_does(see
     builder interaction can clear the flag at all, so the button would hand the
     admin starter SQL they cannot save."""
     c = seeded_app["client"]
-    body = c.get("/admin/tables", headers=_auth(seeded_app["admin_token"])).text
+    body = c.get("/_legacy/admin/tables", headers=_auth(seeded_app["admin_token"])).text
 
     fn = body[body.index("function apUseTableAsBase") :]
     fn = fn[: fn.index("function apSwitchTab")]
@@ -673,7 +673,7 @@ def test_opening_the_sql_tab_runs_a_queued_compile_instead_of_dropping_it(seeded
     not typed yet, and their first keystroke cancels it through `apSqlEdited`,
     with `_apCompileSeq` discarding a superseded response."""
     c = seeded_app["client"]
-    body = c.get("/admin/tables", headers=_auth(seeded_app["admin_token"])).text
+    body = c.get("/_legacy/admin/tables", headers=_auth(seeded_app["admin_token"])).text
 
     tab = body[body.index("function apSwitchTab") :]
     tab = tab[: tab.index("var _AP_MASK_LABELS")]
@@ -706,7 +706,7 @@ def test_flag_off_shows_a_notice_and_disables_save(seeded_app):
     the Save button must be disabled without any extra setup."""
     c = seeded_app["client"]
     token = seeded_app["admin_token"]
-    r = c.get("/admin/tables", headers=_auth(token))
+    r = c.get("/_legacy/admin/tables", headers=_auth(token))
     body = r.text
     assert 'id="apFlagDisabledNotice"' in body
     assert "attaching or editing a policy is disabled" in body
@@ -722,7 +722,7 @@ def test_flag_off_leaves_the_editor_and_preview_usable(seeded_app):
     disabled, matching the backend (``policy/preview`` is not gated)."""
     c = seeded_app["client"]
     token = seeded_app["admin_token"]
-    r = c.get("/admin/tables", headers=_auth(token))
+    r = c.get("/_legacy/admin/tables", headers=_auth(token))
     body = r.text
     assert '<textarea class="form-textarea" id="apSql"' in body
     assert "apSql" in body and "disabled" not in body[body.index('id="apSql"') : body.index('id="apSql"') + 200]
@@ -735,7 +735,7 @@ def test_flag_off_the_access_chip_still_opens_the_modal(seeded_app):
     itself decides what to show, not the chip."""
     c = seeded_app["client"]
     token = seeded_app["admin_token"]
-    r = c.get("/admin/tables", headers=_auth(token))
+    r = c.get("/_legacy/admin/tables", headers=_auth(token))
     body = r.text
     assert "function renderAccessPolicyChip" in body
     assert "openAccessPolicyModal(" in body
@@ -747,7 +747,7 @@ def test_flag_on_is_zero_visual_change(seeded_app, monkeypatch):
     monkeypatch.setenv("AGNES_ACCESS_POLICIES_ENABLED", "1")
     c = seeded_app["client"]
     token = seeded_app["admin_token"]
-    r = c.get("/admin/tables", headers=_auth(token))
+    r = c.get("/_legacy/admin/tables", headers=_auth(token))
     body = r.text
     assert 'id="apFlagDisabledNotice"' not in body
     assert 'id="apSaveBtn" onclick="apSavePolicy()">Save policy</button>' in body
@@ -760,7 +760,7 @@ def test_preview_renders_the_transpiled_block_when_present(seeded_app):
     default (secondary to the row/column preview above), read-only."""
     c = seeded_app["client"]
     token = seeded_app["admin_token"]
-    r = c.get("/admin/tables", headers=_auth(token))
+    r = c.get("/_legacy/admin/tables", headers=_auth(token))
     body = r.text
 
     render = body[body.index("function _apRenderPreviewResult") :]
@@ -784,7 +784,7 @@ def test_history_prefers_the_revision_store_over_the_audit_trail(seeded_app):
     "Restore" needs. The audit trail cannot serve it: #1979 redacted
     ``access_policy_sql`` out of ``update_table`` params."""
     c = seeded_app["client"]
-    body = c.get("/admin/tables", headers=_auth(seeded_app["admin_token"])).text
+    body = c.get("/_legacy/admin/tables", headers=_auth(seeded_app["admin_token"])).text
     assert "/policy/revisions?limit=" in body
     assert "async function _apLoadHistory" in body
     assert "function _apRenderRevisions" in body
@@ -801,7 +801,7 @@ def test_history_falls_back_to_the_audit_trail_when_there_is_no_revision_store(s
     audit-derived history it always had — not to an empty section, which
     would read as "this policy was never edited"."""
     c = seeded_app["client"]
-    body = c.get("/admin/tables", headers=_auth(seeded_app["admin_token"])).text
+    body = c.get("/_legacy/admin/tables", headers=_auth(seeded_app["admin_token"])).text
     assert "async function _apLoadHistoryFromActivity" in body
     assert "/api/admin/activity?resource=" in body
 
@@ -818,7 +818,7 @@ def test_restore_button_fills_the_editor_and_never_saves_by_itself(seeded_app):
     validation and interlock a fresh policy pays for (distribution
     interlock, mandatory note, static validation, live probe)."""
     c = seeded_app["client"]
-    body = c.get("/admin/tables", headers=_auth(seeded_app["admin_token"])).text
+    body = c.get("/_legacy/admin/tables", headers=_auth(seeded_app["admin_token"])).text
     assert "function apRestoreRevision" in body
     assert ">Restore</button>" in body
 
@@ -840,7 +840,7 @@ def test_restore_announces_that_nothing_is_saved_yet(seeded_app):
     old policy is back. The notice says the editor is loaded and nothing has
     changed until Save."""
     c = seeded_app["client"]
-    body = c.get("/admin/tables", headers=_auth(seeded_app["admin_token"])).text
+    body = c.get("/_legacy/admin/tables", headers=_auth(seeded_app["admin_token"])).text
     assert 'id="apRestoreNotice"' in body
     assert "function _apShowRestoreNotice" in body
     assert "function _apHideRestoreNotice" in body
@@ -854,7 +854,7 @@ def test_a_cleared_revision_renders_as_such_and_offers_no_restore(seeded_app):
     "restore" on it would mean re-clearing — which the Clear button already
     does, explicitly and with a confirmation."""
     c = seeded_app["client"]
-    body = c.get("/admin/tables", headers=_auth(seeded_app["admin_token"])).text
+    body = c.get("/_legacy/admin/tables", headers=_auth(seeded_app["admin_token"])).text
     renderer = body[body.index("function _apRenderRevisions") :]
     renderer = renderer[: renderer.index("function apRestoreRevision")]
     assert "rev.cleared" in renderer
@@ -867,7 +867,7 @@ def test_history_rows_show_a_peek_at_the_stored_sql(seeded_app):
     head of the stored body — truncated, because the panel is a chooser, not
     a viewer; the editor is where the full body goes."""
     c = seeded_app["client"]
-    body = c.get("/admin/tables", headers=_auth(seeded_app["admin_token"])).text
+    body = c.get("/_legacy/admin/tables", headers=_auth(seeded_app["admin_token"])).text
     assert "function _apSqlPeek" in body
     assert "ap-history-sql" in body
     # Every interpolation into the row HTML is escaped — saved_by and the
@@ -882,7 +882,7 @@ def test_a_truncated_history_says_so(seeded_app):
     """The endpoint returns an untruncated ``count`` alongside the capped
     list, so ten of thirty-four never renders as the whole history."""
     c = seeded_app["client"]
-    body = c.get("/admin/tables", headers=_auth(seeded_app["admin_token"])).text
+    body = c.get("/_legacy/admin/tables", headers=_auth(seeded_app["admin_token"])).text
     renderer = body[body.index("function _apRenderRevisions") :]
     renderer = renderer[: renderer.index("function apRestoreRevision")]
     assert "body.count" in renderer
@@ -894,7 +894,7 @@ def test_new_history_styles_are_tokenized_and_not_inline(seeded_app):
     page's CSS block using --ds-* tokens, never inline style attributes and
     never raw colours."""
     c = seeded_app["client"]
-    body = c.get("/admin/tables", headers=_auth(seeded_app["admin_token"])).text
+    body = c.get("/_legacy/admin/tables", headers=_auth(seeded_app["admin_token"])).text
     for cls in (".ap-history-sql", ".ap-history-restore", ".ap-history-meta"):
         assert cls + " {" in body, f"missing CSS rule for {cls}"
     block = body[body.index(".ap-history-sql {") :]
@@ -920,7 +920,7 @@ def test_history_panel_ships_a_self_contained_line_diff(seeded_app):
     not a file worth Myers' bookkeeping. The functions live inline, next to
     the renderer that calls them."""
     c = seeded_app["client"]
-    body = c.get("/admin/tables", headers=_auth(seeded_app["admin_token"])).text
+    body = c.get("/_legacy/admin/tables", headers=_auth(seeded_app["admin_token"])).text
     assert "function _apDiffLines" in body
     assert "function _apRenderDiffBody" in body
     assert "function _apRenderRevisionDiff" in body
@@ -932,7 +932,7 @@ def test_diff_renders_a_collapsed_details_block_like_the_transpiled_preview(seed
     """Same idiom as ``.ap-preview-transpiled`` (f2fd242e6): collapsed by
     default, opened only when the peek isn't enough to tell two edits apart."""
     c = seeded_app["client"]
-    body = c.get("/admin/tables", headers=_auth(seeded_app["admin_token"])).text
+    body = c.get("/_legacy/admin/tables", headers=_auth(seeded_app["admin_token"])).text
     render_fn = body[body.index("function _apRenderRevisionDiff") :]
     render_fn = render_fn[: render_fn.index("function _apRenderRevisions(body)")]
     assert "<details" in render_fn and "<summary>" in render_fn
@@ -946,7 +946,7 @@ def test_diff_escapes_both_the_removed_and_added_lines(seeded_app):
     through ``escapeHtml`` before it reaches the page. A policy body is
     admin-authored SQL, not trusted markup."""
     c = seeded_app["client"]
-    body = c.get("/admin/tables", headers=_auth(seeded_app["admin_token"])).text
+    body = c.get("/_legacy/admin/tables", headers=_auth(seeded_app["admin_token"])).text
     diff_body_fn = body[body.index("function _apRenderDiffBody") :]
     diff_body_fn = diff_body_fn[: diff_body_fn.index("function _apMappingLabel")]
     assert "escapeHtml(prefix + op.text)" in diff_body_fn, (
@@ -960,7 +960,7 @@ def test_note_only_change_says_so_instead_of_an_empty_diff(seeded_app):
     empty diff block, which would read as a bug rather than as "no SQL
     change"."""
     c = seeded_app["client"]
-    body = c.get("/admin/tables", headers=_auth(seeded_app["admin_token"])).text
+    body = c.get("/_legacy/admin/tables", headers=_auth(seeded_app["admin_token"])).text
     render_fn = body[body.index("function _apRenderRevisionDiff") :]
     render_fn = render_fn[: render_fn.index("function _apRenderRevisions(body)")]
     assert "SQL unchanged" in render_fn and "note changed" in render_fn
@@ -971,7 +971,7 @@ def test_cleared_revision_diffs_as_all_lines_removed(seeded_app):
     """A cleared revision's SQL is NULL. Diffed against its predecessor it
     must show as every line removed, not silently treated as unchanged."""
     c = seeded_app["client"]
-    body = c.get("/admin/tables", headers=_auth(seeded_app["admin_token"])).text
+    body = c.get("/_legacy/admin/tables", headers=_auth(seeded_app["admin_token"])).text
     render_fn = body[body.index("function _apRenderRevisionDiff") :]
     render_fn = render_fn[: render_fn.index("function _apRenderRevisions(body)")]
     assert "!older.cleared" in render_fn
@@ -985,7 +985,7 @@ def test_oldest_revision_in_the_window_says_first_recorded_or_diffs_against_empt
     says there is more history than this page shows, diff against an empty
     baseline instead of silently dropping the block."""
     c = seeded_app["client"]
-    body = c.get("/admin/tables", headers=_auth(seeded_app["admin_token"])).text
+    body = c.get("/_legacy/admin/tables", headers=_auth(seeded_app["admin_token"])).text
     renderer = body[body.index("function _apRenderRevisions(body)") :]
     renderer = renderer[: renderer.index("function apRestoreRevision")]
     assert "First recorded version." in renderer
@@ -998,7 +998,7 @@ def test_newest_revision_also_diffs_against_the_currently_stored_policy(seeded_a
     identical (one save writes both in the same transaction) — this only
     renders when they diverge, per idx === 0."""
     c = seeded_app["client"]
-    body = c.get("/admin/tables", headers=_auth(seeded_app["admin_token"])).text
+    body = c.get("/_legacy/admin/tables", headers=_auth(seeded_app["admin_token"])).text
     renderer = body[body.index("function _apRenderRevisions(body)") :]
     renderer = renderer[: renderer.index("function apRestoreRevision")]
     assert "idx === 0" in renderer
@@ -1012,7 +1012,7 @@ def test_policy_mapping_toggle_renders_as_a_one_line_flag_change(seeded_app):
     its own sentence rather than hiding inside (or being silently dropped
     from) the SQL diff."""
     c = seeded_app["client"]
-    body = c.get("/admin/tables", headers=_auth(seeded_app["admin_token"])).text
+    body = c.get("/_legacy/admin/tables", headers=_auth(seeded_app["admin_token"])).text
     assert "function _apMappingChangeLine" in body
     mapping_fn = body[body.index("function _apMappingChangeLine") :]
     mapping_fn = mapping_fn[: mapping_fn.index("function _apRenderRevisionDiff")]
@@ -1025,7 +1025,7 @@ def test_diff_styles_use_ds_tokens_not_raw_hex(seeded_app):
     """Design-system contract, same shape as the existing history-row
     styling test: classes only, --ds-* tokens only, no raw hex."""
     c = seeded_app["client"]
-    body = c.get("/admin/tables", headers=_auth(seeded_app["admin_token"])).text
+    body = c.get("/_legacy/admin/tables", headers=_auth(seeded_app["admin_token"])).text
     for cls in (".ap-diff-add", ".ap-diff-del", ".ap-history-diff", ".ap-history-mapping-change"):
         assert cls + " {" in body, f"missing CSS rule for {cls}"
     block = body[body.index(".ap-history-diff-details {") :]
@@ -1044,7 +1044,7 @@ def test_audit_fallback_notes_diffing_is_unavailable_on_a_501(seeded_app):
     the audit-derived, read-only list — which cannot diff, because
     ``audit_log.params`` never carried a body. Say so once, not silently."""
     c = seeded_app["client"]
-    body = c.get("/admin/tables", headers=_auth(seeded_app["admin_token"])).text
+    body = c.get("/_legacy/admin/tables", headers=_auth(seeded_app["admin_token"])).text
     loader = body[body.index("async function _apLoadHistory(") :]
     loader = loader[: loader.index("function _apSqlPeek")]
     assert "revisionsUnavailable" in loader
@@ -1135,7 +1135,7 @@ def test_builder_says_when_a_policy_cannot_be_shown_as_rules(seeded_app):
     "cannot be shown as rules" block in the Builder tab, with a control that
     hands the admin to the Advanced SQL tab — not the empty-rules copy."""
     c = seeded_app["client"]
-    body = c.get("/admin/tables", headers=_auth(seeded_app["admin_token"])).text
+    body = c.get("/_legacy/admin/tables", headers=_auth(seeded_app["admin_token"])).text
     assert 'id="apNotRepresentableNotice"' in body
     assert "function _apRenderRepresentationNotice" in body
     fn = body[body.index("function _apRenderRepresentationNotice") : body.index("function _apAddRowRule")]
@@ -1152,7 +1152,7 @@ def test_the_not_representable_notice_uses_the_existing_warn_block(seeded_app):
     """Mirrors #apFlagDisabledNotice / #apInterlockWarning — the same
     design-system warn block, no inline colours, no new component."""
     c = seeded_app["client"]
-    body = c.get("/admin/tables", headers=_auth(seeded_app["admin_token"])).text
+    body = c.get("/_legacy/admin/tables", headers=_auth(seeded_app["admin_token"])).text
     at = body.index('id="apNotRepresentableNotice"')
     tag = body[body.rindex("<div", 0, at) : body.index(">", at) + 1]
     assert 'class="form-hint form-hint--warn"' in tag, tag
@@ -1167,7 +1167,7 @@ def test_builder_authorship_is_tracked_not_reparsed(seeded_app):
     current body in the box. Open-with-a-stored-policy = not authored here;
     a successful compile = authored here; a hand edit = not authored here."""
     c = seeded_app["client"]
-    body = c.get("/admin/tables", headers=_auth(seeded_app["admin_token"])).text
+    body = c.get("/_legacy/admin/tables", headers=_auth(seeded_app["admin_token"])).text
     assert "function _apBuilderDescribesSql" in body
 
     opener = body[body.index("function openAccessPolicyModal") : body.index("function closeAccessPolicyModal")]
@@ -1187,7 +1187,7 @@ def test_empty_rules_copy_is_suppressed_when_the_builder_cannot_show_the_policy(
     """"No row rules — every caller sees every row" is only true when these
     rules ARE the policy; the notice replaces it otherwise."""
     c = seeded_app["client"]
-    body = c.get("/admin/tables", headers=_auth(seeded_app["admin_token"])).text
+    body = c.get("/_legacy/admin/tables", headers=_auth(seeded_app["admin_token"])).text
     renderer = body[body.index("function _apRenderRowRules") : body.index("function _apAddRowRule")]
     assert "No row rules — every caller sees every row." in renderer
     head = renderer[: renderer.index("No row rules")]
@@ -1199,7 +1199,7 @@ def test_save_skips_the_filters_nothing_gate_when_re_saving_an_untouched_policy(
     authored. Re-saving, verbatim, a stored policy the builder never authored
     (the #1979 case) must not be second-guessed by it."""
     c = seeded_app["client"]
-    body = c.get("/admin/tables", headers=_auth(seeded_app["admin_token"])).text
+    body = c.get("/_legacy/admin/tables", headers=_auth(seeded_app["admin_token"])).text
     assert "function _apSqlIsUntouchedStoredPolicy" in body
     fn = body[body.index("async function apSavePolicy") : body.index("async function apClearPolicy")]
     assert "if (sql && !_apSqlIsUntouchedStoredPolicy() && _apSqlFiltersOrMasksNothing(sql))" in fn
@@ -1209,7 +1209,7 @@ def test_save_confirms_before_builder_rules_replace_a_hand_written_policy(seeded
     """The one destructive path: the admin adds a rule while a SQL-authored
     policy is stored, and saving would overwrite that SQL with the rules."""
     c = seeded_app["client"]
-    body = c.get("/admin/tables", headers=_auth(seeded_app["admin_token"])).text
+    body = c.get("/_legacy/admin/tables", headers=_auth(seeded_app["admin_token"])).text
     assert "function _apBuilderWouldReplaceStoredSql" in body
     fn = body[body.index("async function apSavePolicy") : body.index("async function apClearPolicy")]
     assert "_apBuilderWouldReplaceStoredSql()" in fn
@@ -1225,7 +1225,7 @@ def test_builder_warns_inline_before_rules_replace_a_stored_sql_policy(seeded_ap
     """Not only at save time — the Builder tab says so while the admin is
     still editing, in the same warn block."""
     c = seeded_app["client"]
-    body = c.get("/admin/tables", headers=_auth(seeded_app["admin_token"])).text
+    body = c.get("/_legacy/admin/tables", headers=_auth(seeded_app["admin_token"])).text
     fn = body[body.index("function _apRenderRepresentationNotice") : body.index("function _apAddRowRule")]
     assert "_apBuilderWouldReplaceStoredSql()" in fn
     assert "REPLACE the SQL policy" in fn
@@ -1233,7 +1233,7 @@ def test_builder_warns_inline_before_rules_replace_a_stored_sql_policy(seeded_ap
 
 def test_switching_back_to_the_builder_refreshes_the_representation_state(seeded_app):
     c = seeded_app["client"]
-    body = c.get("/admin/tables", headers=_auth(seeded_app["admin_token"])).text
+    body = c.get("/_legacy/admin/tables", headers=_auth(seeded_app["admin_token"])).text
     fn = body[body.index("function apSwitchTab") : body.index("var _AP_MASK_LABELS")]
     assert "_apRenderRepresentationNotice()" in fn
 
@@ -1249,7 +1249,7 @@ def test_switching_back_to_the_builder_refreshes_the_representation_state(seeded
 
 def test_mask_picker_lists_the_new_masks_and_help_text(seeded_app):
     c = seeded_app["client"]
-    body = c.get("/admin/tables", headers=_auth(seeded_app["admin_token"])).text
+    body = c.get("/_legacy/admin/tables", headers=_auth(seeded_app["admin_token"])).text
     labels = body[body.index("var _AP_MASK_LABELS") : body.index("var _AP_MASK_HELP")]
     for value in ("last4", "email_partial", "pseudonymize_keyed", "tiered"):
         assert value + ":" in labels, f"missing mask label wiring: {value}"
@@ -1265,7 +1265,7 @@ def test_mask_picker_options_cover_the_compiler_vocabulary(seeded_app):
     reachable from the picker — mirrors
     ``test_row_rule_builder_ops_cover_the_compiler_vocabulary`` above."""
     c = seeded_app["client"]
-    body = c.get("/admin/tables", headers=_auth(seeded_app["admin_token"])).text
+    body = c.get("/_legacy/admin/tables", headers=_auth(seeded_app["admin_token"])).text
     render = body[body.index("function _apRenderColList") : body.index("function _apOnMaskChange")]
     assert (
         "var maskChoices = ['show', 'hide', 'nullify', 'hash', 'unmask', "

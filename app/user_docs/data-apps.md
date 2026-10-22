@@ -418,3 +418,11 @@ credential instead. Git asks for credentials: the username can be anything,
 and the password is your Agnes personal access token, optionally stored in
 your git credential helper. You can also run `agnes app git-credential <slug>`
 in a terminal. Never paste your token into chat.
+
+## When the host is full
+
+An administrator can enable a shared host memory reserve for data apps and chat
+sandboxes. When the host cannot safely admit another app, starting or replacing
+it is refused. Existing running apps are kept. Ask your administrator to review
+host capacity or stop unused workloads before retrying; a paused chat can still
+occupy memory.

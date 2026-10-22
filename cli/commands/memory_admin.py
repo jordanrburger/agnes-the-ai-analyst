@@ -205,9 +205,19 @@ def proposals_approve(
     note: Optional[str] = typer.Option(None, "--note"),
     yes: bool = typer.Option(False, "--yes", "-y"),
     text: Optional[str] = typer.Option(None, "--text", help="Edited text for a semantic proposal"),
+    expected: Optional[str] = typer.Option(
+        None, "--expected", help="The statement you reviewed; the approval is refused if someone changed it since"
+    ),
+    as_new_item: bool = typer.Option(
+        False, "--as-new-item", help="The item it changes was retired: add the statement as a new item instead"
+    ),
 ):
     """Approve a memory proposal, optionally editing it first."""
     body: dict = {"decision": "approve"}
+    if expected is not None:
+        body["expected_statement"] = expected
+    if as_new_item:
+        body["as_new_item"] = True
     if text:
         body["new_text"] = text
     if statement:
@@ -232,6 +242,36 @@ def proposals_reject(
     if note:
         body["note"] = note
     _decide(proposal_id, body, yes, "Reject")
+
+
+@proposals_app.command("edit")
+def proposals_edit(
+    proposal_id: str,
+    statement: str = typer.Option(..., "--statement", help="The new statement"),
+    title: Optional[str] = typer.Option(None, "--title"),
+    expected: Optional[str] = typer.Option(
+        None, "--expected", help="The statement you started from; defaults to the current one"
+    ),
+    discard_original: bool = typer.Option(
+        False, "--discard-original", help="Also delete the stored original wording"
+    ),
+):
+    """Rewrite a waiting memory proposal's statement and run its checks again."""
+    if expected is None:
+        shown = api_get(f"/api/memory/proposals/{proposal_id}")
+        if shown.status_code != 200:
+            _fail(shown, "read memory proposal")
+        expected = shown.json()["statement"]
+    body: dict = {"statement": statement, "expected_statement": expected}
+    if title:
+        body["title"] = title
+    if discard_original:
+        body["discard_original"] = True
+    resp = api_put(f"/api/memory/proposals/{proposal_id}/statement", json=body)
+    if resp.status_code != 200:
+        _fail(resp, "edit memory proposal statement")
+    result = resp.json()
+    typer.echo(f"{proposal_id}: statement saved; checks {result['checks']}, {result['retired_checks']} retired")
 
 
 @proposals_app.command("retarget")
@@ -297,12 +337,19 @@ def items_list(
     resp = api_get("/api/memory/items", params=params)
     if resp.status_code != 200:
         _fail(resp, "list memory items")
-    rows = resp.json()["items"]
+    body = resp.json()
+    rows = body["items"]
     if as_json:
         _echo_json(rows)
         return
     for row in rows:
-        typer.echo(f"{row['id']}  {row['status']:<8}  r{row['revision']}  {_plain_excerpt(row['title'])}")
+        disputed = "  (disputed)" if row.get("disputed") else ""
+        typer.echo(f"{row['id']}  {row['status']:<8}  r{row['revision']}  {_plain_excerpt(row['title'])}{disputed}")
+    total = body.get("total", len(rows))
+    if total > len(rows):
+        typer.echo(
+            f"Showing the {len(rows)} most recently updated of {total} items; raise --limit to see more.", err=True
+        )
 
 
 @items_app.command("show")
@@ -316,6 +363,8 @@ def items_show(item_id: str, as_json: bool = typer.Option(False, "--json")):
         _echo_json(row)
         return
     typer.echo(f"{row['id']}  {row['status']}  revision {row['revision']}  ({row['provenance']})")
+    if row.get("disputed"):
+        typer.echo("disputed: an open proposal contradicts this item and waits for a decision")
     typer.echo(f"Statement: {_plain_excerpt(row['statement'])}")
     for revision in row["revisions"]:
         typer.echo(f"  r{revision['revision']}: {_plain_excerpt(revision['statement'])}")
@@ -660,9 +709,10 @@ def memory_impact(
     days: int = typer.Option(14, "--days", min=1, max=90),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Show how corporate memory affects chat conversations.
+    """Show how corporate memory affects chat and analyst conversations.
 
-    Show corporate memory's impact on chat conversations: proposals, verification, delivery and success rates.
+    Show corporate memory's impact on conversations: proposals, verification, delivery and success rates,
+    per corpus and per Conversation Category and Topic.
     """
     resp = api_get("/api/memory/impact", params={"days": days})
     if resp.status_code != 200:
@@ -676,11 +726,26 @@ def memory_impact(
     typer.echo(f"share approved: {_percent(body['share_approved'])}")
     typer.echo(f"share verified: {_percent(body['share_verified'])}")
     typer.echo(f"items delivered: {body['items_delivered']}")
+    for corpus in body["corpora"]:
+        if not corpus["attributable"]:
+            typer.echo(f"{corpus['corpus']} conversations: {corpus['conversations']}  not attributable yet")
+            continue
+        typer.echo(
+            f"{corpus['corpus']} conversations that used an item: {corpus['conversations_attributed']}"
+            f" of {corpus['conversations']}  succeeded: {_percent(corpus['attributed_success_rate'])}"
+        )
     typer.echo(
-        f"chat conversations that used an item: {body['conversations_attributed']}  "
+        f"conversations that used an item: {body['conversations_attributed']}  "
         f"succeeded: {_percent(body['attributed_success_rate'])}"
     )
     typer.echo(
         f"compared with ({comparison['basis']}): {comparison['unattributed_conversations']}  "
         f"succeeded: {_percent(comparison['unattributed_success_rate'])}"
     )
+    for level, rows in (("theme", body["themes"]), ("category", body["categories"]), ("topic", body["topics"])):
+        for row in rows[:10]:
+            typer.echo(
+                f"  {level} {_plain_excerpt(row['name'] or row['node_id'][:8])}: {row['attributed']} used an item,"
+                f" {_percent(row['attributed_success_rate'])} succeeded; {row['unattributed']} did not,"
+                f" {_percent(row['unattributed_success_rate'])} succeeded"
+            )

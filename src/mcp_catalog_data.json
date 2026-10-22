@@ -124,14 +124,35 @@
     },
     {
       "slug": "intercom",
-      "name": "Intercom",
-      "description": "Search and fetch Intercom conversations, contacts, companies, and help-center articles.",
+      "name": "Intercom (US)",
+      "description": "Ask Intercom Support to approve your Agnes callback URL before connecting. For US workspaces: search conversations, contacts, companies and articles; add notes and manage articles when permitted.",
       "category": "Communication",
       "endpoint": "https://mcp.intercom.com/mcp",
       "transport": "http",
-      "auth_type": "bearer",
+      "auth_type": "oauth",
       "docs_url": "https://developers.intercom.com/docs/guides/mcp",
-      "verified_note": "A separate EU endpoint exists (mcp.eu.intercom.com); AU-hosted workspaces are explicitly not yet supported. Direct API-token bearer auth is also supported. Mostly read-only tool set."
+      "verified_note": "OAuth supports dynamic client registration, but hosted callback URLs must first be allowlisted by Intercom Support. EU workspaces use https://mcp.eu.intercom.com/mcp; AU workspaces are unsupported. An API bearer token is an alternative. Fin Operator tools require separate access and sending Operator messages consumes credits.",
+      "summary": "Find customer conversations and help-center articles in your Intercom workspace.",
+      "can_do_read": ["Search and read conversations, contacts and companies", "Find and read help-center articles"],
+      "can_do_write": ["Add internal notes to conversations", "Create and update help-center articles"],
+      "cannot_do_read": "Agnes cannot add notes, change articles or apply changes in Intercom.",
+      "example_question": "What are the open conversations for this customer?"
+    },
+    {
+      "slug": "intercom-eu",
+      "name": "Intercom (EU)",
+      "description": "Ask Intercom Support to approve your Agnes callback URL before connecting. For EU workspaces: search conversations, contacts, companies and articles; add notes and manage articles when permitted.",
+      "category": "Communication",
+      "endpoint": "https://mcp.eu.intercom.com/mcp",
+      "transport": "http",
+      "auth_type": "oauth",
+      "docs_url": "https://developers.intercom.com/docs/guides/mcp",
+      "verified_note": "OAuth supports dynamic client registration, but hosted callback URLs must first be allowlisted by Intercom Support. US workspaces use https://mcp.intercom.com/mcp; AU workspaces are unsupported. An API bearer token is an alternative. Fin Operator tools require separate access and sending Operator messages consumes credits.",
+      "summary": "Find customer conversations and help-center articles in your EU-hosted Intercom workspace.",
+      "can_do_read": ["Search and read conversations, contacts and companies", "Find and read help-center articles"],
+      "can_do_write": ["Add internal notes to conversations", "Create and update help-center articles"],
+      "cannot_do_read": "Agnes cannot add notes, change articles or apply changes in Intercom.",
+      "example_question": "What are the open conversations for this customer?"
     },
     {
       "slug": "slack",
@@ -491,9 +512,14 @@
       "category": "Finance",
       "endpoint": "https://mcp.stripe.com",
       "transport": "http",
-      "auth_type": "bearer",
+      "auth_type": "oauth",
       "docs_url": "https://docs.stripe.com/mcp",
-      "verified_note": "Live, not beta-labeled. Also supports bearer_token via Stripe 'Agent API keys' (required for autonomous/non-interactive clients). Starting Oct 31, 2026 Stripe stops accepting plain secret/restricted keys without the 'Agent' tag."
+      "verified_note": "OAuth supports dynamic client registration and PKCE S256. Select the accounts or sandboxes and permissions on Stripe's consent page. Agent API keys are an alternative for non-interactive clients. Starting December 2026, bearer authentication requires an Agent-tagged API key. Analytics tools may require a separate Stripe entitlement.",
+      "summary": "Review customers, subscriptions and invoices in the Stripe accounts you connect.",
+      "can_do_read": ["Look up customers, subscriptions and invoices", "Read payment records and search Stripe documentation"],
+      "can_do_write": ["Create or update customers and subscriptions", "Create or update invoices, subject to your Stripe permissions"],
+      "cannot_do_read": "Agnes cannot create or change customers, subscriptions, invoices or payments in Stripe.",
+      "example_question": "Which subscriptions are active for this customer?"
     },
     {
       "slug": "airtable",

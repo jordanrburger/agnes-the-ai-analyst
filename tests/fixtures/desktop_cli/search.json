@@ -1,0 +1,25 @@
+{
+  "query": "pricing",
+  "results": [
+    {
+      "chunk_id": "ck_<hex>",
+      "corpus_id": "<file_id>",
+      "file_id": "cf_<hex>",
+      "filename": "pricing-notes.txt",
+      "source_url": null,
+      "ordinal": 0,
+      "section_path": null,
+      "text": "quarterly pricing notes",
+      "score": 1.0,
+      "confidence": "low",
+      "matched_on": "body",
+      "type": "chunk",
+      "exact": false,
+      "open": {
+        "path": "/library/pricing-notes/f/cf_<hex>"
+      }
+    }
+  ],
+  "retrieval": "lexical_only",
+  "source": "server"
+}

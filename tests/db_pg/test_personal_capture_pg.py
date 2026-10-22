@@ -33,7 +33,7 @@ def world(pg_engine, monkeypatch, tmp_path):
     return agents_repo().get_or_create_default("u1")
 
 
-def _store(thread, *statements):
+def _store(thread, *statements, source="analyst"):
     from src.corporate_memory.personal_capture import content_hash
     from src.repositories import memory_signals_repo
 
@@ -57,7 +57,7 @@ def _store(thread, *statements):
     for row in rows:
         row["content_hash"] = content_hash(row["statement"])
     memory_signals_repo().record_personal_signals(
-        source="analyst", thread_id=thread, conversation_end=END, prompt_version=4, rows=rows
+        source=source, thread_id=thread, conversation_end=END, prompt_version=4, rows=rows
     )
 
 
@@ -144,6 +144,51 @@ def test_routing_writes_each_personal_signal_once_defers_on_a_full_notebook_and_
     assert route_personal("u1") == {"written": 0, "duplicate": 0, "declined": 0, "refused": 0, "deferred": 0}
 
 
+def test_a_reworded_statement_the_conversation_already_remembered_is_not_noted_again(world, pg_engine):
+    import sqlalchemy as sa
+
+    from app.chat.user_memory import set_personal_mode
+    from src.corporate_memory.personal_capture import route_personal
+    from tests._notebook import add_note
+    from tests._notebook import notes as notebook
+    from tests._stub_llm import stub_extractor
+
+    remembered = "Took over vendor onboarding for the Brno office."
+    reworded = "The user is responsible for vendor onboarding at the Brno office."
+    new = "The user works on the pricing team."
+    unjudged = "The user is moving to Prague in November."
+    verdicts = {reworded: {"states_claim": True, "reason": "same"}, new: {"states_claim": False, "reason": "absent"}}
+
+    def answer(prompt):
+        if prompt.startswith("NOTE:"):
+            return {"kind": "fact", "about": "the_user", "sensitive": False}
+        claim = prompt.split("EXPECTED CLAIM:\n", 1)[1].split("\n", 1)[0]
+        return verdicts.get(claim, "not json")
+
+    set_personal_mode("u1", "auto")
+    add_note(world, "remembered", remembered, status="active", origin="stated", source_session_id="c1")
+    _store("c1", reworded, new, source="chat")
+    model = stub_extractor(answer)
+    assert route_personal("u1", extractor=model) == {
+        "written": 1, "duplicate": 1, "declined": 0, "refused": 0, "deferred": 0
+    }
+    assert sorted(note["content"] for note in notebook(world)) == sorted([remembered, new])
+    with pg_engine.connect() as conn:
+        fate = conn.execute(
+            sa.text("SELECT consumed_at, capture_id FROM memory_signals WHERE statement = :s"), {"s": reworded}
+        ).one()
+        assert fate.consumed_at is not None and fate.capture_id == "remembered"
+        covered = conn.execute(
+            sa.text("SELECT session_id, subject_id FROM llm_calls WHERE purpose = 'personal_capture_covered'")
+        ).all()
+    assert covered and all(row.session_id is None for row in covered)
+
+    _store("c1", reworded, source="chat")
+    _store("c1", unjudged, source="chat")
+    assert route_personal("u1", extractor=model)["deferred"] == 1
+    assert len(notebook(world)) == 2
+
+
 def test_a_personal_subject_never_lingers_after_routing_expiry_or_deletion(world, pg_engine):
     import sqlalchemy as sa
 
@@ -213,3 +258,66 @@ def test_only_a_conversation_the_person_typed_is_read_for_personal_notes(world, 
     assert personal_capture.personal_owner(record(scripted.id), arrived_at=END) is None
     assert personal_capture.personal_owner(record(legacy_api.id), arrived_at=END) is None
     assert personal_capture.personal_owner(record("upload-1", source="analyst"), arrived_at=END) is None
+
+
+def test_a_statement_the_organisation_pass_calls_personal_reaches_the_person_and_no_organisation_view_tells(
+    world, monkeypatch, pg_engine
+):
+    import json
+
+    import sqlalchemy as sa
+
+    import src.corporate_memory.capture as capture
+    from app.chat.user_memory import set_personal_mode
+    from src.corporate_memory.scope import MemoryReader
+    from src.corporate_memory.signal_pass import MemorySignalDraft
+    from src.repositories import memory_signals_repo
+    from src.session_analysis.record import SIGNALS_PROMPT_VERSION, ConversationRecord
+    from src.session_analysis.signals import KnowledgeSignalRef
+
+    statements = {"user_taught": "The user only reads EMEA numbers.", "user_stated_self": "The user leads the EMEA desk."}
+
+    def draft(ordinal, ref, owner=None):
+        return MemorySignalDraft(
+            ordinal, ref.kind, ref.subject, statements[ref.subject], "q q q", ref.turn_ids, "personal", (), (),
+            owner_user_id=owner,
+        )
+
+    monkeypatch.setattr(capture, "get_memory_config", lambda: {"enabled": True})
+    monkeypatch.setattr(capture, "capturing_agent", lambda record, *, arrived_at: None)
+    monkeypatch.setattr(capture, "draft_or_drop", lambda record, ref, ordinal, extractor, **kw: draft(ordinal, ref))
+    monkeypatch.setattr(
+        capture,
+        "run_personal_signal_pass",
+        lambda record, ref, ordinal, extractor, *, owner_user_id, timeout_s=None: draft(ordinal, ref, owner_user_id),
+    )
+    refs = (
+        KnowledgeSignalRef("user_taught", "user_taught", (0,)),
+        KnowledgeSignalRef("user_stated_self", "user_stated_self", (0,)),
+    )
+
+    def capture_as(thread_id, owner):
+        monkeypatch.setattr(capture, "personal_owner", lambda record, *, arrived_at: owner)
+        record = ConversationRecord(
+            source="chat", thread_id=thread_id, conversation_start=END, conversation_end=END, transcript="",
+            messages=(), turn_count=1, message_count=2, tool_call_count=0, tool_names=(), tool_error_count=0,
+            last_run_status=None, error_types=(), explicit_feedback_rating=None, total_tokens=0,
+            total_cost=None, primary_model=None, user_id="u1",
+        )
+        capture.capture_signals(record, refs, None, prompt_version=SIGNALS_PROMPT_VERSION, model="m")
+        with pg_engine.connect() as conn:
+            ledger = conn.execute(
+                sa.text("SELECT knowledge_signals FROM memory_signal_captures WHERE thread_id = :t"), {"t": thread_id}
+            ).scalar_one()
+        organisation = memory_signals_repo().signals_for_conversation(
+            source="chat", thread_id=thread_id, prompt_version=SIGNALS_PROMPT_VERSION, reader=MemoryReader.organisation()
+        )
+        entries = json.loads(ledger) if isinstance(ledger, str) else ledger
+        return [(entry["kind"], entry["outcome"], "subject" in entry) for entry in entries], organisation
+
+    set_personal_mode("u1", "propose")
+    organisation_view = ([("user_taught", "dropped:personal_audience", False)], [])
+    assert capture_as("private", "u1") == organisation_view
+    assert sorted(note["content"] for note in _pending(world)) == sorted(statements.values())
+    assert capture_as("shared", None) == organisation_view
+    assert len(_pending(world)) == 2

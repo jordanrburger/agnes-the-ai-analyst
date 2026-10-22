@@ -77,8 +77,13 @@ back in.
 
 A grant gives one group one resource. Resources include data packages,
 Library collections, knowledge (memory) domains, marketplace plugins, MCP
-tools and more. On [Access](/admin/access), pick a group to see who it
-reaches and what it can use, and add or remove grants there.
+tools and more. On [Access](/admin/access), groups are listed beside the
+open group: pick one to see its members and what it can use, add people (or
+invite someone who has no account yet), change a grant's tier, revoke it, or
+use **Grant access** to give the group more. To start from
+the resource instead, open [Access by resource](/admin/access/resources): it
+lists everything that can be granted with the groups that hold it. Open one to
+change a group's tier, revoke a grant or share it with more groups.
 
 Tables are shared through **data packages**, not one at a time. A table that
 is in no package reaches no analyst. Put it in a package and grant the
@@ -120,7 +125,9 @@ To go one step further, **View a page as them** opens {{ brand }} with that
 person's access, read-only, behind a banner with an exit button. Admin
 powers are switched off while you view, and every change is refused. It
 shows their Library, catalog and empty states exactly as they see them.
-Starting and stopping the view is recorded in the [Audit log](/admin/activity).
+Starting and stopping the view is recorded in the [Audit log](/admin/activity),
+and so is each of the person's own records you open while viewing (their
+conversations, uploads, profile and the like), under your name.
 
 ## Row and column access policies
 
@@ -177,11 +184,23 @@ agnes admin data-package list                     # find the package id
 agnes admin grant create finance data_package <package-id> --requirement required
 agnes admin grant list --group finance
 agnes admin grant delete <grant-id>
+agnes admin grant batch grants.json               # several grants and revokes at once
 
 agnes admin set-name alice@example.com "Alice Novak"   # correct a display name
 
 agnes admin table-policy show <table>
 agnes admin table-policy preview <table> --as alice@example.com
+```
+
+`grant batch` applies a list of changes all together or not at all: if any item is
+refused, nothing changes and every refused item is listed with the reason. The file
+is a JSON list:
+
+```
+[
+  {"op": "create", "group_id": "<group-id>", "resource_type": "data_package", "resource_id": "<package-id>"},
+  {"op": "delete", "grant_id": "<grant-id>"}
+]
 ```
 
 `--requirement required` is **Automatic**. Leave it out for **Optional**.

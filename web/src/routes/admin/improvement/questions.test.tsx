@@ -74,6 +74,21 @@ describe('/admin/improvement/questions', () => {
   })
 })
 
+describe('/admin/improvement/questions panel', () => {
+  it('links each question to its panel, headed by the question', async () => {
+    renderAt('/admin/improvement/questions?view=answered', {
+      'GET /api/memory/open-questions': () =>
+        json({ questions: [{ ...QUESTION, status: 'answered' }] }),
+    })
+    const user = userEvent.setup()
+    const link = await screen.findByRole('link', { name: QUESTION.subject })
+    expect(link).toHaveAttribute('href', '/admin/improvement/questions?view=answered&open=q1')
+    await user.click(link)
+    expect(await screen.findByRole('heading', { name: QUESTION.subject })).toBeInTheDocument()
+    expect(screen.getByText('2 wordings of one question')).toBeInTheDocument()
+  })
+})
+
 describe('/admin/improvement/questions grouping', () => {
   it('splits a wrongly grouped wording out of its question', async () => {
     renderAt('/admin/improvement/questions?open=q1', {

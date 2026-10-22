@@ -1,5 +1,8 @@
 """Instance configuration — loads instance.yaml and exposes to FastAPI."""
 
+import base64
+import binascii
+import functools
 import logging
 import math
 import os
@@ -8,7 +11,9 @@ import threading
 import time
 from dataclasses import dataclass, field
 from typing import Any, Final
+from urllib.parse import unquote_to_bytes
 
+from src.corporate_memory.allocation import RulesBudget
 from src.scheduler import parse_duration_minutes
 from src.session_analysis.naming import NamingPolicy
 from src.session_analysis.taxonomy import DEFAULT_MATCH_THRESHOLD, DEFAULT_RETIRE_AFTER_COLD_REFITS, MatchPolicy
@@ -117,6 +122,11 @@ def get_static_config_error() -> str | None:
     return _static_config_error
 
 
+@functools.lru_cache(maxsize=16)
+def _overlay_file(state_dir):
+    return state_dir / "instance.yaml"
+
+
 def _overlay_fingerprint(path) -> tuple[int, int] | None:
     """``(mtime_ns, size)`` of ``path``, or ``None`` if it doesn't exist or
     can't be stat'd. A plain ``stat()`` — no read — so it works even while
@@ -165,6 +175,9 @@ def reset_cache() -> None:
     about (currently ``get_bq_access``) — see its docstring."""
     global _instance_config
     _instance_config = None
+    from src.request_memo import clear as clear_request_memo
+
+    clear_request_memo()
     # `_loaded_once` is deliberately NOT reset: it records that this process
     # got a good config at least once, which is what separates "refuse to
     # start" from "do not 500 every live request". This function runs on a
@@ -240,6 +253,12 @@ def load_instance_config(*, strict: bool = False) -> dict:
     consumer of static-only sections (corporate memory page, dataset
     list) saw empty defaults. See PR #107.
     """
+    from src.request_memo import memoized
+
+    return memoized(("instance_config", strict), lambda: _load_instance_config(strict=strict))
+
+
+def _load_instance_config(*, strict: bool = False) -> dict:
     global _instance_config, _loaded_once, _last_good_config, _static_config_error
     global _overlay_cache_fingerprint, _last_built_instance_config_id
 
@@ -252,7 +271,7 @@ def load_instance_config(*, strict: bool = False) -> dict:
     # staleness check needs it before it knows whether it can return early.
     from app.secrets import _state_dir
 
-    overlay_path = _state_dir() / "instance.yaml"
+    overlay_path = _overlay_file(_state_dir())
     current_fingerprint = _overlay_fingerprint(overlay_path)
 
     if _instance_config is not None:
@@ -1896,6 +1915,29 @@ def is_logo_mark_markup(value: str) -> bool:
         pos = after
 
 
+FAVICON_MAX_BYTES: Final = 50 * 1024
+
+
+def is_usable_favicon_data_uri(value: str) -> bool:
+    text = value.strip()
+    if not text.startswith("data:image/"):
+        return False
+    header, comma, payload = text[len("data:") :].partition(",")
+    media_type, *params = (part.strip().lower() for part in header.split(";"))
+    if not comma or len(media_type) == len("image/") or "base64" in params[:-1]:
+        return False
+    if params[-1:] == ["base64"]:
+        if len(payload) > (FAVICON_MAX_BYTES + 2) // 3 * 4:
+            return False
+        try:
+            data = base64.b64decode(payload, validate=True)
+        except binascii.Error:
+            return False
+    else:
+        data = unquote_to_bytes(payload)
+    return len(data) <= FAVICON_MAX_BYTES
+
+
 def get_privacy_policy_url() -> str:
     """The operator's own privacy policy, when they have one.
 
@@ -2820,6 +2862,11 @@ def get_company_decisions_bundle_token_budget() -> int:
     if not isinstance(raw, int) or isinstance(raw, bool):
         return 4000
     return max(500, min(50000, raw))
+
+
+def get_memory_rules_budget() -> RulesBudget:
+    section = get_value("memory", default=None)
+    return RulesBudget.from_settings(section if isinstance(section, dict) else {})
 
 
 def get_mcp_source_url_runtime_enforce() -> bool:
