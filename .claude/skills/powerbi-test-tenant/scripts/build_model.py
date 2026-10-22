@@ -39,20 +39,20 @@ ROLES = {
 }
 
 
-def m_lit(v: object) -> str:
+def literal(v: object) -> str:
     if isinstance(v, str):
         return '"' + v.replace('"', '""') + '"'
     return repr(v)
 
 
 def m_table(cols: list[tuple[str, str, str]], rows: list[tuple]) -> list[str]:
-    typ = ", ".join(f'#"{name}" = {mtype}' for name, _, mtype in cols)
-    body = ", ".join("{" + ", ".join(m_lit(v) for v in r) + "}" for r in rows)
+    typ = ", ".join("#" + literal(name) + f" = {mtype}" for name, _, mtype in cols)
+    body = ", ".join("{" + ", ".join(literal(v) for v in r) + "}" for r in rows)
     lines = ["let", f"    Source = #table(type table [{typ}], {{{body}}})"]
     date_cols = [name for name, dt, _ in cols if dt == "dateTime"]
     last = "Source"
     if date_cols:
-        conv = ", ".join(f'{{"{c}", type date}}' for c in date_cols)
+        conv = ", ".join("{" + literal(c) + ", type date}" for c in date_cols)
         lines[-1] += ","
         lines.append(f"    Typed = Table.TransformColumnTypes(Source, {{{conv}}})")
         last = "Typed"
@@ -87,7 +87,7 @@ def model() -> dict:
         {
             "name": role,
             "modelPermission": "read",
-            "tablePermissions": [{"name": "Sales", "filterExpression": f'[Customer Name] == "{customer}"'}],
+            "tablePermissions": [{"name": "Sales", "filterExpression": "[Customer Name] == " + literal(customer)}],
             "members": [{"memberName": f"{persona}@{DOMAIN}", "identityProvider": "AzureAD"}],
         }
         for role, (customer, persona) in ROLES.items()
