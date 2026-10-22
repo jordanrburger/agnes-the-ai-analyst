@@ -345,6 +345,7 @@ __all__ = [
     "push_deliveries_repo",
     "agent_voice_settings_repo",
     "user_preferences_repo",
+    "home_layouts_repo",
     "home_pins_repo",
     "agent_voice_extensions_repo",
     "user_phone_pins_repo",
@@ -1299,6 +1300,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "agent_voice_settings": {
         PG: ("src.repositories.agent_voice_settings_pg", "AgentVoiceSettingsPgRepository"),
+    },
+    "home_layouts": {
+        PG: ("src.repositories.home_layouts_pg", "HomeLayoutsPgRepository"),
     },
     "home_pins": {
         PG: ("src.repositories.home_pins_pg", "HomePinsPgRepository"),
@@ -2347,6 +2351,10 @@ def agent_questions_repo() -> Any:
 
 def agent_voice_settings_repo() -> Any:
     return _build("agent_voice_settings")
+
+
+def home_layouts_repo() -> Any:
+    return _build("home_layouts")
 
 
 def home_pins_repo() -> Any:
