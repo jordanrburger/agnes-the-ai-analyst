@@ -6,6 +6,7 @@
   "globalMasks": [
     "#toast-stack",
     ".site-footer__build",
-    ".version-badge"
+    ".version-badge",
+    "#railSetupChain .rail-i-count"
   ]
 }

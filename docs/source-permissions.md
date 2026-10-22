@@ -856,8 +856,9 @@ Related guards:
 A read under a person's delegated credential is allowed outside any chat
 session for a caller who is that person (`/api/query`, `agnes query`, MCP
 `query` outside chat, `/api/v2/sample`), and inside a chat session only when
-the session is **private**: only its starter can read it, drive it or receive
-its results. One `UPDATE … RETURNING` marks the session private
+the session is **private**: no other person can join it, drive it or receive
+its results (an administrator still reads its transcript in the admin session
+viewer, audited; see the table below). One `UPDATE … RETURNING` marks the session private
 (`chat_sessions.private_since`) once the credential's token is in hand and
 before any BigQuery job starts, so before any result exists, and the mark is
 never removed. A read refused before that point (no credential, an expired
@@ -908,6 +909,7 @@ Delegation (`POST /api/v1/agents/{slug}/delegate`, the in-session
 | `POST /api/v1/agents/{slug}/delegate` | the target agent is not the starter's own | `200` with `status: "denied"`, `reason: "session_private"`; no child session is created |
 | Agent run close (web chat, `/responses`, background jobs) | | the run's `summary` and its `outcome` (the validated `response_format` answer) are not stored; status, tokens and cost are |
 | Conversation corpus (`GET /api/admin/conversations/corpus`, the push sink, session facets) | | the session is left out |
+| Admin session viewer (`GET /api/admin/sessions/{user}/{file}/transcript`, `/download`, `/api/admin/sessions/search`, `/api/admin/users/{id}/sessions/…`) | an admin | readable, as any other chat transcript; each read is audited (`session.transcript_view`, `session_download`, `admin.sessions_search`, `session_bulk_download`) |
 
 A web co-drive participant's turn marks the session `foreign_driver`, as the
 API drive path does, so a delegated read in it is refused from then on; the

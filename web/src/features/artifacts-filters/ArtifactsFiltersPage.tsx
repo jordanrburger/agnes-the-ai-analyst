@@ -1401,18 +1401,8 @@ export function ArtifactsFiltersPage({
         >
           <div className="tw:min-w-0">
             <PageHeader
-              title={placeTitle}
-              count={
-                isLibrary
-                  ? designSystems.isSuccess || contentSystems.isSuccess
-                    ? search.q
-                      ? `${designSystemRows.length + contentSystemRows.length} of ${allDesignSystems.length + allContentSystems.length}`
-                      : allDesignSystems.length + allContentSystems.length
-                    : undefined
-                  : settled && !failed
-                    ? headingCount
-                    : undefined
-              }
+              title="Artifacts"
+              count={!isLibrary && settled && !failed ? headingCount : undefined}
               help={
                 isLibrary ? (
                   <SystemsExplainerButton />

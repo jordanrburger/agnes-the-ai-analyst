@@ -192,7 +192,12 @@ def test_a_service_account_pat_is_accepted(otlp_client):
     ],
 )
 def test_a_restricted_session_credential_is_refused(otlp_client, typ, claims):
-    token = _jwt("analyst1", "analyst@test.com", typ, **claims)
+    from tests.helpers.auth import mint_mcp_oauth_token
+
+    if claims.get("scope") == "mcp-oauth":
+        token = mint_mcp_oauth_token("analyst1", "analyst@test.com")
+    else:
+        token = _jwt("analyst1", "analyst@test.com", typ, **claims)
     assert _post(otlp_client, "logs", b"\x0a\x00", token).status_code == 401
 
 

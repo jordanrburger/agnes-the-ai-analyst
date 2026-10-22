@@ -33,8 +33,11 @@ from scripts.dev.impacted_tests import (
     MAX_FILES_PER_TOKEN,
     MERGE_MAGNETS,
     REPO_WIDE_GATES,
+    SELECTION_RULES,
     SMOKE_TESTS,
+    impacted_rules,
     is_test_path,
+    rule_tests,
     search_tokens,
     select_for_paths,
 )
@@ -245,6 +248,25 @@ class TestImpactedSelection:
     def test_a_source_module_finds_the_tests_that_name_it(self):
         paths, _ = select_for_paths(REPO_ROOT, ["scripts/dev/impacted_tests.py"])
         assert "tests/test_test_lanes.py" in paths
+
+    def test_a_change_to_a_desktop_cli_producer_selects_the_desktop_contract_test(self):
+        for producer in ("cli/commands/notifications.py", "app/api/chat_channels.py"):
+            paths, reason = select_for_paths(REPO_ROOT, [producer])
+            assert "tests/db_pg/test_desktop_cli_goldens.py" in paths, reason
+
+    def test_only_rules_marked_impacted_select_and_a_repo_without_rules_selects_none(self, tmp_path):
+        (tmp_path / "tests").mkdir()
+        (tmp_path / "tests" / "test_contract.py").write_text("")
+        (tmp_path / "tests" / "test_surface.py").write_text("")
+        assert impacted_rules(tmp_path) == []
+        rules = [
+            {"name": "contract", "impacted": True, "paths": ["cli/commands/*.py"], "tests": ["tests/test_contract.py"]},
+            {"name": "surface", "paths": ["cli/commands/*.py"], "tests": ["tests/test_surface.py"]},
+        ]
+        (tmp_path / SELECTION_RULES).parent.mkdir(parents=True)
+        (tmp_path / SELECTION_RULES).write_text(json.dumps({"rules": rules}))
+        assert rule_tests(tmp_path, "cli/commands/a.py", impacted_rules(tmp_path)) == {"tests/test_contract.py"}
+        assert rule_tests(tmp_path, "src/a.py", impacted_rules(tmp_path)) == set()
 
     def test_tokens_cover_both_the_dotted_module_and_the_file_path(self):
         tokens = search_tokens("src/remote_engines.py")

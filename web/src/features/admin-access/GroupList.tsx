@@ -1,0 +1,102 @@
+import { Badge, Button } from '@keboola/design'
+import { Plus } from '@keboola/design/icons'
+import type { MouseEvent } from 'react'
+import { ListRow, StateView, matchesAllTerms } from '../../patterns'
+import { ListPaneHeader } from '../../patterns/ListPaneHeader'
+import type { OverviewGroup } from './api'
+import { membersText, orderedGroups, originLabel } from './groups'
+import { groupHref, groupName } from './model'
+
+export interface GroupListProps {
+  groups: OverviewGroup[] | undefined
+  accountTotal: number
+  grants: (group: OverviewGroup) => number
+  withMember: ReadonlySet<string>
+  waiting: (groupId: string) => number
+  openId: string | null
+  term: string
+  onTerm: (term: string) => void
+  onOpen: (groupId: string) => void
+  onNew: () => void
+  phone: boolean
+  pending: boolean
+  failed: string | undefined
+}
+
+export function GroupList({
+  groups,
+  accountTotal,
+  grants,
+  withMember,
+  waiting,
+  openId,
+  term,
+  onTerm,
+  onOpen,
+  onNew,
+  phone,
+  pending,
+  failed,
+}: GroupListProps) {
+  const ordered = orderedGroups(groups ?? [])
+  const shown = term.trim()
+    ? ordered.filter(
+        (g) =>
+          withMember.has(g.id) ||
+          matchesAllTerms(`${groupName(g)} ${g.description ?? ''}`, term.trim()),
+      )
+    : ordered
+  return (
+    <div className="split-view__list">
+      <ListPaneHeader
+        title="Groups"
+        phone={phone}
+        actions={
+          <Button variant="invisible" aria-label="New group" onClick={onNew}>
+            <Plus aria-hidden size={16} />
+          </Button>
+        }
+        search={
+          ordered.length > 6 || term !== ''
+            ? {
+                label: 'Search groups',
+                placeholder: 'Search groups…',
+                value: term,
+                onChange: onTerm,
+              }
+            : undefined
+        }
+      />
+      <div className="split-view__rows">
+        {pending ? (
+          <StateView state="loading" message="Loading groups" />
+        ) : failed ? (
+          <StateView state="failed" message={failed} />
+        ) : shown.length === 0 ? (
+          <StateView state="nothing_found" message="No group matches your search." />
+        ) : (
+          shown.map((group) => {
+            const n = waiting(group.id)
+            const origin = originLabel(group)
+            return (
+              <ListRow
+                key={group.id}
+                href={groupHref(group.id)}
+                onClick={(event: MouseEvent<HTMLAnchorElement>) => {
+                  if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return
+                  event.preventDefault()
+                  onOpen(group.id)
+                }}
+                selected={group.id === openId}
+                title={groupName(group)}
+                sub={`${membersText(group, accountTotal)} · ${grants(group)} ${grants(group) === 1 ? 'grant' : 'grants'}`}
+                note={n > 0 ? `${n} waiting for approval` : undefined}
+                trailing={origin ? <Badge color="gray-inverse">{origin}</Badge> : undefined}
+              />
+            )
+          })
+        )}
+      </div>
+    </div>
+  )
+}

@@ -79,7 +79,7 @@ export function searchRows<T>(rows: T[], search: IndexSearch<T> | undefined): T[
 export type IndexServerSearch = IndexSearchServer
 
 export type IndexHeader = Omit<PageHeaderProps, 'title' | 'count'> & {
-  title?: string
+  title: string
   count?: ReactNode | 'auto'
 }
 
@@ -396,7 +396,7 @@ export function IndexPage<T>(props: IndexPageProps<T>) {
   const single = 'sections' in props ? undefined : (props as IndexPageSingle<T>)
   const model = single ? computeSingle(single) : undefined
   const heading = viewsModel ? viewsHeading(viewsModel) : undefined
-  const title = header.title ?? heading?.title ?? ''
+  const title = header.title
   const lede = heading?.lede
   const sectionsSearchRef = 'sections' in props ? (props as IndexPageSections).searchRef : undefined
   const shortcuts = Boolean(
