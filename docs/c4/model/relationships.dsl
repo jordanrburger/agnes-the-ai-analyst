@@ -51,6 +51,7 @@ agnes -> packageIndex "Fetches the pinned keboola-mcp-server for Keboola MCP too
 agnes -> acmeCa "Obtains TLS certificates"
 agnes -> googleFonts "Readers' browsers load design-system web fonts"
 agnes -> cdnjs "Browsers load the CodeMirror editor"
+agnes -> gravatar "Admins' browsers load people's avatar images"
 workstation -> packageIndex "Installs and upgrades the CLI's dependencies"
 
 businessUser -> spa "React pages" "HTTPS"

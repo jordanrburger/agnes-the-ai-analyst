@@ -94,6 +94,10 @@ cdnjs = softwareSystem "cdnjs" "Public CDN the browser loads the CodeMirror edit
     tags "Vendor"
 }
 
+gravatar = softwareSystem "Gravatar" "secure.gravatar.com: avatar images the browser requests for listed people on the admin People and Adoption pages and in a share request's member list, keyed by a SHA-256 hash of each person's email." {
+    tags "Vendor"
+}
+
 huggingFaceHub = softwareSystem "Hugging Face Hub" "Model weights for the self-hosted embedder when the configured model is not baked into the image, and Docling's layout models on the -rich image." {
     tags "Vendor" "AI"
 }

@@ -56,6 +56,7 @@ Source-available, self-hosted AI harness: governed data access, agent profiles w
   - → `acmeCa` Public ACME CA — Obtains TLS certificates
   - → `googleFonts` Google Fonts — Readers' browsers load design-system web fonts
   - → `cdnjs` cdnjs — Browsers load the CodeMirror editor
+  - → `gravatar` Gravatar — Admins' browsers load people's avatar images
 - Used by:
   - ← `analyst` Data analyst — Pulls governed data, queries, publishes findings
   - ← `businessUser` Business user — Asks questions in chat, Slack or by phone; reads artifacts; gets Telegram notifications
@@ -163,6 +164,7 @@ React pages for sync, data packages, datasource credentials, semantic sources, M
   - → `spaPatterns` Page patterns — Page patterns [in-process]
   - → `apiAgentsApi` Agent profiles API — Agent inventory, token revocation and deletion [HTTPS]
   - → `apiSemanticApi` Semantic layer API — Semantic sources [HTTPS]
+  - → `gravatar` Gravatar — Avatar images of the people listed in a share request, on the admin People and Adoption pages [HTTPS]
 
 ##### Admin pages for the store and marketplaces — `spaAdminStore`
 
@@ -3537,6 +3539,7 @@ The second agent client the CLI converges: config.toml with Agnes's MCP entry an
 - **Public ACME CA** — `acmeCa`: The certificate authority Caddy obtains and renews TLS certificates from over ACME, unless the instance loads its own certificate. Linked to: `agnes`, `caddy`.
 - **Google Fonts** — `googleFonts`: fonts.googleapis.com: design-system font stylesheets on the default font-host allowlist, loaded by a reader's browser for an artifact. Linked to: `agnes`, `apiArtifactsReader`.
 - **cdnjs** — `cdnjs`: Public CDN the browser loads the CodeMirror editor from on /admin/prompts. Linked to: `agnes`, `apiWeb`.
+- **Gravatar** — `gravatar`: secure.gravatar.com: avatar images the browser requests for listed people on the admin People and Adoption pages and in a share request's member list, keyed by a SHA-256 hash of each person's email. Linked to: `agnes`, `spaAdminData`.
 - **Hugging Face Hub** — `huggingFaceHub`: Model weights for the self-hosted embedder when the configured model is not baked into the image, and Docling's layout models on the -rich image. Linked to: `agnes`.
 - **Python package index** — `packageIndex`: PyPI or an internal mirror: uv resolves the agnes CLI's dependencies on install and self-upgrade, and the server fetches the pinned keboola-mcp-server for Keboola MCP tools. Linked to: `agnes`, `apiMcpConnector`, `cli`, `cliConverge`, `workstation`.
 - **Upstream MCP servers** — `externalMcpServers`: Admin-registered remote or stdio MCP servers whose tools Agnes materializes or passes through, and paid MCP endpoints. Linked to: `agnes`, `apiMcpConnector`, `apiWalletAccess`.
