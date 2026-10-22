@@ -13,6 +13,15 @@ import { loadFoldCommentPrefill } from "./chat_fold_comment.js";
 import { PIN_COPY, pinCandidate, pinFailureCopy, pinToHome } from "./chat_pin_home.js";
 import { derivedClaims, mergeClaims, rowsLabel, stepTitle, trailSteps } from "./chat_answer_trail.js";
 import {
+  artifactsFromList,
+  insertMention,
+  mentionKindWord,
+  mentionQuery,
+  peopleFromUsers,
+  rankMentions,
+  tablesFromCatalog,
+} from "./chat_mentions.js";
+import {
   QUIESCE_COPY,
   SOCKET_STOP_ACK_MS,
   SOCKET_STOP_SETTLING_FRAMES,
@@ -19334,6 +19343,7 @@ $("chat-input").addEventListener("focus", () => prewarmSession(currentChatId));
 
 $("chat-input").addEventListener("keydown", (e) => {
   if (_isComposingEvent(e)) return;
+  if (_mentionMenu.open && _mentionKeydown(e)) return;
   if (_slashMenu.open) {
     if (e.key === "ArrowDown") {
       e.preventDefault();
@@ -19424,6 +19434,7 @@ $("chat-input").addEventListener("input", (e) => {
   autosizeComposer();
   _trackSlashSession(e);
   _onSlashInputChanged();
+  _onMentionInput();
   // An edited fold request is the reader's own text now; drop its note.
   _syncFoldCommentNote();
   if (!e.target.value.trim() && typeof _dropActionNote === "function") _dropActionNote();
@@ -19606,9 +19617,168 @@ function _onSlashInputChanged() {
   openSlashMenu(q);
 }
 
-$("chat-input").addEventListener("blur", () => closeSlashMenu());
+$("chat-input").addEventListener("blur", () => {
+  closeSlashMenu();
+  closeMentionMenu();
+});
+$("chat-input").addEventListener("click", () => _onMentionInput());
 $("chat-input").addEventListener("compositionstart", () => closeSlashMenu());
 $("chat-slash-menu")?.addEventListener("mousedown", (e) => e.preventDefault());
+
+const _mentionMenu = { open: false, selected: 0, filtered: [], query: null, gen: 0 };
+let _mentionBasePromise = null;
+let _mentionArtifactTimer = null;
+
+function _mentionBase() {
+  if (!_mentionBasePromise) {
+    const tables = api("/api/v2/catalog").then(tablesFromCatalog).catch(() => []);
+    const people = (_capabilitySnapshot() || {}).is_admin
+      ? api("/api/users").then(peopleFromUsers).catch(() => [])
+      : Promise.resolve([]);
+    _mentionBasePromise = Promise.all([tables, people]);
+  }
+  return _mentionBasePromise;
+}
+
+function _mentionArtifacts(needle) {
+  const query = needle ? `&q=${encodeURIComponent(needle)}` : "";
+  return api(`/api/artifacts?limit=6${query}`).then(artifactsFromList).catch(() => []);
+}
+
+function _currentMentionQuery() {
+  const ta = $("chat-input");
+  if (!ta || ta.selectionStart !== ta.selectionEnd || document.activeElement !== ta) return null;
+  return mentionQuery(ta.value, ta.selectionStart);
+}
+
+function _onMentionInput() {
+  const query = _slashMenu.open || _composerHeld ? null : _currentMentionQuery();
+  if (!query) {
+    closeMentionMenu();
+    return;
+  }
+  const gen = ++_mentionMenu.gen;
+  _mentionMenu.query = query;
+  clearTimeout(_mentionArtifactTimer);
+  _mentionArtifactTimer = setTimeout(async () => {
+    const [[tables, people], artifacts] = await Promise.all([_mentionBase(), _mentionArtifacts(query.needle)]);
+    if (gen !== _mentionMenu.gen) return;
+    const items = [
+      ...rankMentions(tables, query.needle, 5),
+      ...rankMentions(artifacts, query.needle, 4),
+      ...rankMentions(people, query.needle, 3),
+    ];
+    _renderMentionMenu(items);
+  }, 120);
+}
+
+function _renderMentionMenu(items) {
+  const wrap = $("chat-slash-menu");
+  const ul = $("chat-slash-menu-results");
+  if (!wrap || !ul) return;
+  _mentionMenu.open = true;
+  _mentionMenu.filtered = items;
+  if (_mentionMenu.selected >= items.length) _mentionMenu.selected = 0;
+  wrap.setAttribute("aria-label", "Mention a table, artifact or person");
+  wrap.classList.add("is-mentions");
+  wrap.hidden = false;
+  ul.replaceChildren();
+  if (!items.length) {
+    const empty = document.createElement("li");
+    empty.className = "cloud-chat-slash-menu-empty";
+    empty.textContent = _mentionMenu.query && _mentionMenu.query.needle
+      ? `Nothing you can see matches "@${_mentionMenu.query.needle}"`
+      : "Type to find a table, artifact or person.";
+    ul.appendChild(empty);
+    return;
+  }
+  items.forEach((item, i) => {
+    const li = document.createElement("li");
+    li.setAttribute("role", "option");
+    li.classList.toggle("is-selected", i === _mentionMenu.selected);
+    li.setAttribute("aria-selected", i === _mentionMenu.selected ? "true" : "false");
+    const icon = document.createElement("span");
+    icon.className = "cloud-chat-mention-icon";
+    icon.appendChild(iconEl(item.kind === "table" ? "table" : item.kind === "artifact" ? "file" : "user"));
+    const name = document.createElement("span");
+    name.className = "cloud-chat-slash-menu-name cloud-chat-mention-name";
+    name.textContent = item.label;
+    const kind = document.createElement("span");
+    kind.className = "cloud-chat-slash-menu-source";
+    kind.textContent = mentionKindWord(item.kind);
+    li.append(icon, name, kind);
+    li.onmouseenter = () => {
+      _mentionMenu.selected = i;
+      _refreshMentionSelection();
+    };
+    li.onclick = () => _chooseMention(i);
+    ul.appendChild(li);
+  });
+}
+
+function _refreshMentionSelection() {
+  const ul = $("chat-slash-menu-results");
+  if (!ul) return;
+  ul.querySelectorAll("li:not(.cloud-chat-slash-menu-empty)").forEach((li, i) => {
+    const on = i === _mentionMenu.selected;
+    li.classList.toggle("is-selected", on);
+    li.setAttribute("aria-selected", on ? "true" : "false");
+    if (on) li.scrollIntoView({ block: "nearest" });
+  });
+}
+
+function _chooseMention(index) {
+  const item = _mentionMenu.filtered[index];
+  const ta = $("chat-input");
+  const query = _currentMentionQuery() || _mentionMenu.query;
+  if (!item || !ta || !query) {
+    closeMentionMenu();
+    return false;
+  }
+  const next = insertMention(ta.value, query, ta.selectionStart, item);
+  _setComposerText(ta, next.value);
+  autosizeComposer();
+  ta.focus();
+  ta.setSelectionRange(next.caret, next.caret);
+  closeMentionMenu();
+  return true;
+}
+
+function _mentionKeydown(e) {
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    const last = Math.max(_mentionMenu.filtered.length - 1, 0);
+    _mentionMenu.selected = e.key === "ArrowDown" ? Math.min(_mentionMenu.selected + 1, last) : Math.max(_mentionMenu.selected - 1, 0);
+    _refreshMentionSelection();
+    return true;
+  }
+  if (e.key === "Escape") {
+    e.preventDefault();
+    closeMentionMenu();
+    return true;
+  }
+  if ((e.key === "Enter" || e.key === "Tab") && !e.shiftKey && _mentionMenu.filtered.length) {
+    e.preventDefault();
+    _chooseMention(_mentionMenu.selected);
+    return true;
+  }
+  return false;
+}
+
+function closeMentionMenu() {
+  _mentionMenu.gen += 1;
+  clearTimeout(_mentionArtifactTimer);
+  if (!_mentionMenu.open) return;
+  _mentionMenu.open = false;
+  _mentionMenu.filtered = [];
+  _mentionMenu.selected = 0;
+  _mentionMenu.query = null;
+  const wrap = $("chat-slash-menu");
+  if (!wrap) return;
+  wrap.classList.remove("is-mentions");
+  wrap.setAttribute("aria-label", "Skills and commands");
+  if (!_slashMenu.open) wrap.hidden = true;
+}
 
 let _shortcutArmed = false;
 let _shortcutArmingEvent = null;

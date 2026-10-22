@@ -157,6 +157,7 @@ function startNewChatFromGesture() { calls.push("NEW_CHAT"); }
 async function submitUserMessage(t) { calls.push("SUBMIT:" + t); }
 function _selectedAgent() { return null; }
 function _agentPaused() { return false; }
+function mentionQuery() { return null; }
 function state() {
   return {
     value: ta.value,

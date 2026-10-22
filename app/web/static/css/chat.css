@@ -2849,6 +2849,21 @@ summary.cloud-chat-tool-head::-webkit-details-marker { display: none; }
   letter-spacing: var(--ls-label, 0.02em);
   color: var(--ds-text-muted);
 }
+.cloud-chat-slash-menu.is-mentions .cloud-chat-slash-menu-results li { align-items: center; }
+.cloud-chat-mention-icon {
+  display: inline-flex;
+  flex: 0 0 auto;
+  color: var(--ds-text-secondary);
+}
+.cloud-chat-mention-icon svg { width: 14px; height: 14px; }
+.cloud-chat-slash-menu-results .cloud-chat-mention-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-family: inherit;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .cloud-chat-slash-menu-results .cloud-chat-slash-menu-empty {
   padding: var(--space-3);
   text-align: center;
