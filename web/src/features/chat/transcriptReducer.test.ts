@@ -65,7 +65,7 @@ describe('transcript reducer', () => {
       frame({ type: 'token', text: 'Done.', turn_id: 'turn-1' }),
     ])
     const [user, answer] = messages(state)
-    expect(user).toMatchObject({ id: 'db-1', status: undefined })
+    expect(user).toMatchObject({ persistedId: 'db-1', status: undefined })
     expect(answer?.streaming).toBe(true)
     expect(answer?.parts).toEqual([
       { type: 'text', text: 'Let me check.' },

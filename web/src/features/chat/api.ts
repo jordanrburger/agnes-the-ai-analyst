@@ -17,6 +17,7 @@ export interface HistoryPage {
 }
 
 export const OLDER_PAGE_SIZE = 50
+const EXPORT_PAGE_SIZE = 200
 
 const OwnershipSchema = z
   .object({
@@ -105,6 +106,17 @@ export const chatApi = (api: ApiClient) => {
             params: {
               path: path(chatId),
               query: { direction: 'backward', limit: OLDER_PAGE_SIZE, cursor },
+            },
+          }),
+        ),
+      ),
+    forward: async (chatId: string, cursor: string | null): Promise<HistoryPage> =>
+      pageOf(
+        await call(
+          api.GET('/api/chat/sessions/{chat_id}/messages', {
+            params: {
+              path: path(chatId),
+              query: { limit: EXPORT_PAGE_SIZE, ...(cursor ? { cursor } : {}) },
             },
           }),
         ),

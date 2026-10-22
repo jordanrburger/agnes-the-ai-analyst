@@ -192,6 +192,7 @@ export const useChatSession = ({
   const historyFailed = useRef<string | null>(null)
   const olderBusy = useRef(false)
   const olderFailed = useRef(false)
+  const olderLoaded = useRef(false)
   const prewarmed = useRef(new Map<string, number>())
   const ownLine = useRef<string | null>(null)
 
@@ -267,7 +268,7 @@ export const useChatSession = ({
         fingerprint.current = print
         dispatch({ type: 'history', messages: page.messages, brand: live.current.brand })
       }
-      setCursor(page.nextCursor)
+      if (!olderLoaded.current) setCursor(page.nextCursor)
     },
     [queryClient],
   )
@@ -363,6 +364,7 @@ export const useChatSession = ({
         olderBusy.current = false
         if (live.current.chatId !== id) return
         setTopNotice(null)
+        olderLoaded.current = true
         setCursor(page.nextCursor)
         dispatch({ type: 'prepend', messages: page.messages, brand: live.current.brand })
       },
@@ -637,6 +639,7 @@ export const useChatSession = ({
     recheck.current = false
     historyFailed.current = null
     olderFailed.current = false
+    olderLoaded.current = false
     setTopNotice(null)
     setCursor(null)
     setRevalidating(false)

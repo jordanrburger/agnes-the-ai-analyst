@@ -323,7 +323,7 @@ const setDelivery = (
     ? mapMessages(
         items,
         (m) => m.role === 'user' && m.clientMsgId === clientMsgId,
-        (m) => ({ ...m, status, id: messageId ?? m.id }),
+        (m) => ({ ...m, status, persistedId: messageId ?? m.persistedId }),
       )
     : [...items]
 

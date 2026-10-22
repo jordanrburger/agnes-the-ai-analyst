@@ -7,7 +7,7 @@ import type { OverflowMenuItem } from '../../patterns/OverflowMenu'
 import { toast } from '../../patterns/toast'
 import { isAgentPaused, isArtifactBound, pausedLine, sharedAgentLine } from './agentIdentity'
 import type { SendFeedback } from './AnswerFooter'
-import { chatApi, errorStatus, readsNewestFirst } from './api'
+import { chatApi, errorStatus } from './api'
 import { Composer } from './Composer'
 import { createJourneys } from './journeys'
 import { RenameTopicDialog } from './RenameTopicDialog'
@@ -65,12 +65,21 @@ export const ChatPage = ({
     staleTime: 60_000,
   })
   const row = sessions.data?.find((s) => s.id === chatId)
-  const isTopic = row?.agent_thread === 'topic'
+  const rowThread = row?.agent_thread
+  const lookupThread = row
+    ? rowThread === 'main' || rowThread === 'topic'
+    : chatId !== null && !sessions.isPending
   const topic = useQuery({
     queryKey: ['chat', 'topic', chatId],
     queryFn: () => client.topic(chatId ?? ''),
-    enabled: chatId !== null && isTopic,
+    enabled: chatId !== null && lookupThread,
+    retry: false,
+    meta: { errorShownInline: true },
   })
+  const threadKind = row ? rowThread : topic.data?.kind
+  const isTopic = threadKind === 'topic'
+  const threadKnown = row !== undefined || (!sessions.isPending && !topic.isPending)
+  const newestFirst = threadKind === 'main' || threadKind === 'topic'
   const patchTopic = useMutation({
     mutationFn: (body: { title?: string; closed?: boolean }) =>
       client.patchTopic(chatId ?? '', body),
@@ -106,7 +115,7 @@ export const ChatPage = ({
     chatId,
     brand,
     viewerEmail: viewer.email,
-    newestFirst: row ? readsNewestFirst(row) : sessions.isPending ? null : false,
+    newestFirst: threadKnown ? newestFirst : null,
     embeddedAgent,
     journeys,
     onCreated: (id) => {
@@ -181,8 +190,7 @@ export const ChatPage = ({
     ? [
         {
           label: 'Copy transcript',
-          onSelect: () =>
-            void copyTranscript(client, chatId, title, agent.label, readsNewestFirst(row)),
+          onSelect: () => void copyTranscript(client, chatId, title, agent.label, newestFirst),
         },
         ...(isTopic && !topicClosed
           ? [

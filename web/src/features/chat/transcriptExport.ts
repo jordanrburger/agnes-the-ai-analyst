@@ -6,8 +6,8 @@ import { maskSecrets } from './secretMask'
 import { stepLabels } from './stepLabels'
 import { stripTrailerFences } from './trailerFences'
 
-const allMessages = async (client: ChatApi, chatId: string, newestFirst: boolean) => {
-  const first = await client.messages(chatId, newestFirst)
+const newestFirstMessages = async (client: ChatApi, chatId: string) => {
+  const first = await client.messages(chatId, true)
   let messages = first.messages
   let cursor = first.nextCursor
   while (cursor) {
@@ -17,6 +17,19 @@ const allMessages = async (client: ChatApi, chatId: string, newestFirst: boolean
   }
   return messages
 }
+
+const forwardMessages = async (client: ChatApi, chatId: string) => {
+  let page = await client.forward(chatId, null)
+  let messages = page.messages
+  while (page.nextCursor) {
+    page = await client.forward(chatId, page.nextCursor)
+    messages = [...messages, ...page.messages]
+  }
+  return messages
+}
+
+const allMessages = (client: ChatApi, chatId: string, newestFirst: boolean) =>
+  newestFirst ? newestFirstMessages(client, chatId) : forwardMessages(client, chatId)
 
 const messageLines = (m: HistoryMessage, speaker: string): string[] => {
   const who = m.role === 'user' ? 'You' : m.role === 'assistant' ? speaker : m.role
