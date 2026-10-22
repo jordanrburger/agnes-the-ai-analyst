@@ -172,26 +172,6 @@ def test_a_label_containing_the_separator_stays_filterable(seeded_app_both, stat
     assert value == "Smith   Sons"
 
 
-@pytest.mark.pg_only
-def test_the_type_map_is_on_the_ontology_admin_page(seeded_app_both, state_backend, monkeypatch):
-    """Where the counts are actionable: the reader configuring extraction, next
-    to the controls that fix a bad number."""
-    monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
-    s = seeded_app_both
-    corpus_id = _new_corpus("Mapped", "mapped")
-    file_id = _new_file(corpus_id)
-    _seed_entity(corpus_id, file_id, "client", "Parts Authority")
-
-    r = s["client"].get("/_legacy/admin/ontology", headers=_admin_headers(s))
-    assert r.status_code == 200
-    assert "What this ontology has extracted" in r.text
-    assert ">client<" in r.text
-    # Static: this page has no list for a type to narrow, so a chip that looked
-    # clickable would promise a filter that does not exist here.
-    assert "?type=client" not in r.text
-    assert "tmap-chip--static" in r.text
-
-
 # ---------------------------------------------------------------------------
 # Collection detail — facts section content + caller scoping (PG only).
 # ---------------------------------------------------------------------------

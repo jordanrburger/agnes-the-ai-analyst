@@ -8,26 +8,8 @@
     "title": "Publish apps",
     "chrome": "admin",
     "admin": true,
-    "guard": "data_apps"
-  },
-  "mirror": {
-    "legacy_route": "/_legacy/admin/linked-apps",
-    "flipped": "2026-10-15",
-    "heads": {
-      "jinja": [
-        "app/web/templates/admin_linked_apps.html",
-        "app/web/static/css/builder.css",
-        "app/web/static/css/catalog_card.css",
-        "app/web/static/css/markdown.css",
-        "app/web/static/js/components/linked_apps_page.js",
-        "app/web/static/js/components/linked_apps_panel.js"
-      ],
-      "react": [
-        "web/src/routes/admin/linked-apps.tsx",
-        "web/src/features/linked-apps/"
-      ]
-    },
-    "shared": []
+    "guard": "data_apps",
+    "legacy": false
   },
   "gate": {
     "maxDiffRatio": 0.001,
