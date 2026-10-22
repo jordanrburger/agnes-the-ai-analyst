@@ -1423,6 +1423,17 @@
     });
 
     showActiveBucket();
+    const slTabs = document.getElementById('sl-tabs');
+    if (document.fonts && slTabs) {
+        let userMovedStrip = false;
+        const markUserMove = () => { userMovedStrip = true; };
+        ['pointerdown', 'touchstart', 'wheel', 'keydown', 'focusin'].forEach(type =>
+            slTabs.addEventListener(type, markUserMove, { once: true, passive: true }));
+        document.fonts.ready.then(() => {
+            if (userMovedStrip) return;
+            revealActiveTab(document.querySelector('#sl-tabs .fbar-seg__btn.is-active'));
+        });
+    }
     refreshTabCounts();
     syncBucketState();
 

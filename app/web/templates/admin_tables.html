@@ -6,9 +6,6 @@
 {% block body_attrs %}data-source-type="{{ data_source_type }}" data-connected-sources="{{ (connected_sources or []) | join(',') }}" data-connected-source-types="{{ (connected_source_types or []) | join(',') }}"{% endblock %}
 
 {% block head_extra %}
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 {# The Library's control chrome + the paper dropdown, imported rather than
    reimplemented — the same two sheets People and Groups took when their tables
    were rebuilt. Chrome AND engine now: `.fbar`, the two-level `.fbar-menu--cats`
