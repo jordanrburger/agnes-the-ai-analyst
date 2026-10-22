@@ -1202,3 +1202,9 @@ def test_packaged_install_hands_its_move_to_the_deferred_helper(monkeypatch, tmp
     else:
         assert kwargs["relocate_python"] == f"{sys.version_info[0]}.{sys.version_info[1]}"
         assert kwargs["env"]["UV_PYTHON_PREFERENCE"] == "only-managed"
+
+    monkeypatch.setattr(
+        su, "_resolve_info", lambda force: UpdateInfo(installed="9.0.1", latest="9.0.0", download_url=info.download_url)
+    )
+    assert su.relocate_out_of_package(quiet=True)["status"] == "deferred"
+    assert len(spawned) == 1

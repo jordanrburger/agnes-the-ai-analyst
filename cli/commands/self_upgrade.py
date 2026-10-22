@@ -717,6 +717,14 @@ def relocate_out_of_package(*, quiet: bool) -> dict | None:
     info = _resolve_info(force=True)
     if not isinstance(info, UpdateInfo) or not info.download_url or not info.latest:
         return _relocation_row("deferred", f"agnes lives in the private folder of {family}; server not reachable")
+    from cli.update_check import _version_lt
+
+    if info.installed and _version_lt(info.latest, info.installed):
+        return _relocation_row(
+            "deferred",
+            f"agnes lives in the private folder of {family}; the server offers {info.latest}, older than "
+            f"the running {info.installed}, so it moves once the server serves {info.installed} or newer",
+        )
     dirs = _agnes_uv_dirs()
     env = {**os.environ, **dirs}
     python = _relocation_python(env)
