@@ -56,7 +56,7 @@ describe('Timestamp', () => {
     it('shows the time once when the local zone is UTC', async () => {
       const [local, utc] = await exactIn('UTC', '2026-10-15T10:46:22Z')
       expect(utc).toBeUndefined()
-      expect(local.match(/10:46/g)).toHaveLength(1)
+      expect(local?.match(/10:46/g)).toHaveLength(1)
     })
   })
 })
