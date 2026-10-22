@@ -13,4 +13,7 @@
   `directory`) decides where the opt-in leaderboard (switch
   `activity_leaderboard`) takes its team labels and Teams panel from; under
   `directory`, people the directory does not know are "Not in the directory".
-  The directory never grants access. Postgres app-state only.
+  The directory never grants access. Postgres app-state only. Off by default
+  behind the rollout switch `directory` (`features.directory`): while it is
+  off these routes answer `409 directory_disabled`, the two MCP tools are
+  hidden and the leaderboard takes its teams from groups.

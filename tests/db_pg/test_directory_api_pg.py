@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import yaml
+
 from app.auth.jwt import create_access_token
 
 from ._parity_sweep_util import build_seeded_client
@@ -7,6 +9,19 @@ from ._parity_sweep_util import build_seeded_client
 
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
+
+
+def _set_directory_switch(tmp_path, on: bool) -> None:
+    from app import instance_config
+
+    (tmp_path / "state" / "instance.yaml").write_text(yaml.dump({"features": {"directory": on}}))
+    instance_config._instance_config = None
+
+
+def _client(tmp_path, monkeypatch, pg_engine):
+    client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
+    _set_directory_switch(tmp_path, True)
+    return client, admin_token
 
 
 def _import(client, token, rows, source="hr"):
@@ -21,7 +36,7 @@ class TestDirectoryImport:
     def test_import_stores_every_row_reports_accountless_people_and_replaces_per_source(
         self, tmp_path, monkeypatch, pg_engine
     ):
-        client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
+        client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
 
         r = _import(
             client,
@@ -69,7 +84,7 @@ class TestDirectoryImport:
         assert [(s["source"], s["row_count"], s["unmatched_count"]) for s in sources] == [("hr", 1, 0)]
 
     def test_a_non_admin_cannot_import_and_an_unknown_person_is_404(self, tmp_path, monkeypatch, pg_engine):
-        client, _ = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
+        client, _ = _client(tmp_path, monkeypatch, pg_engine)
         analyst_token = create_access_token("analyst1", "analyst@test.com")
 
         r = _import(client, analyst_token, [{"email": "analyst@test.com", "unit": "Data Platform"}])
@@ -81,7 +96,7 @@ class TestDirectoryImport:
     def test_inconsistent_rows_are_refused_and_a_shared_unit_name_needs_its_path(
         self, tmp_path, monkeypatch, pg_engine
     ):
-        client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
+        client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
         analyst_token = create_access_token("analyst1", "analyst@test.com")
 
         r = _import(client, admin_token, [{"email": "analyst@test.com", "unit": "Sales", "unit_path": ["Engineering"]}])
@@ -116,3 +131,26 @@ class TestDirectoryImport:
         r = client.get("/api/directory/unit", params={"name": "Research / Development"}, headers=_auth(analyst_token))
         assert r.status_code == 200
         assert r.json()["unit_path"] == ["Research / Development"]
+
+
+class TestDirectorySwitch:
+    def test_off_closes_every_route_hides_the_tools_and_keeps_imported_rows(self, tmp_path, monkeypatch, pg_engine):
+        from app.api.mcp.foundation_tools import feature_hidden_tool_names
+
+        client, admin_token = _client(tmp_path, monkeypatch, pg_engine)
+        analyst_token = create_access_token("analyst1", "analyst@test.com")
+        assert _import(client, admin_token, [{"email": "analyst@test.com", "unit": "Sales"}]).status_code == 200
+        assert {"directory_person", "directory_unit"}.isdisjoint(feature_hidden_tool_names())
+
+        _set_directory_switch(tmp_path, False)
+        refused = [
+            _import(client, admin_token, [{"email": "analyst@test.com", "unit": "Sales"}]),
+            client.get("/api/admin/directory/sources", headers=_auth(admin_token)),
+            client.get("/api/directory/person", headers=_auth(analyst_token)),
+            client.get("/api/directory/unit", params={"name": "Sales"}, headers=_auth(analyst_token)),
+        ]
+        assert [(r.status_code, r.json()["detail"]["error"]) for r in refused] == [(409, "directory_disabled")] * 4
+        assert {"directory_person", "directory_unit"} <= feature_hidden_tool_names()
+
+        _set_directory_switch(tmp_path, True)
+        assert client.get("/api/directory/person", headers=_auth(analyst_token)).json()["unit"] == "Sales"

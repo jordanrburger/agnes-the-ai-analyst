@@ -1593,8 +1593,30 @@ SWITCHES: tuple[Switch, ...] = (
             "Where the Activity center leaderboard takes its team labels and Teams panel "
             "from: `groups` (the instance's groups) or `directory` (each person's unit from "
             "the directory an admin imported; people it does not know are 'Not in the "
-            "directory'). On an instance without a Postgres app-state backend `directory` "
-            "falls back to groups. Read on every render."
+            "directory'). While the `directory` switch is off, or on an instance without a "
+            "Postgres app-state backend, `directory` falls back to groups. Read on every render."
+        ),
+    ),
+    Switch(
+        name="directory",
+        purpose="rollout",
+        introduced="2026-10-22",
+        config_keys=("features", "directory"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The directory: admins import where people sit in the company (each person's unit, the "
+            "units above it, their manager and title) with `PUT /api/admin/directory/sources/{source}` "
+            "or `agnes admin directory import`, and everyone signed in can read one person's card or one "
+            "unit (`GET /api/directory/person|unit`, `agnes directory`, the MCP tools `directory_person` "
+            "and `directory_unit`). Off: every directory route answers `409 directory_disabled`, the two "
+            "MCP tools are hidden, and the Activity center leaderboard takes its teams from groups even "
+            "when `instance.activity_leaderboard_teams` is `directory`; rows already imported stay "
+            "stored. Postgres only. Read on every request."
         ),
     ),
     Switch(

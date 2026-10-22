@@ -2114,6 +2114,15 @@ FIELDS: dict[str, _Field] = {
             "directory": ["Directory", "Each person's unit from the imported directory"],
         },
     },
+    "features.directory": {
+        "label": "Directory",
+        "area": "privacy",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "Lets admins import where people sit in the company, and lets everyone read one "
+        "person's card or one unit from the CLI and MCP. Off, the leaderboard takes its teams from groups.",
+        "control": "toggle",
+    },
     "features.telemetry_session_download": {
         "label": "Let people download their telemetry sessions",
         "area": "privacy",
