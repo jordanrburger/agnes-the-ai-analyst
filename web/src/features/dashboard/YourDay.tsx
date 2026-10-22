@@ -9,6 +9,7 @@ import {
   LandingList,
   LandingRunRow,
   ListRow,
+  SectionFailed,
   StatusMark,
   clock,
   toDate,
@@ -231,35 +232,30 @@ function LoadingRows() {
   )
 }
 
+export function ConnectGroupTile({ group }: { group: DayGroup }) {
+  const href =
+    group.source.connectHref ?? (group.state === 'not-offered' ? CONNECTIONS_HREF : undefined)
+  return (
+    <ConnectTile
+      logo={<SourceMark source={group.source} />}
+      name={group.source.name}
+      value={CONNECT_VALUE[group.kind === 'meeting' ? 'meeting' : 'task']}
+      href={href}
+      expired={group.state === 'expired'}
+    />
+  )
+}
+
 function GroupBody({ group, now, onRetry }: { group: DayGroup; now: Date; onRetry?: () => void }) {
-  if (
-    group.state === 'not-offered' ||
-    group.state === 'not-connected' ||
-    group.state === 'expired'
-  ) {
-    const href =
-      group.source.connectHref ?? (group.state === 'not-offered' ? CONNECTIONS_HREF : undefined)
-    return (
-      <ConnectTile
-        logo={<SourceMark source={group.source} />}
-        name={group.source.name}
-        value={CONNECT_VALUE[group.kind === 'meeting' ? 'meeting' : 'task']}
-        href={href}
-        expired={group.state === 'expired'}
-      />
-    )
-  }
+  if (group.state === 'not-offered' || group.state === 'not-connected' || group.state === 'expired')
+    return <ConnectGroupTile group={group} />
   if (group.state === 'loading') return <LoadingRows />
   if (group.state === 'error')
     return (
-      <div className="tw:flex tw:items-center tw:gap-3">
-        <Calm>{group.error ?? `${group.source.name} could not be loaded.`}</Calm>
-        {onRetry && (
-          <Button variant="secondary" size="small" onClick={onRetry}>
-            Try again
-          </Button>
-        )}
-      </div>
+      <SectionFailed
+        title={group.error ?? `${group.source.name} could not be loaded.`}
+        onRetry={onRetry}
+      />
     )
   if (group.items.length === 0)
     return group.kind === 'agent' ? (
@@ -317,14 +313,7 @@ export function NeedsYouCard({
       empty={calm ? NEEDS_EMPTY.title : undefined}
     >
       {group.agentsFailed && (
-        <div className="tw:flex tw:items-center tw:gap-3">
-          <Calm>Your agents could not be loaded.</Calm>
-          {onRetry && (
-            <Button variant="secondary" size="small" onClick={onRetry}>
-              Try again
-            </Button>
-          )}
-        </div>
+        <SectionFailed title="Your agents could not be loaded." onRetry={onRetry} />
       )}
       {group.state === 'ready' && shown.length === 0 ? null : group.state === 'ready' ? (
         <>

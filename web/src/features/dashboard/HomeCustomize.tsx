@@ -17,9 +17,11 @@ import type { ReactNode } from 'react'
 import { LandingArrangeBar, LandingArrangeMenu, LandingToggles } from '../../patterns'
 import { usePointerOpen } from '../../patterns/triggerFocus'
 import type { ConnectionSource } from '../my-connections/api'
+import { ALL_FEATURES, type HomeFeatures } from './api'
 import {
-  LAYOUT_PRESETS,
+  layoutPresets,
   presetOf,
+  sectionAvailable,
   sectionDescription,
   sectionLabel,
   sectionOn,
@@ -90,14 +92,19 @@ export function HomeArrangeBar({
   onLayout,
   onReset,
   onDone,
+  features = ALL_FEATURES,
 }: {
   layout: HomeLayout
   onLayout: (layout: HomeLayout, message?: string) => void
   onReset: () => void
   onDone: () => void
+  features?: HomeFeatures
 }) {
-  const hidden = sectionOrder(layout).filter((key) => !sectionOn(layout, key))
-  const current = presetOf(layout)
+  const hidden = sectionOrder(layout).filter(
+    (key) => sectionAvailable(features, key) && !sectionOn(layout, key),
+  )
+  const current = presetOf(layout, features)
+  const presets = layoutPresets(features)
   return (
     <LandingArrangeBar
       title="Arranging Home"
@@ -107,14 +114,14 @@ export function HomeArrangeBar({
         label="Layouts"
         heading="Start from a layout"
         icon={<LayoutTemplate size={14} aria-hidden />}
-        options={LAYOUT_PRESETS.map((preset) => ({
+        options={presets.map((preset) => ({
           key: preset.key,
           label: preset.label,
           description: preset.description,
           current: preset.key === current,
         }))}
         onSelect={(key) => {
-          const preset = LAYOUT_PRESETS.find((p) => p.key === key)
+          const preset = presets.find((p) => p.key === key)
           onLayout(withPreset(layout, key as LayoutPreset), `${preset?.label ?? 'Layout'} applied`)
         }}
       />

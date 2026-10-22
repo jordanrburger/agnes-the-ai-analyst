@@ -1,6 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { homeDashboardApi } from '../features/dashboard/api'
+import { ALL_FEATURES, homeDashboardApi } from '../features/dashboard/api'
 import { Composer } from '../features/dashboard/HomeAsk'
 import { CustomizeLink, HomeArrangeBar } from '../features/dashboard/HomeCustomize'
 import { DayLead, HomeBlocks, daySignals, useHomeSummary } from '../features/dashboard/HomePage'
@@ -15,7 +15,11 @@ export const Route = createFileRoute('/dashboard')({
 
 function DashboardRoute() {
   const { api, bootstrap } = Route.useRouteContext()
-  const client = useMemo(() => homeDashboardApi(api), [api])
+  const features = bootstrap.home ?? ALL_FEATURES
+  const client = useMemo(
+    () => homeDashboardApi(api, { artifacts: features.artifacts, agents: features.agents }),
+    [api, features.artifacts, features.agents],
+  )
   const home = useHomeSummary(api, client, !!bootstrap.user.is_admin)
   const remote = useMemo(
     () => ({ load: client.layout, save: client.saveLayout, clear: client.resetLayout }),
@@ -101,6 +105,11 @@ function DashboardRoute() {
             ? (text) => setDraft({ text, caret: text.indexOf(' for me'), at: Date.now() })
             : undefined
         }
+        onAsk={
+          bootstrap.user.can_chat !== false
+            ? (text) => setDraft({ text, caret: text.length, at: Date.now() })
+            : undefined
+        }
       />
       {arranging && (
         <HomeArrangeBar
@@ -108,6 +117,7 @@ function DashboardRoute() {
           onLayout={change}
           onReset={() => change(DEFAULT_LAYOUT)}
           onDone={() => setArranging(false)}
+          features={client.features}
         />
       )}
     </LandingPage>

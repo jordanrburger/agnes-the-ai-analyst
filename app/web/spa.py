@@ -1400,6 +1400,8 @@ def build_bootstrap(
         bootstrap["settings"] = _settings_flags(request, user)
     if route.guard == "artifacts":
         bootstrap["artifacts"] = _artifact_settings()
+    if route.path == "/dashboard":
+        bootstrap["home"] = _home_features()
     if route.path == "/me/personal-agent" and conversations_enabled():
         bootstrap["agent_conversations"] = True
     if route.path == "/me/personal-agent" and _standing_instructions_enabled():
@@ -1413,6 +1415,16 @@ def build_bootstrap(
     if route.guard == "password_change" and uid is not None:
         bootstrap["password"] = {"has_password": has_password(str(uid))}
     return bootstrap
+
+
+def _home_features() -> dict[str, bool]:
+    def safe(check: Callable[[], bool]) -> bool:
+        try:
+            return bool(check())
+        except Exception:
+            return False
+
+    return {"artifacts": safe(_artifacts_available), "agents": safe(get_agent_profiles_enabled)}
 
 
 def _memory_review_roles(user: dict[str, Any]) -> dict[str, bool]:

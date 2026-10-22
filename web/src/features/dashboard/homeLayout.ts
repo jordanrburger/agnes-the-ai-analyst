@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ConnectionSource } from '../my-connections/api'
 import type { LandingToggle } from '../../patterns'
+import { ALL_FEATURES, type HomeFeatures } from './api'
 
 export type HomeSection = 'numbers' | 'needs' | 'today' | 'tasks' | 'new' | 'pickup'
 
@@ -37,6 +38,14 @@ export const HOME_SECTIONS: { key: HomeSection; label: string; description: stri
   { key: 'pickup', label: 'Recent artifacts', description: 'Artifacts you worked on recently' },
 ]
 
+const ARTIFACT_SECTIONS: ReadonlySet<HomeSection> = new Set(['numbers', 'pickup'])
+
+export const sectionAvailable = (features: HomeFeatures, key: HomeSection) =>
+  features.artifacts || !ARTIFACT_SECTIONS.has(key)
+
+export const availableSections = (features: HomeFeatures) =>
+  HOME_SECTIONS.filter(({ key }) => sectionAvailable(features, key))
+
 export const sectionDescription = (key: HomeSection) =>
   HOME_SECTIONS.find((section) => section.key === key)?.description ?? ''
 
@@ -46,6 +55,7 @@ export const LAYOUT_PRESETS: {
   key: LayoutPreset
   label: string
   description: string
+  plainDescription?: string
   order: HomeSection[]
   widths: Record<HomeSection, SectionWidth>
 }[] = [
@@ -53,6 +63,7 @@ export const LAYOUT_PRESETS: {
     key: 'day',
     label: 'My day',
     description: 'Today and what needs you on top, then tasks and numbers',
+    plainDescription: 'Today and what needs you on top, then tasks and updates',
     order: ['today', 'needs', 'tasks', 'new', 'numbers', 'pickup'],
     widths: {
       today: 'half',
@@ -105,14 +116,27 @@ export function withPreset(layout: HomeLayout, key: LayoutPreset): HomeLayout {
   return next
 }
 
-export function presetOf(layout: HomeLayout): LayoutPreset | undefined {
-  if (HOME_SECTIONS.some(({ key }) => !sectionOn(layout, key))) return undefined
-  const order = sectionOrder(layout)
-  return LAYOUT_PRESETS.find(
-    (preset) =>
-      preset.order.every((key, i) => order[i] === key) &&
-      preset.order.every((key) => sectionWidth(layout, key) === preset.widths[key]),
-  )?.key
+export function layoutPresets(features: HomeFeatures) {
+  if (features.artifacts) return LAYOUT_PRESETS
+  return LAYOUT_PRESETS.filter(
+    (preset) => preset.order[0] && sectionAvailable(features, preset.order[0]),
+  ).map((preset) => ({ ...preset, description: preset.plainDescription ?? preset.description }))
+}
+
+export function presetOf(
+  layout: HomeLayout,
+  features: HomeFeatures = ALL_FEATURES,
+): LayoutPreset | undefined {
+  const shown = (key: HomeSection) => sectionAvailable(features, key)
+  if (HOME_SECTIONS.some(({ key }) => shown(key) && !sectionOn(layout, key))) return undefined
+  const order = sectionOrder(layout).filter(shown)
+  return layoutPresets(features).find((preset) => {
+    const wanted = preset.order.filter(shown)
+    return (
+      wanted.every((key, i) => order[i] === key) &&
+      wanted.every((key) => sectionWidth(layout, key) === preset.widths[key])
+    )
+  })?.key
 }
 
 export const sectionLabel = (key: HomeSection) =>

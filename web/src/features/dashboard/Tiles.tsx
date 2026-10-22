@@ -22,6 +22,7 @@ import {
   MetricTileNotice,
   MetricTileSuggested,
   SectionEmpty,
+  SectionFailed,
   StateView,
   matchesAllTerms,
   type OverflowMenuItem,
@@ -291,7 +292,7 @@ function CandidateValue({ client, candidate }: { client: Client; candidate: Tile
   )
 }
 
-function AddTileDialog({
+export function AddTileDialog({
   open,
   client,
   full,
@@ -630,7 +631,7 @@ export function Tiles({
           ))}
         </MetricTileGrid>
       ) : pins.isError ? (
-        <StateView state="failed" message="Your numbers could not be loaded." />
+        <SectionFailed title="Your numbers didn’t load" onRetry={() => void pins.refetch()} />
       ) : filled === 0 ? (
         <>
           <SectionEmpty

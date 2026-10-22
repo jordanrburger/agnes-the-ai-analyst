@@ -16,7 +16,7 @@ export function tileQuery(client: Client, pin: HomePin) {
 }
 
 export function useLivePins(client: Client): { pins: HomePin[]; settled: boolean } {
-  const list = useQuery({ queryKey: PINS_KEY, queryFn: client.pins })
+  const list = useQuery({ queryKey: PINS_KEY, queryFn: client.pins, retryOnMount: false })
   const pins = list.data?.pins ?? []
   const tiles = useQueries({ queries: pins.map((pin) => tileQuery(client, pin)) })
   return {

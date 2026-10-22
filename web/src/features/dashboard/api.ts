@@ -1,4 +1,5 @@
 import type { ApiClient } from '../../api/client'
+import { apiErrorCode } from '../../api/errorMessages'
 import { unwrap } from '../../api/errors'
 import type { components } from '../../api/schema'
 import type { ScheduleRow } from '../agent-schedules/types'
@@ -37,10 +38,31 @@ export interface HomeSummary {
   signals?: Loaded<AdminSignal[]>
 }
 
+export interface HomeFeatures {
+  artifacts: boolean
+  agents: boolean
+}
+
+export const ALL_FEATURES: HomeFeatures = { artifacts: true, agents: true }
+
+const NO_PINS: HomePinList = { pins: [], limit: 0 }
+
+export const isFeatureOff = (error: unknown) => apiErrorCode(error) === 'artifacts_disabled'
+
+const unlessOff =
+  <T>(fallback: T) =>
+  (error: unknown): T => {
+    if (isFeatureOff(error)) return fallback
+    throw error
+  }
+
 const retryOnce = <T>(request: () => Promise<T>): Promise<T> => request().catch(() => request())
 
-export function homeDashboardApi(api: ApiClient) {
+export function homeDashboardApi(api: ApiClient, features: HomeFeatures = ALL_FEATURES) {
+  const artifacts = <T>(request: () => Promise<T>, fallback: T): Promise<T> =>
+    features.artifacts ? request().catch(unlessOff(fallback)) : Promise.resolve(fallback)
   return {
+    features,
     agents: async (): Promise<AgentIndexRow[]> =>
       (await retryOnce(() => unwrap(api.GET('/api/v1/agents/index')))).agents,
     schedules: async (): Promise<ScheduleRow[]> =>
@@ -67,7 +89,10 @@ export function homeDashboardApi(api: ApiClient) {
     signals: async (): Promise<AdminSignal[]> =>
       (await unwrap(api.GET('/api/admin/dashboard/signals'))).signals,
     pins: (): Promise<HomePinList> =>
-      unwrap(api.GET('/api/me/home/pins', { params: { query: { with_values: true } } })),
+      artifacts(
+        () => unwrap(api.GET('/api/me/home/pins', { params: { query: { with_values: true } } })),
+        NO_PINS,
+      ),
     pin: (artifactId: string, queryName: string): Promise<HomePin> =>
       unwrap(
         api.POST('/api/me/home/pins', { body: { artifact_id: artifactId, query_name: queryName } }),
@@ -76,8 +101,8 @@ export function homeDashboardApi(api: ApiClient) {
       unwrap(api.DELETE('/api/me/home/pins/{pin_id}', { params: { path: { pin_id: pinId } } })),
     reorder: (ids: string[]): Promise<HomePinList> =>
       unwrap(api.PUT('/api/me/home/pins/order', { body: { ids } })),
-    candidates: async (): Promise<TileCandidate[]> =>
-      (await unwrap(api.GET('/api/me/home/tile-candidates'))).candidates,
+    candidates: (): Promise<TileCandidate[]> =>
+      artifacts(async () => (await unwrap(api.GET('/api/me/home/tile-candidates'))).candidates, []),
     tileData: (artifactId: string, name: string): Promise<TileData> =>
       unwrap(
         api.GET('/api/artifacts/{artifact_id}/data/{name}', {
@@ -95,13 +120,17 @@ export function homeDashboardApi(api: ApiClient) {
       (await unwrap(api.GET('/api/chat/suggestions'))).items,
     tables: async (): Promise<CatalogTable[]> =>
       (await unwrap(api.GET('/api/catalog/tables'))).tables,
-    recentArtifacts: async (): Promise<ArtifactRow[]> =>
-      (
-        await unwrap(
-          api.GET('/api/artifacts', {
-            params: { query: { view: 'mine', sort: 'updated', limit: RECENT_ARTIFACTS } },
-          }),
-        )
-      ).data,
+    recentArtifacts: (): Promise<ArtifactRow[]> =>
+      artifacts(
+        async () =>
+          (
+            await unwrap(
+              api.GET('/api/artifacts', {
+                params: { query: { view: 'mine', sort: 'updated', limit: RECENT_ARTIFACTS } },
+              }),
+            )
+          ).data,
+        [],
+      ),
   }
 }
