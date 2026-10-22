@@ -110,6 +110,9 @@ def test_telemetry_first_then_a_claude_file_is_one_row_and_keeps_subagent_tokens
     )
     assert _all(pg_factories, "select count(*) from usage_turns where session_file like 'telemetry/%'") == [(0,)]
     assert _all(pg_factories, "select count(*) from usage_events where session_file like 'telemetry/%'") == [(0,)]
+    assert _all(pg_factories, "select distinct cwd from usage_events where session_file = :k", k=key) == [
+        ("/workspace",)
+    ]
     assert _duplicates() == 0
 
 
