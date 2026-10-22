@@ -9,7 +9,7 @@ import {
   Tooltip,
 } from '@keboola/design'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
 import {
@@ -33,8 +33,16 @@ import {
   EMPTY_RUN_NOW,
   STATUS_POLL_IDLE_MS,
   STATUS_POLL_RUNNING_MS,
+  REJECTION_CATEGORIES,
   claimExtractionBusy,
   crawlQueued,
+  factsLines,
+  rejectionGroups,
+  runDiagnostics,
+  runItemGroups,
+  shardRows,
+  spentByStage,
+  type RejectionCategory,
   statusVersion,
   triggerText,
   extractionUnreadyText,
@@ -147,6 +155,7 @@ export function SharePointOps({ source, client, api }: Props) {
     seenVersion.current = version
     void queryClient.invalidateQueries({ queryKey: ['admin-data-sources', 'sp-runs', id] })
     void queryClient.invalidateQueries({ queryKey: ['admin-data-sources', 'sp-facts-counts', id] })
+    void queryClient.invalidateQueries({ queryKey: ['admin-data-sources'], exact: true })
   }, [version, id, queryClient])
 
   const refresh = () =>
@@ -349,7 +358,20 @@ export function SharePointOps({ source, client, api }: Props) {
         </>
       ),
     },
-    ...(spent !== null ? [{ label: 'Spent', value: `$${spent.toFixed(2)}` }] : []),
+    ...(spent !== null
+      ? [
+          {
+            label: 'Spent',
+            value: `$${spent.toFixed(2)}${
+              spentByStage(data).length > 1
+                ? ` (${spentByStage(data)
+                    .map((e) => `${e.stage} $${e.usd.toFixed(2)}`)
+                    .join(', ')})`
+                : ''
+            }`,
+          },
+        ]
+      : []),
     {
       label: 'Next run',
       value: data.next_run_at ? <Timestamp value={data.next_run_at} /> : 'Not scheduled',
@@ -362,12 +384,17 @@ export function SharePointOps({ source, client, api }: Props) {
     <>
       <SidePanelSection title="Indexing" description={live ?? undefined} end={<>{head}</>}>
         {status.isError && (
-          <Note tone="warn" heading="Couldn’t refresh">
+          <Note
+            tone="warn"
+            heading="Couldn’t refresh"
+            actions={[{ label: 'Retry', onClick: () => void status.refetch() }]}
+          >
             Showing the last read{data.as_of ? ' from ' : ''}
             {data.as_of && <Timestamp value={data.as_of} />}.
           </Note>
         )}
         <FactList facts={indexingFacts} layout="properties" label="Indexing" />
+        {running && <RunningDetail run={running} canStop={data.can_stop} />}
       </SidePanelSection>
 
       <SidePanelSection
@@ -402,7 +429,13 @@ export function SharePointOps({ source, client, api }: Props) {
 
       <SidePanelSection
         title="Claim extraction"
-        description={factsLine(data)}
+        description={factsLines(data)
+          .filter((line) => !line.warn)
+          .map((line) => line.text)
+          .concat(
+            running && isFactsPhase(running) ? ['Extracting claims in the current crawl'] : [],
+          )
+          .join(' · ')}
         end={
           <Tooltip
             tooltip={
@@ -424,6 +457,14 @@ export function SharePointOps({ source, client, api }: Props) {
           </Tooltip>
         }
       >
+        {factsLines(data)
+          .filter((line) => line.warn)
+          .map((line) => (
+            <Note key={line.text} tone="warn">
+              {line.text}
+            </Note>
+          ))}
+        <RejectedClaims lastRun={source.file_source?.last_run ?? null} />
         {facts.data ? (
           <FactList
             layout="properties"
@@ -579,35 +620,6 @@ export function SharePointOps({ source, client, api }: Props) {
   )
 }
 
-function factsLine(status: SpStatus): string {
-  const parts: string[] = []
-  const job = status.facts_job
-  if (job)
-    parts.push(
-      `Claim extraction pass ${job.status ?? 'running'}${job.job_id ? ` · job ${job.job_id}` : ''}`,
-    )
-  const pending = status.facts_pending_documents
-  if (pending !== null && pending > 0) {
-    const pass =
-      status.facts_passes_running !== null && status.facts_passes_total !== null
-        ? ` · ${status.facts_passes_running}/${status.facts_passes_total} passes running`
-        : ''
-    const rate = status.facts_docs_per_hour
-      ? ` · ${Math.round(status.facts_docs_per_hour)} docs/h`
-      : ''
-    parts.push(`${pending.toLocaleString()} documents waiting for claim extraction${pass}${rate}`)
-  } else if (!job) {
-    parts.push('0 documents waiting.')
-  }
-  if (status.provider_limit)
-    parts.push(
-      `Paused: provider limit${status.provider_limit.message ? ` (${status.provider_limit.message})` : ''}`,
-    )
-  if (status.running && isFactsPhase(status.running))
-    parts.push('Extracting claims in the current crawl')
-  return parts.join(' · ')
-}
-
 function RunHistory({
   client,
   connectionId,
@@ -644,14 +656,24 @@ function RunHistory({
         items={runs.data.runs.map((run, index) => ({
           id: String(run.id ?? index),
           summary: <RunHead run={run} />,
-          detail:
-            (run.errors ?? 0) > 0 || run.error ? (
-              <RunErrors client={client} connectionId={connectionId} run={run} />
-            ) : undefined,
+          detail: hasRunDetail(run) ? (
+            <RunErrors client={client} connectionId={connectionId} run={run} />
+          ) : undefined,
         }))}
       />
       {older > 0 && <p>{older} older crawls not shown.</p>}
     </>
+  )
+}
+
+function hasRunDetail(run: SpRun): boolean {
+  const r = run as SpRun & Record<string, unknown>
+  const positive = (v: unknown) => typeof v === 'number' && v > 0
+  return (
+    positive(r.errors) ||
+    Boolean(r.error) ||
+    positive(r.skipped_unsupported) ||
+    positive(r.skipped_doomed)
   )
 }
 
@@ -708,6 +730,9 @@ function RunErrors({
     }
   }
   const items = report.errors_detail?.items ?? []
+  const groups = runItemGroups(detail.data.report)
+  if (!run.error && items.length === 0 && groups.length === 0)
+    return <StateView state="empty" message="No per-document detail was recorded for this crawl." />
   return (
     <>
       {run.error && <p>{run.error}</p>}
@@ -728,6 +753,132 @@ function RunErrors({
         <p>
           Showing {items.length} of {report.errors_detail.total ?? items.length} errors.
         </p>
+      )}
+      {groups.map((group) => (
+        <Fragment key={group.key}>
+          <p>
+            <strong>{group.heading}</strong>
+          </p>
+          <FactList
+            layout="properties"
+            label={group.heading}
+            facts={group.items.map((item, i) => ({
+              key: `${group.key}-${i}`,
+              label: item.path,
+              value: item.reason,
+            }))}
+          />
+          {group.truncated && <p>List truncated — not every document is shown.</p>}
+        </Fragment>
+      ))}
+    </>
+  )
+}
+
+function RunningDetail({ run, canStop }: { run: SpRun; canStop: boolean }) {
+  const diag = runDiagnostics(run)
+  const shards = shardRows(run)
+  const now: Fact[] = []
+  if (diag.phase || diag.current)
+    now.push({
+      label: 'Now',
+      value: [diag.phase, diag.current].filter(Boolean).join(' · '),
+    })
+  if (diag.recent.length)
+    now.push({
+      label: 'Recent',
+      value: diag.recent.map((r) => `${r.path}${r.outcome ? ` (${r.outcome})` : ''}`).join(', '),
+    })
+  return (
+    <>
+      {diag.warnings.map((w) => (
+        <Note key={w} tone="warn">
+          {w}
+        </Note>
+      ))}
+      {now.length > 0 && <FactList facts={now} layout="properties" label="Current activity" />}
+      {shards.length > 0 && (
+        <FactList
+          layout="properties"
+          label="Shards"
+          facts={shards.map((s) => ({
+            key: s.key,
+            label: s.label,
+            value: s.text,
+            tone: s.warn ? 'warn' : undefined,
+          }))}
+        />
+      )}
+      {!canStop && (
+        <p>A running crawl cannot be stopped from here yet — it finishes, or the worker ends it.</p>
+      )}
+    </>
+  )
+}
+
+type LastRun = NonNullable<NonNullable<DataSource['file_source']>['last_run']>
+
+function RejectedClaims({ lastRun }: { lastRun: LastRun | null }) {
+  const [open, setOpen] = useState<RejectionCategory | null>(null)
+  if (!lastRun)
+    return (
+      <FactList
+        layout="properties"
+        label="Rejected claims"
+        facts={[{ label: 'Rejected claims (last pass)', value: 'No claim extraction pass yet' }]}
+      />
+    )
+  const groups = open ? rejectionGroups(lastRun[open]) : []
+  const title = REJECTION_CATEGORIES.find(([key]) => key === open)?.[1] ?? ''
+  return (
+    <>
+      <FactList
+        layout="properties"
+        label="Rejected claims (last pass)"
+        facts={REJECTION_CATEGORIES.map(([key, label]) => {
+          const n = lastRun[key].length
+          return {
+            key,
+            label,
+            tone: n > 0 && key !== 'deferred' ? ('warn' as const) : undefined,
+            value:
+              n > 0 ? (
+                <>
+                  {n.toLocaleString()} ·{' '}
+                  <ButtonInline onClick={() => setOpen(key)}>View</ButtonInline>
+                </>
+              ) : (
+                '0'
+              ),
+          }
+        })}
+      />
+      {open && (
+        <DialogShell
+          open
+          size="large"
+          title={`${title} — last pass`}
+          onDismiss={() => setOpen(null)}
+          actions={
+            <Button type="button" variant="invisible" onClick={() => setOpen(null)}>
+              Close
+            </Button>
+          }
+        >
+          {groups.length ? (
+            <FactList
+              layout="properties"
+              label={title}
+              facts={groups.map((g) => ({
+                key: g.key,
+                label: g.count > 1 ? `${g.document} (${g.count}×)` : g.document,
+                value: g.reason,
+              }))}
+            />
+          ) : (
+            <StateView state="empty" message="Nothing in this category in the last pass." />
+          )}
+        </DialogShell>
       )}
     </>
   )

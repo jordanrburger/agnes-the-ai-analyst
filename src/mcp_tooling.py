@@ -956,6 +956,8 @@ def summarize_docstring(doc: str | None) -> tuple[str, bool]:
 TITLE_OVERRIDES: dict[str, str] = {
     "admin_data_app_transfer": "Update App Owner",
     "admin_data_apps_gc": "List Or Delete Idle Apps",
+    "directory_person": "Read A Person's Place In The Directory",
+    "directory_unit": "Read A Unit Of The Directory",
     "notification_mark_unread": "Update Notification As Unread",
     "collection_folder_reindex": "Reindex A Collection Folder",
     "agent_builder_propose": "Update The Agent Builder Draft",

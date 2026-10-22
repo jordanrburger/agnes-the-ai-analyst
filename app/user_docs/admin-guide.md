@@ -1198,5 +1198,5 @@ the member conversations.
 - **Load metric definitions early.** Without them, the agent has to infer
   how a metric is calculated from the columns.
 - **Verify as a real person.** Use **Simulate a person** on
-  [Access](/admin/access?lens=simulate) before you tell anyone their data
+  [People](/admin/users) before you tell anyone their data
   is ready.

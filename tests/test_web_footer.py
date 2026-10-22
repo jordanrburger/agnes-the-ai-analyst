@@ -35,7 +35,6 @@ FOOTER_CHROMES = [
     # unconditional redirect into chat's pre-conversation state, so the
     # template lost its only renderer and was deleted with it.
     "chat.html",
-    "install.html",
 ]
 
 

@@ -1013,40 +1013,27 @@ def test_test_mode_requires_configured(sso_pg, monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def test_login_page_offers_sso_button_with_display_name(sso_pg):
+def _sso_button(client):
+    providers = client.get("/api/auth/login-options").json()["providers"]
+    return next((p for p in providers if p["name"] == "sso"), None)
+
+
+def test_login_options_offer_sso_button_with_display_name(sso_pg):
     client, _ = sso_pg
-    page = client.get("/_legacy/login").text
-    assert "Sign in with Fabrikam" in page
-    assert "/auth/sso/login" in page
+    button = _sso_button(client)
+    assert button["label"] == "Sign in with Fabrikam"
+    assert button["url"].startswith("/auth/sso/login")
 
 
-def test_login_page_hides_button_when_disabled(sso_pg):
+def test_login_options_hide_button_when_disabled(sso_pg):
     client, _ = sso_pg
     from src.repositories import sso_config_repo
 
     sso_config_repo().set_enabled(False, updated_by="admin1")
-    page = client.get("/_legacy/login").text
-    assert "Sign in with Fabrikam" not in page
+    assert _sso_button(client) is None
 
 
-def test_login_page_escapes_display_name(sso_pg):
-    client, _ = sso_pg
-    from src.repositories import sso_config_repo
-
-    sso_config_repo().upsert_config(
-        tenant_id=TENANT_GUID,
-        client_id="app-client-id",
-        display_name="<script>alert(1)</script>",
-        allowed_email_domains=["fabrikam.com"],
-        enabled=True,
-        updated_by="admin1",
-    )
-    page = client.get("/_legacy/login").text
-    assert "<script>alert(1)</script>" not in page
-    assert "&lt;script&gt;" in page
-
-
-def test_login_page_renders_sso_error_copy(sso_pg):
+def test_login_options_carry_sso_error_copy(sso_pg):
     client, _ = sso_pg
     for code in (
         "sso_not_configured",
@@ -1059,8 +1046,7 @@ def test_login_page_renders_sso_error_copy(sso_pg):
         "sso_email_unverified",
         "sso_identity_conflict",
     ):
-        page = client.get(f"/_legacy/login?error={code}").text
-        assert 'role="alert"' in page, code
+        assert client.get("/api/auth/login-options", params={"error": code}).json()["error"], code
 
 
 def test_startup_warning_names_the_preset_and_locator(sso_okta_pg):

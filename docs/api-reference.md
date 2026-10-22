@@ -4309,6 +4309,54 @@ within 15 minutes whichever door the person used. Admin only; Postgres app-state
 - /api/admin/group-sources/entra/bindings
 - /api/admin/group-sources/entra/bindings/{user_id}
 
+### `/api/admin/directory` — Directory import
+
+An admin imports where people sit in the company: per person an email plus optional `unit`,
+`unit_path` (the units from the top of the company down to the person's own, so `["Engineering",
+"Platform", "Data Platform"]`, whose last entry must be the unit itself, else
+`422 directory_rows_inconsistent`), `manager_email` and `title`. `PUT /sources/{source}` replaces every
+row an earlier import from the same source stored. Every row is kept, keyed by the normalized email,
+whether or not that person has an account yet; `unmatched_emails` lists the ones without an account
+today so the admin can tell how much of the import is visible. A person appears once across all
+sources: the latest import that names them wins. `GET /sources` lists the sources (generated and
+imported times, and how many people each holds and how many of them have an account, counted at
+read time). Both are audited (`directory.import`,
+`directory.sources_read`), counts only. Admin only; Postgres app-state only
+(`501 requires_postgres_backend` otherwise). Behind the rollout switch `directory`
+(`features.directory`, off by default): while it is off every route here and under
+`/api/directory` answers `409 directory_disabled`, the MCP tools `directory_person` and
+`directory_unit` are hidden, and rows already imported stay stored. CLI: `agnes admin directory import <file.json|file.csv>
+--source <name>` (CSV `unit_path` is `/`-separated) and `agnes admin directory sources`.
+
+Which teams the Activity center leaderboard (switch `activity_leaderboard`) shows is the setting
+`instance.activity_leaderboard_teams`: `groups` (the default) or `directory`, where each person's
+label and the Teams panel come from their `unit` and people the directory does not know are
+"Not in the directory". While the `directory` switch is off the leaderboard uses groups whatever
+the setting says. The directory describes the organization and never grants access; the
+mapping from a customer's own export to these fields is done before the import, outside Agnes.
+
+- /api/admin/directory/sources
+- /api/admin/directory/sources/{source}
+
+### `/api/directory` — Where people sit
+
+Any signed-in person, and through the MCP tools `directory_person` and `directory_unit` any agent
+working for one, can read the imported directory. `GET /person?email=` answers one person's card:
+unit, `unit_path`, manager (as a card), title, direct reports, and `in_directory: false` with empty
+fields for an account the directory does not know; without `email` it is the caller's own card.
+`GET /unit?name=` answers one unit: its path, the units directly below it, how many people sit in it
+or below it, and the people whose own unit it is; `name` may be a path with ` / ` between levels (a
+name that itself contains ` / ` is tried as a literal unit name first), and a bare name found in
+several branches answers `409 directory_unit_ambiguous` with the paths. People imported with the
+unit but no path are listed under the name's only branch; a path lookup lists only the people whose
+path matches. 404 for an unknown email or unit name, `409 directory_disabled` while the
+`directory` switch is off. Audited as
+`directory.person_read` and `directory.unit_read`. CLI: `agnes directory person [email]` and
+`agnes directory unit <name>`.
+
+- /api/directory/person
+- /api/directory/unit
+
 ### `/api/admin/db` — Database state and migration
 
 - /api/admin/db/cancel/{job_id}
