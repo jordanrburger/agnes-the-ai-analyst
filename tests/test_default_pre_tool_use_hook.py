@@ -276,11 +276,9 @@ def test_prompts_for_data_app_mutations(command):
     "command",
     [
         "agnes artifact comment art_1 --body hello",
-        "agnes artifact comment-status art_1 thr_1 --dismiss",
-        "agnes artifact update art_1 --file x.html",
-        "agnes artifact share art_1 --group g",
-        "agnes artifact decision add art_1 --title t",
-        "agnes artifact trash art_1",
+        "agnes --profile default artifact comment art_1 --body hello",
+        "agnes artifact data art_1 --refresh",
+        "agnes artifact settings art_1 --comments-limited",
     ],
 )
 def test_prompts_for_artifact_writes(command):
@@ -292,9 +290,8 @@ def test_prompts_for_artifact_writes(command):
     "command",
     [
         "agnes artifact comments art_1",
-        "agnes artifact read art_1",
-        "agnes artifact show art_1",
-        "agnes artifact list",
+        "agnes artifact data art_1 --json",
+        "agnes --profile default artifact settings art_1",
     ],
 )
 def test_artifact_reads_stay_allowed(command):
