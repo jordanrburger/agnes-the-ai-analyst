@@ -338,7 +338,10 @@ class UserGroupMembersPgRepository:
         with self._engine.begin() as conn:
             self._refuse_if_protected(conn, group_id=group_id)
             rows = conn.execute(
-                sa.text("DELETE FROM user_group_members WHERE group_id = :g RETURNING 1"),
+                sa.text(
+                    "DELETE FROM user_group_members m WHERE m.group_id = :g AND NOT EXISTS "
+                    "(SELECT 1 FROM users u WHERE u.id = m.user_id AND u.managed_by IS NOT NULL) RETURNING 1"
+                ),
                 {"g": group_id},
             ).all()
         return len(rows)
