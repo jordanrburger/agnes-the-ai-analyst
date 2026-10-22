@@ -19,6 +19,7 @@ const KNOWN: Record<string, { text: string; cause: ErrorCause }> = {
     cause: 'ai_setup',
   },
   run_budget_exhausted: { text: 'It ran out of its spending limit for one run.', cause: 'limit' },
+  budget_exhausted: { text: 'It used up its monthly token budget.', cause: 'limit' },
   wait_exhausted: { text: 'It waited too long for an answer and gave up.', cause: 'limit' },
 }
 

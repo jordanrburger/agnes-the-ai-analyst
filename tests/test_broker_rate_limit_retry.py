@@ -248,3 +248,8 @@ def test_agnes_own_budget_refusal_never_reaches_the_retry_loop(broker_app, broke
     assert r.json()["detail"]["code"] == "budget_exhausted"
     assert attempts == [], "the budget refusal must not reach the upstream forward"
     assert r.headers.get("retry-after") is None, "a budget exhaustion must never invite an auto-retry"
+    assert r.headers["x-should-retry"] == "false"
+    from app.api.broker_agent_policy import consume_budget_refusal, session_budget_refusal
+
+    assert consume_budget_refusal(ctx["session_id"]) == "budget_exhausted"
+    assert session_budget_refusal(ctx["session_id"], 60) == "budget_exhausted"
