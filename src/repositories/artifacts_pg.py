@@ -1986,6 +1986,42 @@ class ArtifactsPgRepository:
                 ).scalars()
             )
 
+    def has_any_share(self, artifact_id: str) -> bool:
+        """Whether any group or person has been given access to this artifact,
+        in any of the three grant tables (plain read, above-read level, direct
+        per-user). One round trip: the owner-only live-data exemption asks it
+        on every data read."""
+        with self._engine.connect() as conn:
+            return bool(
+                conn.execute(
+                    sa.text(
+                        "SELECT EXISTS (SELECT 1 FROM resource_grants "
+                        "WHERE resource_type = 'artifact' AND resource_id = :pid) "
+                        "OR EXISTS (SELECT 1 FROM artifact_grants WHERE artifact_id = :pid) "
+                        "OR EXISTS (SELECT 1 FROM artifact_user_grants WHERE artifact_id = :pid)"
+                    ),
+                    {"pid": artifact_id},
+                ).scalar()
+            )
+
+    def find_chat_pin(self, owner_user_id: str, query_key: str) -> dict[str, Any] | None:
+        """The owner's newest not-trashed artifact created from a chat pin of
+        the query with this key (``created_by_context.query_key``)."""
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        f"SELECT {_PUB_COLS} FROM artifacts WHERE owner_user_id = :owner AND status <> 'trashed' "
+                        "AND created_by_context->>'source' = 'chat_pin' AND created_by_context->>'query_key' = :key "
+                        "ORDER BY created_at DESC LIMIT 1"
+                    ),
+                    {"owner": owner_user_id, "key": query_key},
+                )
+                .mappings()
+                .first()
+            )
+        return _row(row)
+
     def mark_user_grant_seen(self, artifact_id: str, user_id: str) -> bool:
         """Clear the "New" badge on this user's direct grant, the first
         time they open the artifact (fix round 1, CRITICAL 1).
