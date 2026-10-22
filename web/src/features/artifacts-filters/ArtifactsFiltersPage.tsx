@@ -40,7 +40,14 @@ import {
   isNoDefaultChannel,
   type FiltersApi,
 } from './api'
-import { ArtifactCard, toggleCheck, columns, ownerName, type RowContext } from './columns'
+import {
+  ArtifactCard,
+  toggleCheck,
+  columns,
+  ownerName,
+  readerUrl,
+  type RowContext,
+} from './columns'
 import {
   DesignSystemDetails,
   NewDesignSystemPanel,
@@ -717,12 +724,13 @@ export function ArtifactsFiltersPage({
   const [watchDialogOpen, setWatchDialogOpen] = useState(false)
   const [shareTarget, setShareTarget] = useState<ArtifactRowData | null>(null)
   const [quickLookId, setQuickLookId] = useState<string | null>(null)
+  const lookableIds = useRef<Set<string>>(new Set())
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== ' ' || event.metaKey || event.ctrlKey || event.altKey) return
       const target = event.target instanceof HTMLElement ? event.target : null
       const id = target?.closest<HTMLElement>('[data-row-title]')?.dataset.rowTitle
-      if (!id) return
+      if (!id || !lookableIds.current.has(id)) return
       event.preventDefault()
       setQuickLookId(id)
     }
@@ -1099,6 +1107,7 @@ export function ArtifactsFiltersPage({
   ) : null
   const drawn = rows.slice(0, shownCount)
   const lookable = drawn.filter((row) => !row.app && canPreview(row))
+  lookableIds.current = new Set(lookable.map((row) => row.id))
   const lookIndex = quickLookId ? lookable.findIndex((row) => row.id === quickLookId) : -1
   const looking = lookIndex >= 0 ? lookable[lookIndex] : undefined
   const footer =
@@ -1219,6 +1228,8 @@ export function ArtifactsFiltersPage({
         )}
         onRowActivate={(row) => {
           if (checked.size > 0) return toggleCheck(row, ctx)
+          const appUrl = row.app ? readerUrl(row) : null
+          if (appUrl) return void window.open(appUrl, '_blank', 'noopener,noreferrer')
           rememberScroll()
           window.location.assign(detailsHref(row))
         }}

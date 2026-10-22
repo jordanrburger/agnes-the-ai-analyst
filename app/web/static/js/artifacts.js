@@ -2386,9 +2386,8 @@
         markDirty(e.target);
       });
       body.addEventListener("click", function (e) {
-        const btn = e.target.closest("button");
-        if (!btn || btn.hasAttribute("data-section-toggle") || btn.id === "pd-data-refresh") return;
-        markDirty(btn);
+        const btn = e.target.closest("#pd-menu-items-show-all");
+        if (btn) markDirty(btn);
       });
 
       function focusables() {
@@ -2406,7 +2405,13 @@
         }
         if (target && target !== sheet) {
           if (window.AgnesDetailSections) window.AgnesDetailSections.expand(target);
-          window.setTimeout(function () { target.scrollIntoView({ block: "start" }); }, 0);
+          window.setTimeout(function () {
+            target.scrollIntoView({ block: "start" });
+            const field = target.matches("input, select, textarea, button") ? target
+              : target.querySelector("input:not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled])");
+            const x = sheet.querySelector(".ds-drawer__x");
+            (field || x).focus({ preventScroll: true });
+          }, 0);
         } else {
           const x = sheet.querySelector(".ds-drawer__x");
           if (x) x.focus();
@@ -2479,17 +2484,23 @@
           const run = handlerFor(section);
           if (!run) { dirty.delete(section); continue; }
           sheetBatch.failed = false;
-          try { await run(); } catch (_) { sheetBatch.failed = true; }
+          sheetBatch.message = sheetBatch.message || "";
+          try { await run(); } catch (e) {
+            sheetBatch.failed = true;
+            sheetBatch.message = e && e.message ? e.message : String(e);
+          }
           if (sheetBatch.failed) failed.push(section);
           else { dirty.delete(section); saved += 1; }
         }
         window.alertModal = realAlert;
+        const message = sheetBatch.message || "";
         sheetBatch = null;
         saving = false;
         setBusy(saveBtn, false, "Save");
         if (failed.length) {
           saveBtn.disabled = false;
-          setState(saved ? "Some changes were saved. Fix the one marked below and save again." : "Nothing was saved. Fix the one marked below and save again.", "error");
+          const why = message ? " " + message : "";
+          setState((saved ? "Some changes were saved. Fix the one marked below and save again." : "Nothing was saved. Fix the one marked below and save again.") + why, "error");
           failed[0].scrollIntoView({ block: "start" });
           return;
         }

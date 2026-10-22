@@ -245,9 +245,10 @@ function WatchForm({
     return made.id
   }
 
-  const plan = channels
-    ? quickPlan(known, channels.default_channel_id, agentRows, agentsFailed)
-    : null
+  const plan =
+    channels && (agents !== undefined || agentsFailed)
+      ? quickPlan(known, channels.default_channel_id, agentRows, agentsFailed)
+      : null
   const showAdvanced = advanced || plan?.kind === 'none'
 
   const quickSubmit = async () => {
@@ -602,7 +603,7 @@ function WatchForm({
         <Button
           type="button"
           variant="primary"
-          disabled={busy === 'submit' || !channels}
+          disabled={busy === 'submit' || !channels || (!showAdvanced && !plan)}
           onClick={() => void (showAdvanced ? submit() : quickSubmit())}
         >
           {busy === 'submit' ? 'Watching…' : 'Watch'}

@@ -834,7 +834,7 @@ def test_detail_title_bar_pins_as_soon_as_the_title_scrolls_away(artifacts_e2e, 
     state = page.evaluate(
         """() => ({
             barTop: document.querySelector('.pd-stickybar__inner').getBoundingClientRect().top,
-            sectionsTop: document.querySelector('.pd-sections-bar').getBoundingClientRect().top,
+            sectionsTop: document.querySelector('.pd-main').getBoundingClientRect().top,
             inert: document.getElementById('pd-stickybar').inert,
         })"""
     )

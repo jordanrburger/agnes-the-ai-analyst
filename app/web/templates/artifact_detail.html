@@ -546,8 +546,6 @@
   <button type="button" class="btn btn-primary" id="pd-restore" data-pd-restore>Restore from trash</button>
   {% endif %}
   {% if can_owner and pub.status != 'trashed' %}
-  {# A shortcut, not a second editing path: sharing is edited in the People
-     & access section below, and this jumps there (js focuses its picker). #}
   <button type="button" class="btn btn-secondary" id="pd-share" data-pd-share aria-haspopup="dialog">Share</button>
   {% endif %}
   <button type="button" class="btn btn-secondary" id="pd-settings-open" data-pd-sheet-open aria-haspopup="dialog" aria-controls="pd-sheet">Settings</button>
@@ -985,20 +983,6 @@
 {{ detail.section_close() }}
 
 
-{# ── People & access (PO, 2026-09-23; reader menu moved out 2026-09-26) ───
-   Sharing lives on the page, not only behind a small dialog: the owner,
-   the groups with access and their role, who can open the link, and who
-   may comment and who sees the comments. What a reader sees on the
-   document itself (presentation, the reader menu) is a different question
-   and lives in the For readers panel; the Lifecycle panel keeps only
-   Draft/Final.
-
-   Every write goes through the existing APIs, which validate everything:
-   groups + levels → `PUT /api/sharing/artifact/{id}` (owner/admin),
-   the link → `PUT …/visibility` (owner) + `instance_audience` in
-   `PATCH /api/artifacts/{id}` (manage), the two comment toggles → the same
-   PATCH. So the owner edits all of it, an Editor edits the toggles, and
-   anybody else reads it — a control the API would refuse is not drawn. #}
 {% set _access_live = pub.status != 'trashed' %}
 {% set _edit_groups = false %}
 {% set _edit_rules = can_manage and _access_live %}
@@ -1644,7 +1628,7 @@
     </div>
     {% if can_manage and pub.status != 'trashed' %}
     <div class="ds-drawer__foot pd-sheet__foot">
-      <span class="pd-sheet__state" id="pd-sheet-state" role="status" aria-live="polite">Tags save as you add them. Everything else saves together.</span>
+      <span class="pd-sheet__state" id="pd-sheet-state" role="status" aria-live="polite">Changes to lifecycle, readers, Ask and data save together here.</span>
       <span class="ds-drawer__foot-gap"></span>
       {{ ds.button('Cancel', variant='invisible', size='sm', id='pd-sheet-cancel', attrs='data-pd-sheet-close') }}
       {{ ds.button('Save', variant='primary', size='sm', id='pd-sheet-save', attrs='disabled') }}

@@ -23,14 +23,16 @@ export function reachOf(state: Pick<ShareState, 'audience'>): Reach {
 }
 
 export function peopleOf(state: Pick<ShareState, 'users'>): Person[] {
-  return (state.users ?? [])
-    .filter((u) => !!u.email)
-    .map((u) => ({
-      id: u.user_id,
-      email: u.email ?? '',
-      name: u.name || u.email || u.user_id,
-      level: u.level || 'read',
-    }))
+  return (state.users ?? []).map((u) => ({
+    id: u.user_id,
+    email: u.email ?? '',
+    name: u.name || u.email || u.user_id,
+    level: u.level || 'read',
+  }))
+}
+
+export function missingEmail(people: Person[]): boolean {
+  return people.some((p) => !p.email)
 }
 
 export function peopleChanged(before: Person[], after: Person[]): boolean {

@@ -36,6 +36,7 @@ import { CopyValue } from '../../patterns/CopyValue'
 import { LinkSection, OpenedBy, PeopleSection } from './ArtifactAccess'
 import {
   peopleChanged,
+  missingEmail,
   peopleOf,
   reachOf,
   reachWrites,
@@ -164,7 +165,12 @@ export function ShareDialog({
     () => (model ? buildRows(model, (iso) => formatTimestamp(iso)) : []),
     [model],
   )
-  const groupSummary = model ? changeSummary(model) : null
+  const reachable = artifactMode && (people.length > 0 || reach !== 'groups')
+  const rawSummary = model ? changeSummary(model) : null
+  const groupSummary =
+    rawSummary && reachable
+      ? { ...rawSummary, text: rawSummary.text.replace(/ Only you will see it\.$/, '') }
+      : rawSummary
   const extraParts = [
     peopleDirty ? 'changes who has access directly' : null,
     reachDirty ? 'changes who can open the link' : null,
@@ -262,6 +268,12 @@ export function ShareDialog({
 
   const save = async (confirmBroadShare = false) => {
     if (!model) return
+    if (peopleDirty && missingEmail(people)) {
+      setError(
+        "Someone listed here has no email on file, so direct access can't be changed from here. Ask an admin.",
+      )
+      return
+    }
     if (!needsSharingSave(model) && !peopleDirty && reachDirty) {
       setBusy(true)
       setError(null)
@@ -356,7 +368,23 @@ export function ShareDialog({
         )
         return
       }
-      if (reachDirty && !(await saveReach())) return
+      if (reachDirty && !(await saveReach())) {
+        setPeopleAtOpen(people)
+        setModel((m) =>
+          m
+            ? {
+                ...m,
+                granted: desiredGroupIds(m),
+                pending: [],
+                added: [],
+                removed: {},
+                levelsAtOpen: { ...m.levels },
+              }
+            : m,
+        )
+        setError("Groups and people were saved, but who can open the link wasn't. Try again.")
+        return
+      }
       const added = model.added
       const removed = model.granted.filter((g) => model.removed[g])
       const withdrawn = model.pending.filter((g) => model.removed[g])

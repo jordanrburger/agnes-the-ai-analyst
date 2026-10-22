@@ -218,7 +218,15 @@ function TitleLine({
   showFlags?: boolean
 }) {
   const flags = showFlags ? rowFlags(row, ctx.me) : []
-  const link = { href: ctx.detailsHref(row), onClick: toggleWhileSelecting(row, ctx) }
+  const app = row.app ? readerUrl(row) : null
+  const link = app
+    ? {
+        href: app,
+        target: '_blank',
+        rel: 'noopener noreferrer',
+        onClick: toggleWhileSelecting(row, ctx),
+      }
+    : { href: ctx.detailsHref(row), onClick: toggleWhileSelecting(row, ctx) }
   return (
     <div className="tw:flex tw:min-w-0 tw:items-center tw:gap-2">
       {lead}
@@ -234,6 +242,7 @@ function TitleLine({
         title={row.title || undefined}
       >
         {row.title || 'Untitled artifact'}
+        {app && <span className="tw:sr-only"> (opens in a new tab)</span>}
       </a>
 
       {flags.length > 0 && (
@@ -554,7 +563,8 @@ function GridPreview({
   return (
     <div className="artifact-card__media">
       <a
-        href={ctx.detailsHref(row)}
+        href={(row.app && readerUrl(row)) || ctx.detailsHref(row)}
+        {...(row.app && readerUrl(row) ? { target: '_blank', rel: 'noopener noreferrer' } : {})}
         tabIndex={-1}
         aria-hidden
         data-row-actions
