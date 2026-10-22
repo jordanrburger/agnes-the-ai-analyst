@@ -797,39 +797,54 @@ const keepOlder = (items: readonly TranscriptItem[], loaded: readonly ChatMessag
 const standingAction = (value: string): 'add' | 'update' | 'remove' | null =>
   value === 'add' || value === 'update' || value === 'remove' ? value : null
 
-const keepDecisionParts = (
-  previous: readonly TranscriptItem[],
-  rows: readonly TranscriptItem[],
-): TranscriptItem[] => {
-  const before = new Map(
-    previous.flatMap<[string, readonly MessagePart[]]>((i) =>
+const decisionPartsOf = (items: readonly TranscriptItem[]) =>
+  new Map(
+    items.flatMap<[string, readonly MessagePart[]]>((i) =>
       i.kind === 'message' && i.message.parts.some((p) => p.type === 'decision')
         ? [[i.message.id, i.message.parts]]
         : [],
     ),
   )
+
+const keepDecisionParts = (
+  previous: readonly TranscriptItem[],
+  rows: readonly TranscriptItem[],
+): TranscriptItem[] => {
+  const before = decisionPartsOf(previous)
   if (before.size === 0) return [...rows]
-  const placed = new Set<string>()
-  const merged = rows.map((item) => {
+  return rows.map((item) => {
     if (item.kind !== 'message') return item
     const parts = before.get(item.message.id)
-    if (!parts) return item
-    placed.add(item.message.id)
-    return messageItem({ ...item.message, parts: keepDecisions(item.message.parts, parts) })
+    return parts
+      ? messageItem({ ...item.message, parts: keepDecisions(item.message.parts, parts) })
+      : item
   })
-  const orphans = [...before]
-    .filter(([id]) => !placed.has(id))
-    .flatMap(([, parts]) => parts.filter((p) => p.type === 'decision'))
-  if (orphans.length === 0) return merged
-  const last = lastAnswerIndex(merged)
-  const host = merged[last]
+}
+
+const rehomeDecisions = (
+  previous: readonly TranscriptItem[],
+  items: TranscriptItem[],
+): TranscriptItem[] => {
+  const shown = new Set(
+    items.flatMap((i) =>
+      i.kind === 'message'
+        ? i.message.parts.flatMap((p) => (p.type === 'decision' ? [p.requestId] : []))
+        : [],
+    ),
+  )
+  const missing = [...decisionPartsOf(previous).values()].flatMap((parts) =>
+    parts.filter((p) => p.type === 'decision' && !shown.has(p.requestId)),
+  )
+  if (missing.length === 0) return items
+  const last = lastAnswerIndex(items)
+  const host = items[last]
   return host?.kind === 'message'
-    ? merged.map((item, i) =>
+    ? items.map((item, i) =>
         i === last
-          ? messageItem({ ...host.message, parts: [...host.message.parts, ...orphans] })
+          ? messageItem({ ...host.message, parts: [...host.message.parts, ...missing] })
           : item,
       )
-    : merged
+    : items
 }
 
 const keepKeys = (
@@ -874,12 +889,12 @@ export const transcriptReducer = (
       const loaded = withDecisions.flatMap((i) => (i.kind === 'message' ? [i.message] : []))
       return {
         ...state,
-        items: [
+        items: rehomeDecisions(state.items, [
           ...keepOlder(state.items, loaded),
           ...withDecisions,
           ...keepUnsent(state.items, loaded),
           ...keepLiveAnswer(state.items, loaded),
-        ],
+        ]),
       }
     }
     case 'send':

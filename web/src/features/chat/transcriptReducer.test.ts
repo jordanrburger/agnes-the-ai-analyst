@@ -333,4 +333,35 @@ describe('transcript reducer', () => {
     const answer = messages(reloaded).find((m) => m.role === 'assistant')
     expect(answer?.parts.some((p) => p.type === 'decision' && p.requestId === 'r1')).toBe(true)
   })
+
+  it('does not copy a card onto another answer when its own answer is kept from an older page', () => {
+    const older = run([
+      { type: 'history', brand: 'Agnes', messages: [{ id: 'u0', role: 'user', content: 'go' }] },
+      frame({ type: 'tool_call', tool: 'Bash', tool_use_id: 'c1', args: {}, turn_id: 't1' }),
+      frame({
+        type: 'approval_request',
+        request_id: 'r1',
+        tool: 'Bash',
+        command: '{}',
+        reason: '',
+        timeout_seconds: 60,
+        tool_use_id: 'c1',
+        turn_id: 't1',
+      }),
+    ])
+    const reloaded = run(
+      [
+        {
+          type: 'history',
+          brand: 'Agnes',
+          messages: [{ id: 'a9', role: 'assistant', content: 'Other answer', turn_id: 't9' }],
+        },
+      ],
+      older,
+    )
+    const cards = messages(reloaded).flatMap((m) =>
+      m.parts.filter((p) => p.type === 'decision' && p.requestId === 'r1'),
+    )
+    expect(cards).toHaveLength(1)
+  })
 })
