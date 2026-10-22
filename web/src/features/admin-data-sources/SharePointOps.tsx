@@ -673,8 +673,7 @@ function hasRunDetail(run: SpRun): boolean {
     positive(r.errors) ||
     Boolean(r.error) ||
     positive(r.skipped_unsupported) ||
-    positive(r.skipped_doomed) ||
-    positive(r.skips_total)
+    positive(r.skipped_doomed)
   )
 }
 
@@ -731,6 +730,9 @@ function RunErrors({
     }
   }
   const items = report.errors_detail?.items ?? []
+  const groups = runItemGroups(detail.data.report)
+  if (!run.error && items.length === 0 && groups.length === 0)
+    return <StateView state="empty" message="No per-document detail was recorded for this crawl." />
   return (
     <>
       {run.error && <p>{run.error}</p>}
@@ -752,7 +754,7 @@ function RunErrors({
           Showing {items.length} of {report.errors_detail.total ?? items.length} errors.
         </p>
       )}
-      {runItemGroups(detail.data.report).map((group) => (
+      {groups.map((group) => (
         <Fragment key={group.key}>
           <p>
             <strong>{group.heading}</strong>
