@@ -24,7 +24,7 @@ from app.api.access_policy_http import assert_no_empty_policy_mapping
 # leaves under app.api).
 from app.api.v2_quota import QuotaExceededError, _build_quota_tracker
 from app.api.v2_scan import _bq_dry_run_bytes, refuse_local_copy_in_passthrough
-from app.auth.access import is_user_admin
+from app.auth.access import is_unrestricted_admin, is_user_admin
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.session_principal import PRINCIPAL_TYPES
 from app.instance_config import get_value
@@ -911,8 +911,6 @@ def _run_internal_query(
     system_db_path = str(_get_state_dir() / "system.duckdb")
     audit_user_id, _audit_email = _identity_for_audit(user)
     filter_user = user
-    # is_user_admin takes (user_id, conn) — passing the dict raises
-    # TypeError, which is exactly the regression review #278/1 caught.
     # A Principal has no .get("id") — treat co-session / agent-session as non-admin
     # for internal row-level filter. build_filter_clause expects a dict
     # so pass a shim when user is a principal (mirrors v2_sample.py:131-137).
@@ -921,7 +919,7 @@ def _run_internal_query(
     # passes the username regex but matches no real session. Together the
     # filter yields zero rows for every internal table — correct behaviour
     # (co-sessions should not see any single user's internal rows).
-    is_admin = _internal_caller_is_admin(user, conn)
+    is_admin = is_unrestricted_admin(user, conn)
     if isinstance(user, PRINCIPAL_TYPES):
         filter_user = {"id": "session.none", "email": "session.none@internal"}
     try:
@@ -974,13 +972,6 @@ def _run_internal_query(
         truncated=truncated,
         row_scope=None if is_admin else _internal_row_scope(internal_refs),
     )
-
-
-def _internal_caller_is_admin(user, conn) -> bool:
-    if isinstance(user, PRINCIPAL_TYPES):
-        return False
-    uid = user.get("id")
-    return is_user_admin(uid, conn) if uid else False
 
 
 def _internal_row_scope(internal_refs: list[str]) -> dict:
@@ -2298,7 +2289,7 @@ def _catalog_request_prelude(
                 engine="duckdb",
                 estimated_bytes_note=_DRY_RUN_NOTE_LOCAL,
                 rewritten_sql=request.sql,
-                row_scope=None if _internal_caller_is_admin(user, conn) else _internal_row_scope(internal_refs),
+                row_scope=None if is_unrestricted_admin(user, conn) else _internal_row_scope(internal_refs),
             )
             _audit_dry_run(user, request.sql, report, _t0)
             return request, sql_lower, QueryResult.planned(report, _t0)

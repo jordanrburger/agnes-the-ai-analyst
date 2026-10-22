@@ -166,7 +166,10 @@ CATALOG: dict[str, AuditEvent] = {
         "agent_schedules.run_due.tick", "system", "The due-agent-schedules scheduler tick ran."
     ),
     "broker_admin_read_replayed": AuditEvent(
-        "broker_admin_read_replayed", "system", "The secret broker replayed a cached admin read."
+        "broker_admin_read_replayed",
+        "system",
+        "The secret broker replayed a read-only admin request from a chat sandbox; user_id names the person "
+        "behind the session and params.status is the route's answer, so a refused replay reads as denied.",
     ),
     "broker_admin_route_rejected": AuditEvent(
         "broker_admin_route_rejected", "system", "The secret broker rejected an admin route request."
@@ -2414,6 +2417,23 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "An admin read the counts and sizes of every Personal Knowledge Repository; no content and no paths.",
     ),
+    "knowledge_repository.lease_acquired": AuditEvent(
+        "knowledge_repository.lease_acquired",
+        "mutation",
+        "A person took or renewed the writer lease of their own repository; params carry the holder kind, the "
+        "generation and whether an expired lease was taken over, never the token or the holder's label.",
+    ),
+    "knowledge_repository.lease_renewed": AuditEvent(
+        "knowledge_repository.lease_renewed",
+        "mutation",
+        "A person extended the writer lease they hold on their own repository; params carry the generation.",
+    ),
+    "knowledge_repository.lease_released": AuditEvent(
+        "knowledge_repository.lease_released",
+        "mutation",
+        "A person gave back, or force-released, the writer lease of their own repository; params carry the "
+        "generation and whether it was forced.",
+    ),
     "memory.items_browse": AuditEvent(
         "memory.items_browse",
         "read",
@@ -3455,25 +3475,26 @@ CATALOG: dict[str, AuditEvent] = {
     "artifact.action.prepare": AuditEvent(
         "artifact.action.prepare",
         "mutation",
-        "A reader prepared a report action: its inputs were frozen from their own results and the exact task "
-        "shown; nothing was started.",
+        "A reader prepared a report action: its inputs were frozen from their own results into a private "
+        "preview of the task; nothing was sent.",
     ),
     "artifact.action.read": AuditEvent(
         "artifact.action.read",
         "read",
-        "A reader opened an action run: its status and, for the reader who confirmed it, the frozen task and numbers.",
+        "A reader opened a report action's frozen preview, or a legacy action run: its status and, for the "
+        "reader who owns it, the frozen task and numbers.",
     ),
     "artifact.action.approval": AuditEvent(
         "artifact.action.approval",
         "mutation",
-        "A reader allowed or denied the one external change a running report action asked to make; allowing "
-        "authorizes exactly that call once.",
+        "Retired: a reader's answer to the external change a running report action asked to make. Rows written "
+        "before report actions opened a pre-filled chat instead of running an agent.",
     ),
     "artifact.action.confirm": AuditEvent(
         "artifact.action.confirm",
         "mutation",
-        "A reader confirmed a prepared report action: the run was reserved once and the pinned agent's session "
-        "started (or the existing run answered).",
+        "Retired: a reader's confirmation of a prepared report action. Rows written before report actions "
+        "opened a pre-filled chat instead of running an agent.",
     ),
     "artifact.access_request.create": AuditEvent(
         "artifact.access_request.create",
@@ -3789,6 +3810,55 @@ CATALOG: dict[str, AuditEvent] = {
         "agent.builder.proposal_decided",
         "mutation",
         "A person approved an agent-builder proposal, applying its changes to the agent profile.",
+    ),
+    "view_as.read": AuditEvent(
+        "view_as.read",
+        "read",
+        "An admin viewing Agnes as another person read that person's own records "
+        "(params.viewed_as names them); one row per resource per five minutes.",
+    ),
+    "usage.events_query": AuditEvent(
+        "usage.events_query",
+        "read",
+        "An admin queried telemetry events, which name the person, session and tool behind each event "
+        "(params.username names the person filtered on).",
+    ),
+    "usage.kpis": AuditEvent(
+        "usage.kpis",
+        "read",
+        "An admin read one person's telemetry headline numbers and spend (params.username names them).",
+    ),
+    "usage.facets": AuditEvent(
+        "usage.facets",
+        "read",
+        "An admin read the telemetry filter values, which list the people active in the window "
+        "with their event counts.",
+    ),
+    "admin.sessions_facets": AuditEvent(
+        "admin.sessions_facets",
+        "read",
+        "An admin read the session browser's filter values, which list the people with sessions "
+        "in the window and their session counts.",
+    ),
+    "admin.sessions_kpis": AuditEvent(
+        "admin.sessions_kpis",
+        "read",
+        "An admin read one person's session headline numbers, tokens and cost (params.username names them).",
+    ),
+    "session_analysis.topic_view": AuditEvent(
+        "session_analysis.topic_view",
+        "read",
+        "An admin opened one conversation topic: other people's conversations with their task summaries and verdicts.",
+    ),
+    "adoption.top_users": AuditEvent(
+        "adoption.top_users",
+        "read",
+        "An admin read the adoption ranking of people, with each person's activity and spend.",
+    ),
+    "adoption.user_detail": AuditEvent(
+        "adoption.user_detail",
+        "read",
+        "An admin read one person's adoption detail (daily trend, skills or tools they used).",
     ),
 }
 

@@ -1,0 +1,2 @@
+### Internal
+- The `suite-cost` check reads its test-file exceptions from a directory, one `tests/suite_cpu_exceptions/<slug>.json` file per exception holding `{"file": ..., "exception": ...}`, instead of the single `tests/suite_cpu_exceptions.json` list every pull request needing an exception edited and conflicted on. Every existing entry moved into the directory; a malformed entry, an unknown exception or two different exceptions for one test file fail the check, and a branch that still adds to the old list is told to move the entry.

@@ -51,7 +51,7 @@ export interface QuietRowActions<T> {
   /** Icon buttons ahead of the menu. `view` says whether the row is a table
       row or a card, for an action that only reads well in one of them. */
   quick?: (row: T, view: IndexView) => ReactNode
-  menu: (row: T) => OverflowMenuItem[]
+  menu?: (row: T) => OverflowMenuItem[]
   label?: (row: T) => string
   flush?: boolean
 }
@@ -77,7 +77,7 @@ function QuietActions<T>({
       <OverflowMenu
         variant="invisible"
         label={spec.label?.(row) ?? 'Actions'}
-        items={spec.menu(row)}
+        items={spec.menu?.(row) ?? []}
       />
     </span>
   )

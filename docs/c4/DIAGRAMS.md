@@ -230,7 +230,7 @@ flowchart TB
   e_scheduler -->|"Last-run timestamps; reads the instance.yaml overlay [File]"| e_stateDisk
   e_appsRunner -->|"Data-app config.json, kai-sandbox state records, live memory reserve and…"| e_stateDisk
   e_nativeRuntimeHost -->|"Reads the admin-selected runtime settings and imports verified conversation…"| e_stateDisk
-  e_nativeRuntimeHost -->|"Verifies conversation revisions and backup restoration before provider…"| e_appState
+  e_nativeRuntimeHost -->|"Verifies conversation revisions and backup restoration [SQL]"| e_appState
   e_nativeRuntimeHost -->|"Recreates the pinned runner as part of the selected host topology [Docker…"| e_appsRunner
   e_nativeRuntimeHost -->|"Stops the old engine and disables restart on native cutover; restores its…"| e_kaiAgent
   classDef container fill:#438dd5,stroke:#2e6295,color:#ffffff
@@ -1363,7 +1363,8 @@ flowchart LR
   e_wkRuntime -->|"Marks SharePoint-origin files and rechecks folder reindex caller access…"| e_apiSharepointAccess
   e_apiKnowledgeRepositoryGit -->|"The caller's own repository row and Local-Only Paths [in-process]"| e_apiKnowledgeRepository
   e_apiKnowledgeRepositoryGit -->|"One bare repository per person under DATA_DIR/knowledge-repositories [git]"| e_stateDisk
-  e_apiKnowledgeRepository -->|"knowledge_repositories rows [SQL]"| e_appState
+  e_apiKnowledgeRepository -->|"knowledge_repositories and knowledge_repository_leases rows [SQL]"| e_appState
+  e_apiKnowledgeRepositoryGit -->|"Writer lease check and the per-repository advisory lock held for the whole…"| e_appState
   e_apiKnowledgeRepository -->|"Creates and erases bare repositories; commits removals of Local-Only Paths [git]"| e_stateDisk
   e_apiIdentityApi -->|"Deleting a user erases their repository [in-process]"| e_apiKnowledgeRepository
   e_gwChatApi -->|"Saves a session file or chat upload to the Library [in-process]"| e_apiCollectionsIngest
@@ -1382,7 +1383,7 @@ flowchart LR
   e_cliQuery -->|"Reuses the server's retrieval scoring [in-process]"| e_apiKnowledgeSearch
   e_cliKnowledge -->|"Collections and the fact graph [HTTPS]"| e_apiCollectionsApi
   e_cliKnowledge -->|"/api/decisions, /api/decision-requests [HTTPS]"| e_apiDecisions
-  e_cliKnowledge -->|"agnes knowledge-repo: the caller's own repository and Local-Only Paths [HTTPS]"| e_apiKnowledgeRepository
+  e_cliKnowledge -->|"agnes knowledge-repo: the caller's own repository, Local-Only Paths and writer…"| e_apiKnowledgeRepository
   e_cliMcp -->|"Collections tools [HTTPS]"| e_apiCollectionsApi
   e_cliMcp -->|"knowledge_search tool [HTTPS]"| e_apiKnowledgeApi
   e_cliStack -->|"agnes library upload creates a collection and uploads its files [HTTPS]"| e_apiCollectionsApi
@@ -3228,7 +3229,7 @@ flowchart LR
   e_cliKnowledge -->|"Glossary [HTTPS]"| e_apiCatalog
   e_cliKnowledge -->|"Collections and the fact graph [HTTPS]"| e_apiCollectionsApi
   e_cliKnowledge -->|"/api/decisions, /api/decision-requests [HTTPS]"| e_apiDecisions
-  e_cliKnowledge -->|"agnes knowledge-repo: the caller's own repository and Local-Only Paths [HTTPS]"| e_apiKnowledgeRepository
+  e_cliKnowledge -->|"agnes knowledge-repo: the caller's own repository, Local-Only Paths and writer…"| e_apiKnowledgeRepository
   e_cliKnowledge -->|"Documentation and the connector manifest [HTTPS]"| e_apiOnboarding
   e_cliKnowledge -->|"Connector attachments [HTTPS]"| e_apiManifest
   e_cliKnowledge -->|"Per-user data-source credentials [HTTPS]"| e_apiSourceConnections
