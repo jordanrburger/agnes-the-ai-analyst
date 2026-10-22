@@ -1,0 +1,14 @@
+### Fixed
+
+- **Claude Code session telemetry no longer stops when the `agnes` CLI cannot start.** `otelHeadersHelper`
+  used to run `agnes --profile <profile> telemetry headers`, so a launcher that failed to start (on Windows
+  `uv trampoline failed to canonicalize script path` after an install made inside the Claude desktop app,
+  Smart App Control blocking the unsigned launcher, or a venv mid-swap during a self-upgrade) silently
+  stopped every export. `agnes telemetry enable` and `agnes update` now write the header into
+  `telemetry-headers.json` (mode 0600) in the profile's config directory and point `otelHeadersHelper` at a
+  small script beside it (`telemetry-headers.cmd` on Windows, `telemetry-headers.sh` elsewhere) that only
+  prints that file, or exits 1 with "No Agnes telemetry token for this server on this machine. Run: agnes
+  telemetry enable", which Claude Code's `/status` shows. The file is written only from a token stored for
+  the server the endpoint points at and is removed otherwise; `agnes telemetry disable` removes the script
+  and the file, `agnes auth logout` the file. Existing setups move to the script on the next
+  `agnes telemetry enable` or `agnes update`. `agnes telemetry headers` keeps working for helpers set by hand.
