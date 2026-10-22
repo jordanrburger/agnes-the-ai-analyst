@@ -428,7 +428,7 @@ describe('ArtifactsFiltersPage', () => {
     await user.click(screen.getByRole('checkbox', { name: 'Select all shown' }))
     const bar = screen.getByRole('region', { name: 'Selected artifacts' })
     await user.click(within(bar).getByRole('button', { name: 'Watch' }))
-    expect(await screen.findByRole('dialog', { name: /Watch this artifact/ })).toBeInTheDocument()
+    expect(await screen.findByRole('dialog', { name: /Tell me when this changes/ })).toBeInTheDocument()
   }, 20_000)
 
   it('selects several artifacts and marks the ones you can edit as final in one go', async () => {

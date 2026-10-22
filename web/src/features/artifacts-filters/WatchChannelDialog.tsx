@@ -1,6 +1,7 @@
 import {
   Alert,
   Button,
+  ButtonInline,
   Checkbox,
   copyToClipboard,
   CopyField,
@@ -16,12 +17,15 @@ import {
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useId, useMemo, useState } from 'react'
 import type { ApiClient } from '../../api/client'
+import { StateView } from '../../patterns/StateView'
 import {
   channelItems,
   DEFAULT_INSTRUCTION,
   DIGEST_ITEMS,
   initialChannel,
   NEW_CHANNEL,
+  QUICK_DIGEST,
+  quickPlan,
   suggestName,
   SURFACE_NOT_CONFIGURED,
   SURFACE_NOT_LINKED,
@@ -76,16 +80,7 @@ export function WatchChannelDialog({
     <>
       <Modal open={open} onOpenChange={onOpenChange}>
         <Modal.Content size="medium" data-agnes-spa-portal="">
-          <Modal.Header
-            description={
-              <>
-                {artifact.title} — where should its changes go? Your choice is reused for the next
-                artifact you watch.
-              </>
-            }
-          >
-            Watch this artifact
-          </Modal.Header>
+          <Modal.Header description={artifact.title}>Tell me when this changes?</Modal.Header>
           {open && (
             <WatchForm
               api={api}
@@ -171,6 +166,7 @@ function WatchForm({
   const [createError, setCreateError] = useState<string | null>(null)
   const [busy, setBusy] = useState<'submit' | 'create' | 'refresh' | null>(null)
   const [copied, setCopied] = useState(false)
+  const [advanced, setAdvanced] = useState(false)
 
   const picked = channel ?? (channels ? initialChannel(known, channels.default_channel_id) : null)
   const isNew = picked === NEW_CHANNEL
@@ -249,6 +245,46 @@ function WatchForm({
     return made.id
   }
 
+  const plan = channels
+    ? quickPlan(known, channels.default_channel_id, agentRows, agentsFailed)
+    : null
+  const showAdvanced = advanced || plan?.kind === 'none'
+
+  const quickSubmit = async () => {
+    if (!plan || plan.kind === 'none') return
+    setError(null)
+    setBusy('submit')
+    const chosen: WatchEvent[] = ['version', 'comment']
+    try {
+      let channelId: string
+      if (plan.kind === 'channel') channelId = plan.channelId
+      else {
+        const agent = plan.agentId ?? (await api.createAgent(DEFAULT_INSTRUCTION)).id
+        const made = await api.createChannel({
+          name: suggestName('agent', known),
+          target_kind: 'agent',
+          agent,
+          instruction: DEFAULT_INSTRUCTION,
+          deliver_to: 'agnes',
+          digest_minutes: QUICK_DIGEST,
+          is_default: false,
+        })
+        channelId = made.id
+        void refreshChannels()
+      }
+      await api.watch(artifactId, channelId, chosen)
+      const madeDefault = await api.makeDefault(channelId).then(
+        () => true,
+        () => false,
+      )
+      onDone(channelId, madeDefault, chosen)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(null)
+    }
+  }
+
   const submit = async () => {
     setError(null)
     const chosen = WATCH_EVENTS.filter((e) => events[e.value]).map((e) => e.value)
@@ -279,268 +315,297 @@ function WatchForm({
     <>
       <Modal.Body>
         <div className="tw:flex tw:flex-col tw:gap-4">
-          <FormGroup>
-            <Label htmlFor={ids.channel}>Where changes go</Label>
-            <Select
-              id={ids.channel}
-              items={
-                channels
-                  ? channelItems(known, channels.default_channel_id)
-                  : [{ value: '', label: 'Loading your channels…' }]
-              }
-              value={picked ?? ''}
-              disabled={!channels}
-              onValueChange={setChannel}
-            />
-          </FormGroup>
-
-          {isNew && (
+          {plan ? (
+            (!showAdvanced || plan.kind === 'none') && (
+              <p className={NOTE} aria-live="polite">
+                {plan.summary}
+              </p>
+            )
+          ) : (
+            <StateView state="loading" message="Loading your channels…" />
+          )}
+          <div>
+            <ButtonInline
+              aria-expanded={showAdvanced}
+              disabled={plan?.kind === 'none'}
+              onClick={() => setAdvanced((v) => !v)}
+            >
+              {showAdvanced ? 'Fewer options' : 'More options'}
+            </ButtonInline>
+          </div>
+          {showAdvanced && (
             <>
-              <div className="tw:flex tw:flex-col tw:gap-2">
-                <p id={ids.kind} className={SECTION_TITLE}>
-                  What happens on a change
-                </p>
-                <RadioGroup<ChannelKind>
-                  variant="radio-block"
-                  aria-labelledby={ids.kind}
-                  value={kind}
-                  onValueChange={setKind}
-                >
-                  <RadioGroup.Item
-                    value="agent"
-                    description="It reads the change and writes you a short note about what it means."
-                  >
-                    My agent
-                  </RadioGroup.Item>
-                  <RadioGroup.Item
-                    value="url"
-                    description="Agnes sends a signed notice to a system of yours."
-                  >
-                    A URL
-                  </RadioGroup.Item>
-                </RadioGroup>
-              </div>
+              <FormGroup>
+                <Label htmlFor={ids.channel}>Where changes go</Label>
+                <Select
+                  id={ids.channel}
+                  items={
+                    channels
+                      ? channelItems(known, channels.default_channel_id)
+                      : [{ value: '', label: 'Loading your channels…' }]
+                  }
+                  value={picked ?? ''}
+                  disabled={!channels}
+                  onValueChange={setChannel}
+                />
+              </FormGroup>
 
-              {kind === 'agent' && (
-                <div className="tw:flex tw:flex-col tw:gap-4">
-                  {hasAgents && (
-                    <div className="tw:flex tw:flex-wrap tw:items-end tw:gap-2">
-                      <FormGroup className="tw:min-w-0 tw:flex-1">
-                        <Label htmlFor={ids.agent}>Agent</Label>
-                        <Select
-                          id={ids.agent}
-                          items={agentRows.map((a) => ({ value: a.id, label: a.name }))}
-                          value={agentId}
-                          onValueChange={setAgentId}
-                        />
-                      </FormGroup>
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        disabled={busy === 'refresh'}
-                        onClick={() => void refresh()}
-                      >
-                        Refresh agents
-                      </Button>
-                    </div>
-                  )}
-                  {created && (
-                    <p className={NOTE}>
-                      Created {created.name} and selected it.{' '}
-                      <a
-                        href={`/agents?open=${encodeURIComponent(created.id)}`}
-                        target="_blank"
-                        rel="noopener"
-                      >
-                        Review it in the agent builder ↗
-                      </a>
-                    </p>
-                  )}
-                  {createError && <Alert variant="error">{createError}</Alert>}
-                  {!hasAgents && agents !== undefined && !agentsFailed && (
-                    <div className="tw:flex tw:flex-col tw:gap-2 tw:rounded-lg tw:bg-muted tw:p-4">
-                      <p className={SECTION_TITLE}>Create a watcher agent</p>
-                      <p className={NOTE}>
-                        An agent reads each change and tells you what it means. You have none yet —
-                        one click creates <strong>Artifact watcher</strong> with this instruction
-                        and selects it here. You can fine-tune it later in the agent builder.
-                      </p>
-                      <p className="tw:m-0 tw:text-sm tw:italic">{DEFAULT_INSTRUCTION}</p>
-                      <div className="tw:flex tw:flex-wrap tw:gap-2">
-                        <Button
-                          type="button"
-                          variant="primary"
-                          disabled={busy === 'create'}
-                          onClick={() => void createAgent()}
-                        >
-                          Create a watcher agent
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          onClick={() => void copyInstruction()}
-                        >
-                          {copied ? 'Copied' : 'Copy instruction'}
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          disabled={busy === 'refresh'}
-                          onClick={() => void refresh()}
-                        >
-                          Refresh agents
-                        </Button>
-                      </div>
-                    </div>
-                  )}
-                  {agentsFailed && (
-                    <div className="tw:flex tw:flex-col tw:gap-2 tw:rounded-lg tw:bg-muted tw:p-4">
-                      <p className={SECTION_TITLE}>Agents are turned off here</p>
-                      <p className={NOTE}>
-                        Agents cannot run on this instance, so a change cannot reach one. Use a URL
-                        instead, or ask an admin.
-                      </p>
-                      <div>
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          disabled={busy === 'refresh'}
-                          onClick={() => void refresh()}
-                        >
-                          Refresh agents
-                        </Button>
-                      </div>
-                    </div>
-                  )}
-                  <FormGroup>
-                    <Label htmlFor={ids.instruction}>What your agent does with each change</Label>
-                    <FormGroup.Textarea
-                      id={ids.instruction}
-                      minRows={3}
-                      maxLength={4000}
-                      value={instruction}
-                      onValueChange={setInstruction}
-                    />
-                  </FormGroup>
+              {isNew && (
+                <>
                   <div className="tw:flex tw:flex-col tw:gap-2">
-                    <p id={ids.deliver} className={SECTION_TITLE}>
-                      Where your agent's answer goes
+                    <p id={ids.kind} className={SECTION_TITLE}>
+                      What happens on a change
                     </p>
-                    <p className={NOTE}>
-                      Your agent reads the change and writes you a short note; choose where that
-                      note arrives.
-                    </p>
-                    <RadioGroup<Surface>
+                    <RadioGroup<ChannelKind>
                       variant="radio-block"
-                      aria-labelledby={ids.deliver}
-                      value={deliverTo}
-                      onValueChange={setDeliverTo}
+                      aria-labelledby={ids.kind}
+                      value={kind}
+                      onValueChange={setKind}
                     >
                       <RadioGroup.Item
-                        value="agnes"
-                        description={
-                          <>
-                            Your Inbox and the agent's conversation history —{' '}
-                            <a href="/chats" target="_blank" rel="noopener">
-                              see your conversations
-                            </a>
-                            .
-                          </>
-                        }
+                        value="agent"
+                        description="It reads the change and writes you a short note about what it means."
                       >
-                        Agnes
+                        My agent
                       </RadioGroup.Item>
-                      {(['telegram', 'slack'] as const).map((s) => {
-                        const state = surfaceState(surfaces, s)
-                        return (
-                          <RadioGroup.Item
-                            key={s}
-                            value={s}
-                            disabled={state !== 'ready'}
-                            description={<SurfaceNote surface={s} state={state} />}
-                          >
-                            {s === 'telegram' ? 'Telegram' : 'Slack'}
-                          </RadioGroup.Item>
-                        )
-                      })}
+                      <RadioGroup.Item
+                        value="url"
+                        description="Agnes sends a signed notice to a system of yours."
+                      >
+                        A URL
+                      </RadioGroup.Item>
                     </RadioGroup>
                   </div>
-                </div>
+
+                  {kind === 'agent' && (
+                    <div className="tw:flex tw:flex-col tw:gap-4">
+                      {hasAgents && (
+                        <div className="tw:flex tw:flex-wrap tw:items-end tw:gap-2">
+                          <FormGroup className="tw:min-w-0 tw:flex-1">
+                            <Label htmlFor={ids.agent}>Agent</Label>
+                            <Select
+                              id={ids.agent}
+                              items={agentRows.map((a) => ({ value: a.id, label: a.name }))}
+                              value={agentId}
+                              onValueChange={setAgentId}
+                            />
+                          </FormGroup>
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            disabled={busy === 'refresh'}
+                            onClick={() => void refresh()}
+                          >
+                            Refresh agents
+                          </Button>
+                        </div>
+                      )}
+                      {created && (
+                        <p className={NOTE}>
+                          Created {created.name} and selected it.{' '}
+                          <a
+                            href={`/agents?open=${encodeURIComponent(created.id)}`}
+                            target="_blank"
+                            rel="noopener"
+                          >
+                            Review it in the agent builder ↗
+                          </a>
+                        </p>
+                      )}
+                      {createError && <Alert variant="error">{createError}</Alert>}
+                      {!hasAgents && agents !== undefined && !agentsFailed && (
+                        <div className="tw:flex tw:flex-col tw:gap-2 tw:rounded-lg tw:bg-muted tw:p-4">
+                          <p className={SECTION_TITLE}>Create a watcher agent</p>
+                          <p className={NOTE}>
+                            An agent reads each change and tells you what it means. You have none
+                            yet — one click creates <strong>Artifact watcher</strong> with this
+                            instruction and selects it here. You can fine-tune it later in the agent
+                            builder.
+                          </p>
+                          <p className="tw:m-0 tw:text-sm tw:italic">{DEFAULT_INSTRUCTION}</p>
+                          <div className="tw:flex tw:flex-wrap tw:gap-2">
+                            <Button
+                              type="button"
+                              variant="primary"
+                              disabled={busy === 'create'}
+                              onClick={() => void createAgent()}
+                            >
+                              Create a watcher agent
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              onClick={() => void copyInstruction()}
+                            >
+                              {copied ? 'Copied' : 'Copy instruction'}
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              disabled={busy === 'refresh'}
+                              onClick={() => void refresh()}
+                            >
+                              Refresh agents
+                            </Button>
+                          </div>
+                        </div>
+                      )}
+                      {agentsFailed && (
+                        <div className="tw:flex tw:flex-col tw:gap-2 tw:rounded-lg tw:bg-muted tw:p-4">
+                          <p className={SECTION_TITLE}>Agents are turned off here</p>
+                          <p className={NOTE}>
+                            Agents cannot run on this instance, so a change cannot reach one. Use a
+                            URL instead, or ask an admin.
+                          </p>
+                          <div>
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              disabled={busy === 'refresh'}
+                              onClick={() => void refresh()}
+                            >
+                              Refresh agents
+                            </Button>
+                          </div>
+                        </div>
+                      )}
+                      <FormGroup>
+                        <Label htmlFor={ids.instruction}>
+                          What your agent does with each change
+                        </Label>
+                        <FormGroup.Textarea
+                          id={ids.instruction}
+                          minRows={3}
+                          maxLength={4000}
+                          value={instruction}
+                          onValueChange={setInstruction}
+                        />
+                      </FormGroup>
+                      <div className="tw:flex tw:flex-col tw:gap-2">
+                        <p id={ids.deliver} className={SECTION_TITLE}>
+                          Where your agent's answer goes
+                        </p>
+                        <p className={NOTE}>
+                          Your agent reads the change and writes you a short note; choose where that
+                          note arrives.
+                        </p>
+                        <RadioGroup<Surface>
+                          variant="radio-block"
+                          aria-labelledby={ids.deliver}
+                          value={deliverTo}
+                          onValueChange={setDeliverTo}
+                        >
+                          <RadioGroup.Item
+                            value="agnes"
+                            description={
+                              <>
+                                Your Inbox and the agent's conversation history —{' '}
+                                <a href="/chats" target="_blank" rel="noopener">
+                                  see your conversations
+                                </a>
+                                .
+                              </>
+                            }
+                          >
+                            Agnes
+                          </RadioGroup.Item>
+                          {(['telegram', 'slack'] as const).map((s) => {
+                            const state = surfaceState(surfaces, s)
+                            return (
+                              <RadioGroup.Item
+                                key={s}
+                                value={s}
+                                disabled={state !== 'ready'}
+                                description={<SurfaceNote surface={s} state={state} />}
+                              >
+                                {s === 'telegram' ? 'Telegram' : 'Slack'}
+                              </RadioGroup.Item>
+                            )
+                          })}
+                        </RadioGroup>
+                      </div>
+                    </div>
+                  )}
+
+                  {kind === 'url' && (
+                    <FormGroup>
+                      <Label htmlFor={ids.url}>Receiver URL</Label>
+                      <FormGroup.TextInput
+                        id={ids.url}
+                        placeholder="https://example.com/hooks/agnes"
+                        autoComplete="off"
+                        value={url}
+                        onValueChange={setUrl}
+                      />
+                    </FormGroup>
+                  )}
+
+                  <FormGroup>
+                    <Label htmlFor={ids.digest}>Send</Label>
+                    <Select
+                      id={ids.digest}
+                      items={DIGEST_ITEMS}
+                      value={digest}
+                      onValueChange={setDigest}
+                    />
+                    <FormGroup.Help>
+                      Several changes arrive as one message — fewer pings and fewer agent runs.
+                    </FormGroup.Help>
+                  </FormGroup>
+                  <FormGroup>
+                    <Label htmlFor={ids.name}>Name</Label>
+                    <FormGroup.TextInput
+                      id={ids.name}
+                      placeholder="Artifact watcher"
+                      autoComplete="off"
+                      maxLength={64}
+                      value={shownName}
+                      onValueChange={setName}
+                    />
+                    <FormGroup.Help>To pick it again for the next artifact.</FormGroup.Help>
+                  </FormGroup>
+                </>
               )}
 
-              {kind === 'url' && (
-                <FormGroup>
-                  <Label htmlFor={ids.url}>Receiver URL</Label>
-                  <FormGroup.TextInput
-                    id={ids.url}
-                    placeholder="https://example.com/hooks/agnes"
-                    autoComplete="off"
-                    value={url}
-                    onValueChange={setUrl}
-                  />
-                </FormGroup>
-              )}
-
-              <FormGroup>
-                <Label htmlFor={ids.digest}>Send</Label>
-                <Select
-                  id={ids.digest}
-                  items={DIGEST_ITEMS}
-                  value={digest}
-                  onValueChange={setDigest}
-                />
-                <FormGroup.Help>
-                  Several changes arrive as one message — fewer pings and fewer agent runs.
-                </FormGroup.Help>
-              </FormGroup>
-              <FormGroup>
-                <Label htmlFor={ids.name}>Name</Label>
-                <FormGroup.TextInput
-                  id={ids.name}
-                  placeholder="Artifact watcher"
-                  autoComplete="off"
-                  maxLength={64}
-                  value={shownName}
-                  onValueChange={setName}
-                />
-                <FormGroup.Help>To pick it again for the next artifact.</FormGroup.Help>
-              </FormGroup>
+              <div
+                className="tw:flex tw:flex-col tw:gap-2"
+                role="group"
+                aria-labelledby={ids.events}
+              >
+                <p id={ids.events} className={SECTION_TITLE}>
+                  Tell me about
+                </p>
+                {WATCH_EVENTS.map((e) => (
+                  <Checkbox
+                    key={e.value}
+                    variant="boxed"
+                    description={e.description}
+                    checked={events[e.value]}
+                    onCheckedChange={(checked: boolean) =>
+                      setEvents((prev) => ({ ...prev, [e.value]: checked }))
+                    }
+                  >
+                    {e.title}
+                  </Checkbox>
+                ))}
+              </div>
             </>
           )}
-
-          <div className="tw:flex tw:flex-col tw:gap-2" role="group" aria-labelledby={ids.events}>
-            <p id={ids.events} className={SECTION_TITLE}>
-              Tell me about
-            </p>
-            {WATCH_EVENTS.map((e) => (
-              <Checkbox
-                key={e.value}
-                variant="boxed"
-                description={e.description}
-                checked={events[e.value]}
-                onCheckedChange={(checked: boolean) =>
-                  setEvents((prev) => ({ ...prev, [e.value]: checked }))
-                }
-              >
-                {e.title}
-              </Checkbox>
-            ))}
-          </div>
 
           {error && <Alert variant="error">{error}</Alert>}
         </div>
       </Modal.Body>
       <Modal.Footer>
         <Button type="button" variant="invisible" onClick={onCancel}>
-          Cancel
+          Not now
         </Button>
         <Button
           type="button"
           variant="primary"
           disabled={busy === 'submit' || !channels}
-          onClick={() => void submit()}
+          onClick={() => void (showAdvanced ? submit() : quickSubmit())}
         >
-          Watch this artifact
+          {busy === 'submit' ? 'Watching…' : 'Watch'}
         </Button>
       </Modal.Footer>
     </>

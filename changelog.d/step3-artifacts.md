@@ -13,3 +13,7 @@
 - **Quick look on Artifacts.** Press Space on a focused artifact, or the expand button on a card or row,
   to see a large live preview with who made it and when; ← and → step through the list, Esc or Space
   closes, and Open page / Open take you to the artifact.
+- **Watching asks one question.** The first watch asks "Tell me when this changes?" with a one-line
+  summary of what will happen: your watcher agent leaves a short note in your Inbox every 15 minutes at
+  most (Agnes sets the agent up when you have none), or your existing channel is reused. The channel,
+  agent, URL, timing and event choices are under More options. My watches is unchanged.

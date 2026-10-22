@@ -81,6 +81,39 @@ export function digestLabel(minutes: number | null | undefined): string {
   return DIGEST_LABELS[minutes ?? 0] ?? `every ${minutes} min`
 }
 
+export const QUICK_DIGEST = 15
+
+export type QuickPlan =
+  | { kind: 'channel'; channelId: string; summary: string }
+  | { kind: 'new'; agentId: string | null; summary: string }
+  | { kind: 'none'; summary: string }
+
+export function quickPlan(
+  channels: WatchChannel[],
+  defaultId: string | null | undefined,
+  agents: WatcherAgent[],
+  agentsFailed: boolean,
+): QuickPlan {
+  const existing = channels.find((c) => c.id === initialChannel(channels, defaultId))
+  if (existing)
+    return {
+      kind: 'channel',
+      channelId: existing.id,
+      summary: `New versions and comments go to “${existing.name ?? 'your channel'}”: ${describeChannel(existing)}.`,
+    }
+  if (agentsFailed)
+    return {
+      kind: 'none',
+      summary: 'Agents can’t run on this instance, so pick a URL under More options.',
+    }
+  const agent = agents[0]
+  return {
+    kind: 'new',
+    agentId: agent?.id ?? null,
+    summary: `${agent ? `Your agent “${agent.name}”` : 'A watcher agent Agnes sets up for you'} reads each new version and comment and leaves you a short note in your Inbox, ${digestLabel(QUICK_DIGEST)}.`,
+  }
+}
+
 export function describeChannel(c: WatchChannel): string {
   const target =
     c.target_kind === 'agent'
