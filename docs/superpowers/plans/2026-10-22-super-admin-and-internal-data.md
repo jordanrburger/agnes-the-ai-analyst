@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- Everything is behind the rollout switch `super_admin`: `Switch(name="super_admin", purpose="rollout", issue=5252, introduced="2026-10-22", config_keys=("access", "super_admin_enabled"), env_var="", kind="bool", default=False, effect="live", category="security", editable=False, lock_reason="Turned on by the operator in instance.yaml next to access.super_admins; an admin must not be able to turn it on after pre-seeding the role or turn it off.")`.
+- Everything is behind the rollout switch `super_admin`: `Switch(name="super_admin", purpose="rollout", issue=5253, introduced="2026-10-22", config_keys=("access", "super_admin_enabled"), env_var="", kind="bool", default=False, effect="live", category="security", editable=False, lock_reason="Turned on by the operator in instance.yaml next to access.super_admins; an admin must not be able to turn it on after pre-seeding the role or turn it off.")`.
 - The mode is on only when the switch is on **and** `access.super_admins` resolves to at least one email; otherwise every new check behaves exactly like today's `require_admin`.
 - `access.super_admins` (list of emails, compared lowercased) is read live; no API ever writes the `access` section.
 - 403 details are exactly `super_admin_required`, `transcript_access_required`, `audit_log_access_required`.
