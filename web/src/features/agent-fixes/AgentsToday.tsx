@@ -123,7 +123,7 @@ export function AgentsTodayLine({
   )
   if (!recent.data || recent.data.data.length === 0) return null
   return (
-    <div className="tw:px-[30px] tw:pb-1">
+    <div style={{ padding: '0 18px 4px 40px' }}>
       <RunDigest variant="line" title="Today" counts={digestCounts(digest.counts)} items={[]} />
     </div>
   )

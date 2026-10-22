@@ -907,7 +907,7 @@ export function InboxPage({
   ) : null
 
   const forYou =
-    agentCount + needsRows.filter((item) => !isHandled(item) && item.kind !== 'admin_queue').length
+    agentCount + visibleNeeds.filter((item) => !isHandled(item) && item.kind !== 'admin_queue').length
   const allClear =
     !narrow &&
     !decidingTab &&
