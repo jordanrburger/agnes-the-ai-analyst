@@ -1,4 +1,4 @@
-import { daysFrom, shortDate, toDate } from '../../patterns'
+import { daysFrom, keepAcronyms, shortDate, toDate } from '../../patterns'
 import type { ConnectionSource } from '../my-connections/api'
 import { sourceSignIn } from '../my-connections/model'
 import type { AgentIndexRow } from '../agents-list/model'
@@ -98,7 +98,7 @@ export function agentGroup(summary: HomeSummary): DayGroup {
       id: row.key,
       at: row.at,
       agent: row.agent,
-      title: row.title,
+      title: keepAcronyms(row.title),
       context: row.sub,
       action: row.action,
       source: AGNES_SOURCE,
@@ -129,7 +129,7 @@ export function inboxNeedItem(item: InboxItem): DayItem {
     id: `inbox:${item.id}`,
     at: item.created_at,
     item,
-    title: item.title,
+    title: keepAcronyms(item.title),
     context: item.body?.trim() || item.reason,
     action: {
       label: inboxActionLabel(item.kind),
@@ -145,7 +145,7 @@ export function signalNeedItem(signal: AdminSignal): DayItem {
     id: `signal:${signal.key}`,
     at: '',
     signal,
-    title: signal.failed ? `${signal.title}: couldn’t check` : signal.title,
+    title: keepAcronyms(signal.failed ? `${signal.title}: couldn’t check` : signal.title),
     context: signal.blurb,
     action: { label: 'Fix', href: signal.href || '/admin' },
     source: AGNES_SOURCE,
@@ -234,10 +234,6 @@ export function upcomingItems(items: DayItem[], now: Date = new Date()): DayItem
     return !span || span.end > now.getTime()
   })
 }
-
-export const MEETINGS_SHOWN = 4
-export const TASKS_SHOWN = 5
-export const NEEDS_SHOWN = 5
 
 export const DAY_EMPTY: Record<DayKind, string> = {
   meeting: 'Nothing today.',

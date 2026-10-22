@@ -10,6 +10,7 @@ import {
 import type { ReactNode } from 'react'
 import {
   AppLink,
+  ConnectTile,
   LandingCard,
   LandingGroup,
   LandingList,
@@ -36,11 +37,8 @@ import {
   AGNES_SOURCE,
   DAY_EMPTY,
   DAY_HEADING,
-  MEETINGS_SHOWN,
   NEEDS_EMPTY,
-  NEEDS_SHOWN,
   TASKS_EMPTY,
-  TASKS_SHOWN,
   canJoin,
   needsYouMore,
   type NeedCounts,
@@ -61,9 +59,9 @@ const AVATAR_STATE: Record<string, 'error' | 'attention' | 'working'> = {
   stuck: 'working',
 }
 
-const CONNECT_SUB: Record<'meeting' | 'task', string> = {
-  meeting: 'See today’s meetings here.',
-  task: 'See your open tasks here.',
+const CONNECT_VALUE: Record<'meeting' | 'task', string> = {
+  meeting: 'See today’s meetings and join calls from Home',
+  task: 'See your open issues and what’s due from Home',
 }
 
 const CONNECTIONS_HREF = '/plugins?view=connections'
@@ -101,7 +99,7 @@ const chevron = (
 )
 
 function SourceMark({ source }: { source: DaySource }) {
-  return <McpIcon slug={source.slug} name={source.name} hasIcon={source.hasIcon} size={32} />
+  return <McpIcon slug={source.slug} name={source.name} hasIcon={source.hasIcon} size={40} />
 }
 
 function TimeColumn({ start, end, live }: { start: string; end?: string; live?: boolean }) {
@@ -220,40 +218,21 @@ function Empty({ icon, copy }: { icon: ReactNode; copy: EmptyCopy }) {
   )
 }
 
-function GroupBody({
-  group,
-  now,
-  onRetry,
-  shown = DAY_ROWS_SHOWN,
-}: {
-  group: DayGroup
-  now: Date
-  onRetry?: () => void
-  shown?: number
-}) {
+function GroupBody({ group, now, onRetry }: { group: DayGroup; now: Date; onRetry?: () => void }) {
   if (
     group.state === 'not-offered' ||
     group.state === 'not-connected' ||
     group.state === 'expired'
   ) {
-    const expired = group.state === 'expired'
     const href =
       group.source.connectHref ?? (group.state === 'not-offered' ? CONNECTIONS_HREF : undefined)
-    const sub = CONNECT_SUB[group.kind === 'meeting' ? 'meeting' : 'task']
     return (
-      <ListRow
-        size="large"
-        mark={<SourceMark source={group.source} />}
-        title={expired ? `Reconnect ${group.source.name}` : `Connect ${group.source.name}`}
-        sub={expired ? `${group.source.name} ended the connection.` : sub}
-        action={
-          href ? (
-            <ActionButton
-              name={group.source.name}
-              action={{ label: expired ? 'Reconnect' : 'Connect', href }}
-            />
-          ) : undefined
-        }
+      <ConnectTile
+        logo={<SourceMark source={group.source} />}
+        name={group.source.name}
+        value={CONNECT_VALUE[group.kind === 'meeting' ? 'meeting' : 'task']}
+        href={href}
+        expired={group.state === 'expired'}
       />
     )
   }
@@ -282,7 +261,7 @@ function GroupBody({
     )
   if (group.kind !== 'agent')
     return (
-      <LandingList label={DAY_HEADING[group.kind]} shown={shown}>
+      <LandingList label={DAY_HEADING[group.kind]}>
         {group.items.map((item) => (
           <NeedItemRow key={item.id} item={item} now={now} />
         ))}
@@ -333,7 +312,7 @@ export function NeedsYouCard({
         <Empty icon={<Coffee />} copy={NEEDS_EMPTY} />
       ) : group.state === 'ready' ? (
         <>
-          <LandingList label="Needs you" shown={NEEDS_SHOWN}>
+          <LandingList label="Needs you">
             {shown.map((item) => (
               <NeedItemRow key={item.id} item={item} now={now} />
             ))}
@@ -418,7 +397,7 @@ export function TodayCard({
           )}
           {shownGroups.map((group) => (
             <LandingGroup key={`${group.kind}:${group.source.id}`} title={DAY_HEADING[group.kind]}>
-              <GroupBody group={group} now={now} shown={MEETINGS_SHOWN} />
+              <GroupBody group={group} now={now} />
             </LandingGroup>
           ))}
         </div>
@@ -438,7 +417,7 @@ export function TasksCard({ group, now = new Date() }: { group: DayGroup; now?: 
       {ready && group.items.length === 0 ? (
         <Empty icon={<ListChecks />} copy={TASKS_EMPTY} />
       ) : (
-        <GroupBody group={group} now={now} shown={TASKS_SHOWN} />
+        <GroupBody group={group} now={now} />
       )}
     </LandingCard>
   )

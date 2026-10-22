@@ -7,6 +7,7 @@ import {
   canJoin,
   connectionGroup,
   dueLabel,
+  inboxNeedItem,
   needsYouGroup,
   needsYouMore,
   upcomingItems,
@@ -190,5 +191,24 @@ describe('meetings', () => {
       meeting('next', '2026-10-22T13:00:00Z', '2026-10-22T14:00:00Z'),
     ]
     expect(upcomingItems(items, now).map((item) => item.id)).toEqual(['on', 'next'])
+  })
+})
+
+describe('titles', () => {
+  it('keeps business acronyms upper case in Needs you titles', () => {
+    const item = inboxNeedItem({
+      id: 'i1',
+      kind: 'metric_owner',
+      title: 'Campaign Roi Readout',
+      reason: 'Review',
+      created_at: '2026-10-21T07:00:00Z',
+    } as InboxItem)
+    expect(item.title).toBe('Campaign ROI Readout')
+    expect(inboxNeedItem({ ...item.item, title: 'q3 kpi and Mrr' } as InboxItem).title).toBe(
+      'Q3 KPI and MRR',
+    )
+    expect(inboxNeedItem({ ...item.item, title: 'McKinsey Roadmap' } as InboxItem).title).toBe(
+      'McKinsey Roadmap',
+    )
   })
 })

@@ -1,4 +1,4 @@
-import { daysFrom, relativeAgo, toDate } from '../../patterns'
+import { daysFrom, keepAcronyms, relativeAgo, toDate } from '../../patterns'
 import { needsAttention } from '../agent-schedules/attention'
 import type { ScheduleRow } from '../agent-schedules/types'
 import { agentStatusLabel, needsYou, type AgentIndexRow } from '../agents-list/model'
@@ -302,7 +302,7 @@ function todayRun(schedule: ScheduleRow, now: Date): TodayRun | null {
   const href = run
     ? `/agents?open=${encodeURIComponent(schedule.agent_id)}&run=${encodeURIComponent(run.id)}`
     : `/agents?open=${encodeURIComponent(schedule.agent_id)}`
-  const base = { key: `run:${schedule.id}`, title: schedule.name, href }
+  const base = { key: `run:${schedule.id}`, title: keepAcronyms(schedule.name), href }
   if (run && (run.status === 'running' || run.status === 'queued') && sameDay(run.started_at, now))
     return { ...base, at: run.started_at!, state: 'running', sub: 'Working on it now' }
   if (run?.finished_at && sameDay(run.finished_at, now)) {
@@ -561,7 +561,7 @@ export function newForYou(
     shown: unread.slice(0, NEW_SHOWN).map((item) => ({
       key: item.id,
       item,
-      title: item.title,
+      title: keepAcronyms(item.title),
       sub: item.body?.trim() || item.reason,
       at: item.created_at,
       href: `/inbox?tab=updates&item=${encodeURIComponent(item.id)}`,
