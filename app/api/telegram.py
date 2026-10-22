@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from app.auth.dependencies import _get_db, get_current_user
-from services.telegram_bot.storage import PairingThrottled, link_account
+from services.telegram_bot.storage import ChatLinkedElsewhere, PairingThrottled, link_account
 from src.audit_helpers import log_safe
 from src.repositories import notifications_telegram_repo
 
@@ -46,6 +46,11 @@ def telegram_verify(
         raise HTTPException(
             status_code=429,
             detail="Too many failed code attempts; wait a few minutes and try again",
+        )
+    except ChatLinkedElsewhere:
+        raise HTTPException(
+            status_code=409,
+            detail="This Telegram chat is linked to another account; unlink it there first",
         )
     if chat_id is None:
         raise HTTPException(status_code=400, detail="Invalid or expired code")

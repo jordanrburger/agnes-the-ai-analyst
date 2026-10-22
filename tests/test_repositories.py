@@ -165,34 +165,12 @@ class TestTelegramRepository:
         assert link is not None
         assert link["chat_id"] == 12345
 
-    def test_chat_belongs_to_one_account(self, db_conn):
-        from src.repositories.notifications import TelegramRepository
-        repo = TelegramRepository(db_conn)
-        repo.link_user("u1", chat_id=555)
-        repo.link_user("u2", chat_id=555)
-        assert repo.get_link("u1") is None
-        assert repo.get_by_chat_id(555)["user_id"] == "u2"
-
     def test_unlink(self, db_conn):
         from src.repositories.notifications import TelegramRepository
         repo = TelegramRepository(db_conn)
         repo.link_user("u1", chat_id=12345)
         repo.unlink_user("u1")
         assert repo.get_link("u1") is None
-
-
-# ---- PendingCode ----
-
-class TestPendingCodeRepository:
-    def test_create_and_verify(self, db_conn):
-        from src.repositories.notifications import PendingCodeRepository
-        repo = PendingCodeRepository(db_conn)
-        repo.create_code("ABC123", chat_id=12345, ttl_seconds=600)
-        code = repo.verify_code("ABC123", 600)
-        assert code is not None
-        assert code["chat_id"] == 12345
-        # Code consumed
-        assert repo.verify_code("ABC123", 600) is None
 
 
 # ---- Script ----

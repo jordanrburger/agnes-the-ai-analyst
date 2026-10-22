@@ -1153,9 +1153,12 @@ async function showNotifyNudge() {
     } catch (err) {
       verifyBtn.disabled = false;
       verifyBtn.textContent = "Verify";
-      errEl.textContent = String(err && err.message).endsWith("→ 429")
+      const status = String(err && err.message).slice(-3);
+      errEl.textContent = status === "429"
         ? "Too many wrong codes. Wait a few minutes, then try again."
-        : "That code didn't work — it may have expired. Send /start again for a fresh one.";
+        : status === "409"
+          ? "This Telegram chat is linked to another account. Unlink it there first."
+          : "That code didn't work — it may have expired. Send /start again for a fresh one.";
       errEl.hidden = false;
       return;
     }

@@ -11,6 +11,10 @@ class PairingThrottled(Exception):
     pass
 
 
+class ChatLinkedElsewhere(Exception):
+    pass
+
+
 def username_to_email(username: str, domain_suffix: str) -> str:
     if domain_suffix and "@" not in username:
         return f"{username}@{domain_suffix}"
@@ -82,17 +86,17 @@ def create_verification_code(chat_id: int) -> str:
 
 def link_account(user_id: str, code: str) -> int | None:
     from app.coordination.factory import coordination
-    from src.repositories import notifications_pending_code_repo, notifications_telegram_repo
+    from src.repositories import notifications_telegram_repo
 
     coord = coordination()
     attempts_key = f"telegram-pair:attempts:{user_id}"
     if coord.incr(attempts_key, ttl_s=config.REDEEM_WINDOW_SECONDS) > config.MAX_REDEEM_ATTEMPTS:
         raise PairingThrottled(user_id)
-    row = notifications_pending_code_repo().verify_code(code, config.CODE_TTL_SECONDS)
-    if row is None or int(row["chat_id"]) <= 0:
+    status, chat_id = notifications_telegram_repo().link_with_code(user_id, code, config.CODE_TTL_SECONDS)
+    if status == "taken":
+        raise ChatLinkedElsewhere(user_id)
+    if status != "linked":
         return None
-    chat_id = int(row["chat_id"])
-    notifications_telegram_repo().link_user(user_id, chat_id=chat_id)
     coord.kv_delete(attempts_key)
     logger.info(f"Linked chat_id {chat_id}")
     return chat_id
