@@ -508,8 +508,8 @@ function quietSection(quiet: QuietTelemetry): DetailSection {
     body: <QuietTable quiet={quiet} />,
     footer: (
       <>
-        Active: a Claude Code or Codex session transcript was uploaded; CLI use alone does not count. Also:{' '}
-        <code>agnes admin telemetry quiet</code>.
+        Active: a Claude Code or Codex session transcript was uploaded; CLI use alone does not
+        count. Also: <code>agnes admin telemetry quiet</code>.
       </>
     ),
   }
