@@ -148,6 +148,7 @@ _STATIC_FILES: dict[str, tuple[str, str]] = {
     "marked.min.js": ("vendor/marked.min.js", "application/javascript; charset=utf-8"),
     "markdown-safe.js": ("js/components/markdown_safe.js", "application/javascript; charset=utf-8"),
     "review.js": ("artifacts/review.js", "application/javascript; charset=utf-8"),
+    "when.js": ("artifacts/when.js", "application/javascript; charset=utf-8"),
     "respond.js": ("artifacts/respond.js", "application/javascript; charset=utf-8"),
     "agnes-artifact.js": ("artifacts/agnes-artifact.js", "application/javascript; charset=utf-8"),
     "agnes-components.js": ("artifacts/agnes-components.js", "application/javascript; charset=utf-8"),
