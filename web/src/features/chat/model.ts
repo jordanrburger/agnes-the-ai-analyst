@@ -31,6 +31,7 @@ export type DeliveryStatus = 'sending' | 'failed'
 
 export interface ChatMessage {
   id: string
+  persistedId?: string
   role: 'user' | 'assistant'
   parts: MessagePart[]
   createdAt?: string
@@ -47,6 +48,7 @@ export interface ChatNotice {
   text: string
   details?: string
   resumable?: boolean
+  action?: { label: string; run: () => void }
 }
 
 export type TranscriptItem =

@@ -88,6 +88,7 @@ from app.web.router import (
     _personal_agent_conversation_agent_id,
     _set_web_csrf_cookie,
     _static_url,
+    _web_journey_metrics_enabled,
     access_view_target,
     instance_initialized,
     templates,
@@ -1310,6 +1311,8 @@ def build_bootstrap(
         bootstrap["agent_conversations"] = True
     if route.path == "/me/personal-agent" and _standing_instructions_enabled():
         bootstrap["standing_instructions"] = True
+    if route.guard == "chat" and _web_journey_metrics_enabled():
+        bootstrap["web_journey_metrics"] = True
     if get_news_enabled():
         bootstrap["news"] = True
     if _graph_enabled():

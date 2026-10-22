@@ -1,4 +1,4 @@
-import { Avatar, ButtonInline, MessageBubble } from '@keboola/design'
+import { Avatar, ButtonInline, ClipboardButton, MessageBubble } from '@keboola/design'
 import type { ChatMessage } from './model'
 import { messageText } from './segments'
 
@@ -23,6 +23,7 @@ export const UserMessage = ({
   const clientMsgId = message.clientMsgId
   const failed = message.status === 'failed' && clientMsgId !== undefined
   const fromSomeoneElse = message.senderEmail !== undefined && message.senderEmail !== viewer.email
+  const text = messageText(message.parts)
   return (
     <MessageBubble
       variant="user"
@@ -45,10 +46,12 @@ export const UserMessage = ({
           <ButtonInline color="link" onClick={() => onDiscard(clientMsgId)}>
             Discard
           </ButtonInline>
-        ) : undefined
+        ) : (
+          <ClipboardButton text={text} tooltip="Copy message" size="icon-xs" variant="invisible" />
+        )
       }
     >
-      <span className="tw:whitespace-pre-wrap">{messageText(message.parts)}</span>
+      <span className="tw:whitespace-pre-wrap">{text}</span>
     </MessageBubble>
   )
 }

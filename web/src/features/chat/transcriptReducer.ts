@@ -8,6 +8,7 @@ import type {
   ToolResultFrame,
 } from '../../api/chatFrames'
 import {
+  AGENT_ACCESS_COPY,
   canResumeError,
   chatErrorCopy,
   chatErrorDetail,
@@ -38,6 +39,9 @@ export type TranscriptAction =
   | { type: 'notice'; notice: ChatNotice }
   | { type: 'turn'; inFlight: boolean }
   | { type: 'readOnly'; text: string }
+  | { type: 'prepend'; messages: readonly HistoryMessage[]; brand: string }
+  | { type: 'restoreUnsent'; submits: readonly { clientMsgId: string; text: string }[] }
+  | { type: 'dropNotice'; id: string }
 
 type HistoryPart = NonNullable<HistoryMessage['parts']>[number]
 type FramePart = NonNullable<AssistantMessageFrame['parts']>[number]
@@ -89,6 +93,7 @@ export const historyToMessage = (row: HistoryMessage): ChatMessage | null => {
     stored.length === 0 && row.content ? [{ type: 'text', text: row.content }] : []
   return {
     id: row.id,
+    persistedId: row.id,
     role: row.role,
     parts: [...calls, ...text, ...stored],
     createdAt: row.created_at ?? undefined,
@@ -274,6 +279,7 @@ const finalise = (message: ChatMessage, frame: AssistantMessageFrame): ChatMessa
   return {
     ...message,
     parts,
+    persistedId: frame.id ?? message.persistedId,
     streaming: false,
     turnId: frame.turn_id ?? message.turnId,
     senderEmail: frame.sender_email ?? message.senderEmail,
@@ -322,8 +328,25 @@ const setDelivery = (
       )
     : [...items]
 
+const knownMessage = (items: readonly TranscriptItem[], id: string | null | undefined) =>
+  !!id &&
+  items.some((i) => i.kind === 'message' && (i.message.persistedId === id || i.message.id === id))
+
 const onError = (state: TranscriptState, frame: ErrorFrame, now: number, brand: string) => {
   const kind = frame.kind
+  if (kind === 'agent_access') {
+    const delivered =
+      frame.client_msg_id && frame.persisted === false
+        ? setDelivery(state.items, frame.client_msg_id, 'failed')
+        : [...state.items]
+    return endTurn(
+      state,
+      notice(
+        { ...state, items: delivered },
+        { id: `notice-${frame.id ?? frame.seq ?? now}`, tone: 'warn', text: AGENT_ACCESS_COPY },
+      ),
+    )
+  }
   const raw = frame.message ?? ''
   const resumable = canResumeError(kind, frame.resumable)
   const answersSubmit = kind === 'delivery_failed' || !!frame.client_msg_id
@@ -382,7 +405,21 @@ const onFrame = (
     case 'tool_result':
       return { ...state, items: onToolResult(state, frame, now) }
     case 'assistant_message':
+      if (openAssistantIndex(state.items) === -1 && knownMessage(state.items, frame.id))
+        return state
       return { ...state, activity: null, items: onAssistantMessage(state, frame, now) }
+    case 'attachment_progress':
+      return {
+        ...state,
+        items: [
+          ...state.items,
+          noticeItem({
+            id: `progress-${frame.id ?? frame.seq ?? now}`,
+            tone: 'warn',
+            text: frame.message,
+          }),
+        ],
+      }
     case 'done':
       return endTurn(state, closeOpenAssistant(state.items))
     case 'cancelled':
@@ -411,7 +448,14 @@ const onFrame = (
         items: setDelivery(state.items, frame.client_msg_id, undefined, frame.message_id),
       }
     case 'user_message_nack': {
-      const items = setDelivery(state.items, frame.client_msg_id, 'failed')
+      const nacked = setDelivery(state.items, frame.client_msg_id, 'failed')
+      const items =
+        frame.reason === 'agent_access'
+          ? notice(
+              { ...state, items: nacked },
+              { id: `nack-${frame.client_msg_id ?? now}`, tone: 'warn', text: AGENT_ACCESS_COPY },
+            )
+          : nacked
       const answering = openAssistantIndex(items) !== -1
       return answering || hasSending({ ...state, items })
         ? { ...state, items }
@@ -527,6 +571,44 @@ export const transcriptReducer = (
       return { ...state, items: notice(state, action.notice) }
     case 'turn':
       return action.inFlight ? { ...state, turnInFlight: true } : endTurn(state, [...state.items])
+    case 'prepend': {
+      const rows = action.messages
+        .filter((row) => !knownMessage(state.items, row.id))
+        .flatMap((row) => historyItems(row, action.brand))
+      return { ...state, items: [...rows, ...state.items] }
+    }
+    case 'restoreUnsent': {
+      const known = new Set(
+        state.items.flatMap((i) =>
+          i.kind === 'message' && i.message.clientMsgId ? [i.message.clientMsgId] : [],
+        ),
+      )
+      const fresh = action.submits.filter((s) => !known.has(s.clientMsgId))
+      return {
+        ...state,
+        items: [
+          ...mapMessages(
+            state.items,
+            (m) => !!m.clientMsgId && action.submits.some((s) => s.clientMsgId === m.clientMsgId),
+            (m) => ({ ...m, status: 'failed' }),
+          ),
+          ...fresh.map((s) =>
+            messageItem({
+              id: `local-${s.clientMsgId}`,
+              role: 'user',
+              parts: [{ type: 'text', text: s.text }],
+              clientMsgId: s.clientMsgId,
+              status: 'failed',
+            }),
+          ),
+        ],
+      }
+    }
+    case 'dropNotice':
+      return {
+        ...state,
+        items: state.items.filter((i) => i.kind !== 'notice' || i.notice.id !== action.id),
+      }
     case 'readOnly':
       if (state.readOnly) return endTurn(state, [...state.items])
       return endTurn(

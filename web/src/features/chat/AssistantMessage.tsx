@@ -1,9 +1,13 @@
 import { MessageBubble } from '@keboola/design'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
+import { AnswerFooter, type SendFeedback } from './AnswerFooter'
 import { AnswerMarkdown } from './AnswerMarkdown'
 import type { ChatMessage } from './model'
-import { segmentsOf } from './segments'
+import { messageText, segmentsOf } from './segments'
 import { StepRun } from './StepRun'
+import { stripTrailerFences } from './trailerFences'
+
+const COLLAPSE_AFTER_PX = 2500
 
 export interface AssistantIdentity {
   seed: string
@@ -13,17 +17,33 @@ export interface AssistantIdentity {
 export const AssistantMessage = ({
   message,
   identity,
+  onFeedback,
+  onAskAgain,
 }: {
   message: ChatMessage
   identity: AssistantIdentity
+  onFeedback: SendFeedback
+  onAskAgain: (() => void) | undefined
 }) => {
   const live = message.streaming === true
   const segments = segmentsOf(message.parts)
+  const copyText = live ? '' : stripTrailerFences(messageText(message.parts)).trim()
   return (
     <MessageBubble
       variant="assistant"
       createdAt={message.createdAt}
       timestamp="visible"
+      collapseAfterPx={live ? undefined : COLLAPSE_AFTER_PX}
+      actions={
+        live ? undefined : (
+          <AnswerFooter
+            copyText={copyText}
+            turnId={message.turnId}
+            onFeedback={onFeedback}
+            onAskAgain={onAskAgain}
+          />
+        )
+      }
       avatar={
         <AgentAvatar
           seed={identity.seed}
