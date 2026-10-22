@@ -1,0 +1,4 @@
+{
+  "file": "tests/db_pg/test_desktop_cli_goldens.py",
+  "exception": "whole_surface_sweep"
+}
