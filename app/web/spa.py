@@ -283,11 +283,14 @@ def _local_dev_login_redirect(_request: Request, _user: dict[str, Any] | None) -
     return resolve_post_login_redirect(dev_user["id"]) if dev_user else None
 
 
-def _email_login_redirect(_request: Request, _user: dict[str, Any] | None) -> str | None:
+def _email_login_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
+    from app.auth._common import safe_next_path
     from app.auth.providers.email import is_available
 
     if provider_allowed("email") and not is_available():
-        return "/login?error=email_not_configured"
+        next_path = safe_next_path(request.query_params.get("next", ""), default="")
+        next_suffix = f"&next={quote(next_path, safe='')}" if next_path else ""
+        return f"/login?error=email_not_configured{next_suffix}"
     return None
 
 
