@@ -233,9 +233,11 @@ async def get_resource_types(
     No DB call — these come from the ``ResourceType`` StrEnum. The shape
     is ``[{key, display_name, description, id_format}]`` so the admin UI
     can render the create-grant form's resource_type dropdown plus a
-    placeholder hint for the ``resource_id`` input.
+    placeholder hint for the ``resource_id`` input. The Transcript access and
+    Audit log access rights are listed only to a super admin.
     """
-    return list_resource_types()
+    viewer_super = is_super_admin_session(user)
+    return [item for item in list_resource_types() if viewer_super or item.get("key") not in _RIGHT_TYPES]
 
 
 # ---------------------------------------------------------------------------

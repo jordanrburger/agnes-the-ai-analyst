@@ -1258,6 +1258,8 @@ Gates with the mode on, each a `403` with a typed `detail` and each today's admi
 
 ### `/api/admin/resource-types` — Resource type registry
 
+Admin only. `transcript_access` and `audit_log_access` are listed only to a super admin, so with super admin mode off nobody sees them.
+
 - /api/admin/resource-types
 
 ### `/api/admin/access/resources/{resource_type}/search` — Bounded grantable-resource search
@@ -6638,7 +6640,7 @@ previous owner added — and is never refused (`422 conflicting_group` when
 the same group is also kept). Every successful artifact share (levels
 included) bumps `share_generation`, invalidating outstanding data tokens.
 Artifacts are never granted through `POST /api/admin/grants`
-(`422 use_artifact_sharing`).
+(`422 use_artifact_sharing`). `GET /api/sharing/groups` never offers the `Super Admin` system group, and a share into it is refused like a share into any group the caller may not use.
 
 - /api/sharing/groups
 - /api/sharing/{resource_type}/{resource_id}

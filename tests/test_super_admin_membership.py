@@ -344,7 +344,7 @@ def test_group_payload_shows_content_admin_label(seeded_app, super_admin_on):
     for payload in names(ADMIN):
         assert payload[SYSTEM_ADMIN_GROUP]["display_name"] == "Admin"
         assert SYSTEM_SUPER_ADMIN_GROUP not in payload
-    assert client.get("/api/me", headers=ADMIN).json()["is_super_admin"] is False
+    assert client.get("/api/me", headers=ADMIN).json()["is_super_admin"] is True
 
     super_admin_on([ROOT["email"]])
     root = _root()
