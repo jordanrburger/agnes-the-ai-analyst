@@ -1340,7 +1340,7 @@ class TestProviderEnumerationParity:
     places (registry, login page, doctor, admin lockout validator,
     availability probes) — they must agree on the provider set."""
 
-    def test_all_enumerations_agree_on_the_provider_set(self):
+    def test_all_enumerations_agree_on_the_provider_set(self, monkeypatch):
         import inspect
 
         import app.api.admin as admin_api
@@ -1351,11 +1351,13 @@ class TestProviderEnumerationParity:
         assert {p["name"] for p in probe_providers()} == set(KNOWN_PROVIDERS)
         assert set(_AVAILABILITY_PROBES) == set(KNOWN_PROVIDERS) - {"password"}
 
-        login_src = inspect.getsource(login_options.login_buttons)
+        monkeypatch.setattr(login_options, "provider_allowed", lambda name: True)
+        monkeypatch.setattr(login_options, "_probe", lambda module, attr: "Probe")
+        assert {b["name"] for b in login_options.login_buttons("")} == set(KNOWN_PROVIDERS)
+
         doctor_src = inspect.getsource(doctor.check_login_door)
         save_src = inspect.getsource(admin_api._provider_available_after_save)
         for name in KNOWN_PROVIDERS:
-            assert f'_button("{name}"' in login_src, f"login_buttons misses {name}"
             assert f'"{name}"' in doctor_src, f"instance doctor misses {name}"
             assert f'"{name}"' in save_src, f"_provider_available_after_save misses {name}"
 
