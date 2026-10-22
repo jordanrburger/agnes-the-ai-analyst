@@ -1610,10 +1610,16 @@
     font-size: var(--fs-24, 24px);
   }
 
+  .landing-hero__head {
+    flex-direction: column-reverse;
+    align-items: stretch;
+    gap: 4px;
+  }
+
   .landing-hero__aside {
     position: static;
-    justify-content: center;
-    margin-top: 8px;
+    align-self: flex-end;
+    justify-content: flex-end;
   }
 
   .landing-hero__text {
