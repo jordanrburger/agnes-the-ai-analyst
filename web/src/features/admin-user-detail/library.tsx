@@ -23,10 +23,25 @@ function itemHref(kind: string, item: LibraryPreviewItem, userId: string): strin
   return item.href ?? null
 }
 
-function stateWord(item: LibraryPreviewItem, mode: string): { label: string; sub?: string } {
-  const sub = item.materialized ? 'Downloads on their next pull' : undefined
+function deliverySub(kind: string, item: LibraryPreviewItem): string | undefined {
+  if (!item.materialized) return undefined
+  if (kind === 'data_package') return 'Downloads on their next pull'
+  if (kind === 'marketplace_plugin') return 'Arrives with their next agnes update'
+  return undefined
+}
+
+function stateWord(
+  kind: string,
+  item: LibraryPreviewItem,
+  mode: string,
+): { label: string; sub?: string } {
+  const sub = deliverySub(kind, item)
   if (item.requirement === 'required')
     return { label: `${TIER_LABEL.required}, set by an admin`, sub }
+  if (kind === 'marketplace_plugin')
+    return item.in_stack
+      ? { label: 'Installed', sub }
+      : { label: `${TIER_LABEL.available}, not installed yet` }
   if (item.in_stack) return { label: 'In their Library', sub }
   if (mode === 'classic') return { label: 'Not in their Library until they add it' }
   return { label: `${TIER_LABEL.available}, no local copy yet` }
@@ -62,7 +77,7 @@ function previewColumns(mode: string): Column<PreviewRow>[] {
       header: 'In their Library',
       cell: (row) => {
         if (!row.item) return <span className="index-cell-muted">Not shared with them</span>
-        const word = stateWord(row.item, mode)
+        const word = stateWord(row.kind, row.item, mode)
         return (
           <>
             {word.label}

@@ -178,7 +178,7 @@ function AdminUserDetailRoute() {
     revoke.isPending
 
   const viewAs = useMutation({
-    mutationFn: () => client.viewAs(user_id, `/admin/users/${encodeURIComponent(user_id)}`),
+    mutationFn: () => client.viewAs(user_id, `/admin/users/${encodeURIComponent(user_id)}#library`),
     onSuccess: ({ redirect }) => {
       try {
         new BroadcastChannel('agnes-identity').postMessage({ type: 'changed' })
