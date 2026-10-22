@@ -1167,11 +1167,6 @@ class TestFlippedAppsIndexOnAFreshApp:
         assert r.status_code == 200
         assert _bootstrap(r) is not None
 
-    def test_the_mirror_still_serves_the_jinja_list(self, client) -> None:
-        r = client("/_legacy/apps")
-        assert r.status_code == 200
-        assert _bootstrap(r) is None
-        assert "/apps/detail/flip-app" in r.text
 
 
 @pytest.fixture
@@ -1214,10 +1209,6 @@ class TestFlippedAppDetailOnAFreshApp:
         assert r.status_code == 404
         assert r.json()["detail"] == "data_app_not_found"
 
-    def test_the_mirror_still_serves_the_jinja_detail(self, client) -> None:
-        r = client("/_legacy/apps/detail/flip-app")
-        assert r.status_code == 200
-        assert _bootstrap(r) is None
 
 
 def test_dev_server_is_ignored_outside_local_dev_mode(shell_app: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:

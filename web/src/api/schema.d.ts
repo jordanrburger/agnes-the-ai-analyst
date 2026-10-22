@@ -1394,38 +1394,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/agents": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Agents Page
-         * @description Agents — build a focused assistant out of the caller's own stack.
-         *
-         *     Two panes: a conversation that fills the configuration in
-         *     (``POST /api/agents/{id}/builder/turn``) and the configuration itself,
-         *     hand-editable throughout. Agents persist server-side in the ``agents``
-         *     registry behind ``/api/agents``.
-         *
-         *     The builder's ingredient lists are REAL and RBAC-scoped:
-         *     ``knowledge_sources_for`` resolves the caller's own data packages, memory
-         *     domains and artifact collections — the same list the builder assistant is
-         *     given as its candidate set, so it can never offer access the picker does
-         *     not — and capabilities hydrate client-side from
-         *     ``/api/marketplace/items?tab=my`` (the caller's subscribed plugins).
-         */
-        get: operations["agents_page_agents_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/agents/build": {
         parameters: {
             query?: never;
@@ -31286,63 +31254,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/apps": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Data Apps List Page
-         * @description List the hosted data apps the caller may view.
-         *
-         *     Reuses ``app.api.data_apps``'s own serializer/visibility helpers (no
-         *     parallel RBAC/shape logic) — server-rendered, matching the other
-         *     inventory-style pages (``studio_index``, ``admin_marketplaces``) rather
-         *     than a client-side ``fetch('/api/data-apps')``.
-         *
-         *     When the feature is disabled, renders an empty-state note instead of
-         *     404ing — the nav item is already hidden via ``data_apps_enabled()``, so
-         *     a direct hit here (bookmark, typed URL) should explain why nothing is
-         *     here rather than look like a broken link.
-         */
-        get: operations["data_apps_list_page_apps_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/apps/detail/{slug}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Data App Detail Page
-         * @description Detail page for a single hosted data app.
-         *
-         *     Metadata + state render server-side; the logs `<pre>` and the
-         *     Deploy/Stop buttons are client-side ``fetch`` calls against the existing
-         *     control-plane API (``app/api/data_apps.py``) — this route only decides
-         *     what to SHOW (``can_manage`` gates the mutating controls + the logs
-         *     section, since ``GET .../logs`` is owner/Admin-only server-side too;
-         *     hiding it for a viewer avoids a page-load fetch that would 403).
-         */
-        get: operations["data_app_detail_page_apps_detail__slug__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/apps/{slug}": {
         parameters: {
             query?: never;
@@ -32364,43 +32275,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/chats": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Chats Page
-         * @description Chats — the caller's conversations, in one manageable list.
-         *
-         *     The rail carries New chat, the pinned shelf and a handful of recent
-         *     conversations; past that a 240px column cannot answer "where is the analysis
-         *     I ran three weeks ago" or "clear out everything I started and abandoned".
-         *     This page is that surface, and it deliberately reuses the Library's
-         *     structure — prominent search in the header, one filter/sort dock, scannable
-         *     rows — so the two inventories read as the same product.
-         *
-         *     Same gate as /chat: chat has to be enabled AND the caller must hold the chat
-         *     grant; both failures bounce home rather than 403, matching the chat page (the
-         *     rail hides the link for them too, so this guards a direct URL hit).
-         *
-         *     Rendering is server-side; search, the Show controls (a lifecycle state —
-         *     Active / Archived / All, resting on Active — plus independent "Pinned only"
-         *     and "Shared only" toggles), the Agent + Source facets, sort, the row actions
-         *     and the bulk bar are all client-side over those rows
-         *     (static/js/chats_page.js).
-         */
-        get: operations["chats_page_chats_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/cli/auth/exchange": {
         parameters: {
             query?: never;
@@ -32686,26 +32560,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/first-time-setup": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Setup Wizard
-         * @description First-time setup wizard. Redirects to login once the instance is initialized.
-         */
-        get: operations["setup_wizard_first_time_setup_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/healthz": {
         parameters: {
             query?: never;
@@ -32715,31 +32569,6 @@ export interface paths {
         };
         /** Healthz */
         get: operations["healthz_healthz_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/home": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Home Page
-         * @description State-aware /home — full inline install for not-onboarded users,
-         *     clean nav hub once onboarded. The boolean drives template selection;
-         *     no auto-transition (manual reload picks up the flip after
-         *     ``agnes init`` POSTs ``/api/me/onboarded``).
-         *
-         *     See origin: docs/brainstorms/home-page-requirements.md.
-         */
-        get: operations["home_page_home_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -32818,32 +32647,6 @@ export interface paths {
         put?: never;
         /** Knowledge Repository Git */
         post: operations["knowledge_repository_git_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/library": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Library Page
-         * @description `/library` itself — see `_render_library` for the shared renderer
-         *     every named destination (`/marketplace`, `/data-packages`, `/memory`)
-         *     also calls. `destination=None` here is what keeps this route's own
-         *     behavior EXACTLY what it was before named destinations existed when the
-         *     `named_browse_destinations` switch is off — `_render_library` only
-         *     substitutes the narrowed on-state Library destination, or 302s away,
-         *     when that switch is on (see its own docstring).
-         */
-        get: operations["library_page_library_get"];
-        put?: never;
-        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -33376,36 +33179,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/me/activity": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Me Activity Page
-         * @description Unified personal-activity page — consolidated replacement for
-         *     the old ``/me/stats`` + ``/profile/sessions`` split.  Four tabs
-         *     (Sessions / Token usage / Data access / Sync activity) backed by
-         *     ``/api/me/stats/*`` endpoints.  The Sessions tab merges usage
-         *     metrics with verification-pipeline status and download links.
-         *
-         *     ``last_session_upload_at`` is the only server-rendered datum: the Token
-         *     usage tab's empty state needs to distinguish "this account has never
-         *     pushed a session HERE" (usually a workspace pointed at another instance)
-         *     from "pushed, not processed yet", and the tokens API cannot see the audit
-         *     trail. Best-effort — a failing audit read must not take the page down.
-         */
-        get: operations["me_activity_page_me_activity_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/me/ai-connector": {
         parameters: {
             query?: never;
@@ -33701,51 +33474,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/semantic-layer": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Semantic Layer List */
-        get: operations["semantic_layer_list_semantic_layer_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/semantic-layer/new": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Semantic Model Builder Page
-         * @description Author one Ossie document — the Definitions page's **+ New model** card.
-         *
-         *     Not admin-only, because ``POST /api/semantic-models/apply`` is not: an
-         *     admin's document is published, anyone else's is queued for moderation.
-         *     What *is* conditional is whether authoring can succeed at all — see
-         *     :func:`_can_author_semantic_model` — and a caller for whom it cannot gets
-         *     this page explaining why rather than a 404 (the feature exists) or a
-         *     redirect home (which loses the reason). Same posture as ``/admin/ontology``
-         *     with the ``facts`` flag off.
-         */
-        get: operations["semantic_model_builder_page_semantic_layer_new_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/skills": {
         parameters: {
             query?: never;
@@ -33776,30 +33504,6 @@ export interface paths {
         get: operations["skills_page_skills_get"];
         put?: never;
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/slack/bind": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Slack Bind Confirm
-         * @description Redeem a Slack binding code — the only state-changing bind path (F2).
-         *
-         *     Requires a valid double-submit CSRF token (form field must equal the
-         *     ``slack_bind_csrf`` cookie set by the GET confirmation page). Auth-gated so
-         *     the bind completes only for the signed-in Agnes account.
-         */
-        post: operations["slack_bind_confirm_slack_bind_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -39091,19 +38795,6 @@ export interface components {
              * @default
              */
             email: string;
-        };
-        /** Body_slack_bind_confirm_slack_bind_post */
-        Body_slack_bind_confirm_slack_bind_post: {
-            /**
-             * Code
-             * @default
-             */
-            code: string;
-            /**
-             * Csrf Token
-             * @default
-             */
-            csrf_token: string;
         };
         /** Body_update_entity_api_store_entities__entity_id__put */
         Body_update_entity_api_store_entities__entity_id__put: {
@@ -68023,37 +67714,6 @@ export interface operations {
                 };
                 content: {
                     "text/html": string;
-                };
-            };
-        };
-    };
-    agents_page_agents_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -131335,70 +130995,6 @@ export interface operations {
             };
         };
     };
-    data_apps_list_page_apps_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    data_app_detail_page_apps_detail__slug__get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                slug: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     proxy_redirect_trailing_slash_apps__slug__get: {
         parameters: {
             query?: never;
@@ -132681,37 +132277,6 @@ export interface operations {
             };
         };
     };
-    chats_page_chats_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     exchange_cli_auth_exchange_post: {
         parameters: {
             query?: never;
@@ -133091,26 +132656,6 @@ export interface operations {
             };
         };
     };
-    setup_wizard_first_time_setup_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-        };
-    };
     healthz_healthz_get: {
         parameters: {
             query?: never;
@@ -133129,37 +132674,6 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
-                };
-            };
-        };
-    };
-    home_page_home_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -133264,37 +132778,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    library_page_library_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
                 };
             };
             /** @description Validation Error */
@@ -134004,37 +133487,6 @@ export interface operations {
             };
         };
     };
-    me_activity_page_me_activity_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     me_ai_connector_page_me_ai_connector_get: {
         parameters: {
             query?: never;
@@ -134376,71 +133828,6 @@ export interface operations {
             };
         };
     };
-    semantic_layer_list_semantic_layer_get: {
-        parameters: {
-            query?: {
-                tab?: string;
-                source_ref?: string | null;
-            };
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    semantic_model_builder_page_semantic_layer_new_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     skills_page_skills_get: {
         parameters: {
             query?: never;
@@ -134451,41 +133838,6 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    slack_bind_confirm_slack_bind_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: {
-            content: {
-                "application/x-www-form-urlencoded": components["schemas"]["Body_slack_bind_confirm_slack_bind_post"];
-            };
-        };
         responses: {
             /** @description Successful Response */
             200: {
