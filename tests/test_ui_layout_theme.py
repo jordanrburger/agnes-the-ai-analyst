@@ -469,7 +469,7 @@ class TestRailOptIn:
         """
         resp = web_client.get("/catalog", cookies=admin_cookie, follow_redirects=False)
         assert resp.status_code == 302
-        assert resp.headers["location"] == "/library?scope=available"
+        assert resp.headers["location"] == "/library?view=data"
 
     def test_library_page_hosts_uploads(self, web_client, admin_cookie, monkeypatch):
         """The caller's things live on /library — the renamed, widened former
@@ -3145,11 +3145,11 @@ class TestRedesignedPageContracts:
         """
         resp = web_client.get("/marketplace", cookies=admin_cookie, follow_redirects=False)
         assert resp.status_code == 302
-        assert resp.headers["location"] == "/library?scope=available"
+        assert resp.headers["location"] == "/plugins"
 
         mine = web_client.get("/marketplace?tab=my", cookies=admin_cookie, follow_redirects=False)
         assert mine.status_code == 302
-        assert mine.headers["location"] == "/library?scope=mine"
+        assert mine.headers["location"] == "/plugins?avail=Added%2CAlways+on"
 
     def _chat(self, web_client, admin_cookie):
         """GET /chat with chat enabled AND explicitly granted to the Admin

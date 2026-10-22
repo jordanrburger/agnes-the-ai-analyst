@@ -245,7 +245,7 @@ def test_builder_splits_receipts_from_problems(seeded_app):
     # …including the one the builder never gave: it used to navigate away and
     # let the Library imply the save worked.
     assert "agnes.flash.toast" in body
-    assert "saved to your Library." in body
+    assert "', and on for you.'" in body
     assert "once the automated review passes" in body  # published ≠ private
 
     # Problems → on the page, attributed, dismissible, jumpable.

@@ -18322,6 +18322,13 @@ async def admin_override_store_submission(
             # Re-read after promotion so attribution picks up the
             # new version's name/type if a rename was bundled in.
             entity_row = ents_repo.get(entity_id) or entity_row
+    if target_version_no == 1:
+        from app.api.store import add_for_author
+
+        try:
+            add_for_author(entity_id)
+        except Exception:
+            logger.exception("admin override: could not add %s for its author", entity_id)
 
     # v46: attribution lookup is live — the next UsageProcessor tick
     # preloads the newly-approved entity by name.
@@ -18534,6 +18541,13 @@ def _rescan_under_claim(
         entity_row = ents.get(entity_id) or {}
         if target_n is not None and target_n > int(entity_row.get("version_no") or 0):
             promote_to_version(entity_id, target_n, ents)
+        if target_n == 1:
+            from app.api.store import add_for_author
+
+            try:
+                add_for_author(entity_id)
+            except Exception:
+                logger.exception("admin rescan: could not add %s for its author", entity_id)
         # v46: attribution lookup is live — no explicit refresh needed.
     audit_repo().log(
         user_id=user["id"],

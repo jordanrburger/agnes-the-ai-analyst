@@ -20,11 +20,12 @@ pages, same names, only the placement differs.
 
 - **New chat** `/chat` — where the user is right now, talking to you.
 - **Chats** `/chats` — all their conversations.
-- **Library** `/library` — the single browse surface for everything they can
-  have: data packages, files, memory domains, plugins, recipes, skills,
-  agents.
-- **Marketplace** — the Library filtered to *Not added yet*: what they
-  could add.
+- **Library** `/library` — what their agents know: data packages, recipes,
+  files, memory domains and definitions.
+- **Plugins** `/plugins` — what their agents can do: connections (and
+  signing in to them), skills and plugins, each on its own tab.
+- **Marketplace** — (only on instances with the bands layout) opens
+  Plugins.
 - **Data Packages** — the Library opened at its data-packages band.
 - **Memory** — the Library opened at its memory-domains band.
 - **Agents** `/agents` — the agent builder.
@@ -39,12 +40,13 @@ In the top-bar layout, **Chats**, **Agents** and **Take Agnes to your
 tools** sit under a **"…"** button at the end of the bar rather than in the
 main row; everything else is where the list above says.
 
-Marketplace, Data Packages and Memory are entries into the Library, not
-separate pages: the old Catalog, Marketplace, My Stack, Corporate memory and
-Apps browse pages were folded into `/library`, and their URLs redirect there.
-When a user asks where to find plugins or data packages, name the
-navigation entry and say it opens the Library at that spot — never send
-them to a retired page name.
+Data Packages and Memory are entries into the Library, not separate
+pages: the old Catalog, My Stack and Corporate memory browse pages were
+folded into `/library`, and their URLs redirect there. The old Marketplace
+and the Library's Skills and Connections tabs now redirect to `/plugins`.
+When a user asks where to find plugins, skills or a connection sign-in,
+send them to **Plugins**; for data packages, to the **Library** — never to
+a retired page name.
 
 ## How to give directions
 

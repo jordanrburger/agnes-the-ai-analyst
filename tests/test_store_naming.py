@@ -116,3 +116,13 @@ class TestComputeEntityVersion:
         v = compute_entity_version(d)
         assert isinstance(v, str)
         assert len(v) == 16
+
+
+def test_business_acronyms_stay_uppercase_in_titles():
+    from app.services.admin_queue_notify import display_name, keep_acronyms
+    from src.store_naming import humanize_name
+
+    assert humanize_name("campaign-roi-readout") == "Campaign ROI Readout"
+    assert humanize_name("q3-nps-kpi-review") == "Q3 NPS KPI Review"
+    assert keep_acronyms("Campaign Roi Readout") == "Campaign ROI Readout"
+    assert display_name("arr-bridge") == "ARR bridge"

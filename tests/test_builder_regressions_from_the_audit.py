@@ -136,7 +136,7 @@ def test_publishing_apps_lands_on_a_parameter_the_library_reads():
     its own keys. The sole confirmation for publishing was a page identical to
     not having done it."""
     js = APPS_PAGE.read_text(encoding="utf-8")
-    assert "/library?section=data_app" in js
+    assert "/apps" in js
     assert "kind=data_app" not in js
     library_model = LIBRARY_MODEL.read_text(encoding="utf-8")
     section_map = re.search(r"_SECTION_TAB = \{(.*?)\n\}", library_model, re.DOTALL)

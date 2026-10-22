@@ -1063,11 +1063,11 @@ _RAIL_DETAIL_BACK: dict[str, tuple[str, str]] = {
     "memory_domain": ("/library?section=memory_domain", "All memory"),
     "recipe": ("/library?section=recipe", "All recipes"),
     "data_app": ("/apps", "All apps"),
-    "plugin": ("/library?section=plugin", "All plugins"),
-    "skill": ("/library?section=skill", "All skills"),
+    "plugin": ("/plugins?view=plugins", "All plugins"),
+    "skill": ("/plugins?view=skills", "All skills"),
     "agent": ("/agents?view=templates", "All agent templates"),
     "files": ("/library?section=files", "Library"),
-    "mcp_source": ("/library?section=mcp_source", "All connections"),
+    "mcp_source": ("/plugins?view=connections", "All connections"),
     # The flat metric/glossary registries are not a `type_key`: they are a
     # destination the Library links OUT to, not one of its bands, so they have
     # no `?section=` to open. They get the Definitions strip's anchor instead.
@@ -2471,7 +2471,7 @@ async def catalog(
     """
     if get_named_browse_destinations_enabled():
         return RedirectResponse(url="/data-packages", status_code=302)
-    return RedirectResponse(url="/library?scope=available", status_code=302)
+    return RedirectResponse(url="/library?view=data", status_code=302)
 
 
 @router.get("/stack", response_class=HTMLResponse)
@@ -6017,7 +6017,7 @@ async def marketplace_listing(
         if tab == "my":
             return RedirectResponse(url="/marketplace?stack=in_stack", status_code=302)
         return await run_in_threadpool(_render_library, request, user, conn, destination=MARKETPLACE)
-    target = "/library?scope=mine" if tab == "my" else "/library?scope=available"
+    target = "/plugins?avail=Added%2CAlways+on" if tab == "my" else "/plugins"
     return RedirectResponse(url=target, status_code=302)
 
 

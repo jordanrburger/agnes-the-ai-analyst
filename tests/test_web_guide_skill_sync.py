@@ -83,6 +83,10 @@ ALLOWED_EXTRA_PATHS: dict[str, str] = {
         "live SPA page (web/pages route record, legacy: false) that replaced the Jinja list in "
         "app/web/router.py; linked from the rail's Artifacts entry"
     ),
+    "/plugins": (
+        "live SPA page (web/pages route record, legacy: false) with no Jinja route in "
+        "app/web/router.py; linked from the rail's Plugins entry: connections, skills and plugins"
+    ),
     "/inbox": (
         "live SPA page (web/pages route record, legacy: false) with no Jinja route in "
         "app/web/router.py; linked from the rail's Inbox entry with the unread badge"

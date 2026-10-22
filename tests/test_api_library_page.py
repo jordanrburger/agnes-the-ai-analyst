@@ -284,11 +284,36 @@ def test_legacy_mirror_serves_the_jinja_page(seeded):
 @pytest.mark.parametrize(
     ("switch", "query", "expected"),
     [
+        (False, "sel=mcp_source%3Alin", None),
+        (True, "sel=mcp_source%3Alin&connected=lin", "/settings/connections?source=lin&connected=lin"),
+        (True, "view=connections", "/settings/connections"),
+        (True, "view=skills", "/marketplace"),
+    ],
+)
+def test_plugins_keeps_the_named_destinations_layout(switch, query, expected, monkeypatch):
+    from starlette.requests import Request
+
+    from app.web.spa import REDIRECTS
+
+    monkeypatch.setattr("app.instance_config.get_named_browse_destinations_enabled", lambda: switch)
+    request = Request(
+        {"type": "http", "method": "GET", "path": "/plugins", "query_string": query.encode(), "headers": []}
+    )
+    assert REDIRECTS["plugins_named"](request, None) == expected
+
+
+@pytest.mark.parametrize(
+    ("switch", "query", "expected"),
+    [
         (True, "section=skill", "/marketplace?section=skill"),
         (True, "section=memory_domain", "/memory"),
         (True, "scope=available", "/marketplace"),
         (True, "section=files", None),
-        (False, "section=skill", None),
+        (False, "section=skill", "/plugins?view=skills"),
+        (False, "section=files", None),
+        (False, "view=connections&sel=mcp_source%3Alin", "/plugins?view=connections&sel=mcp_source%3Alin"),
+        (False, "view=apps", "/apps"),
+        (False, "scope=available", "/plugins?view=skills&avail=Not+added"),
     ],
 )
 def test_spa_request_redirect_reuses_the_named_destination_table(switch, query, expected, monkeypatch):

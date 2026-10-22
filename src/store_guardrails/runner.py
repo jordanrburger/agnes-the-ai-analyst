@@ -451,6 +451,13 @@ def run_llm_review(
                             target_version_no,
                             ents_repo,
                         )
+                    if target_version_no == 1:
+                        from app.api.store import add_for_author
+
+                        try:
+                            add_for_author(entity_id)
+                        except Exception:
+                            logger.exception("guardrails: could not add %s for its author", entity_id)
                 else:
                     # Entity left the serve-able states between BG
                     # task start + verdict-write. Record so admin

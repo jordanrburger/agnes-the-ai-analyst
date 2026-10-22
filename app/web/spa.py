@@ -257,6 +257,50 @@ def _connections_when_named(request: Request) -> str | None:
     return "/settings/connections" + (f"?{urlencode(params)}" if params else "")
 
 
+_PLUGIN_TABS: Final = {"skill": "skills", "plugin": "plugins", "mcp_source": "connections"}
+_CARRIED_PARAMS: Final = ("sel", "new", "q", *_CONNECT_RESULT_PARAMS)
+
+
+def _store_entity_type(entity_id: str) -> str:
+    try:
+        from src.repositories import store_entities_repo
+
+        entity = store_entities_repo().get(entity_id)
+    except Exception:
+        log.debug("could not resolve /library?new=%s to a store entity", entity_id, exc_info=True)
+        return ""
+    return str((entity or {}).get("type") or "")
+
+
+def _moved_out_of_library(request: Request) -> str | None:
+    """Where an old Library link now lives: skills, plugins and connections
+    moved to /plugins, apps to /apps. Covers bookmarks, notification links,
+    detail-page back links and the builders' `?new=<id>` hand-off."""
+    query = request.query_params
+    view = query.get("view") or ""
+    section = query.get("section") or ""
+    selected_kind = (query.get("sel") or "").split(":", 1)[0]
+    if view == "apps" or section == "data_app" or selected_kind == "data_app":
+        return "/apps"
+    params: dict[str, str] = {}
+    if view in _PLUGIN_TABS.values():
+        params["view"] = view
+    elif section in _PLUGIN_TABS:
+        params["view"] = _PLUGIN_TABS[section]
+    elif selected_kind in _PLUGIN_TABS:
+        params["view"] = _PLUGIN_TABS[selected_kind]
+    elif query.get("scope") == "available":
+        params["view"], params["avail"] = "skills", "Not added"
+    elif query.get("scope") == "mine" or query.get("stack") == "in_stack" or view in ("agents", "capabilities"):
+        params["view"], params["avail"] = "skills", "Added,Always on"
+    elif query.get("new") and (kind := _store_entity_type(query["new"])) in ("skill", "plugin"):
+        params["view"] = _PLUGIN_TABS[kind]
+    else:
+        return None
+    params.update({key: query[key] for key in _CARRIED_PARAMS if query.get(key)})
+    return "/plugins?" + urlencode(params)
+
+
 def _library_named_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
     from app.instance_config import get_named_browse_destinations_enabled
     from app.web.router import _agent_template_redirect, _library_redirect_when_named
@@ -265,12 +309,29 @@ def _library_named_redirect(request: Request, _user: dict[str, Any] | None) -> s
     if template is not None:
         return template.headers["location"]
     if not get_named_browse_destinations_enabled():
-        return None
+        return _moved_out_of_library(request)
     connections = _connections_when_named(request)
     if connections is not None:
         return connections
     redirect = _library_redirect_when_named(request)
     return redirect.headers["location"] if redirect is not None else None
+def _plugins_named_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
+    """With `named_browse_destinations` on, that layout keeps its own homes:
+    a connection link opens Settings › Connections, anything else the
+    Marketplace."""
+    from app.instance_config import get_named_browse_destinations_enabled
+
+    if not get_named_browse_destinations_enabled():
+        return None
+    query = request.query_params
+    selected = query.get("sel") or ""
+    if selected.startswith("mcp_source:") or query.get("view") == "connections":
+        params: dict[str, str] = {}
+        if selected.startswith("mcp_source:"):
+            params["source"] = selected.removeprefix("mcp_source:")
+        params.update({key: query[key] for key in _CONNECT_RESULT_PARAMS if query.get(key)})
+        return "/settings/connections" + (f"?{urlencode(params)}" if params else "")
+    return "/marketplace"
 
 
 def _local_dev_login_redirect(_request: Request, _user: dict[str, Any] | None) -> str | None:
@@ -337,6 +398,7 @@ REDIRECTS: dict[str, Callable[[Request, dict[str, Any] | None], str | None]] = {
     "instance_initialized": _instance_initialized_redirect,
     "agents_builder": _agents_builder_redirect,
     "library_named": _library_named_redirect,
+    "plugins_named": _plugins_named_redirect,
 }
 _SHELL_TEMPLATES: Final = {
     "admin": "spa_shell_admin.html",
