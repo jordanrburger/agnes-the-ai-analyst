@@ -1118,8 +1118,11 @@ two groups of series, each its own check instance in the label:
   `agnes.http.request.duration.count` (tags `method`, `path_template`,
   `process_role`) and `agnes.http.requests.count` (the same plus `status`).
   `path_template` is the matched route template, so a dashboard reads latency
-  and errors per endpoint; `sum / count` is the exact mean, including requests
-  longer than the histogram's largest bucket (10 s). The buckets are not
+  and errors per endpoint. The recorded duration is the time until the
+  response headers are sent (the middleware stops the clock when the route
+  returns), so a streamed body is not included; `sum / count` is the exact mean
+  of that, including requests longer than the histogram's largest bucket
+  (10 s). The buckets are not
   shipped: as a distribution they would cost five custom metrics per
   route-and-method combination and could not place anything above 10 s, while
   `.sum` and `.count` cost two. A busy instance has about 200 route-and-method
