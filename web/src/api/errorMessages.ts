@@ -263,7 +263,8 @@ export function humanError(error: unknown): string {
     const known = MESSAGES[code]
     if (known) return typeof known === 'function' ? known(info) : known
   }
-  if (/^idle_timeout_s must be between/.test(text)) return MESSAGES.idle_timeout_range as string
+  if (text.startsWith('idle_timeout_s must be between'))
+    return MESSAGES.idle_timeout_range as string
   if (Array.isArray(error.detail)) {
     const first = error.detail[0] as { msg?: unknown } | undefined
     if (typeof first?.msg === 'string') return first.msg

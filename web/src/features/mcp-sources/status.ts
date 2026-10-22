@@ -1,7 +1,12 @@
 import type { MCPSource } from './types'
 
 export type SourceStatusKind =
-  'ready' | 'per-user' | 'needs-auth' | 'needs-setup' | 'url-refused' | 'disabled'
+  | 'ready'
+  | 'per-user'
+  | 'needs-auth'
+  | 'needs-setup'
+  | 'url-refused'
+  | 'disabled'
 
 export interface SourceStatus {
   kind: SourceStatusKind

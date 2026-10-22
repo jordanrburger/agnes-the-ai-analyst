@@ -4,7 +4,12 @@ export type Decision = components['schemas']['CompanyDecisionOut']
 export type DecisionList = components['schemas']['CompanyDecisionListOut']
 export type DecisionInput = components['schemas']['CompanyDecisionIn']
 export type DecisionStatusFilter =
-  'active' | 'pending' | 'superseded' | 'retired' | 'rejected' | 'all'
+  | 'active'
+  | 'pending'
+  | 'superseded'
+  | 'retired'
+  | 'rejected'
+  | 'all'
 
 export interface DecisionSearch {
   status?: 'pending' | 'all'

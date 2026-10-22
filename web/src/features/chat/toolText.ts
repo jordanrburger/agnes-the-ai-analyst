@@ -2,7 +2,9 @@ import type { JsonValue } from '../../api/chatFrames'
 import { maskSecrets, maskSecretText } from './secretMask'
 
 export type ResultView =
-  { kind: 'none' } | { kind: 'text'; text: string } | { kind: 'table'; markdown: string }
+  | { kind: 'none' }
+  | { kind: 'text'; text: string }
+  | { kind: 'table'; markdown: string }
 
 const isRecord = (value: JsonValue): value is Record<string, JsonValue> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)

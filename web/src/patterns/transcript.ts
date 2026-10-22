@@ -36,7 +36,9 @@ export interface TranscriptToolResultEvent extends TranscriptEventBase {
 }
 
 export type TranscriptEvent =
-  TranscriptTextEvent | TranscriptToolUseEvent | TranscriptToolResultEvent
+  | TranscriptTextEvent
+  | TranscriptToolUseEvent
+  | TranscriptToolResultEvent
 
 export interface TextCard {
   group: 'text'

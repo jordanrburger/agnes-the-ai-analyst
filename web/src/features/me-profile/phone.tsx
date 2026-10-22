@@ -181,7 +181,10 @@ function QueryPart<T>({
 }
 
 type Pending =
-  { kind: 'number'; item: PhoneNumber } | { kind: 'call'; item: PhoneCall } | { kind: 'pin' } | null
+  | { kind: 'number'; item: PhoneNumber }
+  | { kind: 'call'; item: PhoneCall }
+  | { kind: 'pin' }
+  | null
 
 export function PhoneBody({
   api,

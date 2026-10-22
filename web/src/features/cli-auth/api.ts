@@ -8,7 +8,9 @@ export type LoopbackRequest = {
 } & ({ port: number; redirect?: undefined } | { redirect: 'ios'; port?: undefined })
 
 export type LoopbackParse =
-  { kind: 'ready'; request: LoopbackRequest } | { kind: 'outdated-client' } | { kind: 'invalid' }
+  | { kind: 'ready'; request: LoopbackRequest }
+  | { kind: 'outdated-client' }
+  | { kind: 'invalid' }
 
 export function cliAuthApi(api: ApiClient) {
   return {

@@ -150,7 +150,7 @@ export function usePendingAcks({
 
   const flush = useCallback(
     (keepalive = false) => {
-      for (const { ack } of [...live.current.values()]) send(ack, keepalive)
+      for (const { ack } of Array.from(live.current.values())) send(ack, keepalive)
     },
     [send],
   )

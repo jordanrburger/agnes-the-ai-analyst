@@ -56,7 +56,10 @@ const ICON_RULES: readonly (readonly [RegExp, IconComponent])[] = [
 ]
 
 function fold(text: string): string {
-  return text.normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase()
+  return text
+    .normalize('NFKD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
 }
 
 export function iconFor(name: string, slug: string, description?: string | null) {

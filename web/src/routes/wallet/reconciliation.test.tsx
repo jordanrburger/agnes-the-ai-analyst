@@ -136,7 +136,9 @@ describe('reconciliation', () => {
     const now = await screen.findByRole('region', { name: 'Now' })
     const difference = within(now).getByText('Unreconciled difference').closest('div')
     expect(difference).not.toBeNull()
-    expect(within(difference as HTMLElement).getByText(/Unknown \(chain unavailable\)/))
+    expect(
+      within(difference as HTMLElement).getByText(/Unknown \(chain unavailable\)/),
+    ).toBeInTheDocument()
     expect(within(now).queryByText('$0')).toBeNull()
     expect(within(now).queryByText('$3.00')).toBeNull()
   })

@@ -31,7 +31,14 @@ export const CLOSE = {
 } as const
 
 export type StreamPhase =
-  'idle' | 'connecting' | 'open' | 'reconnecting' | 'quiescing' | 'failed' | 'closed' | 'readOnly'
+  | 'idle'
+  | 'connecting'
+  | 'open'
+  | 'reconnecting'
+  | 'quiescing'
+  | 'failed'
+  | 'closed'
+  | 'readOnly'
 
 export interface StreamStatus {
   phase: StreamPhase
@@ -76,7 +83,12 @@ export interface StreamDeps {
 }
 
 export type CloseAction =
-  'rejected' | 'shutting_down' | 'read_only' | 'quiesce_retry' | 'final' | 'reconnect'
+  | 'rejected'
+  | 'shutting_down'
+  | 'read_only'
+  | 'quiesce_retry'
+  | 'final'
+  | 'reconnect'
 
 export const closeAction = (code: number, reason: string, readOnly: boolean): CloseAction => {
   if (readOnly || reason === 'session_plugins_changed') return 'read_only'

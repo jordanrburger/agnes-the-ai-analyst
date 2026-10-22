@@ -50,7 +50,8 @@ export interface ChatNotice {
 }
 
 export type TranscriptItem =
-  { kind: 'message'; message: ChatMessage } | { kind: 'notice'; notice: ChatNotice }
+  | { kind: 'message'; message: ChatMessage }
+  | { kind: 'notice'; notice: ChatNotice }
 
 export type ActivityKind = 'starting' | 'thinking' | 'compacting' | 'tool_input'
 

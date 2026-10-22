@@ -34,7 +34,8 @@ export function digestsApi(api: ApiClient) {
     collections: async (): Promise<Collection[]> => {
       // /api/collections has no response model yet; the legacy page reads .items the same way.
       const body = (await unwrap(api.GET('/api/collections'))) as
-        { items?: Collection[] } | undefined
+        | { items?: Collection[] }
+        | undefined
       return body?.items ?? []
     },
   }

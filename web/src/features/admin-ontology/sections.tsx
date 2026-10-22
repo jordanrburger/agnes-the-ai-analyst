@@ -79,7 +79,7 @@ export function textToAttrs(
     const [rawName, rawType] = part.split(':')
     const name = rawName?.trim()
     if (!name) continue
-    attrs[name] = { ...(before[name] ?? {}), type: rawType?.trim() || 'string' }
+    attrs[name] = { ...before[name], type: rawType?.trim() || 'string' }
   }
   return attrs
 }

@@ -1,7 +1,8 @@
 import type { MessagePart, ToolPart } from './model'
 
 export type Segment =
-  { kind: 'text'; key: string; text: string } | { kind: 'steps'; key: string; parts: ToolPart[] }
+  | { kind: 'text'; key: string; text: string }
+  | { kind: 'steps'; key: string; parts: ToolPart[] }
 
 export const segmentsOf = (parts: readonly MessagePart[]): Segment[] =>
   parts.reduce<Segment[]>((out, part, index) => {
