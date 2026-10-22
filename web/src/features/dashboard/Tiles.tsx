@@ -308,6 +308,7 @@ function AddTileDialog({
 }) {
   const queryClient = useQueryClient()
   const [term, setTerm] = useState('')
+  const [handing, setHanding] = useState<string | null>(null)
   const candidates = useQuery({
     queryKey: CANDIDATES_KEY,
     queryFn: client.candidates,
@@ -344,8 +345,8 @@ function AddTileDialog({
         title={subject ? `Ask ${brand} to track “${subject}”…` : `Ask ${brand} to track a number…`}
         sub="Describe it and it gets built with live data you can pin here"
         onClick={() => {
+          setHanding(subject ? `Track ${subject} for me` : 'Track  for me')
           onClose()
-          onTrack(subject ? `Track ${subject} for me` : 'Track  for me')
         }}
       />
     ) : null
@@ -355,6 +356,14 @@ function AddTileDialog({
       title="Add a number to Home"
       size="large"
       onDismiss={onClose}
+      handOff={
+        handing !== null && onTrack
+          ? () => {
+              onTrack(handing)
+              setHanding(null)
+            }
+          : null
+      }
       body={
         full
           ? 'Home holds 8 numbers. Remove one to add another.'
