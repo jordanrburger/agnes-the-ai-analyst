@@ -58,6 +58,7 @@ export interface KnowledgeMapProps {
   expandable?: boolean
   bare?: boolean
   loading?: boolean
+  failed?: string
 }
 
 const GROUP_PALETTE: readonly IdentityName[] = [
@@ -159,6 +160,7 @@ export function KnowledgeMap({
   expandable = false,
   bare = false,
   loading = false,
+  failed,
 }: KnowledgeMapProps) {
   const env = useMotionEnv()
   const still = env.reduced || !env.look
@@ -353,48 +355,52 @@ export function KnowledgeMap({
 
   const top = ranked.slice(0, 24)
   const canvas = (
-    <div
-      ref={frame}
-      className="knowledge-map__canvas"
-      style={{ height: shownHeight }}
-      role="img"
-      aria-label={label}
-      data-pointer={hover ? 'node' : undefined}
-    >
-      {loading ? (
-        <StateView state="loading" message={label} />
-      ) : width > 0 ? (
-        <Suspense fallback={<StateView state="loading" message={label} />}>
-          <ForceGraph2D
-            ref={graph}
-            graphData={data}
-            width={width}
-            height={shownHeight}
-            backgroundColor="rgba(0,0,0,0)"
-            nodeId="id"
-            nodeCanvasObject={paintNode}
-            nodePointerAreaPaint={paintArea}
-            onRenderFramePost={paintLabels}
-            linkColor={(link) => (linkTouches(link) ? ink.muted : ink.line)}
-            linkWidth={(link) => (linkTouches(link) ? 1.6 : 0.6)}
-            linkDirectionalParticles={(link) => (!still && linkTouches(link) ? 2 : 0)}
-            linkDirectionalParticleWidth={2.2}
-            linkDirectionalParticleColor={() => ink.muted}
-            warmupTicks={still ? 200 : 120}
-            cooldownTicks={still ? 0 : 80}
-            d3VelocityDecay={0.32}
-            enableNodeDrag={!still}
-            onNodeHover={(node) => setHover(node ? String(node.id) : null)}
-            onNodeClick={(node) => onSelect?.(String(node.id))}
-            onBackgroundClick={() => onSelect?.(null)}
-            onEngineStop={() => {
-              if (fitted.current) return
-              fitted.current = true
-              graph.current?.zoomToFit(still ? 0 : 600, 28)
-            }}
-          />
-        </Suspense>
-      ) : null}
+    <>
+      <div
+        ref={frame}
+        className="knowledge-map__canvas"
+        style={{ height: shownHeight }}
+        role="img"
+        aria-label={label}
+        data-pointer={hover ? 'node' : undefined}
+      >
+        {failed ? (
+          <StateView state="failed" message={failed} />
+        ) : loading ? (
+          <StateView state="loading" message={label} />
+        ) : width > 0 ? (
+          <Suspense fallback={<StateView state="loading" message={label} />}>
+            <ForceGraph2D
+              ref={graph}
+              graphData={data}
+              width={width}
+              height={shownHeight}
+              backgroundColor="rgba(0,0,0,0)"
+              nodeId="id"
+              nodeCanvasObject={paintNode}
+              nodePointerAreaPaint={paintArea}
+              onRenderFramePost={paintLabels}
+              linkColor={(link) => (linkTouches(link) ? ink.muted : ink.line)}
+              linkWidth={(link) => (linkTouches(link) ? 1.6 : 0.6)}
+              linkDirectionalParticles={(link) => (!still && linkTouches(link) ? 2 : 0)}
+              linkDirectionalParticleWidth={2.2}
+              linkDirectionalParticleColor={() => ink.muted}
+              warmupTicks={still ? 200 : 120}
+              cooldownTicks={still ? 0 : 80}
+              d3VelocityDecay={0.32}
+              enableNodeDrag={!still}
+              onNodeHover={(node) => setHover(node ? String(node.id) : null)}
+              onNodeClick={(node) => onSelect?.(String(node.id))}
+              onBackgroundClick={() => onSelect?.(null)}
+              onEngineStop={() => {
+                if (fitted.current) return
+                fitted.current = true
+                graph.current?.zoomToFit(still ? 0 : 600, 28)
+              }}
+            />
+          </Suspense>
+        ) : null}
+      </div>
       {onSelect && top.length > 0 && (
         <ul className="tw:sr-only">
           {top.map((node) => (
@@ -406,7 +412,7 @@ export function KnowledgeMap({
           ))}
         </ul>
       )}
-    </div>
+    </>
   )
 
   if (bare) return <div className="knowledge-map knowledge-map--bare">{canvas}</div>

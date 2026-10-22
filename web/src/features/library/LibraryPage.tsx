@@ -631,10 +631,14 @@ export function useLibraryPage({
   const overview = knowledge.overview.data
   const selectEntity = (id: string | null) => change({ entity: id ?? undefined, sel: undefined })
   const knowledgeCard =
-    knowledgeOn && overview && overview.nodes.length > 0 && slice === null && !narrowed ? (
+    knowledgeOn &&
+    (overview === undefined || overview.nodes.length > 0) &&
+    slice === null &&
+    !narrowed ? (
       <KnowledgeMapCard
         brand={brand}
         overview={overview}
+        failed={knowledge.overview.isError}
         selectedId={search.entity ?? null}
         onSelect={selectEntity}
       />
@@ -833,6 +837,7 @@ export function useLibraryPage({
             overview,
             neighbourhood: knowledge.neighbourhood.data,
             neighbourhoodPending: knowledge.neighbourhood.isPending,
+            neighbourhoodFailed: knowledge.neighbourhood.isError,
             groups: overview?.groups ?? [],
             fileHref: (corpusId, fileId) => {
               const slug = folderSlugs.get(corpusId)

@@ -55,25 +55,37 @@ export function useKnowledge(api: ApiClient, enabled: boolean, entityId: string 
 export function KnowledgeMapCard({
   brand,
   overview,
+  failed,
   selectedId,
   onSelect,
 }: {
   brand: string
-  overview: KnowledgeOverview
+  overview: KnowledgeOverview | undefined
+  failed: boolean
   selectedId: string | null
   onSelect: (id: string | null) => void
 }) {
   return (
     <KnowledgeMap
       title={`What ${brand} knows`}
-      meta={`${fmt.format(overview.total)} entities and ${fmt.format(overview.relationships)} relationships found in the documents you can read. Pick one to see where it comes from.`}
-      label={`Map of what ${brand} knows: ${overview.groups
-        .slice(0, 4)
-        .map((g) => `${g.count} ${g.label.toLowerCase()}`)
-        .join(', ')}`}
-      nodes={overview.nodes}
-      links={overview.links}
-      groups={overview.groups}
+      meta={
+        overview
+          ? `${fmt.format(overview.total)} entities and ${fmt.format(overview.relationships)} relationships found in the documents you can read. Pick one to see where it comes from.`
+          : 'Entities and relationships found in the documents you can read.'
+      }
+      label={
+        overview
+          ? `Map of what ${brand} knows: ${overview.groups
+              .slice(0, 4)
+              .map((g) => `${g.count} ${g.label.toLowerCase()}`)
+              .join(', ')}`
+          : `Loading the map of what ${brand} knows`
+      }
+      loading={!overview && !failed}
+      failed={failed ? 'The map could not be loaded. Reload the page to try again.' : undefined}
+      nodes={overview?.nodes ?? []}
+      links={overview?.links ?? []}
+      groups={overview?.groups ?? []}
       selectedId={selectedId}
       onSelect={onSelect}
       height={340}
@@ -97,6 +109,7 @@ interface KnowledgeAsideArgs {
     | { subjects: Map<string, GraphSubject>; edges: { src: string; dst: string; type: string }[] }
     | undefined
   neighbourhoodPending: boolean
+  neighbourhoodFailed: boolean
   groups: readonly KnowledgeMapGroup[]
   fileHref: (corpusId: string, fileId: string) => string | undefined
   onSelect: (id: string | null) => void
@@ -138,6 +151,7 @@ function EntityBody({
   client,
   neighbourhood,
   neighbourhoodPending,
+  neighbourhoodFailed,
   groups,
   fileHref,
   onSelect,
@@ -204,6 +218,11 @@ function EntityBody({
       >
         {neighbourhoodPending ? (
           <StateView state="loading" message="Loading connections" />
+        ) : neighbourhoodFailed ? (
+          <StateView
+            state="failed"
+            message="Its connections could not be loaded. Close and reopen to try again."
+          />
         ) : connections.length === 0 ? (
           <StateView state="empty" message="Nothing you can read connects to it yet." />
         ) : (
