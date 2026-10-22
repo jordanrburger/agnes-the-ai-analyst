@@ -165,6 +165,14 @@ class TestTelegramRepository:
         assert link is not None
         assert link["chat_id"] == 12345
 
+    def test_chat_belongs_to_one_account(self, db_conn):
+        from src.repositories.notifications import TelegramRepository
+        repo = TelegramRepository(db_conn)
+        repo.link_user("u1", chat_id=555)
+        repo.link_user("u2", chat_id=555)
+        assert repo.get_link("u1") is None
+        assert repo.get_by_chat_id(555)["user_id"] == "u2"
+
     def test_unlink(self, db_conn):
         from src.repositories.notifications import TelegramRepository
         repo = TelegramRepository(db_conn)

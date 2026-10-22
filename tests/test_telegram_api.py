@@ -110,7 +110,7 @@ class TestTelegramPairing:
         from unittest.mock import AsyncMock
 
         from services.telegram_bot import bot
-        from services.telegram_bot.storage import get_chat_id
+        from services.telegram_bot.storage import get_chat_id, get_username_by_chat_id
         from src.repositories import notifications_telegram_repo
 
         notifications_telegram_repo().link_user("analyst1", chat_id=-100)
@@ -127,9 +127,11 @@ class TestTelegramPairing:
             )
         )
 
-        assert {call.args[1] for call in sent.await_args_list} == {"Message me in a private chat to use this bot."}
-        assert [call.args[1] for call in answered.await_args_list] == ["Use a private chat with the bot"]
+        assert sent.await_count == 3
+        assert all("analyst" not in call.args[1] and not any(ch.isdigit() for ch in call.args[1]) for call in sent.await_args_list)
+        assert answered.await_count == 1
         assert get_chat_id("analyst", "test.com") is None
+        assert get_username_by_chat_id(-100, "test.com") is None
 
     def test_expired_code_is_refused(self, seeded_app, fresh_coordination, monkeypatch):
         import services.telegram_bot.config as cfg

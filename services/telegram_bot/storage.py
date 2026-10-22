@@ -46,6 +46,8 @@ def get_chat_id(username: str, domain_suffix: str) -> int | None:
 def get_username_by_chat_id(chat_id: int, domain_suffix: str) -> str | None:
     from src.repositories import notifications_telegram_repo, users_repo
 
+    if chat_id <= 0:
+        return None
     link = notifications_telegram_repo().get_by_chat_id(chat_id)
     if not link:
         return None
