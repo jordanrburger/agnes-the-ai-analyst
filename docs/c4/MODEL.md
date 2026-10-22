@@ -2982,7 +2982,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `dataMigrate` DuckDB-to-Postgres copy — Copies its rows into Postgres [SQL]
   - ← `oneShotExtract` One-shot extract — Registered keboola rows, the vault storage token when the environment has none, sync_state [SQL]
   - ← `telegramBot` Telegram bot — Resolves users and writes audit rows [SQL]
-  - ← `nativeRuntimeHost` Native runtime host operations — Verifies conversation revisions and backup restoration before provider switching [SQL]
+  - ← `nativeRuntimeHost` Native runtime host operations — Verifies conversation revisions and backup restoration [SQL]
   - ← `apiAppFactory` App factory and process roles — Polls process_restart_requests and signals the addressed process [SQL]
   - ← `apiConfig` Runtime configuration, switches and secrets — Fernet-encrypted system_secrets rows; first-boot seed of source_connections [SQL]
   - ← `apiMiddleware` HTTP middleware — Writes the route's declared audit action when the handler wrote none [SQL]
@@ -3191,7 +3191,7 @@ Operator-invoked portable migration with quiescence, verified backups, complete 
 
 - Uses:
   - → `stateDisk` Instance data disk — Reads the admin-selected runtime settings and imports verified conversation workspaces [File]
-  - → `appState` App state — Verifies conversation revisions and backup restoration before provider switching [SQL]
+  - → `appState` App state — Verifies conversation revisions and backup restoration [SQL]
   - → `appsRunner` apps-runner — Recreates the pinned runner as part of the selected host topology [Docker socket]
   - → `kaiAgent` kai-agent engine — Stops the old engine and disables restart on native cutover; restores its preserved topology on rollback [Docker socket]
 
