@@ -456,11 +456,7 @@ function LlmCostTable({ api, window }: { api: ApiClient; window: LlmWindow }) {
 }
 
 function lastActive(row: QuietMember): string | null {
-  const times = [row.last_cli_use_at, row.last_upload_at].filter((at): at is string => Boolean(at))
-  return times.reduce<string | null>(
-    (latest, at) => (latest === null || Date.parse(at) > Date.parse(latest) ? at : latest),
-    null,
-  )
+  return row.last_upload_at ?? null
 }
 
 const QUIET_COLUMNS: Column<QuietMember>[] = [
@@ -508,11 +504,11 @@ function quietSection(quiet: QuietTelemetry): DetailSection {
   return {
     id: 'quiet',
     title: 'Telemetry gone quiet',
-    meta: `Active in the last ${quiet.quiet_after_hours} hours, but no Claude Code or Codex telemetry arrived · ${quiet.members.length} of ${quiet.token_holders} people with a telemetry token`,
+    meta: `Sessions uploaded in the last ${quiet.quiet_after_hours} hours, but no Claude Code or Codex telemetry arrived · ${quiet.members.length} of ${quiet.token_holders} people with a telemetry token`,
     body: <QuietTable quiet={quiet} />,
     footer: (
       <>
-        Active: their CLI token was used or a session transcript was uploaded. Also:{' '}
+        Active: a Claude Code or Codex session transcript was uploaded; CLI use alone does not count. Also:{' '}
         <code>agnes admin telemetry quiet</code>.
       </>
     ),

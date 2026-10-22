@@ -764,7 +764,7 @@ An instance setting naming the groups whose members' coding-agent sessions must 
 _Avoid_: mandatory telemetry, forced telemetry, telemetry enforcement
 
 **Quiet Telemetry**:
-A person who holds a telemetry token and was active on the instance within the quiet window (their CLI token used or a session uploaded), but from whom no telemetry arrived in it. Shown to admins as "Telemetry gone quiet" and to the person in `agnes telemetry status`.
+A person who holds a telemetry token and had a Claude Code or Codex session uploaded within the quiet window, but from whom no telemetry arrived in it. Shown to admins as "Telemetry gone quiet" and to the person in `agnes telemetry status`.
 _Avoid_: stale telemetry (that is a Required Telemetry member with no session in N days), silent telemetry, dead telemetry
 
 **Merged Session**:

@@ -41,7 +41,6 @@ beforeEach(() => {
                 name: 'Dana Novak',
                 token_minted_at: '2026-09-01T08:00:00Z',
                 last_received_at: null,
-                last_cli_use_at: '2026-10-22T08:00:00Z',
                 last_upload_at: '2026-10-22T09:00:00Z',
               },
             ],

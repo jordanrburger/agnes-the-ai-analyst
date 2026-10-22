@@ -3632,7 +3632,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": 24,
             "hint": (
                 "Window (1-720 hours) for quiet telemetry: a person whose telemetry token is older than this, "
-                "who used Agnes within it (their CLI token was used or a session uploaded) and from whom no "
+                "who had a Claude Code or Codex session uploaded within it and from whom no "
                 "session telemetry arrived within it is listed as gone quiet. Needs the quiet_telemetry switch. "
                 "Read on every call."
             ),

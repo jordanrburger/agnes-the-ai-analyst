@@ -95,7 +95,6 @@ class QuietMemberRow(BaseModel):
     name: str | None
     token_minted_at: datetime
     last_received_at: datetime | None
-    last_cli_use_at: datetime | None
     last_upload_at: datetime | None
 
 
@@ -176,7 +175,7 @@ def required_telemetry(
 
 @router.get("/quiet", response_model=QuietTelemetryResponse, dependencies=[Depends(require_quiet_telemetry)])
 def quiet_telemetry(admin: dict = Depends(require_admin)) -> dict:
-    """People whose session telemetry went quiet: they hold a telemetry token minted more than `quiet_after_hours` ago (`session_telemetry.quiet_after_hours`, 24 by default), were active within that window (`last_cli_use_at`, their CLI or general token used; `last_upload_at`, a session transcript uploaded in the window) and no telemetry for any of their sessions arrived in it (`last_received_at`, `null` when none ever did). `token_holders` counts every active person with a telemetry token. Answers 404 while the quiet telemetry switch is off."""
+    """People whose session telemetry went quiet: they hold a telemetry token minted more than `quiet_after_hours` ago (`session_telemetry.quiet_after_hours`, 24 by default), had a Claude Code or Codex session uploaded within that window (`last_upload_at`, by `agnes push` or the session-start `agnes update`) and no telemetry for any of their sessions arrived in it (`last_received_at`, `null` when none ever did). `token_holders` counts every active person with a telemetry token. Answers 404 while the quiet telemetry switch is off."""
     from src.session_telemetry.quiet import reception
 
     result = reception()

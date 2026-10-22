@@ -10,7 +10,6 @@ from src.repositories import client_sessions_repo
 
 DEFAULT_QUIET_AFTER_HOURS = 24
 MAX_QUIET_AFTER_HOURS = 720
-ACTIVITY_TOKEN_SCOPES = ("cli-login", "general", "bootstrap-analyst")
 
 
 @dataclass(frozen=True)
@@ -43,7 +42,8 @@ def is_quiet(row: dict, cutoff: datetime) -> bool:
     received = row.get("last_received_at")
     if received is not None and received >= cutoff:
         return False
-    return any(at is not None and at >= cutoff for at in (row.get("last_cli_use_at"), row.get("last_upload_at")))
+    uploaded = row.get("last_upload_at")
+    return uploaded is not None and uploaded >= cutoff
 
 
 def reception(user_ids: Sequence[str] | None = None, *, now: datetime | None = None) -> Reception:
@@ -54,7 +54,6 @@ def reception(user_ids: Sequence[str] | None = None, *, now: datetime | None = N
         since=cutoff,
         now=at,
         telemetry_scope=TELEMETRY_SCOPE,
-        person_scopes=ACTIVITY_TOKEN_SCOPES,
         user_ids=user_ids,
     )
     for row in rows:

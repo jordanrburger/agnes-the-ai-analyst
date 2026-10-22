@@ -67335,18 +67335,6 @@
             "title": "Email",
             "type": "string"
           },
-          "last_cli_use_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Last Cli Use At"
-          },
           "last_received_at": {
             "anyOf": [
               {
@@ -67398,7 +67386,6 @@
           "name",
           "token_minted_at",
           "last_received_at",
-          "last_cli_use_at",
           "last_upload_at"
         ],
         "title": "QuietMemberRow",
@@ -133856,7 +133843,7 @@
     },
     "/api/admin/telemetry/quiet": {
       "get": {
-        "description": "People whose session telemetry went quiet: they hold a telemetry token minted more than `quiet_after_hours` ago (`session_telemetry.quiet_after_hours`, 24 by default), were active within that window (`last_cli_use_at`, their CLI or general token used; `last_upload_at`, a session transcript uploaded in the window) and no telemetry for any of their sessions arrived in it (`last_received_at`, `null` when none ever did). `token_holders` counts every active person with a telemetry token. Answers 404 while the quiet telemetry switch is off.",
+        "description": "People whose session telemetry went quiet: they hold a telemetry token minted more than `quiet_after_hours` ago (`session_telemetry.quiet_after_hours`, 24 by default), had a Claude Code or Codex session uploaded within that window (`last_upload_at`, by `agnes push` or the session-start `agnes update`) and no telemetry for any of their sessions arrived in it (`last_received_at`, `null` when none ever did). `token_holders` counts every active person with a telemetry token. Answers 404 while the quiet telemetry switch is off.",
         "operationId": "quiet_telemetry_api_admin_telemetry_quiet_get",
         "parameters": [
           {
@@ -165090,7 +165077,7 @@
     },
     "/api/me/telemetry": {
       "get": {
-        "description": "When session telemetry from your account last reached this server (`last_received_at`, `null` when it never did) and whether it went quiet: you hold a telemetry token minted more than `quiet_after_hours` ago, you used Agnes in that time (your CLI token was used or a session uploaded) and none of your Claude Code or Codex telemetry arrived in it. `agnes telemetry status` prints it. Answers 404 while the quiet telemetry switch is off.",
+        "description": "When session telemetry from your account last reached this server (`last_received_at`, `null` when it never did) and whether it went quiet: you hold a telemetry token minted more than `quiet_after_hours` ago, a Claude Code or Codex session of yours was uploaded in that time and none of your telemetry arrived in it. Using the CLI, this check included, does not count. `agnes telemetry status` prints it. Answers 404 while the quiet telemetry switch is off.",
         "operationId": "get_my_telemetry_api_me_telemetry_get",
         "parameters": [
           {

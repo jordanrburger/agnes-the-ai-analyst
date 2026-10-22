@@ -298,8 +298,6 @@ _RECEPTION_SELECT = (
     "and (t.expires_at is null or t.expires_at > :now) group by t.user_id) "
     "select u.id as user_id, u.email, u.name, k.token_minted_at, "
     "(select max(s.last_telemetry_at) from client_sessions s where s.owner_user_id = u.id) as last_received_at, "
-    "(select max(p.last_used_at) from personal_access_tokens p where p.user_id = u.id and p.agent_id is null "
-    "and (p.scopes is null or p.scopes = any(cast(:person_scopes as text[])))) as last_cli_use_at, "
     "(select max(a.timestamp) from audit_log a where a.user_id = u.id and a.action = 'session.upload' "
     "and a.timestamp >= :since) as last_upload_at "
     "from users u left join tokens k on k.user_id = u.id "
@@ -1113,14 +1111,12 @@ class ClientSessionsPgRepository:
         since: datetime,
         now: datetime,
         telemetry_scope: str,
-        person_scopes: Sequence[str],
         user_ids: Sequence[str] | None = None,
     ) -> list[dict]:
         params: dict[str, Any] = {
             "since": since,
             "now": now,
             "scope": telemetry_scope,
-            "person_scopes": list(person_scopes),
         }
         statement = _RECEPTION_OF_HOLDERS
         if user_ids is not None:

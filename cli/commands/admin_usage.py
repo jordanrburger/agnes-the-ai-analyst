@@ -834,11 +834,10 @@ def required(
 
 @app.command("quiet", rich_help_panel=_SECTION_SESSIONS)
 def quiet(as_json: bool = typer.Option(False, "--json", help="Emit raw JSON instead of a list.")):
-    """Show who used Agnes recently but whose session telemetry stopped arriving.
+    """Show whose sessions arrive but whose session telemetry stopped arriving.
 
-    People with a telemetry token who used Agnes within the quiet window (their CLI
-    token was used or a session was uploaded) while none of their Claude Code or
-    Codex telemetry arrived in it. The window is session_telemetry.quiet_after_hours.
+    People with a telemetry token who had a Claude Code or Codex session uploaded
+    within the quiet window while none of their telemetry arrived in it. The window is session_telemetry.quiet_after_hours.
     """
     resp = api_get("/api/admin/telemetry/quiet")
     if resp.status_code == 404:
@@ -851,13 +850,13 @@ def quiet(as_json: bool = typer.Option(False, "--json", help="Emit raw JSON inst
         return
     hours = data["quiet_after_hours"]
     typer.echo(
-        f"telemetry token holders: {data['token_holders']}, gone quiet (active, no telemetry in {hours} h): "
+        f"telemetry token holders: {data['token_holders']}, gone quiet (sessions uploaded, no telemetry in {hours} h): "
         f"{len(data['members'])}"
     )
     for member in data["members"]:
-        active = max((at for at in (member["last_cli_use_at"], member["last_upload_at"]) if at), default="unknown")
+        active = member["last_upload_at"] or "unknown"
         typer.echo(
-            f"! {member['email']:<40} last received {member['last_received_at'] or 'never'}  last active {active}"
+            f"! {member['email']:<40} last received {member['last_received_at'] or 'never'}  last session uploaded {active}"
         )
 
 

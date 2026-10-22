@@ -2078,8 +2078,8 @@ SWITCHES: tuple[Switch, ...] = (
         editable=True,
         description=(
             "Quiet telemetry: a person who holds a telemetry token older than "
-            "`session_telemetry.quiet_after_hours` (24 by default), used Agnes in that time (their CLI "
-            "token was used or a session was uploaded) and from whom no session telemetry arrived in it is "
+            "`session_telemetry.quiet_after_hours` (24 by default), had a Claude Code or Codex session "
+            "uploaded in that time and from whom no session telemetry arrived in it is "
             "listed on the Telemetry admin page, by `agnes admin telemetry quiet` and the MCP tool "
             "`admin_telemetry_quiet`; the person sees when their telemetry last arrived in "
             "`agnes telemetry status` and the MCP tool `telemetry_status`. Off: `GET /api/admin/telemetry/quiet` "

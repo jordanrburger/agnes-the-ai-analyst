@@ -207,15 +207,16 @@ def test_quiet_lists_people_and_says_when_switched_off(monkeypatch):
                 "name": None,
                 "token_minted_at": "2026-10-01T00:00:00Z",
                 "last_received_at": None,
-                "last_cli_use_at": "2026-10-22T08:00:00Z",
-                "last_upload_at": None,
+                "last_upload_at": "2026-10-22T08:00:00Z",
             }
         ],
     }
     monkeypatch.setattr(mod, "api_get", lambda path, **kw: _Resp(200, body))
     out = _plain(runner.invoke(app, ["admin", "telemetry", "quiet"]).output)
-    assert "telemetry token holders: 3, gone quiet (active, no telemetry in 24 h): 1" in out
-    assert "a@example.com" in out and "last received never" in out and "last active 2026-10-22T08:00:00Z" in out
+    assert "telemetry token holders: 3, gone quiet (sessions uploaded, no telemetry in 24 h): 1" in out
+    assert (
+        "a@example.com" in out and "last received never" in out and "last session uploaded 2026-10-22T08:00:00Z" in out
+    )
     monkeypatch.setattr(mod, "api_get", lambda path, **kw: _Resp(404, {"detail": {"code": "quiet_telemetry_disabled"}}))
     r = runner.invoke(app, ["admin", "telemetry", "quiet"])
     assert r.exit_code == 1 and "not switched on" in _plain(r.output)

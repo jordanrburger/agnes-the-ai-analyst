@@ -979,10 +979,10 @@ nothing, for example when the helper that adds their token to Claude Code's
 requests cannot start on their machine. With the `quiet_telemetry` switch on
 in [Instance settings](/admin/server-config), the
 [Telemetry](/admin/telemetry) page shows a **Telemetry gone quiet** section:
-everyone who holds a telemetry token minted before the quiet window, was
-active within it (their CLI token was used or a session transcript was
-uploaded) and from whom no telemetry arrived in it, with when their telemetry
-last arrived (Never when it never did) and when they were last active. The
+everyone who holds a telemetry token minted before the quiet window, had a
+Claude Code or Codex session uploaded within it and from whom no telemetry
+arrived in it, with when their telemetry last arrived (Never when it never did)
+and when their last session was uploaded. Using the CLI alone does not count. The
 window is 24 hours; change it with `session_telemetry.quiet_after_hours`.
 The person sees the same in `agnes telemetry status`, with what to check.
 

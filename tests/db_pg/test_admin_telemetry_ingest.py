@@ -200,7 +200,7 @@ def test_quiet_lists_an_active_person_whose_telemetry_stopped_until_it_arrives(e
     from datetime import UTC, datetime, timedelta
 
     from app import switches
-    from src.repositories import access_token_repo
+    from src.repositories import access_token_repo, audit_repo
 
     client, admin_token = env
     admin = {"Authorization": f"Bearer {admin_token}"}
@@ -220,8 +220,11 @@ def test_quiet_lists_an_active_person_whose_telemetry_stopped_until_it_arrives(e
             {"at": datetime.now(UTC) - timedelta(hours=48)},
         )
     tokens.mark_used("cli1")
+    assert client.get("/api/me/telemetry", headers=person).json()["quiet"] is False
     body = client.get("/api/admin/telemetry/quiet", headers=admin).json()
-    assert body["quiet_after_hours"] == 24 and body["token_holders"] == 1
+    assert body["quiet_after_hours"] == 24 and body["token_holders"] == 1 and body["members"] == []
+    audit_repo().log(user_id="analyst1", action="session.upload", resource="session:s1", params={})
+    body = client.get("/api/admin/telemetry/quiet", headers=admin).json()
     assert [(m["email"], m["last_received_at"]) for m in body["members"]] == [("analyst@test.com", None)]
     mine = client.get("/api/me/telemetry", headers=person).json()
     assert mine["telemetry_token"] is True and mine["quiet"] is True and mine["last_received_at"] is None

@@ -377,7 +377,7 @@ def status(as_json: bool = typer.Option(False, "--json", help="Emit a single JSO
         if info["quiet"]:
             typer.echo(
                 f"warning: no session telemetry from you reached the server in the last {info['quiet_after_hours']} "
-                "hours, although you used Agnes in that time. If you used Claude Code or Codex, their telemetry is "
+                "hours, although sessions of yours were uploaded in that time, so Claude Code or Codex telemetry is "
                 "not getting through: run `agnes telemetry headers`, which must print an Authorization header, "
                 "then `agnes telemetry enable`, and restart Claude Code and Codex."
             )

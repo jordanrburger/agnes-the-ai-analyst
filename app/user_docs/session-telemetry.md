@@ -60,15 +60,14 @@ arrived and prints `last received: <time>`, or `last received: never` when
 none has.
 
 If you hold a telemetry token older than the quiet window (24 hours unless
-your administrator changed it), you used {{ brand }} in that window (your CLI
-token was used or a session was uploaded) and no telemetry from you arrived in
-it, the status also prints a warning, and your administrators see you under
-**Telemetry gone quiet**. If you used Claude Code or Codex in that time, their
-telemetry is not getting through. Run `agnes telemetry headers`: it must print
+your administrator changed it), a Claude Code or Codex session of yours was
+uploaded in that window and no telemetry from you arrived in it, the status
+also prints a warning, and your administrators see you under **Telemetry gone
+quiet**. Their telemetry is not getting through. Run `agnes telemetry headers`: it must print
 an `Authorization` header, and an error there is why Claude Code sends
 nothing. Fix that, run `agnes telemetry enable` and restart Claude Code and
-Codex. If you only used the CLI, without Claude Code or Codex, nothing is
-wrong: the warning clears once telemetry from them arrives again.
+Codex. The warning clears once telemetry from them arrives again. Using the
+CLI alone, this status check included, never counts.
 
 ## What is sent
 
