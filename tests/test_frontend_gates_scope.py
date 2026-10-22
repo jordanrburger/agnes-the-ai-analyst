@@ -92,6 +92,9 @@ def repo(tmp_path: Path) -> Repo:
             "def shared(request):\n"
             '    return templates.TemplateResponse(request, "shared.html")\n'
         ),
+        "src/engine.py": "def run():\n    return 1\n",
+        "app/api/models.py": "class Group(BaseModel):\n    name: str\n",
+        "app/services/mailer.py": 'def body():\n    return render("digest.html")\n',
         OPENAPI: _openapi("after"),
     }
     for rel, text in sources.items():
@@ -142,7 +145,17 @@ def repo(tmp_path: Path) -> Repo:
         pytest.param(["web/src/routes/ungated.tsx"], "all", set(), id="route-without-a-gate-record-runs-everything"),
         pytest.param(["web/src/patterns/index.ts"], "all", set(), id="shared-pattern-runs-everything"),
         pytest.param(["web/src/islands/rail.tsx"], "all", set(), id="module-no-route-reaches-runs-everything"),
-        pytest.param(["src/engine.py"], "all", set(), id="unmapped-input-runs-everything"),
+        pytest.param(["src/engine.py"], "none", set(), id="backend-python-runs-nothing"),
+        pytest.param(["app/api/models.py"], "none", set(), id="api-module-without-routes-runs-nothing"),
+        pytest.param(
+            ["src/engine.py", "app/api/groups.py"],
+            "selected",
+            {"/admin/groups", "/admin/groups/{id}", "/admin/users"},
+            id="backend-python-beside-a-called-router-selects-its-callers",
+        ),
+        pytest.param(["app/web/helpers.py"], "all", set(), id="app-web-python-runs-everything"),
+        pytest.param(["app/services/mailer.py"], "all", set(), id="python-naming-a-template-runs-everything"),
+        pytest.param(["src/schema.sql"], "all", set(), id="unmapped-input-runs-everything"),
         pytest.param(
             ["app/web/templates/admin_users.html"],
             "selected",
@@ -173,7 +186,7 @@ def repo(tmp_path: Path) -> Repo:
         pytest.param(
             ["app/web/templates/_connect/claude.html"], "all", set(), id="template-with-a-computed-name-runs-everything"
         ),
-        pytest.param(["app/api/orphan.py"], "all", set(), id="route-no-literal-caller-runs-everything"),
+        pytest.param(["app/api/orphan.py"], "none", set(), id="router-no-page-calls-runs-nothing"),
         pytest.param(
             ["web/src/features/users/index.test.tsx", "docs/x.md"], "none", set(), id="tests-and-docs-run-nothing"
         ),
@@ -189,6 +202,7 @@ def test_pull_request_runs_only_the_pages_its_diff_reaches(repo: Repo, changed, 
     [
         pytest.param("merge_group", ["web/src/features/users/index.tsx"], "all", id="queue-runs-every-gate"),
         pytest.param("merge_group", ["README.md"], "none", id="queue-skips-a-diff-with-no-gate-input"),
+        pytest.param("merge_group", ["src/engine.py"], "all", id="queue-runs-every-gate-for-backend-python"),
         pytest.param("push", [], "all", id="push-runs-every-gate"),
     ],
 )

@@ -548,7 +548,7 @@ class Repo:
             return None
         return {page for user in users for page in self.pages_for_jinja_file(user)}
 
-    def pages_for_api(self, api_path: str, seen: set[str] | None = None) -> set[str]:
+    def pages_for_api(self, api_path: str, seen: set[str] | None = None, required: bool = True) -> set[str]:
         seen = set() if seen is None else seen
         if f"api:{api_path}" in seen:
             return set()
@@ -564,7 +564,7 @@ class Repo:
             if pattern.search(text):
                 callers += 1
                 pages |= self.pages_for_jinja_file(rel, seen)
-        if not callers:
+        if not callers and required:
             raise Everything(f"{api_path} has no caller this scan can find by its literal path")
         return pages
 
@@ -603,9 +603,52 @@ class Repo:
                 ):
                     raise Everything(f"{rel} declares a route whose path is computed")
                 paths.append(f"{prefixes[owner.id]}{decorator.args[0].value}")
-        if not paths:
-            raise Everything(f"{rel} declares no route, so every importer is a candidate")
         return paths
+
+    @cached_property
+    def static_names(self) -> set[str]:
+        static = self.config["jinja_tree"] + "/static/"
+        return {rel.rsplit("/", 1)[-1] for rel in self.jinja_files if rel.startswith(static)}
+
+    def sides(self, rel: str) -> list[ast.Module]:
+        texts = [text for text in (self.head_text(rel), self.base_text(rel)) if text is not None]
+        if not texts:
+            raise Everything(f"{rel} could not be read")
+        try:
+            return [ast.parse(text) for text in texts]
+        except SyntaxError as exc:
+            raise Everything(f"{rel} does not parse") from exc
+
+    def names_page_assets(self, rel: str) -> bool:
+        for tree in self.sides(rel):
+            if templates_in(tree) or computed_template_prefixes(tree):
+                return True
+            for node in ast.walk(tree):
+                if (
+                    isinstance(node, ast.Constant)
+                    and isinstance(node.value, str)
+                    and any(name in node.value for name in self.static_names)
+                ):
+                    return True
+        return False
+
+    def declares_routes(self, rel: str) -> bool:
+        return any(
+            isinstance(decorator, ast.Call)
+            and isinstance(decorator.func, ast.Attribute)
+            and decorator.func.attr in ROUTE_VERBS
+            for tree in self.sides(rel)
+            for node in ast.walk(tree)
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            for decorator in node.decorator_list
+        )
+
+    def backend_only(self, rel: str) -> bool:
+        return (
+            matches_any(rel, self.config["backend_python"])
+            and not self.names_page_assets(rel)
+            and not self.declares_routes(rel)
+        )
 
     def changed_operations(self) -> set[str]:
         rel = self.config["openapi_snapshot"]
@@ -662,12 +705,17 @@ def select(event: str, changed: list[str], repo: Repo) -> Decision:
     try:
         for rel in live:
             found = page_selection(rel, repo)
+            if found is None:
+                reasons.append(f"{rel}: no page reads it")
+                continue
             if not found:
                 raise Everything(f"{rel} is a gate input that maps to no gated page")
             reasons.append(f"{rel}: {len(found)} page(s)")
             pages |= found
     except Everything as why:
         return Decision("all", reasons=[str(why)])
+    if not pages:
+        return Decision("none", reasons=reasons)
     share = len(pages) / max(len(repo.universe), 1)
     if share > config["max_selected_share"]:
         return Decision(
@@ -680,7 +728,7 @@ def select(event: str, changed: list[str], repo: Repo) -> Decision:
     return Decision("selected", pages=pages, reasons=reasons)
 
 
-def page_selection(rel: str, repo: Repo) -> set[str]:
+def page_selection(rel: str, repo: Repo) -> set[str] | None:
     config = repo.config
     if matches_any(rel, config["everything"]):
         raise Everything(f"{rel} is on a path that runs every gate")
@@ -697,12 +745,15 @@ def page_selection(rel: str, repo: Repo) -> set[str]:
     if rel.startswith(config["jinja_tree"] + "/"):
         return repo.pages_for_jinja_file(rel)
     if rel == config["openapi_snapshot"]:
-        return {page for path in repo.changed_operations() for page in repo.pages_for_api(path)}
+        return {page for path in repo.changed_operations() for page in repo.pages_for_api(path, required=False)} or None
     for glob, api_paths in config["api_users"].items():
         if glob_pattern(glob).match(rel):
             return {page for path in api_paths for page in repo.pages_for_api(path)}
-    if matches_any(rel, [config["api_routers"]]):
-        return {page for path in repo.router_paths(rel) for page in repo.pages_for_api(path)}
+    if matches_any(rel, [config["api_routers"]]) and repo.declares_routes(rel):
+        required = repo.names_page_assets(rel)
+        return {page for path in repo.router_paths(rel) for page in repo.pages_for_api(path, required=required)} or None
+    if repo.backend_only(rel):
+        return None
     raise Everything(f"{rel} is a gate input no rule maps to pages")
 
 

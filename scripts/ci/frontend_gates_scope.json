@@ -60,6 +60,7 @@
   "pages_dir": "web/pages",
   "openapi_snapshot": "tests/snapshots/openapi.json",
   "api_routers": "app/api/**/*.py",
+  "backend_python": ["src/**/*.py", "connectors/**/*.py", "app/**/*.py"],
   "jinja_tree": "app/web",
   "legacy_prefix": "/_legacy",
   "api_users": {

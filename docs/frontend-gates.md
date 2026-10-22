@@ -45,8 +45,9 @@ diff can affect; the path maps it reads live in
   record selects its own page. A change to `tests/snapshots/openapi.json`
   selects the pages that call an operation whose definition changed,
   directly or through a schema it references; a router under `app/api/`
-  selects the pages that call the routes it declares. The selected pages run
-  every gate (selftest, a11y, structure, layout, phone) plus the specs that
+  selects the pages that call the routes it declares. An operation or route
+  that no page calls by its literal path selects nothing. The selected pages
+  run every gate (selftest, a11y, structure, layout, phone) plus the specs that
   visit them (`spec_pages`) and the synthetic guard tests, on one shard.
 - **Everything, whenever the answer is not certain.** A path in
   `everything` (the gate harness, `web/src/patterns/`, the theme, the router
@@ -55,16 +56,25 @@ diff can affect; the path maps it reads live in
   module name computed at runtime; a `web/src/` module that no file route or
   island loads (one only tests import included); a deleted module that is not
   a route; a template rendered outside a route this scan can follow, or by a
-  name Python computes; a static file a Python string names; an endpoint with
-  no caller found by its literal path; any other gate input (`src/`,
-  `connectors/`, the rest of `app/`); a changed gate input that maps to no
-  gated page; or a selection over `max_selected_share` of the pages runs the
-  full two-shard suite. A template that includes another by a variable takes
+  name Python computes; a static file a Python string names; a Python file
+  outside `app/api/` that declares a route; a Python file that names a
+  template or a static file (a router among them, whose routes then need a
+  caller) or does not parse; any other gate input that is not backend Python
+  (a non-Python file under `src/`, `connectors/` or `app/`); a changed gate
+  input that maps to no gated page; or a selection over `max_selected_share`
+  of the pages runs the full two-shard suite. A template that includes another by a variable takes
   part in every template change. Before a selective run, `decide` lists the
   selection with `playwright test --list` and falls back to the full suite
   unless every selected page has a per-page test in it.
 - **Nothing**, when the diff touches no gate input, or only tests, stories
-  and the generated `schema.d.ts`.
+  and the generated `schema.d.ts`, or only backend Python. Backend Python is a
+  `.py` file matching `backend_python` (`src/`, `connectors/`, `app/`) that is
+  not on an `everything` path, declares no route (a router under `app/api/`
+  is mapped by its routes instead) and names no template or static file:
+  services, repositories, connectors, auth helpers, models. It selects no
+  page on a pull request; the merge queue runs every gate on it, and
+  `frontend-gates` is a required check, so a backend change that breaks a
+  page is still stopped before it lands.
 - **Merge queue, `main` push, manual dispatch: always the full suite**,
   except a queue entry that touches no gate input.
 
