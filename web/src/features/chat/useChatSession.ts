@@ -92,6 +92,7 @@ export const useChatSession = ({
     if (!chatId) return
     if (created.current === chatId) return
     let cancelled = false
+    dispatch({ type: 'reset' })
     setLoading(true)
     setLoadError(null)
     live.current.client

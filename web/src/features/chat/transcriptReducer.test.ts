@@ -158,6 +158,14 @@ describe('transcript reducer', () => {
     ])
   })
 
+  it('drops a tool result whose call never arrived', () => {
+    const state = run([
+      frame({ type: 'token', text: 'working' }),
+      frame({ type: 'tool_result', tool_use_id: 'ghost', tool: 'Cancel', is_error: true }),
+    ])
+    expect(messages(state)[0]?.parts).toEqual([{ type: 'text', text: 'working' }])
+  })
+
   it('takes a live rename', () => {
     const state = run([frame({ type: 'session_renamed', chat_id: 'c1', title: 'Orders' })])
     expect(state.title).toBe('Orders')

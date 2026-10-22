@@ -24,8 +24,10 @@ import type {
   TranscriptItem,
   TranscriptState,
 } from './model'
+import { emptyTranscript } from './model'
 
 export type TranscriptAction =
+  | { type: 'reset' }
   | { type: 'history'; messages: readonly HistoryMessage[] }
   | { type: 'send'; clientMsgId: string; text: string; at: string }
   | { type: 'resend'; clientMsgId: string }
@@ -189,26 +191,18 @@ const settleTool = (part: ToolPart, frame: ToolResultFrame, now: number): ToolPa
 })
 
 const onToolResult = (state: TranscriptState, frame: ToolResultFrame, now: number) => {
+  const index = openAssistantIndex(state.items)
   const id = frame.tool_use_id
-  return withOpenAssistant(state, seedFor(state, frame, now), (message) => {
-    const known = id ? message.parts.some((p) => p.type === 'tool' && p.tool_use_id === id) : false
-    if (known) {
-      return {
-        ...message,
-        parts: message.parts.map((p) =>
-          p.type === 'tool' && p.tool_use_id === id ? settleTool(p, frame, now) : p,
-        ),
-      }
-    }
-    const orphan: ToolPart = {
-      type: 'tool',
-      tool: frame.tool ?? 'tool',
-      tool_use_id: id ?? `result-${frame.seq ?? now}`,
-      state: 'input-available',
-      args: {},
-    }
-    return { ...message, parts: [...message.parts, settleTool(orphan, frame, now)] }
-  })
+  const item = state.items[index]
+  if (!id || item?.kind !== 'message') return state.items
+  const known = item.message.parts.some((p) => p.type === 'tool' && p.tool_use_id === id)
+  if (!known) return state.items
+  return withOpenAssistant(state, seedFor(state, frame, now), (message) => ({
+    ...message,
+    parts: message.parts.map((p) =>
+      p.type === 'tool' && p.tool_use_id === id ? settleTool(p, frame, now) : p,
+    ),
+  }))
 }
 
 const keepTiming = (fresh: MessagePart, live: readonly MessagePart[]): MessagePart => {
@@ -393,6 +387,8 @@ export const transcriptReducer = (
   action: TranscriptAction,
 ): TranscriptState => {
   switch (action.type) {
+    case 'reset':
+      return emptyTranscript
     case 'history': {
       const loaded = action.messages.flatMap((row) => {
         const message = historyToMessage(row)

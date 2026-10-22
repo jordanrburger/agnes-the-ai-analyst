@@ -18,7 +18,6 @@ function ChatRoute() {
   const { user, instance } = bootstrap
   return (
     <ChatPage
-      key={session ? 'thread' : 'new'}
       api={api}
       chatId={session ?? null}
       brand={instance.brand_short ?? instance.brand}

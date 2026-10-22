@@ -11,6 +11,7 @@ import { lastUserText } from './transcriptReducer'
 import { Transcript } from './Transcript'
 import { useChatSession } from './useChatSession'
 import { useComposerDraft } from './useComposerDraft'
+import { useViewportRest } from './useViewportRest'
 
 export interface ChatPageProps {
   api: ApiClient
@@ -31,6 +32,7 @@ const statusTone = (status: StreamStatus) =>
 
 export const ChatPage = ({ api, chatId, brand, viewer, onCreated }: ChatPageProps) => {
   const draft = useComposerDraft(viewer.email ?? '', chatId)
+  const viewport = useViewportRest()
   const session = useChatSession({
     api,
     chatId,
@@ -43,10 +45,11 @@ export const ChatPage = ({ api, chatId, brand, viewer, onCreated }: ChatPageProp
     queryFn: () => chatApi(api).sessions(),
   })
   const row = sessions.data?.find((s) => s.id === chatId)
+  const isDefault = row?.agent_is_default ?? true
   const agent: ThreadAgent = {
     seed: row?.agent_id ?? brand,
-    label: row?.agent_label ?? brand,
-    isDefault: row?.agent_is_default ?? true,
+    label: isDefault ? brand : (row?.agent_name ?? row?.agent_label ?? brand),
+    isDefault,
   }
   const title = session.state.title ?? row?.title ?? 'Untitled chat'
   const history = useMemo(() => lastUserText(session.state), [session.state])
@@ -54,39 +57,48 @@ export const ChatPage = ({ api, chatId, brand, viewer, onCreated }: ChatPageProp
   const busy = chatId !== null && BUSY_PHASES.has(status.phase)
   const showStatus = status.message && status.phase !== 'readOnly'
 
-  if (session.loadError) return <StateView state="not_found" message={session.loadError} />
-  if (session.loading) return <StateView state="loading" message="Loading conversation…" />
-
   return (
-    <div className="tw:flex tw:h-full tw:min-h-0 tw:flex-col">
-      {chatId && (
-        <div className="tw:px-4 tw:pt-4">
-          <ThreadHeader title={title} agent={agent} />
-        </div>
+    <div
+      ref={viewport.ref}
+      style={{ height: viewport.height }}
+      className="tw:flex tw:min-h-0 tw:flex-col"
+    >
+      {session.loadError ? (
+        <StateView state="not_found" message={session.loadError} />
+      ) : session.loading ? (
+        <StateView state="loading" message="Loading conversation…" />
+      ) : (
+        <>
+          {chatId && (
+            <div className="tw:px-4 tw:pt-4">
+              <ThreadHeader title={title} agent={agent} />
+            </div>
+          )}
+          <Transcript
+            state={session.state}
+            identity={{ seed: agent.seed, isDefault: agent.isDefault }}
+            viewer={viewer}
+            onRetry={session.resend}
+            onDiscard={session.discard}
+            onContinue={session.state.readOnly ? null : () => session.send('continue')}
+          />
+          {showStatus && (
+            <div className="tw:mx-auto tw:w-full tw:max-w-3xl tw:px-4 tw:pb-2">
+              <ChatNotice tone={statusTone(status)}>{status.message}</ChatNotice>
+            </div>
+          )}
+          <Composer
+            value={draft.value}
+            onValueChange={draft.setValue}
+            onSend={session.send}
+            onStop={session.stop}
+            streaming={session.state.turnInFlight}
+            busy={busy}
+            readOnly={session.state.readOnly}
+            history={history}
+          />
+        </>
       )}
-      <Transcript
-        state={session.state}
-        identity={{ seed: agent.seed, isDefault: agent.isDefault }}
-        viewer={viewer}
-        onRetry={session.resend}
-        onDiscard={session.discard}
-        onContinue={session.state.readOnly ? null : () => session.send('continue')}
-      />
-      {showStatus && (
-        <div className="tw:mx-auto tw:w-full tw:max-w-3xl tw:px-4 tw:pb-2">
-          <ChatNotice tone={statusTone(status)}>{status.message}</ChatNotice>
-        </div>
-      )}
-      <Composer
-        value={draft.value}
-        onValueChange={draft.setValue}
-        onSend={session.send}
-        onStop={session.stop}
-        streaming={session.state.turnInFlight}
-        busy={busy}
-        readOnly={session.state.readOnly}
-        history={history}
-      />
     </div>
   )
 }
