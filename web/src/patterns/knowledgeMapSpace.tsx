@@ -214,6 +214,8 @@ export default function KnowledgeMapSpace({
     [colour, dim, focus],
   )
 
+  const graphData = useMemo(() => ({ nodes, links }), [nodes, links])
+
   const tags = useRef(new Map<string, { element: HTMLDivElement; tag: CSS2DObject }>())
   const labelState = useRef({ selectedId, focus, labelled, label })
   labelState.current = { selectedId, focus, labelled, label }
@@ -288,12 +290,16 @@ export default function KnowledgeMapSpace({
     <div
       ref={frame}
       onPointerEnter={() => setEngaged(true)}
+      onPointerMove={() => {
+        if (!engaged) setEngaged(true)
+      }}
       onPointerLeave={() => setEngaged(false)}
     >
       <ForceGraph3D<SpaceNode, SpaceLink>
         {...({ extraRenderers: [labels] } as Partial<ComponentProps<typeof ForceGraph3D>>)}
         ref={graph}
-        graphData={{ nodes, links }}
+        graphData={graphData}
+        enableNodeDrag={false}
         width={width}
         height={height}
         backgroundColor={background}
@@ -317,6 +323,11 @@ export default function KnowledgeMapSpace({
         warmupTicks={60}
         cooldownTicks={140}
         onEngineStop={() => {
+          for (const node of nodes as Node3D[]) {
+            node.fx = node.x
+            node.fy = node.y
+            node.fz = node.z
+          }
           if (fitted.current) return
           fitted.current = true
           if (selectedId) {

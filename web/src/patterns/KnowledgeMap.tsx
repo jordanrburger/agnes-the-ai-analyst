@@ -152,6 +152,7 @@ function mixHex(from: string, to: string, amount: number): string {
 }
 
 const LABELS_PER_GROUP = 2
+const HIT_RADIUS = 8
 const LABEL_MAX = 24
 const SEARCH_RESULTS = 8
 const PANEL_WIDTH = 392
@@ -447,7 +448,7 @@ function MapCanvas({
     (node: MapNode, area: string, ctx: CanvasRenderingContext2D) => {
       ctx.fillStyle = area
       ctx.beginPath()
-      ctx.arc(node.x ?? 0, node.y ?? 0, radius(node) + 3, 0, 2 * Math.PI)
+      ctx.arc(node.x ?? 0, node.y ?? 0, Math.max(radius(node) + 3, HIT_RADIUS), 0, 2 * Math.PI)
       ctx.fill()
     },
     [radius],
@@ -457,6 +458,13 @@ function MapCanvas({
     (link: MapLink) =>
       focusId !== null && (endId(link.source) === focusId || endId(link.target) === focusId),
     [focusId],
+  )
+
+  const linkPicked = useCallback(
+    (link: MapLink) =>
+      selectedId !== null &&
+      (endId(link.source) === selectedId || endId(link.target) === selectedId),
+    [selectedId],
   )
 
   const ready = width > 0 && shownHeight > 0
@@ -514,17 +522,21 @@ function MapCanvas({
               onRenderFramePost={paintLabels}
               linkColor={(link) => (linkTouches(link) ? ink.muted : ink.line)}
               linkWidth={(link) => (linkTouches(link) ? 1.6 : 0.6)}
-              linkDirectionalParticles={(link) => (!still && linkTouches(link) ? 2 : 0)}
+              linkDirectionalParticles={(link) => (!still && linkPicked(link) ? 2 : 0)}
               linkDirectionalParticleWidth={2.2}
               linkDirectionalParticleColor={() => ink.muted}
               warmupTicks={still ? 200 : 120}
               cooldownTicks={still ? 0 : 80}
               d3VelocityDecay={0.32}
-              enableNodeDrag={!still}
+              enableNodeDrag={false}
               onNodeHover={(node) => setHover(node ? String(node.id) : null)}
               onNodeClick={(node) => onSelect?.(String(node.id))}
               onBackgroundClick={() => onSelect?.(null)}
               onEngineStop={() => {
+                for (const node of shown.nodes) {
+                  node.fx = node.x
+                  node.fy = node.y
+                }
                 if (fitted.current) return
                 fitted.current = true
                 graph.current?.zoomToFit(still ? 0 : 600, 28)
