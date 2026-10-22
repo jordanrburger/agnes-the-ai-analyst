@@ -360,7 +360,6 @@ class TestBuildActivityLeaderboard:
 
     def test_caller_appears_even_when_outside_the_top_ten(self, conn, monkeypatch):
         monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
-        now = datetime.now(UTC)
         for i in range(11):
             uid = f"u{i}"
             _seed_user(conn, uid, f"{uid}@example.com", uid.upper())
