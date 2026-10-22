@@ -59,7 +59,8 @@ export const useChatSession = ({
 
   const reloadHistory = useCallback(async (id: string) => {
     const messages = await live.current.client.messages(id)
-    if (live.current.chatId === id) dispatch({ type: 'history', messages })
+    if (live.current.chatId === id)
+      dispatch({ type: 'history', messages, brand: live.current.brand })
   }, [])
 
   const [stream] = useState(() =>
@@ -105,7 +106,7 @@ export const useChatSession = ({
       .messages(chatId)
       .then((messages) => {
         if (cancelled) return
-        dispatch({ type: 'history', messages })
+        dispatch({ type: 'history', messages, brand: live.current.brand })
         setLoading(false)
         return stream.open(chatId)
       })

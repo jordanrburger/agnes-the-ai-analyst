@@ -24,6 +24,7 @@ describe('transcript reducer', () => {
     const state = run([
       {
         type: 'history',
+        brand: 'Agnes',
         messages: [
           { id: 'u1', role: 'user', content: 'How many orders?' },
           {
@@ -147,6 +148,7 @@ describe('transcript reducer', () => {
       [
         {
           type: 'history',
+          brand: 'Agnes',
           messages: [{ id: 'db-2', role: 'user', content: 'saved', client_msg_id: 'm2' }],
         },
       ],
@@ -188,9 +190,31 @@ describe('transcript reducer', () => {
   it('keeps a live answer that a history reload has not caught up with', () => {
     const state = run([
       frame({ type: 'token', text: 'still coming', turn_id: 't9' }),
-      { type: 'history', messages: [{ id: 'u1', role: 'user', content: 'q' }] },
+      { type: 'history', brand: 'Agnes', messages: [{ id: 'u1', role: 'user', content: 'q' }] },
     ])
     expect(messages(state).map((m) => m.id)).toEqual(['u1', 'live-t9'])
+  })
+
+  it('turns interrupted and cancelled marker rows into a note, never an empty step', () => {
+    const state = run([
+      {
+        type: 'history',
+        brand: 'Agnes',
+        messages: [
+          { id: 'a1', role: 'assistant', content: '', tool_calls: [{ cancelled: true }] },
+          {
+            id: 'a2',
+            role: 'assistant',
+            content: '',
+            tool_calls: [{ interrupted: true, reason: 'ws_disconnect' }],
+          },
+        ],
+      },
+    ])
+    expect(messages(state)).toEqual([])
+    expect(notices(state).map((n) => n.text)).toEqual([
+      'This answer was interrupted before Agnes wrote anything — ask again to retry.',
+    ])
   })
 
   it('takes a live rename', () => {

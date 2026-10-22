@@ -20,11 +20,10 @@ export const StepRun = ({
   const label = runLabel(parts, live, now, recovered)
   const footer = runFooter(parts, live, recovered)
   return (
-    <div className="tailwindcss-preflight">
+    <div className="tailwindcss-preflight tw:flex tw:flex-col tw:gap-1">
       <InlineStepGroup
         label={label}
         variant={runVariant(parts, live, recovered)}
-        footer={footer ?? undefined}
         isExpanded={expanded}
         onToggle={() => setExpanded((open) => !open)}
         surface="var(--ds-surface)"
@@ -34,6 +33,7 @@ export const StepRun = ({
           <StepRow key={part.tool_use_id} part={part} live={live} now={now} />
         ))}
       </InlineStepGroup>
+      {footer && <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">{footer}</p>}
     </div>
   )
 }

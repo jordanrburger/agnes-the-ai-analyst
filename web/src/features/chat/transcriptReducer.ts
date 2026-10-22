@@ -28,7 +28,7 @@ import { emptyTranscript } from './model'
 
 export type TranscriptAction =
   | { type: 'reset' }
-  | { type: 'history'; messages: readonly HistoryMessage[] }
+  | { type: 'history'; messages: readonly HistoryMessage[]; brand: string }
   | { type: 'send'; clientMsgId: string; text: string; at: string }
   | { type: 'resend'; clientMsgId: string }
   | { type: 'discard'; clientMsgId: string }
@@ -76,7 +76,9 @@ export const historyToMessage = (row: HistoryMessage): ChatMessage | null => {
   const stored = row.parts?.map(fromStoredPart) ?? []
   const calls =
     stored.length === 0
-      ? (row.tool_calls ?? []).map((c, i) => fromStoredCall(c, `${row.id}-${i}`))
+      ? (row.tool_calls ?? []).flatMap((c, i) =>
+          c.tool ? [fromStoredCall(c, `${row.id}-${i}`)] : [],
+        )
       : []
   const text: MessagePart[] =
     stored.length === 0 && row.content ? [{ type: 'text', text: row.content }] : []
@@ -89,6 +91,41 @@ export const historyToMessage = (row: HistoryMessage): ChatMessage | null => {
     clientMsgId: row.client_msg_id ?? undefined,
     turnId: row.turn_id ?? undefined,
   }
+}
+
+const interruptionNotice = (row: HistoryMessage, brand: string): ChatNotice | null => {
+  const marker = (row.tool_calls ?? []).find((c) => c.interrupted === true)
+  if (!marker) return null
+  const reason = marker.reason ?? ''
+  const text =
+    reason === 'human_input_timeout'
+      ? chatErrorCopy(brand, row.content ?? '', 'human_input_timeout')
+      : reason === 'turn_paused'
+        ? chatErrorCopy(brand, '', 'turn_paused')
+        : reason === 'subprocess_crashed'
+          ? 'The sandbox stopped at this point. Everything above is what ran before it stopped.'
+          : (row.content ?? '').trim()
+            ? 'This answer was interrupted before it finished.'
+            : `This answer was interrupted before ${brand} wrote anything — ask again to retry.`
+  return { id: `interrupted-${row.id}`, tone: 'warn', text }
+}
+
+const noticeItem = (notice: ChatNotice): TranscriptItem => ({ kind: 'notice', notice })
+
+const historyItems = (row: HistoryMessage, brand: string): TranscriptItem[] => {
+  const message = historyToMessage(row)
+  const note = row.role === 'assistant' ? interruptionNotice(row, brand) : null
+  const shown =
+    message && note && message.role === 'assistant'
+      ? {
+          ...message,
+          parts: message.parts.filter((p) => p.type === 'tool' || p.text !== row.content),
+        }
+      : message
+  return [
+    ...(shown && shown.parts.length > 0 ? [messageItem(shown)] : []),
+    ...(note ? [noticeItem(note)] : []),
+  ]
 }
 
 const messageItem = (message: ChatMessage): TranscriptItem => ({ kind: 'message', message })
@@ -428,14 +465,12 @@ export const transcriptReducer = (
     case 'reset':
       return emptyTranscript
     case 'history': {
-      const loaded = action.messages.flatMap((row) => {
-        const message = historyToMessage(row)
-        return message ? [message] : []
-      })
+      const rows = action.messages.flatMap((row) => historyItems(row, action.brand))
+      const loaded = rows.flatMap((i) => (i.kind === 'message' ? [i.message] : []))
       return {
         ...state,
         items: [
-          ...loaded.map(messageItem),
+          ...rows,
           ...keepUnsent(state.items, loaded),
           ...keepLiveAnswer(state.items, loaded),
         ],
