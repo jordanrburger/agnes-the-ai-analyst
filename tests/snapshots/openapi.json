@@ -6255,6 +6255,17 @@
             ],
             "title": "Result Subtype"
           },
+          "sandbox_restarts": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sandbox Restarts"
+          },
           "stop_reason": {
             "anyOf": [
               {

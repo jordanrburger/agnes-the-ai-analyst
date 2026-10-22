@@ -155,6 +155,6 @@ scheduler -> stateDisk "Last-run timestamps; reads the instance.yaml overlay" "F
 appsRunner -> stateDisk "Data-app config.json, kai-sandbox state records, live memory reserve and shared admission lock" "File"
 
 nativeRuntimeHost -> stateDisk "Reads the admin-selected runtime settings and imports verified conversation workspaces" "File"
-nativeRuntimeHost -> appState "Verifies conversation revisions and backup restoration before provider switching" "SQL"
+nativeRuntimeHost -> appState "Verifies conversation revisions and backup restoration" "SQL"
 nativeRuntimeHost -> appsRunner "Recreates the pinned runner as part of the selected host topology" "Docker socket"
 nativeRuntimeHost -> kaiAgent "Stops the old engine and disables restart on native cutover; restores its preserved topology on rollback" "Docker socket"

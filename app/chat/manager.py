@@ -30,6 +30,7 @@ from app.chat import (
     approval_policy,
     approval_preview,
     artifact_state_notes,
+    crash_recovery,
     inbound,
     routing,
     runner,
@@ -223,6 +224,8 @@ _PAUSED_SWEEP_LEASE_TTL_SEC = 90
 # row for a short moment — 120s is far beyond that window while still reaping
 # a crashed gateway's leftovers on the following tick.
 _ORPHAN_SWEEP_MIN_AGE_SEC = 120
+
+_CRASH_PUMP_DRAIN_SEC = 5.0
 
 # How many times a spawn may free a slot and try again before giving up
 # (`_spawn_with_capacity_reclaim`). Each attempt reclaims exactly one
@@ -908,6 +911,7 @@ class LiveSession:
     # chat activity per surface without a chat_sessions join.
     surface: str = Surface.WEB.value
     crash_count: int = 0
+    turn_sandbox_restarts: dict[str, int] = field(default_factory=dict)
     cancel_event: asyncio.Event = field(default_factory=asyncio.Event)
     tasks: list[asyncio.Task] = field(default_factory=list)
     # Latest pump-subprocess-to-ws task. Each crash respawn replaces this
@@ -999,6 +1003,7 @@ class LiveSession:
     #: ``turn_in_flight`` to ``False``), so a later, unrelated turn on the
     #: same session starts clean.
     turn_interrupted_notice_persisted: bool = False
+    turn_interrupted_notice_frames: int = 0
     #: Observability (spec 3.2). The id minted for the turn currently in
     #: flight — stamped onto every frame the turn broadcasts, written to
     #: ``usage_turns.turn_uuid``, and published under ``chat:turn:{id}`` so
@@ -6105,14 +6110,22 @@ class ChatManager:
         already-answered one (Devin review on #1030).
         """
         assert live.handle is not None
-        msgs = [
+        recent = [
             m
             for m in self._repo.list_recent_messages(live.chat_id, limit=50)
             if not str(getattr(m, "client_msg_id", None) or "").startswith("personal_agent")
-        ][:1]
+        ]
+        crashed: list[Any] = []
+        for message in recent:
+            if not crash_recovery.is_crash_row(message):
+                break
+            crashed.append(message)
+        msgs = recent[len(crashed) : len(crashed) + 1]
         if not msgs or msgs[0].role != "user":
             return
         last = msgs[0]
+        if last.turn_id and any(row.turn_id and row.turn_id != last.turn_id for row in crashed):
+            return
         author = getattr(last, "sender_email", None) or live.user_email
         if live.participant_emails and author not in set(live.participant_emails):
             return  # SR-11
@@ -6137,6 +6150,7 @@ class ChatManager:
                 turn_id=last.turn_id,
                 message_id=last.id,
                 sender_email=getattr(last, "sender_email", None),
+                continuation_note=crash_recovery.continuation_note(crashed[::-1]),
             )
         except TurnAlreadySettled:
             logger.info("session %s: pending turn %s is already settled, not redelivered", live.chat_id, last.turn_id)
@@ -6567,6 +6581,7 @@ class ChatManager:
     async def _handle_run_end_frame(self, live: LiveSession, frame: dict) -> None:
         turn_id = frame.get("turn_id")
         run_id = live.run_bindings.get(turn_id) if isinstance(turn_id, str) else None
+        frame["sandbox_restarts"] = live.turn_sandbox_restarts.get(turn_id, 0) if isinstance(turn_id, str) else 0
         try:
             outcome = await asyncio.to_thread(record_turn_end_frame, live.chat_id, run_id, frame)
             logger.debug("run end frame for session %s turn %s: %s", live.chat_id, turn_id, outcome)
@@ -6574,6 +6589,7 @@ class ChatManager:
             logger.warning("run end frame failed for session %s (non-fatal)", live.chat_id, exc_info=True)
         if frame.get("type") == "run_end" and isinstance(turn_id, str):
             live.run_bindings.pop(turn_id, None)
+            live.turn_sandbox_restarts.pop(turn_id, None)
 
     async def _pump_frames(self, live: LiveSession) -> None:
         assert live.handle is not None
@@ -6976,11 +6992,13 @@ class ChatManager:
                     # ended — that answer disappearing behind the stop-failed
                     # notice would be a worse bug than the duplicate row this
                     # flag exists to prevent.
+                    notice_frames = len(live.turn_buffer)
                     persisted = await self._persist_interrupted_message(
                         live, reason="human_input_timeout", content=live.turn_error_message
                     )
                     if persisted and frame.get("resumable"):
                         live.turn_interrupted_notice_persisted = True
+                        live.turn_interrupted_notice_frames = notice_frames
             elif ftype == "confirmation_required":
                 # The turn is parked on the tool-call budget, not finished —
                 # but when it does end, "budget" is the honest label for why.
@@ -7764,6 +7782,14 @@ class ChatManager:
                 await self._teardown_lost_ownership(live.chat_id, live)
                 return
             # Crash path
+            logger.warning(
+                "session %s: runner exited mid-session (rc=%s, sandbox=%s, crash %d of 3)",
+                live.chat_id,
+                rc,
+                getattr(live.handle, "sandbox_id", None),
+                live.crash_count + 1,
+            )
+            await self._save_crashed_lifetime(live)
             self._interrupt_bound_turns(live, "runner_gone")
             live.crash_count += 1
             await self._broadcast(
@@ -8149,6 +8175,7 @@ class ChatManager:
         turn_id: str | None = None,
         sender_email: str | None = None,
         response_format: dict | None = None,
+        continuation_note: str = "",
     ) -> None:
         """Write ``text`` as a ``user_msg`` stdin frame to ``live``'s runner
         and update local turn-state.
@@ -8263,6 +8290,8 @@ class ChatManager:
                 # The turn id rides the frame so a turn-targeted cancel can
                 # name a turn the runner has queued rather than started.
                 wire_text = await self._text_with_voice_handoff(live, text)
+                if continuation_note:
+                    wire_text = f"{continuation_note}\n{wire_text}"
                 standing_session, standing_version, standing_note = await self._standing_instructions_turn(
                     live,
                     turn_id=new_turn_id,
@@ -10627,6 +10656,28 @@ class ChatManager:
             logger.exception("interrupted-turn persist failed for %s (reason=%s)", live.chat_id, reason)
             return False
         return stored
+
+    async def _save_crashed_lifetime(self, live: LiveSession) -> None:
+        if not live.turn_in_flight and not live.turn_buffer:
+            return
+        pump = live.current_pump
+        if pump is not None and not pump.done() and pump is not asyncio.current_task():
+            await asyncio.wait({pump}, timeout=_CRASH_PUMP_DRAIN_SEC)
+        if not live.turn_in_flight and not live.turn_buffer:
+            return
+        turn_id = self._interrupted_turn_id(live)
+        if turn_id:
+            live.turn_sandbox_restarts[turn_id] = live.turn_sandbox_restarts.get(turn_id, 0) + 1
+        if self._durable.tracks(live, turn_id):
+            return
+        if live.turn_interrupted_notice_persisted:
+            del live.turn_buffer[: live.turn_interrupted_notice_frames]
+            live.turn_interrupted_notice_frames = 0
+            if not live.turn_buffer:
+                return
+        partial = "".join(f.get("text", "") for f in live.turn_buffer if f.get("type") == "token").strip()
+        if await self._persist_interrupted_message(live, reason=crash_recovery.CRASH_REASON, content=partial):
+            live.turn_buffer.clear()
 
     def _interrupted_turn_id(self, live: LiveSession) -> str | None:
         executing = _executing_turn_id(live)
