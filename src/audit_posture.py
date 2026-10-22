@@ -1044,7 +1044,6 @@ POSTURE: dict[str, str] = {
     # -- app.web.router --------------------------------------------------------
     "POST /auth/logout": "logout",
     "POST /me/profile/refetch-groups": "exempt:debug_dry_run_no_write",
-    "POST /slack/bind": "slack.bind",
     # Read-only view-as (app/auth/view_as.py). Both handlers write their own
     # row via log_safe — they know the target, which the fallback middleware
     # cannot derive from a form field — so these entries are the cross-check,
@@ -2219,7 +2218,6 @@ READ_POSTURE: dict[str, str] = {
     "GET /_legacy/admin/data-sources": "exempt:ui_support",
     "GET /_legacy/chat": "exempt:ui_support",
     "GET /_legacy/admin/activity": "exempt:ui_support",
-    "GET /_legacy/store/new": "exempt:ui_support",
     "GET /admin/adoption/users/{user_id}": "exempt:ui_support",
     "GET /_legacy/admin/adoption/users/{user_id}": "exempt:ui_support",
     "GET /_legacy/admin/sessions": "exempt:ui_support",
@@ -2319,9 +2317,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /channels/new": "exempt:ui_support",
     "GET /channels/{channel_id}/settings": "exempt:ui_support",
     "GET /apps": "exempt:ui_support",
-    "GET /_legacy/apps": "exempt:ui_support",
     "GET /apps/detail/{slug}": "exempt:ui_support",
-    "GET /_legacy/apps/detail/{slug}": "exempt:ui_support",
     "GET /artefacts": "exempt:ui_support",
     "GET /ask": "exempt:ui_support",
     "GET /auth/logout": "exempt:ui_support",
@@ -2332,13 +2328,10 @@ READ_POSTURE: dict[str, str] = {
     "GET /catalog/t/{table_id}": "exempt:ui_support",
     "GET /chat": "exempt:ui_support",
     "GET /chats": "exempt:ui_support",
-    "GET /_legacy/chats": "exempt:ui_support",
-    "GET /_legacy/agents": "exempt:ui_support",
     "GET /agents/build": "exempt:ui_support",
     "GET /agents/templates": "exempt:ui_support",
     "GET /agents/templates/{template_id}": "exempt:ui_support",
     "GET /agents/{agent_id}": "exempt:ui_support",
-    "GET /_legacy/library": "exempt:ui_support",
     "GET /connections/{source_id}": "exempt:ui_support",
     "GET /corporate-memory": "exempt:ui_support",
     # Data packages — its own named destination when `named_browse_
@@ -2353,9 +2346,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /features/{slug}": "exempt:static",
     "GET /documentation/{slug}": "exempt:static",
     "GET /first-time-setup": "exempt:ui_support",
-    "GET /_legacy/first-time-setup": "exempt:ui_support",
     "GET /home": "exempt:ui_support",
-    "GET /_legacy/home": "exempt:ui_support",
     "GET /how-it-works": "exempt:ui_support",
     "GET /whats-new": "exempt:static",
     "GET /install": "exempt:ui_support",
@@ -2401,15 +2392,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /marketplace/guide/curated": "exempt:ui_support",
     "GET /marketplace/guide/flea": "exempt:ui_support",
     "GET /mcp-connect": "exempt:ui_support",
-    # Self-scoped tabs would be `exempt:ui_support`, but with `activity_leaderboard`
-    # on the same page lists OTHER people's names, teams and activity counts —
-    # "another user's data" in the READ_POSTURE rule above — so the route carries a
-    # real action; the handler logs it only when a leaderboard actually rendered.
-    # Listed in READ_SELF_AUDITING below, so the fallback middleware never writes
-    # the action for a visit where NO cross-user data was read (switch off, or
-    # nothing to rank) — which is every visit on a default instance.
-    "GET /me/activity": "usage.leaderboard_view",
-    "GET /_legacy/me/activity": "usage.leaderboard_view",
+    "GET /me/activity": "exempt:ui_support",
     "GET /me/ai-connector": "exempt:ui_support",
     "GET /me/connections": "exempt:ui_support",
     "GET /me/cowork": "exempt:ui_support",
@@ -2458,8 +2441,6 @@ READ_POSTURE: dict[str, str] = {
     "GET /profile/sessions": "exempt:ui_support",
     "GET /profile/sessions/{filename}": "session_download",
     "GET /semantic-layer": "exempt:ui_support",
-    "GET /_legacy/semantic-layer": "exempt:ui_support",
-    "GET /_legacy/semantic-layer/new": "exempt:ui_support",
     # The builder page renders a blank draft and reads nothing about the
     # caller; the WRITE it leads to is POST /api/semantic-models/apply,
     # which carries its own audit action.
@@ -2717,14 +2698,6 @@ READ_SELF_AUDITING: frozenset[str] = frozenset(
         "GET /api/v2/schema/{table_id}",
         "GET /marketplace.zip",
         "GET /marketplace/cowork/{prefixed_name}.zip",
-        # Not a thread-offloaded handler — the one CONDITIONAL writer in the
-        # set. /me/activity writes usage.leaderboard_view itself, and only
-        # when the opt-in leaderboard actually rendered other people's rows;
-        # on every other visit nothing cross-user was read and the fallback
-        # must not claim otherwise. Verified by
-        # tests/test_web_me_activity_summary.py::TestLeaderboardAudit.
-        "GET /me/activity",
-        "GET /_legacy/me/activity",
         "GET /api/me/stats/summary",
     }
 )

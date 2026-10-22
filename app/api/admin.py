@@ -3628,6 +3628,30 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
     },
     "knowledge": {
+        "retrieval": {
+            "kind": "object",
+            "hint": "How strictly search keeps only results that match the query.",
+            "fields": {
+                "min_lexical": {
+                    "kind": "float",
+                    "default": 0.3,
+                    "hint": (
+                        "Smallest share of the query's content words (0 to 1) a passage must match to be kept. "
+                        "A value outside 0 to 1 is ignored and the default is used. Only used while "
+                        "knowledge_search_relevance_floor is on. Read on every search."
+                    ),
+                },
+                "min_cosine": {
+                    "kind": "float",
+                    "default": 0.58,
+                    "hint": (
+                        "Smallest meaning similarity (0 to 1) that keeps a passage that matches few of the "
+                        "query's words. A value outside 0 to 1 is ignored and the default is used. Only used "
+                        "while knowledge_search_relevance_floor is on. Read on every search."
+                    ),
+                },
+            },
+        },
         "packaging": {
             "kind": "object",
             "hint": "Per-collection knowledge.duckdb artifacts that agnes pull downloads.",
@@ -6482,6 +6506,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "on DuckDB. Hides UI only: /api/issues/* keeps serving, so a "
                 "report already filed stays visible to its author and to admins "
                 "via the API."
+            ),
+        },
+        "knowledge_search_relevance_floor": {
+            "kind": "bool",
+            "default": _flag_default("features", "knowledge_search_relevance_floor", False),
+            "hint": (
+                "Knowledge and collection search return only results that match the query and show "
+                "each hit's own score. OFF by default: every candidate is returned and each source "
+                "is rescaled to 0 to 1. Takes effect on the next search."
             ),
         },
         "mcp_passthrough_cap": {

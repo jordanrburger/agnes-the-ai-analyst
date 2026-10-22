@@ -11,7 +11,6 @@ selector, and the real HTML shape of the leaderboard + team roll-up).
 
 from __future__ import annotations
 
-import re
 from datetime import UTC, datetime, timedelta
 
 import duckdb
@@ -84,7 +83,6 @@ def _seed_membership(conn, user_id, group_id, source="admin"):
 
 
 class TestResolvePeriodDays:
-
     def test_unrecognised_value_falls_back_to_default(self):
         assert act.resolve_period_days("14") == 30
         assert act.resolve_period_days("not-a-number") == 30
@@ -164,13 +162,6 @@ class TestPendingSessions:
         assert strip["sessions"] == 1
         assert strip["pending_sessions"] == 0
 
-    def test_page_says_sessions_are_waiting_not_fresh_start(self, seeded_app, tmp_path, monkeypatch):
-        self._drop_upload(tmp_path, monkeypatch, "analyst1")
-        resp = seeded_app["client"].get("/_legacy/me/activity", headers=_auth(seeded_app["analyst_token"]))
-        assert resp.status_code == 200
-        assert "waiting to be processed" in resp.text
-        assert "A fresh start" not in resp.text
-
 
 class TestToolkitIsAccountScoped:
     def test_top_tools_read_never_matches_on_the_email_local_part(self, monkeypatch):
@@ -242,7 +233,6 @@ class TestDistinctTables:
 
 
 class TestMilestones:
-
     def test_threshold_exceeding_the_period_is_too_far(self):
         """10 and 20 active days cannot happen inside a 7-day window; 5
         still can, so it stays a normal countdown."""
@@ -306,7 +296,6 @@ class TestBuildActivityStrip:
 
 
 class TestBuildActivityLeaderboard:
-
     def test_empty_state_when_no_one_has_a_session_in_the_window(self, conn, monkeypatch):
         monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
         result = act.build_activity_leaderboard("u1", 30)
@@ -424,134 +413,15 @@ class TestBuildActivityLeaderboard:
 
 
 class TestMeActivityPageRendering:
-
-    def test_view_param_selects_the_open_view_and_is_validated(self, seeded_app):
-        """`?view=` (and the older `?tab=`) opens that detail view; anything
-        unknown falls back to Sessions rather than echoing caller text."""
-        client = seeded_app["client"]
-        headers = _auth(seeded_app["analyst_token"])
-        resp = client.get("/_legacy/me/activity?view=tokens", headers=headers)
-        assert resp.status_code == 200
-        assert 'data-view="tokens"' in resp.text.split('class="activity-page"', 1)[1][:80]
-        assert re.search(
-            r'id="panel-tokens"[^>]*class="[^"]*is-active|class="act-view is-active" id="panel-tokens"', resp.text
-        )
-        # Period links keep the reader's view.
-        assert 'href="/me/activity?days=7&view=tokens"' in resp.text
-        resp = client.get("/_legacy/me/activity?tab=queries", headers=headers)
-        assert 'class="act-view is-active" id="panel-queries"' in resp.text
-        resp = client.get("/_legacy/me/activity?view=<script>", headers=headers)
-        assert resp.status_code == 200
-        assert "<script>" not in resp.text.split('class="activity-page"', 1)[1][:200]
-        assert 'class="act-view is-active" id="panel-sessions"' in resp.text
-
-    def test_chart_axis_does_not_repeat_the_max_as_its_midpoint(self, seeded_app):
-        """A busiest day of 1 put "1" at both the top and the half-height
-        tick ("1, 1, 0"). Half of an odd maximum is not a count, so the
-        middle tick is left blank then."""
-        from src.db import get_system_db
-
-        conn = get_system_db()
-        _seed_session(
-            conn, session_file="ax.jsonl", username="analyst@test.com", user_id="analyst1", started_at=datetime.now(UTC)
-        )
-        conn.close()
-        text = seeded_app["client"].get("/_legacy/me/activity?days=7", headers=_auth(seeded_app["analyst_token"])).text
-        axis = text.split('id="act-chart-sessions"', 1)[1].split('class="act-chart__bars"', 1)[0]
-        assert "<span>1</span><span></span><span>0</span>" in axis
-
-    def test_view_links_land_on_the_record_card(self, seeded_app):
-        text = seeded_app["client"].get("/_legacy/me/activity", headers=_auth(seeded_app["analyst_token"])).text
-        assert 'id="act-record"' in text
-        views = text.split('class="act-seg act-views"', 1)[1].split("</nav>", 1)[0]
-        assert views.count("#act-record\"") == views.count("<a ") > 0
-
-    def test_the_toolkit_lists_tools_and_data_when_present(self, seeded_app, monkeypatch):
-        from app.services import activity_summary
-
-        class _Repo:
-            def summary_active_days_by_user(self, since, user_id=None):
-                return [
-                    {
-                        "user_id": user_id,
-                        "active_days": 2,
-                        "sessions": 3,
-                        "prompts": 6,
-                        "prompted_sessions": 3,
-                        "tools_used": 4,
-                    }
-                ]
-
-            def adoption_user_top_tools(self, since, user_id, username, limit=10):
-                return [{"tool_name": "mcp__agnes__query", "invocations": 9}, {"tool_name": "Read", "invocations": 4}]
-
-        class _Audit:
-            def query(self, **kw):
-                return ([{"resource": "table:orders"}, {"resource": "table:orders"}, {"resource": "adhoc"}], None)
-
-        monkeypatch.setattr(activity_summary, "usage_repo", lambda: _Repo())
-        monkeypatch.setattr(activity_summary, "audit_repo", lambda: _Audit())
-        strip = activity_summary.build_activity_strip("analyst1", 30, username="analyst")
-        assert strip["tools_explored"] == 2
-        assert strip["top_tools"][0] == {"name": "agnes · query", "count": 9}
-        assert strip["top_resources"] == [{"name": "orders", "count": 2}, {"name": "Ad-hoc SQL", "count": 1}]
-        # "Distinct tables": ad-hoc SQL is a target the list names, not a table.
-        assert strip["distinct_resources"] == 1
-
-        resp = seeded_app["client"].get("/_legacy/me/activity", headers=_auth(seeded_app["analyst_token"]))
-        text = resp.text
-        assert "Your go-to toolkit" in text
-        assert "agnes · query" in text and 'title="orders"' in text
-
     def test_community_section_absent_entirely_when_switch_is_off(self, seeded_app):
-        resp = seeded_app["client"].get("/_legacy/me/activity", headers=_auth(seeded_app["analyst_token"]))
+        resp = seeded_app["client"].get("/api/me/stats/summary", headers=_auth(seeded_app["analyst_token"]))
         assert resp.status_code == 200
         assert "A little friendly competition" not in resp.text
         assert "Better together" not in resp.text
 
-    def test_community_section_shows_no_email_or_prompt_text_for_another_user(self, seeded_app, monkeypatch):
-        monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
-        from src.db import get_system_db
-
-        conn = get_system_db()
-        now = datetime.now(UTC)
-        _seed_session(
-            conn, session_file="v.jsonl", username="viewer@test.com", user_id="viewer1", started_at=now, user_messages=1
-        )
-        conn.close()
-
-        resp = seeded_app["client"].get("/_legacy/me/activity", headers=_auth(seeded_app["analyst_token"]))
-        assert resp.status_code == 200
-        text = resp.text
-        assert "A little friendly competition" in text
-        # The other person's identity is a display name, never their raw email.
-        assert "viewer@test.com" not in text
-        assert "Viewer" in text
-        # The community payload carries only aggregate counts — no per-session
-        # row (and therefore no session identifier) for anyone but the caller.
-        assert "v.jsonl" not in text
-
-    def test_ready_leaderboard_marks_the_caller_you_and_shows_team_roll_up(self, seeded_app, monkeypatch):
-        monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
-        from src.db import get_system_db
-
-        conn = get_system_db()
-        now = datetime.now(UTC)
-        _seed_session(conn, session_file="a.jsonl", username="analyst@test.com", user_id="analyst1", started_at=now)
-        _seed_group(conn, "g1", "Data Team")
-        _seed_membership(conn, "analyst1", "g1")
-        conn.close()
-
-        resp = seeded_app["client"].get("/_legacy/me/activity", headers=_auth(seeded_app["analyst_token"]))
-        assert resp.status_code == 200
-        text = resp.text
-        assert "act-lb-you-badge" in text
-        assert "Data Team" in text
-        assert "Better together" in text
-
 
 class TestLeaderboardAudit:
-    """`GET /me/activity` declares `usage.leaderboard_view` and is in
+    """`GET /api/me/stats/summary` declares `usage.leaderboard_view` and is in
     READ_SELF_AUDITING, so the ONLY writer is the handler — and it writes only
     when other people's rows actually rendered. A default instance (switch off)
     must not accumulate audit rows claiming a cross-user read that never
@@ -565,13 +435,13 @@ class TestLeaderboardAudit:
 
     def test_switch_off_writes_no_leaderboard_audit_row(self, seeded_app, monkeypatch):
         monkeypatch.delenv("AGNES_ACTIVITY_LEADERBOARD", raising=False)
-        resp = seeded_app["client"].get("/_legacy/me/activity", headers=_auth(seeded_app["analyst_token"]))
+        resp = seeded_app["client"].get("/api/me/stats/summary", headers=_auth(seeded_app["analyst_token"]))
         assert resp.status_code == 200
         assert self._rows() == []
 
     def test_switch_on_with_nobody_active_writes_no_row(self, seeded_app, monkeypatch):
         monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
-        resp = seeded_app["client"].get("/_legacy/me/activity", headers=_auth(seeded_app["analyst_token"]))
+        resp = seeded_app["client"].get("/api/me/stats/summary", headers=_auth(seeded_app["analyst_token"]))
         assert resp.status_code == 200
         assert self._rows() == []
 
@@ -584,7 +454,7 @@ class TestLeaderboardAudit:
             conn, session_file="lb.jsonl", username="viewer@test.com", user_id="viewer1", started_at=datetime.now(UTC)
         )
         conn.close()
-        resp = seeded_app["client"].get("/_legacy/me/activity", headers=_auth(seeded_app["analyst_token"]))
+        resp = seeded_app["client"].get("/api/me/stats/summary", headers=_auth(seeded_app["analyst_token"]))
         assert resp.status_code == 200
         rows = self._rows()
         assert len(rows) == 1, rows

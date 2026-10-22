@@ -45,12 +45,6 @@ class TestTemplatesTotalAllCallKinds:
             "the user-detail sessions table must total native + MCP + subagent calls"
         )
 
-    def test_me_activity_cell_totals_all_call_kinds(self):
-        template = (TEMPLATES / "me_activity.html").read_text(encoding="utf-8")
-        assert "mcp_calls" in template and "subagent_dispatches" in template, (
-            "the self-service sessions table must total native + MCP + subagent calls"
-        )
-
 
 class TestCliTotalsAllCallKinds:
     def test_cli_list_and_show_total_all_call_kinds(self):

@@ -141,11 +141,11 @@ final class VocabularyTests: XCTestCase {
     /// each pair really does render the identical word or aria-label in
     /// two different chrome positions).
     let allowedDuplicatePairs: Set<[String]> = [
-      ["library.title", "rail.library", "search.group_library"],
+      ["desktop_only:library.title", "rail.library", "search.group_library"],
       ["rail.chats", "rail.chats_heading", "search.group_chats"],
       ["agents.title", "rail.agents"],
       ["agents.delete", "chats.delete"],
-      ["chat.attach_file", "library.upload_file"],
+      ["chat.attach_file", "desktop_only:library.upload_file"],
       // The Library detail sheet's "Agents" field label (the agents bundled
       // inside a plugin, verbatim from marketplace_plugin_detail.html's
       // `buildCardSection('Agents', …)`) is the same plain word as the
@@ -156,7 +156,7 @@ final class VocabularyTests: XCTestCase {
       // (`global_search.js`'s `GROUPS` — the corporate-memory result
       // bucket) is the same plain English word as the Library tab named
       // "Knowledge" — two different screens, one correct word each.
-      ["desktop_only:search.group_knowledge", "library.tab_knowledge"],
+      ["desktop_only:library.tab_knowledge", "desktop_only:search.group_knowledge"],
       // Library and Chats each get their own paging "Load more" row —
       // two independent lists, one word. Both are desktop_only since
       // the main merge (the web pages page by cursor without a "Load
@@ -185,7 +185,7 @@ final class VocabularyTests: XCTestCase {
       // `shared_with_me`) is the same plain English phrase the Agents
       // screen already uses for its own sharing state — two different
       // surfaces, one correct phrase each.
-      ["agents.shared_with_you", "library.filter_shared"],
+      ["agents.shared_with_you", "desktop_only:library.filter_shared"],
       ["rail.artifacts", "search.group_artifacts"],
       ["desktop_only:desktop.menu_settings", "menu.profile"],
     ]

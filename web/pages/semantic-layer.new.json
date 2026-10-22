@@ -7,38 +7,11 @@
     "spa": true,
     "title": "New semantic model",
     "chrome": "app",
-    "admin": false
+    "admin": false,
+    "legacy": false
   },
   "gate": {
     "maxDiffRatio": 0.001,
-    "masks": [
-      ".builder-shell",
-      ".ag-builder-mount",
-      ".site-footer"
-    ],
-    "reason": "The builder is rebuilt on the shared BuilderShell (D11): a resizable chat and configuration pair with a page header, collapsible numbered sections and Draft/Document tabs, against the legacy builder_shell.js mount with its Start tab and its own back button. The same capabilities in a different shape, covered by the BuilderShell stories and route tests. The legacy builder hides the app footer while it is open; the React page keeps it."
-  },
-  "mirror": {
-    "legacy_route": "/_legacy/semantic-layer/new",
-    "flipped": "2026-10-14",
-    "heads": {
-      "jinja": [
-        "app/web/templates/semantic_model_builder.html",
-        "app/web/static/css/builder.css",
-        "app/web/static/css/markdown.css",
-        "app/web/static/js/components/builder_shell.js",
-        "app/web/static/js/components/markdown_safe.js"
-      ],
-      "react": [
-        "web/src/routes/semantic-layer/new.tsx",
-        "web/src/features/semantic-model-builder/"
-      ]
-    },
-    "shared": [
-      {
-        "path": "web/src/features/semantic-layer/",
-        "note": "the overview client and its can_author_model flag; the list page and this builder both read it, so a change there reaches both React heads"
-      }
-    ]
+    "masks": []
   }
 }

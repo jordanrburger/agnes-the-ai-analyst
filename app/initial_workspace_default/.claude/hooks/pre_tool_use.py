@@ -36,6 +36,7 @@ ALLOWED_HOSTS = {
     "localhost",
     "api.anthropic.com",
     "api.github.com",
+    "www.w3.org",
 }
 
 

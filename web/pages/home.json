@@ -7,43 +7,11 @@
     "spa": true,
     "title": "Home",
     "chrome": "app",
-    "admin": false
-  },
-  "mirror": {
-    "legacy_route": "/_legacy/home",
-    "flipped": "2026-10-20",
-    "heads": {
-      "jinja": [
-        "app/web/templates/home_not_onboarded.html",
-        "app/web/templates/_home_hero_intro.html",
-        "app/web/templates/_home_stats.html",
-        "app/web/templates/_agent_setup.jinja",
-        "app/web/templates/_claude_setup_cta.jinja",
-        "app/web/templates/_claude_setup_instructions.jinja",
-        "app/web/templates/_install_claude_code.html",
-        "app/web/static/css/home.css"
-      ],
-      "react": [
-        "web/src/routes/home.tsx",
-        "web/src/features/home/"
-      ]
-    },
-    "shared": []
+    "admin": false,
+    "legacy": false
   },
   "gate": {
     "maxDiffRatio": 0.001,
-    "masks": [
-      ".home-hero-intro",
-      "#home-intro",
-      "#agent-setup",
-      ".agent-setup-header",
-      "#agent-setup-header",
-      "#first-session",
-      "#where-you-can-use-it",
-      "#look-around",
-      ".manual-setup-disclosure",
-      "#manual-setup"
-    ],
-    "reason": "The React page is a deliberate redesign as a bespoke page (product owner, 2026-10-19), so only what sits outside the redesigned sections is compared. Legacy: the dark intro hero with inline pillars, the agent tile grid with its pre-step, the five-beat session walk, the four surface cards and the explore cards. React: the same sections rebuilt from the design system (DashboardHero, KindTile pillar cards, a radio-block agent picker with a quick filter and a 'Setting up \u2026' line, terminal mocks without the prompt glyph spacing, a featured VS Code card, kind-tile explore cards), so their text records and actions differ by design. Content parity (D10) was reviewed in keboola/agnes-the-ai-analyst#4854."
+    "masks": []
   }
 }

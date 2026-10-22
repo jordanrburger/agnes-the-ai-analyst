@@ -8822,6 +8822,13 @@ applied without changing the item. An unknown body field is a
 curation grant gets `403 admin_elevation_paused` (re-enable elevation, or a
 curation grant gives them curator scope while paused).
 
+Every proposal summary carries `target_scope`, the current scope of the item an
+`update` or `resolve_conflict` revises (`null` for other actions). Approving a
+proposal whose `scope` reaches more people than `target_scope` (a `group:` item
+approved as `all`, or for another group) widens the item: only an admin may do
+it, and anyone else gets `403 widening_needs_admin` and may approve it with
+`scope` set back to `target_scope`. The `auto` policy never widens an item.
+
 Every proposal summary also carries `evaluation`, the latest memory-check
 evaluation in short (`{status, reason, baseline_rate, candidate_rate,
 finished_at}`, `null` when never evaluated), and `retargeted_from`, the id of

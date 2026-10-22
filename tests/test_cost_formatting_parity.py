@@ -22,7 +22,6 @@ PAGES = [
     "admin_adoption.html",
     "admin_adoption_user.html",
     "admin_usage.html",
-    "me_activity.html",
 ]
 
 
@@ -50,6 +49,5 @@ def test_every_page_spells_a_dollar_figure_the_same_way():
     distinct = set(bodies.values())
     assert len(distinct) == 1, (
         "fmtUsd has drifted between pages, so the same spend renders differently "
-        "depending on where it is read:\n"
-        + "\n".join(f"  {page}: {body}" for page, body in bodies.items())
+        "depending on where it is read:\n" + "\n".join(f"  {page}: {body}" for page, body in bodies.items())
     )
