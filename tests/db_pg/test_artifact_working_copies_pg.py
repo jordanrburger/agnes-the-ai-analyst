@@ -75,6 +75,10 @@ def _publish(env, wc, **extra):
     return env["c"].post(f"{BASE}/{wc['id']}/publish", json={"revision": wc["revision"], **extra}, headers=env["owner"])
 
 
+def _publish_as(env, wc, who):
+    return env["c"].post(f"{BASE}/{wc['id']}/publish", json={"revision": wc["revision"]}, headers=env[who])
+
+
 def _version_count(artifact_id: str) -> int:
     from src.repositories import artifacts_repo
 
@@ -233,22 +237,64 @@ def test_a_pinned_head_seeds_from_the_newest_live_version_and_says_so(env):
     )
 
 
-def test_final_and_trashed_artifacts_refuse_the_editor(env):
+def test_final_and_trashed_artifacts_keep_the_text_but_refuse_publishing(env):
     c, owner = env["c"], env["owner"]
     pub = c.post("/api/artifacts", json={"markdown": "# Memo\n\nv1"}, headers=owner).json()
     wc = c.post(BASE, json={"artifact_id": pub["id"]}, headers=owner).json()
 
     assert c.patch(f"/api/artifacts/{pub['id']}", json={"status": "final"}, headers=owner).status_code == 200
-    saved = _save(env, wc, markdown="# Memo\n\nedit")
-    assert saved.status_code == 409 and saved.json()["detail"]["error"] == "finalized"
+    saved = _save(env, wc, markdown="# Memo\n\nedit while final")
+    assert saved.status_code == 200, saved.text
+    wc = saved.json()
     assert _publish(env, wc).json()["detail"]["error"] == "finalized"
-    assert c.post(BASE, json={"artifact_id": pub["id"]}, headers=owner).json()["detail"]["error"] == "finalized"
+    assert c.post(BASE, json={"artifact_id": pub["id"]}, headers=owner).status_code == 200
 
     assert c.patch(f"/api/artifacts/{pub['id']}", json={"status": "draft"}, headers=owner).status_code == 200
     assert c.delete(f"/api/artifacts/{pub['id']}", headers=owner).status_code == 204
-    trashed = _save(env, wc, markdown="# Memo\n\nedit")
-    assert trashed.status_code == 409 and trashed.json()["detail"]["error"] == "invalid_state"
-    assert _publish(env, wc).json()["detail"]["error"] == "invalid_state"
+    saved = _save(env, wc, markdown="# Memo\n\nedit while trashed")
+    assert saved.status_code == 200, saved.text
+    assert _publish(env, saved.json()).json()["detail"]["error"] == "invalid_state"
+
+
+def test_losing_access_to_the_artifact_hides_the_working_copy(env):
+    from src.repositories import artifacts_repo
+
+    c, owner, other = env["c"], env["owner"], env["other"]
+    pub = c.post("/api/artifacts", json={"markdown": "# Memo\n\nv1"}, headers=owner).json()
+    repo = artifacts_repo()
+    with repo.engine.begin() as conn:
+        repo.replace_user_grants(conn, pub["id"], {"other1": "manage"}, actor_id="analyst1")
+    wc = c.post(BASE, json={"artifact_id": pub["id"]}, headers=other).json()
+    assert c.get(f"{BASE}/{wc['id']}", headers=other).status_code == 200
+    assert [w["id"] for w in c.get(BASE, headers=other).json()["working_copies"]] == [wc["id"]]
+
+    with repo.engine.begin() as conn:
+        repo.replace_user_grants(conn, pub["id"], {}, actor_id="analyst1")
+    hidden = c.get(f"{BASE}/{wc['id']}", headers=other)
+    assert hidden.status_code == 404 and hidden.json()["detail"]["error"] == "working_copy_not_found"
+    assert _save(env, wc, markdown="# Memo\n\nafter revoke", who="other").status_code == 404
+    assert (
+        c.post(f"{BASE}/{wc['id']}/preview-code", json={"revision": wc["revision"]}, headers=other).status_code == 404
+    )
+    assert _publish_as(env, wc, "other").status_code == 404
+    assert c.get(BASE, headers=other).json() == {"working_copies": []}
+
+
+def test_demotion_to_reader_keeps_saving_but_not_publishing(env):
+    from src.repositories import artifacts_repo
+
+    c, owner, other = env["c"], env["owner"], env["other"]
+    pub = c.post("/api/artifacts", json={"markdown": "# Memo\n\nv1"}, headers=owner).json()
+    repo = artifacts_repo()
+    with repo.engine.begin() as conn:
+        repo.replace_user_grants(conn, pub["id"], {"other1": "manage"}, actor_id="analyst1")
+    wc = c.post(BASE, json={"artifact_id": pub["id"]}, headers=other).json()
+    with repo.engine.begin() as conn:
+        repo.replace_user_grants(conn, pub["id"], {"other1": "read"}, actor_id="analyst1")
+    saved = _save(env, wc, markdown="# Memo\n\nstill mine", who="other")
+    assert saved.status_code == 200
+    refused = _publish_as(env, saved.json(), "other")
+    assert refused.status_code == 403 and refused.json()["detail"]["error"] == "insufficient_level"
 
 
 def test_a_working_copy_belongs_to_its_owner_alone(env):

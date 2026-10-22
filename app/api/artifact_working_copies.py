@@ -137,16 +137,16 @@ def create_working_copy(
 
 @router.get("", response_model=WorkingCopiesResponse)
 def list_working_copies(who: tuple[Any, str] = Depends(_person), svc: WorkingCopies = Depends(_wc)) -> dict:
-    _user, user_id = who
-    return {"working_copies": svc.list_mine(user_id)}
+    user, user_id = who
+    return {"working_copies": svc.list_mine(user, user_id)}
 
 
 @router.get("/{working_copy_id}", response_model=WorkingCopyOut)
 def get_working_copy(
     working_copy_id: str, who: tuple[Any, str] = Depends(_person), svc: WorkingCopies = Depends(_wc)
 ) -> dict:
-    _user, user_id = who
-    return _run(lambda: svc.get(user_id, working_copy_id))
+    user, user_id = who
+    return _run(lambda: svc.get(user, user_id, working_copy_id))
 
 
 @router.put("/{working_copy_id}", response_model=WorkingCopyOut)
@@ -236,7 +236,7 @@ def mint_preview_code(
     from src.artifacts.secrets import new_handoff_code, preview_code_key
 
     _user, user_id = who
-    row = _run(lambda: svc.preview_source(user_id, working_copy_id, body.revision))
+    row = _run(lambda: svc.preview_source(who[0], user_id, working_copy_id, body.revision))
     config = instance_config.artifacts_config()
     host = (config.get("host") or "").strip().lower().rstrip(".")
     if not config.get("enabled") or not host:

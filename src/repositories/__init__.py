@@ -2178,7 +2178,6 @@ def artifact_follows_repo() -> Any:
 
 
 def artifact_working_copies_repo() -> Any:
-    """A person's private Markdown working copies of artifacts (PG-only)."""
     return _build("artifact_working_copies")
 
 

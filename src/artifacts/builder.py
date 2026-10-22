@@ -377,7 +377,6 @@ _SLIDES_MODE_VALUE_RE = re.compile(r"""^[ \t]+mode[ \t]*:[ \t]*["']?slides["']?[
 
 
 def slides_mode(md_text: str) -> bool:
-    """Whether the front matter opts in to slides: ``agnes:`` with an indented ``mode: slides``."""
     block = _front_matter_block(md_text)
     if block is None:
         return False
@@ -394,7 +393,6 @@ def slides_mode(md_text: str) -> bool:
 
 
 def _render_slides_body(md_text: str) -> str:
-    """Render Markdown into one ``<section class="slide">`` per part between top-level thematic breaks."""
     md = make_markdown()
     env: dict[str, Any] = {}
     tokens = md.parse(md_text, env)
@@ -640,9 +638,6 @@ def build_from_markdown(
     ``{static_base}/highlight.min.js``, ``{static_base}/highlight.min.css``
     and ``{static_base}/mermaid.min.js`` (the vendored UMD build) -- never a
     CDN.
-
-    ``slides`` honours the ``agnes: {mode: slides}`` front matter: each part
-    between top-level thematic breaks becomes one slide section.
     """
     resolved = _clean(title) or _title_from_markdown(md) or DEFAULT_TITLE
     body = _render_slides_body(md) if slides and slides_mode(md) else _render_markdown_body(md)

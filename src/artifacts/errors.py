@@ -251,7 +251,6 @@ class BaseNotHead(_Coded):
 
 
 class StaleRevision(_Coded):
-    """The working copy moved on: the caller's ``revision`` is not the current one."""
 
     CODE = "stale_revision"
     STATUS = 409
@@ -261,7 +260,6 @@ class StaleRevision(_Coded):
 
 
 class PublishInProgress(_Coded):
-    """A publish of this working copy revision is already running or was left half-finished."""
 
     CODE = "publish_in_progress"
     STATUS = 409
@@ -278,7 +276,6 @@ class EditorDisabled(_Coded):
 
 
 class NotMarkdownSource(_Coded):
-    """The head version has no Markdown source to edit."""
 
     CODE = "source_not_markdown"
     STATUS = 409

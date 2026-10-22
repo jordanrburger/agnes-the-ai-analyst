@@ -99,11 +99,30 @@ class WorkingCopies:
             raise WorkingCopyNotFound("no such working copy")
         return row
 
-    def list_mine(self, user_id: str) -> list[dict]:
-        return self.repo.list_for_owner(user_id)
+    def readable(self, user: Any, user_id: str, working_copy_id: str) -> dict:
+        from app.artifacts.access import effective_level
 
-    def get(self, user_id: str, working_copy_id: str) -> dict:
-        return self.owned(user_id, working_copy_id)
+        row = self.owned(user_id, working_copy_id)
+        if row["artifact_id"] is not None:
+            artifact = self.artifact_repo.get(row["artifact_id"])
+            if artifact is None or effective_level(user, artifact) is None:
+                raise WorkingCopyNotFound("no such working copy")
+        return row
+
+    def list_mine(self, user: Any, user_id: str) -> list[dict]:
+        from app.artifacts.access import effective_level
+
+        out = []
+        for row in self.repo.list_for_owner(user_id):
+            if row["artifact_id"] is not None:
+                artifact = self.artifact_repo.get(row["artifact_id"])
+                if artifact is None or effective_level(user, artifact) is None:
+                    continue
+            out.append(row)
+        return out
+
+    def get(self, user: Any, user_id: str, working_copy_id: str) -> dict:
+        return self.readable(user, user_id, working_copy_id)
 
     def delete(self, user_id: str, working_copy_id: str) -> dict:
         row = self.owned(user_id, working_copy_id)
@@ -204,7 +223,7 @@ class WorkingCopies:
         expected_revision: int,
     ) -> dict:
         self.require_enabled()
-        current = self.owned(user_id, working_copy_id)
+        self.readable(user, user_id, working_copy_id)
         if not isinstance(markdown, str):
             raise InvalidContent("markdown must be text")
         self._check_size(markdown)
@@ -215,8 +234,6 @@ class WorkingCopies:
                 "the mode does not match the document's front matter",
                 hint="set agnes.mode in the front matter to match",
             )
-        if current["artifact_id"] is not None:
-            self._editable_artifact(user, current["artifact_id"])
         updated = self.repo.update_if_revision(
             working_copy_id,
             user_id,
@@ -226,7 +243,7 @@ class WorkingCopies:
             mode=chosen,
         )
         if updated is None:
-            latest = self.owned(user_id, working_copy_id)
+            latest = self.readable(user, user_id, working_copy_id)
             raise StaleRevision(
                 f"the working copy is at revision {latest['revision']}, not {expected_revision}",
                 hint="reload the working copy and re-apply your change",
@@ -263,7 +280,7 @@ class WorkingCopies:
         keywords: Any = OMITTED,
     ) -> dict:
         self.require_enabled()
-        row = self.owned(user_id, working_copy_id)
+        row = self.readable(user, user_id, working_copy_id)
         token = publish_token(working_copy_id, revision)
         with self.repo.publish_lock(working_copy_id) as held:
             if not held:
@@ -271,7 +288,7 @@ class WorkingCopies:
             prior = self.artifact_repo.find_version_by_publish_token(token)
             if prior is not None:
                 return self._receipt(user_id, row, revision, prior)
-            row = self.owned(user_id, working_copy_id)
+            row = self.readable(user, user_id, working_copy_id)
             if int(row["revision"]) != int(revision):
                 raise StaleRevision(
                     f"the working copy is at revision {row['revision']}, not {revision}",
@@ -347,9 +364,9 @@ class WorkingCopies:
                 log.exception("working copy %s: presentation setting not updated after publish", row["id"])
         return written
 
-    def preview_source(self, user_id: str, working_copy_id: str, revision: int) -> dict:
+    def preview_source(self, user: Any, user_id: str, working_copy_id: str, revision: int) -> dict:
         self.require_enabled()
-        row = self.owned(user_id, working_copy_id)
+        row = self.readable(user, user_id, working_copy_id)
         if int(row["revision"]) != int(revision):
             raise StaleRevision(
                 f"the working copy is at revision {row['revision']}, not {revision}",

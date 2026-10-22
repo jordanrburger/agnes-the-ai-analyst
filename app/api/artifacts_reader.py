@@ -2341,13 +2341,6 @@ def version_embed(request: Request, share_id: str, number: int, c: str = "", vs:
 @router.get("/w/{working_copy_id}/preview", dependencies=[Depends(_require_host_scope)])
 @_content_route
 def working_copy_preview(request: Request, working_copy_id: str, c: str = "") -> Response:
-    """One saved revision of a person's working copy, rendered for the editor's preview frame.
-
-    Reachable only with a single-use code the main origin minted for exactly
-    this working copy and revision (``POST /api/artifacts/working-copies/{id}/preview-code``).
-    Same framing and sandbox rules as :func:`version_embed` in its plain mode:
-    no live-data token, no reader menu, no cookie, not recorded as a read.
-    """
     from src.artifacts.builder import build_from_markdown
 
     row = _preview_code_row(c, working_copy_id)
@@ -2363,16 +2356,7 @@ def working_copy_preview(request: Request, working_copy_id: str, c: str = "") ->
 
 
 def _preview_code_row(code: str, working_copy_id: str) -> dict | None:
-    """Redeem a working-copy preview code into the saved revision it was minted for, else ``None``.
-
-    The code is consumed first, so a failed attempt spends it too. Everything
-    the mint bound is checked again NOW: the switch, the reader host, the main
-    origin that may frame it, the minting credential and account (a logout or
-    deactivation since minting opens nothing), that the person still owns the
-    working copy, that it is still at the minted revision, and that they may
-    still edit the artifact it belongs to.
-    """
-    from app.artifacts.access import at_least, effective_level
+    from app.artifacts.access import effective_level
     from app.artifacts.reader_auth import code_binding_user
     from app.coordination.factory import coordination
     from src.artifacts.secrets import preview_code_key
@@ -2406,7 +2390,7 @@ def _preview_code_row(code: str, working_copy_id: str) -> dict | None:
     if row["artifact_id"] is not None:
         artifact = artifacts_repo().get(row["artifact_id"])
         level = effective_level(user, artifact) if artifact else None
-        if artifact is None or level is None or not at_least(level, "manage"):
+        if artifact is None or level is None:
             return None
     return row
 

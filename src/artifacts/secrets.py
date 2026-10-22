@@ -332,11 +332,6 @@ def embed_code_key(code: str) -> str:
 
 
 def preview_code_key(code: str) -> str:
-    """The coordination-backend key a working-copy preview code is stored under.
-
-    Its own prefix, so a preview code can never be redeemed as an embed or
-    handoff code or the other way round.
-    """
     return _PREVIEW_KEY_PREFIX + hashlib.sha256(code.encode("utf-8")).hexdigest()
 
 
