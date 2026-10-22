@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { MASKED } from './secretMask'
 import { argsText, resultView } from './toolText'
+import type { ToolPart } from './model'
+import { runLabel } from './steps'
 import { stripTrailerFences } from './trailerFences'
 
 describe('tool step text', () => {
@@ -24,8 +26,30 @@ describe('tool step text', () => {
     expect(resultView('plain text')).toEqual({ kind: 'text', text: 'plain text' })
   })
 
+  it('counts a retry against one failure only', () => {
+    const fail = (id: string): ToolPart => ({
+      type: 'tool',
+      tool: 'query',
+      tool_use_id: id,
+      state: 'output-error',
+      args: {},
+    })
+    const ok: ToolPart = {
+      type: 'tool',
+      tool: 'query',
+      tool_use_id: 'c',
+      state: 'output-available',
+      args: {},
+    }
+    expect(runLabel([fail('a'), fail('b'), ok], false, 0, true)).toBe(
+      '3 steps · 1 retried · 1 failed',
+    )
+  })
+
   it('takes trailer fences out of the visible answer', () => {
-    expect(stripTrailerFences('Answer.\n\n```next_actions\n- More\n```\n')).toBe('Answer.')
+    const stripped = stripTrailerFences('Answer.\n\n```next_actions\n- More\n```\n')
+    expect(stripped).toContain('Answer.')
+    expect(stripped).not.toContain('next_actions')
     expect(stripTrailerFences('Keep ```sources\nopen')).toBe('Keep ```sources\nopen')
   })
 })

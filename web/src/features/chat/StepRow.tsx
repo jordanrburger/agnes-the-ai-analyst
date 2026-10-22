@@ -23,9 +23,7 @@ export const StepRow = ({ part, live, now }: { part: ToolPart; live: boolean; no
             code={result.text}
           />
         )}
-        {result.kind === 'table' && (
-          <ResultTable markdown={result.markdown} shown={result.shown} total={result.total} />
-        )}
+        {result.kind === 'table' && <ResultTable markdown={result.markdown} />}
       </div>
     ) : undefined
   return (

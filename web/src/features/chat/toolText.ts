@@ -1,12 +1,8 @@
 import type { JsonValue } from '../../api/chatFrames'
 import { maskSecrets, maskSecretText } from './secretMask'
 
-export const PREVIEW_ROWS = 50
-
 export type ResultView =
-  | { kind: 'none' }
-  | { kind: 'text'; text: string }
-  | { kind: 'table'; markdown: string; shown: number; total: number }
+  { kind: 'none' } | { kind: 'text'; text: string } | { kind: 'table'; markdown: string }
 
 const isRecord = (value: JsonValue): value is Record<string, JsonValue> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -45,13 +41,12 @@ const tableOf = (value: JsonValue): ResultView | null => {
   const columns = value.columns.map(cell)
   if (columns.length === 0) return null
   const rows = value.rows.filter(Array.isArray)
-  const shown = rows.slice(0, PREVIEW_ROWS)
   const markdown = [
     `| ${columns.join(' | ')} |`,
     `| ${columns.map(() => '---').join(' | ')} |`,
-    ...shown.map((row) => `| ${columns.map((_, i) => cell(row[i])).join(' | ')} |`),
+    ...rows.map((row) => `| ${columns.map((_, i) => cell(row[i])).join(' | ')} |`),
   ].join('\n')
-  return { kind: 'table', markdown, shown: shown.length, total: rows.length }
+  return { kind: 'table', markdown }
 }
 
 const isMarkdownTable = (text: string) => {
@@ -70,8 +65,7 @@ export const resultView = (result: JsonValue | undefined): ResultView => {
   if (typeof value === 'string') {
     if (!value.trim()) return { kind: 'none' }
     if (isMarkdownTable(value)) {
-      const total = value.trim().split('\n').length - 2
-      return { kind: 'table', markdown: maskSecretText(value), shown: total, total }
+      return { kind: 'table', markdown: maskSecretText(value) }
     }
     return { kind: 'text', text: maskSecretText(value) }
   }

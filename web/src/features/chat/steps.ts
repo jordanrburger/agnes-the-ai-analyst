@@ -26,14 +26,19 @@ export const stepMeta = (part: ToolPart, live: boolean, now: number): string => 
     .join(' · ')
 }
 
-const retriedCount = (parts: readonly ToolPart[]) =>
-  parts.filter(
-    (p, i) =>
-      p.state === 'output-error' &&
-      parts
-        .slice(i + 1)
-        .some((later) => later.tool === p.tool && later.state === 'output-available'),
-  ).length
+const retriedCount = (parts: readonly ToolPart[]) => {
+  const open: ToolPart[] = []
+  let retried = 0
+  for (const part of parts) {
+    if (part.state === 'output-error') open.push(part)
+    if (part.state !== 'output-available') continue
+    const index = open.map((failed) => failed.tool).lastIndexOf(part.tool)
+    if (index === -1) continue
+    open.splice(index, 1)
+    retried += 1
+  }
+  return retried
+}
 
 export const failedCount = (parts: readonly ToolPart[]) =>
   parts.filter((p) => p.state === 'output-error').length

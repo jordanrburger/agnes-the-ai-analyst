@@ -115,12 +115,10 @@ const noticeItem = (notice: ChatNotice): TranscriptItem => ({ kind: 'notice', no
 const historyItems = (row: HistoryMessage, brand: string): TranscriptItem[] => {
   const message = historyToMessage(row)
   const note = row.role === 'assistant' ? interruptionNotice(row, brand) : null
+  const contentIsFallback = (row.parts ?? []).length === 0
   const shown =
-    message && note && message.role === 'assistant'
-      ? {
-          ...message,
-          parts: message.parts.filter((p) => p.type === 'tool' || p.text !== row.content),
-        }
+    message && note && contentIsFallback
+      ? { ...message, parts: message.parts.filter((p) => p.type === 'tool') }
       : message
   return [
     ...(shown && shown.parts.length > 0 ? [messageItem(shown)] : []),

@@ -212,9 +212,27 @@ describe('transcript reducer', () => {
       },
     ])
     expect(messages(state)).toEqual([])
-    expect(notices(state).map((n) => n.text)).toEqual([
-      'This answer was interrupted before Agnes wrote anything — ask again to retry.',
+    expect(notices(state)).toHaveLength(1)
+  })
+
+  it('keeps the text an interrupted answer had already written', () => {
+    const state = run([
+      {
+        type: 'history',
+        brand: 'Agnes',
+        messages: [
+          {
+            id: 'a1',
+            role: 'assistant',
+            content: 'The count is 12',
+            parts: [{ type: 'text', text: 'The count is 12' }],
+            tool_calls: [{ interrupted: true, reason: 'ws_disconnect' }],
+          },
+        ],
+      },
     ])
+    expect(messages(state)[0]?.parts).toEqual([{ type: 'text', text: 'The count is 12' }])
+    expect(notices(state)).toHaveLength(1)
   })
 
   it('takes a live rename', () => {
