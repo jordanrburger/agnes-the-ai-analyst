@@ -75,7 +75,6 @@ const STEP_LABELS: Readonly<Record<string, readonly [string, string]>> = {
   artifact_get: ['Reading an artifact', 'Read an artifact'],
   artifact_read: ['Reading an artifact', 'Read an artifact'],
   artifact_list: ['Listing artifacts', 'Listed artifacts'],
-  glossary_search: ['Checking your glossary', 'Checked your glossary'],
   glossary_get: ['Reading a glossary term', 'Read a glossary term'],
   get_semantic_context: ['Reading metric definitions', 'Read metric definitions'],
   metrics_list: ['Listing metrics', 'Listed metrics'],
@@ -128,9 +127,22 @@ export const toolLabel = (tool: string, args: Record<string, JsonValue>) => {
 export interface StepLabels {
   present: string
   past: string
+  href?: string
 }
 
+const DEFINITION_LOOKUPS: Readonly<Record<string, StepLabels>> = {
+  glossary_search: {
+    present: "Checked your organization's glossary",
+    past: "Checked your organization's glossary",
+    href: '/semantic-layer?tab=all_glossary',
+  },
+}
+
+const bareName = (tool: string) => tool.split('__').pop() ?? tool
+
 export const stepLabels = (tool: string, args: Record<string, JsonValue>): StepLabels => {
+  const definition = DEFINITION_LOOKUPS[bareName(tool)]
+  if (definition) return definition
   const bare = plainToolName(tool)
   const table = queriedTable(bare, args)
   if (table) return { present: `Querying ${table}`, past: `Queried ${table}` }

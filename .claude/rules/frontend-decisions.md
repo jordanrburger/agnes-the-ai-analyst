@@ -291,7 +291,7 @@ files (#3944).
 
 ### D28: How does a page show a date or time?
 
-**Answer:** Through the `Timestamp` pattern, or `formatTimestamp` / `formatAbsolute` / `formatExact` from the patterns barrel where a string is needed. Relative under 7 days, otherwise the browser locale's medium date and short time in the viewer's zone, with local and UTC on hover. A page never calls `toLocaleString` or `Intl.DateTimeFormat` on a date and never writes its own "N days ago". Principle: `docs/ux-principles/dates.md`.
+**Answer:** Through the `Timestamp` pattern, or `formatTimestamp` / `formatAbsolute` / `formatExact` from the patterns barrel where a string is needed. Relative under 7 days, otherwise the browser locale's medium date and short time in the viewer's zone, with the local time and its zone name on hover, then UTC in brackets unless the viewer's offset from UTC is zero at that moment. A page never calls `toLocaleString` or `Intl.DateTimeFormat` on a date and never writes its own "N days ago". Principle: `docs/ux-principles/dates.md`.
 **Why:** Pages formatted the same moment five different ways, and a server time in UTC could not be told from a local one.
 **Source:** keboola/agnes-the-ai-analyst#4125
 
@@ -474,6 +474,6 @@ A question is always answerable: Answer starts a new chat with the agent that qu
 
 ### D58: Which linter and formatter check `web/`?
 
-**Answer:** The Keboola UI platform's: `@keboola/agent-precheck` runs oxfmt (formatting, replacing Prettier with the same settings) and oxlint (generic correctness rules) over every file in `web/` (`pnpm --dir web precheck` fixes, `precheck:check` verifies in `check` and CI). ESLint stays, next to it, for what oxlint cannot express: the Agnes rules in `web/eslint.config.js` (design-system native elements, page CSS, toasts, `agnes/*`) and `react-hooks`; `eslint-plugin-oxlint` switches off in ESLint every rule oxlint already runs, so no rule runs twice. The React Compiler rules (`react/set-state-in-effect`, `refs`, `purity`, `immutability`) and the stylistic vitest rules are off until a page-by-page cleanup turns them on. Rendered-page scoring (`@keboola/validate-ui`) is a separate later step.
+**Answer:** The Keboola UI platform's: `@keboola/agent-precheck` runs oxfmt (formatting, replacing Prettier with the same settings) and oxlint (generic correctness rules) over every file in `web/` (`pnpm --dir web precheck` fixes, `precheck:check` verifies in `check` and CI). ESLint stays, next to it, for what oxlint cannot express: the Agnes rules in `web/eslint.config.js` (design-system native elements, page CSS, toasts, `agnes/*`) and `react-hooks`; `eslint-plugin-oxlint` switches off in ESLint every rule oxlint already runs, so no rule runs twice. The React Compiler rules (`react/set-state-in-effect`, `refs`, `purity`, `immutability`) the stylistic vitest rules and `unicorn/no-useless-spread` (its autofix drops the copy a loop that deletes from a Map relies on) are off until a page-by-page cleanup turns them on. Rendered-page scoring (`@keboola/validate-ui`) is a separate later step.
 **Why:** With one React app, `web/` is checked by the same tools as every other Keboola frontend, and agents run one command before a push.
 **Source:** TEAG-500, TEAG-493

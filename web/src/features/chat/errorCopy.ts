@@ -111,6 +111,7 @@ export const chatErrorCopy = (
     return opts.persisted ? words.undeliveredSubmitPersisted : words.undeliveredSubmit
   }
   if (/^artifact/i.test(k) && msg) return msg
+  if (/^agent_(paused|owner_deactivated)$/i.test(k) && msg) return msg
   if (/^job_session_busy$/i.test(k) && msg) return msg
   if (/^rate_limited$/i.test(k))
     return rateLimitedCopy(opts.retryAfterSeconds, msg, words.rateLimited)
@@ -150,4 +151,86 @@ export const chatErrorCopy = (
     return 'That took too long and was stopped. Try a narrower question, or ask again.'
   }
   return `${brand} could not finish that answer. Try again, and if it keeps happening, ask an admin to check the chat engine.`
+}
+
+export const SESSION_EXPIRED_COPY = 'Your session expired — taking you to sign in…'
+export const NO_CHAT_ACCESS_COPY =
+  'You do not have access to chat — ask an administrator to grant it.'
+export const AGENT_ACCESS_COPY =
+  'You no longer have access to this agent, so it cannot answer here.'
+export const PAUSED_PLACEHOLDER = 'This agent is paused'
+export const OFFLINE_APPROVAL_COPY =
+  'Not connected — reconnecting. Try the approval again in a moment.'
+export const OFFLINE_ANSWER_COPY = 'Not connected — reconnecting. Try answering again in a moment.'
+export const HISTORY_RETRY_WAIT = 'Earlier messages will load when this answer finishes.'
+
+export const RESTORE_COPY = {
+  deniedNote:
+    'You do not have access to that conversation. Nothing was lost from it — ask an administrator to grant you chat access, then open it again. This is a new chat in the meantime.',
+  deniedToast: 'You do not have access to that conversation.',
+  embeddedToast:
+    "That conversation isn't available to you, so this is your conversation with the agent instead.",
+  failedNote:
+    'That conversation could not be opened — it may have been deleted, or it belongs to someone else. Nothing was lost from it; this is a new chat.',
+  failedStatus: 'Conversation could not be opened.',
+  failedToast: 'That conversation could not be opened.',
+  resumeNote:
+    'Could not reconnect to this conversation just now. Nothing is lost — send a message or reload the page to try again.',
+} as const
+
+export const HISTORY_COPY = {
+  failed: "Couldn't load the earlier messages in this conversation. Nothing is lost.",
+  failedAgain: "Still couldn't load the earlier messages. Try again in a moment.",
+  retryToast: "Still couldn't load the earlier messages.",
+  older: 'Could not load earlier messages',
+} as const
+
+export const SEND_FAILURE_COPY = {
+  notReady: (detail: string) => `Runner did not become ready: ${detail}`,
+  droppedBeforeReady: 'WebSocket dropped before runner became ready.',
+  droppedBeforeSend: 'WebSocket dropped before the message could be sent.',
+} as const
+
+export const withDetail = (text: string, detail: string) => (detail ? `${text} (${detail})` : text)
+
+export const undeliveredCopy = (brand: string) => say(brand).undeliveredSubmit
+
+export const forbiddenCopy = (brand: string, code: string): string => {
+  if (code === 'view_as_read_only')
+    return `You're viewing ${brand} as another user, and view-as is read-only. Exit view-as to do this as yourself.`
+  if (code === 'agent_paused') return 'This agent is paused.'
+  if (code === 'agent_owner_deactivated')
+    return "This agent is paused: its owner's account is deactivated."
+  return NO_CHAT_ACCESS_COPY
+}
+
+export const refusalCopy = (
+  brand: string,
+  status: number,
+  code: string,
+  message: string,
+): { text: string; tone: NoticeTone } => {
+  const words = say(brand)
+  const unreachable = `${brand} couldn't be reached just now.`
+  const pick = (): string => {
+    if (status === 429) {
+      if (code === 'concurrency_cap') return words.conversationCap
+      if (/budget/.test(code)) return words.monthlyBudget
+      if (/rate_limit/.test(code)) return words.senderThrottle
+      return words.upstreamRateLimit
+    }
+    if (status === 403)
+      return code === 'view_as_read_only'
+        ? forbiddenCopy(brand, code)
+        : "You don't have access to do that."
+    if (status >= 500) return `${brand} couldn't process that. Try again in a moment.`
+    return message.includes(' ') && status !== 0 && !/^\d{3}\b/.test(message)
+      ? message
+      : unreachable
+  }
+  const cause = pick()
+  return {
+    text: `${cause} Your question is back in the box.`,
+    tone: cause === unreachable ? 'error' : chatErrorTone(message, code),
+  }
 }

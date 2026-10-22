@@ -320,36 +320,10 @@ def test_existing_kpi_keys_are_untouched(agree):
 # ---------------------------------------------------------------------------
 
 
-def _activity_page(agree, token: str) -> str:
-    resp = agree["client"].get("/_legacy/me/activity", headers=_auth(token))
-    assert resp.status_code == 200, resp.text
-    return resp.text
 
 
-def test_empty_state_says_nothing_was_uploaded_here(agree):
-    """A user with no sessions gets an explanation, not a blank tab. The
-    wording matters: "zero tokens" reads as a broken dashboard, while "nothing
-    was uploaded to THIS server" points at the actual cause (a workspace
-    pushing somewhere else)."""
-    html = _activity_page(agree, agree["km_admin_token"])
-    assert "No sessions have been uploaded to this server yet." in html
 
 
-def test_empty_state_names_the_last_upload_when_there_was_one(agree):
-    """Uploaded but not yet processed is a different story from never uploaded,
-    and the audit trail is the only place that knows which one it is."""
-    from src.repositories import audit_repo
-
-    audit_repo().log(
-        user_id="km_admin1",
-        action="session.upload",
-        params={"filename": "s.jsonl"},
-        result="success",
-    )
-    html = _activity_page(agree, agree["km_admin_token"])
-    assert "No sessions have been uploaded to this server yet." not in html
-    assert "most recent" in html and "upload" in html
-    assert "UTC" in html
 
 
 # ---------------------------------------------------------------------------
@@ -428,26 +402,12 @@ def test_telemetry_page_renders_the_cost_card(agree):
     assert "fmtUsd" in html, "the page must format dollars, not print a raw float"
 
 
-def test_adoption_page_renders_the_cost_card_and_column(agree):
-    html = _admin_page(agree, "/_legacy/admin/adoption")
-    assert 'id="k-cost"' in html
-    assert '<th class="obs-num">Cost</th>' in html
-    assert "fmtUsd" in html
-
-
-def test_adoption_user_page_renders_the_cost_card(agree):
-    html = _admin_page(agree, f"/_legacy/admin/adoption/users/{ANALYST_ID}")
-    assert 'id="k-cost"' in html
-    assert "fmtUsd" in html
-
-
 def test_a_null_cost_renders_as_unknown_not_free(agree):
-    """`null` means "could not be priced", which is not $0.00 — the three
-    admin pages share `/me/activity`'s rule, so an instance whose pricing is
+    """`null` means "could not be priced", which is not $0.00 — the admin
+    page shares `/me/activity`'s rule, so an instance whose pricing is
     unavailable says so instead of quietly reporting free."""
-    for path in ("/_legacy/admin/telemetry", "/_legacy/admin/adoption", f"/_legacy/admin/adoption/users/{ANALYST_ID}"):
-        html = _admin_page(agree, path)
-        assert "if (v == null) return" in html, f"{path} does not distinguish null from zero"
+    html = _admin_page(agree, "/_legacy/admin/telemetry")
+    assert "if (v == null) return" in html
 
 
 # ---------------------------------------------------------------------------
@@ -493,15 +453,6 @@ def test_drill_down_reports_how_many_sessions_the_cost_could_not_price(agree):
     # The whole point: the tokens grew, the cost did not.
     assert after["tokens"] > d["tokens"]
     assert after["cost_usd"] == pytest.approx(before_cost, abs=USD)
-
-
-def test_cost_card_stops_claiming_priced_when_sessions_are_unpriced(agree):
-    """The sub-label used to read "those tokens, priced" unconditionally —
-    false exactly when it mattered. It now branches on the count above."""
-    html = _admin_page(agree, f"/_legacy/admin/adoption/users/{ANALYST_ID}")
-    assert 'id="k-cost-sub"' in html, "the sub-label must be addressable to be corrected"
-    assert "cost_unpriced_sessions" in html
-    assert "not priced" in html
 
 
 def test_unpriced_sessions_carry_their_token_magnitude(agree):
