@@ -1073,7 +1073,7 @@
   function authBody() {
     var body = segHtml('auth_method', AUTH, draft.auth_method);
     if (draft.auth_method === 'bearer') {
-      body += field('Token variable', 'auth_secret_env', 'ACME_MCP_TOKEN',
+      body += field('Token variable', 'auth_secret_env', 'DATABRICKS_TOKEN',
                     'the NAME of the variable, never the token') +
         '<label class="ag-field"><span>Token <em>— stored in the vault, never shown again</em></span>' +
           '<input type="password" data-mcp-field="secret_value" value="' + esc(draft.secret_value) + '" ' +

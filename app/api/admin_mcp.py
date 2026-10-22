@@ -35,11 +35,13 @@ import asyncio
 import logging
 import os
 import uuid
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import exc as sa_exc
 
@@ -1253,7 +1255,15 @@ async def create_mcp_source(
     ``name`` is unique (DB constraint); the repo's ``upsert`` keys on ``id``,
     so we generate one and translate UNIQUE-name collisions to 409.
     """
-    require_new_source_authority(user, conn, transport=payload.transport, auth_secret_env=payload.auth_secret_env)
+    await run_in_threadpool(
+        partial(
+            require_new_source_authority,
+            user,
+            conn,
+            transport=payload.transport,
+            auth_secret_env=payload.auth_secret_env,
+        )
+    )
     name = (payload.name or "").strip()
     if not name:
         raise HTTPException(status_code=400, detail="name is required")
@@ -1519,7 +1529,7 @@ async def update_mcp_source(
     merged = _merge_source_patch(existing, payload)
     launch = _stdio_launch(merged)
     if launch is not None and launch != _stdio_launch(existing):
-        require_super_admin(user, conn)
+        await run_in_threadpool(require_super_admin, user, conn)
     if new_name is not None:
         # Store the STRIPPED name. _merge_source_patch passes the raw payload
         # value through, so a padded " valid_name" would validate above (on
@@ -2400,7 +2410,15 @@ async def preview_introspect_mcp_source(
     from connectors.mcp import extractor as mcp_extractor
     from connectors.mcp.client import exc_summary as _exc_summary
 
-    require_new_source_authority(user, conn, transport=payload.transport, auth_secret_env=payload.auth_secret_env)
+    await run_in_threadpool(
+        partial(
+            require_new_source_authority,
+            user,
+            conn,
+            transport=payload.transport,
+            auth_secret_env=payload.auth_secret_env,
+        )
+    )
     row = {
         "id": "",
         "name": "(preview)",

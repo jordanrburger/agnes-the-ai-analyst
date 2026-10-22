@@ -206,6 +206,34 @@ def test_evidence_link_to_a_transcript_needs_the_right(seeded_app, super_admin_o
     assert _conversation_url(row, admin, chats) == "/admin/sessions/u1/chat-c1.jsonl"
 
 
+def test_evidence_quotes_need_the_right_or_an_explicit_curation(seeded_app, super_admin_on):
+    from app.api.memory_review import _Reviewer
+    from src.repositories import resource_grants_repo
+
+    def admin() -> _Reviewer:
+        return _Reviewer({"id": "admin1", "email": "admin@test.com"}, curated=None)
+
+    assert not admin().withholds_quotes(["finance"])
+
+    super_admin_on(["root@test.com"])
+    assert admin().withholds_quotes(["finance"])
+    assert admin().withholds_proposal_quotes({"payload": {}})
+
+    group = _new_group("Finance curators")
+    _join("admin1", group)
+    resource_grants_repo().create(
+        group_id=group["id"],
+        resource_type=ResourceType.MEMORY_DOMAIN_CURATION.value,
+        resource_id="finance",
+        assigned_by="test",
+    )
+    assert not admin().withholds_quotes(["finance"])
+    assert admin().withholds_quotes(["sales"])
+
+    _give_right("admin1")
+    assert not admin().withholds_quotes(["sales"])
+
+
 def test_telemetry_identity_reassign_needs_the_right(seeded_app, super_admin_on):
     super_admin_on(["root@test.com"])
     client, headers = seeded_app["client"], _bearer(seeded_app["admin_token"])

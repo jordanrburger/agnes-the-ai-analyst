@@ -28,6 +28,7 @@ from __future__ import annotations
 import logging
 import uuid
 from datetime import datetime
+from functools import partial
 from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -341,8 +342,14 @@ async def approve_suggestion(
         from app.api.admin_mcp import require_new_source_authority
 
         proposed = sug.get("payload") or {}
-        require_new_source_authority(
-            admin, None, transport=proposed.get("transport"), auth_secret_env=proposed.get("auth_secret_env")
+        await run_in_threadpool(
+            partial(
+                require_new_source_authority,
+                admin,
+                None,
+                transport=proposed.get("transport"),
+                auth_secret_env=proposed.get("auth_secret_env"),
+            )
         )
     # Atomically CLAIM the suggestion (pending -> approved) BEFORE the
     # side-effecting replay. On a concurrent approve (e.g. PG multi-worker) only

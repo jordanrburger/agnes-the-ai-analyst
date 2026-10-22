@@ -3,6 +3,7 @@ from __future__ import annotations
 from src.corporate_memory.scope import MemoryReader
 
 import logging
+from functools import cached_property
 from collections.abc import Collection, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
@@ -37,7 +38,13 @@ from src.corporate_memory.check_summary import (
     unfinished_verdict,
     verdict_text,
 )
-from src.corporate_memory.curation import curated_domain_ids, metric_owner_scope, sees_domains, sees_proposal
+from src.corporate_memory.curation import (
+    curated_domain_ids,
+    explicit_curated_domain_ids,
+    metric_owner_scope,
+    sees_domains,
+    sees_proposal,
+)
 from src.corporate_memory.delivery import mark_disputed
 from app.chat.session_export import chat_transcript_exportable
 from src.corporate_memory.evidence_links import ChatAccess, chat_thread_ids, chats_by_id, conversation_url
@@ -576,6 +583,19 @@ class _Reviewer:
 
     def owns_only(self, row: dict[str, Any]) -> bool:
         return not sees_proposal(self.curated, row) and owner_may_see(self.owned, row)
+
+    @cached_property
+    def _quote_domains(self) -> set[str] | None:
+        if self.curated is not None or can_read_transcripts(self.id):
+            return None
+        return explicit_curated_domain_ids(self.user)
+
+    def withholds_quotes(self, domain_ids: Sequence[str]) -> bool:
+        explicit = self._quote_domains
+        return explicit is not None and not set(domain_ids) & explicit
+
+    def withholds_proposal_quotes(self, row: dict[str, Any]) -> bool:
+        return self.owns_only(row) or self.withholds_quotes((row.get("payload") or {}).get("domain_ids") or [])
 
     def may_decide(self, row: dict[str, Any]) -> bool:
         if row["status"] not in OPEN_STATUSES:
@@ -1186,7 +1206,7 @@ def get_memory_proposal(proposal_id: str, reviewer: _Reviewer = Depends(_proposa
     if not reviewer.sees_proposal(row):
         raise _forbidden()
     return _proposal(
-        row, reviewer, withhold_evidence=reviewer.owns_only(row), can_decide=reviewer.may_decide(row)
+        row, reviewer, withhold_evidence=reviewer.withholds_proposal_quotes(row), can_decide=reviewer.may_decide(row)
     )
 
 
@@ -1382,7 +1402,9 @@ def get_memory_item(item_id: str, reviewer: _Reviewer = Depends(_reviewer)) -> M
         {
             **_item(row, hidden, DomainSharing.load()).model_dump(),
             "revisions": [_revision(r, hidden, names) for r in revisions],
-            "evidence": _evidence_list(evidence, names, reviewer),
+            "evidence": []
+            if reviewer.withholds_quotes(row["domain_ids"])
+            else _evidence_list(evidence, names, reviewer),
             "open_proposals": _open_proposals(item_id, reviewer),
         }
     )
