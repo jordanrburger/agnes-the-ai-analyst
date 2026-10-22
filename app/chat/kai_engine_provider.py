@@ -1691,6 +1691,7 @@ class KaiEngineHandle:
                     json=body,
                 ) as resp:
                     if resp.status_code == _CONFLICT_STATUS and not conflict_cleared:
+                        self._turn_submitted = False
                         await resp.aread()
                         conflict_cleared = True
                         logger.warning(
