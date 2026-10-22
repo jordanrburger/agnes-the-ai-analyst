@@ -177,6 +177,11 @@ export function GroupMembers({ group, client, accountTotal, refresh }: GroupMemb
           nobodyMatches="No account matches. Type a full address to invite them."
           onChange={pick}
         />
+      ) : group.super_admin_only ? (
+        <Note tone="neutral">
+          Only a super admin changes who is in {name}. What this group can use is still yours to set
+          below.
+        </Note>
       ) : (
         <Note tone="neutral">
           Read-only here: {syncLabel(group)?.toLowerCase() ?? 'managed elsewhere'}. Add or remove
@@ -228,9 +233,9 @@ export function GroupMembers({ group, client, accountTotal, refresh }: GroupMemb
       )}
       <ConfirmAction
         open={adding !== null}
-        title={`Add ${adding?.email ?? ''} to Admin?`}
-        body="Admin is not an ordinary group: it grants full access to all data and every admin action on this instance, regardless of what is granted to it. You can remove them again."
-        confirmLabel="Add to Admin"
+        title={`Add ${adding?.email ?? ''} to ${name}?`}
+        body={`${name} is not an ordinary group: it grants full access to all data and every admin action on this instance, regardless of what is granted to it. You can remove them again.`}
+        confirmLabel={`Add to ${name}`}
         busyLabel="Adding…"
         tone="primary"
         busy={busy}

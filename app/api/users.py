@@ -273,23 +273,6 @@ def _to_response(
     )
 
 
-def _set_admin_membership(
-    user_id: str,
-    is_admin: bool,
-    actor_email: str | None,
-    conn: duckdb.DuckDBPyConnection | None = None,
-) -> None:
-    """Add or remove the user's Admin group membership. Idempotent."""
-    admin_group = user_groups_repo().get_by_name(SYSTEM_ADMIN_GROUP)
-    if not admin_group:
-        return
-    members = user_group_members_repo()
-    if is_admin:
-        members.add_member(user_id, admin_group["id"], "admin", actor_email)
-    else:
-        members.remove_member(user_id, admin_group["id"])
-
-
 @router.get("", response_model=list[UserResponse])
 def list_users(
     search: str | None = Query(default=None, description="Filter by email or name (case-insensitive)"),
