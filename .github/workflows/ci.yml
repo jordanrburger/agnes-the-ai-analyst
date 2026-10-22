@@ -778,7 +778,7 @@ jobs:
 
   ruff:
     if: github.event_name == 'pull_request'
-    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-2gb-05cpu' || 'ubuntu-latest' }}
+    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu' || 'ubuntu-latest' }}
     timeout-minutes: 10
     permissions:
       contents: read
