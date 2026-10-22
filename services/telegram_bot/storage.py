@@ -38,7 +38,7 @@ def get_chat_id(username: str, domain_suffix: str) -> int | None:
     if not user:
         return None
     link = notifications_telegram_repo().get_link(user["id"])
-    if not link:
+    if not link or int(link["chat_id"]) <= 0:
         return None
     return int(link["chat_id"])
 
@@ -87,7 +87,7 @@ def link_account(user_id: str, code: str) -> int | None:
     if coord.incr(attempts_key, ttl_s=config.REDEEM_WINDOW_SECONDS) > config.MAX_REDEEM_ATTEMPTS:
         raise PairingThrottled(user_id)
     row = notifications_pending_code_repo().verify_code(code, config.CODE_TTL_SECONDS)
-    if row is None:
+    if row is None or int(row["chat_id"]) <= 0:
         return None
     chat_id = int(row["chat_id"])
     notifications_telegram_repo().link_user(user_id, chat_id=chat_id)

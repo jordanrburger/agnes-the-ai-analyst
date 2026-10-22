@@ -105,28 +105,31 @@ class TestTelegramPairing:
         assert client.post("/api/telegram/verify", json={"code": relink}, headers=viewer).status_code == 200
         assert client.get("/api/telegram/status", headers=headers).json() == {"linked": False}
 
-    def test_group_chats_get_no_code_and_no_account(self, monkeypatch):
+    def test_group_chats_act_as_no_account(self, seeded_app, monkeypatch):
         import asyncio
-        from unittest.mock import AsyncMock, Mock
+        from unittest.mock import AsyncMock
 
         from services.telegram_bot import bot
+        from services.telegram_bot.storage import get_chat_id
+        from src.repositories import notifications_telegram_repo
 
-        issue = Mock()
-        lookup = Mock(return_value="analyst")
-        monkeypatch.setattr(bot, "create_verification_code", issue)
-        monkeypatch.setattr(bot, "get_username_by_chat_id", lookup)
-        monkeypatch.setattr(bot, "send_message", AsyncMock())
-        monkeypatch.setattr(bot, "answer_callback_query", AsyncMock())
+        notifications_telegram_repo().link_user("analyst1", chat_id=-100)
+        sent = AsyncMock()
+        answered = AsyncMock()
+        monkeypatch.setattr(bot, "send_message", sent)
+        monkeypatch.setattr(bot, "answer_callback_query", answered)
 
-        asyncio.run(bot.handle_message({"chat": {"id": -100, "type": "group"}, "text": "/start"}))
+        for text in ("/start", "/whoami", "/status"):
+            asyncio.run(bot.handle_message({"chat": {"id": -100, "type": "group"}, "text": text}))
         asyncio.run(
             bot.handle_callback_query(
                 {"id": "cb", "message": {"chat": {"id": -100, "type": "supergroup"}}, "data": "run:x.py"}
             )
         )
 
-        issue.assert_not_called()
-        lookup.assert_not_called()
+        assert {call.args[1] for call in sent.await_args_list} == {"Message me in a private chat to use this bot."}
+        assert [call.args[1] for call in answered.await_args_list] == ["Use a private chat with the bot"]
+        assert get_chat_id("analyst", "test.com") is None
 
     def test_expired_code_is_refused(self, seeded_app, fresh_coordination, monkeypatch):
         import services.telegram_bot.config as cfg
