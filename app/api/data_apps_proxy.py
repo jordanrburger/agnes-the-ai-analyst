@@ -73,7 +73,7 @@ from app.api.data_apps import (
     try_acquire_op_lease,
 )
 from app.auth.data_app_viewer import VIEWER_HEADER_PREFIX, build_viewer_headers, viewer_via
-from app.auth.dependencies import _get_db, get_current_user, revocable_credential_lineage
+from app.auth.dependencies import _get_db, get_current_user
 from app.auth.jwt import verify_token
 from app.auth.pat_resolver import DATA_APP_PREVIEW_SCOPE_PREFIX, resolve_token_to_user, revocable_lineage
 from app.auth.rate_limit import limiter as _rate_limiter
@@ -236,9 +236,8 @@ def _resolve_proxy_caller(
 ) -> tuple[dict | None, bool, tuple[str, ...]]:
     """Resolve who's allowed to view ``/apps/<slug>/...``.
 
-    Returns ``(user, via_preview, lineage)``, where ``lineage`` names the
-    revocable credentials the request rests on (``revocable_lineage``). A
-    ``data-app-preview:<slug>`` scoped token (cookie named ``preview_cookie_name(slug)``, or ``Authorization:
+    A ``data-app-preview:<slug>`` scoped
+    token (cookie named ``preview_cookie_name(slug)``, or ``Authorization:
     Bearer``) is tried FIRST, before the normal session-cookie/PAT chain —
     deliberately, not as a fallback: the in-chat preview iframe of a
     logged-in user carries the viewer's ``access_token`` session cookie
@@ -293,7 +292,7 @@ def _resolve_proxy_caller(
 
     try:
         user = get_current_user(request=request, authorization=auth_header, conn=conn)
-        return user, False, revocable_credential_lineage(request)
+        return user, False, revocable_lineage(getattr(request.state, "token_payload", None) or {})
     except HTTPException:
         return None, False, ()
 
