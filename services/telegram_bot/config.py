@@ -38,6 +38,7 @@ SOCKET_PATH = "/run/notify-bot/bot.sock"
 # Verification code settings
 CODE_LENGTH = 6
 CODE_TTL_SECONDS = 600  # 10 minutes
+CODE_ISSUE_ATTEMPTS = 5
 MAX_REDEEM_ATTEMPTS = 5
 REDEEM_WINDOW_SECONDS = 600
 

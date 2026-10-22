@@ -20,6 +20,10 @@ class TelegramPgRepository:
         now = datetime.now(timezone.utc)
         with self._engine.begin() as conn:
             conn.execute(
+                sa.text("DELETE FROM telegram_links WHERE chat_id = :c AND user_id <> :u"),
+                {"u": user_id, "c": chat_id},
+            )
+            conn.execute(
                 sa.text(
                     """INSERT INTO telegram_links (user_id, chat_id, linked_at)
                        VALUES (:u, :c, :now)
@@ -66,12 +70,12 @@ class PendingCodePgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
 
-    def create_code(self, code: str, chat_id: int) -> bool:
+    def create_code(self, code: str, chat_id: int, ttl_seconds: int) -> bool:
         now = datetime.now(timezone.utc)
         with self._engine.begin() as conn:
             conn.execute(
-                sa.text("DELETE FROM pending_codes WHERE chat_id = :ci"),
-                {"ci": chat_id},
+                sa.text("DELETE FROM pending_codes WHERE chat_id = :ci OR created_at < :cutoff"),
+                {"ci": chat_id, "cutoff": now - timedelta(seconds=ttl_seconds)},
             )
             inserted = conn.execute(
                 sa.text(

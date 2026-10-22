@@ -12,7 +12,7 @@ class PairingThrottled(Exception):
 
 
 def username_to_email(username: str, domain_suffix: str) -> str:
-    if domain_suffix:
+    if domain_suffix and "@" not in username:
         return f"{username}@{domain_suffix}"
     return username
 
@@ -34,7 +34,7 @@ def _active_user(user: dict | None) -> dict | None:
 def get_chat_id(username: str, domain_suffix: str) -> int | None:
     from src.repositories import notifications_telegram_repo, users_repo
 
-    user = _active_user(users_repo().get_by_email(username_to_email(username, domain_suffix)))
+    user = _active_user(users_repo().get_by_email_ci(username_to_email(username, domain_suffix)))
     if not user:
         return None
     link = notifications_telegram_repo().get_link(user["id"])
@@ -70,16 +70,17 @@ def create_verification_code(chat_id: int) -> str:
     from src.repositories import notifications_pending_code_repo
 
     repo = notifications_pending_code_repo()
-    code = _generate_code()
-    while not repo.create_code(code, chat_id):
+    for _ in range(config.CODE_ISSUE_ATTEMPTS):
         code = _generate_code()
-    logger.info(f"Created verification code for chat_id {chat_id}")
-    return code
+        if repo.create_code(code, chat_id, config.CODE_TTL_SECONDS):
+            logger.info(f"Created verification code for chat_id {chat_id}")
+            return code
+    raise RuntimeError("could not issue a unique Telegram pairing code")
 
 
-def redeem_verification_code(user_id: str, code: str) -> int | None:
+def link_account(user_id: str, code: str) -> int | None:
     from app.coordination.factory import coordination
-    from src.repositories import notifications_pending_code_repo
+    from src.repositories import notifications_pending_code_repo, notifications_telegram_repo
 
     coord = coordination()
     attempts_key = f"telegram-pair:attempts:{user_id}"
@@ -88,6 +89,8 @@ def redeem_verification_code(user_id: str, code: str) -> int | None:
     row = notifications_pending_code_repo().verify_code(code, config.CODE_TTL_SECONDS)
     if row is None:
         return None
+    chat_id = int(row["chat_id"])
+    notifications_telegram_repo().link_user(user_id, chat_id=chat_id)
     coord.kv_delete(attempts_key)
-    logger.info(f"Verified code for chat_id {row['chat_id']}")
-    return int(row["chat_id"])
+    logger.info(f"Linked chat_id {chat_id}")
+    return chat_id

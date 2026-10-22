@@ -13,6 +13,9 @@ class TelegramRepository:
     def link_user(self, user_id: str, chat_id: int) -> None:
         now = datetime.now(timezone.utc)
         self.conn.execute(
+            "DELETE FROM telegram_links WHERE chat_id = ? AND user_id <> ?", [chat_id, user_id]
+        )
+        self.conn.execute(
             """INSERT INTO telegram_links (user_id, chat_id, linked_at)
             VALUES (?, ?, ?)
             ON CONFLICT (user_id) DO UPDATE SET chat_id = excluded.chat_id, linked_at = excluded.linked_at""",
@@ -53,9 +56,12 @@ class PendingCodeRepository:
     def __init__(self, conn: duckdb.DuckDBPyConnection):
         self.conn = conn
 
-    def create_code(self, code: str, chat_id: int) -> bool:
+    def create_code(self, code: str, chat_id: int, ttl_seconds: int) -> bool:
         now = datetime.now(timezone.utc).replace(tzinfo=None)
-        self.conn.execute("DELETE FROM pending_codes WHERE chat_id = ?", [chat_id])
+        self.conn.execute(
+            "DELETE FROM pending_codes WHERE chat_id = ? OR created_at < ?",
+            [chat_id, now - timedelta(seconds=ttl_seconds)],
+        )
         inserted = self.conn.execute(
             "INSERT INTO pending_codes (code, chat_id, created_at) VALUES (?, ?, ?) "
             "ON CONFLICT (code) DO NOTHING RETURNING code",

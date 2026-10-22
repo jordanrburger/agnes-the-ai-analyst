@@ -49,7 +49,7 @@ def test_telegram_script_run_is_audited(tmp_path, monkeypatch):
     monkeypatch.setattr(bot, "answer_callback_query", AsyncMock())
     monkeypatch.setattr(bot, "send_message", AsyncMock())
 
-    callback_query = {"id": "cb1", "message": {"chat": {"id": 555}}, "data": "run:report.py"}
+    callback_query = {"id": "cb1", "message": {"chat": {"id": 555, "type": "private"}}, "data": "run:report.py"}
     asyncio.run(bot.handle_callback_query(callback_query))
 
     from src.repositories import audit_repo
@@ -71,7 +71,7 @@ def test_telegram_script_run_success_result(tmp_path, monkeypatch):
     monkeypatch.setattr(bot, "answer_callback_query", AsyncMock())
     monkeypatch.setattr(bot, "send_message", AsyncMock())
 
-    callback_query = {"id": "cb2", "message": {"chat": {"id": 555}}, "data": "run:report.py"}
+    callback_query = {"id": "cb2", "message": {"chat": {"id": 555, "type": "private"}}, "data": "run:report.py"}
     asyncio.run(bot.handle_callback_query(callback_query))
 
     from src.repositories import audit_repo
@@ -88,7 +88,7 @@ def test_telegram_message_is_audited_for_linked_user(tmp_path, monkeypatch):
     monkeypatch.setattr(bot, "send_message", AsyncMock())
     monkeypatch.setattr(bot, "send_message_with_buttons", AsyncMock())
 
-    asyncio.run(bot.handle_message({"chat": {"id": 555}, "text": "/status"}))
+    asyncio.run(bot.handle_message({"chat": {"id": 555, "type": "private"}, "text": "/status"}))
 
     from src.repositories import audit_repo
 
@@ -105,7 +105,7 @@ def test_telegram_message_not_audited_for_unlinked_user(tmp_path, monkeypatch):
     monkeypatch.setattr(bot, "create_verification_code", lambda chat_id: "123456")
     monkeypatch.setattr(bot, "send_message", AsyncMock())
 
-    asyncio.run(bot.handle_message({"chat": {"id": 999}, "text": "/start"}))
+    asyncio.run(bot.handle_message({"chat": {"id": 999, "type": "private"}, "text": "/start"}))
 
     from src.repositories import audit_repo
 
@@ -121,7 +121,7 @@ def test_telegram_bind_is_audited(e2e_env, shared_app):
 
     conn = get_system_db()
     UserRepository(conn).create(id="tg1", email="tg@example.com", name="TG")
-    notifications_pending_code_repo().create_code("424242", 777)
+    notifications_pending_code_repo().create_code("424242", 777, 600)
 
     client = TestClient(shared_app)
     hdr = {"Authorization": f"Bearer {create_access_token('tg1', 'tg@example.com')}"}

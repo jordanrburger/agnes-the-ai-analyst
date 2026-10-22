@@ -1,12 +1,12 @@
 """Postgres-side tests for the miscellaneous cluster:
 profiles, welcome_template, notifications (telegram/pending/script), news_template.
 """
+
 from __future__ import annotations
 
 from pathlib import Path
 
 import pytest
-
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -14,7 +14,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 @pytest.fixture
 def misc_engine(pg_engine_at_head, monkeypatch):
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
-    import src.db_pg as db_pg
+    from src import db_pg
+
     db_pg.dispose()
     return db_pg.get_engine()
 
@@ -22,6 +23,7 @@ def misc_engine(pg_engine_at_head, monkeypatch):
 # ---------------------------------------------------------------------------
 # profiles
 # ---------------------------------------------------------------------------
+
 
 def test_profile_save_and_get(misc_engine):
     from src.repositories.profiles_pg import ProfilePgRepository
@@ -57,6 +59,7 @@ def test_profile_upsert(misc_engine):
 # welcome_template
 # ---------------------------------------------------------------------------
 
+
 def test_welcome_template_seed_and_set(misc_engine):
     from src.repositories.welcome_template_pg import WelcomeTemplatePgRepository
 
@@ -72,6 +75,7 @@ def test_welcome_template_seed_and_set(misc_engine):
 # notifications
 # ---------------------------------------------------------------------------
 
+
 def test_telegram_link_upsert(misc_engine):
     from src.repositories.notifications_pg import TelegramPgRepository
 
@@ -84,11 +88,21 @@ def test_telegram_link_upsert(misc_engine):
     assert repo.get_link("u1") is None
 
 
+def test_telegram_chat_belongs_to_one_account(misc_engine):
+    from src.repositories.notifications_pg import TelegramPgRepository
+
+    repo = TelegramPgRepository(misc_engine)
+    repo.link_user("u1", 555)
+    repo.link_user("u2", 555)
+    assert repo.get_link("u1") is None
+    assert repo.get_by_chat_id(555)["user_id"] == "u2"
+
+
 def test_pending_code_verify_consumes(misc_engine):
     from src.repositories.notifications_pg import PendingCodePgRepository
 
     repo = PendingCodePgRepository(misc_engine)
-    repo.create_code("ABCDEF", 12345)
+    repo.create_code("ABCDEF", 12345, 600)
     row = repo.verify_code("ABCDEF", 600)
     assert row["chat_id"] == 12345
     # Second verify returns None — code is consumed
@@ -121,6 +135,7 @@ def test_script_record_run_result_validates_status(misc_engine):
 # ---------------------------------------------------------------------------
 # news_template
 # ---------------------------------------------------------------------------
+
 
 def test_news_save_draft_creates_first_version(misc_engine):
     from src.repositories.news_template_pg import NewsTemplatePgRepository

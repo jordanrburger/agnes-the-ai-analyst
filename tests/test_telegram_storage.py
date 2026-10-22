@@ -1,6 +1,3 @@
-"""Tests for Telegram bot pairing-code generation."""
-
-
 class TestVerificationCodes:
     def test_code_uses_csprng_not_random_module(self):
         """Issue #84: pairing-code RNG must not be derivable from

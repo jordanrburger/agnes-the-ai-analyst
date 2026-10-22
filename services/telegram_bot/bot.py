@@ -195,6 +195,9 @@ async def handle_message(message: dict) -> None:
 
     if not chat_id:
         return
+    if message.get("chat", {}).get("type") != "private":
+        await send_message(chat_id, "Message me in a private chat to use this bot.", parse_mode="")
+        return
 
     # F2d (audit-full-coverage plan, Task 6): a read event — the bot received
     # and processed a message. Only for a linked account (nothing to attribute
@@ -227,6 +230,9 @@ async def handle_callback_query(callback_query: dict) -> None:
     data = callback_query.get("data", "")
 
     if not chat_id or not data:
+        return
+    if callback_query.get("message", {}).get("chat", {}).get("type") != "private":
+        await answer_callback_query(callback_id, "Use a private chat with the bot")
         return
 
     # Parse callback data: "run:{script_name}"
@@ -494,6 +500,12 @@ async def main() -> None:
     """Run bot polling and HTTP server concurrently."""
     if not config.TELEGRAM_BOT_TOKEN:
         logger.error("TELEGRAM_BOT_TOKEN is not set. Exiting.")
+        sys.exit(1)
+
+    from src.repositories import use_pg
+
+    if not use_pg():
+        logger.error("The Telegram bot needs the Postgres app-state backend (DATABASE_URL). Exiting.")
         sys.exit(1)
 
     await start_http_server()

@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from app.auth.dependencies import _get_db, get_current_user
-from services.telegram_bot.storage import PairingThrottled, redeem_verification_code
+from services.telegram_bot.storage import PairingThrottled, link_account
 from src.audit_helpers import log_safe
 from src.repositories import notifications_telegram_repo
 
@@ -41,7 +41,7 @@ def telegram_verify(
 ):
     """Verify a code to link Telegram account."""
     try:
-        chat_id = redeem_verification_code(user["id"], request.code)
+        chat_id = link_account(user["id"], request.code)
     except PairingThrottled:
         raise HTTPException(
             status_code=429,
@@ -50,8 +50,6 @@ def telegram_verify(
     if chat_id is None:
         raise HTTPException(status_code=400, detail="Invalid or expired code")
 
-    tg_repo = notifications_telegram_repo()
-    tg_repo.link_user(user["id"], chat_id=chat_id)
     log_safe(user_id=user["id"], action="telegram.bind", params={"chat_id": chat_id})
     return {"status": "linked", "chat_id": chat_id}
 

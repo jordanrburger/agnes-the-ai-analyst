@@ -179,7 +179,7 @@ class TestPendingCodeRepository:
     def test_create_and_verify(self, db_conn):
         from src.repositories.notifications import PendingCodeRepository
         repo = PendingCodeRepository(db_conn)
-        repo.create_code("ABC123", chat_id=12345)
+        repo.create_code("ABC123", chat_id=12345, ttl_seconds=600)
         code = repo.verify_code("ABC123", 600)
         assert code is not None
         assert code["chat_id"] == 12345

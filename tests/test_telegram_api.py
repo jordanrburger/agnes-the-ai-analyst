@@ -97,6 +97,36 @@ class TestTelegramPairing:
         assert client.post("/api/telegram/verify", json={"code": code}, headers=headers).status_code == 400
         assert get_username_by_chat_id(4242, "test.com") == "analyst"
         assert get_chat_id("analyst", "test.com") == 4242
+        assert get_username_by_chat_id(4242, "other.com") == "analyst@test.com"
+        assert get_chat_id("analyst@test.com", "other.com") == 4242
+
+        viewer = {"Authorization": f"Bearer {seeded_app['viewer_token']}"}
+        relink = create_verification_code(chat_id=4242)
+        assert client.post("/api/telegram/verify", json={"code": relink}, headers=viewer).status_code == 200
+        assert client.get("/api/telegram/status", headers=headers).json() == {"linked": False}
+
+    def test_group_chats_get_no_code_and_no_account(self, monkeypatch):
+        import asyncio
+        from unittest.mock import AsyncMock, Mock
+
+        from services.telegram_bot import bot
+
+        issue = Mock()
+        lookup = Mock(return_value="analyst")
+        monkeypatch.setattr(bot, "create_verification_code", issue)
+        monkeypatch.setattr(bot, "get_username_by_chat_id", lookup)
+        monkeypatch.setattr(bot, "send_message", AsyncMock())
+        monkeypatch.setattr(bot, "answer_callback_query", AsyncMock())
+
+        asyncio.run(bot.handle_message({"chat": {"id": -100, "type": "group"}, "text": "/start"}))
+        asyncio.run(
+            bot.handle_callback_query(
+                {"id": "cb", "message": {"chat": {"id": -100, "type": "supergroup"}}, "data": "run:x.py"}
+            )
+        )
+
+        issue.assert_not_called()
+        lookup.assert_not_called()
 
     def test_expired_code_is_refused(self, seeded_app, fresh_coordination, monkeypatch):
         import services.telegram_bot.config as cfg
