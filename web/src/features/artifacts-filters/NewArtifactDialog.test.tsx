@@ -139,7 +139,10 @@ describe('New artifact dialog', () => {
     expect(screen.getByLabelText('Title (optional)')).toHaveValue('ARR by region')
     expect(localStorage.getItem('agnes.newArtifact.draft')).toBeNull()
     await userEvent.click(within(dialog).getByRole('button', { name: 'Publish' }))
-    expect(await createdBody()).toMatchObject({ title: 'ARR by region', markdown: 'ARR grew 4.1%.' })
+    expect(await createdBody()).toMatchObject({
+      title: 'ARR by region',
+      markdown: 'ARR grew 4.1%.',
+    })
   }, 20_000)
 
   it('ignores a stale hand-over', async () => {

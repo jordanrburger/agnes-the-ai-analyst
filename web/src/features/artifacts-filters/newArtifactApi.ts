@@ -54,7 +54,10 @@ export function readNewArtifactDraft(now = Date.now()): NewArtifactDraft | null 
     const parsed = JSON.parse(raw) as { title?: unknown; markdown?: unknown; at?: unknown }
     if (typeof parsed.markdown !== 'string' || !parsed.markdown.trim()) return null
     if (typeof parsed.at !== 'number' || now - parsed.at > DRAFT_FRESH_MS) return null
-    return { title: typeof parsed.title === 'string' ? parsed.title : '', markdown: parsed.markdown }
+    return {
+      title: typeof parsed.title === 'string' ? parsed.title : '',
+      markdown: parsed.markdown,
+    }
   } catch {
     return null
   }
