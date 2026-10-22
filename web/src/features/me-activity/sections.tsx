@@ -434,7 +434,7 @@ const teamColumns: Column<ActivityLeaderboard['teams'][number]>[] = [
 ]
 
 function leaderboardSections(board: ActivityLeaderboard, days: number): DetailSection[] {
-  const meta = `Show up, try something, bring your team along. Everyone in the workspace · last ${days} days`
+  const meta = `Who used the most tokens, and how each team is doing. Everyone in the workspace · last ${days} days`
   if (board.state === 'unavailable')
     return [
       {
