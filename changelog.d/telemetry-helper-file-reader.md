@@ -8,7 +8,8 @@
   `telemetry-headers.json` (mode 0600) in the profile's config directory and point `otelHeadersHelper` at a
   small script beside it (`telemetry-headers.cmd` on Windows, `telemetry-headers.sh` elsewhere) that only
   prints that file, or exits 1 with "No Agnes telemetry token for this server on this machine. Run: agnes
-  telemetry enable", which Claude Code's `/status` shows. The file is written only from a token stored for
+  telemetry enable", which Claude Code reports after `otelHeadersHelper failed (OpenTelemetry export headers
+  unavailable): exited 1:`. The file is written only from a token stored for
   the server the endpoint points at and is removed otherwise; `agnes telemetry disable` removes the script
   and the file, `agnes auth logout` the file. Existing setups move to the script on the next
   `agnes telemetry enable` or `agnes update`. `agnes telemetry headers` keeps working for helpers set by hand.

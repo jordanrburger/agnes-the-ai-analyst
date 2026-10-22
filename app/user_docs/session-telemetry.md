@@ -61,8 +61,10 @@ stored.
 
 ## When Claude Code sends nothing
 
-In Claude Code, `/status` shows the helper's exit code and message when it
-fails. "No Agnes telemetry token for this server on this machine. Run: agnes
+When the helper fails, Claude Code sends no telemetry at all and reports it
+at start-up and in `/status` as `otelHeadersHelper failed (OpenTelemetry
+export headers unavailable): exited 1:` followed by the helper's message.
+"No Agnes telemetry token for this server on this machine. Run: agnes
 telemetry enable" means the header file is missing: after `agnes auth logout`,
 after you signed in to a different server, or after it was deleted. Run
 `agnes telemetry enable` (with `--replace` after a server change). Setups made
