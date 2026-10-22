@@ -95,7 +95,10 @@ def legacy_turns(
     lines: list[dict] = []
     by_ref: dict[str, dict] = {}
     current: dict[str | None, dict] = {}
-    cwd = next((value for row in rows if (value := (row.get("attrs") or {}).get("cwd"))), None)
+    cwds: dict[str | None, str] = {}
+    for row in rows:
+        if value := (row.get("attrs") or {}).get("cwd"):
+            cwds.setdefault(row.get("agent") or None, value)
 
     def base(kind: str, row: Mapping[str, Any]) -> dict:
         line = {
@@ -105,6 +108,7 @@ def legacy_turns(
             "sessionId": client_session_id,
             "client": client,
         }
+        cwd = cwds.get(row.get("agent") or None) or cwds.get(None)
         if cwd:
             line["cwd"] = cwd
         if row.get("agent"):
@@ -118,8 +122,9 @@ def legacy_turns(
         return line
 
     for row in rows:
-        cwd = (row.get("attrs") or {}).get("cwd") or cwd
         agent = row.get("agent")
+        if value := (row.get("attrs") or {}).get("cwd"):
+            cwds[agent or None] = value
         if agent and not include_agents:
             continue
         kind = row["kind"]
