@@ -1,6 +1,7 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createApiClient } from '../../api/client'
 import { FINISHED_WORD, STATUS_WORDS } from '../../patterns/statusWords'
 import { stopOffText } from '../agents-list/runStop'
 import { RunCard } from './RunCard'
@@ -253,5 +254,76 @@ describe('RunCard', () => {
     expect(screen.getByText(/fixed by the next run/)).toBeInTheDocument()
     rerender(<RunCard card={card({ type: 'stopped' })} on={handlers()} />)
     expect(screen.getByText(/^Stopped/)).toBeInTheDocument()
+  })
+})
+
+describe('RunCard one-click fixes', () => {
+  function fakeApi(routes: Record<string, unknown>) {
+    const sent: { method: string; path: string; body: unknown }[] = []
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = new Request(input, init)
+      const path = new URL(req.url).pathname
+      const body = req.method === 'GET' ? null : await req.json().catch(() => null)
+      sent.push({ method: req.method, path, body })
+      const out = routes[`${req.method} ${path}`]
+      return new Response(JSON.stringify(out ?? {}), {
+        status: out === undefined ? 404 : 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    })
+    return { api: createApiClient('', 'http://localhost'), sent }
+  }
+
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('allows the tool a waiting run needed without leaving the conversation', async () => {
+    const { api, sent } = fakeApi({
+      'GET /api/v1/agents/a1/tool-approvals': {
+        approvals: [],
+        available: [
+          { key: 'agnes:post_note', label: 'post_note', source: 'agnes', mutating: true },
+        ],
+      },
+      'PUT /api/v1/agents/a1/tool-approvals': { approvals: ['agnes:post_note'], available: [] },
+      'POST /api/v1/agent-runs/attention/acknowledge': { acknowledged: 1, count: 0 },
+    })
+    const waiting = item({
+      status: 'needs_attention',
+      error: {
+        text: 'It wanted to post a note',
+        fix: {
+          label: 'Allow the tool it needed',
+          href: '/agents?open=a1&section=approvals&tool=mcp__agnes__post_note',
+        },
+      },
+    })
+    render(
+      <RunCard card={card({ type: 'question', items: [waiting] })} on={handlers()} api={api} />,
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Allow tool' }))
+    expect(
+      await screen.findByText(
+        /Allowed post_note for the agent\. Run it again when you are ready\./,
+      ),
+    ).toBeInTheDocument()
+    expect(sent.find((call) => call.method === 'PUT')?.body).toEqual({
+      approvals: ['agnes:post_note'],
+    })
+    expect(screen.queryByRole('button', { name: 'Allow tool' })).toBeNull()
+  })
+
+  it('keeps the plain link when no api is given', () => {
+    const waiting = item({
+      status: 'needs_attention',
+      error: {
+        text: 'It wanted to post a note',
+        fix: {
+          label: 'Allow the tool it needed',
+          href: '/agents?open=a1&section=approvals&tool=x',
+        },
+      },
+    })
+    render(<RunCard card={card({ type: 'question', items: [waiting] })} on={handlers()} />)
+    expect(screen.getByRole('link', { name: 'Allow the tool it needed' })).toBeInTheDocument()
   })
 })
