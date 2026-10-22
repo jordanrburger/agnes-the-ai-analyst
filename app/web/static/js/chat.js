@@ -10602,12 +10602,18 @@ function _clearConnectionNote() {
   _historyFailureNote = null;
 }
 
+function _insertAtTranscriptTop(host, node) {
+  const pinned = [...host.children].filter((child) => child.matches("[data-chat-pinned]")).pop();
+  if (pinned) pinned.after(node);
+  else host.prepend(node);
+}
+
 function _renderConnectionNote(text, onRetry, { atTop = false } = {}) {
   _clearConnectionNote();
   renderSystemNote(text, "warn", { action: { label: "Retry", onClick: onRetry } });
   const host = $("chat-messages");
   _historyFailureNote = host.lastElementChild;
-  if (atTop) host.prepend(_historyFailureNote);
+  if (atTop) _insertAtTranscriptTop(host, _historyFailureNote);
 }
 
 function _renderHistoryLoadFailure(chatId, { again = false } = {}) {
