@@ -74,7 +74,7 @@ def local_search(query: str, *, workspace: Path, k: int = 10) -> List[Dict[str, 
 
     from src.ingest.retrieval import apply_filename_fallback, rank_chunks
 
-    top, confidence = rank_chunks(chunks, query, k=k)
+    top, confidence = rank_chunks(chunks, query, k=k, relevance_floor=False)
     # The same fallback the server runs, from the same function — this module
     # promises "the exact same ranking behavior", and `agnes search --local`
     # plus the stdio MCP fallback are the offline half of the same question.
