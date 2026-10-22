@@ -59,3 +59,18 @@
     --split-view-list-width: 320px;
   }
 }
+
+.split-view__list {
+  display: flex;
+  min-height: 0;
+  flex: 1 1 auto;
+  flex-direction: column;
+}
+
+.split-view__rows {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 6px 8px 24px;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}

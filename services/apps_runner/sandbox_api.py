@@ -58,6 +58,7 @@ _SANDBOX_NAME_RE = re.compile(rf"^{re.escape(SANDBOX_NAME_PREFIX)}[A-Za-z0-9][A-
 #: Ownership label the gateway stamps on every sandbox (orphan reconciliation).
 OWNER_LABEL = "agnes.chat-sandbox"
 SESSION_LABEL = "agnes.chat-session"
+INSTANCE_LABEL = "agnes.instance"
 
 _MAX_MOUNTS = 8
 _DENY_MOUNT_PREFIXES = ("/var/run", "/var/lib/docker", "/etc", "/proc", "/sys", "/dev", "/boot", "/root")
@@ -411,6 +412,7 @@ def list_sandboxes(x_runner_token: str | None = Header(default=None)):
                 "name": c.name,
                 "status": _state(c),
                 "chat_id": labels.get(SESSION_LABEL, ""),
+                "instance_id": labels.get(INSTANCE_LABEL, ""),
                 "age_seconds": _age_seconds(c),
                 "networks": sorted(((c.attrs or {}).get("NetworkSettings") or {}).get("Networks") or {}),
             }

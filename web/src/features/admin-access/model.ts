@@ -101,7 +101,7 @@ export function resourceKey(type: string, id: string): string {
 }
 
 export function groupHref(groupId: string): string {
-  return `/admin/access?group=${encodeURIComponent(groupId)}`
+  return `/admin/access?open=${encodeURIComponent(groupId)}`
 }
 
 export function groupName(group: Pick<OverviewGroup, 'display_name' | 'name'>): string {

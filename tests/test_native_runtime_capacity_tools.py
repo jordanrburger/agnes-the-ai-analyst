@@ -148,6 +148,16 @@ def test_rehearsal_uses_native_residency_and_preserves_full_host_budget():
         {key: value for key, value in observed.items() if key not in {"host_inventory", "collected_at"}}
     )
     assert validate(config, report, observed)["verified"]
+    background = config | {"workspace_migration": "background"}
+    with pytest.raises(ValueError, match="passing evidence"):
+        validate(background, report, observed)
+    background_report = report | {
+        "cases": report["cases"] + [{"name": "background_import", "passed": True, "evidence": "background.json"}]
+    }
+    assert validate(background, background_report, observed)["verified"]
+    background_report["cases"][-1]["passed"] = False
+    with pytest.raises(ValueError, match="passing evidence"):
+        validate(background, background_report, observed)
     with pytest.raises(ValueError, match="turn overlap is insufficient"):
         validate(config, report, observed | {"measurement": "turn_intervals"})
     for change in (

@@ -74,6 +74,7 @@ CONTAINER_NAME_PREFIX = "agnes-chatsbx-"
 #: Ownership labels — the input to the gateway's orphan-reconciliation sweep.
 OWNER_LABEL = "agnes.chat-sandbox"
 SESSION_LABEL = "agnes.chat-session"
+INSTANCE_LABEL = "agnes.instance"
 
 #: Suffix appended to ``chat.docker_network`` for ``docker_egress_mode: none``.
 INTERNAL_NETWORK_SUFFIX = "-internal"
@@ -292,11 +293,17 @@ class DockerSandboxHandle:
         try:
             status = await self._client.status(self.sandbox_id)
         except Exception:
-            logger.debug("sandbox %s status lookup failed after stream end", self.sandbox_id, exc_info=True)
-            return -1
-        if status.get("container") == "running":
+            logger.warning("sandbox %s status lookup failed after stream end", self.sandbox_id, exc_info=True)
             return -1
         code = status.get("exit_code")
+        logger.warning(
+            "sandbox %s attach ended: container=%s exit_code=%s",
+            self.sandbox_id,
+            status.get("container"),
+            code,
+        )
+        if status.get("container") == "running":
+            return -1
         return int(code) if code is not None else -1
 
     async def kill(self, *, grace_sec: float = 5.0) -> None:
@@ -357,6 +364,7 @@ class DockerSandboxProvider:
         max_total_sandboxes: int = 10,
         upload_runner: bool = True,
         images: dict[str, str] | None = None,
+        instance_id: str | None = None,
     ) -> None:
         if not network:
             raise ValueError(
@@ -375,7 +383,15 @@ class DockerSandboxProvider:
         self._egress_proxy_url = egress_proxy_url
         self._max_total_sandboxes = max_total_sandboxes
         self._upload_runner = upload_runner
+        self._instance_id = instance_id
         self._client = SandboxRunnerClient()
+
+    def _owner_instance(self) -> str:
+        if not self._instance_id:
+            from app.instance_config import get_instance_id
+
+            self._instance_id = get_instance_id()
+        return self._instance_id
 
     # --- spec building --------------------------------------------------
 
@@ -600,7 +616,7 @@ class DockerSandboxProvider:
             # would otherwise eat capacity until spawns fail on an idle host.
             existing = [
                 row
-                for row in await self.list_sandboxes(require_network_metadata=True)
+                for row in await self._network_sandboxes(require_network_metadata=True)
                 if row.get("name") != name and row.get("status") != "stopped"
             ]
             if len(existing) >= self._max_total_sandboxes:
@@ -622,7 +638,7 @@ class DockerSandboxProvider:
         spec = {
             "name": name,
             "image": image,
-            "labels": {OWNER_LABEL: "1", SESSION_LABEL: chat_id},
+            "labels": {OWNER_LABEL: "1", SESSION_LABEL: chat_id, INSTANCE_LABEL: self._owner_instance()},
             "network": self._network_name(),
             "owner_network": self._network,
             "max_total_sandboxes": self._max_total_sandboxes,
@@ -753,7 +769,11 @@ class DockerSandboxProvider:
         """
         await self._client.write_file(handle.sandbox_id, path, data)
 
-    async def list_sandboxes(self, *, require_network_metadata: bool = False) -> list[dict]:
+    async def list_sandboxes(self) -> list[dict]:
+        instance = self._owner_instance()
+        return [row for row in await self._network_sandboxes() if row.get("instance_id") == instance]
+
+    async def _network_sandboxes(self, *, require_network_metadata: bool = False) -> list[dict]:
         owned_networks = {self._network, f"{self._network}{INTERNAL_NETWORK_SUFFIX}"}
         owned = []
         for row in await self._client.list_sandboxes():

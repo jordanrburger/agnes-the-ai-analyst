@@ -56,6 +56,38 @@ describe('/admin/improvement/proposals/$proposal_id', () => {
     )
   })
 
+  it('keeps the Approve dialog and its note when someone saved a new wording meanwhile', async () => {
+    const saved = 'Bench means the is_bench flag and a start date in the past.'
+    let refused = false
+    renderAt('/admin/improvement/proposals/prop_1', {
+      [`GET ${PATH}`]: () =>
+        json({
+          ...proposal({ evaluation: passedChecks, ...(refused ? { statement: saved } : {}) }),
+          evidence: [],
+          verification: null,
+        }),
+      'GET /api/memory/checks': () => json({ checks: [] }),
+      [`PATCH ${PATH}`]: () => {
+        refused = true
+        return json({ detail: { error: 'statement_changed' } }, 409)
+      },
+    })
+    const user = userEvent.setup()
+    await user.click((await inHeader()).getByRole('button', { name: 'Approve' }))
+    const dialog = within(screen.getByRole('dialog', { name: 'Approve this proposal' }))
+    await user.type(dialog.getByLabelText('Note (optional)'), 'checked')
+    await user.click(dialog.getByRole('button', { name: 'Approve and apply' }))
+    expect(await bodyOf('PATCH', PATH)).toMatchObject({
+      expected_statement: proposal().statement,
+    })
+    await dialog.findByText('This statement was changed while you had it open')
+    expect(dialog.getByRole('button', { name: 'Approve and apply' })).toBeDisabled()
+    expect(dialog.getByLabelText('Note (optional)')).toHaveValue('checked')
+    await user.click(dialog.getByRole('button', { name: 'Use the latest' }))
+    expect(dialog.getByLabelText('Statement')).toHaveValue(saved)
+    expect(dialog.getByRole('button', { name: 'Approve and apply' })).toBeEnabled()
+  })
+
   const failedChecks = { ...passedChecks, status: 'unverified', reason: 'no_lift' }
   const erroredChecks = { ...passedChecks, status: 'unverified', reason: 'error' }
   const detail = (overrides: Record<string, unknown>) => ({
@@ -129,11 +161,15 @@ describe('/admin/improvement/proposals/$proposal_id', () => {
   })
 
   it('shows no decide controls to a viewer who cannot decide', async () => {
-    open({ evaluation: failedChecks, status: 'unverified', can_decide: false })
-    await screen.findByText('Next step: Reject, or edit and re-check')
+    open({
+      evaluation: failedChecks,
+      status: 'unverified',
+      can_decide: false,
+      who_decides: { kind: 'domain_curators', domain_ids: ['md_finance'] },
+    })
+    await screen.findByText(/^Next step: Needs/)
     expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Reject' })).not.toBeInTheDocument()
-    expect(screen.getByText(/You cannot decide this proposal/)).toBeInTheDocument()
   })
 
   it('shows no actions once decided', async () => {
