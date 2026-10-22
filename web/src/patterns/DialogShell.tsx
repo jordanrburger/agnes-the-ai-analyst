@@ -16,6 +16,7 @@ export interface DialogShellProps {
   initialFocusId?: string
   error?: string
   size?: 'small' | 'large'
+  handOff?: (() => void) | null
 }
 
 export function DialogShell({
@@ -28,6 +29,7 @@ export function DialogShell({
   initialFocusId,
   error,
   size = 'small',
+  handOff,
 }: DialogShellProps) {
   const content = useRef<HTMLDivElement | null>(null)
   const opener = useRef<HTMLElement | null>(null)
@@ -47,7 +49,8 @@ export function DialogShell({
         }}
         onCloseAutoFocus={(event) => {
           event.preventDefault()
-          if (opener.current?.isConnected) opener.current.focus()
+          if (handOff) handOff()
+          else if (opener.current?.isConnected) opener.current.focus()
           opener.current = null
         }}
       >
