@@ -128,8 +128,10 @@ html[data-look="next"][data-ui-layout="rail"] .rail-admin-nav__label {
     color: var(--shell-label);
 }
 
-html[data-look="next"][data-ui-layout="rail"] .rail-chatsec-hd {
-    background: var(--shell-canvas);
+@media (min-width: 1025px) {
+    html[data-look="next"][data-ui-layout="rail"] .rail-chatsec-hd {
+        background: var(--shell-canvas);
+    }
 }
 
 html[data-look="next"][data-ui-layout="rail"] .rail-account {
