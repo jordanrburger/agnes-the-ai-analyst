@@ -1,5 +1,5 @@
 import { Button } from '@keboola/design'
-import { LandingCustomize } from '../../patterns'
+import { LandingArrangeBar, LandingCustomize } from '../../patterns'
 import type { ConnectionSource } from '../my-connections/api'
 import { DEFAULT_LAYOUT, customizeGroups, moved, toggled, type HomeLayout } from './homeLayout'
 
@@ -38,5 +38,32 @@ export function CustomizeLink({ onClick }: { onClick: () => void }) {
     <Button variant="invisible" size="small" onClick={onClick}>
       Customize
     </Button>
+  )
+}
+
+export function HomeArrangeBar({
+  onSections,
+  onReset,
+  onDone,
+}: {
+  onSections: () => void
+  onReset: () => void
+  onDone: () => void
+}) {
+  return (
+    <LandingArrangeBar
+      title="Arranging Home"
+      hint="Drag a section by its handle, or make it half or full width"
+    >
+      <Button variant="invisible" size="small" onClick={onReset}>
+        Reset
+      </Button>
+      <Button variant="secondary" size="small" onClick={onSections}>
+        Show or hide
+      </Button>
+      <Button variant="primary" size="small" onClick={onDone}>
+        Done
+      </Button>
+    </LandingArrangeBar>
   )
 }

@@ -8,6 +8,7 @@ export interface HomeLayout {
   sections: Partial<Record<HomeSection, boolean>>
   today: Partial<Record<string, boolean>>
   order?: HomeSection[]
+  widths?: Partial<Record<HomeSection, SectionWidth>>
 }
 
 export const DEFAULT_LAYOUT: HomeLayout = { sections: {}, today: {} }
@@ -31,6 +32,9 @@ export const HOME_SECTIONS: { key: HomeSection; label: string }[] = [
   { key: 'new', label: 'New for you' },
   { key: 'pickup', label: 'Recent artifacts' },
 ]
+
+export const sectionLabel = (key: HomeSection) =>
+  HOME_SECTIONS.find((section) => section.key === key)?.label ?? key
 
 const TODAY_DEFAULTS: Record<string, boolean> = { runs: true, meeting: true }
 
@@ -65,28 +69,23 @@ export function moved(layout: HomeLayout, key: string, to: number): HomeLayout {
   return { ...layout, order }
 }
 
-export function rowsOf<T>(
-  order: HomeSection[],
-  blocks: Partial<Record<HomeSection, T | null>>,
-): (
-  | { kind: 'full'; key: HomeSection; block: T }
-  | { kind: 'pair'; keys: [HomeSection, HomeSection]; blocks: [T, T] }
-)[] {
-  const shown = order.flatMap((key) => {
-    const block = blocks[key]
-    return block ? [{ key, block }] : []
-  })
-  const rows: ReturnType<typeof rowsOf<T>> = []
-  for (let i = 0; i < shown.length; i++) {
-    const a = shown[i]
-    const b = shown[i + 1]
-    if (!a) continue
-    if (SECTION_WIDTH[a.key] === 'half' && b && SECTION_WIDTH[b.key] === 'half') {
-      rows.push({ kind: 'pair', keys: [a.key, b.key], blocks: [a.block, b.block] })
-      i++
-    } else rows.push({ kind: 'full', key: a.key, block: a.block })
-  }
-  return rows
+export const sectionWidth = (layout: HomeLayout, key: HomeSection): SectionWidth =>
+  layout.widths?.[key] ?? SECTION_WIDTH[key]
+
+export function widened(layout: HomeLayout, key: HomeSection, width: SectionWidth): HomeLayout {
+  const widths = { ...layout.widths }
+  if (width === SECTION_WIDTH[key]) delete widths[key]
+  else widths[key] = width
+  const next: HomeLayout = { ...layout, widths }
+  if (!Object.keys(widths).length) delete next.widths
+  return next
+}
+
+export function reordered(layout: HomeLayout, shown: HomeSection[]): HomeLayout {
+  const visible = new Set(shown)
+  const queue = [...shown]
+  const order = sectionOrder(layout).map((key) => (visible.has(key) ? queue.shift()! : key))
+  return { ...layout, order }
 }
 
 export const sectionOn = (layout: HomeLayout, key: HomeSection) =>
@@ -106,6 +105,14 @@ const isFlags = (value: unknown): value is Record<string, boolean> =>
   !Array.isArray(value) &&
   Object.values(value).every((v) => typeof v === 'boolean')
 
+const isWidths = (value: unknown): value is Partial<Record<HomeSection, SectionWidth>> =>
+  !!value &&
+  typeof value === 'object' &&
+  !Array.isArray(value) &&
+  Object.entries(value).every(
+    ([key, width]) => SECTION_KEYS.has(key) && (width === 'half' || width === 'full'),
+  )
+
 export function readLayout(userId: string): HomeLayout {
   try {
     const raw = localStorage.getItem(layoutKey(userId))
@@ -114,10 +121,12 @@ export function readLayout(userId: string): HomeLayout {
     const order = Array.isArray(parsed.order)
       ? parsed.order.filter((key): key is HomeSection => SECTION_KEYS.has(key))
       : []
+    const widths = isWidths(parsed.widths) ? parsed.widths : {}
     return {
       sections: isFlags(parsed.sections) ? parsed.sections : {},
       today: isFlags(parsed.today) ? parsed.today : {},
       ...(order.length ? { order } : {}),
+      ...(Object.keys(widths).length ? { widths } : {}),
     }
   } catch {
     return DEFAULT_LAYOUT
@@ -128,7 +137,8 @@ export function writeLayout(userId: string, layout: HomeLayout) {
   try {
     if (
       Object.keys(layout.sections).length + Object.keys(layout.today).length === 0 &&
-      !layout.order?.length
+      !layout.order?.length &&
+      !Object.keys(layout.widths ?? {}).length
     )
       localStorage.removeItem(layoutKey(userId))
     else localStorage.setItem(layoutKey(userId), JSON.stringify(layout))
@@ -179,7 +189,7 @@ export function customizeGroups(
       orderable: true,
       items: sectionOrder(layout).map((key) => ({
         key: `section:${key}`,
-        label: HOME_SECTIONS.find((section) => section.key === key)?.label ?? key,
+        label: sectionLabel(key),
         checked: sectionOn(layout, key),
       })),
     },

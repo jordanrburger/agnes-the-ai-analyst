@@ -6,14 +6,17 @@ import {
   layoutKey,
   moved,
   readLayout,
-  rowsOf,
+  sectionWidth,
+  reordered,
   sectionChosen,
   sectionOn,
   sectionOrder,
   todayOn,
   toggled,
+  widened,
   writeLayout,
 } from './homeLayout'
+import { arrangeSpans } from '../../patterns'
 
 const source = (over: Partial<ConnectionSource>) =>
   ({ id: 'x', name: 'X', offered: true, ...over }) as ConnectionSource
@@ -99,31 +102,54 @@ describe('home layout', () => {
   })
 
   it('pairs neighbouring half-width sections and gives a lone one the full row', () => {
+    const widths = (layout: typeof DEFAULT_LAYOUT, keys = sectionOrder(layout)) =>
+      keys.map((key) => sectionWidth(layout, key))
     const order = sectionOrder(moved(DEFAULT_LAYOUT, 'section:new', 1))
-    const rows = rowsOf(order, { numbers: 'N', needs: 'A', today: 'T', new: 'F', pickup: 'P' })
-    expect(rows.map((row) => (row.kind === 'pair' ? row.keys.join('+') : row.key))).toEqual([
-      'numbers',
-      'new+needs',
-      'today',
-      'pickup',
+    expect(order).toEqual(['numbers', 'new', 'needs', 'today', 'tasks', 'pickup'])
+    expect(arrangeSpans(widths(DEFAULT_LAYOUT, order), false)).toEqual([
+      'full',
+      'half',
+      'half',
+      'half',
+      'half',
+      'full',
     ])
-    const all = rowsOf(sectionOrder(DEFAULT_LAYOUT), {
-      numbers: 'N',
-      needs: 'A',
-      today: 'T',
-      tasks: 'K',
-      new: 'F',
-      pickup: 'P',
-    })
-    expect(all.map((row) => (row.kind === 'pair' ? row.keys.join('+') : row.key))).toEqual([
-      'numbers',
-      'needs+today',
-      'tasks+new',
-      'pickup',
+    expect(arrangeSpans(widths(DEFAULT_LAYOUT, ['numbers', 'needs', 'pickup']), false)).toEqual([
+      'full',
+      'full',
+      'full',
     ])
-    const hidden = rowsOf(sectionOrder(DEFAULT_LAYOUT), { needs: 'A', today: null, new: 'F' })
-    expect(hidden.map((row) => (row.kind === 'pair' ? row.keys.join('+') : row.key))).toEqual([
-      'needs+new',
+    expect(arrangeSpans(widths(DEFAULT_LAYOUT, ['numbers', 'needs', 'pickup']), true)).toEqual([
+      'full',
+      'alone',
+      'full',
     ])
+  })
+
+  it('keeps a width per section and drops it again at the default', () => {
+    const half = widened(DEFAULT_LAYOUT, 'pickup', 'half')
+    expect(sectionWidth(half, 'pickup')).toBe('half')
+    writeLayout('dana', half)
+    expect(readLayout('dana').widths).toEqual({ pickup: 'half' })
+    const back = widened(half, 'pickup', 'full')
+    expect(back.widths).toBeUndefined()
+    writeLayout('dana', back)
+    expect(localStorage.getItem(layoutKey('dana'))).toBeNull()
+    localStorage.setItem(
+      layoutKey('nora'),
+      JSON.stringify({ sections: {}, today: {}, widths: { needs: 'wide' } }),
+    )
+    expect(readLayout('nora').widths).toBeUndefined()
+    localStorage.setItem(
+      layoutKey('nora'),
+      JSON.stringify({ sections: { numbers: false }, today: {} }),
+    )
+    expect(readLayout('nora')).toEqual({ sections: { numbers: false }, today: {} })
+  })
+
+  it('reorders the shown sections and leaves hidden ones in their place', () => {
+    const layout = toggled(DEFAULT_LAYOUT, 'section:today', false)
+    const next = reordered(layout, ['numbers', 'pickup', 'needs', 'tasks', 'new'])
+    expect(sectionOrder(next)).toEqual(['numbers', 'pickup', 'today', 'needs', 'tasks', 'new'])
   })
 })

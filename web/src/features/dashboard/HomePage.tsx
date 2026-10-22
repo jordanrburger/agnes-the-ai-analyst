@@ -1,11 +1,11 @@
 import { Button } from '@keboola/design'
 import { FileText, Inbox } from '@keboola/design/icons'
-import { Fragment, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { useQuery, type UseQueryResult } from '@tanstack/react-query'
 import {
   AppLink,
+  LandingArrange,
   LandingArtifacts,
-  LandingBoard,
   LandingCard,
   LandingEmpty,
   LandingSection,
@@ -27,11 +27,14 @@ import { InboxMark } from '../notifications/InboxMark'
 import { CustomizeLink } from './HomeCustomize'
 import { Tiles } from './Tiles'
 import {
-  rowsOf,
+  reordered,
   sectionChosen,
+  sectionLabel,
   sectionOn,
   sectionOrder,
+  sectionWidth,
   todayOn,
+  widened,
   type HomeLayout,
   type HomeSection,
 } from './homeLayout'
@@ -179,6 +182,8 @@ export function HomeBlocks({
   layout,
   onCustomize,
   askHref = '/library',
+  editing = false,
+  onLayout,
 }: {
   client: Client
   home: ReturnType<typeof useHomeSummary>
@@ -186,6 +191,8 @@ export function HomeBlocks({
   layout: HomeLayout
   onCustomize: () => void
   askHref?: string
+  editing?: boolean
+  onLayout?: (layout: HomeLayout) => void
 }) {
   const now = new Date()
   const { summary } = home
@@ -231,22 +238,27 @@ export function HomeBlocks({
     ) : null,
     pickup: sectionOn(layout, 'pickup') ? <PickUp client={client} /> : null,
   }
-  const rows = rowsOf(sectionOrder(layout), blocks)
-  if (rows.length === 0)
+  const items = sectionOrder(layout).flatMap((key) => {
+    const node = blocks[key]
+    return node ? [{ key, label: sectionLabel(key), width: sectionWidth(layout, key), node }] : []
+  })
+  if (items.length === 0)
     return (
       <p className="landing-quiet">
         Your Home is empty · <CustomizeLink onClick={onCustomize} />
       </p>
     )
   return (
-    <>
-      {rows.map((row) =>
-        row.kind === 'pair' ? (
-          <LandingBoard key={row.keys.join('+')} even main={row.blocks[0]} side={row.blocks[1]} />
-        ) : (
-          <Fragment key={row.key}>{row.block}</Fragment>
-        ),
-      )}
-    </>
+    <LandingArrange
+      label="Home sections"
+      items={items}
+      editing={editing}
+      onReorder={
+        onLayout ? (keys) => onLayout(reordered(layout, keys as HomeSection[])) : undefined
+      }
+      onWidth={
+        onLayout ? (key, width) => onLayout(widened(layout, key as HomeSection, width)) : undefined
+      }
+    />
   )
 }
