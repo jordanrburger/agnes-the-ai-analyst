@@ -93,6 +93,9 @@ import {
 } from './views'
 
 const CONNECT_DISMISS_KEY = 'library-foot'
+
+const withQuery = (href: string, term: string) =>
+  `${href}${href.includes('?') ? '&' : '?'}q=${encodeURIComponent(term)}`
 const CATALOG_FACETS: ReadonlySet<string> = new Set(['avail', 'owner', 'tag'])
 const HIGHLIGHT_MS = 6000
 const ARRIVE_MS = 2200
@@ -810,7 +813,7 @@ export function useLibraryPage({
               {term && surface === 'library' && data?.definitions ? (
                 <Button asChild variant="invisible" size="small">
                   <AppLink
-                    href={`${data.definitions.browse_href ?? '/semantic-layer'}?q=${encodeURIComponent(term)}`}
+                    href={withQuery(data.definitions.browse_href ?? '/semantic-layer', term)}
                   >
                     Search Definitions
                   </AppLink>
