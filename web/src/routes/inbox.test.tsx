@@ -523,6 +523,33 @@ describe('Inbox', () => {
     expect(router.state.location.search).toEqual({ item: 'r1' })
   })
 
+  it('moves with j and k like the arrow keys', async () => {
+    mount(
+      [
+        request('r1', 'First request', { read_at: '2026-10-07T08:00:00Z' }),
+        request('r2', 'Second request', { read_at: '2026-10-07T08:00:00Z' }),
+      ],
+      [[]],
+    )
+    await screen.findByText('First request')
+    await userEvent.keyboard('j')
+    expect(row('First request')).toHaveFocus()
+    await userEvent.keyboard('j')
+    expect(row('Second request')).toHaveFocus()
+    await userEvent.keyboard('k')
+    expect(row('First request')).toHaveFocus()
+  })
+
+  it('does nothing on Enter while no row has focus', async () => {
+    const router = mount(
+      [request('r1', 'First request', { read_at: '2026-10-07T08:00:00Z' })],
+      [[]],
+    )
+    await screen.findByText('First request')
+    await userEvent.keyboard('{Enter}')
+    expect(router.state.location.search).toEqual({})
+  })
+
   it('moves with the arrow keys, opens with Enter and closes with Esc', async () => {
     const router = mount(
       [
