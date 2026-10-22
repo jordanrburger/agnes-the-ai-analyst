@@ -11,6 +11,7 @@ test('Upload a file in the CSV pane opens the Library upload window', async ({ p
   await page
     .getByRole('button', { name: '+ Add source' })
     .or(page.getByRole('link', { name: 'Add source', exact: true }))
+    .first()
     .click()
   await page.getByText('CSV / files', { exact: true }).click()
   await page
