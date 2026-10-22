@@ -4973,6 +4973,7 @@
             "default": 0,
             "title": "Attention",
             "type": "integer"
+          },
           "avatar": {
             "anyOf": [
               {
@@ -7263,6 +7264,7 @@
             ],
             "title": "Access",
             "type": "string"
+          },
           "avatar": {
             "anyOf": [
               {
@@ -91081,6 +91083,8 @@
           }
         },
         "title": "UpdateAgentRequest",
+        "type": "object"
+      },
       "UpdateAvatarRequest": {
         "properties": {
           "accessory": {
@@ -178895,6 +178899,11 @@
           }
         },
         "summary": "List Agent Action Tools",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
     "/api/v1/agents/{agent_id}/avatar": {
       "delete": {
         "description": "Let Agnes choose the agent's avatar again.\n\nClears the stored look and picks a fresh one from the agent's purpose (a keyword rule first, refined by a\nmodel when one is available). Returns the new look. Same permission as `PUT`; 501 on a DuckDB-backed\ninstance; 404 while the avatar switch is off.",
