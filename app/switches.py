@@ -1623,6 +1623,7 @@ SWITCHES: tuple[Switch, ...] = (
     Switch(
         name="activity_skills",
         purpose="rollout",
+        issue=4795,
         introduced="2026-10-22",
         config_keys=("features", "activity_skills"),
         env_var="",
