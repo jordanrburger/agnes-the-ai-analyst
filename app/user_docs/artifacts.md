@@ -339,6 +339,14 @@ if comments are visible to everyone who can open the artifact, that is
 everyone with access; otherwise only Editors and the person who started the
 thread. The suggestions list offers an {{ brand }} administrator only when they have access of their own (owner, shared with them or one of their groups, and for a private thread, at Editor level); an administrator you type in by hand is still accepted. To bring in someone else, share the artifact with them first.
 
+When someone replies in a comment thread you started or replied in, you may
+also get an email with their reply and a link to it, if your administrator has
+turned reply emails on. You never get an email about your own reply, and a reply
+that mentions you sends you only the mention email. In **Settings →
+Notifications**, under **Artifact comments**, choose what emails you: mentions
+and replies (the default), mentions only, or nothing. Nothing also stops mention
+emails; mentions still reach you in {{ brand }}.
+
 Every comment and every reply has **Copy link**. The link opens the review
 page on that comment; it does not give anyone access they do not already have.
 

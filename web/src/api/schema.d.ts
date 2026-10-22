@@ -22148,6 +22148,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/preferences/artifact-comment-emails": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Artifact Comment Emails
+         * @description Which artifact comments email the caller. `all` until they choose otherwise.
+         */
+        get: operations["get_artifact_comment_emails_api_me_preferences_artifact_comment_emails_get"];
+        /**
+         * Set Artifact Comment Emails
+         * @description Choose which artifact comments email the caller: `all`, `mentions` or `none`. `none` also stops mention emails; Agnes notifications are unchanged.
+         */
+        put: operations["set_artifact_comment_emails_api_me_preferences_artifact_comment_emails_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/preferences/language": {
         parameters: {
             query?: never;
@@ -36127,6 +36151,17 @@ export interface components {
             dismissed: number;
             /** Open */
             open: number;
+        };
+        /**
+         * ArtifactCommentEmails
+         * @description Which artifact comments email the caller: `all` (mentions and replies in threads they started or replied in), `mentions` or `none`.
+         */
+        ArtifactCommentEmails: {
+            /**
+             * Artifact Comment Emails
+             * @enum {string}
+             */
+            artifact_comment_emails: "all" | "mentions" | "none";
         };
         /** ArtifactCommentMention */
         ArtifactCommentMention: {
@@ -55364,6 +55399,8 @@ export interface components {
         /** ProfileResponse */
         ProfileResponse: {
             account: components["schemas"]["ProfileAccount"];
+            /** Artifact Comment Emails */
+            artifact_comment_emails?: ("all" | "mentions" | "none") | null;
             /** Debug Auth Enabled */
             debug_auth_enabled: boolean;
             /** Elevation Paused */
@@ -110597,6 +110634,100 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_artifact_comment_emails_api_me_preferences_artifact_comment_emails_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactCommentEmails"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_artifact_comment_emails_api_me_preferences_artifact_comment_emails_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArtifactCommentEmails"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactCommentEmails"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

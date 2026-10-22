@@ -2765,6 +2765,33 @@ failure) and a live `publish_notification` hint, then stamps `delivered_at`. A
 failed email raises and the job retries (5 attempts, 60 s apart); a settled
 row is never sent again. No Slack or Telegram.
 
+**Reply emails** (switch `artifact_comment_emails`, off by default). A reply
+emails, at once, everyone who started the thread or replied in it before,
+except the person replying and anyone the reply mentions (they get the mention
+email, so one email each). The recipients are taken from the thread as it was
+when the reply was written; one `artifact-reply-deliver` job is enqueued per
+recipient after the reply commits (idempotency key
+`artifact-reply:<reply_id>:<user_id>`, 5 attempts, 60 s apart). The job sends
+nothing when the switch is off, SMTP is unconfigured, the reply, thread or
+artifact is gone, the artifact is trashed, the thread is dismissed, the
+recipient chose `mentions` or `none`, or `user_can_read_thread` no longer holds;
+a failed email raises and the job retries. Delivery is at least once: a worker
+that dies after the relay accepted the email sends it again, and a reply whose
+enqueue fails three times sends no reply email. The email carries the sender,
+the artifact title, a 160-character excerpt and the reply's deep link; no Slack,
+Telegram or in-app notice. An artifact owner who never took part in the thread
+is not emailed.
+
+**Comment email preference.** Each person chooses `all` (the default),
+`mentions` or `none` on their Notifications settings
+(`GET`/`PUT /api/me/preferences/artifact-comment-emails`, stored in
+`user_preferences.artifact_comment_emails`, migration `0381`). `none` also stops
+the mention email; the mention's in-app notice is unchanged. The choice is read
+when each email is sent. With the switch off the route answers
+`409 artifact_comment_emails_disabled`, the profile hides the choice and mention
+emails go out as before. Postgres only: on a DuckDB app-state instance the
+switch has no effect.
+
 **Deep links.** `url` on a thread is `<reader>/p/<share>/review#rv-thread-<id>`;
 on a reply it is `#rv-reply-<id>`, which expands the thread and highlights the
 reply. Both open the head's review page. Every thread and reply has **Copy

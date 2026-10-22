@@ -3111,6 +3111,15 @@ FIELDS: dict[str, _Field] = {
         "published. A shared agent only reaches what both people can open.",
         "control": "toggle",
     },
+    "features.artifact_comment_emails": {
+        "label": "Email replies to comment threads",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "A reply in an artifact comment thread emails everyone who started or replied in it. Each person "
+        "can choose All, Mentions only or None on their profile.",
+        "control": "toggle",
+    },
     "features.chat_data_overview": {
         "label": "Start chats with a data overview",
         "area": "chat",

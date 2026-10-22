@@ -6554,6 +6554,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "ones it published. OFF by default. Takes effect on the next request."
             ),
         },
+        "artifact_comment_emails": {
+            "kind": "bool",
+            "default": _flag_default("features", "artifact_comment_emails", False),
+            "hint": (
+                "Email everyone in an artifact comment thread when someone replies, with a per-person "
+                "All / Mentions only / None choice on the profile. OFF by default. Takes effect on the next reply."
+            ),
+        },
         "chat_data_overview": {
             "kind": "bool",
             "default": _flag_default("features", "chat_data_overview", False),

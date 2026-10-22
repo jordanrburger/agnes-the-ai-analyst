@@ -245,6 +245,16 @@ class TestPreferredLanguageSmoke:
         assert c.put("/api/me/preferences/language", json={"language": "xx"}, headers=h).status_code == 422
 
 
+class TestArtifactCommentEmailsSmoke:
+    def test_closed_while_switched_off(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        read = c.get("/api/me/preferences/artifact-comment-emails", headers=h)
+        write = c.put(
+            "/api/me/preferences/artifact-comment-emails", json={"artifact_comment_emails": "none"}, headers=h
+        )
+        assert (read.status_code, write.status_code) == (409, 409)
+
+
 class TestPhonePinSmoke:
     def test_round_trip(self, seeded_app_both):
         c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)

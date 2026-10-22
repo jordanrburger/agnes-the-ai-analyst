@@ -8603,6 +8603,26 @@ the page is `/settings/profile`.
 
 - /api/me/preferences/language
 
+### `/api/me/preferences/artifact-comment-emails` — Artifact comment emails
+
+Which artifact comments email the caller: `all` (mentions, and replies in
+threads they started or replied in), `mentions` or `none` (no comment email;
+the in-app mention notice still arrives). Session token or user PAT, own value
+only. Behind the rollout switch `artifact_comment_emails`: while it is off both
+methods answer `409 artifact_comment_emails_disabled`. Postgres-only
+(`501 requires_postgres_backend` on DuckDB).
+
+`GET /api/me/preferences/artifact-comment-emails` →
+`200 {"artifact_comment_emails": "all" | "mentions" | "none"}` (`all` until set).
+
+`PUT /api/me/preferences/artifact-comment-emails` with
+`{"artifact_comment_emails": "all" | "mentions" | "none"}` → `200` with the
+stored value. Any other value → `422`. Audit action
+`user.artifact_comment_emails.update` carries the new value. No CLI or MCP
+surface; the page is `/settings/notifications`.
+
+- /api/me/preferences/artifact-comment-emails
+
 ### `/api/memory` — Corporate memory (knowledge base)
 
 - /api/memory-domain-suggestions
