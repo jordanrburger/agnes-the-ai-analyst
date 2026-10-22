@@ -291,7 +291,7 @@ files (#3944).
 
 ### D28: How does a page show a date or time?
 
-**Answer:** Through the `Timestamp` pattern, or `formatTimestamp` / `formatAbsolute` / `formatExact` from the patterns barrel where a string is needed. Relative under 7 days, otherwise the browser locale's medium date and short time in the viewer's zone, with local and UTC on hover. A page never calls `toLocaleString` or `Intl.DateTimeFormat` on a date and never writes its own "N days ago". Principle: `docs/ux-principles/dates.md`.
+**Answer:** Through the `Timestamp` pattern, or `formatTimestamp` / `formatAbsolute` / `formatExact` from the patterns barrel where a string is needed. Relative under 7 days, otherwise the browser locale's medium date and short time in the viewer's zone, with the local time and its zone name on hover, then UTC in brackets unless the viewer's offset from UTC is zero at that moment. A page never calls `toLocaleString` or `Intl.DateTimeFormat` on a date and never writes its own "N days ago". Principle: `docs/ux-principles/dates.md`.
 **Why:** Pages formatted the same moment five different ways, and a server time in UTC could not be told from a local one.
 **Source:** keboola/agnes-the-ai-analyst#4125
 
