@@ -1,11 +1,3 @@
-"""Coverage for the /login feature-card hide toggle, as the sign-in page reads it
-from ``/api/auth/login-options``.
-
-The resolver itself is unit-tested in ``test_instance_config.py``
-(``TestHiddenLoginFeatures``). ``AGNES_INSTANCE_HIDE_LOGIN_FEATURES`` is read
-at request time, so the toggle is exercised without rebuilding the app.
-"""
-
 from __future__ import annotations
 
 import pytest
