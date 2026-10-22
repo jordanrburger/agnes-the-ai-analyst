@@ -46,9 +46,10 @@ Three other things shape a session and are **not** targets of this spec:
 
 - **Platform rails** that `build_profile` adds, and the static `ChatProfile` registry. They are product code
   and change through PRs.
-- **Standing Instructions,** one person's lasting preference for one agent. They are private to that person
-  by definition (GLOSSARY). A preference the loop sees in one person's conversations belongs there, never
-  in the agent's instructions (§7).
+- **Standing Instructions,** one person's lasting preference for one agent. Each person's are private to
+  them, and only the agent's owner may share one of their own with everyone who uses the agent (GLOSSARY).
+  A preference the loop sees in one person's conversations belongs there, never in the agent's
+  instructions (§7).
 - **The agent's memory notebook** (`agent_memories`), owner-governed through `memory_write_mode`.
 
 The workspace prompt (`instance_templates` key `claude_md`, `/api/admin/prompts/workspace`) shapes every
@@ -68,17 +69,32 @@ A finding can point at four causes, and the loop routes each one to its own owne
 
 ### 2.1 Per-agent findings
 
-Topic Findings today are evaluated per Topic, over everyone's conversations. Facets already carry
-`agent_id` (`src/repositories/session_facets_pg.py:782`), so the findings job gains an **agent scope**. It
-evaluates each named agent with enough traffic over the same window, in two kinds:
+Topic Findings (SA2-12, #5157, in review) are evaluated per Topic, over everyone's conversations. Facets
+already carry `agent_id` (migration `0320_session_facets_user_agent`), so the findings job gains an **agent
+scope**. It evaluates each named agent with enough traffic over the same window:
 
 | kind | condition (defaults are `instance.yaml` keys under `session_analysis.findings.agent`) |
 |---|---|
 | agent low success | the agent's success rate is ≥ 15 pp below the instance's on the same Topics, n ≥ 20, ≥ 3 distinct people, behavioural failures (`misunderstanding`, `incomplete_response`, `quality_issue`) ≥ 60% |
-| agent repeated correction | `user_corrected` signals on this agent whose subject is behaviour (format, clarifying questions, scope, tone, refusals), from ≥ 3 distinct people, at ≥ 2× the instance's rate |
 
-Each kind is stored in `session_topic_findings` with an `agent_id` column and the agent instead of a Topic
-node. It keeps the same status lifecycle and the same "a finding changes nothing by itself" rule.
+It is stored in `session_topic_findings` with an `agent_id` column and the agent instead of a Topic node. It
+keeps the same status lifecycle and the same "a finding changes nothing by itself" rule.
+
+The three failure types are coarse for this purpose. `misunderstanding` means answering a different
+question, which covers "answered before asking which period" only loosely. So precision comes from §2.2
+and the drafter's behaviour decision, not from the failure types alone.
+
+**A behavioural-correction signal does not exist yet.**
+- The knowledge signals are closed to `user_taught`, `user_corrected`, `source_gap`, `knowledge_missing`
+  and `user_stated_self` (`src/session_analysis/signals.py`).
+- `user_corrected` covers only corrections about the organisation or its data.
+- The signals prompt says outright that preferences about how the assistant writes or formats are not
+  knowledge signals.
+- A second finding kind, "agent repeated correction" (people correcting how the agent behaves, from ≥ 3
+  distinct people at ≥ 2× the instance's rate), therefore needs a new signal kind. That means a
+  `SIGNALS_PROMPT_VERSION` bump.
+- Prompt versions are sequenced by the memory track (Session Analysis v2, D8), so this is slice P2b. It is
+  not part of P2.
 
 ### 2.2 Qualifying for an Instruction Proposal
 
@@ -129,12 +145,21 @@ An `improvement_proposals` row with `target_kind='prompt'` and `target_id='agent
   - An admin sees prompt proposals on the Improvement page beside memory and skill proposals.
   - A shared agent's proposal shows each approval separately. It applies when the second approval lands.
   - Either party's reject closes it.
+  - **Where approvals are stored.** `improvement_proposals` has a single `decided_by`, so the first approval
+    lands in the payload as `approvals: [{role, user_id, at}]`, written under the proposal's row lock. The
+    second approval sets `decided_by` and applies. A second approval by the user who gave the first is
+    refused (`409 second_approver_required`).
 - **What the owner may see.** Only aggregates: counts, Topic names, failure types, the drafted edit and
   the check results. Never other people's conversation summaries. An Agent Conversation is private to its
   person and "the agent's owner cannot read it" (GLOSSARY), and the review screen must not become a way
-  around that. An admin sees what the Improvement page shows admins today.
-- **Never applied automatically.** No policy auto-applies a prompt proposal. `auto_apply_if_allowed`
-  returns `None` for every non-memory kind (SA2-14 adds the guard).
+  around that.
+  - Topic names are written by an LLM from conversation content. Near the evidence floor they are the one
+    free-text channel to a non-admin owner, so each passes the §7 validator before an owner sees it. A
+    name that fails shows as "a Topic".
+  - An admin sees what the Improvement page shows admins today.
+- **Never applied automatically.** `src/corporate_memory/policy.py` already sends every non-memory
+  `target_kind` to review, so `auto_apply_if_allowed` never applies one. A prompt proposal keeps that, and
+  the approve path refuses an approval that did not come from the review route.
 
 ## 5. The shadow check
 
@@ -178,18 +203,37 @@ revision:
 - `source`: `manual` \| `proposal` \| `rollback` \| `import`;
 - `proposal_id`, `created_by`, `created_at`.
 
-- Every write to `agents.system_prompt` goes through one repository method, and that method writes a
-  revision in the same transaction: the builder, `PUT /api/v1/agents/{id}`, a template import or an
-  applied proposal. `agents.system_prompt` stays the live copy, so `build_profile` is unchanged.
+- Every `agents_repo().create` or `update` that sets `system_prompt` writes a revision in the same
+  transaction. That covers:
+  - agent creation and `PUT /api/v1/agents/{id}` (`app/api/agents_admin.py`), which the CLI and the
+    builder reach;
+  - the entity builder (`app/api/entity_builder.py`);
+  - Personal agent provisioning (`src/personal_agent/provisioning.py`);
+  - template import;
+  - an applied proposal.
+  P1 starts with a sweep for every caller. `agents.system_prompt` stays the live copy, so `build_profile`
+  is unchanged.
+- `agents` is a frozen DuckDB↔Postgres pair. The revision write is Postgres-only. On a DuckDB-backed
+  instance the repository writes no revision, and the history routes answer the typed `501
+  requires_postgres_backend` (A3). The proposals switch already needs Postgres.
 - The first revision per agent is backfilled from the current text (`source='import'`).
 - **Rollback** writes a new revision copying an older one. Nothing is deleted. `POST
   /api/v1/agents/{id}/instruction-revisions/{revision_id}/restore` is owner-only, with the same two-key
   rule as §4 for a shared agent's rollback of a proposal-sourced revision.
 
 **Instruction Artifact.**
-- Apply submits a new artifact version through `ArtifactsService`, the approved-author gate (rule 12),
-  authored by the approving owner.
-- Rollback restores an earlier version the same way.
+
+The people who control an Instruction Artifact are its Editors, not necessarily the agent's owner. Binding
+an artifact only needs the owner to read it (`src/voice/instructions.py`). One artifact can also be followed
+by several agents (`agent_instruction_artifacts` is keyed by agent, and `artifact_id` is not unique).
+
+- **Automated apply** happens only when both hold:
+  - the artifact is followed by this agent alone, so R2 holds and no other agent changes;
+  - the approving owner holds manage on it, so the version is authored by an Editor through
+    `ArtifactsService`, the approved-author gate (rule 12).
+- **Otherwise it is a hand-off,** as for git. Approval records the decision, and the artifact's Editors see
+  the edit on the artifact as a proposed change. The loop never writes as a reader.
+- Rollback restores an earlier version the same way, under the same two conditions.
 - The agent follows the latest version, so nothing else changes.
 
 **Git binding.** No automated write, the same as SA2-14's marketplace updates. Approval shows the edit
@@ -197,8 +241,11 @@ and the repository path. The repository's maintainers apply it, and the binding'
 it up.
 
 **What a rollback reaches.**
-- Sessions pin their spawn config and `agent_config_hash` (agent profiles §1), so an apply or a rollback
-  reaches new sessions only. A running conversation keeps the instructions it started with.
+- The persona is rebuilt from the agent row at every spawn: a new session, a resume, and a sandbox renewal
+  (`app/chat/manager.py::_resolve_native_persona` → `build_profile`).
+- An apply or a rollback therefore reaches a conversation at its next spawn, including a long-lived Agent
+  Conversation when its sandbox is renewed. A turn in progress never changes.
+- `agent_config_hash` is computed from the effective prompt, so it changes from that spawn on.
 
 **Watching after apply.**
 - The proposal's checks become the agent's checks and re-run on the existing recheck cadence.
@@ -242,8 +289,8 @@ it. Each of those people may see different data, and none of them can read the o
 - **"An agent can never exceed its owner"** is untouched. An Instruction Proposal changes text, and text
   cannot widen scope. The broker, `AgentPrincipal` and live scope recomputation enforce authority whatever
   the instructions say.
-- **Spawn pinning and `agent_config_hash`** (§1 of the agent profiles design) give rollback its meaning. A
-  revision applies from the next session, and the hash changes with it, so an API caller sees that the
+- **`agent_config_hash`** (§1 of the agent profiles design) is computed from the effective prompt. A
+  revision applies from the next spawn (§6), and the hash changes with it, so an API caller sees that the
   agent changed.
 - **The default agent** has an empty system prompt (agent profiles §1, "bit-for-bit today's chat
   behaviour"). The text its sessions follow is the workspace prompt, so default-agent behaviour findings
@@ -258,11 +305,11 @@ it. Each of those people may see different data, and none of them can read the o
 
 | Surface | Change |
 |---|---|
-| REST | `GET /api/v1/agents/{id}/instruction-proposals` (owner; admin for any), `PATCH …/{proposal_id}` approve/reject; `GET /api/v1/agents/{id}/instruction-revisions`, `POST …/{revision_id}/restore`. Admin list stays `GET /api/memory/proposals?target_kind=prompt`. |
+| REST | `GET /api/v1/agents/{id}/instruction-proposals` (owner; admin for any), `PATCH …/{proposal_id}` approve/reject; `GET /api/v1/agents/{id}/instruction-revisions`, `POST …/{revision_id}/restore`. The admin list is `GET /api/memory/proposals?target_kind=prompt`, which needs `prompt` added to `TargetKind` in `app/api/memory_review.py`, and a `prompt` branch where `src/corporate_memory/review.py` raises `unsupported_target_kind` today. |
 | Web | `/agents` builder: **Suggested changes** and **Instruction history** sections (owner only); Improvement page: prompt proposals with both approvals shown. |
 | CLI | `agnes agent proposals list\|show\|approve\|reject`, `agnes agent instructions history\|restore`. |
 | MCP | None in v1: owner review is interactive. |
-| Audit | `agent.instructions.revise` (revision id, source, proposal id, never the text), `memory_proposal.decide` with `target_kind=prompt`, `agent.instructions.restore`. |
+| Audit | `agent.instructions.revise` (revision id, source, proposal id, never the text), `memory.proposal_decide` with `target_kind=prompt`, `agent.instructions.restore`. |
 | Docs | `docs/agents.md`, `docs/session-analysis.md`, `app/user_docs/` (owner guide), `GLOSSARY.md`: **Instruction Proposal** and **Instruction Revision**, with _Avoid_ "prompt proposal" and "system prompt change". |
 
 ## 10. Rollout
@@ -293,7 +340,8 @@ Verified by running it. The new tests sit under the named exceptions:
 | # | Slice | Depends on |
 |---|---|---|
 | P1 | `agent_instruction_revisions`, the single write path, backfill, history and restore (REST, CLI, builder section) | none |
-| P2 | Agent-scoped findings (§2.1) and the qualifying rules (§2.2) | SA2-12 |
+| P2 | Agent-scoped low-success findings (§2.1) and the qualifying rules (§2.2) | SA2-12 |
+| P2b | Behavioural-correction signal kind and the "agent repeated correction" finding | P2, a `SIGNALS_PROMPT_VERSION` slot from the memory track |
 | P3 | Instruction drafter, bounded edit, validator, directive scan | P2, SA2-13 |
 | P4 | Named-agent shadow, the agent's standing check set, prompt checks | P3, SA2-14 |
 | P5 | Owner and admin review, apply (inline and Instruction Artifact), git hand-off, post-apply watch | P1, P4 |
