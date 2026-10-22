@@ -143,6 +143,13 @@ def _table_counts() -> dict[str, int]:
     return counts
 
 
+def _tables_left(app_id: str) -> int:
+    try:
+        return data_app_tables_repo().count_for_app(app_id)
+    except RequiresPostgresBackend:
+        return 0
+
+
 def _notify_transfer(app: dict, previous_id: str, new_id: str, admin: dict) -> None:
     try:
         from app.notifications import publish_notification
@@ -275,6 +282,14 @@ def transfer_data_app_ownership(
         except (RunnerUnavailable, RunnerError):
             logger.warning("transfer: runner stop failed for %s (continuing)", slug)
         data_apps_repo().set_state(row["id"], "stopped", "Ownership transferred; redeploy to start it again.")
+        for draft in data_apps_repo().list_drafts(row["id"]):
+            _revoke_service_token(draft)
+            data_apps_repo().update(draft["id"], service_token_id="")
+            try:
+                _runner().stop(draft["slug"], "recreate")
+            except (RunnerUnavailable, RunnerError):
+                logger.warning("transfer: runner stop failed for draft %s (continuing)", draft["slug"])
+            data_apps_repo().set_state(draft["id"], "stopped", "Ownership transferred; redeploy to start it again.")
     finally:
         release_op_lease(slug, holder)
     _notify_transfer(row, row["owner_user_id"], new_id, admin)
@@ -357,7 +372,18 @@ async def collect_idle_data_apps(
             except Exception as exc:  # noqa: BLE001
                 logger.warning("admin gc: could not delete %s: %s", candidate.slug, exc)
                 failed.append({"slug": candidate.slug, "error": "internal_error"})
-    deleted_tables = sum(c.tables for c in candidates if c.slug in deleted)
+    app_ids = {r["slug"]: r["id"] for r, _ in stale}
+    tables_deleted = 0
+    tables_kept = 0
+    for candidate in candidates:
+        if candidate.slug not in deleted:
+            continue
+        left = _tables_left(app_ids[candidate.slug])
+        if payload.delete_tables:
+            tables_deleted += candidate.tables - left
+            tables_kept += left
+        else:
+            tables_kept += candidate.tables
     log_safe(
         user_id=admin["id"],
         action="data_app.gc_run",
@@ -381,6 +407,6 @@ async def collect_idle_data_apps(
         skipped=skipped,
         remaining=remaining if not payload.dry_run else max(0, len(candidates) - MAX_GC_PER_RUN),
         delete_tables=payload.delete_tables,
-        tables_deleted=deleted_tables if payload.delete_tables else 0,
-        tables_kept=0 if payload.delete_tables else deleted_tables,
+        tables_deleted=tables_deleted,
+        tables_kept=tables_kept,
     )

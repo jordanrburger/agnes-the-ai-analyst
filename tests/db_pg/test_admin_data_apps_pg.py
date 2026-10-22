@@ -64,6 +64,11 @@ def test_the_admin_list_shows_every_app_and_marks_the_ones_only_an_admin_sees(en
 def test_transfer_moves_the_app_after_the_owner_data_access_is_confirmed(env):
     client, tokens = env["client"], env["tokens"]
     url = "/api/admin/data-apps/board/transfer-ownership"
+    from src.repositories import data_apps_repo
+
+    parent = data_apps_repo().get_by_slug("board")
+    data_apps_repo().create_draft(parent_app_id=parent["id"], slug="board-d1", branch="d1", owner_user_id="owner1")
+    data_apps_repo().update(data_apps_repo().get_by_slug("board-d1")["id"], service_token_id="tok_old")
     refused = client.post(url, json={"to": "heir1@test.local"}, headers=_auth(tokens["admin"]))
     assert refused.status_code == 409
     assert refused.json()["detail"]["error"] == "transfer_needs_confirmation"
@@ -80,6 +85,11 @@ def test_transfer_moves_the_app_after_the_owner_data_access_is_confirmed(env):
     assert [n["kind"] for n in inbox.list_for_user("owner1")] == ["data_app_transferred_away"]
     assert [n["kind"] for n in inbox.list_for_user("heir1")] == ["data_app_transferred"]
     assert client.get("/api/data-apps/board", headers=_auth(tokens["heir1"])).json()["state"] == "stopped"
+    draft = data_apps_repo().get_by_slug("board-d1")
+    assert (
+        draft["state"] == "stopped" and draft["owner_user_id"] == data_apps_repo().get_by_slug("board")["owner_user_id"]
+    )
+    assert not draft.get("service_token_id")
     again = client.post(
         url, json={"to": "heir1@test.local", "confirm_owner_data_access": True}, headers=_auth(tokens["admin"])
     )

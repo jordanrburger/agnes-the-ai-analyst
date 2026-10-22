@@ -13,7 +13,7 @@ export const MODE_LABELS: Record<string, string> = {
 
 export function modeLabel(row: RegistryRow): string {
   if (row.source_type === 'internal') return 'Internal'
-  if (row.server_only === true) return MODE_LABELS.server_only
+  if (row.server_only === true) return 'Server only'
   const mode = row.query_mode ?? 'local'
   return MODE_LABELS[mode] ?? mode
 }
