@@ -96,9 +96,7 @@ def test_every_client_side_bounce_carries_the_whole_location():
     import re
 
     root = Path(__file__).resolve().parents[1]
-    want = re.compile(
-        r"location\.pathname\s*\+\s*(window\.)?location\.search\s*\+\s*(window\.)?location\.hash"
-    )
+    want = re.compile(r"location\.pathname\s*\+\s*(window\.)?location\.search\s*\+\s*(window\.)?location\.hash")
     # Scoped per FILE, not per line. `chat.js` assembles `next` on one line and
     # uses it on another, so a rule keyed on both markers appearing together
     # simply never inspected it — it passed vacuously on one of the three sites
@@ -111,23 +109,15 @@ def test_every_client_side_bounce_carries_the_whole_location():
         if "/login?next=" not in text:
             continue
         for line in text.splitlines():
-            # The line that BUILDS the `next` value — not every `pathname` use
-            # in the file. `_agent_setup.jinja` also redirects to
-            # `pathname + '?installed=1'` after an install, which is not a
-            # sign-in bounce and has no business carrying a fragment.
             if "location.pathname" not in line or "next" not in line:
                 continue
             checked.append(f"{path.relative_to(root)}")
             if not want.search(line):
                 offenders.append(f"{path.relative_to(root)}: {line.strip()}")
-    assert not offenders, (
-        "build `next` from pathname + search + hash, or the link's own state is lost:\n" + "\n".join(offenders)
+    assert not offenders, "build `next` from pathname + search + hash, or the link's own state is lost:\n" + "\n".join(
+        offenders
     )
-    # A rule that inspects nothing passes for the wrong reason. These are the
-    # three client-side bounces that exist; if one is renamed away, this fails
-    # and asks for the list to be rechecked rather than quietly covering two.
     assert sorted(set(checked)) == [
         "app/web/static/js/chat.js",
-        "app/web/templates/_agent_setup.jinja",
         "app/web/templates/_claude_setup_cta.jinja",
     ], f"the sites this rule covers changed: {sorted(set(checked))}"

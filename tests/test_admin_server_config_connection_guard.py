@@ -194,6 +194,7 @@ class TestConfigureWizardIsGuardedToo:
 
     @pytest.fixture
     def bigquery_overlay(self, tmp_path, monkeypatch):
+        monkeypatch.setattr("google.auth.compute_engine._metadata.is_on_gce", lambda request: False)
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
         state = tmp_path / "state"
         state.mkdir(parents=True, exist_ok=True)
@@ -302,7 +303,6 @@ class TestEveryConnectionSaveSurfaceIsWired:
 
     SURFACES = [
         "app/web/templates/admin_data_sources.html",  # Snowflake + Databricks wizards
-        "app/web/templates/setup.html",  # first-boot / re-run setup
     ]
 
     @staticmethod

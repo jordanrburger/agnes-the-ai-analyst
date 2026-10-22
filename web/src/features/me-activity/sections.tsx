@@ -221,6 +221,7 @@ function CountList({
         <p className="tw:m-0 tw:text-sm tw:text-neutral-500">{empty}</p>
       ) : (
         <FactList
+          wrapLabels
           facts={rows.map((row) => ({ label: row.name, value: number.format(row.count) }))}
         />
       )}
@@ -402,8 +403,9 @@ const leaderboardColumns: Column<ActivityLeaderboard['rows'][number]>[] = [
       </div>
     ),
   },
+  { id: 'tokens', header: 'Tokens', cell: (row) => <strong>{number.format(row.tokens)}</strong> },
+  { id: 'prompts', header: 'Prompts', cell: (row) => number.format(row.prompts) },
   { id: 'active_days', header: 'Active days', cell: (row) => number.format(row.active_days) },
-  { id: 'sessions', header: 'Sessions', cell: (row) => number.format(row.sessions) },
 ]
 
 const teamColumns: Column<ActivityLeaderboard['teams'][number]>[] = [
@@ -419,17 +421,17 @@ const teamColumns: Column<ActivityLeaderboard['teams'][number]>[] = [
       </div>
     ),
   },
-  { id: 'avg', header: 'Average active days', cell: (team) => `${team.avg_active_days} days` },
+  { id: 'tokens', header: 'Tokens', cell: (team) => <strong>{number.format(team.tokens)}</strong> },
+  { id: 'participation', header: 'Participation', cell: (team) => `${team.participation_pct}%` },
   {
     id: 'active',
     header: 'Active members',
     cell: (team) => `${team.active_members} of ${team.members} active`,
   },
-  { id: 'participation', header: 'Participation', cell: (team) => `${team.participation_pct}%` },
 ]
 
 function leaderboardSections(board: ActivityLeaderboard, days: number): DetailSection[] {
-  const meta = `Show up, try something, bring your team along. Everyone in the workspace · last ${days} days`
+  const meta = `Who used the most tokens, and how each team is doing. Everyone in the workspace · last ${days} days`
   if (board.state === 'unavailable')
     return [
       {
@@ -459,7 +461,7 @@ function leaderboardSections(board: ActivityLeaderboard, days: number): DetailSe
     ]
   const onBoard = board.rows.some((row) => row.is_me)
   const topCount = board.top_count ?? 0
-  const teams = [...board.teams].sort((a, b) => b.avg_active_days - a.avg_active_days)
+  const teams = [...board.teams].sort((a, b) => b.tokens - a.tokens)
   return [
     {
       id: 'leaderboard',
@@ -471,7 +473,8 @@ function leaderboardSections(board: ActivityLeaderboard, days: number): DetailSe
             {topCount > 10 ? `The top 10 · ${topCount} people, ties share a rank` : 'The top 10'}
           </h3>
           <p className="tw:m-0 tw:mb-3 tw:text-sm tw:text-neutral-500">
-            A little consistency goes a long way. Ranked by active days; ties share a rank.
+            Ranked by tokens used in the selected period, then prompts, then active days. Ties share
+            a rank.
           </p>
           <IndexBody
             columns={leaderboardColumns}
@@ -483,17 +486,17 @@ function leaderboardSections(board: ActivityLeaderboard, days: number): DetailSe
           />
         </>
       ),
-      footer: `Ranked by active days. Equal totals share a rank. This celebrates showing up, not output.${onBoard ? '' : ' You are not on the board yet — one session in this period puts you here.'}`,
+      footer: `Tokens are input, output and cache tokens across a person's sessions in the period.${onBoard ? '' : ' You are not on the board yet — your first session in this period adds you with its tokens.'}`,
     },
     {
       id: 'teams',
       title: 'Better together',
-      meta: 'See how teams are building the habit. Average active days per member.',
+      meta: 'Teams by total tokens used in the selected period.',
       body:
         teams.length === 0 ? (
           <Note tone="neutral" heading="No teams to compare yet">
-            Teams come from the groups an admin sets up; participation shows here once people in
-            them are active.
+            Teams come from the groups an admin sets up, or from the directory when an admin chooses
+            it; participation shows here once people in them are active.
           </Note>
         ) : (
           <IndexBody
@@ -508,7 +511,7 @@ function leaderboardSections(board: ActivityLeaderboard, days: number): DetailSe
       footer:
         teams.length === 0
           ? undefined
-          : 'Averages include every team member, including people with no activity.',
+          : 'Totals include every team member; participation counts the members with at least one session.',
     },
   ]
 }

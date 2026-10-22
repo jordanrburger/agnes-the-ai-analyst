@@ -91,11 +91,15 @@ def make_due(issue_id: str | None = None) -> None:
     """
     import sqlalchemy as sa
 
+    from app.services.support_sender import _IMMEDIATE_SEND_GRACE_SECONDS
     from src.db_pg import get_engine
 
-    reports = "UPDATE issue_reports SET next_attempt_at = current_timestamp"
+    reports = (
+        "UPDATE issue_reports SET next_attempt_at = current_timestamp,"
+        " created_at = LEAST(created_at, current_timestamp - make_interval(secs => :grace))"
+    )
     comments = "UPDATE issue_comments SET next_attempt_at = current_timestamp"
-    params: dict = {}
+    params: dict = {"grace": _IMMEDIATE_SEND_GRACE_SECONDS}
     if issue_id is not None:
         reports += " WHERE id = :id"
         comments += " WHERE issue_id = :id"

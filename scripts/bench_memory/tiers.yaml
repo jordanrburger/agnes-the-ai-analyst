@@ -20,6 +20,12 @@ regression:
       - capture-inferred-omar
     policies: [scripted-oracle]
 
+regression-locomo:
+  locomo:
+    conversations: [conv-26]
+  e2e_questions_per_item:
+    locomo: 0
+
 prepublication:
   locomo:
     conversations: all

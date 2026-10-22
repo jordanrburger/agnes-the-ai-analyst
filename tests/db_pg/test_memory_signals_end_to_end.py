@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 import json
 from datetime import UTC, datetime, timedelta
 
@@ -106,7 +108,7 @@ def test_a_taught_definition_lands_as_a_memory_signal(pg_engine_with_schema, tmp
 
     from src.repositories import memory_signals_repo, session_facets_repo
 
-    signals = memory_signals_repo().list_signals(limit=10)
+    signals = memory_signals_repo().list_signals(limit=10, reader=MemoryReader.organisation())
     assert len(signals) == 1
     signal = signals[0]
     assert signal["source"] == "analyst" and signal["thread_id"] == "sess-bench"
@@ -126,7 +128,7 @@ def test_with_memory_off_the_facet_path_is_unchanged(pg_engine_with_schema, tmp_
 
     from src.repositories import memory_signals_repo, session_facets_repo
 
-    assert memory_signals_repo().list_signals(limit=10) == []
+    assert memory_signals_repo().list_signals(limit=10, reader=MemoryReader.organisation()) == []
     rows = session_facets_repo().list_facets(source="analyst", category=None, succeeded=None, limit=10, offset=0)
     assert len(rows) == 1
     assert rows[0]["prompt_version"] == PROMPT_VERSION

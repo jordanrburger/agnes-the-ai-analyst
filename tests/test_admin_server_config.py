@@ -13,6 +13,7 @@ Covers:
 - instance.yaml write happens at DATA_DIR/state/instance.yaml.
 """
 
+import base64
 import json
 import os
 
@@ -1133,6 +1134,8 @@ class TestDangerFields:
         value = (
             [{"name": "x", "enabled": True, "placement": "body_end", "html": "<script>1</script>"}]
             if field == "custom_scripts"
+            else "<svg><b>payload</b></svg>"
+            if field == "logo_mark_svg"
             else "<b>payload</b>"
         )
         refused = c.post(
@@ -1182,6 +1185,47 @@ class TestDangerFields:
         )
         assert resp.status_code == 400
         assert "instance.custom_scripts" in resp.json()["detail"]
+
+    @pytest.mark.parametrize(
+        "value",
+        ["https://example.com/mark.svg", "<!-- <svg --> https://example.com/mark.svg"],
+    )
+    def test_a_web_address_as_the_logo_mark_is_refused_before_confirmation(
+        self, value, seeded_app, tmp_path, monkeypatch
+    ):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        state = tmp_path / "state"
+        state.mkdir(parents=True, exist_ok=True)
+        overlay = state / "instance.yaml"
+        overlay.write_text(yaml.dump({"instance": {"name": "Before"}}))
+        before = overlay.read_bytes()
+        resp = seeded_app["client"].post(
+            "/api/admin/server-config",
+            json={"sections": {"instance": {"logo_mark_svg": value}}},
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert resp.status_code == 422, resp.text
+        assert overlay.read_bytes() == before
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            (
+                '<?xml version="1.0"?>\n<!-- Generator: an editor -->\n'
+                '<!DOCTYPE svg [ <!ENTITY ns "x"> ]>\n<svg viewBox="0 0 1 1"/>'
+            ),
+            '<img src="data:image/svg+xml;base64,PHN2Zy8+" alt="">',
+        ],
+    )
+    def test_svg_code_or_an_img_mark_is_saved(self, value, seeded_app, tmp_path, monkeypatch):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        (tmp_path / "state").mkdir(parents=True, exist_ok=True)
+        resp = seeded_app["client"].post(
+            "/api/admin/server-config",
+            json={"sections": {"instance": {"logo_mark_svg": value}}, "confirm_danger": True},
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert resp.status_code == 200, resp.text
 
     def test_danger_field_save_records_danger_fields_in_audit_log(self, seeded_app, tmp_path, monkeypatch):
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
@@ -1518,6 +1562,27 @@ class TestSinkValueValidation:
     def test_a_plain_workspace_dir_is_saved(self, value, seeded_app, tmp_path, monkeypatch):
         resp = self._post(seeded_app, tmp_path, monkeypatch, {"instance": {"workspace_dir": value}})
         assert resp.status_code == 200, resp.text
+
+    def test_an_uploaded_tab_icon_is_saved(self, seeded_app, tmp_path, monkeypatch):
+        path = self._overlay(tmp_path, monkeypatch, instance={"favicon": "img/agnes-orb.png"})
+        icon = "data:image/png;base64," + base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\0" * 64).decode()
+        resp = self._post(seeded_app, tmp_path, monkeypatch, {"instance": {"favicon": icon}})
+        assert resp.status_code == 200, resp.text
+        assert yaml.safe_load(path.read_text())["instance"]["favicon"] == icon
+
+    def test_an_embedded_tab_icon_that_is_not_an_image_is_refused(self, seeded_app, tmp_path, monkeypatch):
+        path = self._overlay(tmp_path, monkeypatch, instance={"favicon": "img/agnes-orb.png"})
+        resp = self._post(
+            seeded_app, tmp_path, monkeypatch, {"instance": {"favicon": "data:text/html,<script>alert(1)</script>"}}
+        )
+        assert resp.status_code == 422, resp.text
+        assert yaml.safe_load(path.read_text())["instance"]["favicon"] == "img/agnes-orb.png"
+
+    @pytest.mark.parametrize(("size", "status"), [(50 * 1024, 200), (50 * 1024 + 1, 422)])
+    def test_an_embedded_tab_icon_is_held_to_50_kb(self, size, status, seeded_app, tmp_path, monkeypatch):
+        icon = "data:image/x-icon;base64," + base64.b64encode(b"\0\0\1\0" + b"\0" * (size - 4)).decode()
+        resp = self._post(seeded_app, tmp_path, monkeypatch, {"instance": {"favicon": icon}})
+        assert resp.status_code == status, resp.text
 
     @pytest.mark.parametrize(
         "value",

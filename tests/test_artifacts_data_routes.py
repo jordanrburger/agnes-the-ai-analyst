@@ -695,7 +695,7 @@ def test_an_anonymous_reader_of_a_published_snapshot_gets_a_tokenless_helper(dat
     _publish_snapshot(reader_state)
     body = data_client.get(f"/p/{SHARE}").text
     assert 'src="/_static/agnes-artifact.js"' in body
-    assert 'data-token=""' in body
+    assert 'data-token="' not in body
     assert 'data-public-snapshot="1"' in body
 
 

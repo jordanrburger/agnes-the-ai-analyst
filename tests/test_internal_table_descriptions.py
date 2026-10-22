@@ -31,10 +31,7 @@ class TestTableDescriptions:
         # The single most important fact for an agent composing SQL: the
         # result set is already filtered to the caller.
         for t in INTERNAL_TABLES:
-            if t.filter_kind == "admin_only":
-                # No per-row owner exists on these tables (operational data,
-                # e.g. an extraction run or an ingest batch) — the honest
-                # claim is admin-only, never "your own rows".
+            if t.filter_kind in ("admin_only", "aggregate"):
                 continue
             assert "your own" in t.description.lower() or "own rows" in t.description.lower(), (
                 f"{t.registry_id}: description must state the own-rows scoping"

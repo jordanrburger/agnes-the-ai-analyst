@@ -47,7 +47,7 @@ There are four ways in:
 
 A **design system** gives an artifact your organization's colours, fonts and
 components. Browse the available ones at
-[Design systems](/artifacts?view=design-systems). Each card shows the
+[Systems](/artifacts?view=systems), under **Design systems**. Each card shows the
 system's colours and a type sample. Select one to see its details beside the list, a prompt to give your agent, **Use in new artifact**
 and its style guide. A new version keeps the design
 system of the version it was based on; change it, or remove it, only when
@@ -96,9 +96,9 @@ agnes content-system check agnes/plain-language@1 --markdown report.md --languag
 agnes artifact create --markdown report.md --content-system agnes/data-report@2 --writing-style agnes/plain-language@1
 ```
 
-Browse them all under [Content systems](/artifacts?view=content-systems), a
-tab of the Artifacts page, in two groups: **Document types** and **Writing
-styles**. The ⓘ beside the title explains how the three choices fit together.
+Browse them all under [Systems](/artifacts?view=systems), a
+tab of the Artifacts page, in the **Document types** and **Writing
+styles** groups below the design systems. The ⓘ beside the title explains how the three choices fit together.
 Each card says when to use it. Select one to see its details beside the list:
 what it is for, what it is a good fit and not a fit for, a document type's
 outline or a writing style's limits, **Copy chat prompt** to ask your agent for
@@ -111,15 +111,15 @@ and what to use instead, before-and-after examples and its checklist, and for a
 built-in style the same article written in that style. When an administrator has
 imported the worked examples, a document type's page also links **Open the
 example artifact**, and a style's page links the showcase article opened on that
-style. Administrators add them with **Add worked examples** on the
-Content systems tab; importing never overwrites an example someone changed.
+style. Administrators add them with **Add examples › Add worked examples** on the
+Systems tab; importing never overwrites an example someone changed.
 
 To add your own, choose **Add content system**. A content system is best
 written with an AI agent (Claude Code, Codex or the {{ brand }} chat): describe
 whether you want a document type or a writing style and who reads the result, and the agent drafts it following the
 `artifact-content-systems` skill, checks it, and publishes it to the Store. The
-panel has a ready prompt to copy. Likewise, **New design system** on the
-[Design systems](/artifacts?view=design-systems) tab leads with a prompt for
+panel has a ready prompt to copy. Likewise, **New › New design system** on the
+[Systems](/artifacts?view=systems) tab leads with a prompt for
 building one with an agent, and still offers an empty design system if you
 prefer to start from scratch.
 
@@ -141,7 +141,9 @@ Then choose **who can open the link**:
 - **Everyone signed in** to {{ brand }}
 - **Public link** — anyone who has the link, including people outside your
   organization. As the owner you can protect a public link with a
-  **password**. Your admins may have turned public links off for the whole
+  **password**: tick **Require a password to open the link** under this
+  choice, type the password and save. Untick it to remove the password.
+  Your admins may have turned public links off for the whole
   instance. When they have, this choice is not offered, and an artifact that
   already had a public link opens only for the signed-in people it is shared
   with until public links are turned back on. Pick another option to change
@@ -314,6 +316,10 @@ form answer, so the author reads it with the other comments. Someone who is
 not signed in yet is asked to sign in, and then presses the form's send
 button again.
 
+You can fill in and send the form from the review page too. While the form holds
+answers you have not sent, the review page does not replace the document with a
+newer version; it offers the newer version instead, so nothing you typed is lost.
+
 The form's send button can be an ordinary submit button. Only pressing the
 button sends the answers: pressing Enter in a field of the form sends nothing.
 
@@ -456,8 +462,11 @@ Numbers stored before this state existed need one refresh before they can
 show it. A number that reads a remote table stays unverified. An approved metric is needed to publish one; ask the
 metric's owner in the metric catalog. The owner can also let reports refresh
 that metric's numbers when someone opens a report (**Refresh when a reader opens
-a report** on the metric's page); only numbers from approved metrics that are
-due are refreshed, and never numbers from your own SQL.
+a report** on the metric's page). The owner or an admin of a certified query
+can do the same on the certified query's page. Only numbers from approved
+metrics and from certified queries that are due are refreshed, a certified query
+only while its certification is current and its daily check is healthy, and
+never numbers from your own SQL.
 
 **Filters for readers.** An entry that uses an approved metric can let readers
 narrow its numbers: list the dimensions in `reader_filters` (and set
@@ -525,27 +534,47 @@ queries. Save them in an `actions.json` list of `id`, `label`, `agent_id`,
 `task` and `inputs` (which maps each alias to a query name of the same
 version) and publish with `agnes artifact update <id> --actions actions.json`
 or the `actions` field of the API and the `artifact_update` tool. A doubled brace writes a literal
-brace.
+brace. Each placeholder is replaced by the numbers as plain text: a single value
+as itself, one row as `column: value` pairs, and several rows as a header line of
+column names followed by one line per row with the values separated by ` | `. A
+note says how many rows are shown when the result was cut, and `no rows` appears
+when the query returned none.
+
+A reader opens an action from the report: the author puts
+`<agnes-action action="file-issue" label="File an issue"></agnes-action>` in
+the document, which draws a button that opens {{ brand }}'s own action page in a
+new tab (`/artifacts/<id>/actions/<action id>`). The button only opens that
+page; it shows no status and carries no numbers. To use a particular
+result of a filtered table or chart, the author can add
+`results="revenue=<result id>"`, which hands over only that result's opaque id.
+The page names the agent and shows nothing else until the reader prepares the
+action.
 
 A reader **prepares** an action first. {{ brand }} takes the numbers from
 that reader's own results on the server, never from the page, and shows the
-exact task, how many rows each input has, whether it was cut short and when it
-was computed. Nothing runs and nothing is recomputed between the preview and
-the confirmation. **Confirming** (only from a signed-in browser session, never
-with a token or from an agent) starts the pinned agent with that task. One run
-exists per action and reader for per-reader data, or per set of numbers for
-shared data, so a second click returns the same run. Its status is `running`,
-`succeeded`, `failed`, `unknown` (the outcome could not be confirmed, and
-{{ brand }} never retries it on its own), `cancelled` or `expired`; read it with
-`agnes artifact actions <id> --run <run id>`.
+task as the author wrote it with those numbers in it, how many rows each input
+has, whether it was cut short, whether the numbers are verified and when they
+were computed. The result is a private preview that only that reader can open,
+valid for ten minutes; preparing again replaces it. If the report was
+republished while the page was open, preparing is refused and you open the
+action again on the current version. Nothing is recomputed between the preview
+and the chat.
+
+**Open in chat** starts an ordinary conversation with the pinned agent and
+puts the task in the message box, under a line saying it is a task proposed by
+the report author. Nothing is sent: you can read and edit it, and it goes only
+when you press Send. After that it behaves like any other chat, with your own
+permissions and the usual approval for anything that changes a connected
+system. Opening is refused when the preview expired or was replaced, the report
+was republished, you no longer have access to the numbers or the agent, or the
+link also names a conversation, comment, question or agent.
 
 Publishing a new version without `actions` keeps the previous version's
 declarations, also while an administrator has report actions turned off, so
 nothing is lost while the feature is dark.
 
-If the agent's instructions or tools change after a version was published, its
-actions stop working until the author republishes them with `--actions`, which
-accepts the new agent.
+Actions need an agent the reader may run. Read what a version declares with
+`agnes artifact actions <id>`.
 
 ## The Artifacts page
 
@@ -581,8 +610,8 @@ keeps the tab it starts from, its filters, its sort and its grouping and fields.
 The List or Grid layout is not part of a view: it is one choice for every tab.
 It does not keep a search; if one is active, the note says so. Each view needs its own name. The view becomes a tab of its
 own, named on the page with its description; when there are more views than
-fit, the rest wait under **more** after the tabs. Design systems, Content
-systems and Trash cannot be saved as views.
+fit, the rest wait under **more** after the tabs. Systems and Trash cannot
+be saved as views.
 
 Change a saved view's filters, sort or display and **Reset**, **Save as new
 view** and **Save view** appear in the filter bar: put it back as it was, keep
@@ -594,7 +623,7 @@ its description or filters and **Save view**, or **Delete view**; **Undo** in
 the message brings a deleted view back. When tabs do not fit,
 the rest wait in the **more** menu after them, built-in tabs included; when
 the open view is in there, the menu is highlighted and offers to edit it.
-On a phone, one menu holds every view, Design systems and Trash.
+On a phone, one menu holds every view, Systems and Trash.
 Grouping and fields on the built-in tabs belong to each tab, so grouping My work
 does not regroup All I can see. A link to a saved view opened in a browser
 that does not have it shows its filters and says so. Saved views
@@ -669,8 +698,8 @@ several tags appears under each of them, and tags are ordered as in your
 choices in this browser, and **Reset to default** brings back the usual view.
 **New artifact** opens a dialog to upload an HTML or Markdown file or paste
 Markdown, with who can open the link, a document type, a writing style and a
-design system. Publishing opens the new artifact. On the Design systems tab,
-**New design system** creates a design system instead.
+design system. Publishing opens the new artifact. On the Systems tab,
+**New › New design system** creates a design system instead.
 
 **What can artifacts do?** (the ⓘ button) shows six situations, each with a
 prompt to copy and hand your assistant. When All I can see or My
@@ -700,6 +729,13 @@ watch something without a channel, a dialog asks where changes should go: one
 of your channels, or a new one (your agent, or a URL of yours). That choice
 becomes your default, so the next watch is one click. On everything you
 watch the eye sits on a filled background; select it again to stop.
+
+A channel that posts to a URL of yours can send one extra request header with
+every delivery, for a receiver that wants an API key (`Authorization` or an
+`X-…` header). The watches page shows the header's name, never its value. You
+set or remove it with the command line (`agnes artifact channel add` and
+`agnes artifact channel update`, with `--header-stdin` so the value stays out
+of your shell history) or by asking your agent.
 
 ### An artifact's details page
 
@@ -737,6 +773,31 @@ down arrows move between its values, Space ticks a value, the left arrow goes
 back, and Escape closes the menu. Pointing at a filter with the mouse opens it
 too. Tab moves through the rows, and Enter opens the artifact of the row you are
 on.
+
+### In the macOS app
+
+The Agnes app for macOS has its own Artifacts page with the same four views —
+**All I can see**, **My work**, **Sent to me** and **Watching** — a search, a
+Draft/Final filter and a sort by last update, creation or title. Each artifact
+is a card with its title, summary, owner, who can open it, status, last update,
+open comments and tags; **Load more** brings the next cards.
+
+Click a card to see the artifact's details:
+
+- its versions, with the current one marked;
+- its comments and their replies, where you can add a comment or reply when
+  you are allowed to comment;
+- **Watch**, which sends you its new versions and comments the same way a
+  watch from the web list does. If you have not chosen where watched changes
+  go yet, the app sends you to [My watches](/me/artifact-watches) to set it up
+  once;
+- **Read as text**, a plain-text view of the document for a quick read. Charts,
+  layout and live data appear only in the real document;
+- **Open**, which opens the artifact in your browser at its usual link.
+
+Creating, editing, sharing and settings stay on the web: **New artifact** in
+the app opens [Artifacts](/artifacts) in your browser. The app needs a current
+Agnes CLI; with an older one, its Artifacts entry opens the web page instead.
 
 ## Finding artifacts and linking them
 
@@ -831,7 +892,8 @@ copies any of the four. In the command line the Knowledge map is
   every artifact the conversation read, commented on or published — see
   [Artifacts in a conversation](/documentation/chats#artifacts-in-a-conversation).
 - **Present** shows an artifact as slides — choose *Present as slides* in the
-  document menu.
+  document menu. A deck that runs its own slide controls opens as its
+  author built it, and *Present as slides* still works.
 - As the author, choose what readers see in the artifact's **For readers**
   panel: turn the whole document menu off, or untick individual *Menu
   shortcuts*. Hiding a shortcut only removes it from the menu — it does not
@@ -978,6 +1040,7 @@ agnes artifact create --markdown notes.md
 agnes artifact update <id> --html report.html --base-version 3 \
     --summary "Q3 revenue by region." --keywords revenue,q3
 agnes artifact list --status draft
+agnes artifact list --exclude-trashed --limit 24 --offset 24 --envelope --json   # one page with its total; plain --json prints only the rows
 agnes artifact read <id> --all --raw > report.md.tmp && mv report.md.tmp report.md   # the whole text, checked first
 agnes artifact share <id> --group <group-id> --level commenter
 agnes artifact share <id> --user someone@example.com --level reader

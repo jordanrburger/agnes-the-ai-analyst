@@ -130,6 +130,27 @@ def test_ensure_group_stamps_created_by_and_noops_on_existing(rbac_repos):
     assert google["created_by"] == "system:google-sync"
 
 
+def test_create_if_absent_inserts_once_on_postgres_and_refuses_on_duckdb(rbac_repos):
+    repos, _, backend = rbac_repos
+    groups = repos["groups"]
+    if backend == "duckdb":
+        from src.repository_errors import RequiresPostgresBackend
+
+        with pytest.raises(RequiresPostgresBackend):
+            groups.create_if_absent("once", "d", "system:seed", True, conn=None)
+        return
+
+    import src.db_pg as db_pg
+
+    with db_pg.get_engine().begin() as conn:
+        first = groups.create_if_absent("once", "d", "system:seed", True, conn=conn)
+        second = groups.create_if_absent("once", "other", "someone", False, conn=conn)
+        assert groups.get_by_name("once", conn=conn)["id"] == first
+    assert first is not None
+    assert second is None
+    assert groups.get_by_name("once")["created_by"] == "system:seed"
+
+
 def test_add_member_then_list_members_returns_user(rbac_repos):
     repos, _, _ = rbac_repos
     users = repos["users"]
@@ -282,6 +303,10 @@ def test_grant_writes_in_a_caller_transaction(rbac_repos):
             grants.ensure_grant(grp["id"], "artifact", "a-2", "u", conn=object())
         with pytest.raises(RequiresPostgresBackend):
             grants.delete(row["id"], conn=object())
+        with pytest.raises(RequiresPostgresBackend):
+            grants.create(grp["id"], "artifact", "a-3", "u", conn=object())
+        with pytest.raises(RequiresPostgresBackend):
+            grants.lock_for_resource("artifact", "a-1", conn=object())
         assert grants.delete(row["id"], conn=None) is True
         return
 
@@ -295,14 +320,17 @@ def test_grant_writes_in_a_caller_transaction(rbac_repos):
     with pytest.raises(_Rollback):
         with engine.begin() as conn:
             grants.ensure_grant(grp["id"], "artifact", "a-2", "u", conn=conn)
+            grants.create(grp["id"], "artifact", "a-3", "u", conn=conn)
             assert grants.delete(row["id"], conn=conn) is True
             raise _Rollback
     ids = {g["resource_id"] for g in grants.list_all(resource_type="artifact")}
     assert ids == {"a-1"}  # the insert and the delete both rolled back
 
     with engine.begin() as conn:
+        assert grants.lock_for_resource("artifact", "a-1", conn=conn) == 1
         grants.ensure_grant(grp["id"], "artifact", "a-2", "u", conn=conn)
         assert grants.delete(row["id"], conn=conn) is True
+        assert grants.lock_for_resource("artifact", "a-1", conn=conn) == 0
     ids = {g["resource_id"] for g in grants.list_all(resource_type="artifact")}
     assert ids == {"a-2"}
 

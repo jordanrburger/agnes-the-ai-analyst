@@ -14,13 +14,15 @@ from app.api._display_name import normalize_display_name
 from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import _get_db
 from app.auth.token_hash import hash_token
-from src.audit_helpers import log_safe
+from src.audit_helpers import client_kind_from_user, log_safe
 from src.db import SYSTEM_ADMIN_GROUP
+from src.product_events import emit as product_events
 from src.repositories import (
     user_group_members_repo,
     user_groups_repo,
     users_repo,
 )
+from src.service_accounts import ProtectedIdentityError, is_protected_identity
 from src.session_purge import PurgeReport, purge_chat_sessions, purge_user
 from src.user_identity import normalize_email
 
@@ -410,6 +412,14 @@ async def create_user(
 
     ensure_default_agent(user_id)
     _audit(conn, user["id"], "user.create", user_id, {"email": email})
+    product_events.record(
+        "user.created",
+        actor=email,
+        object_id=product_events.person_id_for(email),
+        client_kind=client_kind_from_user(user),
+        source_ref=("user", user_id),
+        attrs={"source": "admin"},
+    )
 
     invite_url: str | None = None
     invite_email_sent: bool | None = None
@@ -425,6 +435,14 @@ async def create_user(
         invite_url = build_setup_url(request, email, token)
         invite_email_sent = send_setup_email(request, email, token)
         _audit(conn, user["id"], "user.invite", user_id, {"email": email, "email_sent": invite_email_sent})
+        product_events.record(
+            "user.invited",
+            actor=email,
+            object_id=product_events.person_id_for(email),
+            client_kind=client_kind_from_user(user),
+            source_ref=("user", user_id),
+            attrs={"email_sent": bool(invite_email_sent)},
+        )
 
     created = repo.get_by_id(user_id)
     return _to_response(
@@ -469,8 +487,19 @@ async def update_user(
 
     if updates:
         repo.update(id=user_id, **updates)
-        _audit(conn, user["id"], "user.update", user_id, {k: v for k, v in updates.items() if k != "deactivated_at"})
+        audit_action = "user.update"
+        if "active" in updates:
+            audit_action = "user.activate" if updates["active"] else "user.deactivate"
+        _audit(conn, user["id"], audit_action, user_id, {k: v for k, v in updates.items() if k != "deactivated_at"})
         if updates.get("active") is False:
+            product_events.record(
+                "user.deactivated",
+                actor=target,
+                object_id=product_events.person_id_for(target["email"]),
+                client_kind=client_kind_from_user(user),
+                source_ref=("user", user_id),
+                attrs={"by_admin": True},
+            )
             _reconcile_requester_notices(user_id)
         if "active" in updates:
             _sync_owned_agent_declines(user_id)
@@ -679,6 +708,8 @@ async def delete_user(
         raise HTTPException(status_code=404, detail="User not found")
     if target["id"] == user["id"]:
         raise HTTPException(status_code=409, detail="Cannot delete yourself")
+    if is_protected_identity(target):
+        raise ProtectedIdentityError(target["id"], "delete")
     _reject_if_sso(target["id"], conn)
     if is_user_admin(target["id"], conn) and repo.count_admins(active_only=True) <= 1:
         raise HTTPException(status_code=409, detail="Cannot delete the last active admin")

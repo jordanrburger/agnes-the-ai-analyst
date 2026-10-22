@@ -29,7 +29,20 @@ def hash_args(args: Any) -> str:
 # may produce, and every surface a caller can stamp explicitly (F0 —
 # audit-full-coverage plan, Task 1). Kept as the single source of truth so a
 # new surface doesn't invent its own ad-hoc string.
-CLIENT_KINDS = ("web", "cli", "mcp", "slack", "telegram", "agent", "broker", "scheduler", "system")
+CLIENT_KINDS = (
+    "web",
+    "cli",
+    "mcp",
+    "slack",
+    "teams",
+    "telegram",
+    "api",
+    "agent",
+    "broker",
+    "scheduler",
+    "webhook",
+    "system",
+)
 
 
 def log_safe(**kwargs) -> None:
@@ -154,7 +167,9 @@ def identity_for_audit(user) -> tuple:
         return None, None
     if not isinstance(user, dict):
         return (
-            getattr(user, "viewer_user_id", None) or getattr(user, "owner_user_id", None),
+            getattr(user, "viewer_user_id", None)
+            or getattr(user, "owner_user_id", None)
+            or getattr(user, "actor_user_id", None),
             getattr(user, "viewer_email", None) or getattr(user, "owner_email", None),
         )
     return user.get("id"), user.get("email")

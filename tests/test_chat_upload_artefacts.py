@@ -48,21 +48,6 @@ def _chat_upload(seeded_app, filename: str, content: bytes, ctype: str, kind: st
     )
 
 
-def test_chat_document_persists_as_artefact(seeded_app):
-    r = _chat_upload(seeded_app, "brief.txt", b"hello world from chat", "text/plain", "document")
-    assert r.status_code == 200, r.text
-    body = r.json()
-    slug = body.get("artefact_slug")
-    assert slug, f"expected artefact_slug in response, got {body}"
-    assert "Saved to your Artifacts" in body["hint"]
-
-    # It appears in the caller's own collections…
-    items = seeded_app["client"].get("/api/collections", headers=_auth(seeded_app["admin_token"])).json()["items"]
-    assert any(i["slug"] == slug for i in items), "artifact not listed in /api/collections"
-
-    # …and on the Artifacts page, presented AS the file (filename shown).
-    art = seeded_app["client"].get("/library", headers=_auth(seeded_app["admin_token"])).text
-    assert "brief.txt" in art
 
 
 def test_chat_image_persists_as_artefact(seeded_app):

@@ -1156,6 +1156,8 @@
 
   /* ------------------------------------------------------------- live */
 
+  var frameDirty = false;
+
   function atTop() {
     if (docScrollY === null) { return (Date.now() - docLoadedAt) < SCROLL_GRACE_MS; }
     return docScrollY === 0;
@@ -1174,11 +1176,13 @@
     var composer = $("rv-composer");
     if (composer && !composer.hidden) { return false; }
     if (pendingSelection) { return false; }
+    if (frameDirty) { return false; }
     return true;
   }
 
   function reloadFrame() {
     var frame = $("rv-frame");
+    frameDirty = false;
     if (frame) {
       frame.src = PATH + "/review/frame" + (headVersion ? "?v=" + headVersion : "");
       docScrollY = null;
@@ -1225,6 +1229,7 @@
       docScrollY = isFinite(y) && y > 0 ? y : 0;
       return;
     }
+    if (data.type === "pub-dirty") { frameDirty = data.dirty === true; return; }
     if (data.type === "pub-anchored") { anchored = readAnchored(data); renderThreads(); return; }
     if (data.type === "pub-select-clear") {
       if (Date.now() - actionPressedAt < ACTION_PRESS_GRACE_MS) { return; }

@@ -46,7 +46,7 @@ class FakeSandboxContainer:
         self.archives = {}
         self.put_calls = []
         self.sock = FakeSock()
-        self.labels = {"agnes.chat-sandbox": "1", "agnes.chat-session": "chat1"}
+        self.labels = {"agnes.chat-sandbox": "1", "agnes.chat-session": "chat1", "agnes.instance": "inst-a"}
 
     # --- lifecycle -----------------------------------------------------
     def remove(self, force=False):
@@ -161,6 +161,7 @@ class FakeDocker:
     def run(self, image, **kw):
         self.run_calls.append((image, kw))
         c = FakeSandboxContainer(kw["name"])
+        c.attrs["NetworkSettings"] = {"Networks": {kw["network"]: {}} if kw.get("network") else {}}
         self.by_name[kw["name"]] = c
         return c
 
@@ -218,7 +219,7 @@ def SPEC(tmp, **over):
     spec = {
         "name": NAME,
         "image": "agnes-chat-sandbox:dev",
-        "labels": {"agnes.chat-sandbox": "1", "agnes.chat-session": "chat1"},
+        "labels": {"agnes.chat-sandbox": "1", "agnes.chat-session": "chat1", "agnes.instance": "inst-a"},
         "network": "agnes-apps",
         "internal_network": False,
         "env": {"AGNES_SESSION_ID": "chat1", "HOME": "/home/user"},
@@ -348,11 +349,24 @@ def test_up_runs_hardened_container(client):
     assert kw["volumes"] == [f"{tmp / 'sessions' / 'chat1'}:/work:rw"]
 
 
-def test_up_replaces_an_existing_container_of_the_same_name(client):
+@pytest.mark.parametrize(
+    ("old_network", "new_network"),
+    [("agnes-apps", "agnes-apps"), ("agnes-apps", "agnes-apps-internal"), ("agnes-apps-internal", "agnes-apps")],
+)
+def test_up_replaces_an_existing_container_of_the_same_name(client, old_network, new_network):
     c, fake, tmp = client
-    _up(c, tmp)
+    _up(c, tmp, network=old_network, internal_network=old_network.endswith("-internal"))
     first = fake.by_name[NAME]
-    assert _up(c, tmp).status_code == 200
+    assert (
+        _up(
+            c,
+            tmp,
+            network=new_network,
+            internal_network=new_network.endswith("-internal"),
+            owner_network="agnes-apps",
+        ).status_code
+        == 200
+    )
     assert first.removed is True
     assert len(fake.run_calls) == 2
 
@@ -454,6 +468,7 @@ def test_up_resolves_bind_sources_via_dind(client, monkeypatch):
     import socket
 
     monkeypatch.setattr(socket, "gethostname", lambda: "runner123")
+    monkeypatch.delenv("HOSTNAME", raising=False)
     fake.by_name["runner123"] = FakeSandboxContainer(
         "runner123",
         attrs={"Mounts": [{"Destination": str(tmp), "Source": "/var/lib/docker/volumes/proj_data/_data"}]},
@@ -912,7 +927,9 @@ def test_list_sandboxes_filters_by_ownership_label(client):
     rows = r.json()["sandboxes"]
     assert [row["name"] for row in rows] == [NAME]
     assert rows[0]["chat_id"] == "chat1"
+    assert rows[0]["instance_id"] == "inst-a"
     assert rows[0]["status"] == "running"
+    assert rows[0]["networks"] == ["agnes-apps"]
     assert rows[0]["age_seconds"] >= 0
 
 
@@ -992,3 +1009,90 @@ def test_up_maps_docker_api_error(client, tmp_path):
     r = _up(c, tmp)
     assert r.status_code == 502
     assert r.json()["detail"].startswith("docker_error:")
+
+
+@pytest.mark.parametrize(
+    ("network", "egress_mode"),
+    [("agnes-apps", "none"), ("fixture-a", "open"), ("fixture-a", "allowlist")],
+)
+def test_orphan_sweep_keeps_other_instance_sandboxes(client, network, egress_mode):
+    import asyncio
+
+    import httpx
+
+    from app.chat.config import ChatConfig
+    from app.chat.docker_provider import DockerSandboxProvider
+    from app.chat.manager import ChatManager
+    from app.chat.persistence import ChatRepository
+    from app.chat.sandbox_runner_client import SandboxRunnerClient
+    from app.chat.workdir import WorkdirManager
+    from services.apps_runner import api
+    from tests._system_db import migrated_system_db
+
+    _, fake, tmp = client
+    containers = {}
+    for suffix, attached, instance in (
+        ("own-open", network, "inst-a"),
+        ("own-internal", f"{network}-internal", "inst-a"),
+        ("foreign", "fixture-b", "inst-a"),
+        ("similar", f"{network}-other", "inst-a"),
+        ("unknown", None, "inst-a"),
+        ("peer-stopped", network, "inst-b"),
+        ("peer-stopped-internal", f"{network}-internal", "inst-b"),
+        ("unlabelled", network, None),
+    ):
+        name = f"agnes-chatsbx-{suffix}"
+        cont = FakeSandboxContainer(name, status="exited")
+        if attached is not None:
+            cont.attrs["NetworkSettings"] = {"Networks": {attached: {}}}
+        if instance is None:
+            del cont.labels["agnes.instance"]
+        else:
+            cont.labels["agnes.instance"] = instance
+        fake.by_name[name] = cont
+        containers[suffix] = cont
+
+    async def run():
+        provider = DockerSandboxProvider(
+            image="agnes-chat-sandbox:dev", network=network, egress_mode=egress_mode, instance_id="inst-a"
+        )
+        provider._client = SandboxRunnerClient(
+            base_url="http://sidecar",
+            token="rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr",
+            transport=httpx.ASGITransport(app=api.app),
+        )
+        rows = await provider.list_sandboxes()
+        assert {row["name"] for row in rows} == {"agnes-chatsbx-own-open", "agnes-chatsbx-own-internal"}
+        repo = ChatRepository(migrated_system_db())
+        manager = ChatManager(
+            provider=provider,
+            workdir_mgr=WorkdirManager(
+                data_dir=tmp / "data",
+                repo=repo,
+                bundled_template_dir=tmp / "bundled",
+                server_url="http://app",
+                agnes_version="test",
+                get_marketplace_sha=lambda: "",
+                get_template_status=lambda: None,
+            ),
+            repo=repo,
+            config=ChatConfig(provider="docker"),
+        )
+        assert await manager.reap_orphan_sandboxes() == 2
+        assert {key for key, cont in containers.items() if cont.removed} == {"own-open", "own-internal"}
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("old_network", ["other-apps", None])
+def test_up_never_replaces_a_foreign_or_unknown_instance_container(client, old_network):
+    c, fake, tmp = client
+    old = FakeSandboxContainer(NAME)
+    if old_network is not None:
+        old.attrs["NetworkSettings"] = {"Networks": {old_network: {}}}
+    fake.by_name[NAME] = old
+    result = _up(c, tmp, owner_network="agnes-apps")
+    assert result.status_code == 409
+    assert result.json()["detail"] == "sandbox_network_conflict"
+    assert old.removed is False
+    assert fake.run_calls == []

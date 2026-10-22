@@ -739,7 +739,15 @@ class FilteredRuns:
             "expires_at": body.get("expires_at"),
             "result_id": result_id,
             "filters": body.get("filters"),
+            "verification": body.get("verification"),
         }
+
+    def stored_dependencies(self, result_id: str) -> tuple[Any, Any]:
+        run_key = self.index.get(result_id)
+        entry = self._load(run_key) if run_key else None
+        if entry is None:
+            return None, None
+        return entry.get("tables"), entry.get("policies")
 
     def owned_query_name(self, artifact: dict, result_id: str, reader: dict | None) -> str | None:
         run_key = self.index.get(result_id)

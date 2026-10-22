@@ -1,23 +1,30 @@
-import { Badge, Tooltip } from '@keboola/design'
-import { AppLink, Timestamp, type Column, type OverflowMenuItem } from '../../patterns'
-import type { ChatRow } from './types'
+import { Badge, Button, Tooltip } from '@keboola/design'
+import {
+  dayAndClock,
+  ResourceName,
+  Timestamp,
+  type Column,
+  type OverflowMenuItem,
+} from '../../patterns'
+import { AgentAvatar } from '../../patterns/AgentAvatar'
+import type { ChatRow, ChatView } from './types'
 
-export function ChatPills({ row }: { row: ChatRow }) {
+export function ChatPills({ row, view }: { row: ChatRow; view: ChatView }) {
   return (
     <span className="tw:inline-flex tw:flex-wrap tw:gap-1">
-      {row.pinned ? <Badge color="blue-inverse">Pinned</Badge> : null}
-      {row.archived ? <Badge color="gray-inverse">Archived</Badge> : null}
+      {row.pinned && view !== 'pinned' ? <Badge color="blue-inverse">Pinned</Badge> : null}
+      {row.archived && view !== 'archived' ? <Badge color="gray-inverse">Archived</Badge> : null}
       {!row.owned ? (
         <Tooltip tooltip="A co-drive conversation someone else owns and shared with you — only its owner can pin, rename or delete it.">
           <Badge
-            color="amber-inverse"
+            color="gray-inverse"
             aria-label="Shared with you — only its owner can pin, rename or delete it"
           >
             Shared with you
           </Badge>
         </Tooltip>
-      ) : row.shared ? (
-        <Badge color="amber-inverse">Shared</Badge>
+      ) : row.shared && view !== 'shared' ? (
+        <Badge color="gray-inverse">Shared</Badge>
       ) : null}
       {row.surface !== 'web' ? <Badge color="gray-inverse">{row.surface_label}</Badge> : null}
       {row.unattended ? <Badge color="gray-inverse">Automated</Badge> : null}
@@ -29,9 +36,7 @@ export function AgentCell({ row }: { row: ChatRow }) {
   return (
     <span className="tw:inline-flex tw:items-center tw:gap-2">
       {row.agent_kind !== 'none' ? (
-        <Badge color={row.agent_kind === 'gone' ? 'gray-inverse' : 'blue-inverse'} aria-hidden>
-          {row.agent_initials || '✦'}
-        </Badge>
+        <AgentAvatar seed={row.agent_id ?? ''} kind={row.agent_kind} size={20} />
       ) : null}
       <span>{row.agent_label}</span>
     </span>
@@ -39,27 +44,36 @@ export function AgentCell({ row }: { row: ChatRow }) {
 }
 
 export function WhenCell({ iso, now }: { iso: string; now: Date }) {
-  return <Timestamp value={iso} now={now} />
+  return <Timestamp value={iso} now={now} label={dayAndClock(iso, now)} />
 }
 
-export function chatColumns(now: Date): Column<ChatRow>[] {
+export function SearchAllButton({ count, onClick }: { count: number; onClick: () => void }) {
+  return (
+    <Button type="button" variant="secondary" size="small" onClick={onClick}>
+      Show {count} in All
+    </Button>
+  )
+}
+
+export function chatColumns(now: Date, view: ChatView): Column<ChatRow>[] {
   return [
     {
       id: 'title',
       header: 'Conversation',
+      className: 'tw:w-full',
       cell: (row) => (
-        <span className="tw:inline-flex tw:flex-wrap tw:items-center tw:gap-2">
-          <AppLink href={row.href} aria-label={row.title}>
-            {row.title}
-          </AppLink>
-          <ChatPills row={row} />
-        </span>
+        <ResourceName
+          title={row.title}
+          href={row.href}
+          flags={<ChatPills row={row} view={view} />}
+        />
       ),
     },
-    { id: 'agent', header: 'Agent', cell: (row) => <AgentCell row={row} /> },
+    { id: 'agent', header: 'Agent', compact: 'hide', cell: (row) => <AgentCell row={row} /> },
     {
       id: 'updated',
       header: 'Last activity',
+      className: 'tw:whitespace-nowrap',
       cell: (row) => <WhenCell iso={row.updated_iso} now={now} />,
     },
   ]

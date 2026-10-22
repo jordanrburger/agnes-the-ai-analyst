@@ -10,7 +10,9 @@ human both call the exact same code these tests pin.
 
 from __future__ import annotations
 
+from datetime import date, datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -18,12 +20,10 @@ from scripts.release_cut import (
     ChangelogFormatError,
     DuplicateHeadingError,
     FragmentFormatError,
-    bump_major,
-    bump_minor,
-    bump_patch,
     bump_pyproject_version,
     bump_server_json_version,
     bump_uv_lock_version,
+    check_version,
     cut_changelog,
     has_unreleased_content,
     main,
@@ -39,46 +39,45 @@ from scripts.release_cut import (
     write_released_checksum,
 )
 
-# ---------------------------------------------------------------------------
-# version bumping
-# ---------------------------------------------------------------------------
+_AUG26 = date(2026, 8, 26)
+_AUG26_VERSION = "2026.35.0"
+_SEP06 = date(2026, 9, 6)
+_SEP06_VERSION = "2026.36.0"
+_THIS_WEEK = "{}.{}.0".format(*datetime.now(ZoneInfo("Europe/Prague")).date().isocalendar()[:2])
 
 
 @pytest.mark.parametrize(
-    "current, expected",
+    "version, previous, today",
     [
-        ("0.88.0", "0.89.0"),
-        ("0.9.9", "0.10.0"),
-        ("0.83.99", "0.84.0"),
-        ("1.2.3", "1.3.0"),
-        ("2.0.0", "2.1.0"),
+        ("2026.42.0", "1.6.0", date(2026, 10, 14)),
+        ("2026.42.3", "2026.42.2", date(2026, 10, 18)),
+        ("2026.53.0", "2026.52.1", date(2027, 1, 1)),
     ],
 )
-def test_bump_minor_from_arbitrary_current_version(current, expected):
-    assert bump_minor(current) == expected
+def test_check_version_accepts_a_version_of_the_current_iso_week(version, previous, today):
+    check_version(version, previous_version=previous, today=today)
 
 
 @pytest.mark.parametrize(
-    "current, expected",
+    "version, fragment",
     [
-        ("0.88.0", "0.88.1"),
-        ("0.83.99", "0.83.100"),
-        ("1.2.3", "1.2.4"),
+        ("2026.41.0", "names week 2026.41"),
+        ("2026.43.0", "names week 2026.43"),
+        ("2026.042.0", "is not YYYY.W.P"),
+        ("2026.42.01", "is not YYYY.W.P"),
+        ("2026.54.0", "is not YYYY.W.P"),
+        ("2026.42", "is not YYYY.W.P"),
     ],
 )
-def test_bump_patch_from_arbitrary_current_version(current, expected):
-    assert bump_patch(current) == expected
+def test_check_version_refuses_a_wrong_week_or_shape(version, fragment):
+    with pytest.raises(ValueError, match=fragment):
+        check_version(version, previous_version="1.6.0", today=date(2026, 10, 14))
 
 
-def test_bump_major_resets_minor_and_patch():
-    assert bump_major("0.88.3") == "1.0.0"
-
-
-def test_bump_rejects_malformed_version():
-    with pytest.raises(ValueError):
-        bump_minor("not-a-version")
-    with pytest.raises(ValueError):
-        bump_minor("1.2")
+@pytest.mark.parametrize("version, previous", [("2026.42.0", "2026.42.0"), ("2026.42.1", "2026.42.2")])
+def test_check_version_refuses_a_version_not_above_the_current_one(version, previous):
+    with pytest.raises(ValueError, match="is not above"):
+        check_version(version, previous_version=previous, today=date(2026, 10, 14))
 
 
 # ---------------------------------------------------------------------------
@@ -174,6 +173,8 @@ def test_main_cut_bumps_the_uv_lock_next_to_pyproject_and_passes_the_cut_verifie
             "--pyproject",
             str(pyproject),
             "--no-server-json",
+            "--version",
+            _THIS_WEEK,
             "--date",
             "2026-08-26",
         ]
@@ -192,7 +193,7 @@ def test_main_cut_bumps_the_uv_lock_next_to_pyproject_and_passes_the_cut_verifie
             "uv.lock": uv_lock.read_text(encoding="utf-8"),
         },
     }
-    assert 'agnes-the-ai-analyst"\nversion = "0.89.0"' in files["head"]["uv.lock"]
+    assert f'agnes-the-ai-analyst"\nversion = "{_THIS_WEEK}"' in files["head"]["uv.lock"]
     problems = verify(
         "base",
         "head",
@@ -210,7 +211,18 @@ def test_main_cut_with_no_uv_lock_leaves_the_lock_alone(tmp_path):
     pyproject.write_text(_PYPROJECT, encoding="utf-8")
     uv_lock.write_text(_UV_LOCK, encoding="utf-8")
 
-    rc = main(["--changelog", str(changelog), "--pyproject", str(pyproject), "--no-server-json", "--no-uv-lock"])
+    rc = main(
+        [
+            "--changelog",
+            str(changelog),
+            "--pyproject",
+            str(pyproject),
+            "--no-server-json",
+            "--no-uv-lock",
+            "--version",
+            _THIS_WEEK,
+        ]
+    )
     assert rc == 0
     assert uv_lock.read_text(encoding="utf-8") == _UV_LOCK
 
@@ -360,7 +372,9 @@ def test_plan_release_cut_surfaces_duplicate_heading_as_an_error():
         + "## [0.88.0] - 2026-08-25\n\n- b\n"
     )
     with pytest.raises(DuplicateHeadingError):
-        plan_release_cut(changelog_text=dup, pyproject_text=_PYPROJECT, bump="minor", date="2026-08-26")
+        plan_release_cut(
+            changelog_text=dup, pyproject_text=_PYPROJECT, version=_AUG26_VERSION, today=_AUG26, date="2026-08-26"
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -426,7 +440,8 @@ def test_plan_release_cut_is_a_noop_on_empty_unreleased():
     plan = plan_release_cut(
         changelog_text=_CL_EMPTY_UNRELEASED,
         pyproject_text=_PYPROJECT,
-        bump="minor",
+        version=_AUG26_VERSION,
+        today=_AUG26,
         date="2026-08-26",
     )
     assert plan.noop is True
@@ -436,29 +451,20 @@ def test_plan_release_cut_is_a_noop_on_empty_unreleased():
     assert plan.pyproject_text is None
 
 
-def test_plan_release_cut_computes_minor_bump_and_bullets():
+def test_plan_release_cut_takes_the_given_version_and_bullets():
     plan = plan_release_cut(
         changelog_text=_CL_WITH_BULLETS,
         pyproject_text=_PYPROJECT,
-        bump="minor",
+        version=_AUG26_VERSION,
+        today=_AUG26,
         date="2026-08-26",
     )
     assert plan.noop is False
     assert plan.previous_version == "0.88.0"
-    assert plan.version == "0.89.0"
+    assert plan.version == _AUG26_VERSION
     assert plan.bullets == ("- A new user-visible thing.", "- A bug fix.")
     assert plan.changelog_text is not None
-    assert 'version = "0.89.0"' in plan.pyproject_text
-
-
-def test_plan_release_cut_patch_bump_for_hotfix():
-    plan = plan_release_cut(
-        changelog_text=_CL_WITH_BULLETS,
-        pyproject_text=_PYPROJECT,
-        bump="patch",
-        date="2026-08-26",
-    )
-    assert plan.version == "0.88.1"
+    assert f'version = "{_AUG26_VERSION}"' in plan.pyproject_text
 
 
 def test_plan_release_cut_updates_server_json_when_provided():
@@ -466,29 +472,32 @@ def test_plan_release_cut_updates_server_json_when_provided():
         changelog_text=_CL_WITH_BULLETS,
         pyproject_text=_PYPROJECT,
         server_json_text=_SERVER_JSON,
-        bump="minor",
+        version=_AUG26_VERSION,
+        today=_AUG26,
         date="2026-08-26",
     )
     assert plan.server_json_text is not None
-    assert '"version": "0.89.0"' in plan.server_json_text
+    assert f'"version": "{_AUG26_VERSION}"' in plan.server_json_text
 
 
 def test_plan_release_cut_without_server_json_leaves_it_none():
     plan = plan_release_cut(
         changelog_text=_CL_WITH_BULLETS,
         pyproject_text=_PYPROJECT,
-        bump="minor",
+        version=_AUG26_VERSION,
+        today=_AUG26,
         date="2026-08-26",
     )
     assert plan.server_json_text is None
 
 
-def test_plan_release_cut_rejects_unknown_bump_kind():
-    with pytest.raises(ValueError):
+def test_plan_release_cut_refuses_a_wrong_version_even_with_nothing_to_cut():
+    with pytest.raises(ValueError, match="names week 2026.34"):
         plan_release_cut(
-            changelog_text=_CL_WITH_BULLETS,
+            changelog_text=_CL_EMPTY_UNRELEASED,
             pyproject_text=_PYPROJECT,
-            bump="banana",
+            version="2026.34.0",
+            today=_AUG26,
             date="2026-08-26",
         )
 
@@ -554,7 +563,8 @@ def test_plan_release_cut_writes_the_new_released_region_checksum():
     plan = plan_release_cut(
         changelog_text=_CL_WITH_BULLETS,
         pyproject_text=_PYPROJECT,
-        bump="minor",
+        version=_AUG26_VERSION,
+        today=_AUG26,
         date="2026-08-26",
     )
     assert plan.released_changelog_sha256 == released_region_sha256(plan.changelog_text)
@@ -567,7 +577,8 @@ def test_plan_release_cut_noop_leaves_the_checksum_untouched():
     plan = plan_release_cut(
         changelog_text=_CL_EMPTY_UNRELEASED,
         pyproject_text=_PYPROJECT,
-        bump="minor",
+        version=_AUG26_VERSION,
+        today=_AUG26,
         date="2026-08-26",
     )
     assert plan.noop is True
@@ -591,8 +602,8 @@ def test_main_cut_writes_the_released_checksum_alongside_the_version_bump(tmp_pa
             "--pyproject",
             str(pyproject),
             "--no-server-json",
-            "--bump",
-            "minor",
+            "--version",
+            _THIS_WEEK,
             "--date",
             "2026-08-26",
         ]
@@ -602,7 +613,45 @@ def test_main_cut_writes_the_released_checksum_alongside_the_version_bump(tmp_pa
     new_changelog = changelog.read_text(encoding="utf-8")
     new_pyproject = pyproject.read_text(encoding="utf-8")
     assert read_released_checksum(new_pyproject) == released_region_sha256(new_changelog)
-    assert 'version = "0.89.0"' in new_pyproject
+    assert f'version = "{_THIS_WEEK}"' in new_pyproject
+
+
+def test_main_refuses_a_version_of_another_week_and_writes_nothing(tmp_path, capsys):
+    changelog = tmp_path / "CHANGELOG.md"
+    pyproject = tmp_path / "pyproject.toml"
+    changelog.write_text(_CL_WITH_BULLETS, encoding="utf-8")
+    pyproject.write_text(_PYPROJECT, encoding="utf-8")
+
+    rc = main(
+        ["--changelog", str(changelog), "--pyproject", str(pyproject), "--no-server-json", "--version", "2025.1.0"]
+    )
+    assert rc == 1
+    assert "names week 2025.1" in capsys.readouterr().err
+    assert changelog.read_text(encoding="utf-8") == _CL_WITH_BULLETS
+    assert pyproject.read_text(encoding="utf-8") == _PYPROJECT
+
+
+def test_main_refuses_a_patch_cut_outside_its_release_branch(tmp_path, capsys):
+    changelog = tmp_path / "CHANGELOG.md"
+    pyproject = tmp_path / "pyproject.toml"
+    changelog.write_text(_CL_WITH_BULLETS, encoding="utf-8")
+    pyproject.write_text(_PYPROJECT, encoding="utf-8")
+
+    rc = main(
+        [
+            "--changelog",
+            str(changelog),
+            "--pyproject",
+            str(pyproject),
+            "--no-server-json",
+            "--patch",
+            "--version",
+            "2026.43.2",
+        ]
+    )
+    assert rc == 1
+    assert "only on release/2026.43" in capsys.readouterr().err
+    assert changelog.read_text(encoding="utf-8") == _CL_WITH_BULLETS
 
 
 def test_main_rebaseline_rewrites_the_checksum_without_cutting(tmp_path):
@@ -725,16 +774,18 @@ def test_plan_release_cut_folds_fragments_and_lists_them_for_deletion():
     plan = plan_release_cut(
         changelog_text=_CL_EMPTY_UNRELEASED,
         pyproject_text=_PYPROJECT_FOR_FRAGMENTS,
+        version=_SEP06_VERSION,
+        today=_SEP06,
         date="2026-09-06",
         fragments={"pr-2.md": _FRAG_TWO_GROUPS, "pr-1.md": _FRAG_ADDED},
     )
     assert plan.noop is False
-    assert plan.version == "0.89.0"
+    assert plan.version == _SEP06_VERSION
     assert plan.fragment_paths == ("pr-1.md", "pr-2.md")
     assert "- **A thing from PR one.** Details." in plan.bullets
     assert "- A fix from PR two," in plan.bullets  # bullets are first lines, as before
     assert plan.changelog_text is not None
-    assert "## [0.89.0] - 2026-09-06" in plan.changelog_text
+    assert f"## [{_SEP06_VERSION}] - 2026-09-06" in plan.changelog_text
     assert "- **A thing from PR one.** Details." in plan.changelog_text
     assert plan.as_json()["fragments"] == ["pr-1.md", "pr-2.md"]
 
@@ -743,6 +794,8 @@ def test_plan_release_cut_is_a_noop_with_empty_unreleased_and_no_fragments():
     plan = plan_release_cut(
         changelog_text=_CL_EMPTY_UNRELEASED,
         pyproject_text=_PYPROJECT_FOR_FRAGMENTS,
+        version=_SEP06_VERSION,
+        today=_SEP06,
         date="2026-09-06",
         fragments={},
     )
@@ -784,6 +837,8 @@ def test_main_cut_deletes_exactly_the_fragments_it_shipped(tmp_path):
             "--no-server-json",
             "--fragments-dir",
             str(fragments),
+            "--version",
+            _THIS_WEEK,
             "--date",
             "2026-09-06",
         ]
@@ -792,7 +847,7 @@ def test_main_cut_deletes_exactly_the_fragments_it_shipped(tmp_path):
     assert not (fragments / "pr.md").exists()
     assert (fragments / "README.md").exists()
     written = changelog.read_text(encoding="utf-8")
-    assert "## [0.89.0] - 2026-09-06" in written
+    assert f"## [{_THIS_WEEK}] - 2026-09-06" in written
     assert "- **A thing from PR one.** Details." in written
     assert unreleased_bullets(written) == []
 
@@ -808,6 +863,8 @@ def test_main_dry_run_leaves_the_fragments_in_place(tmp_path):
             "--no-server-json",
             "--fragments-dir",
             str(fragments),
+            "--version",
+            _THIS_WEEK,
             "--date",
             "2026-09-06",
             "--dry-run",
@@ -839,6 +896,8 @@ def test_main_default_fragments_dir_follows_the_changelog_not_the_cwd(tmp_path, 
             "--pyproject",
             str(pyproject),
             "--no-server-json",
+            "--version",
+            _THIS_WEEK,
             "--date",
             "2026-09-06",
         ]
@@ -874,6 +933,8 @@ def test_main_rolls_the_whole_cut_back_when_a_fragment_deletion_fails(tmp_path, 
             "--no-server-json",
             "--fragments-dir",
             str(fragments),
+            "--version",
+            _THIS_WEEK,
             "--date",
             "2026-09-06",
         ]
@@ -908,6 +969,8 @@ def test_main_rolls_the_cut_back_on_ctrl_c_too(tmp_path, monkeypatch):
                 "--no-server-json",
                 "--fragments-dir",
                 str(fragments),
+                "--version",
+                _THIS_WEEK,
                 "--date",
                 "2026-09-06",
             ]
@@ -929,6 +992,8 @@ def test_main_reports_a_malformed_fragment_and_writes_nothing(tmp_path, capsys):
             "--no-server-json",
             "--fragments-dir",
             str(fragments),
+            "--version",
+            _THIS_WEEK,
             "--date",
             "2026-09-06",
         ]
@@ -937,3 +1002,20 @@ def test_main_reports_a_malformed_fragment_and_writes_nothing(tmp_path, capsys):
     assert "changelog.d/bad.md" in capsys.readouterr().err
     assert changelog.read_text(encoding="utf-8") == _CL_EMPTY_UNRELEASED
     assert (fragments / "pr.md").exists()
+
+
+def test_a_patch_cut_takes_the_next_patch_of_an_earlier_week():
+    check_version("2026.43.2", previous_version="2026.43.1", today=date(2026, 11, 3), patch=True)
+
+
+@pytest.mark.parametrize(
+    "version, fragment",
+    [
+        ("2026.44.0", "is not a patch of"),
+        ("2026.43.3", "is not the next patch"),
+        ("2026.43.1", "is not the next patch"),
+    ],
+)
+def test_a_patch_cut_refuses_another_week_or_a_skipped_patch(version, fragment):
+    with pytest.raises(ValueError, match=fragment):
+        check_version(version, previous_version="2026.43.1", today=date(2026, 11, 3), patch=True)

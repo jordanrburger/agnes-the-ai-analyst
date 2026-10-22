@@ -1,44 +1,18 @@
 {
   "path": "/admin/tables",
   "status": {
-    "state": "staged"
+    "state": "flipped"
   },
   "route": {
-    "spa": false,
+    "spa": true,
     "title": "Tables",
     "chrome": "admin",
     "admin": true,
-    "section_tabs": true
+    "section_tabs": true,
+    "legacy": false
   },
   "gate": {
     "maxDiffRatio": 0.001,
     "masks": []
-  },
-  "staged": {
-    "heads": {
-      "jinja": [
-        "app/web/templates/admin_tables.html",
-        "app/web/templates/_register_table_form.html",
-        "app/web/static/css/builder.css",
-        "app/web/static/css/catalog_card.css",
-        "app/web/static/css/drawer.css",
-        "app/web/static/css/ds_dropdown.css",
-        "app/web/static/css/filter_toolbar.css",
-        "app/web/static/css/markdown.css",
-        "app/web/static/css/package_drawer.css",
-        "app/web/static/js/components/builder_shell.js",
-        "app/web/static/js/components/chip-input.js",
-        "app/web/static/js/components/ds_dropdown.js",
-        "app/web/static/js/components/package_drawer.js",
-        "app/web/static/js/filter_toolbar.js",
-        "app/web/static/js/register_table_form.js",
-        "app/web/static/js/where-filters-builder.js"
-      ],
-      "react": [
-        "web/src/routes/admin/tables.tsx",
-        "web/src/features/admin-tables/"
-      ]
-    },
-    "shared": []
   }
 }

@@ -39,7 +39,7 @@ from sqlalchemy import (
     UniqueConstraint,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
+from sqlalchemy.dialects.postgresql import BYTEA, JSONB, TSVECTOR
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db_pg import Base
@@ -571,8 +571,16 @@ class ArtifactWebhook(Base):
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
     failures: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    auth_header_name: Mapped[str | None] = mapped_column(Text, nullable=True)
+    auth_header_value_enc: Mapped[bytes | None] = mapped_column(BYTEA, nullable=True)
 
-    __table_args__ = (Index("ix_artifact_webhooks_pub", "artifact_id"),)
+    __table_args__ = (
+        Index("ix_artifact_webhooks_pub", "artifact_id"),
+        CheckConstraint(
+            "(auth_header_name IS NULL) = (auth_header_value_enc IS NULL)",
+            name="ck_artifact_webhooks_auth_header",
+        ),
+    )
 
 
 class ArtifactUserTag(Base):
@@ -634,6 +642,8 @@ class ArtifactWatchChannel(Base):
     # The channel "Watch" on the artifacts list reuses (migration 0155) — at
     # most one per user.
     is_default: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    auth_header_name: Mapped[str | None] = mapped_column(Text, nullable=True)
+    auth_header_value_enc: Mapped[bytes | None] = mapped_column(BYTEA, nullable=True)
 
     __table_args__ = (
         Index("uq_artifact_watch_channels_default", "user_id", unique=True, postgresql_where=text("is_default")),
@@ -646,6 +656,14 @@ class ArtifactWatchChannel(Base):
         ),
         CheckConstraint("deliver_to IN ('agnes', 'telegram', 'slack')", name="ck_artifact_watch_channels_deliver_to"),
         CheckConstraint("digest_minutes >= 0 AND digest_minutes <= 1440", name="ck_artifact_watch_channels_digest"),
+        CheckConstraint(
+            "(auth_header_name IS NULL) = (auth_header_value_enc IS NULL)",
+            name="ck_artifact_watch_channels_auth_header",
+        ),
+        CheckConstraint(
+            "auth_header_name IS NULL OR target_kind = 'url'",
+            name="ck_artifact_watch_channels_auth_header_url",
+        ),
         UniqueConstraint("user_id", "name", name="uq_artifact_watch_channels_name"),
         Index("ix_artifact_watch_channels_user", "user_id"),
     )
@@ -921,6 +939,51 @@ class ReportActionRun(Base):
             "scope_key",
             unique=True,
             postgresql_where=text("status IN ('running', 'succeeded', 'unknown')"),
+        ),
+    )
+
+
+class ReportActionDispatch(Base):
+    __tablename__ = "report_action_dispatches"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    run_id: Mapped[str] = mapped_column(String, ForeignKey("report_action_runs.id", ondelete="CASCADE"), nullable=False)
+    session_id: Mapped[str] = mapped_column(String, nullable=False)
+    approval_id: Mapped[str] = mapped_column(String, nullable=False)
+    runner_generation: Mapped[int] = mapped_column(Integer, nullable=False)
+    source_id: Mapped[str] = mapped_column(String, nullable=False)
+    tool_id: Mapped[str] = mapped_column(String, nullable=False)
+    args_hash: Mapped[str] = mapped_column(String, nullable=False)
+    arguments: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    preview: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    state: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'pending'"))
+    retired_reason: Mapped[str | None] = mapped_column(String, nullable=True)
+    runner_decision: Mapped[str | None] = mapped_column(String, nullable=True)
+    is_error: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    result_summary: Mapped[str | None] = mapped_column(String, nullable=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+    authorized_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    attempt_finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint(
+            "state IN ('pending', 'authorized', 'consumed', 'retired')",
+            name="ck_report_action_dispatches_state",
+        ),
+        UniqueConstraint("session_id", "approval_id", name="uq_report_action_dispatches_approval"),
+        Index("ix_report_action_dispatches_run", "run_id"),
+        Index(
+            "uq_report_action_dispatches_one_write",
+            "run_id",
+            unique=True,
+            postgresql_where=text("state = 'consumed'"),
         ),
     )
 

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from src.corporate_memory.scope import MemoryReader
+
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any
 
@@ -34,7 +36,7 @@ def revision_files(item_ids: Iterable[str]) -> FileSet:
     items = memory_items_repo()
     subjects: list[str] = []
     for item_id in dict.fromkeys(item_ids):
-        revisions = items.list_revisions(item_id)
+        revisions = items.list_revisions(item_id, reader=MemoryReader.organisation())
         if not revisions:
             return UNKNOWN
         subjects += [memory_revision_subject_id({"id": item_id, "revision": r["revision"]}) for r in revisions]
@@ -103,7 +105,7 @@ def readable_candidates(scope: ReadScope | None, rows: Sequence[dict[str, Any]])
     proposals = improvement_proposals_repo()
     file_sets: dict[str, FileSet] = {}
     for proposal_id in {str(row["proposal_id"]) for row in rows}:
-        proposal = proposals.get(proposal_id)
+        proposal = proposals.get(proposal_id, reader=MemoryReader.organisation())
         file_sets[proposal_id] = proposal_files(proposal) if proposal else UNKNOWN
     readable = readable_file_sets(scope, file_sets)
     return [row for row in rows if str(row["proposal_id"]) in readable]

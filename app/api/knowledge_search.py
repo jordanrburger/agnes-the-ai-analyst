@@ -45,6 +45,7 @@ from src.repositories import (
 )
 from src.search.unified import unified_search
 from src.sharepoint_access import turn_marks
+from src.sharepoint_access.dependencies import SubjectKind
 from src.sharepoint_access.scope import ReadScope
 
 #: The chunk leg's note for a genuine OUTAGE (#2151). Per-leg-only, unlike
@@ -65,6 +66,16 @@ _CHUNK_LEG_DEGRADED_NOTE = (
 _MEMORY_LEG_DEGRADED_NOTE = (
     "Corporate Memory search is temporarily unavailable for this query; other results below "
     "are unaffected. Retry shortly."
+)
+
+_DECISION_LEG_DEGRADED_NOTE = (
+    "Company decision search is temporarily unavailable for this query; other results below "
+    "are unaffected. Retry shortly."
+)
+
+_NOTE_LEG_DEGRADED_NOTE = (
+    "Search of saved notes is temporarily unavailable for this query; other results below are unaffected. "
+    "Retry shortly."
 )
 
 logger = logging.getLogger(__name__)
@@ -125,7 +136,14 @@ def _result_web_path(result: dict, corpus_slugs: dict[str, str] | None = None) -
     if result_type == "glossary":
         return "/semantic-layer?tab=all_glossary"
     if result_type == "knowledge":
+        if result.get("origin") == "personal":
+            return "/settings/memory"
+        if result.get("origin") == "agent":
+            agent_id = result.get("agent_id")
+            return f"/agents/{quote(str(agent_id), safe='')}" if agent_id else "/agents"
         return "/corporate-memory"
+    if result_type == "decision":
+        return f"/decisions/{quote(str(result.get('id') or ''), safe='')}"
     if result_type == "chunk":
         # A document passage's own Library file page (spec §5.9 example),
         # via the ONE shared path builder (`app.library_model`) — never a
@@ -293,7 +311,8 @@ async def knowledge_search(
 ):
     """One query across documents, the knowledge base, and the table catalog.
 
-    Results are typed (``chunk | knowledge | table | metric | glossary | plugin``); table hits carry a
+    Results are typed (``chunk | knowledge | decision | table | metric | glossary | plugin``); a ``decision`` hit is a
+    binding company decision, and the full record is read with ``GET /api/decisions/{id}``. Table hits carry a
     pivot hint (query via SQL) instead of rows. Everything is filtered to the
     caller's grants, fail-closed per source.
 
@@ -436,6 +455,42 @@ async def knowledge_search(
             memory_hits = []
             memory_degraded = True
 
+    def _note_search() -> list[dict[str, Any]]:
+        from app.chat.session_memory import NOTE_ORIGIN_LABELS, own_credential, searchable_notes
+        from src.corporate_memory.search import rank_notes
+
+        found = searchable_notes(user, chat_session_id=chat_session_id, own=own_credential(request, user))
+        return [
+            hit
+            for origin, notes in found.items()
+            for hit in rank_notes(notes, q, k=k, origin=origin, label=NOTE_ORIGIN_LABELS[origin])
+        ]
+
+    note_hits: list[dict[str, Any]] = []
+    note_degraded = False
+    if not check_runner:
+        try:
+            note_hits = await asyncio.to_thread(_note_search)
+        except Exception:
+            logger.exception("knowledge search: note leg unavailable, degrading to empty")
+            note_degraded = True
+    if note_hits:
+        memory_hits = sorted([*(memory_hits or []), *note_hits], key=lambda hit: (-hit["score"], str(hit["id"])))
+
+    decision_hits: list[dict[str, Any]] | None = None
+    decision_degraded = False
+    if not check_runner:
+        from src.company_decisions.delivery import delivery_active
+        from src.company_decisions.search import search_decisions
+
+        if delivery_active():
+            try:
+                decision_hits = await asyncio.to_thread(search_decisions, user, q, k=k)
+            except Exception:
+                logger.exception("knowledge search: decision leg unavailable, degrading to empty")
+                decision_hits = []
+                decision_degraded = True
+
     results = unified_search(
         q,
         scope=scope,
@@ -445,6 +500,7 @@ async def knowledge_search(
         chunk_hits=chunk_hits,
         glossary_visible=glossary_term_filter(user),
         knowledge_hits=memory_hits,
+        decision_hits=decision_hits,
         k=k,
     )
     bearer = request.headers.get("authorization", "").lower().startswith("bearer ")
@@ -457,6 +513,21 @@ async def knowledge_search(
         caller_id, _email = identity_for_audit(user)
         source, thread_id = usage_thread
         await asyncio.to_thread(record_retrieved, thread_id, list(results), user_id=caller_id, source=source)
+    decision_ids = [hit["id"] for hit in results if hit.get("type") == "decision"]
+    if decision_ids:
+        from src.audit_helpers import identity_for_audit
+        from src.company_decisions.usage import record_retrieved as record_decisions_retrieved
+        from src.repositories.company_decision_usage_pg import SOURCE_API
+
+        decision_user_id, _decision_email = identity_for_audit(user)
+        decision_source, decision_thread = usage_thread if usage_thread[1] else (SOURCE_API, "")
+        await asyncio.to_thread(
+            record_decisions_retrieved,
+            decision_ids,
+            user_id=decision_user_id,
+            source=decision_source,
+            thread_id=decision_thread,
+        )
     # §5.9: every hit carries `open`, whether it opens natively (desktop) or
     # in the browser. A chunk hit's browser path needs its corpus's slug —
     # resolved ONCE per response (never per hit) over `corpus_ids`, which is
@@ -471,6 +542,14 @@ async def knowledge_search(
     for hit in results:
         hit["open"] = _open_route(hit, corpus_slugs)
     turn_marks.note_search_hits(results)
+    turn_marks.note_subjects(
+        SubjectKind.AGENT_MEMORY,
+        (
+            str(hit["id"])
+            for hit in results
+            if hit.get("type") == "knowledge" and hit.get("origin") in ("personal", "agent")
+        ),
+    )
     payload: dict = {"query": q, "results": results, "retrieval": retrieval_mode()}
     # P0 OOM fix, 2026-09: the chunk leg's candidate scan is bounded
     # (`min(knowledge.retrieval.max_candidate_chunks, collections.
@@ -488,6 +567,12 @@ async def knowledge_search(
     if memory_degraded:
         degraded["memory"] = "search_unavailable"
         degraded_notes.append(_MEMORY_LEG_DEGRADED_NOTE)
+    if decision_degraded:
+        degraded["decision"] = "search_unavailable"
+        degraded_notes.append(_DECISION_LEG_DEGRADED_NOTE)
+    if note_degraded:
+        degraded["notes"] = "search_unavailable"
+        degraded_notes.append(_NOTE_LEG_DEGRADED_NOTE)
     if degraded:
         payload["degraded"] = degraded
         payload["degraded_note"] = " ".join(degraded_notes)
@@ -608,7 +693,6 @@ async def list_knowledge_digests_for_caller(user=Depends(get_current_user)) -> d
     "status_reason", "generated_at"}]}``, sorted by slug.
     """
     from src.repositories import knowledge_digests_repo
-
     from src.sharepoint_access.manifest import readable_digests
 
     granted = [

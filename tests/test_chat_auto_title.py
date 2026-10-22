@@ -256,8 +256,8 @@ def test_the_title_call_is_recorded_against_the_session_it_titles(monkeypatch):
         ),
         # Cut at the end of the first sentence; exactly ten words, no ellipsis.
         (
-            "Have we done AI value backlog work for automotive businesses? For each one, tell me the client.",
-            "Have we done AI value backlog work for automotive businesses",
+            "Have we done ops value review work for automotive businesses? For each one, tell me the client.",
+            "Have we done ops value review work for automotive businesses",
         ),
         # Ten-word cut, then the 60-char cap — one ellipsis, never two.
         (
@@ -585,7 +585,7 @@ def _make_manager(tmp_path: Path) -> ChatManager:
         provider=provider,
         workdir_mgr=workdir_mgr,
         repo=repo,
-        config=ChatConfig(enabled=True, concurrency_per_user=2),
+        config=ChatConfig(enabled=True, concurrency_per_user=2, provider="docker"),
     )
 
 
@@ -798,7 +798,7 @@ def test_first_user_message_triggers_auto_title_before_any_reply(tmp_path: Path,
         return "Automotive backlog precedent"
 
     monkeypatch.setattr("app.chat.auto_title.generate_title", fake_gen)
-    question = "Have we done AI value backlog work for automotive businesses?"
+    question = "Have we done ops value review work for automotive businesses?"
 
     async def _run():
         manager = _make_manager(tmp_path)

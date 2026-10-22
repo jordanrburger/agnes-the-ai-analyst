@@ -48,6 +48,19 @@ A few things on the new-chat page are worth knowing:
   skills list. That text is not captured either: click the message box, or
   press **Esc** and then **/**, before you type.
 
+### When your administrator changes the chat runtime
+
+{{ brand }} can run chats on more than one runtime, and your administrator may
+switch between them. Your conversations carry over: the next message in an
+existing chat simply continues on the new runtime, with the same history and
+the files {{ brand }} saved for it. The first answer after a switch may take a
+little longer while the new runtime starts and reads the conversation so far.
+
+Files that a chat only kept in its working area and never saved to
+`outputs/` do not come across; if the old runtime is still available,
+{{ brand }} copies what it can before letting it go. Save anything you want
+to keep as an output.
+
 ### Following what {{ brand }} is doing
 
 While {{ brand }} works, a single line under its message says what it is
@@ -71,6 +84,10 @@ you need, say what you want to achieve rather than which command to run;
 there is usually another route.
 
 ### When {{ brand }} asks for permission
+
+Foreground commands have an execution time limit. If a command exceeds it,
+{{ brand }} stops the command and reports the timeout. Time spent waiting for
+your approval does not count toward that execution limit.
 
 Some actions pause and ask you first, such as publishing or sharing
 something, deleting, or running a command. The request appears as a
@@ -196,6 +213,15 @@ answer has really stopped, and then lets you continue. Only one server runs a
 conversation at a time, so a page that reaches the wrong server waits and
 retries for up to two minutes before it asks you to reload.
 
+### If the sandbox stops while an answer is being written
+
+If the sandbox running an answer stops partway through, {{ brand }} starts a
+new one and continues the answer by itself, up to two times. The conversation
+keeps what the stopped sandbox had done, marked "The sandbox stopped at this
+point", and the answer continues below it. Files the answer wrote are kept;
+software it installed may have to be installed again. If the sandbox stops a
+third time, the answer ends there and you can ask again.
+
 ### Stopping an answer
 
 Press **Stop** while an answer is being written. When your administrator has
@@ -262,9 +288,13 @@ ran it and when you last touched it. It is where you find old work and tidy
 up.
 
 - **Search** by title, agent name or where the conversation happened.
-- **Show** active conversations (the default), archived ones, or all of
-  them, and narrow to **Pinned only** or **Shared only**.
-- **Sort** the list, for example by most recent.
+- **Tabs** pick which conversations you see: **Active** (the default),
+  **Pinned** and **Shared** once you have some, **Archived**, or **All**.
+  Search looks inside the open tab and offers to show matches from All.
+- **Filter** narrows by agent or by where the conversation happened, when
+  there is more than one.
+- **Display** orders the list: most recent first, oldest first, by name, or
+  by agent. Pinned conversations stay at the top.
 - **Row menu** (the "⋮" on each row): **Pin** / **Unpin**, **Rename**,
   **Archive** / **Restore** and **Delete**.
 - **Several at once.** Tick the checkboxes that appear when you hover over

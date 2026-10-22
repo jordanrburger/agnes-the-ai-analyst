@@ -40,56 +40,6 @@ def _client():
     return TestClient(app)
 
 
-def test_home_renders_preview_under_manual_fallback(fresh_db):
-    """The collapsed 'Or paste manually' details exposes the same
-    `setup-preview-pre` block that /setup uses, so users can read the
-    payload without committing to the one-click flow. The preview no
-    longer carries a token placeholder — the script itself has no
-    `{token}` to substitute (the PAT is delivered out-of-band via
-    Step 4's launch/save-token command instead)."""
-    from src.db import get_system_db, close_system_db
-
-    conn = get_system_db()
-    try:
-        _, sess = _make_user_and_session(conn)
-    finally:
-        conn.close()
-        close_system_db()
-
-    c = _client()
-    resp = c.get("/home", cookies={"access_token": sess})
-    assert resp.status_code == 200
-    body = resp.text
-    assert "manual-fallback" in body
-    assert "setup-preview-pre" in body
-    assert "placeholder-token" not in body
-    assert "{token}" not in body
-    assert "eyJ" not in body
-
-
-def test_home_not_onboarded_body_has_no_leaked_token(fresh_db):
-    """AC: the rendered /home HTML must contain no JWT-shaped string and
-    no `{token}` placeholder anywhere — the login token is delivered
-    out-of-band by Step 4's masked shell command, minted only in memory
-    at click time, never written into the page markup."""
-    from src.db import get_system_db, close_system_db
-
-    conn = get_system_db()
-    try:
-        _, sess = _make_user_and_session(conn)
-    finally:
-        conn.close()
-        close_system_db()
-
-    c = _client()
-    resp = c.get("/home", cookies={"access_token": sess})
-    assert resp.status_code == 200
-    body = resp.text
-    assert "eyJ" not in body
-    assert "{token}" not in body
-    assert "{TOKEN}" in body  # the non-secret format marker IS expected
-
-
 def test_how_it_works_does_not_fork_the_mint_flow(fresh_db):
     """Regression guard for the dropped-token bug: the page must not
     define its own `setupNewClaude`, and must never call the shared

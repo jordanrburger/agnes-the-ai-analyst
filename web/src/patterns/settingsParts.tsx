@@ -2,6 +2,7 @@ import {
   Button,
   Checkbox,
   ChipEditor,
+  Combobox,
   FileUpload,
   PasswordInput,
   RadioGroup,
@@ -11,15 +12,20 @@ import {
   TextInput,
   Textarea,
   ToggleGroup,
+  type FileUploadRejection,
 } from '@keboola/design'
 import { useRouter } from '@tanstack/react-router'
-import { useEffect, useId, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { ConfirmAction } from './ConfirmAction'
 import { DialogShell } from './DialogShell'
+import { formatSize } from './fileSize'
+import { QUICK_FILTER_THRESHOLD, matchesAllTerms } from './quickFilter'
 import { SectionCard } from './SectionCard'
 import {
+  fileLabel,
   formatValue,
   fromDisplay,
+  imageSource,
   isEmptyValue,
   partialHits,
   scoreSetting,
@@ -66,6 +72,14 @@ export interface SettingOption {
   swatch?: string
 }
 
+export interface UploadRule {
+  accept: Record<string, string[]>
+  types: string
+  maxBytes: number
+  store: 'href' | 'markup'
+  link?: boolean
+}
+
 export interface SettingItem {
   key: string
   area: string
@@ -93,6 +107,7 @@ export interface SettingItem {
   resetValue?: SettingValue
   resetFrom?: 'default' | 'config_file'
   accepts?: { test: (value: string) => boolean; example: string }
+  upload?: UploadRule
   implicitValue?: SettingValue
   example?: string
   warning?: string
@@ -168,7 +183,10 @@ export function shownValue(item: SettingItem, value: SettingValue, reset = false
       .join(', ')
   }
   if (item.control === 'money' && typeof value === 'number') return `$${value}`
-  if (item.control === 'upload') return value ? 'your file' : 'the built-in one'
+  if (item.control === 'upload') {
+    if (isEmptyValue(value)) return 'the built-in one'
+    return (typeof value === 'string' && fileLabel(value)) || formatValue(item, value)
+  }
   const named = typeof value === 'string' ? item.options?.find((o) => o.value === value) : undefined
   if (named) return named.label
   return formatValue(item, value)
@@ -440,12 +458,115 @@ function SecretControl({ item, id, entry, disabled, onChange }: ControlProps) {
   )
 }
 
+const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
+const ICO_SIGNATURE = [0x00, 0x00, 0x01, 0x00]
+
+function startsWithBytes(bytes: Uint8Array, signature: number[]): boolean {
+  return signature.every((b, i) => bytes[i] === b)
+}
+
+function sniffImage(bytes: Uint8Array): string | null {
+  if (startsWithBytes(bytes, PNG_SIGNATURE)) return 'image/png'
+  if (startsWithBytes(bytes, ICO_SIGNATURE)) return 'image/x-icon'
+  const head = new TextDecoder().decode(bytes)
+  return imageSource(head.startsWith('\ufeff') ? head.slice(1) : head)?.startsWith(
+    'data:image/svg+xml',
+  )
+    ? 'image/svg+xml'
+    : null
+}
+
+function base64Of(bytes: Uint8Array): string {
+  let binary = ''
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+  }
+  return btoa(binary)
+}
+
+async function uploadedValue(file: File, rule: UploadRule): Promise<string> {
+  const bytes = new Uint8Array(await file.arrayBuffer())
+  if (bytes.length > rule.maxBytes) {
+    throw new Error(
+      `This file is ${formatSize(bytes.length)}. Choose one up to ${formatSize(rule.maxBytes)}.`,
+    )
+  }
+  const type = sniffImage(bytes)
+  if (!type || !(type in rule.accept)) {
+    throw new Error(`This file isn't a ${rule.types} image. Choose one of those.`)
+  }
+  const uri = `data:${type};base64,${base64Of(bytes)}`
+  return rule.store === 'markup' ? `<img src="${uri}" alt="">` : uri
+}
+
+function rejectionText(rejection: FileUploadRejection, rule: UploadRule): string {
+  if (rejection.errors.some((e) => e.code === 'too-many-files')) return 'Choose one file.'
+  if (rejection.errors.some((e) => e.code === 'file-too-large')) {
+    return `This file is ${formatSize(rejection.file.size)}. Choose one up to ${formatSize(rule.maxBytes)}.`
+  }
+  return `This file isn't a ${rule.types} image. Choose one of those.`
+}
+
 function UploadControl({ item, id, value, disabled, onChange }: ControlProps) {
   const [files, setFiles] = useState<File[]>([])
-  const preview =
-    typeof value === 'string' && value.trim().startsWith('<svg')
-      ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(value)}`
-      : null
+  const [error, setError] = useState<string | null>(null)
+  const rule = item.upload
+  const preview = imageSource(value)
+  const typed =
+    typeof value === 'string' && !value.trim().toLowerCase().startsWith('data:') ? value : ''
+  const latest = useRef(value)
+  latest.current = value
+  const pick = useRef<{ generation: number; before: SettingValue; produced?: string }>({
+    generation: 0,
+    before: value,
+  })
+  useEffect(
+    () => () => {
+      pick.current = { generation: pick.current.generation + 1, before: latest.current }
+    },
+    [],
+  )
+  useEffect(() => {
+    const { before, produced } = pick.current
+    if (sameValue(value, produced ?? before)) return
+    pick.current = { generation: pick.current.generation + 1, before: value }
+    setFiles([])
+  }, [value])
+  const restart = (before: SettingValue) => {
+    pick.current = { generation: pick.current.generation + 1, before }
+    return pick.current.generation
+  }
+  const settle = (generation: number, next: string) => {
+    const current = pick.current
+    if (current.generation !== generation || !sameValue(latest.current, current.before)) return
+    current.produced = next
+    onChange({ value: next })
+  }
+  const choose = (picked: File[]) => {
+    setFiles(picked)
+    setError(null)
+    const file = picked[0]
+    if (!file) return
+    const generation = restart(latest.current)
+    if (!rule) {
+      void file.text().then((text) => settle(generation, text))
+      return
+    }
+    uploadedValue(file, rule).then(
+      (next) => settle(generation, next),
+      (failure: Error) => {
+        if (pick.current.generation !== generation) return
+        setFiles([])
+        setError(failure.message)
+      },
+    )
+  }
+  const remove = () => {
+    const { before, produced } = pick.current
+    restart(before)
+    setFiles([])
+    if (produced !== undefined && sameValue(latest.current, produced)) onChange({ value: before })
+  }
   return (
     <div className="settings__control-stack" id={id}>
       {preview && (
@@ -454,21 +575,48 @@ function UploadControl({ item, id, value, disabled, onChange }: ControlProps) {
       <FileUpload
         maxFiles={1}
         disabled={disabled}
-        onFilesChange={(picked: File[]) => {
-          setFiles(picked)
-          const file = picked[0]
-          if (file) void file.text().then((text) => onChange({ value: text }))
+        forcedState={error ? 'error' : undefined}
+        accept={rule?.accept}
+        maxSize={rule?.maxBytes}
+        onFilesChange={choose}
+        onFilesRejected={(rejections: FileUploadRejection[]) => {
+          const first = rejections[0]
+          setFiles([])
+          if (first && rule) setError(rejectionText(first, rule))
         }}
       >
         <FileUpload.DropZone>
           <span className="settings__hint">
-            {value
-              ? 'Drop a new SVG file to replace it'
-              : 'Drop an SVG file, or click to choose one'}
+            {rule
+              ? preview
+                ? 'Drop a new file to replace it'
+                : `Drop a ${rule.types} file, or click to choose one`
+              : value
+                ? 'Drop a new SVG file to replace it'
+                : 'Drop an SVG file, or click to choose one'}
           </span>
         </FileUpload.DropZone>
-        <FileUpload.FileList files={files} onRemove={() => setFiles([])} />
+        <FileUpload.FileList files={files} onRemove={remove} />
       </FileUpload>
+      {error && (
+        <p className="settings__error" role="alert">
+          {error}
+        </p>
+      )}
+      {rule?.link && (
+        <TextInput
+          aria-label={`${item.label}: web address or path`}
+          value={typed}
+          disabled={disabled}
+          placeholder="Or a web address"
+          onValueChange={(next: string) => {
+            setError(null)
+            setFiles([])
+            restart(next)
+            onChange({ value: next })
+          }}
+        />
+      )}
     </div>
   )
 }
@@ -563,20 +711,36 @@ function Control(props: ControlProps) {
     const known = options.some((o) => o.value === String(value))
     return (
       <div className="settings__control-stack">
-        <RadioGroup
-          aria-label={item.label}
-          variant="radio-block"
-          orientation="vertical"
-          value={value === null || value === undefined ? null : String(value)}
-          disabled={disabled}
-          onValueChange={(next: string) => onChange({ value: next })}
-        >
-          {options.map((o) => (
-            <RadioGroup.Item key={o.value} value={o.value} description={o.description}>
-              {o.label}
-            </RadioGroup.Item>
-          ))}
-        </RadioGroup>
+        {control === 'model' && options.length > QUICK_FILTER_THRESHOLD ? (
+          <Combobox<SettingOption>
+            aria-label={item.label}
+            items={options}
+            value={options.find((o) => o.value === String(value)) ?? null}
+            allowClear={false}
+            disabled={disabled}
+            filter={(option, query) => matchesAllTerms(option.label, query)}
+            itemToStringLabel={(option) => option.label}
+            isItemEqualToValue={(a, b) => a.value === b.value}
+            onValueChange={(next) => {
+              if (next) onChange({ value: next.value })
+            }}
+          />
+        ) : (
+          <RadioGroup
+            aria-label={item.label}
+            variant="radio-block"
+            orientation="vertical"
+            value={value === null || value === undefined ? null : String(value)}
+            disabled={disabled}
+            onValueChange={(next: string) => onChange({ value: next })}
+          >
+            {options.map((o) => (
+              <RadioGroup.Item key={o.value} value={o.value} description={o.description}>
+                {o.label}
+              </RadioGroup.Item>
+            ))}
+          </RadioGroup>
+        )}
         {control === 'model' && (
           <TextInput
             aria-label={`Other ${item.label.toLowerCase()}`}
@@ -849,25 +1013,27 @@ export function Review({
       }
     >
       <div className="settings__review">
-        {changes.map((c) => {
-          const what = consequence?.(c) ?? (c.item.needsConfirmation ? c.item.help : undefined)
-          return (
-            <div key={c.item.key} className="settings__change">
-              <p className="settings__label">{c.item.label}</p>
-              <p className="settings__diff">
-                <del>{describe(c, 'before')}</del> → <ins>{describe(c, 'after')}</ins>
-              </p>
-              {c.item.effect !== 'live' && restart.length !== changes.length && (
-                <p className="settings__hint">{EFFECT_TAG[c.item.effect]}</p>
-              )}
-              {what && (
-                <p className="settings__consequence">
-                  <strong>What happens:</strong> {what}
+        <div className="settings__review-changes" tabIndex={0} role="group" aria-label="Changes">
+          {changes.map((c) => {
+            const what = consequence?.(c) ?? (c.item.needsConfirmation ? c.item.help : undefined)
+            return (
+              <div key={c.item.key} className="settings__change">
+                <p className="settings__label">{c.item.label}</p>
+                <p className="settings__diff">
+                  <del>{describe(c, 'before')}</del> → <ins>{describe(c, 'after')}</ins>
                 </p>
-              )}
-            </div>
-          )
-        })}
+                {c.item.effect !== 'live' && restart.length !== changes.length && (
+                  <p className="settings__hint">{EFFECT_TAG[c.item.effect]}</p>
+                )}
+                {what && (
+                  <p className="settings__consequence">
+                    <strong>What happens:</strong> {what}
+                  </p>
+                )}
+              </div>
+            )
+          })}
+        </div>
         {restart.length > 0 && (
           <div className="settings__restart-note">
             <p>

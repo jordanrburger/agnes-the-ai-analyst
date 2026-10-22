@@ -13,7 +13,15 @@ import {
   type SettingValue,
 } from '../../patterns/settingsParts'
 import type { ApiSetting, HistoryResponse, OverviewResponse, SettingsResponse } from './api'
-import { ALIAS_OPTIONS, CARD_COPY, DOMAIN, EXAMPLES, OPTION_LABELS, SHOWS_IN } from './copy'
+import {
+  ALIAS_OPTIONS,
+  CARD_COPY,
+  DOMAIN,
+  EXAMPLES,
+  OPTION_LABELS,
+  SHOWS_IN,
+  UPLOADS,
+} from './copy'
 
 export const BASE = '/admin/server-config'
 export const HISTORY_HREF = `${BASE}/history`
@@ -122,6 +130,7 @@ export function toItems(data: SettingsResponse): SettingItem[] {
       technical: s.lock_reason && s.lock_reason.length > SHORT_LOCK ? s.lock_reason : undefined,
     }
     if (item.control === 'chips' && s.key === 'auth.allowed_domain') item.accepts = DOMAIN
+    if (item.control === 'upload' && UPLOADS[s.key]) item.upload = UPLOADS[s.key]
     return item
   })
   const byKey = new Map(items.map((i) => [i.key, i]))

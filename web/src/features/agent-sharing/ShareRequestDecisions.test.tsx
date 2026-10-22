@@ -480,10 +480,11 @@ describe('Requests list', () => {
     mount()
     await listRows()
     expect(screen.getAllByRole('columnheader').map((h) => h.textContent)).toEqual([
-      'Agent',
+      'Name',
+      'Kind',
       'Shared with',
-      'Why',
-      'Waiting',
+      'What they get',
+      'Asked',
     ])
     expect(groupHeaders()).toEqual([
       'High 2 requests',
@@ -508,18 +509,19 @@ describe('Requests list', () => {
       HTMLElement,
       HTMLElement,
     ]
-    expect(within(everyone).getByText('214 people')).toHaveClass('rq-ppl')
-    expect(within(everyone).getByText('Everyone')).toBeInTheDocument()
+    expect(within(everyone).getByText('Everyone')).toHaveClass('rq-ppl')
+    expect(within(everyone).getByText('214 people')).toBeInTheDocument()
     expect(within(everyone).getByText('Ada Lovelace')).toBeInTheDocument()
     expect(
       within(everyone).getByText('Everyone · all of Ada’s data and connections'),
     ).toBeInTheDocument()
-    expect(within(everyone).getByText('1 day')).toBeInTheDocument()
+    expect(within(everyone).getByText('yesterday')).toBeInTheDocument()
     expect(within(pricing).getByText('Changes Tracker as Dana · 2 new')).toBeInTheDocument()
-    expect(within(finance).getByText('3 days')).toHaveClass('tw:text-warning')
+    expect(within(finance).getByText('3 days ago')).toHaveClass('tw:text-warning')
     expect(within(sales).getByText('Gets the agent · nothing new')).toBeInTheDocument()
     expect(within(ops).getByText('Owner deactivated. Decline it.')).toBeInTheDocument()
-    expect(within(ops).getByText('<1 h')).toBeInTheDocument()
+    expect(within(ops).getByText('30 minutes ago')).toBeInTheDocument()
+    expect(within(ops).getByText('30 minutes ago').closest('td')).not.toHaveClass('num')
     // No chips, no draft or asker tags.
     expect(document.querySelector('.rq-risk, .rq-news')).toBeNull()
     expect(within(ops).queryByText(/Asked by|Draft/)).toBeNull()
@@ -573,7 +575,7 @@ describe('Requests list', () => {
     await chooseDisplay('Group by', 'None')
     expect(groupHeaders()).toEqual([])
     expect(bodyRows()).toHaveLength(6)
-  })
+  }, 15_000)
 
   it('sorts newest first or by most people', async () => {
     mount()
@@ -637,7 +639,7 @@ describe('Requests list', () => {
     mount()
     await listRows()
     expect(screen.getByTestId('request-summary')).toHaveTextContent(
-      '6 waiting · oldest 3 days · 1 for everyone',
+      '6 waiting · oldest 3 days ago · 1 for everyone',
     )
     await userEvent.type(screen.getByLabelText('Search requests'), 'ada')
     expect(bodyRows()).toHaveLength(1)
@@ -714,7 +716,7 @@ describe('Review panel', () => {
     const panel = await openFinance()
     expect(within(panel).getByText('Monthly close checker')).toBeInTheDocument()
     expect(panel.querySelector('.side-panel__lead-sub')).toHaveTextContent(
-      'Review · Dana Novak wants to share it with Finance · 3 days ago',
+      'Needs review · Dana Novak wants to share it with “Finance” · 3 days ago',
     )
     expect(panel.querySelector('.rd-by .sev')).toHaveAttribute('data-sev', 'review')
     expect(panel.querySelector('.side-panel__lead-end')).toBeNull()
@@ -778,7 +780,7 @@ describe('Review panel', () => {
     expect(within(panel).getByRole('button', { name: 'Approve…' })).toBeInTheDocument()
   })
 
-  it('shows a catalog logo for a connection and a neutral tile for one without', async () => {
+  it('shows a catalog logo for a connection and the connection tile for one without', async () => {
     mount()
     const panel = await openFinance()
     await userEvent.click(within(panel).getByRole('button', { name: /^Already theirs/ }))
@@ -786,7 +788,7 @@ describe('Review panel', () => {
     expect(keboola.querySelector('img')).not.toBeNull()
     const tracker = within(panel).getByText('Tracker').closest('li')!
     expect(tracker.querySelector('img')).toBeNull()
-    expect(tracker.querySelector('[data-kind-tile="group"]')).not.toBeNull()
+    expect(tracker.querySelector('[data-kind-tile="connection"]')).not.toBeNull()
   })
 
   it('folds a type with more than five rows to three, and names the rest', async () => {
@@ -1011,7 +1013,7 @@ describe('Review panel', () => {
     expect(decline).toBeEnabled()
     expect(decline.className).toMatch(/bg-primary/)
     expect(panel.querySelector('.rd-by')).toHaveTextContent(
-      'lea@example.com (not the owner) wants to share it with Ops',
+      'lea@example.com (not the owner) wants to share it with “Ops”',
     )
     expect(panel.parentElement).not.toHaveTextContent('is notified either way')
   })

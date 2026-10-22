@@ -12,7 +12,7 @@
    `alt`       — accessible name. Empty (default) marks the mark decorative
                  (the wordmark/headline beside it carries the name). #}
 {% macro orb(css_class='rail-orb', size=30, alt='') %}
-<img class="{{ css_class }}" src="{{ static_url('img/agnes-orb.png') }}"
+<img class="{{ css_class }}" src="{{ static_url('img/agnes-orb.webp') }}"
      width="{{ size }}" height="{{ size }}" decoding="async"
      {% if alt %}alt="{{ alt }}"{% else %}alt="" aria-hidden="true"{% endif %}>
 {% endmacro %}

@@ -26,6 +26,7 @@ from src.repositories import (
     audit_repo,
     client_sessions_repo,
 )
+from src.repositories.client_sessions_pg import PrivateMark
 from src.session_purge import PurgeReport, purge_session_analysis, purge_session_files
 
 logger = logging.getLogger(__name__)
@@ -268,17 +269,26 @@ def _record_memory_manifest(user: dict, transcript: Path, memory_manifest: str) 
 
 def _purge_own_analyst_usage(report: PurgeReport, user_id: str, filename: str) -> None:
     from src.corporate_memory.usage import ANALYST_SOURCE
-    from src.repositories import RequiresPostgresBackend, memory_item_usage_repo
+    from src.repositories import RequiresPostgresBackend, company_decision_usage_repo, memory_item_usage_repo
 
     session_id = filename.removesuffix(".jsonl")
+    keys = [(ANALYST_SOURCE, session_id)]
     try:
-        report.memory_usage += memory_item_usage_repo().delete_threads([(ANALYST_SOURCE, session_id)], user_id=user_id)
+        report.memory_usage += memory_item_usage_repo().delete_threads(keys, user_id=user_id)
     except RequiresPostgresBackend:
-        return
+        pass
     except Exception:
         logger.exception("session retract: could not purge memory usage for %s", filename)
         if "memory_item_usage" not in report.failed:
             report.failed.append("memory_item_usage")
+    try:
+        report.decision_usage += company_decision_usage_repo().delete_threads(keys, user_id=user_id)
+    except RequiresPostgresBackend:
+        pass
+    except Exception:
+        logger.exception("session retract: could not purge decision usage for %s", filename)
+        if "company_decision_usage" not in report.failed:
+            report.failed.append("company_decision_usage")
 
 
 class SessionRetractResponse(BaseModel):
@@ -326,6 +336,19 @@ class PrivateSessionResponse(BaseModel):
     failed: list[str]
 
 
+def _queue_batch_purge(session_id: str, user_id: str, mark: PrivateMark | None) -> bool:
+    if mark is None or mark.batches_since is None:
+        return True
+    from app.worker.kinds_private_batch_purge import enqueue_batch_purge
+
+    try:
+        enqueue_batch_purge(session_id, user_id, mark.batches_since)
+    except Exception:
+        logger.warning("private session %s: could not queue the raw-batch purge", session_id, exc_info=True)
+        return False
+    return True
+
+
 @router.put("/private-sessions/{session_id}", response_model=PrivateSessionResponse)
 def mark_session_private(
     session_id: str,
@@ -339,7 +362,10 @@ def mark_session_private(
     received as live session telemetry are erased, the raw export batches that
     carry them are deleted, the analysis derived from them (facets, memory
     signals, improvement-proposal evidence) is deleted, and telemetry that
-    arrives later is stored the same way. Idempotent; a
+    arrives later is stored the same way. The raw batches are deleted
+    asynchronously by a background job, one session at a time per instance,
+    so `removed.batches` is 0; when the job cannot be queued, the response
+    lists `telemetry_batches` in `failed` and the client retries. Idempotent; a
     session id the server has not seen yet is recorded too and applies only to
     telemetry that arrives attributed to the caller. Answers 404 when a stored
     copy of the session is not attributed to the caller.
@@ -348,12 +374,14 @@ def mark_session_private(
         raise HTTPException(status_code=400, detail="session_id must match [A-Za-z0-9_-]{1,150}")
     user_id = user["id"]
     mark = client_sessions_repo().mark_private(session_id, user_id)
+    queued = _queue_batch_purge(session_id, user_id, mark)
     analysis = purge_session_analysis([session_id, *mark.legacy_keys]) if mark is not None else None
+    failed = [*(analysis.failed if analysis else ()), *([] if queued else ["telemetry_batches"])]
     log_safe(
         user_id=user_id,
         action="session.private",
         params={"session_id": session_id, "found": mark is not None},
-        result="denied" if mark is None else "error" if analysis and analysis.failed else "success",
+        result="denied" if mark is None else "error" if failed else "success",
         client_kind=client_kind_from_user(user),
     )
     if mark is None or analysis is None:
@@ -364,11 +392,11 @@ def mark_session_private(
         removed={
             "sessions": mark.sessions,
             "events": mark.events,
-            "batches": mark.batches,
+            "batches": 0,
             "facets": analysis.facets,
             "memory_signals": analysis.memory_signals,
         },
-        failed=list(analysis.failed),
+        failed=failed,
     )
 
 

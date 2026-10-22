@@ -128,7 +128,8 @@ def list_sessions(
     category: str | None = typer.Option(
         None,
         "--category",
-        help="Analyzed task category (see `/admin/session-analysis`). Needs Postgres.",
+        help="Conversation Category, by id or name; '__unplaced__' for analysed conversations with none. "
+        "Needs Postgres.",
     ),
     q: str | None = typer.Option(
         None,
@@ -338,7 +339,8 @@ def search_sessions(
         help="Session-analysis verdict: 'succeeded', 'failed' or 'unknown'. Needs Postgres.",
     ),
     category: str | None = typer.Option(
-        None, "--category", help="Analyzed task category (see `/admin/session-analysis`). Needs Postgres."
+        None, "--category", help="Conversation Category, by id or name; '__unplaced__' for analysed conversations with none. "
+        "Needs Postgres."
     ),
     errors_only: bool = typer.Option(False, "--errors", help="Only sessions where a tool call failed"),
     tag: str | None = typer.Option(None, "--tag", help="Only sessions carrying this reviewer tag. Needs Postgres."),
@@ -612,7 +614,8 @@ def kpis(
     outcome: str | None = typer.Option(
         None, "--outcome", help="Verdict: succeeded | failed | unknown. Needs Postgres."
     ),
-    category: str | None = typer.Option(None, "--category", help="Analysed task category. Needs Postgres."),
+    category: str | None = typer.Option(None, "--category", help="Conversation Category, by id or name; '__unplaced__' for analysed conversations with none. "
+        "Needs Postgres."),
     errors_only: bool = typer.Option(False, "--errors"),
     as_json: bool = typer.Option(False, "--json"),
 ):

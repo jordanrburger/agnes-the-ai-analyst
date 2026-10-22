@@ -159,7 +159,7 @@ const STEP_META = {
     href: "/how-it-works#connect",
     tour: { id: CONNECT_TOUR, step: "connect" },
     sub: {
-      href: "/me/profile#notifications",
+      href: "/settings/notifications",
       label: `Choose where ${brandShort()} reaches you`,
       doneLabel: "Telegram connected ✓",
       // Only rendered where the operator actually configured the channel —
@@ -1061,7 +1061,7 @@ async function showNotifyNudge() {
         </div>`
             : ""
         }
-        <div class="cloud-chat-notifycard-hint">Change this any time in <a href="/me/profile#notifications">your profile</a>.</div>
+        <div class="cloud-chat-notifycard-hint">Change this any time in <a href="/settings/notifications">Settings</a>.</div>
       </div>
     </div>`;
   hooks.appendNode(card);
@@ -1451,7 +1451,7 @@ export async function mountJourneyPanel() {
 // must not re-consume the composer's (already-taken) attachments.
 export async function onUserMessage(text, { synced, composedText, bubble, artifacts, selection } = {}) {
   if (!ready) return false;
-  greetOnce(synced);
+  if (!window.__agnesAgentConversation) greetOnce(synced);
   if (!journey.first_asked) await patchJourney({ first_asked: true });
 
   // Parity command takes precedence — "add X" is an action, not a question.

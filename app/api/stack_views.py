@@ -19,13 +19,15 @@ from typing import Literal
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.api.table_docs import TableGotcha, normalize_gotchas, normalize_platforms
 from app.auth.access import _allowed_ids_for_user, can_access, is_unrestricted_admin, is_user_admin
 from app.auth.dependencies import _get_db, get_current_user
+from app.auth.elevation import elevation_paused
 from app.instance_config import get_stack_auto_membership
 from app.resource_types import ResourceType
+from app.services.package_overview import named_package_tables
 from app.services.stack_resolver import UNDELIVERABLE_STATUSES, StackResolver
 from src.rbac import get_accessible_ids
 from src.repositories import (
@@ -50,7 +52,12 @@ class MemoryDomainItemSummary(BaseModel):
     content: str | None = None
     status: str | None = None
     revision: int | None = None
-    audience: str | None = None
+    scope: str | None = None
+    audience: str | None = Field(None, description="Deprecated: the same value as scope; removed in the next release.")
+    disputed: bool = Field(
+        False,
+        description="An open proposal contradicts this item, so agents receive it marked as disputed until it is decided.",
+    )
 
 
 class MemoryDomainDetailResponse(BaseModel):
@@ -85,8 +92,6 @@ def _emit_view(
 
 
 def _require_access(user: dict, rt: ResourceType, resource_id: str, conn) -> None:
-    if is_user_admin(user["id"], conn):
-        return
     if not can_access(user["id"], rt.value, resource_id, conn):
         raise HTTPException(
             status_code=403,
@@ -117,7 +122,7 @@ def package_detail_payload(pkg_id: str) -> dict | None:
     pkg = repo.get(pkg_id)
     if not pkg:
         return None
-    tables = repo.list_tables(pkg_id)
+    tables = named_package_tables(pkg_id)
     related_tools = repo.list_tools(pkg_id)
     return {
         "id": pkg["id"],
@@ -178,6 +183,7 @@ async def view_data_package(
 class DataPackageDetailTable(BaseModel):
     id: str
     name: str
+    display_name: str | None = None
     description: str | None = None
     query_mode: str = "local"
     source_type: str | None = None
@@ -218,8 +224,7 @@ class DataPackageDetail(BaseModel):
 def _package_detail(pkg: dict, user: dict, conn) -> DataPackageDetail:
     effective_required, in_stack, materialized = package_stack_state(user, pkg["id"], conn)
 
-    pkg_repo = data_packages_repo()
-    table_rows = pkg_repo.list_tables(pkg["id"])
+    table_rows = named_package_tables(pkg["id"])
     table_repo = table_registry_repo()
     sync_states = {s["table_id"]: s for s in sync_state_repo().get_all_states()}
     tables = []
@@ -232,6 +237,7 @@ def _package_detail(pkg: dict, user: dict, conn) -> DataPackageDetail:
             {
                 "id": tr["id"],
                 "name": tr["name"],
+                "display_name": tr["display_name"],
                 "description": full.get("description"),
                 "query_mode": full.get("query_mode") or "local",
                 "source_type": full.get("source_type"),
@@ -307,7 +313,11 @@ def domain_item_audience(user, conn=None):
     from src.sharepoint_access.scope import read_scope_for_request
 
     if not isinstance(user, PRINCIPAL_TYPES) and isinstance(user, dict) and user.get("id"):
-        if is_user_admin(user["id"], conn) and not read_scope_for_request(user, conn).sp_active:
+        if (
+            is_user_admin(user["id"], conn)
+            and not elevation_paused(user["id"])
+            and not read_scope_for_request(user, conn).sp_active
+        ):
             return None
     return audience_for(user)
 
@@ -325,6 +335,7 @@ def domain_detail_payload(domain_id: str, user, conn=None) -> dict | None:
     Returns ``None`` for an unknown id. Domain-level RBAC and the
     `memory_domain.view` telemetry stay in the route below.
     """
+    from src.corporate_memory.delivery import mark_disputed
     from src.corporate_memory.domain_items import items_in_domain
 
     repo = memory_domains_repo()
@@ -340,11 +351,15 @@ def domain_detail_payload(domain_id: str, user, conn=None) -> dict | None:
             "content": item.get("statement"),
             "status": item.get("status"),
             "revision": item.get("revision"),
-            "audience": item.get("audience"),
+            "scope": item.get("scope"),
+            "audience": item.get("scope"),
+            "disputed": bool(item.get("disputed")),
         }
-        for item in sorted(
-            items_in_domain(domain_id, domain_item_audience(user, conn)),
-            key=lambda item: ((item.get("title") or "").lower(), item["id"]),
+        for item in mark_disputed(
+            sorted(
+                items_in_domain(domain_id, domain_item_audience(user, conn)),
+                key=lambda item: ((item.get("title") or "").lower(), item["id"]),
+            )
         )
     ]
     turn_marks.note_memory_items(items)
@@ -422,7 +437,7 @@ def memory_overview_payload(user: dict, conn) -> dict:
         d["id"]: {"items_count": counts.get(d["id"], 0), "slug": d["slug"]} for d in domains_repo.list(limit=10000)
     }
 
-    is_admin_view = is_user_admin(user["id"], conn)
+    is_admin_view = is_user_admin(user["id"], conn) and not elevation_paused(user["id"])
     auto_membership = get_stack_auto_membership()
     if is_admin_view and not auto_membership:
         browse_entries = resolver.browse_admin(user["id"], ResourceType.MEMORY_DOMAIN)

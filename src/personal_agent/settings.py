@@ -71,9 +71,41 @@ def valid_timezone(value: object) -> bool:
     return True
 
 
+def suggest_timezones(value: object, limit: int = 5) -> list[str]:
+    from zoneinfo import available_timezones
+
+    if not isinstance(value, str):
+        return []
+    needle = value.strip().lower().replace(" ", "_")
+    if not needle:
+        return []
+    prefix, _, tail = needle.rpartition("/")
+    if not tail:
+        return []
+    zones = sorted(z for z in available_timezones() if "/" in z)
+
+    def last(zone: str) -> str:
+        return zone.rsplit("/", 1)[1].lower()
+
+    def in_region(zone: str) -> bool:
+        return not prefix or zone.lower().startswith(prefix)
+
+    exact = [z for z in zones if last(z) == tail]
+    partial = [z for z in zones if tail in last(z) and z not in exact]
+    ranked = [z for z in exact + partial if in_region(z)] + [z for z in exact + partial if not in_region(z)]
+    return ranked[:limit]
+
+
 def instance_digest_time() -> str:
     value = setting("default_digest_time")
     return value if valid_digest_time(value) else DEFAULTS["default_digest_time"]
+
+
+def user_timezone(user_id: str) -> str | None:
+    from src.repositories import personal_agent_settings_repo
+
+    own = (personal_agent_settings_repo().get(user_id) or {}).get("timezone")
+    return str(own).strip() if valid_timezone(own) else None
 
 
 def instance_timezone() -> str:

@@ -1887,7 +1887,8 @@
     });
     if (!r.ok) {
       const b = await r.json().catch(() => ({}));
-      throw new Error(typeof b.detail === "string" ? b.detail : `HTTP ${r.status}`);
+      throw new Error(typeof b.detail === "string" ? b.detail
+        : (b.detail && typeof b.detail.message === "string") ? b.detail.message : `HTTP ${r.status}`);
     }
     const created = await r.json();
     /* The optimistic row must carry `audience` too, or the renderers that
@@ -4168,6 +4169,12 @@
     const byBtn = e.target.closest("[data-by]");
     if (byBtn) {
       const next = _normalizeBy(byBtn.dataset.by) || "group";
+      if (next === "resource") {
+        const carried = new URLSearchParams(window.location.search);
+        carried.set("by", "resource");
+        window.location.assign(`/admin/access?${carried.toString()}`);
+        return;
+      }
       if (next !== viewMode) {
         viewMode = next;
         // The view rides the URL, so a link can hand someone the direction

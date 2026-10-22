@@ -134,8 +134,8 @@
         {% endif %}
         <div class="error-actions">
             {% if message and 'view_as_self' in message %}
-            {{ ds.button('Back to the person lens', variant='primary',
-                         href='/admin/access?lens=simulate') }}
+            {{ ds.button('Back to People', variant='primary',
+                         href='/admin/users') }}
             {% elif _va_err %}
             {# Somewhere the mode CAN go, plus the exit above. Deliberately not
                "Go home": the dashboard is the admin's, and this identity may
@@ -143,7 +143,7 @@
             {{ ds.button('Go to their Library', variant='primary', href='/library') }}
             {% elif message and 'admin_elevation_paused' in message %}
             {{ ds.button('Re-enable admin mode', variant='primary',
-                         href='/me/profile#admin-mode') }}
+                         href='/settings/access#admin-mode') }}
             {{ ds.button('Go home', variant='secondary',
                          href=url_for('index')) }}
             {% elif _not_shared %}

@@ -88,11 +88,11 @@ token on the main origin is ignored. There is no dev login switch or
 **In a browser: admin view-as, then the reader handoff.** Open a private
 window per person:
 
-1. `http://localhost:8010/admin/access?lens=simulate`, pick the person, press
+1. `http://localhost:8010/_legacy/admin/access?lens=simulate`, pick the person, press
    **View a page as them**. The main origin is now read-only as that person
    (banner on top).
 2. In the same window, open the artifact's reader link
-   (`https://hub.localhost/p/...`). The reader host sends you through the
+   (`http://hub.localhost:8010/p/...`). The reader host sends you through the
    sign-in handoff on the main origin, which answers as the viewed-as person,
    so the reader host signs you in as them, read-only, until view-as ends.
 3. To switch person, exit view-as (banner) and view as the next person; the
@@ -108,7 +108,7 @@ with the view-as ticket (30 minutes). Make those writes as yourself (the admin).
 **Anonymous:** open the reader link with no reader-host session. Private
 windows of one browser share their cookies until the LAST one is closed, so a
 session from an earlier test may still be there: go directly to
-`https://hub.localhost/_signout` and confirm. (The reader menu no longer
+`http://hub.localhost:8010/_signout` and confirm. (The reader menu no longer
 carries a sign-out row — spec §8.5 v2 redesign, product decision — so
 `/_signout` is reached directly rather than through the menu's hamburger
 button.) A public artifact then reads as an anonymous visitor; an

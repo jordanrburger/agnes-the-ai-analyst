@@ -1,4 +1,5 @@
 import { Button } from '@keboola/design'
+import type { ReactNode } from 'react'
 import {
   CollapsibleList,
   FactList,
@@ -12,22 +13,40 @@ import {
   type DetailSection,
   type Fact,
 } from '../../patterns'
-import type { FormSection, FormSections, FormValues } from '../../patterns/FormPage'
+import type { FormSection, FormSections, FormValues, SelectOption } from '../../patterns/FormPage'
 import { plural } from '../admin-users/format'
 import type { AgentSettings, AgentStatus, Digest, Rule } from './api'
-import { agentState, digestLabel, dispositionText, settingsValues, wakeStateText } from './format'
+import {
+  agentState,
+  DEFAULT_ZONE,
+  digestLabel,
+  dispositionText,
+  settingsValues,
+  wakeStateText,
+} from './format'
 
 export function agentHeader(
   status: AgentStatus,
   busy: boolean,
   onTogglePause: () => void,
+  conversationAgentId: string | null = null,
 ): DetailHeader {
   const userPaused = status.pause_reason === 'user'
   const canToggle = status.provisioned && (status.pause_reason === null || userPaused)
   return {
-    eyebrow: 'Your account',
+    eyebrow: 'Settings',
+    back: { href: '/settings/notifications', label: 'Back to Settings' },
     title: 'Your artifact agent',
     subtitle: 'Watches the artifacts you follow and tells you only about changes that matter.',
+    primaryAction: conversationAgentId ? (
+      <Button
+        onClick={() =>
+          window.location.assign(`/chat?agent=${encodeURIComponent(conversationAgentId)}`)
+        }
+      >
+        Open conversation
+      </Button>
+    ) : undefined,
     secondaryAction: canToggle ? (
       <Button variant="secondary" disabled={busy} onClick={onTogglePause}>
         {userPaused ? 'Resume agent' : 'Pause agent'}
@@ -40,10 +59,14 @@ export function agentNotes(status: AgentStatus) {
   if (status.pause_reason !== 'budget') return null
   return (
     <Note tone="warn">
-      Your agent has used this month’s budget and wakes again next month. Nothing is lost: changes
+      Your agent has used this month’s budget and starts again next month. Nothing is lost: changes
       wait for it.
     </Note>
   )
+}
+
+function usd(amount: number): string {
+  return amount > 0 && amount < 0.01 ? 'under $0.01' : `$${amount.toFixed(2)}`
 }
 
 function statusFacts(status: AgentStatus): Fact[] {
@@ -51,12 +74,20 @@ function statusFacts(status: AgentStatus): Fact[] {
   return [
     { label: 'Agent', value: agentState(status) },
     {
-      label: `Spend ${spend.period}`,
-      value: `$${spend.settled_usd.toFixed(4)} of $${spend.cap_usd.toFixed(2)}`,
+      label: 'Spent this month',
+      value: `${usd(spend.settled_usd)} of ${usd(spend.cap_usd)}`,
     },
-    { label: 'Parked for the next digest', value: String(status.pending_digest_items) },
-    { label: 'Changes you reported as missed', value: String(status.missed_reports) },
+    { label: 'Waiting for digest', value: String(status.pending_digest_items) },
+    { label: 'Reported missed', value: String(status.missed_reports) },
   ]
+}
+
+function zoneOptions(settings: AgentSettings): SelectOption[] {
+  const names = new Set<string>([...Intl.supportedValuesOf('timeZone'), 'UTC'])
+  if (settings.timezone_source === 'personal') names.add(settings.timezone)
+  const zones = [...names].sort().map((name) => ({ value: name, label: name.replace(/_/g, ' ') }))
+  const inherited = settings.timezone_source === 'instance_default' ? ` (${settings.timezone})` : ''
+  return [{ value: DEFAULT_ZONE, label: `Use instance default${inherited}` }, ...zones]
 }
 
 function settingsSection(
@@ -64,10 +95,9 @@ function settingsSection(
   onSave: (values: FormValues) => Promise<unknown>,
 ): FormSection {
   const inheritedTime = settings.digest_local_time_source === 'instance_default'
-  const inheritedZone = settings.timezone_source === 'instance_default'
   return {
     id: 'agent-settings',
-    title: 'Settings',
+    title: 'Following and digest',
     fields: [
       {
         kind: 'toggle',
@@ -87,14 +117,14 @@ function settingsSection(
             : 'Follows the instance default. Type a time to choose your own.',
       },
       {
-        kind: 'text',
+        kind: 'select',
         name: 'timezone',
         label: 'Time zone',
-        placeholder: inheritedZone ? settings.timezone : 'Europe/Prague',
+        options: zoneOptions(settings),
         help: (values) =>
-          values.timezone
-            ? 'Your own IANA time zone. Clear it to follow the instance default.'
-            : 'Follows the instance default. Type an IANA name, for example Europe/Prague, to choose your own.',
+          values.timezone && values.timezone !== DEFAULT_ZONE
+            ? 'Your own time zone. Choose the instance default to follow it again.'
+            : 'Follows the instance default. Pick a time zone to choose your own.',
       },
     ],
     values: settingsValues(settings),
@@ -143,7 +173,10 @@ function rulesBody(
       {proposed.length > 0 && (
         <>
           <p>Your agent proposed these changes. Nothing changes until you confirm.</p>
-          <FactList facts={proposalFacts(proposed, deciding, onConfirm, onReject)} />
+          <FactList
+            facts={proposalFacts(proposed, deciding, onConfirm, onReject)}
+            layout="columns"
+          />
         </>
       )}
       {live.length === 0 ? (
@@ -154,6 +187,7 @@ function rulesBody(
       ) : (
         <>
           <FactList
+            layout="columns"
             facts={live.map((rule) => ({
               label: `Rule ${rule.version}`,
               value: rule.text,
@@ -168,9 +202,10 @@ function rulesBody(
 }
 
 function wakesBody(status: AgentStatus) {
-  if (status.batches.length === 0) return <p>No wakes yet.</p>
+  if (status.batches.length === 0) return <p>No checks yet.</p>
   return (
     <FactList
+      layout="columns"
       facts={status.batches.map((wake) => ({
         label: wakeStateText(wake),
         value: (
@@ -228,7 +263,7 @@ function filteredFacts(facts: Fact[], noun: { one: string; other: string }) {
         state === 'nothing_found' ? (
           <StateView state="nothing_found" message="Nothing matches your search." />
         ) : (
-          <FactList facts={visible} />
+          <FactList facts={visible} layout="columns" />
         )
       }
     </LongList>
@@ -339,6 +374,7 @@ export function agentSections({
   onReport,
   onConfirmRule,
   onRejectRule,
+  standing,
 }: {
   status: AgentStatus
   settings: AgentSettings | undefined
@@ -351,14 +387,19 @@ export function agentSections({
   onReport: (eventId: string) => void
   onConfirmRule: (ruleId: string) => void
   onRejectRule: (ruleId: string) => void
+  standing?: ReactNode
 }): DetailSection[] {
   const sections: DetailSection[] = [
-    { id: 'status', title: 'Status', body: <FactList facts={statusFacts(status)} /> },
+    {
+      id: 'status',
+      title: 'Status',
+      body: <FactList facts={statusFacts(status)} layout="columns" />,
+    },
   ]
   if (settings) {
     sections.push({
       id: 'settings',
-      title: 'Settings',
+      title: 'Following and digest',
       body: form.body(
         settingsSection(settings, onSaveSettings),
         JSON.stringify(settingsValues(settings)),
@@ -373,12 +414,14 @@ export function agentSections({
     })
   }
   sections.push(
-    {
-      id: 'rules',
-      title: 'Rules',
-      body: rulesBody(status.rules, deciding, onConfirmRule, onRejectRule),
-    },
-    { id: 'wakes', title: 'Latest wakes', body: wakesBody(status) },
+    standing === undefined
+      ? {
+          id: 'rules',
+          title: 'Rules',
+          body: rulesBody(status.rules, deciding, onConfirmRule, onRejectRule),
+        }
+      : { id: 'standing-instructions', title: 'Standing instructions', body: standing },
+    { id: 'wakes', title: 'Recent checks', body: wakesBody(status) },
     { id: 'digests', title: 'Daily digests', body: digestsBody(digests, reporting, onReport) },
   )
   return sections

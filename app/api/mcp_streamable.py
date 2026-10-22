@@ -53,6 +53,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from app.api.mcp.client_name_capture import McpClientNameCapture
 from app.api.mcp.foundation_tools import MCP_MAX_REQUEST_BODY_SIZE, SERVER_INSTRUCTIONS, register_foundation_tools
 from app.auth.mcp_oauth import AgnesMCPOAuthProvider
 from app.auth.public_url import (
@@ -221,6 +222,15 @@ def _caller_may_remember() -> bool:
     from app.chat import user_memory
 
     return user_memory.caller_may_remember(f"Bearer {access.token}")
+
+
+def _caller_may_search_conversations() -> bool:
+    access = get_access_token()
+    if access is None or not access.token:
+        return False
+    from app.chat import user_memory
+
+    return user_memory.caller_may_search_conversations(f"Bearer {access.token}")
 
 
 def _caller_in_artifact_chat() -> bool:
@@ -723,7 +733,7 @@ def _make_streamable_app() -> ASGIApp:
     # so VS Code native MCP proceeds with Dynamic Client Registration.
     patched = _PatchPublicClientDiscoveryMiddleware(wrapped)
     patched.state = inner.state  # type: ignore[attr-defined]
-    return patched
+    return McpClientNameCapture(patched)
 
 
 def _caller_graph_disabled() -> bool:
@@ -751,6 +761,7 @@ def _register_dynamic_tools(mcp: MCPServer) -> None:
             admin_closed_fn=_admin_gate_closed,
             passthrough_caller_fn=_current_passthrough_caller,
             caller_graph_disabled_fn=_caller_graph_disabled,
+            caller_may_search_fn=_caller_may_search_conversations,
         )
     except Exception:
         logger.exception("Streamable MCP: passthrough tool serving install failed")

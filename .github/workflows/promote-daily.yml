@@ -26,6 +26,7 @@ on:
 permissions:
   contents: read
   packages: write
+  id-token: write
 
 # A scheduled promotion and a manual rollback must not interleave.
 concurrency:
@@ -61,8 +62,11 @@ jobs:
           AR_LOCATION: ${{ vars.AR_LOCATION }}
           AR_PROJECT: ${{ vars.AR_PROJECT }}
           AR_REPO: ${{ vars.AR_REPO }}
+          AR_WIF_PROVIDER: ${{ vars.AR_WIF_PROVIDER }}
+          AR_WRITER_SA: ${{ vars.AR_WRITER_SA }}
         run: |
-          if [ -n "$AR_LOCATION" ] && [ -n "$AR_PROJECT" ] && [ -n "$AR_REPO" ]; then
+          if [ -n "$AR_LOCATION" ] && [ -n "$AR_PROJECT" ] && [ -n "$AR_REPO" ] \
+             && [ -n "$AR_WIF_PROVIDER" ] && [ -n "$AR_WRITER_SA" ]; then
             echo "enabled=true" >> "$GITHUB_OUTPUT"
             echo "repo=${AR_LOCATION}-docker.pkg.dev/${AR_PROJECT}/${AR_REPO}/agnes" >> "$GITHUB_OUTPUT"
           else
@@ -74,8 +78,10 @@ jobs:
         if: steps.armirror.outputs.enabled == 'true'
         uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093  # v3.0.0
         with:
-          credentials_json: ${{ secrets.GCP_SA_KEY }}
+          workload_identity_provider: ${{ vars.AR_WIF_PROVIDER }}
+          service_account: ${{ vars.AR_WRITER_SA }}
           token_format: access_token
+          create_credentials_file: false
 
       - name: Log in to Artifact Registry
         if: steps.gcp_auth.outcome == 'success'
@@ -127,13 +133,6 @@ jobs:
           DIGEST=$(docker buildx imagetools inspect "$REPO:$SOURCE" --format '{{json .Manifest}}' | jq -er .digest)
           echo "Promoting $REPO:$SOURCE ($DIGEST) to :daily"
 
-          # --prefer-index=false makes each alias a carbon copy of the source
-          # manifest. The default wraps a single-platform manifest in a NEW
-          # manifest list: the alias then gets a different digest, and the
-          # weekly prune sees the source version as alias-less and may delete
-          # the child the list still points at. The mirror is fed from GHCR,
-          # not from its own :rapid, because rollback.yml re-points only the
-          # GHCR tags.
           ALIASES=("$REPO:daily" "$REPO:standard")
           if [ "$AR_ENABLED" = "true" ]; then
             ALIASES+=("$AR_REPO:daily" "$AR_REPO:standard")

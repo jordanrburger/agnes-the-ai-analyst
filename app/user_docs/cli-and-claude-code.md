@@ -63,6 +63,11 @@ somewhere else. The sign-in waits 180 seconds by default; if a first login on a
 new device needs longer, add `--login-timeout 600` (30 to 3600 seconds) to
 `agnes auth login` or `agnes onboard`.
 
+`agnes auth login --password` signs in with your email and password in the
+terminal instead. If an administrator set your password, it is refused until
+you choose your own: sign in once with that password in the browser, set a new
+one on the page it takes you to, then run the command again.
+
 `agnes onboard` never prompts in the terminal when it runs without one or with
 `--json`; `--yes` does the same in a terminal and takes the default answer to
 every question. When a sign-in is needed, the browser flow still opens and waits
@@ -77,7 +82,7 @@ Afterwards, restart Claude Code in the workspace folder. Your plugins, hooks
 and tools only load in a new session.
 
 You can also sign in with a personal access token instead of the browser.
-Create one on [your profile](/me/profile): the page shows the token once,
+Create one on [your settings](/settings/api): the page shows the token once,
 together with the command to run:
 
 ```bash
@@ -100,6 +105,7 @@ never lands in your shell history.
 | `agnes search "<term>"` | Searches everything: documents, knowledge, tables, metrics, glossary, plugins |
 | `agnes pull` | Downloads fresh copies of your data |
 | `agnes update` | Brings the CLI, your workspace, plugins and data up to date |
+| `agnes version` | Shows your CLI version, the newest one on the server and how the last update went |
 | `agnes status` | Shows whether your workspace is set up and when data last synced |
 | `agnes auth status` | Shows who you're signed in as and when your token expires |
 | `agnes docs list [TERM]` | Lists these documentation pages, or searches them |
@@ -309,7 +315,14 @@ check is refused, and the message says why. What to do instead:
   [Instance settings](/admin/server-config) without restarting. Remote
   sources may apply a shorter limit. Preparing the query is outside this
   execution limit. Narrow the data or split the work
-  before retrying.
+  before retrying. The CLI also stops waiting for an answer: after 300
+  seconds for `agnes query`, and after 600 seconds for `agnes snapshot
+  create` and the other commands that scan a remote table. To wait longer,
+  set the `AGNES_QUERY_TIMEOUT` environment variable to a number of
+  seconds, for example `AGNES_QUERY_TIMEOUT=1800 agnes snapshot create …`.
+  Waiting longer doesn't lift the server's own limit. The size estimate
+  `agnes snapshot create` runs before the fetch keeps its own 120-second
+  limit; `--no-estimate` skips it.
 - **Very long statements** (over the inspection limit, 256 KiB unless an
   admin changed it) are refused. Split the work into several smaller
   queries.
@@ -338,6 +351,11 @@ automatically when a Claude Code session starts or ends in that folder:
   anything from earlier sessions that didn't get sent, and downloads fresh
   data. It never delays your session. A new CLI version takes effect in the
   next session.
+- **Outside Claude Code too,** any `agnes` command checks at most once an
+  hour whether the server has a newer CLI. If it does, the CLI updates itself
+  in the background and the new version takes effect from your next command.
+  On a CLI profile other than `default`, it only tells you once that a new
+  version is available; run `agnes self-upgrade` to install it.
 - **Also at session start,** {{ brand }} checks how the last update went. If
   something needs attention, such as a failed step or a token that's about
   to expire, Claude tells you. Otherwise it stays quiet.
@@ -359,6 +377,8 @@ kept.
 
 ## Keeping it healthy
 
+- **Which version do you have?** Run `agnes version`. It asks the server
+  for the newest version right away and shows whether you are up to date.
 - **Something seems broken or out of date?** Run `agnes update`. It is the
   standard repair command and is safe to run as often as you like.
 - **Does a command say the CLI can no longer upgrade itself?** It is

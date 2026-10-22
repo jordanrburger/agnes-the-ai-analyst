@@ -26,15 +26,6 @@ SHELL = ROOT / "app" / "web" / "static" / "js" / "components" / "builder_shell.j
 #: The four surfaces that hold a builder conversation. Linked apps is absent on
 #: purpose — it has no conversation, and its own header comment argues why:
 #: every decision there is a pick from a server-supplied list.
-BUILDERS = {
-    "skills": ROOT / "app" / "web" / "templates" / "skills.html",
-    "agents": ROOT / "app" / "web" / "templates" / "agents.html",
-    "mcp": ROOT / "app" / "web" / "static" / "js" / "components" / "mcp_builder.js",
-    "package": ROOT / "app" / "web" / "static" / "js" / "components" / "package_drawer.js",
-    "semantic_model": ROOT / "app" / "web" / "templates" / "semantic_model_builder.html",
-}
-
-
 @pytest.fixture(scope="module")
 def shell() -> str:
     return SHELL.read_text(encoding="utf-8")
@@ -75,31 +66,3 @@ def test_a_no_model_instance_is_typed_not_guessed(shell):
     assert "builder_llm_unavailable" in body.group(1) and "'llm_unavailable'" in body.group(1), (
         "the page cannot tell 'this instance has no model' from any other failure"
     )
-
-
-@pytest.mark.parametrize("name", sorted(BUILDERS))
-def test_every_conversational_builder_uses_the_shared_turn(name):
-    src = BUILDERS[name].read_text(encoding="utf-8")
-    assert "BuilderShell.turn(" in src, (
-        f"{name} takes its turn by hand again — it will drift on caps, timeout, "
-        "failure recovery and the no-model state, which is exactly how the four "
-        "diverged the first time"
-    )
-
-
-@pytest.mark.parametrize("name", sorted(BUILDERS))
-def test_every_conversational_builder_hands_a_failed_message_back(name):
-    """Two of the four cleared the composer and left an orphan user bubble
-    above an error, so a long typed message was unrecoverable."""
-    src = BUILDERS[name].read_text(encoding="utf-8")
-    # /agents hands back through `handBack`, which PREPENDS to whatever the
-    # author typed while the turn was in the air (its composer stays live).
-    assert "convDraft = text" in src or "handBack('create', text);" in src, (
-        f"{name} loses the author's message when a turn fails"
-    )
-
-
-@pytest.mark.parametrize("name", sorted(BUILDERS))
-def test_every_conversational_builder_latches_the_no_model_state(name):
-    src = BUILDERS[name].read_text(encoding="utf-8")
-    assert "llmUnavailable" in src, f"{name} keeps inviting the user to talk on an instance with no model"

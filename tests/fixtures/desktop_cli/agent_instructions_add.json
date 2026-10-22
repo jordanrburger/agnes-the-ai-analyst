@@ -1,0 +1,10 @@
+{
+  "id": "si_<hex>",
+  "text": "Answer in English.",
+  "revision_id": "sir_<hex>",
+  "source": "web",
+  "shared": false,
+  "shared_outdated": false,
+  "created_at": "<timestamp>",
+  "updated_at": "<timestamp>"
+}

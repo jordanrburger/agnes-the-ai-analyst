@@ -6,7 +6,7 @@ is SQLAlchemy Core over the singleton engine from ``src.db_pg``.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 from typing import Any, Dict, List, Optional
 
 import sqlalchemy as sa
@@ -15,7 +15,8 @@ from sqlalchemy.engine import Engine
 # The duplicate-group folding is shared with the DuckDB repo on purpose:
 # both backends run the same SQL and the contract test asserts identical
 # structure, so reimplementing the fold here would be two chances to drift.
-from src.repositories.users import _DUPLICATE_SQL, _group_case_variants
+from src.repositories.users import _DUPLICATE_SQL, SlackIdentityConflictError, _group_case_variants
+from src.service_accounts import ProtectedIdentityError
 
 
 class UsersPgRepository:
@@ -131,6 +132,28 @@ class UsersPgRepository:
                 .first()
             )
         return dict(row) if row else None
+
+    def rebind_slack_user_id(self, id: str, slack_user_id: str) -> None:
+        now = datetime.now(UTC)
+        try:
+            with self._engine.begin() as conn:
+                conn.execute(
+                    sa.text("SELECT id FROM users WHERE id = :id OR slack_user_id = :sid ORDER BY id FOR UPDATE"),
+                    {"sid": slack_user_id, "id": id},
+                )
+                conn.execute(
+                    sa.text(
+                        "UPDATE users SET slack_user_id = NULL, updated_at = :now "
+                        "WHERE slack_user_id = :sid AND id <> :id"
+                    ),
+                    {"sid": slack_user_id, "id": id, "now": now},
+                )
+                conn.execute(
+                    sa.text("UPDATE users SET slack_user_id = :sid, updated_at = :now WHERE id = :id"),
+                    {"sid": slack_user_id, "id": id, "now": now},
+                )
+        except sa.exc.IntegrityError as exc:
+            raise SlackIdentityConflictError(slack_user_id) from exc
 
     def list_all(self) -> List[Dict[str, Any]]:
         """Exhaustive enumeration of users (no pagination).
@@ -314,6 +337,12 @@ class UsersPgRepository:
                 },
             )
 
+    @staticmethod
+    def _refuse_if_protected(conn, user_id: str, action: str) -> None:
+        managed_by = conn.execute(sa.text("SELECT managed_by FROM users WHERE id = :id"), {"id": user_id}).scalar()
+        if managed_by:
+            raise ProtectedIdentityError(user_id, action)
+
     def update(self, id: str, **kwargs) -> None:
         allowed = {
             "email",
@@ -337,6 +366,8 @@ class UsersPgRepository:
         updates["updated_at"] = datetime.now(timezone.utc)
         set_clause = ", ".join(f"{k} = :{k}" for k in updates)
         with self._engine.begin() as conn:
+            if updates.get("active") is False:
+                self._refuse_if_protected(conn, id, "deactivate")
             conn.execute(
                 sa.text(f"UPDATE users SET {set_clause} WHERE id = :user_id"),
                 {**updates, "user_id": id},
@@ -437,6 +468,7 @@ class UsersPgRepository:
 
     def delete(self, user_id: str) -> None:
         with self._engine.begin() as conn:
+            self._refuse_if_protected(conn, user_id, "delete")
             conn.execute(
                 sa.text("DELETE FROM user_group_members WHERE user_id = :user_id"),
                 {"user_id": user_id},
@@ -529,6 +561,26 @@ class UsersPgRepository:
         """
         with self._engine.connect() as conn:
             rows = conn.execute(sa.text(sql)).mappings().all()
+        return [dict(r) for r in rows]
+
+    def set_managed_by(self, user_id: str, label: Optional[str]) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE users SET managed_by = :label, updated_at = :now WHERE id = :id"),
+                {"label": label, "now": datetime.now(timezone.utc), "id": user_id},
+            )
+
+    def list_protected(self) -> List[Dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT id, email, active, managed_by FROM users WHERE managed_by IS NOT NULL ORDER BY email"
+                    )
+                )
+                .mappings()
+                .all()
+            )
         return [dict(r) for r in rows]
 
     # -----------------------------------------------------------------

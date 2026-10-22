@@ -1,54 +1,4 @@
 #!/usr/bin/env python3
-"""Pure functions for the Agnes daily release-cut.
-
-Why this exists
-----------------
-Per-PR release-cuts (the old rule: "the version bump + CHANGELOG rename ship
-in the same PR that earns the version") caused a structural race — two PRs
-racing to claim the same version number produce a duplicated ``## [X.Y.Z]``
-heading once merged, silently, because git's merge strategy matches the
-heading line as "the same" section on both sides and interleaves the bodies
-instead of conflicting (see ``docs/RELEASING.md`` § CHANGELOG merge hazards).
-
-The fix moves the cut out of feature PRs entirely: they only ever add a
-changelog entry — since #2295 a ``changelog.d/`` fragment, see below — and
-never the version bump or rename. A single **cut PR** (opened by
-``.github/workflows/daily-cut.yml``, or by a human for an emergency hotfix)
-does the version bump + rename, once a day, from a clean ``main``. This module
-is the cut logic as pure functions over file contents, so the workflow and a
-human both call the exact same code the unit tests pin — no divergent shell
-implementation to drift from the tests.
-
-Every cut also stamps a sha256 of the RELEASED region of ``CHANGELOG.md``
-(everything from the first ``## [X.Y.Z]`` heading onward) into
-``pyproject.toml``'s ``[tool.agnes] released_changelog_sha256`` — a second
-guard, orthogonal to the duplicate-heading one above, for a merge that writes
-a bullet INTO an already-released block instead of racing on the heading
-itself (#1918). ``tests/test_changelog_integrity.py`` checks the live
-CHANGELOG against that stored digest on every push.
-
-Since #2295 a feature PR does not even write to ``CHANGELOG.md``: it adds one
-small **fragment** file under ``changelog.d/`` (``### <Group>`` headings +
-bullets, see ``changelog.d/README.md``). Two PRs never touch the same file, so
-the one merge conflict that fired on every ``main`` sync is gone. The cut
-folds every fragment into ``[Unreleased]`` (:func:`merge_fragments`) right
-before the rename and deletes the fragment files, so the released
-``CHANGELOG.md`` looks exactly as it always did.
-
-Usage::
-
-    scripts/release_cut.py --dry-run --json      # plan only, no writes
-    scripts/release_cut.py                        # apply (minor bump)
-    scripts/release_cut.py --bump patch            # emergency hotfix cut
-    scripts/release_cut.py --rebaseline            # re-stamp the checksum after a deliberate, reviewed edit to released history — cuts nothing
-
-Exit codes: ``0`` success (including the no-op case: an empty ``[Unreleased]``
-is not an error, it just means there is nothing to cut today), ``1`` a real
-problem (malformed CHANGELOG, duplicate version heading, bad version string).
-
-Stdlib only, on purpose — no venv required to run it.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -56,10 +6,12 @@ import datetime as _dt
 import hashlib
 import json
 import re
+import subprocess
 import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 UNRELEASED_HEADING = "## [Unreleased]"
 _VERSION_HEADING_RE = re.compile(r"^## \[(\d+\.\d+\.\d+)\]")
@@ -68,6 +20,8 @@ _SERVER_JSON_VERSION_RE = re.compile(r'("version"\s*:\s*")([^"]+)(")')
 _UV_LOCK_PROJECT_VERSION_RE = re.compile(r'(\[\[package\]\]\nname = "agnes-the-ai-analyst"\nversion = ")([^"]+)(")')
 _TOOL_AGNES_HEADING_RE = re.compile(r"^\[tool\.agnes\][ \t]*\n", re.MULTILINE)
 _RELEASED_CHECKSUM_RE = re.compile(r'^(released_changelog_sha256\s*=\s*")([0-9a-f]{64})(")', re.MULTILINE)
+_CALENDAR_VERSION_RE = re.compile(r"^[1-9][0-9]{3}\.([1-9]|[1-4][0-9]|5[0-3])\.(0|[1-9][0-9]*)$")
+CUT_TIMEZONE = ZoneInfo("Europe/Prague")
 
 # Keep-a-Changelog subsection order used for a freshly opened [Unreleased].
 DEFAULT_SUBSECTIONS = ("Added", "Changed", "Fixed", "Removed", "Internal")
@@ -87,19 +41,11 @@ class DuplicateHeadingError(ChangelogFormatError):
     """
 
 
-# ---------------------------------------------------------------------------
-# version parsing / bumping
-# ---------------------------------------------------------------------------
-
-
-@dataclass(frozen=True)
+@dataclass(frozen=True, order=True)
 class _Version:
     major: int
     minor: int
     patch: int
-
-    def __str__(self) -> str:  # noqa: D105
-        return f"{self.major}.{self.minor}.{self.patch}"
 
 
 def parse_version(version: str) -> _Version:
@@ -110,25 +56,31 @@ def parse_version(version: str) -> _Version:
     return _Version(major, minor, patch)
 
 
-def bump_minor(version: str) -> str:
-    """The daily-batch bump: middle digit up, patch digit resets to 0."""
-    v = parse_version(version)
-    return str(_Version(v.major, v.minor + 1, 0))
-
-
-def bump_patch(version: str) -> str:
-    """The emergency-hotfix bump: last digit up only."""
-    v = parse_version(version)
-    return str(_Version(v.major, v.minor, v.patch + 1))
-
-
-def bump_major(version: str) -> str:
-    """The milestone bump: first digit up, both others reset to 0."""
-    v = parse_version(version)
-    return str(_Version(v.major + 1, 0, 0))
-
-
-BUMPERS = {"minor": bump_minor, "patch": bump_patch, "major": bump_major}
+def check_version(version: str, *, previous_version: str, today: _dt.date, patch: bool = False) -> None:
+    if not _CALENDAR_VERSION_RE.fullmatch(version):
+        raise ValueError(
+            f"version {version!r} is not YYYY.W.P: the ISO year and week of the cut's date without a "
+            f"leading zero, then the cut number in that week from 0 (e.g. 2026.42.0)"
+        )
+    new = parse_version(version)
+    if patch:
+        previous = parse_version(previous_version)
+        if (new.major, new.minor) != (previous.major, previous.minor):
+            raise ValueError(
+                f"version {version} is not a patch of {previous_version}: a --patch cut keeps the week "
+                f"{previous.major}.{previous.minor}"
+            )
+        if new.patch != previous.patch + 1:
+            raise ValueError(f"version {version} is not the next patch of {previous_version}")
+        return
+    year, week, _ = today.isocalendar()
+    if (new.major, new.minor) != (year, week):
+        raise ValueError(
+            f"version {version} names week {new.major}.{new.minor}, but today ({today.isoformat()}, "
+            f"{CUT_TIMEZONE.key}) is in week {year}.{week}: this cut is {year}.{week}.P"
+        )
+    if new <= parse_version(previous_version):
+        raise ValueError(f"version {version} is not above the current version {previous_version}")
 
 
 # ---------------------------------------------------------------------------
@@ -597,47 +549,41 @@ def plan_release_cut(
     pyproject_text: str,
     server_json_text: str | None = None,
     uv_lock_text: str | None = None,
-    bump: str = "minor",
+    version: str,
+    today: _dt.date,
     date: str,
     fragments: Mapping[str, str] | None = None,
+    patch: bool = False,
 ) -> ReleaseCutPlan:
     """Compute the cut without writing anything.
 
     ``fragments`` (``{filename: text}``, see :func:`read_fragments`) are
     folded into ``[Unreleased]`` first; the plan lists them in
     ``fragment_paths`` so the caller deletes exactly the files it shipped.
-
-    Idempotent by construction: nothing pending (no ``[Unreleased]`` bullet,
-    no fragment) always returns ``noop=True`` regardless of ``bump`` — there
-    is nothing to ship, so re-running the daily workflow on a quiet day is a
-    safe no-op.
     """
-    if bump not in BUMPERS:
-        raise ValueError(f"unknown bump kind: {bump!r} (expected one of {sorted(BUMPERS)})")
-
     assert_no_duplicate_headings(changelog_text)
     previous_version = read_pyproject_version(pyproject_text)
+    check_version(version, previous_version=previous_version, today=today, patch=patch)
     merged = merge_fragments(changelog_text, fragments or {})
     bullets = tuple(unreleased_bullets(merged))
 
     if not bullets:
         return ReleaseCutPlan(noop=True, previous_version=previous_version, version=None, bullets=(), date=date)
 
-    new_version = BUMPERS[bump](previous_version)
-    new_changelog = cut_changelog(merged, new_version, date=date)
+    new_changelog = cut_changelog(merged, version, date=date)
     # The just-cut block is now part of the released region, so the digest
     # covering it is computed AFTER the rename — this is what keeps the
     # stored checksum and tests/test_changelog_integrity.py's live guard in
     # agreement the moment this plan is written to disk (#1918).
     digest = released_region_sha256(new_changelog)
-    new_pyproject = write_released_checksum(bump_pyproject_version(pyproject_text, new_version), digest)
-    new_server_json = bump_server_json_version(server_json_text, new_version) if server_json_text is not None else None
-    new_uv_lock = bump_uv_lock_version(uv_lock_text, new_version) if uv_lock_text is not None else None
+    new_pyproject = write_released_checksum(bump_pyproject_version(pyproject_text, version), digest)
+    new_server_json = bump_server_json_version(server_json_text, version) if server_json_text is not None else None
+    new_uv_lock = bump_uv_lock_version(uv_lock_text, version) if uv_lock_text is not None else None
 
     return ReleaseCutPlan(
         noop=False,
         previous_version=previous_version,
-        version=new_version,
+        version=version,
         bullets=bullets,
         date=date,
         changelog_text=new_changelog,
@@ -654,8 +600,21 @@ def plan_release_cut(
 # ---------------------------------------------------------------------------
 
 
-def _today_utc() -> str:
-    return _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%d")
+def _patch_branch_refusal(version: str, checkout: Path) -> str | None:
+    if not _CALENDAR_VERSION_RE.fullmatch(version):
+        return f"version {version!r} is not YYYY.W.P"
+    new = parse_version(version)
+    wanted = f"release/{new.major}.{new.minor}"
+    branch = subprocess.run(
+        ["git", "-C", str(checkout), "rev-parse", "--abbrev-ref", "HEAD"], capture_output=True, text=True, check=False
+    ).stdout.strip()
+    if branch != wanted:
+        return f"--patch cuts {version} only on {wanted}, but the checkout is on {branch or 'no branch'}"
+    return None
+
+
+def _today() -> _dt.date:
+    return _dt.datetime.now(CUT_TIMEZONE).date()
 
 
 def _rebaseline(args: argparse.Namespace) -> int:
@@ -740,7 +699,9 @@ def _apply_plan(plan: ReleaseCutPlan, args: argparse.Namespace) -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(
+        description="Cut an Agnes release: fold changelog.d into CHANGELOG.md and set the version."
+    )
     parser.add_argument("--changelog", type=Path, default=Path("CHANGELOG.md"))
     parser.add_argument("--pyproject", type=Path, default=Path("pyproject.toml"))
     parser.add_argument("--server-json", type=Path, default=Path("server.json"))
@@ -766,8 +727,21 @@ def main(argv: list[str] | None = None) -> int:
         help="skip server.json even if present (e.g. a checkout that dropped it)",
     )
     parser.add_argument("--no-uv-lock", action="store_true", help="skip uv.lock even if present")
-    parser.add_argument("--bump", choices=sorted(BUMPERS), default="minor")
-    parser.add_argument("--date", default=None, help="YYYY-MM-DD, default: today (UTC)")
+    parser.add_argument(
+        "--version",
+        default=None,
+        help="the version this cut ships, YYYY.W.P: the ISO year and week of today in Europe/Prague and the cut "
+        "number in that week from 0 (with --patch: the next patch of pyproject.toml's version); required unless "
+        "--rebaseline",
+    )
+    parser.add_argument(
+        "--date", default=None, help="CHANGELOG heading date, YYYY-MM-DD, default: today (Europe/Prague)"
+    )
+    parser.add_argument(
+        "--patch",
+        action="store_true",
+        help="cut the next patch of the version pyproject.toml carries, in its own week; only on its release/YYYY.W branch",
+    )
     parser.add_argument("--dry-run", action="store_true", help="compute and print the plan, write nothing")
     parser.add_argument("--json", action="store_true", help="machine-readable plan on stdout")
     parser.add_argument(
@@ -788,7 +762,17 @@ def main(argv: list[str] | None = None) -> int:
     if args.rebaseline:
         return _rebaseline(args)
 
-    date = args.date or _today_utc()
+    if args.version is None:
+        parser.error("--version is required unless --rebaseline")
+
+    if args.patch:
+        refusal = _patch_branch_refusal(args.version, args.pyproject.parent)
+        if refusal:
+            print(f"release_cut: {refusal}", file=sys.stderr)
+            return 1
+
+    today = _today()
+    date = args.date or today.isoformat()
 
     try:
         changelog_text = args.changelog.read_text(encoding="utf-8")
@@ -804,9 +788,11 @@ def main(argv: list[str] | None = None) -> int:
             pyproject_text=pyproject_text,
             server_json_text=server_json_text,
             uv_lock_text=uv_lock_text,
-            bump=args.bump,
+            version=args.version,
+            today=today,
             date=date,
             fragments=read_fragments(args.fragments_dir),
+            patch=args.patch,
         )
     except (ChangelogFormatError, ValueError, OSError) as exc:
         print(f"release_cut: {exc}", file=sys.stderr)

@@ -1,3 +1,4 @@
+import AgnesCore
 import SwiftUI
 
 /// The rail's two conversation lists (spec 3.1 item 4). Pure functions so
@@ -34,299 +35,393 @@ enum RailModel {
   static let onboardingTitle = Vocabulary.railGettingStarted
 }
 
-/// The web's rail (spec 3.1): brand row, search, New chat, Pinned/Recent
-/// conversation lists (collapsing to a single Chats icon), Library, Agents
-/// (gated), and a foot with the browser jump, the onboarding card and the
-/// user card + menu.
 struct RailView: View {
   @ObservedObject var app: AppModel
   @ObservedObject var chat: ChatModel
   @ObservedObject var account: AccountModel
   @ObservedObject var coordinator: RefreshCoordinator
-  @State private var isSearchPresented = false
+  @ObservedObject var agentConversations: AgentConversationsModel
+  @ObservedObject var inbox: InboxModel
+  @ObservedObject var artifacts: ArtifactsModel
+  @ObservedObject var channels: ChannelsModel
+  @ObservedObject var channel: ChannelModel
+  @Environment(\.openWindow) private var openWindow
 
   private var identity: AccountIdentity? { account.identity }
+  private var isCollapsed: Bool { app.isRailCollapsed }
   private var width: CGFloat {
-    app.isRailCollapsed ? AgnesTheme.railCollapsedWidth : AgnesTheme.railWidth
+    isCollapsed ? AgnesTheme.railCollapsedWidth : AgnesTheme.railWidth
   }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
       brandRow
-      // The web keeps global search reachable for every rail width
-      // (`_app_rail.html:265-286`, outside the `can_chat` zone); a
-      // collapsed rail gets an icon button that opens the same popover
-      // instead of losing the affordance.
-      if app.isRailCollapsed {
-        collapsedSearchButton
-      } else {
-        searchField
-      }
-      // The web wraps New chat, the conversation lists and Chats/"View all
-      // chats" in one `{% if can_chat %}` zone (_app_rail.html) — a caller
-      // without a chat grant never sees it.
-      if AppModel.Destination.chat.isVisible(for: identity) {
-        newChatRow
-        if app.isRailCollapsed {
-          railRow(.chats)
-        } else {
-          conversationLists
-          railRow(.chats)
+      ScrollView {
+        VStack(alignment: .leading, spacing: 2) {
+          if isCollapsed { collapsedSearchRow }
+          ForEach(
+            RailLayout.primary(
+              for: identity, inboxAvailability: inbox.availability,
+              artifacts: artifacts.availability)
+          ) { item in
+            primaryRow(item)
+            if item.target == .newChat, account.state == .unknown, !isCollapsed {
+              RailSkeletonRows(count: 3)
+            }
+          }
+          ForEach(RailLayout.sections(for: identity, accountPending: account.state == .unknown)) {
+            section in
+            switch section {
+            case .agents:
+              if !isCollapsed {
+                AgentRailSection(
+                  model: agentConversations, app: app, chat: chat, account: account,
+                  topicsEnabled: identity?.features.state(.canAgentTopics) != .off)
+              }
+            case .channels:
+              if !isCollapsed {
+                ChannelRailSection(model: channels, channel: channel, app: app, account: account)
+              }
+            case .chats: chatsSection
+            }
+          }
+          if app.isDeveloperModeEnabled {
+            expertSection
+          }
         }
+        .padding(.horizontal, AgnesTheme.compactSpacing)
+        .padding(.bottom, AgnesTheme.compactSpacing)
       }
-      railRow(.library)
-      if AppModel.Destination.agents.isVisible(for: identity) {
-        railRow(.agents)
-      }
-      Spacer(minLength: AgnesTheme.spacing)
       railFoot
     }
     .frame(width: width, alignment: .leading)
     .frame(maxHeight: .infinity)
     .background(AgnesTheme.surface)
     .task {
-      // The rail renders no agent data (that moved to the chat screen's own
-      // picker with finding 3) — refreshing it here was a leftover from when
-      // the rail raised the agent-picker popover.
-      //
-      // This used to call `chat.refreshConversations()` directly, bypassing
-      // `RefreshCoordinator`'s coalescing entirely — a duplicate fetch on
-      // top of `ContentView`'s own launch sweep, and one that skipped the
-      // signed-out guard and `lastExecutable` bookkeeping every other
-      // refresh path gets. Routed through the same coordinator
-      // `ContentView` already owns.
       await coordinator.refreshAll(reason: .foreground, executable: app.executableURL)
     }
   }
 
   private var brandRow: some View {
     HStack(spacing: AgnesTheme.compactSpacing) {
-      AgnesTheme.mark.resizable().scaledToFit().frame(width: 28, height: 28)
-      if !app.isRailCollapsed {
-        Text(identity?.brand.name ?? Vocabulary.brandDefaultName)
-          .font(AgnesTheme.font(size: 16, weight: .bold, relativeTo: .headline))
-          .foregroundStyle(AgnesTheme.text)
-        Spacer(minLength: 0)
-      }
       Button {
-        app.isRailCollapsed.toggle()
+        if isCollapsed { app.isRailCollapsed = false }
       } label: {
-        Image(systemName: "sidebar.leading")
+        AgnesTheme.mark.resizable().scaledToFit()
+          .frame(width: AgnesTheme.railOrbSize, height: AgnesTheme.railOrbSize)
       }
       .buttonStyle(.plain)
-      .keyboardShortcut("\\", modifiers: .command)
-      .accessibilityLabel(Vocabulary.railCollapseToggle)
+      .accessibilityLabel(identity?.brand.name ?? Vocabulary.brandDefaultName)
+      if !isCollapsed {
+        VStack(alignment: .leading, spacing: 1) {
+          Text(identity?.brand.name ?? Vocabulary.brandDefaultName)
+            .font(AgnesTheme.font(size: 15, weight: .semibold))
+            .foregroundStyle(AgnesTheme.text)
+            .lineLimit(1)
+          if let host = account.instanceHost {
+            Text(host)
+              .font(AgnesTheme.font(size: 11.5))
+              .foregroundStyle(AgnesTheme.textMuted)
+              .lineLimit(1)
+              .truncationMode(.middle)
+          }
+        }
+        Spacer(minLength: 0)
+        searchButton
+        collapseButton
+      }
     }
-    .padding(.horizontal, AgnesTheme.compactSpacing)
-    .padding(.vertical, AgnesTheme.spacing)
+    .padding(.horizontal, isCollapsed ? 13 : 12)
+    .padding(.vertical, 12)
   }
 
-  private var searchField: some View {
-    TextField(Vocabulary.railSearchPlaceholder, text: $app.railSearchTerm)
-      .textFieldStyle(.roundedBorder)
-      .padding(.horizontal, AgnesTheme.compactSpacing)
-      .onSubmit {
-        guard let executable = app.executableURL else { return }
-        isSearchPresented = true
-        Task { await app.runSearch(executable: executable) }
-      }
-      .popover(isPresented: $isSearchPresented, arrowEdge: .trailing) {
-        SearchPopoverView(app: app, account: account)
-      }
-  }
-
-  private var collapsedSearchButton: some View {
+  private var collapseButton: some View {
     Button {
-      isSearchPresented = true
+      app.isRailCollapsed.toggle()
     } label: {
-      railLabel(systemImage: "magnifyingglass", title: Vocabulary.railSearchPlaceholder)
+      Image(systemName: "sidebar.left")
+        .foregroundStyle(AgnesTheme.textSecondary)
+        .frame(width: 24, height: 24)
+        .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
-    .popover(isPresented: $isSearchPresented, arrowEdge: .trailing) {
-      SearchPopoverView(app: app, account: account)
-        // The rail's own search field never expanded (it is hidden while
-        // collapsed), so the popover carries its own — the term still lives
-        // on `app.railSearchTerm`, shared with the expanded field.
-        .safeAreaInset(edge: .top) { collapsedSearchField }
+    .keyboardShortcut("\\", modifiers: .command)
+    .help(Vocabulary.railCollapseToggle)
+    .accessibilityLabel(Vocabulary.railCollapseToggle)
+  }
+
+  private var searchButton: some View {
+    Button {
+      app.isRailSearchPresented = true
+    } label: {
+      Image(systemName: "magnifyingglass")
+        .foregroundStyle(AgnesTheme.textSecondary)
+        .frame(width: 24, height: 24)
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .help(Vocabulary.railSearch)
+    .accessibilityLabel(Vocabulary.railSearch)
+    .popover(isPresented: searchPresented(when: !isCollapsed), arrowEdge: .trailing) {
+      searchPopover
     }
   }
 
-  private var collapsedSearchField: some View {
-    TextField(Vocabulary.railSearchPlaceholder, text: $app.railSearchTerm)
-      .textFieldStyle(.roundedBorder)
-      .padding(AgnesTheme.compactSpacing)
-      .onSubmit {
-        guard let executable = app.executableURL else { return }
-        Task { await app.runSearch(executable: executable) }
+  private var collapsedSearchRow: some View {
+    Button {
+      app.isRailSearchPresented = true
+    } label: {
+      rowLabel(
+        systemImage: "magnifyingglass", title: Vocabulary.railSearch, isSelected: false,
+        opensInBrowser: false)
+    }
+    .buttonStyle(.plain)
+    .agnesRowHighlight(isSelected: false)
+    .popover(isPresented: searchPresented(when: isCollapsed), arrowEdge: .trailing) {
+      searchPopover
+    }
+  }
+
+  private func searchPresented(when anchored: Bool) -> Binding<Bool> {
+    Binding(
+      get: { anchored && app.isRailSearchPresented },
+      set: { app.isRailSearchPresented = $0 })
+  }
+
+  private var searchPopover: some View {
+    SearchPopoverView(app: app, account: account)
+      .safeAreaInset(edge: .top) {
+        TextField(Vocabulary.railSearchPlaceholder, text: $app.railSearchTerm)
+          .textFieldStyle(.roundedBorder)
+          .padding(AgnesTheme.compactSpacing)
+          .onSubmit {
+            guard let executable = app.executableURL else { return }
+            Task { await app.runSearch(executable: executable) }
+          }
       }
   }
 
-  /// Spec 3.2: "New chat" lands on the empty chat state — it no longer
-  /// raises a rail-level agent picker.
-  ///
-  /// `.chat` is one of the four `AppModel.Destination` cases (it is what
-  /// Cmd+1 selects, below), so it now reports selection the same way its
-  /// three `railRow` siblings do — both the announced `.isSelected` trait
-  /// and the same highlighted background — instead of silently defaulting
-  /// to unselected.
-  private var newChatRow: some View {
-    let isSelected = app.selectedDestination == .chat
+  private func isSelected(_ item: RailItem) -> Bool {
+    switch item.target {
+    case .newChat: app.selectedDestination == .chat && chat.selectedConversationID == nil
+    case .native(let destination): app.selectedDestination == destination
+    case .browser: false
+    }
+  }
+
+  private func primaryRow(_ item: RailItem) -> some View {
+    let selected = isSelected(item)
     return Button {
+      activate(item)
+    } label: {
+      rowLabel(
+        systemImage: item.systemImage, title: item.title, isSelected: selected,
+        opensInBrowser: item.opensInBrowser, badge: badge(for: item))
+    }
+    .buttonStyle(.plain)
+    .agnesRowHighlight(isSelected: selected)
+    .help(item.hint ?? (item.opensInBrowser ? Vocabulary.opensInYourBrowser : item.title))
+  }
+
+  private func badge(for item: RailItem) -> RailBadge? {
+    guard item.id == RailLayout.inboxItemID, case .native = item.target, let counts = inbox.counts
+    else { return nil }
+    return RailBadge(count: counts.needsYou, hasUpdates: counts.updatesUnread > 0)
+  }
+
+  private func activate(_ item: RailItem) {
+    switch item.target {
+    case .newChat:
       app.selectedDestination = .chat
       Task { await chat.beginNewConversation() }
-    } label: {
-      railLabel(
-        systemImage: AppModel.Destination.chat.systemImage, title: Vocabulary.railNewChat,
-        isSelected: isSelected)
+    case .native(let destination):
+      app.selectedDestination = destination
+    case .browser(let path):
+      WebLinkOpener.open(webUrl: account.webUrl, path: path)
     }
-    .buttonStyle(.plain)
-    .background(
-      isSelected ? AgnesTheme.actionTint : .clear,
-      in: RoundedRectangle(cornerRadius: AgnesTheme.controlRadius))
   }
 
   @ViewBuilder
-  private var conversationLists: some View {
-    let rows = chat.conversations
-    let pinned = RailModel.pinned(from: rows)
-    if !pinned.isEmpty {
-      railSectionHeading(Vocabulary.railPinned)
-      ForEach(pinned) { conversationRow($0) }
-    }
-    railSectionHeading(Vocabulary.railRecent)
-    let recent = RailModel.recent(from: rows, limit: RailModel.recentLimit)
-    if let error = chat.conversationsError {
-      Text(Vocabulary.railConversationsError)
-        .font(.caption)
-        .foregroundStyle(.orange)
-        .padding(.horizontal, AgnesTheme.compactSpacing)
-        .help(error)
-    } else if recent.isEmpty {
-      Text(Vocabulary.railNoConversations)
-        .font(.caption)
-        .foregroundStyle(AgnesTheme.textMuted)
-        .padding(.horizontal, AgnesTheme.compactSpacing)
+  private var chatsSection: some View {
+    if isCollapsed {
+      let selected = app.selectedDestination == .chats
+      Button {
+        app.selectedDestination = .chats
+      } label: {
+        rowLabel(
+          systemImage: AppModel.Destination.chats.systemImage, title: Vocabulary.railChats,
+          isSelected: selected, opensInBrowser: false)
+      }
+      .buttonStyle(.plain)
+      .agnesRowHighlight(isSelected: selected)
     } else {
-      ForEach(recent) { conversationRow($0) }
+      sectionHeading(Vocabulary.railChatsHeading)
+      let rows = chat.conversations
+      let pinned = RailModel.pinned(from: rows)
+      if !pinned.isEmpty {
+        ForEach(pinned) { conversationRow($0) }
+        Divider().overlay(AgnesTheme.divider).padding(.vertical, 4)
+      }
+      let recent = RailModel.recent(from: rows, limit: RailModel.recentLimit)
+      switch RailSectionPhase.resolve(
+        hasRows: !recent.isEmpty || !pinned.isEmpty, hasLoaded: chat.hasListedConversations,
+        failed: chat.conversationsError != nil, unavailable: false)
+      {
+      case .loading:
+        RailSkeletonRows(count: 3)
+      case .failed:
+        Text(Vocabulary.railConversationsError)
+          .font(AgnesTheme.metaFont)
+          .foregroundStyle(AgnesTheme.warnInk)
+          .padding(.horizontal, AgnesTheme.compactSpacing)
+          .help(chat.conversationsError ?? "")
+      case .hidden:
+        Text(Vocabulary.railNoConversations)
+          .font(AgnesTheme.metaFont)
+          .foregroundStyle(AgnesTheme.textMuted)
+          .padding(.horizontal, AgnesTheme.compactSpacing)
+      case .rows:
+        ForEach(recent) { conversationRow($0) }
+      }
+      viewAllChatsRow
     }
   }
 
+  private var viewAllChatsRow: some View {
+    let selected = app.selectedDestination == .chats
+    return Button {
+      app.selectedDestination = .chats
+    } label: {
+      Text(Vocabulary.railViewAllChats)
+        .font(selected ? AgnesTheme.railRowSelectedFont : AgnesTheme.metaFont)
+        .foregroundStyle(selected ? AgnesTheme.selectedInk : AgnesTheme.textMuted)
+        .frame(maxWidth: .infinity, minHeight: AgnesTheme.railRowHeight, alignment: .leading)
+        .padding(.horizontal, AgnesTheme.compactSpacing)
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .agnesRowHighlight(isSelected: selected)
+    .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+  }
+
   private func conversationRow(_ row: ConversationRow) -> some View {
-    Button {
+    let selected = app.selectedDestination == .chat && row.id == chat.selectedConversationID
+    return Button {
       app.selectedDestination = .chat
       Task { await chat.select(conversationID: row.id) }
     } label: {
       Text(row.displayTitle)
-        .font(AgnesTheme.font(size: 13, weight: .regular, relativeTo: .body))
+        .font(selected ? AgnesTheme.railRowSelectedFont : AgnesTheme.bodyFont)
+        .foregroundStyle(selected ? AgnesTheme.selectedInk : AgnesTheme.text)
         .lineLimit(1)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .frame(height: AgnesTheme.railRowHeight)
+        .frame(maxWidth: .infinity, minHeight: AgnesTheme.railRowHeight, alignment: .leading)
         .padding(.horizontal, AgnesTheme.compactSpacing)
         .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
-    .background(
-      row.id == chat.selectedConversationID ? AgnesTheme.actionTint : .clear,
-      in: RoundedRectangle(cornerRadius: AgnesTheme.controlRadius))
-  }
-
-  private func railSectionHeading(_ text: String) -> some View {
-    Text(text)
-      .font(.caption.weight(.semibold))
-      .foregroundStyle(AgnesTheme.textMuted)
-      .padding(.horizontal, AgnesTheme.compactSpacing)
-      .padding(.top, AgnesTheme.compactSpacing)
-  }
-
-  /// `.chats`'s row is the collapsed rail's single "Chats" entry point to
-  /// the conversation lists (spec 3.1 item 4); expanded, the same
-  /// destination is the "View all chats" row that closes the lists. The
-  /// accessible label always says which one it currently is.
-  ///
-  /// Cmd+1…Cmd+4 no longer attach here (or to `newChatRow`) as a per-button
-  /// `.keyboardShortcut` — that made them disappear whenever a
-  /// destination's row was hidden (correctly, since a hidden button binds
-  /// no shortcut), undiscoverable (never listed in the menu bar), and live
-  /// behind a presented sheet with no way to suspend them.
-  /// `AgnesDesktopApp`'s `.commands` now owns them as an app-wide
-  /// `CommandGroup`, gated on the same
-  /// `AppModel.Destination.isVisible(for:)` this rail already uses.
-  private func railRow(_ destination: AppModel.Destination) -> some View {
-    let collapsedTitle = destination == .chats ? Vocabulary.railChats : destination.title
-    let isSelected = app.selectedDestination == destination
-    return Button {
-      app.selectedDestination = destination
-    } label: {
-      railLabel(
-        systemImage: destination.systemImage, title: destination.title,
-        collapsedTitle: collapsedTitle, isSelected: isSelected)
-    }
-    .buttonStyle(.plain)
-    .background(
-      isSelected ? AgnesTheme.actionTint : .clear,
-      in: RoundedRectangle(cornerRadius: AgnesTheme.controlRadius))
-  }
-
-  private func railLabel(
-    systemImage: String, title: String, collapsedTitle: String? = nil, isSelected: Bool = false
-  )
-    -> some View
-  {
-    HStack(spacing: AgnesTheme.compactSpacing) {
-      Image(systemName: systemImage).frame(width: 18)
-      if !app.isRailCollapsed {
-        Text(title).font(AgnesTheme.font(size: 13, weight: .medium, relativeTo: .body))
-        Spacer(minLength: 0)
-      }
-    }
-    .foregroundStyle(AgnesTheme.text)
-    .frame(height: AgnesTheme.railRowHeight)
-    .padding(.horizontal, AgnesTheme.compactSpacing)
-    .contentShape(Rectangle())
-    .accessibilityLabel(app.isRailCollapsed ? (collapsedTitle ?? title) : title)
-    .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+    .agnesRowHighlight(isSelected: selected)
+    .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
   }
 
   @ViewBuilder
-  private var railFoot: some View {
-    let brand = identity?.brand.name ?? Vocabulary.brandDefaultName
-
+  private var expertSection: some View {
+    if !isCollapsed {
+      sectionHeading(Vocabulary.desktopDeveloper)
+    }
     Button {
-      WebLinkOpener.open(webUrl: account.webUrl, path: Vocabulary.Path.howItWorksConnect)
+      openWindow(id: AgnesWindowMetrics.expertWindowID)
     } label: {
-      railLabel(
-        systemImage: "arrow.up.forward.app", title: Vocabulary.railTakeToYourTools(brand: brand))
+      rowLabel(
+        systemImage: "stethoscope", title: Vocabulary.desktopExpertTools, isSelected: false,
+        opensInBrowser: false)
     }
     .buttonStyle(.plain)
+    .agnesRowHighlight(isSelected: false)
+  }
 
-    // Gated on a chat grant and an incomplete journey only — `started`
-    // plays no part (the web shows this to a brand-new caller at 0 of N
-    // steps too).
-    if RailModel.showsOnboardingCard(
-      canChat: AppModel.Destination.chat.isVisible(for: identity), journey: identity?.journey),
-      let journey = identity?.journey
-    {
-      let title = RailModel.onboardingTitle
-      Button {
-        WebLinkOpener.open(webUrl: account.webUrl, path: Vocabulary.Path.howItWorks)
-      } label: {
-        HStack(spacing: AgnesTheme.compactSpacing) {
-          ProgressView(value: journey.progress).progressViewStyle(.circular).controlSize(.small)
-          if !app.isRailCollapsed {
-            Text(title)
-              .font(AgnesTheme.font(size: 13, weight: .medium, relativeTo: .body))
+  private func sectionHeading(_ text: String) -> some View {
+    Text(text)
+      .agnesSectionLabel()
+      .padding(.horizontal, AgnesTheme.compactSpacing)
+      .padding(.top, AgnesTheme.spacing)
+      .padding(.bottom, 4)
+  }
+
+  private func rowLabel(
+    systemImage: String, title: String, isSelected: Bool, opensInBrowser: Bool,
+    badge: RailBadge? = nil
+  ) -> some View {
+    HStack(spacing: 10) {
+      Image(systemName: systemImage)
+        .font(AgnesTheme.font(size: 14))
+        .frame(width: 18)
+        .overlay(alignment: .topTrailing) {
+          if isCollapsed, let badge, badge.isVisible {
+            Circle().fill(AgnesTheme.assistant).frame(width: 7, height: 7).offset(x: 3, y: -2)
           }
         }
-        .frame(height: AgnesTheme.railRowHeight)
-        .padding(.horizontal, AgnesTheme.compactSpacing)
-        .contentShape(Rectangle())
+      if !isCollapsed {
+        Text(title)
+          .font(isSelected ? AgnesTheme.railRowSelectedFont : AgnesTheme.railRowFont)
+          .lineLimit(1)
+        Spacer(minLength: 0)
+        if let badge {
+          RailBadgeView(badge: badge)
+        }
+        if opensInBrowser {
+          Image(systemName: "arrow.up.right")
+            .font(AgnesTheme.font(size: 10, weight: .semibold))
+            .foregroundStyle(AgnesTheme.textMuted)
+        }
       }
-      .buttonStyle(.plain)
-      .accessibilityLabel(title)
     }
+    .foregroundStyle(isSelected ? AgnesTheme.selectedInk : AgnesTheme.text)
+    .frame(maxWidth: .infinity, minHeight: AgnesTheme.railRowHeight, alignment: .leading)
+    .padding(.horizontal, AgnesTheme.compactSpacing)
+    .contentShape(Rectangle())
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(badge.map { Vocabulary.railBadgeAccessibility(title: title, detail: $0.accessibilityText) } ?? title)
+    .accessibilityHint(opensInBrowser ? Vocabulary.opensInYourBrowser : "")
+    .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+  }
 
-    UserMenuView(app: app, account: account)
+  private var railFoot: some View {
+    VStack(alignment: .leading, spacing: AgnesTheme.compactSpacing) {
+      if RailModel.showsOnboardingCard(
+        canChat: AppModel.Destination.chat.isVisible(for: identity), journey: identity?.journey),
+        let journey = identity?.journey
+      {
+        onboardingCard(journey)
+      }
+      Divider().overlay(AgnesTheme.divider)
+      UserMenuView(app: app, account: account)
+    }
+    .padding(AgnesTheme.compactSpacing)
+  }
+
+  private func onboardingCard(_ journey: AccountJourney) -> some View {
+    let title = RailModel.onboardingTitle
+    return Button {
+      WebLinkOpener.open(webUrl: account.webUrl, path: Vocabulary.Path.howItWorks)
+    } label: {
+      HStack(spacing: AgnesTheme.compactSpacing) {
+        ProgressView(value: journey.progress).progressViewStyle(.circular).controlSize(.small)
+        if !isCollapsed {
+          Text(title)
+            .font(AgnesTheme.railRowFont)
+            .foregroundStyle(AgnesTheme.text)
+          Spacer(minLength: 0)
+        }
+      }
+      .frame(maxWidth: .infinity, minHeight: AgnesTheme.railRowHeight, alignment: .leading)
       .padding(.horizontal, AgnesTheme.compactSpacing)
-      .padding(.bottom, AgnesTheme.spacing)
+      .padding(.vertical, 4)
+      .background(
+        AgnesTheme.surfaceMuted, in: RoundedRectangle(cornerRadius: AgnesTheme.cardRadius)
+      )
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel(title)
   }
 }

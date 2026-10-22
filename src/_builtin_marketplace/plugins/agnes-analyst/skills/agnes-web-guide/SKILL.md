@@ -30,9 +30,10 @@ pages, same names, only the placement differs.
 - **Agents** `/agents` — the agent builder.
 - **Admin** `/admin` — admins only; non-admins do not see this row.
 
-Plus a **global search** box and the **user menu**: Profile, Change
-password, My connections, Activity center, News, How Agnes works,
-Documentation, Logout.
+Plus a **global search** box, the **user menu** (Settings, Your activity,
+Theme, Sign out; admins also get Admin) and the **Help menu** (Report a
+problem, My reports, How Agnes works, Documentation or Agnes features,
+What's new, News).
 
 In the top-bar layout, **Chats**, **Agents** and **Take Agnes to your
 tools** sit under a **"…"** button at the end of the bar rather than in the
@@ -91,14 +92,14 @@ glossary instead.
 | "How do I get more data / a package?" | `/library` — *Filter* → *Not added yet*, then the row's *Add to my agents* button; if it is not listed at all, an admin must grant it at `/admin/access` |
 | "How do I register a new table?" (admin) | `/admin/tables`, sources at `/admin/data-sources` |
 | "How do I create an agent?" | `/agents` |
-| "Where do I get an API token?" | `/me/profile` |
-| "Is there documentation / a user guide?" | `/documentation` — account menu → *Documentation*; search it with `documentation_search` and answer from the page |
+| "Where do I get an API token?" | `/settings/api` |
+| "Is there documentation / a user guide?" | `/documentation` — Help menu → *Documentation*; search it with `documentation_search` and answer from the page |
 | "How do I connect Claude Code / an MCP client?" | `/how-it-works` — its `#cli` tab for the CLI + login token, its `#connect` tab for an editor; `/mcp-connect` for a token-only editor setup |
-| "How do I install a skill or plugin?" | `/library` — the row's *Add to my agents* button (the *+ Add* menu is for building/uploading your own) |
-| "How do I change my password?" | user menu → *Change password* (`/auth/password/change`; only with password sign-in enabled) |
+| "How do I install a skill or plugin?" | `/library` — the row's *Add to my agents* button (the *Add* menu is for building/uploading your own) |
+| "How do I change my password?" | user menu → *Settings* → *Profile* → *Change password* (`/auth/password/change`; only for password accounts, not SSO) |
 | "How do I write and publish my own skill?" | `/skills` (the Builder), upload at `/store/new` |
 | "What are the canonical metric definitions?" | `/semantic-layer` — the *All metrics* tab (or `agnes catalog --metrics` here) |
-| "Who can see this table?" (admin) | `/admin/access`, try `/admin/access?lens=simulate` |
+| "Who can see this table?" (admin) | `/admin/access`, or the person's page under `/admin/users` |
 
 ## References
 

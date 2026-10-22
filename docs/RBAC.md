@@ -27,8 +27,9 @@ To limit what an *agent* can reach, use agent scopes (an agent's effective autho
 ### Table grants: agent-scope and co-session ceilings
 
 A direct `resource_grants(group, 'table', id)` row does **not** grant an
-analyst visibility into that table — ordinary analyst access is entirely
-Data-Package-mediated (`src/rbac.py::can_access_table` / `get_accessible_tables`).
+analyst visibility into that table. Ordinary analyst access goes through data
+packages, plus the collection-derived and app-owned paths below
+(`src/rbac.py::can_access_table` / `get_accessible_tables`).
 What a direct `TABLE` grant still does is set the ceiling that **agent
 scoping** (`tables_mode='selected'`, `src/agent_scope_intersection.py::
 resolve_agent_authority`) and **co-session** grant intersection
@@ -56,6 +57,11 @@ agent's owner, each `granted_by` granter, a non-owner caller
 (`resolve_caller_authority`) and both sides of a data-app viewer
 (`src/grant_intersection.py::compute_viewer_intersection`), so no one reaches
 a table through an agent or an app that they could not read directly.
+A person on a stack-scoped credential (an `agnes init` token, an MCP connector,
+the kai-agent web chat) is held to the same god-mode-free rule for the tables on
+these two paths, admins included: an admin there reads the tables derived from the
+collections they created or are granted, not every collection's. The collections
+and their files still follow admin god-mode on that credential.
 
 A declared `data_package` scope row stands for its member tables, and a
 declared `collection` row stands for the tables derived from it, both expanded
@@ -91,9 +97,9 @@ table for the visibility half, and forks in two for the row half:
   the MCP `query` tool, which proxy to it).
 - **Which rows, own-rows tables** (`agnes_sessions`, `agnes_telemetry`,
   `agnes_audit`, `agnes_turns`) = unchanged and independent of the grant: a
-  non-admin sees only their own rows, an admin sees the unscoped table.
-  There is no "grantee sees everyone" tier — granting the package never
-  widens row scope.
+  non-admin sees only their own rows, an admin on a full-surface credential
+  sees the unscoped table. There is no "grantee sees everyone" tier —
+  granting the package never widens row scope.
 - **Which rows, admin-only tables** (`agnes_extraction_runs`,
   `agnes_facts_ingest_runs`) = a DIFFERENT model, deliberately: neither
   table has a per-row owner column. A crawl run is keyed on a data-source
@@ -103,12 +109,25 @@ table for the visibility half, and forks in two for the row half:
   admin-only. Inventing a per-user filter here would claim a scoping
   guarantee the columns cannot back up, so instead every non-admin caller
   gets an unconditional zero-row result — the query still succeeds (the
-  grant makes the TABLE visible), it simply never returns a row. An admin
-  needs no grant and sees every run, including the LLM-token-usage columns
-  (`usage` / `llm_usage`) this table pair exists to make queryable — see
+  grant makes the TABLE visible), it simply never returns a row. A
+  full-surface admin needs no grant and sees every run, including the
+  LLM-token-usage columns (`usage` / `llm_usage`) this table pair exists to
+  make queryable — see
   [`observability.md`](observability.md#self-service-usage-data-the-agnes-usage-package).
-- **Admins** need no grant (god-mode short-circuit), so admin usage
-  dashboards are unaffected.
+- **Full-surface admins** (a browser session, a regular PAT,
+  `agnes init --as-admin`) need no grant (god-mode short-circuit), so admin
+  usage dashboards are unaffected.
+- **A narrowed admin credential** (`surface='stack'`: the PAT `agnes init` /
+  `agnes login` mint by default, the web-chat sandbox, a Claude Desktop or
+  claude.ai MCP connector) is treated like any analyst on both halves: the
+  table is visible only through the `agnes-usage` package in the admin's
+  stack, and the rows are filtered exactly as for a non-admin — own rows on
+  the own-rows tables, zero rows on the admin-only ones — on `/api/query`
+  (and the CLI and MCP `query` tool behind it), its dry run (which reports
+  the same `row_scope`) and `/api/v2/sample`. This is the same rule every
+  other admin bypass follows
+  ([`table-access-policies.md`](table-access-policies.md#the-admin-bypass));
+  to read everyone's rows, use a full-surface credential.
 - **Agents and co-sessions** (`SessionPrincipal` / `AgentPrincipal`) keep
   reaching the internal tables without the package — a deliberate carve-out:
   a principal has no personal stack, its authority is already owner grants ∩
@@ -119,6 +138,9 @@ table for the visibility half, and forks in two for the row half:
 The tables are server-side only: `agnes pull` never downloads them, and the
 sync API refuses to sign their parquet URLs, so a package grant is a query
 grant and nothing more.
+
+The aggregate `agnes_ops_*` tables are deliberately **not** members of this
+package; see [Maintainer ops tables](#maintainer-ops-tables-the-agnes-ops-package).
 
 **Upgrade step (breaking change).** Before this change every authenticated
 user could read their own usage rows implicitly. After upgrading, an admin
@@ -135,6 +157,10 @@ group (mark it **Required** to land it in stacks without a subscribe step).
 Granting it to `Everyone` restores the previous behaviour exactly, since the
 row filter was — and remains — the thing that kept one user out of another's
 rows.
+
+### Maintainer ops tables: the `agnes-ops` package
+
+The aggregate tables `agnes_ops_*` (Postgres views over the last 90 UTC days, 30 for analysed conversations: daily totals, counts, sums, rates and percentiles, plus lists of the most recent calls, sessions and failures carrying opaque ids, with no account id, e-mail, prompt, message, title, body or query-text column; on an instance with one active person a day's numbers are that person's numbers, and text labels pass a short identifier-like filter, some of them reported by clients), carry instance-wide operating numbers for a seeded `Maintainer` group. They are a third row model, `filter_kind='aggregate'` in `connectors/internal/access.py`: no owner to filter on, so every caller the `agnes-ops` package grant admits reads the same rows. They are never members of `agnes-usage`, and chat and agent principals are refused them outright (the carve-out above does not cover an aggregate table). The `Maintainer` group is a system group created without members; membership is an admin action. All of it sits behind the `maintainer_ops` switch (`features.maintainer_ops`, off by default, Postgres only; turning it off blocks queries at once, admins included, and the tables are unregistered after the next restart; turning it on needs a restart).
 
 ### A third layer: row and column access policies
 
@@ -303,12 +329,32 @@ the app still requires the same `resource_grants(data_app, …)` row as
 always. Postgres-backed instances only (A3 ratchet); see
 [`docs/superpowers/specs/2026-09-09-data-app-viewer-identity-and-sharing-design.md`](superpowers/specs/2026-09-09-data-app-viewer-identity-and-sharing-design.md).
 
+### App collaborators: who may change a hosted or linked app
+
+Besides the owner, an app can name **collaborators**: users or groups
+(`data_app_collaborators`, PG-only, set with `PUT /api/data-apps/{slug}/collaborators`,
+`agnes app collaborators`, MCP `data_app_collaborator_*`). A collaborator
+can open the app and do everything the owner can except delete it, which stays
+owner/Admin; they can also change who it is shared with (the `data_app` grants)
+and manage other collaborators. Changing the app's data identity stays
+owner/Admin (403 `collaborator_cannot_change_data_identity`). One definition decides it: `can_edit_data_app` in
+`app/auth/data_app_viewer.py` (owner, Admin, a direct user collaborator, or a
+member of a collaborator group), used by `_require_app_editor` on every
+control-plane route and by the git surface for pushes; `_require_owner_or_admin`
+remains for the owner/Admin-only actions. The collaborator's own identity signs
+the git credential, never the owner's. A service account is never a
+collaborator, system groups (`Admin`, `Everyone`) cannot be one, and on an app
+in `owner` data identity adding a collaborator needs
+`confirm_owner_data_access` because their code runs with the owner's data
+access (audited as `data_app.collaborator_add`). A collaborator also reads the
+app's own tables, below.
+
 ### App-owned tables: a `data_app` grant does not carry to its tables
 
 A hosted app can declare tables and append rows to them (see
 [`architecture.md`](architecture.md#hosted-data-apps) → *App-owned tables*).
 Reading those tables' declarations, stats, or rows is deliberately **not**
-part of the `data_app` grant above: only the app's owner and an Admin can
+part of the `data_app` grant above: only the app's owner, its collaborators and an Admin can
 reach `GET`/`PUT`/`POST rows` on `/api/data-apps/{slug}/tables*`, so granting
 someone (or `Everyone`) access to *open* an app does not also hand them every
 respondent's raw submissions the way it hands them the app's rendered output.
@@ -361,6 +407,49 @@ async def get_plugin(
 The `path_template` argument is a Python format string resolved against the request's `path_params` at gate time — `"{slug}/{name}"` becomes the `resource_id` for the grant lookup.
 
 Admin short-circuits both helpers — admins never need explicit grants.
+
+### Content exemption: personal Memory Notes
+
+The first content exemption from the Admin short-circuit, and a deliberate
+one: an admin does **not** read a person's own Memory Notes (scope
+`user:<id>`) or the notes a caller's runs wrote in an agent
+(`agent:<id>/user:<caller>`). The notebook routes answer an admin exactly as
+they answer any other non-owner (`404 agent_not_found` on someone's default
+agent). An admin sees counts and can erase one person's personal memory
+(`GET /api/admin/users/{user_id}/memory/summary`,
+`DELETE /api/admin/users/{user_id}/memory`, `agnes admin user memory
+summary|erase`), both audited. An admin still reads an agent's shared notes
+(`agent:<id>`), which every caller of the agent receives, for governance.
+Do not restore the short-circuit for these notes: the reads go through a
+`MemoryReader` that admits only the owner, and the memory isolation sweep
+(`tests/db_pg/test_memory_isolation_sweep_pg.py`) fails if any route or
+repository read returns one to anyone else.
+
+### Content exemption: Personal Knowledge Repositories
+
+The second content exemption from the Admin short-circuit. A person's
+Personal Knowledge Repository (the git copy of their Scout vault Agnes hosts
+for them, `/knowledge-repository.git`, `/api/me/knowledge-repository`) is read
+only by its owner. Every route resolves the caller's own repository from the
+caller's own identity, and none names a user, so another person, an admin or a
+paused admin reaches only their own repository, never someone else's; an admin
+under view-as, an agent token, a chat-sandbox or connector token and a service
+account get `404`. There is no `ResourceType` for it, so there
+is nothing to grant and nothing for god-mode to match. An admin sees counts
+and sizes (`GET /api/admin/knowledge-repositories`, `agnes admin
+knowledge-repo list`) and can erase one person's repository without reading it
+(`DELETE /api/admin/users/{user_id}/knowledge-repository`, `agnes admin user
+knowledge-repo erase`), both audited, and neither returns a path. Do not add an
+admin read: repository data is read through a `RepositoryReader`
+(`src/knowledge_repository/reader.py`) that has an owner reader and a
+counts-only reader and no admin reader, and the isolation sweep
+(`tests/db_pg/test_knowledge_repository_isolation_pg.py`) fails if any route
+returns repository content to anyone but its owner.
+
+The Repository Writer Lease (`/api/me/knowledge-repository/lease`) follows the
+same rule: only the owner takes, renews, releases or force-releases it, through
+the owner reader. There is no admin route to it, so an admin can neither free
+nor take a person's lease; their own calls reach only their own repository.
 
 ### Admin elevation consent gate
 
@@ -558,7 +647,8 @@ It is a *view*, never a "become user". The rules, and where they live:
 | Every non-GET/HEAD request is refused with a typed `view_as_read_only` 403, WebSocket handshakes included — by method, never a route list | `app/middleware/view_as_readonly.py` |
 | The Admin god-mode short-circuit is suppressed for the viewed identity, so authority is that person's **explicit grants** and viewing as another admin confers nothing | `app.auth.access.is_user_admin` + `app.auth.elevation.elevation_paused` |
 | The ticket carries no authority, is signed and expires (30 min), dies with the browser session, and is bound to the admin who minted it | `app/auth/view_as.py` |
-| Entry and exit are audited (`view_as.start` / `view_as.end`), and every row written while viewing is attributed to the **viewer** with `params.viewed_as` naming the target | `src/audit_context.py::apply_view_as_attribution` |
+| Entry and exit are audited (`view_as.start` / `view_as.end`), and every row written while viewing is attributed to the **viewer** with `params.viewed_as` naming the target, including the rows the audit fallback writes after the request | `src/audit_context.py::apply_view_as_attribution`, `app/middleware/audit_fallback.py` |
+| A read of the person's own records (a route whose read posture is `exempt:self`, such as their conversations, uploads or profile) writes `view_as.read` under the viewer with `params.viewed_as`, `params.route` and `params.status`; repeats of one resource collapse to one row per five minutes, so the page's polling does not flood the trail | `app/middleware/audit_fallback.py` |
 
 Deliberately browser-only: there is no CLI command and no MCP tool for it.
 Leaving is `POST /admin/view-as/exit` (the banner's button) — the one
@@ -587,6 +677,7 @@ agnes admin grant create Engineering marketplace_plugin foundry-ai/metrics-plugi
 agnes admin grant list --type marketplace_plugin
 agnes admin grant list --group Engineering
 agnes admin grant delete <grant-id>
+agnes admin grant batch grants.json   # several creates and deletes, all or nothing
 ```
 
 All subcommands authenticate via PAT and exit non-zero on API errors.
@@ -601,6 +692,7 @@ All subcommands authenticate via PAT and exit non-zero on API errors.
 | `/api/admin/groups/{id}/members/{user_id}` | DELETE | remove (admin-source rows only) |
 | `/api/admin/grants` | GET / POST | list (with `?resource_type=` / `?group_id=`) / create — `resource_type=artifact` is refused (`422 use_artifact_sharing`): artifacts are shared through `PUT /api/sharing/artifact/{id}` / `agnes artifact share` only ([artifacts.md](artifacts.md)); existing artifact rows still list and delete here |
 | `/api/admin/grants/{id}` | DELETE | delete |
+| `/api/admin/grants:batch` | POST | create and delete several grants in one all-or-nothing request; a refused batch writes nothing and lists each refused item |
 | `/api/admin/resource-types` | GET | enumerate the StrEnum |
 
 Every mutation writes an audit log entry (`user_group.created`, `resource_grant.deleted`, …).
@@ -644,7 +736,7 @@ without re-authenticating constantly:
 
 Option 2 ships: it needs no new server-side grant type, no new secret class
 to protect, and no new revocation surface — the existing PAT list/revoke
-API (`agnes auth token list` / `revoke`, `/me/profile`) already covers it.
+API (`agnes auth token list` / `revoke`, `/settings/api`) already covers it.
 The tradeoff is a small UX cost (an occasional re-login) in exchange for
 not introducing a longer-lived secret than the 90-day PAT already is.
 
@@ -696,7 +788,7 @@ revoke-token`, or the "Service accounts" section on `/admin/users`):
 - **Revoke a token** — the existing `DELETE /auth/admin/tokens/{token_id}`
   (admin-on-behalf already works there).
 
-Three guards make the identity structurally safe, each enforced at a single
+Four guards make the identity structurally safe, each enforced at a single
 shared choke point rather than copied per call site:
 
 1. **No interactive session.** `app.auth.jwt.create_access_token` — the one
@@ -721,10 +813,25 @@ shared choke point rather than copied per call site:
    deliberately INCLUDES service accounts on both, since granting one a
    scoped membership is the entire point of the feature.
 
-DuckDB has no `kind` column at all (frozen post-A3 schema): every admin
-service-account endpoint answers a typed `501 requires_postgres_backend`
-there, and guards 1–2 are provable no-ops (a service account cannot exist to
-be refused).
+4. **Protected identity (optional, operator-set).** A service account an
+   operator keeps on the instance can carry a `users.managed_by` mark, set and
+   cleared only by `python -m scripts.managed_identity protect|release` run on
+   the host (no API route or CLI command and no instance setting writes it, so no
+   admin can). While it is set, `UsersPgRepository.update` (deactivate) and
+   `delete`, `UserGroupMembersPgRepository.remove_member`,
+   `remove_user_from_all_groups` and `delete_all_for_group` raise
+   `ProtectedIdentityError`, which the app-wide handler answers `409`
+   `protected_identity` and audits as `identity.protected_refused`. The mark
+   protects the account's existence, not its authority or tokens: an admin can
+   still revoke its tokens, change its groups' grants or switch the feature off,
+   by design. Runbook:
+   [`docs/runbooks/protected-identity.md`](runbooks/protected-identity.md).
+
+DuckDB has no `kind` or `managed_by` column at all (frozen post-A3 schema):
+every admin service-account endpoint answers a typed `501
+requires_postgres_backend` there, guards 1–2 are provable no-ops (a service
+account cannot exist to be refused), and guard 4 is Postgres-only (the script
+exits 2 on that backend, so nothing can be protected there).
 
 ---
 
@@ -776,6 +883,8 @@ Effective Required = OR across grants. Any grant with `requirement='required'` w
 
 - **Auto-membership — the default** (since Wave 0): BOTH `required` and `available` grants are automatically in the user's stack — no subscription needed for visibility or server-side query authorization. `user_stack_subscriptions` keeps its schema but is reinterpreted: a row means "keep a local copy" (`agnes pull` downloads it), not "is in the stack". The `required → available` downgrade needs no fan-out — the resource stays in every granted user's stack, only the "always downloaded" guarantee relaxes to "downloaded once subscribed".
 - **Classic — explicit opt-out** (the original v49 "subscribe to add" model): effective stack = `required ∪ (subscribed ∩ available)`. A `user_stack_subscriptions` row means "is in the stack", and every member is downloaded by `agnes pull`. A `required → available` downgrade on `PUT /api/admin/grants/{id}` eagerly fans out subscription rows to the group's members (idempotent `subscribe_group_members`) so nobody silently loses the resource. **Symptom of running classic without realizing it:** a group member holding an `available` data-package grant gets 403 `table_not_in_stack` on the package's tables until they subscribe — check the flag (env, `instance.yaml`, or the `/admin/server-config` overlay) before suspecting a grant bug.
+
+**What reaches an analyst's `agnes pull`.** Auto-sync flows through data packages only; a per-table `resource_grants` row never puts a table in an analyst's manifest. To distribute a table, an admin adds it (`query_mode` `local` or `materialized`) to a data package and grants the package to one of the analyst's groups; the mode above then decides whether it is downloaded immediately or once subscribed. There is no per-user sync configuration.
 
 The flag flips behavior instantly; rows are interpreted, never rewritten. `marketplace_plugin` grants are mode-independent: they resolve via `resolve_user_marketplace` (`granted ∩ (subscribed ∪ required)`) off the separate opt-out `user_plugin_optouts` table, so a `required → available` downgrade there always eagerly fans out to keep every group member's served set from silently shrinking.
 

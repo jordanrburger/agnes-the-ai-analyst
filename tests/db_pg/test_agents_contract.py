@@ -173,6 +173,15 @@ def test_create_get_roundtrip(repo):
     assert row["memory_write_mode"] == "propose"
 
 
+def test_get_by_ids_returns_present_rows_only(repo):
+    repo.create(id="a1", owner_user_id="u1", name="A", slug="a")
+    repo.create(id="a2", owner_user_id="u1", name="B", slug="b")
+    found = repo.get_by_ids(["a1", "a2", "missing", "a1"])
+    assert sorted(found) == ["a1", "a2"]
+    assert found["a2"]["slug"] == "b"
+    assert repo.get_by_ids([]) == {}
+
+
 def test_slug_unique_per_owner(repo):
     repo.create(id="a1", owner_user_id="u1", name="A", slug="x")
     with pytest.raises(Exception):
@@ -187,6 +196,23 @@ def test_soft_delete_tombstones_slug(repo):
     assert repo.get_by_id("a1")["deleted_at"] is not None
     with pytest.raises(Exception):  # slug never reused
         repo.create(id="a2", owner_user_id="u1", name="B", slug="x")
+
+
+def test_transfer_owner_moves_the_agent_and_its_address(repo):
+    repo.create(id="a1", owner_user_id="u1", name="A", slug="x")
+    assert repo.transfer_owner("a1", from_user_id="u1", to_user_id="u2", slug="x-2") is True
+    row = repo.get_by_id("a1")
+    assert (row["owner_user_id"], row["slug"]) == ("u2", "x-2")
+    assert repo.get_by_slug("u2", "x-2")["id"] == "a1"
+    assert repo.get_by_slug("u1", "x") is None
+
+
+def test_transfer_owner_refuses_a_stale_owner_or_a_deleted_agent(repo):
+    repo.create(id="a1", owner_user_id="u1", name="A", slug="x")
+    assert repo.transfer_owner("a1", from_user_id="u9", to_user_id="u2", slug="x") is False
+    assert repo.get_by_id("a1")["owner_user_id"] == "u1"
+    repo.soft_delete("a1")
+    assert repo.transfer_owner("a1", from_user_id="u1", to_user_id="u2", slug="x") is False
 
 
 def test_get_or_create_default_idempotent(repo):
@@ -573,6 +599,16 @@ def test_granted_by_is_preserved_across_a_replace_for_unchanged_rows(pg_engine_a
     scope = {(r["item_type"], r["item_id"]): r["granted_by"] for r in repo.get_scope("a1")}
     assert scope[("data_package", "pkg1")] == "admin1"  # UNCHANGED — still admin-granted
     assert scope[("plugin", "p1")] == "owner1"  # genuinely new -> attributed to this writer
+
+
+def test_transfer_owner_hands_the_old_owners_scope_rows_to_the_new_owner(pg_engine_at_head, monkeypatch):
+    repo, _ = _make_pg_repo(pg_engine_at_head, monkeypatch)
+    repo.create(id="a1", owner_user_id="u1", name="A", slug="x")
+    repo.set_scope("a1", [("data_package", "pkg1")], granted_by="admin1")
+    repo.set_scope("a1", [("data_package", "pkg1"), ("plugin", "p1")], granted_by="u1")
+    assert repo.transfer_owner("a1", from_user_id="u1", to_user_id="u2", slug="x") is True
+    scope = {(r["item_type"], r["item_id"]): r["granted_by"] for r in repo.get_scope("a1")}
+    assert scope == {("data_package", "pkg1"): "admin1", ("plugin", "p1"): "u2"}
 
 
 def test_granted_by_is_dropped_on_duckdb(tmp_path):

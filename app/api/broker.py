@@ -63,6 +63,7 @@ from app.api.broker_vertex import (
     vertex_upstream_base,
 )
 from app.auth.access import mint_agent_session_jwt, mint_co_session_jwt, require_admin
+from app.auth.data_app_viewer import is_data_app_collaborator
 from app.auth.dependencies import require_session_token
 from app.auth.jwt import create_access_token
 from app.auth.pat_resolver import ADMIN_GATE_CLOSED_CLAIM
@@ -77,6 +78,7 @@ from src.observability.llm_record import LlmCallRecord, build_record
 from src.observability.otlp_scrub import OtlpBatchUndecodable, empty_export_response, scrub_logs, scrub_traces
 from src.agent_action_policy import is_action_mode_session
 from src.agent_scope_intersection import agent_is_passthrough
+from src.audit_context import broker_replay
 from src.audit_helpers import log_safe
 from src.repositories import (
     access_token_repo,
@@ -560,6 +562,17 @@ def require_broker_ticket(request: Request) -> Dict[str, Any]:
     row = ticket_repo().resolve(token)
     if row is None:
         raise HTTPException(status_code=401, detail="invalid_or_expired_ticket")
+    from app.chat import channel_turns
+
+    refusal = channel_turns.gate_broker_ticket(row)
+    if refusal is not None:
+        raise HTTPException(status_code=401, detail=refusal)
+    from app.auth.run_identity import AGENT_PAUSED, TASK_YIELDED, session_agent_is_paused, session_run_is_yielded
+
+    if session_agent_is_paused(row.get("session_id")):
+        raise HTTPException(status_code=403, detail=AGENT_PAUSED)
+    if session_run_is_yielded(row.get("session_id")):
+        raise HTTPException(status_code=403, detail=TASK_YIELDED)
     return row
 
 
@@ -635,6 +648,13 @@ def _mint_identity_jwt(session_id: str, *, admin_gate_closed: bool = True) -> st
     session = chat_session_repo().get_session(session_id)
     if session is None:
         raise HTTPException(status_code=401, detail="ticket_session_not_found")
+    if getattr(session, "channel_thread_id", None):
+        from app.chat import channel_turns
+
+        seat_token = channel_turns.mint_seat_identity_jwt(session_id)
+        if seat_token is None:
+            raise HTTPException(status_code=401, detail="channel_turn_not_running")
+        return seat_token
     if getattr(session, "is_co_session", False):
         return mint_co_session_jwt(session_id)
     agent_id = getattr(session, "agent_id", None)
@@ -676,6 +696,34 @@ def _mint_identity_jwt(session_id: str, *, admin_gate_closed: bool = True) -> st
     return create_access_token(user_id=user["id"], email=user["email"], extra_claims=extra_claims)
 
 
+class _BrokerReplayApp:
+    def __init__(self, app: Any, session_id: str) -> None:
+        self.app = app
+        self.session_id = session_id
+
+    async def __call__(self, scope, receive, send) -> None:
+        with broker_replay(self.session_id):
+            await self.app(scope, receive, send)
+
+
+def _replay_actor_user_id(session_id: str | None, session: Any = None) -> str | None:
+    try:
+        if session is None and session_id:
+            session = chat_session_repo().get_session(session_id)
+        if session is None:
+            return None
+        if getattr(session, "channel_thread_id", None):
+            from app.chat import channel_turns
+
+            actor = channel_turns.running_turn_actor(session.id)
+            return str(actor["id"]) if actor else None
+        user = users_repo().get_by_email(session.user_email)
+        return str(user["id"]) if user else None
+    except Exception:
+        logger.warning("broker audit actor lookup failed for session %s", session_id, exc_info=True)
+        return None
+
+
 async def _replay(request: Request, row: Dict[str, Any], body: Dict[str, Any]) -> httpx.Response:
     """Replay a ``{method, path, body}`` request in-process under a freshly
     minted session JWT for the ticket's resolved identity.
@@ -695,15 +743,13 @@ async def _replay(request: Request, row: Dict[str, Any], body: Dict[str, Any]) -
     try:
         target = _normalize_broker_path(body.get("path"))
     except HTTPException:
-        try:
-            audit_repo().log(
-                action="broker_path_rejected",
-                params={"raw_path": str(body.get("path"))[:200], "session_id": row.get("session_id")},
-                result="denied",
-                client_kind="broker",
-            )
-        except Exception:
-            pass
+        log_safe(
+            user_id=await asyncio.to_thread(_replay_actor_user_id, row.get("session_id")),
+            action="broker_path_rejected",
+            params={"raw_path": str(body.get("path"))[:200], "session_id": row.get("session_id")},
+            result="denied",
+            client_kind="broker",
+        )
         raise
 
     # The gate decides on the SAME canonical path the dispatch will use
@@ -715,6 +761,7 @@ async def _replay(request: Request, row: Dict[str, Any], body: Dict[str, Any]) -
         row.get("scope") == "mcp" and method in ("GET", "POST") and _ACTION_MODE_PATH.match(match_path)
     ):
         log_safe(
+            user_id=await asyncio.to_thread(_replay_actor_user_id, row.get("session_id"), session_row),
             action="broker_action_mode_path_rejected",
             params={"path": match_path, "method": method, "session_id": row.get("session_id")},
             result="denied",
@@ -737,6 +784,7 @@ async def _replay(request: Request, row: Dict[str, Any], body: Dict[str, Any]) -
     # review on this PR).
     if _route_requires_session_token(request.app, method, match_path):
         log_safe(
+            user_id=await asyncio.to_thread(_replay_actor_user_id, row.get("session_id"), session_row),
             action="broker_session_route_rejected",
             params={"path": match_path, "method": method, "session_id": row.get("session_id")},
             result="denied",
@@ -747,38 +795,38 @@ async def _replay(request: Request, row: Dict[str, Any], body: Dict[str, Any]) -
     is_admin_route = match_path.startswith(_ADMIN_PATH_PREFIX) or _route_requires_admin(request.app, method, match_path)
     admin_read_allowed = method in _ADMIN_READ_METHODS and row.get("scope") == "main" and _broker_admin_reads_enabled()
     if is_admin_route and not admin_read_allowed:
-        try:
-            audit_repo().log(
-                action="broker_admin_route_rejected",
-                params={"path": match_path, "method": method, "session_id": row.get("session_id")},
-                result="denied",
-                client_kind="broker",
-            )
-        except Exception:
-            pass
+        log_safe(
+            user_id=await asyncio.to_thread(_replay_actor_user_id, row.get("session_id"), session_row),
+            action="broker_admin_route_rejected",
+            params={"path": match_path, "method": method, "session_id": row.get("session_id")},
+            result="denied",
+            client_kind="broker",
+        )
         raise HTTPException(status_code=403, detail="admin_mutations_require_interactive_auth")
-    if is_admin_route:
-        # Allowed read — keep the same audit trail the deny path has, so an
-        # operator can see exactly which admin surfaces a sandbox session read.
-        try:
-            audit_repo().log(
-                action="broker_admin_read_replayed",
-                params={"path": match_path, "method": method, "session_id": row.get("session_id")},
-                result="success",
-                client_kind="broker",
-            )
-        except Exception:
-            pass
 
     jwt_token = _mint_identity_jwt(row["session_id"], admin_gate_closed=not is_admin_route)
-    transport = httpx.ASGITransport(app=request.app)
+    transport = httpx.ASGITransport(app=_BrokerReplayApp(request.app, row["session_id"]))
     async with httpx.AsyncClient(transport=transport, base_url="http://broker-replay") as client:
-        return await client.request(
+        resp = await client.request(
             method,
             target,
             headers={"Authorization": f"Bearer {jwt_token}"},
             json=body.get("body"),
         )
+    if is_admin_route:
+        log_safe(
+            user_id=await asyncio.to_thread(_replay_actor_user_id, row.get("session_id"), session_row),
+            action="broker_admin_read_replayed",
+            params={
+                "path": match_path,
+                "method": method,
+                "session_id": row.get("session_id"),
+                "status": resp.status_code,
+            },
+            result="success" if resp.status_code < 400 else "denied",
+            client_kind="broker",
+        )
+    return resp
 
 
 def _to_response(resp: httpx.Response, extra_headers: Optional[Dict[str, str]] = None) -> Response:
@@ -854,6 +902,11 @@ def _agent_and_caller_for_ticket(
         # None`). Return before the user lookup so an agent-less session
         # costs exactly what it did before this feature existed.
         return None, None
+    if getattr(session, "channel_thread_id", None):
+        from app.chat import channel_turns
+
+        actor = channel_turns.running_turn_actor(session_id)
+        return agent_row, (actor["id"] if actor else None)
     caller = users_repo().get_by_email(session.user_email)
     caller_user_id = caller["id"] if caller else None
     return agent_row, caller_user_id
@@ -891,10 +944,10 @@ async def agnes_foundation(request: Request, row: Dict[str, Any] = Depends(requi
         raise HTTPException(status_code=403, detail="action_mode_path_forbidden")
     if not foundation_mcp_enabled():
         raise HTTPException(status_code=404, detail="foundation_mcp_disabled")
-    from app.api import kai as kai_host
+    from app.api import sandbox_foundation
 
-    token = await asyncio.to_thread(kai_host._mint_mcp_access_token, row["session_id"], native_sandbox=True)
-    return await kai_host._forward_mcp_request(request, token)
+    token = await asyncio.to_thread(sandbox_foundation._mint_mcp_access_token, row["session_id"], native_sandbox=True)
+    return await sandbox_foundation._forward_mcp_request(request, token)
 
 
 # Sandboxed data-apps authoring is confined to this prefix — the ticket's
@@ -991,7 +1044,7 @@ async def data_apps_git_broker(
     app_row = data_apps_repo().get_by_slug(slug)
     if app_row is None:
         raise HTTPException(status_code=404, detail="data_app_not_found")
-    if app_row.get("owner_user_id") != user["id"]:
+    if not (app_row.get("owner_user_id") == user["id"] or is_data_app_collaborator(user["id"], app_row)):
         try:
             audit_repo().log(
                 action="broker_data_apps_git_rejected",

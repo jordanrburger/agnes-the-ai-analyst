@@ -66,7 +66,7 @@ labels each member with its source:
 To make someone an admin, add them to the **Admin** group.
 
 An admin can also name one Okta or Microsoft Entra ID group, by its group ID,
-as the admin group on [Server configuration](/admin/server-config). Everyone in
+as the admin group on [Instance settings](/admin/server-config). Everyone in
 that group is then in **Admin** too, labelled as synced from that directory,
 and leaves it when they leave the group, within about 15 minutes. Access will
 not remove that membership; change the group in the directory instead. Keep at
@@ -77,8 +77,13 @@ back in.
 
 A grant gives one group one resource. Resources include data packages,
 Library collections, knowledge (memory) domains, marketplace plugins, MCP
-tools and more. On [Access](/admin/access), pick a group to see who it
-reaches and what it can use, and add or remove grants there.
+tools and more. On [Access](/admin/access), groups are listed beside the
+open group: pick one to see its members and what it can use, add people (or
+invite someone who has no account yet), change a grant's tier, revoke it, or
+use **Grant access** to give the group more. To start from
+the resource instead, open [Access by resource](/admin/access/resources): it
+lists everything that can be granted with the groups that hold it. Open one to
+change a group's tier, revoke a grant or share it with more groups.
 
 Tables are shared through **data packages**, not one at a time. A table that
 is in no package reaches no analyst. Put it in a package and grant the
@@ -110,17 +115,19 @@ If any of a person's grants is Automatic, Automatic wins.
 
 ## Check before you tell someone: Simulate a person
 
-Open [Access in simulate mode](/admin/access?lens=simulate) and pick a
-person. {{ brand }} walks their groups, the grants those groups hold and
-each tier. It shows exactly what they get and names what is **not** shared
-with them. This is the fastest way to answer "why can't Maria see the
+Open [People](/admin/users) and pick the person. Their page walks their
+groups, the grants those groups hold and each tier (**Effective access** and
+**What their Library shows**). It shows exactly what they get and names what
+is **not** shared with them. This is the fastest way to answer "why can't Maria see the
 revenue package?"
 
 To go one step further, **View a page as them** opens {{ brand }} with that
 person's access, read-only, behind a banner with an exit button. Admin
 powers are switched off while you view, and every change is refused. It
 shows their Library, catalog and empty states exactly as they see them.
-Starting and stopping the view is recorded in the [Audit log](/admin/activity).
+Starting and stopping the view is recorded in the [Audit log](/admin/activity),
+and so is each of the person's own records you open while viewing (their
+conversations, uploads, profile and the like), under your name.
 
 ## Row and column access policies
 
@@ -162,6 +169,10 @@ their effective access and their access tokens, so you can offboard someone
 from one place. The same page lets you correct the person's display name.
 Accounts are deactivated from [People](/admin/users). To review personal
 access tokens across the whole instance, open [Tokens](/admin/tokens).
+A service account that {{ brand }}'s operator has protected cannot be
+deactivated, deleted or removed from a group from here: the change is refused
+as a protected identity. Its tokens and what its groups grant stay yours to
+change. Ask your operator if the account has to go.
 Memberships synced from your directory are removed at the source, as
 described above.
 
@@ -177,11 +188,23 @@ agnes admin data-package list                     # find the package id
 agnes admin grant create finance data_package <package-id> --requirement required
 agnes admin grant list --group finance
 agnes admin grant delete <grant-id>
+agnes admin grant batch grants.json               # several grants and revokes at once
 
 agnes admin set-name alice@example.com "Alice Novak"   # correct a display name
 
 agnes admin table-policy show <table>
 agnes admin table-policy preview <table> --as alice@example.com
+```
+
+`grant batch` applies a list of changes all together or not at all: if any item is
+refused, nothing changes and every refused item is listed with the reason. The file
+is a JSON list:
+
+```
+[
+  {"op": "create", "group_id": "<group-id>", "resource_type": "data_package", "resource_id": "<package-id>"},
+  {"op": "delete", "grant_id": "<grant-id>"}
+]
 ```
 
 `--requirement required` is **Automatic**. Leave it out for **Optional**.
@@ -204,9 +227,9 @@ only through the grants of your other groups.
   on their own.
 - **Keep Admin small.** Admins bypass every grant and see every table.
   An admin can pause their own admin mode from their
-  [Profile](/me/profile) to avoid using admin powers by accident.
+  [Access settings](/settings/access#admin-mode) to avoid using admin powers by accident.
 - **Simulate before you promise.** Run [Simulate a
-  person](/admin/access?lens=simulate) before you tell anyone they have
+  person](/admin/users) before you tell anyone they have
   access, and again when they report that something is missing.
 - **Give policied tables their own package.** Share it only with the groups
   the policy is written for. Then someone outside those groups is refused

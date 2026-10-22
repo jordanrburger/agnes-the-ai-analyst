@@ -43,14 +43,17 @@ apply to this diff and say so.
 
 ### 2. Customer-specific content in shipped files
 
-Per `CLAUDE.md § Project conventions > Customer-specific content stays out of
-what ships`, the repository is private: references to Keboola's own private
+Per `CONTRIBUTING.md` → [Shipped content](../../CONTRIBUTING.md#shipped-content),
+the repository is private: references to Keboola's own private
 repositories (`keboola/agnes-fleet`, the infra repos) and to Linear issues are
 fine anywhere — never flag them. What must stay clean is everything the Docker
 image carries to every customer: every path `.dockerignore` does not exclude —
 code, comments, config defaults, templates, and root files such as `README.md`,
-`CLAUDE.md`, `CHANGELOG.md` and `changelog.d/` fragments. `docs/`, `dev_docs/`,
-`.claude/`, `infra/`, `tests/` and `.github/` do not ship, so the greps below skip them;
+`CLAUDE.md`, `CHANGELOG.md` and `changelog.d/` fragments, plus the three
+`docs/` paths `.dockerignore` re-includes (`docs/api-reference.md`,
+`docs/curated-marketplace-format.md`, `docs/examples/design-systems/`). The rest
+of `docs/`, and `dev_docs/`, `.claude/`, `infra/`, `tests/` and `.github/`, do
+not ship, so the greps below skip them;
 read their diff instead and flag only a secret or a real customer instance slug
 (it should read `<instance>`).
 
@@ -59,8 +62,8 @@ operator's `CLAUDE.local.md`** (gitignored, never shipped):
 
     # Both greps below scan only ADDED lines (`-U0` plus a plain-BRE `^+` filter), so a
     # PR that removes a token is not flagged for the line it deleted; and only
-    # shipped paths — the pathspec excludes every tracked path .dockerignore
-    # excludes. Keep it literal: an unquoted variable would not word-split
+    # shipped paths — the first pathspec excludes every tracked path
+    # .dockerignore excludes, the second adds back the docs it re-includes. Keep it literal: an unquoted variable would not word-split
     # under zsh.
 
     # 1. Extract the token alternation from CLAUDE.local.md if present.
@@ -72,7 +75,8 @@ operator's `CLAUDE.local.md`** (gitignored, never shipped):
     # 2. Pattern-match the added lines. This agent file, which lists the
     #    regex literal, is already outside the pathspec (.claude/ does not ship).
     if [ -n "$tokens" ]; then
-        git diff -U0 <base>...HEAD -- . ':(exclude)docs' ':(exclude)dev_docs' ':(exclude).claude' ':(exclude)infra' ':(exclude)tests' ':(exclude).github' \
+        { git diff -U0 <base>...HEAD -- . ':(exclude)docs' ':(exclude)dev_docs' ':(exclude).claude' ':(exclude)infra' ':(exclude)tests' ':(exclude).github'
+          git diff -U0 <base>...HEAD -- docs/api-reference.md docs/curated-marketplace-format.md docs/examples/design-systems; } \
             | grep '^+' | grep -v '^+++' \
             | grep -i -E "$tokens"
     fi
@@ -81,7 +85,8 @@ operator's `CLAUDE.local.md`** (gitignored, never shipped):
     #    operator's list — these are always wrong in a shipped file:
     #    cloud project IDs (`prj-…`, `gcp-…`), internal hostnames
     #    (`*.corp`, `*.internal`), specific SA emails.
-    git diff -U0 <base>...HEAD -- . ':(exclude)docs' ':(exclude)dev_docs' ':(exclude).claude' ':(exclude)infra' ':(exclude)tests' ':(exclude).github' \
+    { git diff -U0 <base>...HEAD -- . ':(exclude)docs' ':(exclude)dev_docs' ':(exclude).claude' ':(exclude)infra' ':(exclude)tests' ':(exclude).github'
+          git diff -U0 <base>...HEAD -- docs/api-reference.md docs/curated-marketplace-format.md docs/examples/design-systems; } \
         | grep '^+' | grep -v '^+++' \
         | grep -i -E 'prj-[a-z0-9-]+|gcp-[a-z0-9-]+|\.internal[: /]|\.corp[: /]|[a-z0-9._-]+\.iam\.gserviceaccount\.com'
 
@@ -93,8 +98,8 @@ gitignored `CLAUDE.local.md` instead of inlining it here.
 
 ### 3. AI attribution
 
-Two forms are ACCEPTED anywhere (`CLAUDE.md` → *Git commits & pull
-requests*) — the agent tooling appends them and `main` already carries
+Two forms are ACCEPTED anywhere (`CONTRIBUTING.md` →
+[Commits and attribution](../../CONTRIBUTING.md#commits-and-attribution)) — the agent tooling appends them and `main` already carries
 them, so never report them:
 
 - the `Co-Authored-By: Claude …` commit trailer,
@@ -182,18 +187,18 @@ say so if the diff touches none of these surfaces.
 ### 7. Release-cut implication
 
 Invoke `Skill(agnes-release-process)`. The version bump + CHANGELOG rename
-are no longer a feature PR's job — they are cut once a day by
+are no longer a feature PR's job — they are cut on demand by
 `.github/workflows/daily-cut.yml` into a dedicated PR labeled `release-cut`.
 Check: does this diff touch `pyproject.toml`'s `version`, `server.json`'s
 `version`, or rename `## [Unreleased]` to a version heading? If yes AND this
 PR is not itself the `release-cut` PR, that is Missing — the `changelog.d/`
 fragment is enough; drop the version-bump/rename hunks and let the
-daily cut PR pick them up. If the PR IS the `release-cut` PR (or an
+cut PR pick them up. If the PR IS the `release-cut` PR (or an
 explicit emergency/milestone cut a human asked for), Done.
 
 ### 8. No comments in code
 
-`CLAUDE.md` → *No comments in code*. Added or changed lines carry no
+`CONTRIBUTING.md` → *No comments in code*. Added or changed lines carry no
 comments in any language, tests included; the why belongs in the PR body.
 
     git diff -U0 <base>...HEAD -- '*.py' '*.ts' '*.tsx' '*.js' '*.mjs' '*.sh' '*.sql' '*.tf' '*.yml' '*.yaml' '*.toml' '*.css' '*.html' 'Dockerfile*' \
@@ -213,7 +218,7 @@ reworded.
 
 ### 9. Cloud-provider dependency (on-prem parity)
 
-`CLAUDE.md` → *Cloud-agnostic by default — on-prem parity*.
+`CONTRIBUTING.md` → *Cloud-agnostic by default — on-prem parity*.
 
     git diff -U0 <base>...HEAD -- . ':(exclude)connectors' ':(exclude)infra' ':(exclude)tests' ':(exclude)docs' ':(exclude).claude' \
         | grep '^+' | grep -v '^+++' \
@@ -230,7 +235,7 @@ document's Appendix A is a Warning.
 
 ### 10. Configuration values and secrets
 
-`CLAUDE.md` → *New configuration values and secrets*.
+`docs/CONFIGURATION.md` → *Adding a configuration value or secret*.
 
     git diff -U0 <base>...HEAD -- app src services connectors config infra \
         | grep '^+' | grep -v '^+++' \
@@ -315,7 +320,7 @@ does, and `python3 scripts/c4.py show <id>` prints one:
 
 ### 13. Test policy
 
-`CLAUDE.md` → *Tests are the exception, not the default*. A missing test is
+`CONTRIBUTING.md` → *Tests are the exception, not the default*. A missing test is
 never a finding.
 
     git diff --name-only --diff-filter=A <base>...HEAD -- tests connectors web \
@@ -356,6 +361,26 @@ each principle the diff's UI touches.
   to one picker, and no principle covers it. Suggest `Skill(agnes-ux-principles)`.
 - **Done:** the diff honours every accepted principle it touches, or touches no UI.
 
+### 15. New features ship behind a rollout switch (BLOCKING)
+
+`CONTRIBUTING.md` → *New features ship behind a rollout switch*. A feature is
+something a user, admin or agent can newly see or use, or a changed behaviour
+of an existing capability; bug and security fixes, copy, refactors, tooling,
+tests, docs and behaviour-neutral performance changes are not. When in doubt
+it is a feature.
+
+    git diff -U0 <base>...HEAD -- app src cli connectors services web/pages web/src/routes \
+        | grep '^+' | grep -v '^+++' \
+        | grep -nE '@router\.(get|post|put|patch|delete)\(|@app\.(get|post|put|patch|delete)\(|@mcp\.tool|FOUNDATION_TOOL_NAMES|@app\.command|typer\.Typer\(|"legacy": false|Switch\(|switch_value\('
+
+Report as Missing, severity BLOCKING, when the diff adds a route, page record,
+CLI command, MCP tool, agent behaviour, integration or user-visible job and
+adds no `Switch` and references no existing one through `switch_value(...)` on
+that path. Also Missing: a new `Switch` with `purpose="rollout"` that has no
+`issue` or no `introduced`, is `default=True` without `default_on_since`, or
+gates only the UI while the API, CLI or MCP path stays reachable. Done when the
+diff is not a feature (say which not-a-feature kind) or the path is gated.
+
 ## Output format
 
 Markdown, one section per check, three-line max per finding:
@@ -373,4 +398,4 @@ End with a one-line verdict: `OVERALL: ready / needs fixes`.
 - Do not edit files.
 - Do not run tests.
 - Do not call `gh pr merge` or push branches.
-- Do not invent rules that are not in `CLAUDE.md` or the `agnes-release-process` skill.
+- Do not invent rules that are not in `CLAUDE.md`, `CONTRIBUTING.md` or the `agnes-release-process` skill.

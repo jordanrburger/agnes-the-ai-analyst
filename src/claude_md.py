@@ -255,6 +255,16 @@ def _user_memory_enabled() -> bool:
         return False
 
 
+def _company_decisions_enabled() -> bool:
+    try:
+        from src.company_decisions.delivery import delivery_active
+
+        return delivery_active()
+    except Exception:
+        logger.exception("CLAUDE.md render: company decisions availability could not be resolved; leaving it out")
+        return False
+
+
 def _graph_enabled() -> bool:
     """True iff this instance has the `graph` feature switched on.
 
@@ -485,6 +495,7 @@ def build_claude_md_context(
         "has_cli": has_cli,
         "data_overview": {"shipped": bool(data_overview)},
         "user_memory": {"enabled": _user_memory_enabled()},
+        "company_decisions": {"enabled": _company_decisions_enabled()},
         # The inline icon vocabulary the chat UI renders (#1503) — the
         # template's "Icons — never emoji" rule lists exactly these names, so
         # the model is only ever told about icons that actually render.

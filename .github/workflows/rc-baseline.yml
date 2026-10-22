@@ -1,16 +1,7 @@
 name: RC baseline
 
-run-name: ${{ github.event_name == 'workflow_dispatch' && format('RC baseline night={0}', inputs.night) || 'RC baseline (scheduled)' }}
-
 on:
-  schedule:
-    - cron: "7,27,47 20-22 * * *"
   workflow_dispatch:
-    inputs:
-      night:
-        description: "The night this baseline is for, YYYY-MM-DD (the date of its morning)"
-        type: string
-        required: true
 
 permissions:
   contents: read
@@ -20,8 +11,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  RC_WINDOW: "22:00-23:59"
   RC_TEST_TIMEOUT_MINUTES: "120"
+  RC_PURGE_TIMEOUT_MINUTES: "10"
   RC_PYTEST_MARKERS: remote and not codex
   RC_LLM: "1"
   RC_UI_BROWSERS: chromium,firefox,webkit
@@ -32,45 +23,8 @@ env:
   RESULTS: rc-results
 
 jobs:
-  gate:
-    name: Clock gate
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      actions: read
-    outputs:
-      run: ${{ steps.clock.outputs.run || steps.manual.outputs.run }}
-      night: ${{ steps.clock.outputs.night || steps.manual.outputs.night }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Ask the clock gate
-        id: clock
-        if: github.event_name == 'schedule'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/rc/clock_gate.py --window "${RC_WINDOW}" --workflow rc-baseline.yml
-
-      - name: Take the night from the dispatch
-        id: manual
-        if: github.event_name == 'workflow_dispatch'
-        env:
-          NIGHT: ${{ inputs.night }}
-        run: |
-          set -euo pipefail
-          python3 scripts/rc/night_inputs.py --night "${NIGHT}"
-          {
-            echo "night=${NIGHT}"
-            echo "run=true"
-          } >> "${GITHUB_OUTPUT}"
-
   tests:
     name: Run tests/remote on qa-baseline
-    needs: gate
-    if: needs.gate.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 150
     permissions:
@@ -129,6 +83,18 @@ jobs:
           pytest tests/remote -m "${RC_PYTEST_MARKERS}" -p no:cacheprovider \
             --junitxml="${RESULTS}/junit.xml" || code=$?
           echo "exit=${code}" >> "${GITHUB_OUTPUT}"
+
+      - name: Remove what the run left on the instance
+        if: always() && steps.pytest.outcome != 'skipped'
+        continue-on-error: true
+        timeout-minutes: ${{ fromJSON(env.RC_PURGE_TIMEOUT_MINUTES) }}
+        env:
+          AGNES_RC_URL: ${{ vars.RC_BASELINE_URL }}
+          AGNES_RC_TOKEN: ${{ secrets.RC_BASELINE_ADMIN_PAT }}
+          AGNES_RC_RUN_ID: gh-${{ github.run_id }}-${{ github.run_attempt }}-baseline
+        run: |
+          set -euo pipefail
+          python -m tests.remote._purge || { echo "::warning::the purge left objects of ${AGNES_RC_RUN_ID} on the instance"; exit 1; }
 
       - name: Scan the report for secrets
         id: scan

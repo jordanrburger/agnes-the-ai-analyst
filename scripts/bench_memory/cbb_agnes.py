@@ -277,9 +277,15 @@ class Driver:
             for job in self.call("GET", "/api/jobs", params={"kind": CHECK_JOB, "status": status})["jobs"]
         ]
 
+    def _job_status(self, job_id: str) -> str | None:
+        try:
+            return str(self.call("GET", f"/api/jobs/{job_id}")["job"]["status"])
+        except httpx.TransportError:
+            return None
+
     def _wait_job(self, job_id: str, deadline: float) -> None:
         while time.monotonic() < deadline:
-            if self.call("GET", f"/api/jobs/{job_id}")["job"]["status"] in JOB_TERMINAL:
+            if self._job_status(job_id) in JOB_TERMINAL:
                 return
             time.sleep(10)
 
@@ -330,7 +336,7 @@ class Driver:
         return {str(g.get("key")): float(g.get("cost_usd") or 0) for g in body.get("groups", [])}
 
 
-def capture_status(thread_id: str) -> str | None:
+def capture_status(thread_id: str, *, source: str = "analyst") -> str | None:
     import sqlalchemy as sa
 
     from src.db_pg import get_engine
@@ -339,7 +345,7 @@ def capture_status(thread_id: str) -> str | None:
 
     table = MemorySignalCapture.__table__
     stmt = sa.select(table.c.status).where(
-        table.c.source == "analyst",
+        table.c.source == source,
         table.c.thread_id == thread_id,
         table.c.prompt_version == SIGNALS_PROMPT_VERSION,
     )

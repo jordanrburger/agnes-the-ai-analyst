@@ -19,6 +19,15 @@ but has no scheduler row of its own — it is enqueued from the Jira webhook
 path (`connectors/jira/service.py::trigger_incremental_transform`), not on a
 cadence, so it doesn't appear in `build_jobs()`.
 
+`session-taxonomy-name` (taxonomy design 2026-10-14, slice SA2-3) is a
+`queued` kind with no scheduler row either: `run_fit` enqueues it once per
+completed run, keyed `session-taxonomy-name:<run id>`. It names new and drifted
+Conversation Topics and places them under Conversation Categories and Themes,
+waits while the embedding backfill is draining, and skips a run that is no
+longer active. LIGHT lane, heartbeat-protected lease, `retry_in_seconds=None`
+(the next fit enqueues naming again). Logic in
+`app/worker/kinds_session_taxonomy.py`.
+
 `session-topics-fit` (design 2026-09-16) is likewise a `queued` kind with no
 scheduler row of its own — it is job-chained off the `session-topics-assign`
 row below (`app/worker/kinds_session_topics.py::run_assign` enqueues it under
@@ -67,6 +76,8 @@ doesn't appear in `build_jobs()` either.
 | `data-app-tables-compact` | `POST /api/data-apps/compact-tables` | stays-HTTP | Data-apps write-back path, Task G — merges each declared app-owned table's parquet parts older than `tables_compact_after_hours` into one new `compact-*` part (`src/data_apps/tables_store.py::compact_parts`), skipping an oversized table (`tables_compact_max_bytes`) or one whose lock a concurrent append already holds, rather than blocking. Not yet migrated to the job queue — same `require_admin`/scheduler-bearer shape as `data-app-idle-reaper`. Fixed `daily 06:15`, not an interval env var. |
 
 `chat-upload-pdf-convert` is a queued LIGHT kind with no scheduler row; the chat delivery path enqueues it, idempotency-keyed per upload file version (`chat-pdf:{upload_id}:{size}:{mtime_ns}`), when an upload too large for a running session cannot be read as text or has a convertible Office format with no text reader. It renders the document to PDF with LibreOffice beside the original under `chat.pdf_conversion` limits and records the result in `chat_upload_conversions` (Postgres-only).
+
+`private-session-batch-purge` (session telemetry) is a queued LIGHT kind with no scheduler row; `PUT /api/upload/private-sessions/{session_id}` queues it after a mark commits; a repeated mark does not queue a second job while one is still queued. It takes one instance-wide session-level advisory slot, so only one purge runs at a time, and works in short transactions: it reads the last finished purge and a watermark; deletes the caller's own legacy batches (no `session_refs`) by text match; finds the batches that reference the caller's session rows without locking any session row; and then deletes the found batches in chunks of up to 500 from one partition (day), each chunk in its own transaction that locks those rows `FOR SHARE NOWAIT`, checks they are unchanged and runs one delete by primary key, so the rows are held for at most one statement, with `statement_timeout` set, after the row locks are taken, to twice the `lock_timeout`; the last finished purge is recorded only after every chunk. The legacy delete and the reference search can run for a long time on a large table (the search especially when migration 0369 skipped the index), but neither holds a session row; `session_telemetry.purge_lock_timeout_seconds` bounds lock waits, not how long a scan runs. A busy slot, an ownership change, or a lock error (`lock_timeout` past `session_telemetry.purge_lock_timeout_seconds`, or `NOWAIT`) defers the job by 60 s without using up an attempt; a delete that hits its `statement_timeout` (twice that setting), even while it is waiting for a lock, and any other error, use up an attempt and retry after 5 min, up to 10 attempts. A job that ends `failed` is not retried by the client, which already recorded the mark as sent: an operator re-queues it (the failed row's `payload_json` is a valid payload for a new job of the same kind), otherwise the batches stay until the seven-day retention. Lease 30 min.
 
 `client-session-projection` (session telemetry) is a queued LIGHT kind with no scheduler row; it is queued by `POST /api/otlp/v1/{signal}` after a request changes a session, by the identity assign/unassign routes, and by the usage reprocess. At most one queued job exists per session and a new one is never deduped against a running one, so telemetry arriving during a run gets a fresh job 30 s later.
 

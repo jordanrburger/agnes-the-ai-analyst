@@ -39,6 +39,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
+from app.api.admin_session_taxonomy_health import hierarchy_enabled, refuse_unless_hierarchy
 from app.auth.access import require_admin
 from app.instance_config import (
     get_memory_config,
@@ -57,8 +58,6 @@ from src.repositories import (
 )
 from src.scheduler import format_duration_minutes
 from src.session_analysis.extract import (
-    MAX_RESPONSE_TOKENS,
-    SIGNALS_MAX_RESPONSE_TOKENS,
     extract_facets,
     parse_provider_refusal,
 )
@@ -87,13 +86,27 @@ class DailyTrendRow(BaseModel):
     succeeded: int
 
 
-class CategoryRow(BaseModel):
-    task_category: str | None
+class Breakdown(BaseModel):
     total: int
     succeeded: int
     tokens: int
     cost: float
     tool_errors: int
+
+
+class ThemeRow(Breakdown):
+    theme_id: str | None
+    theme_name: str | None
+
+
+class CategoryRow(ThemeRow):
+    category_id: str | None
+    category_name: str | None
+
+
+class TaxonomyAvailability(BaseModel):
+    available: bool
+    reason: str | None
 
 
 class FailureTypeRow(BaseModel):
@@ -121,13 +134,15 @@ class SessionAnalysisSummary(BaseModel):
     technical_failures: int
     behavioral_failures: int
     probes: int
+    taxonomy: TaxonomyAvailability
+    by_theme: list[ThemeRow]
     by_category: list[CategoryRow]
     by_failure_type: list[FailureTypeRow]
     by_sentiment: list[SentimentRow]
     by_source: list[SourceRow]
 
 
-FacetFlag = Literal["low_confidence", "contradiction", "uncategorised", "unlabelled"]
+FacetFlag = Literal["low_confidence", "contradiction", "unplaced", "unlabelled"]
 
 
 class FacetRow(BaseModel):
@@ -155,7 +170,13 @@ class FacetRow(BaseModel):
     is_probe: bool = False
     task_summary: str | None = None
     task_label: str | None = None
-    task_category: str | None = None
+    placement: str | None = None
+    topic_id: str | None = None
+    topic_name: str | None = None
+    category_id: str | None = None
+    category_name: str | None = None
+    theme_id: str | None = None
+    theme_name: str | None = None
     outcome_type: str | None = None
     improvement_suggestion: str | None = None
     conversation_completed: bool = False
@@ -196,11 +217,12 @@ class SessionAnalysisAudit(BaseModel):
     total: int
     low_confidence: int
     contradictions: int
-    uncategorised: int
+    unplaced: int
     unlabelled: int
     verdict_only: int
     flagged: int
     low_confidence_below: float
+    taxonomy: TaxonomyAvailability
 
 
 class ToolUsageRow(BaseModel):
@@ -237,6 +259,7 @@ class SessionAnalysisStatus(BaseModel):
     analyzed_count: int
     last_analyst_run: str | None
     last_failure: FacetsFailure | None
+    hierarchy: bool = False
 
 
 class RunCorpusDetail(BaseModel):
@@ -344,7 +367,6 @@ class TopicConversation(BaseModel):
     assigned_by: str | None = None
     task_label: str | None = None
     task_summary: str | None = None
-    task_category: str | None = None
     task_succeeded: bool | None = None
     conversation_start: datetime | None = None
 
@@ -369,10 +391,6 @@ class RefitResult(BaseModel):
 #: under-quoted a real backlog by ~10% ($0.00441 actual against $0.004
 #: quoted) — wrong in the direction that matters.
 #:
-#: Output is a TRUE bound: `MAX_RESPONSE_TOKENS` is the cap the extractor
-#: passes to the model, so no single response can be priced short. Taken from
-#: that constant rather than restated, so the two cannot drift apart.
-#:
 #: Input is EMPIRICAL and deliberately above the measured ceiling, not a
 #: proven bound — `MAX_TRANSCRIPT_CHARS` caps characters, and chars-to-tokens
 #: has no fixed ratio, so token-dense content can sit higher than anything
@@ -382,9 +400,9 @@ class RefitResult(BaseModel):
 #: max, with short conversations around 1236. Re-measure rather than re-guess
 #: if `MAX_TRANSCRIPT_CHARS` or the prompt scaffolding changes.
 _EST_INPUT_TOKENS = 3000
-_EST_OUTPUT_TOKENS = MAX_RESPONSE_TOKENS
+_EST_OUTPUT_TOKENS = 2000
 _EST_SIGNALS_INPUT_TOKENS = 3500
-_EST_SIGNALS_OUTPUT_TOKENS = SIGNALS_MAX_RESPONSE_TOKENS
+_EST_SIGNALS_OUTPUT_TOKENS = 2000
 
 
 def _estimate_token_shape() -> tuple[int, int]:
@@ -562,6 +580,16 @@ def _repo() -> Any:
     return session_facets_repo()
 
 
+def _taxonomy(repo: Any) -> dict:
+    if repo.taxonomy_live():
+        return {"available": True, "reason": None}
+    _cfg, reason = _clustering_availability(needs_embedder=False)
+    return {
+        "available": False,
+        "reason": reason or "Conversation Topics are placed in Categories after each topic refit, and none has finished yet",
+    }
+
+
 @router.get("/summary", response_model=SessionAnalysisSummary)
 def summary(
     days: int = Query(default=30, ge=1, le=365),
@@ -592,13 +620,17 @@ def summary(
     # render is a slower page and a second chance for the two halves to
     # disagree about the window.
     trend = repo.daily_trend(since=since, source=source)
-    return {"enabled": cfg is not None, "days": days, "by_day": trend, **data}
+    return {"enabled": cfg is not None, "days": days, "by_day": trend, "taxonomy": _taxonomy(repo), **data}
 
 
 @router.get("/facets", response_model=FacetPage)
 def facets(
     source: str | None = Query(default=None),
-    category: str | None = Query(default=None),
+    category: str | None = Query(
+        default=None,
+        description="Conversation Category, matched by id or name; `__unplaced__` selects analysed "
+        "conversations with none.",
+    ),
     succeeded: bool | None = Query(default=None),
     sentiment: str | None = Query(default=None, description="One of the SENTIMENTS vocabulary."),
     failure_type: str | None = Query(default=None, description="One of the FAILURE_TYPES vocabulary."),
@@ -616,8 +648,26 @@ def facets(
     ),
     flag: str | None = Query(
         default=None,
-        pattern="^(any|low_confidence|contradiction|uncategorised|unlabelled)$",
+        pattern="^(any|low_confidence|contradiction|unplaced|unlabelled)$",
         description="Only conversations behind one Stage-1 audit check, or `any` for the union.",
+    ),
+    q: str | None = Query(
+        default=None,
+        max_length=200,
+        description="Text search over `task_label` and `task_summary`: case-insensitive, every "
+        "whitespace-separated word must appear in one of the two (the first 8 words count). Needs the "
+        "`session_analysis_hierarchy` switch.",
+    ),
+    theme: str | None = Query(
+        default=None,
+        max_length=64,
+        description="Only conversations whose path reaches this Conversation Theme id. Needs the "
+        "`session_analysis_hierarchy` switch.",
+    ),
+    topic: str | None = Query(
+        default=None,
+        max_length=64,
+        description="Only conversations in this Conversation Topic id. Needs the `session_analysis_hierarchy` switch.",
     ),
     limit: int = Query(default=50, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
@@ -629,6 +679,8 @@ def facets(
     20 of 137" — without it the page cannot tell a full last page from a
     truncated one, and cannot page at all.
     """
+    q = q.strip() if q else None
+    refuse_unless_hierarchy(q=q, theme=theme, topic=topic)
     since = _since(days) if days else None
     repo = _repo()
     filters = {
@@ -641,6 +693,9 @@ def facets(
         "flag": flag,
         "thread_id": thread_id,
         "agent_id": agent_id,
+        "q": q or None,
+        "theme": theme,
+        "topic": topic,
     }
     rows = repo.list_facets(limit=limit, offset=offset, **filters)
     return {
@@ -672,6 +727,7 @@ def audit(
     cfg = get_session_analysis_config()
     repo = _repo()
     result = repo.audit(since=_since(days), source=source)
+    result["taxonomy"] = _taxonomy(repo)
     result["enabled"] = cfg is not None
     result["days"] = days
     return result
@@ -728,6 +784,7 @@ def status(_user: dict = Depends(require_admin)) -> dict:
         "analyzed_count": repo.count_rows(None),
         "last_analyst_run": last_run.isoformat() if last_run else None,
         "last_failure": _last_failure(),
+        "hierarchy": hierarchy_enabled(),
     }
 
 
@@ -896,11 +953,14 @@ def prompt_disclosure(_user: dict = Depends(require_admin)) -> dict:
     always answered with the base generation would show the wrong live
     prompt on every instance with memory enabled.
     """
+    from src.corporate_memory.personal_capture import personal_capture_on
+
     knowledge_signals = get_memory_config() is not None
-    version = facets_prompt_version(knowledge_signals=knowledge_signals)
+    personal_signals = knowledge_signals and personal_capture_on()
+    version = facets_prompt_version(knowledge_signals=knowledge_signals, personal_signals=personal_signals)
     return {
         "prompt_version": version,
-        "system_prompt": system_prompt(knowledge_signals=knowledge_signals),
+        "system_prompt": system_prompt(knowledge_signals=knowledge_signals, personal_signals=personal_signals),
         "task_categories": list(TASK_CATEGORIES),
         "outcome_types": list(OUTCOME_TYPES),
         "failure_types": list(FAILURE_TYPES),
@@ -1095,7 +1155,9 @@ def extraction(
     if record is None:
         return {"state": "gone", "row": row}
     knowledge_signals = get_memory_config() is not None
-    current_version = facets_prompt_version(knowledge_signals=knowledge_signals)
+    current_version = facets_prompt_version(
+        knowledge_signals=knowledge_signals, personal_signals=_personal_signals(source, knowledge_signals)
+    )
     if row.get("prompt_version") != current_version:
         return {"state": "stale", "row": row, "current_prompt_version": current_version}
     transcript, _truncated = transcript_for_extraction(record, knowledge_signals=knowledge_signals)
@@ -1105,6 +1167,12 @@ def extraction(
         "transcript": transcript,
         "prompt_version": current_version,
     }
+
+
+def _personal_signals(source: str, knowledge_signals: bool) -> bool:
+    from src.corporate_memory.personal_capture import personal_capture_on
+
+    return knowledge_signals and source == "chat" and personal_capture_on()
 
 
 @router.post("/facets/{source}/{thread_id}/reextract", response_model=ReextractResult)
@@ -1139,12 +1207,14 @@ def reextract(
         )
 
     extractor, model = _build_extractor(cfg)
+    knowledge_signals = get_memory_config() is not None
     facets = extract_facets(
         record,
         extractor,
         model=model,
         timeout_s=120.0,
-        knowledge_signals=get_memory_config() is not None,
+        knowledge_signals=knowledge_signals,
+        personal_signals=_personal_signals(source, knowledge_signals),
     )
     repo = _repo()
     if not repo.upsert(facets.to_row()):

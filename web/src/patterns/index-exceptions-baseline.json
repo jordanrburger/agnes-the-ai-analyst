@@ -1,0 +1,20 @@
+{
+  "routes": [
+    "admin/access/index.tsx",
+    "agents/index.tsx",
+    "artifacts-access.tsx",
+    "artifacts/index.tsx",
+    "auth/logout.tsx",
+    "chat.tsx",
+    "features/$slug.tsx",
+    "features/index.tsx",
+    "first-time-setup.tsx",
+    "home.tsx",
+    "inbox.tsx",
+    "login/email.tsx",
+    "login/index.tsx",
+    "login/password.tsx",
+    "privacy.tsx",
+    "slack/bind.tsx"
+  ]
+}

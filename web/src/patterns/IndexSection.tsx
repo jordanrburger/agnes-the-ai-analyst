@@ -23,6 +23,7 @@ export interface IndexSectionProps<T> {
       (e.g. `adp-section`). */
   className?: string
   title: ReactNode
+  headless?: boolean
   /** Trailing head readout, e.g. "3 packages" (`.apg-sechead__count`). */
   meta?: ReactNode
   /** Links or buttons in the section head (`.apg-sechead__end`). */
@@ -41,6 +42,9 @@ export interface IndexSectionProps<T> {
   nothingFoundActions?: ReactNode
   /** Controls beside Filter in the toolbar (a Display menu). */
   toolbarExtra?: ReactNode
+  folded?: boolean
+  onFoldedChange?: (folded: boolean) => void
+  anchorId?: string
   /** `groups` may be a function of the rows left after search and filters. */
   body: IndexSectionBody<T> | (Omit<IndexResultsProps<T>, 'onClear'> & { groups?: never })
 }
@@ -71,6 +75,7 @@ export function IndexSection<T>({
   sectionId,
   className,
   title,
+  headless = false,
   meta,
   actions,
   query,
@@ -83,10 +88,18 @@ export function IndexSection<T>({
   nothingFound,
   nothingFoundActions,
   toolbarExtra,
+  folded: foldedProp,
+  onFoldedChange,
+  anchorId,
   body,
 }: IndexSectionProps<T>) {
   const menu = useFacetMenu()
-  const [folded, setFolded] = useState(false)
+  const [foldedState, setFoldedState] = useState(false)
+  const folded = foldedProp ?? foldedState
+  const setFolded = (next: boolean) => {
+    if (foldedProp === undefined) setFoldedState(next)
+    onFoldedChange?.(next)
+  }
   const shared = useSharedSection<T>(sectionId)
   const all = query.data ?? []
   const term = search?.value.trim() ?? ''
@@ -130,6 +143,7 @@ export function IndexSection<T>({
         countLabel: loading ? '' : headMeta,
         open: !folded,
         onToggle: () => setFolded(!folded),
+        end: actions,
       }
     : undefined
   const footerNode = belowTable ? (
@@ -150,11 +164,13 @@ export function IndexSection<T>({
   )
   return (
     <section
+      id={anchorId}
       className={['index-section', shared && 'index-section--grouped', className]
         .filter(Boolean)
         .join(' ')}
+      aria-label={headless && typeof title === 'string' ? title : undefined}
     >
-      {shared ? null : (
+      {shared || headless ? null : (
         <div className="apg-sechead">
           <h2 className="apg-sechead__title">{title}</h2>
           {meta && !loading && <span className="apg-sechead__count">{meta}</span>}

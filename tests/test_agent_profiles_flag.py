@@ -119,13 +119,19 @@ class TestRouterLevelGuard:
 
 class TestWebRedirect:
     def test_agents_page_redirects_home_when_disabled(self, flag_env, monkeypatch):
+        from app.web import spa
+
         monkeypatch.setattr("app.web.router.get_agent_profiles_enabled", lambda: False)
+        monkeypatch.setitem(spa.GUARDS, "agent_profiles", lambda: False)
         c = flag_env["client"]
-        resp = c.get("/agents", headers=_auth(flag_env["owner_token"]), follow_redirects=False)
-        assert resp.status_code in (302, 307)
-        assert resp.headers.get("location", "") == "/"
+        for path in ("/agents", "/agents/build"):
+            resp = c.get(path, headers=_auth(flag_env["owner_token"]), follow_redirects=False)
+            assert resp.status_code in (302, 307), path
+            assert resp.headers.get("location", "") == "/", path
 
     def test_agents_page_renders_when_enabled(self, flag_env):
         c = flag_env["client"]
         resp = c.get("/agents", headers=_auth(flag_env["owner_token"]))
         assert resp.status_code == 200
+        assert 'id="agnes-spa"' in resp.text
+

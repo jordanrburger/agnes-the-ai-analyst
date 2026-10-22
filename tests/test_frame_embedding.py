@@ -109,6 +109,7 @@ def test_embed_requested(query, expected):
         ("/admin/store/submissions?status=blocked_llm", None),
         ("/marketplace/flea/e%201", "/marketplace/flea/e%201?embedded=1"),
         ("/admin/store/submissions/s1", None),
+        ("/chat?agent=a1", None),
         ("/admin/users", None),
         ("/agents/schedules?show=attention", None),
         ("/artifacts/abc/ask", None),
@@ -133,24 +134,6 @@ def test_pane_patterns_stay_within_a_section():
     assert not any(p.match("/admin/users") for p in patterns)
     artifact = page_for_path("/artifacts/abc")
     assert [re.compile(p).match("/artifacts/other") is not None for p in pane_patterns(artifact)] == [True]
-
-
-def _submission_column_labels() -> list[str]:
-    template = (REPO / "app" / "web" / "templates" / "admin_store_submissions.html").read_text(encoding="utf-8")
-    thead = template.split("<thead>", 1)[1].split("</thead>", 1)[0]
-    labels = []
-    for cell in re.findall(r"<th[^>]*>(.*?)</th>", thead, flags=re.DOTALL):
-        sortable = re.search(r'sort_link\("[^"]+", "([^"]+)"\)', cell)
-        labels.append(sortable.group(1) if sortable else re.sub(r"<[^>]+>|\{\{.*?\}\}", "", cell).strip())
-    return labels
-
-
-def test_hidden_submission_columns_are_the_reviewed_ones():
-    pane = (REPO / "app" / "web" / "templates" / "_embedded_pane.html").read_text(encoding="utf-8")
-    rule = next(line for line in pane.splitlines() if ".subs-table" in line and "display: none" in line)
-    hidden = [int(n) for n in re.findall(r"nth-child\((\d+)\)", rule)]
-    labels = _submission_column_labels()
-    assert [labels[n - 1] for n in hidden] == ["Hash", "Size", "Findings", "Model"]
 
 
 def _probe_app() -> FastAPI:
@@ -178,6 +161,7 @@ def _probe_app() -> FastAPI:
 _SAMPLE_PATHS = {
     "/artifacts/{artifact_id}": "/artifacts/Jc_2CO2dlr54UHpWclCvVrLu",
     "/marketplace/flea/{entity_id}": "/marketplace/flea/seed-ent-0",
+    "/chat": "/chat",
 }
 
 

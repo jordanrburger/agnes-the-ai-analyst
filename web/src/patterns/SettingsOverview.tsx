@@ -89,7 +89,6 @@ function OverviewBody<T>({
   const restartState = restart?.(data)
   const issues = attention(data)
   const steps = setup?.(data) ?? []
-  const done = steps.filter((s) => s.done).length
   const problemLinks = new Set(issues.map((a) => a.href))
   const todo: (AttentionItem & { setup?: boolean })[] = [
     ...[...issues].sort((x, y) => (x.tone === y.tone ? 0 : x.tone === 'bad' ? -1 : 1)),
@@ -104,6 +103,7 @@ function OverviewBody<T>({
         setup: true,
       })),
   ]
+  const toSetUp = todo.filter((t) => t.setup).length
   const entries = history?.(data)
   const searching = !!search && query.trim() !== ''
 
@@ -198,9 +198,7 @@ function OverviewBody<T>({
               ? undefined
               : [
                   issues.length ? plural(issues.length, 'problem') : '',
-                  steps.length && done < steps.length
-                    ? `setup ${done} of ${steps.length} done`
-                    : '',
+                  toSetUp ? `${toSetUp} to set up` : '',
                 ]
                   .filter(Boolean)
                   .join(' · ') || undefined

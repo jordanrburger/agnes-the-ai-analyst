@@ -38,6 +38,7 @@ import json
 import logging
 import mimetypes
 import re
+import time
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -114,6 +115,7 @@ from src.artifacts.secrets import (
 )
 from src.artifacts.store_probe import classify_error, is_store_failure
 from src.audit_helpers import log_safe
+from src.product_events import emit as product_events
 
 log = logging.getLogger(__name__)
 
@@ -381,8 +383,9 @@ def _host() -> str:
 
 
 def _host_origin() -> str:
-    host = _host()
-    return f"https://{host}" if host else ""
+    from app.instance_config import artifacts_origin
+
+    return artifacts_origin(_host())
 
 
 def _service():
@@ -1876,6 +1879,17 @@ def _record_read(ctx: ReaderContext, version_number: int, *, source: str = "page
             actor=ctx.actor,
             attributes={"agnes.read.route": source, "agnes.artifact.version": version_number},
         )
+        reader_email = (ctx.actor or {}).get("email")
+        reader_key = product_events.person_id_for(reader_email) if reader_email else "anon"
+        product_events.record(
+            "artifact.opened",
+            actor=ctx.actor,
+            actor_kind="anonymous" if ctx.actor is None else None,
+            object_id=ctx.artifact_id,
+            client_kind="web" if ctx.actor is None else None,
+            source_ref=("artifact_read", f"{ctx.artifact_id}:{reader_key}:{int(time.time() // 900)}"),
+            attrs={"route": source},
+        )
     _mark_user_grant_seen(ctx)
 
 
@@ -2520,10 +2534,18 @@ def review_frame(request: Request, v: int | None = None, vs: str = "", ctx: Read
     )
     stream = _open_document(ctx, int(number), source="review")
     diff_tail = _embed_diff_tail(ctx, int(number), vs) if vs else None
+    forms_tail = b""
+    if ctx.artifact.get("form_responses"):
+        forms_tail = (
+            "\n"
+            + pages.live_data_script_tag(
+                str(ctx.artifact["share_id"]), "", form_responses=True, version=int(number)
+            )
+        ).encode("utf-8")
     return _document_response(
         stream,
         request=request,
-        tail=tag.encode("utf-8") + (diff_tail or b"") + _status_tail(ctx, int(number)),
+        tail=tag.encode("utf-8") + (diff_tail or b"") + _status_tail(ctx, int(number)) + forms_tail,
         frame=True,
         head=_ai_snippet(ctx, int(number)),
     )
@@ -3596,6 +3618,30 @@ def numbers(
     )
     apply_chrome_headers(response)
     response.headers["cache-control"] = "private, no-store"
+    return response
+
+
+@router.get("/p/{share_id}/actions/{action_id}", dependencies=[Depends(_require_host_scope)])
+def open_action(request: Request, action_id: str, ctx: ReaderContext = _READ) -> Response:
+    """Sends the reader to the trusted action page on the main site; the document only ever links here."""
+    from src.artifacts import actions
+
+    if not actions.enabled() or not re.fullmatch(r"[a-z][a-z0-9_-]{0,39}", action_id) or not main_origin():
+        raise ArtifactError("not_found", 404, "no such page")
+    target = f"{main_origin()}/artifacts/{quote(str(ctx.artifact['id']), safe='')}/actions/{action_id}"
+    results = [
+        (key, value)
+        for key, value in request.query_params.multi_items()
+        if re.fullmatch(r"r\.[A-Za-z_][A-Za-z0-9_]{0,31}", key) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", value)
+    ][:16]
+    served = request.query_params.get("v", "")
+    if re.fullmatch(r"\d{1,9}", served):
+        results.append(("v", served))
+    if results:
+        target += "?" + "&".join(f"{quote(key, safe='.')}={quote(value, safe='')}" for key, value in results)
+    response = RedirectResponse(target, status_code=303)
+    response.headers["cache-control"] = "private, no-store"
+    response.headers["referrer-policy"] = "no-referrer"
     return response
 
 

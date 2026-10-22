@@ -514,6 +514,8 @@ out.empty = apiBodies.pop();
 
 
 def _swap_script(newchat_body: str, items_js: str) -> str:
+    from tests.test_chat_reconnect_lifecycle import _session_readonly_block
+
     js = CHAT_JS.read_text(encoding="utf-8")
     return (
         r"""
@@ -536,6 +538,7 @@ const newChat = async (slug, artifactId, opts = {}) => {
 const openSession = async () => {};
 """
         + _function(js, "function _readyUploadIds(")
+        + _session_readonly_block()
         + _function(js, "async function ensureWsReady(")
         + """
 (async () => {

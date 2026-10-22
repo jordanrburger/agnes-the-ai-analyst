@@ -1,0 +1,65 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { render, screen } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
+import type { ScheduleRow } from '../agent-schedules/types'
+import type { AgentRun, AgentsListApi } from '../agents-list/api'
+import { RunDetail } from './RunDetail'
+
+vi.mock('../agents-list/Transcript', () => ({ Transcript: () => null }))
+vi.mock('./api', () => ({ conversationApi: { run: async () => ({}) } }))
+
+const SCHEDULE = {
+  id: 's1',
+  name: 'Weekly pipeline digest',
+  connection_issues: [],
+} as unknown as ScheduleRow
+
+const failed = (over: Partial<AgentRun>) =>
+  ({
+    id: 'r1',
+    status: 'failed',
+    trigger_kind: 'manual',
+    content_withheld: false,
+    started_at: '2026-10-17T08:00:00Z',
+    duration_ms: 1000,
+    error_message: 'boom',
+    error_code: null,
+    fix: null,
+    ...over,
+  }) as unknown as AgentRun
+
+function mount(run: AgentRun) {
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <RunDetail
+        run={run}
+        schedule={SCHEDULE}
+        owner="Dana"
+        slug="pipeline-digest"
+        client={{} as AgentsListApi}
+        onBack={vi.fn()}
+        onRunAgain={vi.fn()}
+      />
+    </QueryClientProvider>,
+  )
+}
+
+describe('RunDetail · a failed run', () => {
+  it('offers the known fix and no Run again when the budget ran out', () => {
+    const href = '/agents?open=a1&section=execution'
+    mount(
+      failed({
+        error_code: 'run_budget_exhausted',
+        error_message: 'run_budget_exhausted',
+        fix: { kind: 'section', label: 'Raise the run budget', href },
+      }),
+    )
+    expect(screen.getByRole('link', { name: 'Raise the run budget' })).toHaveAttribute('href', href)
+    expect(screen.queryByRole('button', { name: 'Run again' })).toBeNull()
+  })
+
+  it('offers Run again when trying again can help', () => {
+    mount(failed({ fix: { kind: 'retry', label: 'Try again', href: null } }))
+    expect(screen.getByRole('button', { name: 'Run again' })).toBeInTheDocument()
+  })
+})

@@ -785,3 +785,45 @@ def test_search_with_meta_tokenizes_each_chunk_text_once(e2e_env, monkeypatch):
 
     assert meta["results"]
     assert {t: calls[t] for t in texts} == {t: 1 for t in texts}
+
+
+def test_rank_chunks_exact_token_beats_narrow_cosine_band():
+    import math
+
+    from src.ingest import retrieval
+
+    def unit(cosine: float) -> list[float]:
+        return [cosine, math.sqrt(1 - cosine * cosine)] + [0.0] * 382
+
+    decoys = [
+        {"id": f"d{i:02d}", "file_id": f"decoy-{i}", "text": f"Bulk warehouse note {i} weekly", "embedding": unit(0.77)}
+        for i in range(12)
+    ]
+    target = {
+        "id": "target",
+        "file_id": "bulk-00047",
+        "text": "Bulk record BULK-4101X00047: bay 37 holds 72369 units.",
+        "embedding": unit(0.63),
+    }
+    top, _confidence = retrieval.rank_chunks([*decoys, target], "BULK-4101X00047", k=10, q_vec=unit(1.0))
+    assert top[0][1]["id"] == "target"
+
+
+def test_relevance_floor_drops_weak_chunks_only_when_the_switch_is_on(monkeypatch):
+    from src.ingest import retrieval
+
+    q_vec = [1.0] + [0.0] * 383
+    weak = [0.4, 0.917] + [0.0] * 382
+    chunks = [
+        {"id": "match", "file_id": "f1", "text": "sourdough starter feeding schedule", "embedding": weak},
+        {"id": "weak", "file_id": "f2", "text": "what is the plan for the quarter", "embedding": weak},
+    ]
+    query = "what is the sourdough starter"
+
+    monkeypatch.setattr(retrieval, "relevance_floor_enabled", lambda: False)
+    off, _ = retrieval.rank_chunks(chunks, query, q_vec=q_vec)
+    assert {ch["id"] for _s, ch in off} == {"match", "weak"}
+
+    monkeypatch.setattr(retrieval, "relevance_floor_enabled", lambda: True)
+    on, _ = retrieval.rank_chunks(chunks, query, q_vec=q_vec)
+    assert [ch["id"] for _s, ch in on] == ["match"]

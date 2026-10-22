@@ -385,6 +385,11 @@ class ReadScope:
         withheld = self._text_withheld_clause("rs_i.corpus_id")
         if self.sp_active:
             return self._sharepoint_rows("corpus_chunks", "file_id", alias, [collection, withheld])
+        return self.chunks_in_readable_collections(alias)
+
+    def chunks_in_readable_collections(self, alias: str) -> Sql:
+        collection = self._collection_clause("rs_i.corpus_id")
+        withheld = self._text_withheld_clause("rs_i.corpus_id")
         where = _and(collection.text, withheld.text)
         if where == "TRUE":
             return Sql(f"(SELECT * FROM corpus_chunks) AS {alias}")
@@ -412,6 +417,13 @@ class ReadScope:
         if bound.text == "FALSE":
             return Sql(non_sharepoint)
         return Sql(f"({non_sharepoint} OR {bound.text})", bound.params)
+
+    def readable_file_sources(self, alias: str) -> Sql:
+        files = self.readable_files("rs_f")
+        return Sql(
+            f"(SELECT rs_s.* FROM corpus_file_sources rs_s JOIN {files.text} ON rs_f.id = rs_s.corpus_file_id) AS {alias}",
+            dict(files.params),
+        )
 
     def readable_claims(self, alias: str) -> Sql:
         rule = self._claim_rule("rs_i")

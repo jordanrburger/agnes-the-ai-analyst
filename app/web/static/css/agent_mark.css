@@ -92,6 +92,13 @@
     border: 1px dashed var(--ds-border);
 }
 
+.agent-mark.has-agent-avatar {
+    background: none;
+    border: 0;
+    border-radius: 0;
+    overflow: visible;
+}
+
 /* ── In the conversation list ────────────────────────────────────────
    The rail list is a ~250px column, so the mark takes a fixed slot and the
    title flexes against it — the title truncates, the mark never does. */
@@ -99,7 +106,7 @@ html[data-ui-layout="rail"] .cloud-chat-list-link > .agent-mark {
     margin-right: 1px;
 }
 
-html[data-ui-layout="rail"] .rail-history .cloud-chat-list-link > :is(.agent-mark--default, .agent-mark--none) {
+html[data-ui-layout="rail"] .rail-history .cloud-chat-list-link > .agent-mark--none {
     display: none;
 }
 
@@ -123,5 +130,14 @@ html[data-ui-layout="rail"] .rail-history .cloud-chat-list-link > :is(.agent-mar
     border-radius: var(--ds-radius-pill);
     background: var(--ds-surface-sunken);
     color: var(--ds-text-muted);
+    white-space: nowrap;
+}
+
+.cloud-chat-list-status.is-on-avatar {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
     white-space: nowrap;
 }

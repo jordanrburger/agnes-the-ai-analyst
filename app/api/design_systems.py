@@ -230,7 +230,7 @@ def _enqueue_deletions(repo: Any, keys: list[str]) -> None:
 
 
 def _enrich_rows(rows: list[dict], repo: Any = None) -> list[dict]:
-    from app.instance_config import artifacts_config
+    from app.instance_config import artifacts_config, artifacts_origin
     from src.repositories import users_repo
 
     cfg = artifacts_config()
@@ -238,7 +238,7 @@ def _enrich_rows(rows: list[dict], repo: Any = None) -> list[dict]:
     for row in rows:
         row["owner_email"] = emails.get(row["owner_user_id"]) or row["owner_user_id"]
         row["guide_url"] = (
-            f"https://{cfg['host']}/ds/{row['slug']}" if cfg.get("host") and row.get("head_version") else None
+            f"{artifacts_origin(cfg['host'])}/ds/{row['slug']}" if cfg.get("host") and row.get("head_version") else None
         )
         preview = head_preview(row, repo)
         if preview and preview["swatches"]:

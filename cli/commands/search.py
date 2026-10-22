@@ -14,6 +14,7 @@ import json as json_lib
 
 import typer
 
+from cli.edition import is_app_edition, refuse_in_app
 from cli.lib.client_session import search_session_params
 from cli.v2_client import V2ClientError, api_get_json
 
@@ -119,6 +120,8 @@ def search(
     effective_scope = "local" if local else (scope or "auto")
 
     if effective_scope == "local":
+        if is_app_edition():
+            refuse_in_app(["search", "--scope", "local"], as_json=as_json)
         body = _local_body(query, k, flag_hint="--local" if local else "--scope local")
     else:
         try:
@@ -127,7 +130,7 @@ def search(
             # caller must be able to tell which half answered.
             body.setdefault("source", "server")
         except _UNREACHABLE as exc:
-            if effective_scope != "auto":
+            if effective_scope != "auto" or is_app_edition():
                 typer.echo(str(exc), err=True)
                 raise typer.Exit(1) from None
             # `auto` degrades rather than fails — and says so, never silently
@@ -167,7 +170,8 @@ def search(
                 f"[{r.get('score')}] doc  {r.get('filename')} #{r.get('ordinal')}{how}: {(r.get('text') or '')[:110]}"
             )
         elif t == "knowledge":
-            line = f"[{r.get('score')}] know {r.get('title')}: {(r.get('snippet') or '')[:110]}"
+            disputed = " (disputed: a newer statement contradicts it)" if r.get("disputed") else ""
+            line = f"[{r.get('score')}] know {r.get('title')}{disputed}: {(r.get('snippet') or '')[:110]}"
         elif t == "metric":
             label = r.get("display_name") or r.get("name") or r.get("id") or "?"
             line = f"[{r.get('score')}] mtrc {label}: {(r.get('description') or '')[:110]}"

@@ -70,6 +70,7 @@
   <div class="memory-item" data-item-id="{{ it.id }}">
     <div class="memory-item__header">
       <h3 class="memory-item__title">{{ it.title or 'Untitled' }}</h3>
+      {% if it.disputed %}{{ detail.status('Disputed', 'warn') }}{% endif %}
     </div>
     <div class="memory-item__content">{{ it.content }}</div>
     {% if it.revision %}<div class="memory-item__footer">Revision {{ it.revision }}</div>{% endif %}

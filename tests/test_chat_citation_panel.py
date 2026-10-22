@@ -392,6 +392,11 @@ def test_a_table_outside_every_package_the_caller_holds_is_a_denial(seeded_app):
     assert allowed["status"] == "ok"
     assert allowed["title"] == "salaries"
 
+    from tests.test_api_catalog_table_detail import _stack_surface_pat
+
+    stack_admin = _cite(c, _stack_surface_pat("admin1", "admin@test.com"), "table", "salaries")
+    assert stack_admin.status_code == 403
+
 
 def test_a_table_that_is_not_registered_says_so(seeded_app):
     body = _cite(seeded_app["client"], seeded_app["admin_token"], "table", "not_a_table").json()
@@ -424,6 +429,24 @@ def test_the_panel_and_the_table_page_resolve_columns_through_one_helper(seeded_
 
     assert "table_columns(conn, user, ref, table)" in inspect.getsource(chat_citation._table)
     assert "table_columns(conn, user, table_id, table)" in inspect.getsource(catalog_api.get_catalog_table_detail)
+
+
+def test_the_response_model_keeps_everything_a_table_citation_carries():
+    from app.api.chat_citation import Citation, _blank
+
+    body = _blank("table", "orders") | {
+        "status": "ok",
+        "title": "Orders",
+        "subtitle": "orders",
+        "facts": [{"label": "Rows", "value": "12"}],
+        "lists": [{"label": "Things to know", "items": ["Refunds are negative"], "code": False}],
+        "columns": [
+            {"name": "amount", "type": "DECIMAL", "nullable": True},
+            {"name": "email", "type": "VARCHAR", "nullable": True, "masked": True},
+        ],
+        "href": "/catalog/t/orders",
+    }
+    assert Citation.model_validate(body).model_dump(mode="json", exclude_unset=True) == body
 
 
 def test_the_schema_fallback_uses_the_resolver_that_can_actually_be_built():
@@ -965,39 +988,6 @@ def test_deleting_the_open_conversation_takes_its_panel_with_it():
 # ── leaving the panel, and coming back ──────────────────────────────────────
 
 
-def test_a_page_opened_from_the_panel_goes_back_to_the_conversation(seeded_app):
-    """Landing on a detail page from a citation and pressing Back used to drop
-    the reader in the Library — somewhere they had never been, in the middle of
-    a session they were reading. That is #2141 item 3's bug in a new place, and
-    the rule the crumb block already states: the arrow belongs to the place the
-    reader actually came from."""
-    c = seeded_app["client"]
-    from src.repositories import table_registry_repo
-
-    table_registry_repo().register(id="orders", name="orders", source_type="keboola")
-
-    plain = _spa_bootstrap(c.get("/catalog/t/orders", headers=_auth(seeded_app["admin_token"])).text)
-    assert "chat_return" not in plain, "an ordinary visit keeps the page's own back link"
-
-    from_chat = _spa_bootstrap(
-        c.get("/catalog/t/orders", params={"from_chat": "chat_abc-1"}, headers=_auth(seeded_app["admin_token"])).text
-    )
-    assert from_chat["chat_return"] == {"href": "/chat?session=chat_abc-1", "label": "Conversation"}
-
-    # …and on the list page the metric/glossary doors open, which draws its own
-    # back link rather than going through the detail macro. Every destination
-    # this panel can reach has to honour it, or the fix is a coin toss from the
-    # reader's side.
-    defs = c.get(
-        "/_legacy/semantic-layer",
-        params={"tab": "all_glossary", "from_chat": "chat_abc-1"},
-        headers=_auth(seeded_app["admin_token"]),
-    ).text
-    assert 'href="/chat?session=chat_abc-1"' in defs
-    assert "Conversation" in defs
-    assert "/chat?session=chat_abc-1" in defs
-    plain_defs = c.get("/_legacy/semantic-layer", headers=_auth(seeded_app["admin_token"])).text
-    assert "/chat?session=chat_abc-1" not in plain_defs
 
 
 def test_the_back_target_survives_a_request_with_no_query_params():

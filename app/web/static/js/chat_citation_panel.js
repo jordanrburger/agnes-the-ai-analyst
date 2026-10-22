@@ -389,6 +389,15 @@ function paint(seq, claim, res) {
     link.appendChild(iconEl("external-link"));
     u.foot.appendChild(link);
   }
+
+  if (res.source_url && window.AgnesMarkdown && window.AgnesMarkdown.isSafeUrl(res.source_url)) {
+    const source = el("a", "cloud-chat-cite-open", "Open in source");
+    source.href = res.source_url;
+    source.target = "_blank";
+    source.rel = "noopener noreferrer";
+    source.appendChild(iconEl("external-link"));
+    u.foot.appendChild(source);
+  }
 }
 
 function _verdictLine(claim) {

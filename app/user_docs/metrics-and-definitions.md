@@ -85,6 +85,8 @@ Open the **Certified queries** tab of Definitions ([certified queries](/certifie
 
 The owner or an admin can certify the query from its page: type a reference value for each parameter, paste the expected result as JSON in the form `{"columns": ["revenue"], "rows": [[1250]]}`, optionally set an allowed difference, either absolute or as a percentage (1 means 1%; when both are set the larger allowance applies), tick **I reviewed the SQL and the parameters of this query** and press **Certify**. If the result does not match, the page shows which cells or rows differ; if the query cannot run as its owner, it says so. If the query changed while you were reviewing it, your draft is kept and you must review and certify again. **Revoke certification** withdraws every active certification and asks for a reason. An admin assigns or removes the owner on the same page; a query without an owner cannot be certified.
 
+A report that uses a certified query shows its numbers as verified only while they are recent. To keep them fresh, the owner or an admin ticks **Refresh when a reader opens a report** in the **Refresh policy** section of the query's page, or runs `agnes certified-query refresh-policy <query> --refresh-on-open` (`--no-refresh-on-open` turns it off; `agnes certified-query show` prints the setting). When a reader opens a report, the entries that use this query are then recomputed once they are older than the report's refresh interval. This happens only while the certification is current and its daily check is healthy; a revoked, stale or overdue certification is never refreshed, and the setting does not change the certification.
+
 ### Requesting certification
 
 If a metric has no approval, or you need a number that no metric or certified query covers, ask for it to be certified. Open the metric in the metric catalog and choose **Request certification**, or run `agnes certification-request suggest "<words>"` to see what already matches and `agnes certification-request file "<question>"` to file a request. Agents can file one for you with the `certification_request_suggest` and `certification_request_file` tools; they only ask, a person decides.
@@ -119,7 +121,7 @@ If a term isn't defined anywhere, the agent should tell you so or ask what you m
 
 ### Check the sources on an answer
 
-In the web chat, an answer that contains figures shows a **Sources** row listing the tables, metrics, glossary terms and documents it relied on. Click a source to see its details. A source that nothing in the answer actually ran on is marked as unverified. If the row says **none declared**, the answer named no source for its figures.
+In the web chat, an answer that contains figures shows a **Sources** row listing the tables, metrics, glossary terms, documents and corporate-memory items it relied on. Click a source to see its details. A source that nothing in the answer actually ran on is marked as unverified. If the row says **none declared**, the answer named no source for its figures.
 
 Some answers also show an **Assumptions** row with the choices made along the way, such as treating "this year" as "up to today". An assumption marked **on own judgment** is one that nothing in your question, the definitions or the data decided. Read these before sharing a number.
 
@@ -136,6 +138,17 @@ You're usually the first person to notice when a number doesn't make sense, so i
   ```
 
 This kind of reporting isn't available on every instance. If it's missing on yours, the agent or the CLI will tell you. Admins review these reports and fix the definition, the data or the documentation. Only the question is required, so report it even if you can't say exactly what's wrong. A concept that has no definition at all is exactly the kind of gap admins want to hear about. Where a semantic model is kept in another system, admins on some instances can also add a reviewed caveat or correction to it in {{ brand }}, see [Verified caveats and corrections in semantic models](/documentation/semantic-annotations).
+
+### If you own a metric
+
+When an admin has turned on metric governance, what concerns a metric with an owner goes to that owner instead of the admins: proposed changes to its definition that apply to the whole organization, reports that it gave a wrong answer, and source gaps that describe a fix someone must make to the data or documents behind it. You get one notification per metric in your [Inbox](/documentation/notifications), and it opens the metric.
+
+- **See what waits on you** in the **Waiting on you** section at the top of the metric's page in the [metric catalog](/metric-catalog), shown only to you and to admins while something waits, or with `agnes metrics waiting <metric_id>`.
+- **Decide a proposed change** by opening it from that list: you can approve it, editing the new text if needed, or reject it, the same way an admin does. You see how much evidence there is, from how many people and when, and which kinds of signal it came from, but not the conversations themselves, which belong to other people. Admins see the full evidence.
+- **Deal with a fix to make**, a source gap that names your metric: open it from that list, make the fix in the data or the document it describes, then dismiss it with a note on what you did. It never becomes corporate memory.
+- **Resolve a report** once you have dealt with it: choose **Resolve** beside it and say what you did, or run `agnes metrics reports resolve <id> --note "<what you did>"`. Your note is kept on the report.
+
+A proposed change that applies only to one agent or group stays with the admins, and so does anything about a metric without an owner. Every decision is yours to make; nothing is approved automatically on your behalf.
 
 For problems that aren't about definitions, such as a query that fails or a feature that doesn't work, see [Troubleshooting and getting help](/documentation/troubleshooting).
 

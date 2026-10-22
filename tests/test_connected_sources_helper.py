@@ -24,10 +24,6 @@ from __future__ import annotations
 import pytest
 
 
-def _auth(token: str) -> dict:
-    return {"Authorization": f"Bearer {token}"}
-
-
 class _FakeConnRepo:
     """Stand-in for `source_connections_repo()` — `.list()` only."""
 
@@ -141,80 +137,6 @@ class TestConnectedSourcesHelper:
         _patch_credential_probes(monkeypatch, router_module, bigquery=True)
 
         assert router_module._connected_sources() == ["bigquery", "keboola"]
-
-
-class TestAdminTablesRouteContext:
-    """Task 2/3: the `/admin/tables` route's context dict."""
-
-    def _capture_ctx(self, monkeypatch, router_module):
-        captured = {}
-
-        def _fake_template_response(request, name, context=None, *args, **kwargs):
-            from fastapi.responses import HTMLResponse
-
-            captured["name"] = name
-            captured["ctx"] = context
-            return HTMLResponse("ok")
-
-        monkeypatch.setattr(router_module.templates, "TemplateResponse", _fake_template_response)
-        return captured
-
-    def test_both_keys_coexist(self, seeded_app, monkeypatch):
-        import app.web.router as router_module
-
-        captured = self._capture_ctx(monkeypatch, router_module)
-        _patch_registry(monkeypatch, rows=[{"source_type": "bigquery"}, {"source_type": "keboola"}])
-        _patch_credential_probes(monkeypatch, router_module, snowflake=True)
-
-        c = seeded_app["client"]
-        resp = c.get("/admin/tables", headers=_auth(seeded_app["admin_token"]))
-        assert resp.status_code == 200
-
-        ctx = captured["ctx"]
-        assert ctx["connected_source_types"] == ["bigquery", "keboola"]
-        assert ctx["connected_sources"] == ["bigquery", "keboola", "snowflake"]
-
-    def test_registered_tables_key_is_gone(self, seeded_app, monkeypatch):
-        """Task 3: `registered_tables` hydrated no template consumer (verified
-        with `grep -a` — plain `grep` trips its binary heuristic on this
-        file) and the per-page-load `table_registry_repo().list_all()` scan
-        that fed it is gone with it."""
-        import app.web.router as router_module
-
-        captured = self._capture_ctx(monkeypatch, router_module)
-        _patch_registry(monkeypatch, rows=[])
-        _patch_credential_probes(monkeypatch, router_module)
-
-        c = seeded_app["client"]
-        resp = c.get("/admin/tables", headers=_auth(seeded_app["admin_token"]))
-        assert resp.status_code == 200
-        assert "registered_tables" not in captured["ctx"]
-
-    def test_no_unconditional_registry_scan(self, seeded_app, monkeypatch):
-        """The route must render even when a full `list_all()` scan would
-        blow up — proving that scan is no longer made on every page load."""
-        import app.web.router as router_module
-
-        self._capture_ctx(monkeypatch, router_module)
-        _patch_registry(monkeypatch, rows=[])
-        _patch_credential_probes(monkeypatch, router_module)
-
-        def _boom():
-            raise AssertionError("table_registry_repo().list_all() must not be called by admin_tables")
-
-        class _BoomingTableRegistryRepo:
-            def list_all(self):
-                _boom()
-
-        monkeypatch.setattr(
-            "app.web.router.table_registry_repo",
-            lambda: _BoomingTableRegistryRepo(),
-            raising=False,
-        )
-
-        c = seeded_app["client"]
-        resp = c.get("/admin/tables", headers=_auth(seeded_app["admin_token"]))
-        assert resp.status_code == 200
 
 
 class TestKeboolaDerivedCard:

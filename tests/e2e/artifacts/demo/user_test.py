@@ -4,7 +4,7 @@
 Drives the real UI with Playwright (Chromium, headless) the way a person
 would: the main origin (http://localhost:8010, LOCAL_DEV_MODE = always the
 admin dev@localhost), admin view-as for the demo people, and the reader host
-(https://hub.localhost, self-signed). Every check id of the plan (0.1 ... X.5)
+(http://hub.localhost:8010). Every check id of the plan (0.1 ... X.5)
 is one function below; each asserts what the plan says the tester should see.
 Where the plan's expectation is purely visual, the check asserts the DOM state
 behind it and saves a screenshot.
@@ -208,7 +208,7 @@ class Run:
         self.extra.append(ctx)
         page = ctx.new_page()
         self.page = page
-        page.goto(f"{MAIN}/admin/access?lens=simulate")
+        page.goto(f"{MAIN}/_legacy/admin/access?lens=simulate")
         page.get_by_role("tab", name=re.compile(r"^By person")).click()
         page.get_by_role("button", name=re.compile(re.escape(email))).click()
         page.get_by_role("button", name=re.compile(r"^View a page as them")).click()

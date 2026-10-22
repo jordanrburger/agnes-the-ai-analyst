@@ -268,6 +268,12 @@ Artifacts section's object store). `bucket` and `prefix` are not: every
 stored artifact is addressed under them, so moving either is a migration
 (copy the objects first, then change `instance.yaml`), never a setting.
 
+**Adding an `artifacts:` setting.** Declare it in `app/api/admin.py`
+`_KNOWN_FIELDS` (and its `_ARTIFACTS_EDITABLE_*_KEYS` set) so an admin can
+change it in `/admin/server-config`, or add it to the `NOT_EDITABLE` allowlist
+in `tests/test_artifacts_config_editable.py` with the reason it stays
+file-only. That test fails on a key the resolver reads that is in neither.
+
 **Credentials.** The access key and secret key are a pair of vault rows
 (`artifacts/object_store_access_key`, `artifacts/object_store_secret_key`),
 never `instance.yaml` keys. Set or rotate them on a running instance:
@@ -1024,8 +1030,10 @@ An entry may also carry `"reader_filters": ["country"]` and
   `evidence` object: compiled SQL, parameters echo, resolved dates, compiler
   version, the approver, and per dependency table the data version read
   (`sync_state.hash`, the parquet content hash the sync wrote) with its
-  `last_sync` time. That identity is read before and after the run; if it moved
-  the table is `provenance_unknown`. The parquet files the view reads
+  `last_sync` time. That identity is read before and after the run; if the version
+  or the file digest moved the table is `provenance_unknown`. A re-stamp that
+  moves only `last_sync` while version and digest are unchanged keeps the
+  provenance and the earlier `last_sync` as the as-of. The parquet files the view reads
   (resolved with `app.utils.resolve_local_layout_target`) are also stat'ed
   before and after the run (inode, size, mtime); they must be identical and
   no newer than the row's `last_sync`, because the sync records the state only
@@ -1894,6 +1902,32 @@ similar) the secret can be ignored. A webhook auto-deactivates after
 webhooks) consecutive delivery failures; the owner's own `DELETE
 /api/artifacts/{id}/webhooks/{webhook_id}` is the only way to remove a row.
 
+**Auth header.** A receiver that wants a credential of its own (an API key
+behind a gateway) can be given ONE extra request header, added to every
+delivery and every test send beside `x-agnes-signature`, which never changes.
+`POST /api/artifacts/{id}/webhooks` and `.../webhooks/test-url` take
+`auth_header: {name, value}` (CLI `--header "Name: value"` or `--header-stdin`;
+MCP `header_name` + `header_value`). The name is `Authorization` or
+`X-<Name>` (at most 64 characters); Agnes' own and proxy names (`x-agnes-*`,
+`x-forwarded-*`, `x-real-ip`, `x-original-url`, `x-rewrite-url`, `proxy-*`,
+`Host`, `Content-Type`, `Content-Length`, `Cookie`, `Transfer-Encoding`,
+`Connection`) are refused, as is a value that is not visible ASCII of 1 to
+4096 characters or that starts or ends with a space (`422 invalid_auth_header`,
+which never repeats the value). The value is stored encrypted with the server's
+vault key, bound to the webhook, its artifact and its URL, and is never
+returned: lists show `auth_header_name` and `auth_header_set`. With no vault key
+configured the call is `409 vault_key_not_configured` (`vault_key_invalid` when
+the key is malformed). A delivery whose header cannot be decrypted (key
+rotated, row tampered with) is not sent without it: it counts as a failed
+delivery and is retried. A webhook has no edit route, so rotating the header
+means deleting the webhook and adding a new one: the new webhook has a new
+signing secret, deliveries made in between are not replayed, and a delivery
+already in flight may still complete with the old header. Errors in test
+results and logs are generic (`connection failed`, `timed out`, `url
+refused: …`, `the receiver answered HTTP 4xx`), never the header or the
+receiver's reply. The detail page lists the header name next to the URL; it has
+no field to enter one, so use the CLI, the API or an agent.
+
 **Send test before saving.** Next to the URL field, *Send test* posts one
 signed `kinds: ["test"]` delivery to the URL you typed, before any webhook
 exists — `POST /api/artifacts/{id}/webhooks/test-url {url}` (manage; `agnes
@@ -1957,7 +1991,7 @@ and `artifact_watches`, migration `0159_artifact_watches`):
     `agnes` — the bell icon (top right) and the agent's conversation history
     (`/chats`), `telegram` or `slack`. Telegram and Slack are always listed;
     until Agnes can push to you there they are disabled with the next step —
-    *Connect Telegram in your profile* (`/me/profile#notifications`), *Connect
+    *Connect Telegram in your profile* (`/settings/notifications`), *Connect
     Slack: run /agnes link in Slack*, or "isn't set up on this instance" when
     the bot itself is missing (`surface_status` on `GET
     /api/me/artifact-watch-channels`: `ready` / `not_linked` /
@@ -1968,7 +2002,13 @@ and `artifact_watches`, migration `0159_artifact_watches`):
     the instruction to copy) and *Refresh agents* reloads the list in place.
   - **A URL** — a signed POST, with the same SSRF rules and the same
     signing scheme as an owner webhook (secret shown once, key
-    `HMAC-SHA256(secret, raw body)`, header `x-agnes-signature`).
+    `HMAC-SHA256(secret, raw body)`, header `x-agnes-signature`). It may carry
+    one extra request header, the same *Auth header* as an owner webhook
+    (rules, encryption and limits there): `auth_header: {name, value}` on
+    create, and on `PATCH` omitted = keep, an object = replace, `null` =
+    remove. Replacing the header does not re-enable a disabled channel;
+    `active: true` does. An agent channel refuses one (`422
+    invalid_auth_header`). The channels page lists the header name only.
 - A **watch** routes one artifact into one channel for a subset of the change
   kinds (`version`, `comment`; default `version`). One watch per
   (artifact, channel).
@@ -2658,6 +2698,13 @@ calls `Agnes.data()` and treats a `no_data` rejection as "no live data" (or
 relies on its own knowledge), and it uses `Agnes.formResponses()` to know
 whether the form can send.
 
+**On the review page.** `/p/{share_id}/review/frame` carries the same helper
+for an artifact with `form_responses` on, so a reader who is also leaving
+passage comments can send the form from there. The tag has no `data-token`:
+the frame is the one embeddable document and never holds the reader's data
+credential, so `Agnes.data()` is unavailable there, while `formResponses()` and
+`respond()` open the same confirmation window as on `/p/{share_id}`.
+
 **The confirmation window.** The answer travels in the URL *fragment* of
 `GET /p/{share_id}/respond`, which a browser never sends to a server, and
 `respond.js` (a static file, not author code) renders it, as Markdown through
@@ -2775,11 +2822,14 @@ link**; the created thread and reply carry `url`. A link grants no access.
   page's frame, which opens `…/embed?c=<code>&ask=1` in ask mode — see
   *Security model* below for what that mode adds; a code carries its
   purpose, so a compare code can never open ask mode.
-  *Local stack:* the bundled e2e stack serves the reader host through Caddy
-  with `tls internal` (a self-signed certificate — see
-  `tests/e2e/artifacts/Caddyfile`), so the frames stay blank until the
-  browser trusts Caddy's local CA, or until you open `https://hub.localhost`
-  once and accept the certificate.
+  *Local stack:* a reader host named `localhost` or `*.localhost` (other than the main site's own host) takes its
+  scheme and port from `server.public_url` (`artifacts_origin()` in
+  `app/instance_config.py`), so with `server.public_url:
+  http://127.0.0.1:9100` the frames, the sign-in handoff and every reader
+  link use `http://<host>:9100`. Any other host is always `https://<host>`
+  with no port. `*.localhost` resolves to the browser's own machine
+  (RFC 6761) and can hold no public certificate, so a deployed instance whose
+  readers use their own browsers never has a reason to name one.
 - The retention cap (`max_live_versions` 50) never evicts silently — a write past the cap is `409 retention_full` with a hint.
 - **Review**: `/p/{share_id}/review` embeds the requested version live,
   scripts running, inside a sandboxed same-host iframe
@@ -3034,7 +3084,11 @@ reader menu offers "Present"), `off` (no "Present" item in the reader menu;
 never `/raw`, `?raw=1` or `/review/frame`) opens straight into presentation
 mode, deferred to `load` exactly like `#present`. Leaving the presentation
 (Exit or Esc) shows the plain document and does not re-enter until the page
-is reloaded.
+is reloaded. A document that hides its own slides (its CSS gives an
+explicit slide mark `display: none` at load, the sign of a hand-written
+slide engine) is not auto-started: it opens as its author built it, and the
+Present button or `#present` still enters, with the slide Agnes shows forced
+visible over the author's hiding.
 
 1. **Explicit marks.** An element with `data-slide` or a `slide` class, at
    any depth. If a document nests one `.slide` inside another (a carousel
@@ -3140,7 +3194,7 @@ The ten starter design systems (see below) all reference it. An `href` under
 family/file shape and resolves inside the fonts directory — everything else
 is `404`.
 
-The Artifacts page's Design systems tab (`/artifacts?view=design-systems`) lists them as cards, each
+The Artifacts page's Systems tab (`/artifacts?view=systems`) lists them as cards under Design systems, each
 card linking to its style guide on the reader host (`https://<artifacts
 host>/ds/<slug>`); `GET /ds` on the reader host is the public gallery; `GET
 /ds/{ref}/{bundle,tokens,css,starter,guidance}` are the machine-readable
@@ -3189,8 +3243,8 @@ style. Each file is `{slug, name, description, note, bundle}`, where
 takes, so any one of them can also be pushed by hand with
 `agnes design-system register <file>.json`.
 
-An Admin installs the whole set in one click: the Design systems tab
-shows an **Add N starter design systems** button whenever some of them
+An Admin installs the whole set in one click: the Systems tab's
+**Add examples** menu offers **Add N starter design systems** whenever some of them
 are missing, and it calls `POST /api/admin/design-systems/import-examples`.
 The import is idempotent by slug and reports `{imported, skipped, upgraded,
 conflicts}`. A slug whose head already carries the current starter is
@@ -3260,7 +3314,7 @@ field.
   (`src/repositories/content_system_example_imports_pg.py`); a type's page
   links "Open the example artifact" when the viewer may open it, a style's
   page links the showcase at `#style=<slug>`, and an admin imports them with
-  **Add worked examples** on the Artifacts page's Content systems tab. A
+  **Add examples › Add worked examples** on the Artifacts page's Systems tab. A
   re-import skips unchanged examples, adds a version to one still at its
   imported version, and leaves alone any artifact that has a later version.
 - **The Store.** A content system is a skill whose tree is exactly one
@@ -3630,7 +3684,8 @@ disclosure. The title and link
 are resolved by the SERVER for the session's **effective** identity — the
 same `content_principal` the delivered content and the broker's tool calls
 resolve for, so a co-session or a scoped agent sees its intersection, never
-the owner's whole authority — through `resolve_agent_artifact` and the write
+the owner's whole authority (with `agent_artifact_reach` on, that intersection
+includes the artifacts its owner can reach, at `read`) — through `resolve_agent_artifact` and the write
 route's own predicate, `effective_level` (what `require_artifact_level("read")`
 applies to `POST …/comments` and `POST …/versions`; NOT `agent_read_level`,
 which opens a public artifact by its share id for reading and would preview a
@@ -4584,6 +4639,7 @@ agnes artifact head <id> latest   # or a version number to pin
 agnes artifact list --status draft
 agnes artifact list "board pack" --view shared --tag q3 --sort opens [--live]
 agnes artifact list --made-by-agents          # also --agent <id>, --watching
+agnes artifact list --exclude-trashed --limit 24 --offset 24 --envelope --json   # {data, total, limit, offset, view, source}; plain --json stays the bare array
 agnes artifact facets [--json]             # sidebar counts under the same filters
 agnes artifact tag <id> --add q3 --add board --remove old
 agnes artifact tags
@@ -4666,7 +4722,7 @@ assistant can work out what it is holding and how to get in.
 - **Host-level manifests.** `GET /llms.txt` (prose) and `GET /context`
   (JSON) on the reader host describe every route, how to authenticate
   (`Authorization: Bearer <personal access token>`, minted at
-  `<main origin>/me/profile#tokens`; the Agnes MCP `artifact_*` tools; the
+  `<main origin>/settings/api`; the Agnes MCP `artifact_*` tools; the
   `agnes artifact` CLI), the three roles, [comments](#comments) (how a
   reviewer's assistant posts one document comment, and that only Editors
   publish versions) and live data (signed-in readers only). They link each other. Neither
@@ -4723,9 +4779,12 @@ in `src/artifacts/viewer_authors.py`.
   a new version authored by the **target owner**, never by the original
   author: the target owner must be an approved author, and the copied version
   needs a fresh security review before any viewer data reaches it. *Check:*
-  `tests/test_artifacts_invariants.py` guards the write path; which actor a
-  new caller passes to `_write_version` is a review item, since no structural
-  check can tell a target owner from a source author.
+  `tests/test_artifacts_invariants.py` guards the write path and freezes the
+  callers that pass an `actor` into `ArtifactsService.create` /
+  `set_data_settings` (`ACTOR_SITES`), so a new clone, import or hand-over
+  caller fails the test until its author reads this rule. Which actor such a
+  caller passes is still a review item, since no structural check can tell a
+  target owner from a source author.
 - **ART-3 — Viewer data is served only while the version's author is
   approved.** Checked against current group membership on every read
   (`version_author_approved`); removing someone from the group holds the data
