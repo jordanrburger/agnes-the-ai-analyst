@@ -121,7 +121,7 @@ agents can have a monthly cap, and warehouse queries have cost guards.
 ## How it looks {#looks}
 
 ```screenshot
-path: /admin/access?lens=simulate
+path: /admin/users
 state: simulate mode with one analyst selected, showing groups, granted packages, and the "not shared with them" list
 crop: main content, without the rail
 caption: Simulate a person answers "why can't she see it?" before anyone asks.
