@@ -50,6 +50,7 @@ class UnreadCount(BaseModel):
     needs_you: int = 0
     needs_you_new: int = 0
     updates_unread: int = 0
+    agents_need_you: int = 0
     admin_signals: int = 0
 
 
@@ -172,6 +173,7 @@ def unread_count(user: dict = Depends(_caller), repo: Any = Depends(_repo)) -> U
         needs_you=counts["needs_you"],
         needs_you_new=counts["needs_you_new"],
         updates_unread=counts["updates_unread"],
+        agents_need_you=agent_attention_count(user["id"]),
         admin_signals=admin_signal_count(user),
     )
 

@@ -1229,6 +1229,12 @@ def get_news_enabled() -> bool:
     return feature_enabled("features", "news_enabled", env_var="AGNES_NEWS_ENABLED", default=False)
 
 
+def get_home_dashboard_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("home_dashboard"))
+
+
 def get_knowledge_digests_ui_enabled() -> bool:
     """Whether the maintained-digests ADMIN PAGE
     (``/admin/knowledge-digests``) and its nav entry are exposed.
@@ -2586,6 +2592,8 @@ def _primary_button_hover_for(primary: str, ink: str, hover: str | None) -> str 
             return None  # an unmeasurable hover is left as written
     away = "#000000" if ink == _PRIMARY_INKS[0] else "#ffffff"
     return f"color-mix(in srgb, {primary} 90%, {away})"
+
+
 def get_look_next_accent() -> dict[str, str] | None:
     import colorsys
 
@@ -4271,7 +4279,6 @@ def get_session_analysis_taxonomy_policy() -> MatchPolicy:
     return MatchPolicy(match_threshold=max(0.5, min(1.0, threshold)), retire_after_cold_refits=retire_after)
 
 
-
 def get_session_analysis_taxonomy_config() -> NamingPolicy:
     defaults = NamingPolicy()
 
@@ -4295,6 +4302,7 @@ def get_session_analysis_taxonomy_config() -> NamingPolicy:
         induction_max_topics=_int("induction_max_topics", defaults.induction_max_topics, 20, 5_000),
         naming_backfill_threshold=_float("naming_backfill_threshold", defaults.naming_backfill_threshold, 0.0, 1.0),
     )
+
 
 SESSION_ANALYSIS_FAILURE_ISSUES_BOUNDS: dict[str, tuple[int, int, int]] = {
     "min_conversations": (3, 1, 10_000),

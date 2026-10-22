@@ -6506,6 +6506,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "results reach the model unchanged. Takes effect on the next tool call."
             ),
         },
+        "home_dashboard_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "home_dashboard_enabled", False),
+            "hint": (
+                "The Home page at /dashboard: what needs you, your agents' results, "
+                "recent chats and a calendar card, with a Home item in the rail. "
+                "OFF by default: /dashboard redirects to Chat (or the Library "
+                "without a chat grant). Hides UI only."
+            ),
+        },
         "chat_data_overview": {
             "kind": "bool",
             "default": _flag_default("features", "chat_data_overview", False),

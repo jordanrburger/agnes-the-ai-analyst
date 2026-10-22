@@ -315,6 +315,8 @@ def _library_named_redirect(request: Request, _user: dict[str, Any] | None) -> s
         return connections
     redirect = _library_redirect_when_named(request)
     return redirect.headers["location"] if redirect is not None else None
+
+
 def _plugins_named_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
     """With `named_browse_destinations` on, that layout keeps its own homes:
     a connection link opens Settings › Connections, anything else the
@@ -370,6 +372,18 @@ def _password_setup_redirect(request: Request, _user: dict[str, Any] | None) -> 
     return None
 
 
+def _home_dashboard_redirect(request: Request, user: dict[str, Any] | None) -> str | None:
+    from app.auth.access import has_explicit_grant
+    from app.instance_config import get_home_dashboard_enabled
+    from app.resource_types import ResourceType
+
+    if get_home_dashboard_enabled() or not isinstance(user, dict):
+        return None
+    chat_cfg = getattr(request.app.state, "chat_config", None)
+    can_chat = bool(chat_cfg and chat_cfg.enabled and has_explicit_grant(user["id"], ResourceType.CHAT.value, "chat"))
+    return "/chat" if can_chat else "/library"
+
+
 def _instance_initialized_redirect(_request: Request, _user: dict[str, Any] | None) -> str | None:
     """`/login` once the instance is initialized — the setup wizard serves only an empty instance."""
     try:
@@ -399,6 +413,7 @@ REDIRECTS: dict[str, Callable[[Request, dict[str, Any] | None], str | None]] = {
     "agents_builder": _agents_builder_redirect,
     "library_named": _library_named_redirect,
     "plugins_named": _plugins_named_redirect,
+    "home_dashboard": _home_dashboard_redirect,
 }
 _SHELL_TEMPLATES: Final = {
     "admin": "spa_shell_admin.html",

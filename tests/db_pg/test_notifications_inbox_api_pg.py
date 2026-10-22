@@ -339,6 +339,7 @@ def test_the_bell_counts_say_what_waits_on_you_and_what_is_new(env):
         "needs_you": 2,
         "needs_you_new": 2,
         "updates_unread": 1,
+        "agents_need_you": 0,
         "admin_signals": 0,
     }
     assert c.post(f"{_BASE}/seen", headers=h).status_code == 204
@@ -347,6 +348,7 @@ def test_the_bell_counts_say_what_waits_on_you_and_what_is_new(env):
         "needs_you": 2,
         "needs_you_new": 0,
         "updates_unread": 1,
+        "agents_need_you": 0,
         "admin_signals": 0,
     }
 

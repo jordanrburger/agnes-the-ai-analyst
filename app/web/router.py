@@ -26,7 +26,6 @@ from starlette.concurrency import run_in_threadpool
 from app.api.me_debug import require_debug_auth_enabled
 from app.api.semantic_models import readable_semantic_model_rows
 from app.auth.access import is_user_admin, require_admin
-from src.request_memo import memoized
 from app.auth.dependencies import _get_db, get_current_user, get_optional_user
 from app.auth.read_scope import get_read_scope
 from app.instance_config import (
@@ -39,6 +38,7 @@ from app.instance_config import (
     get_data_apps_config,
     get_hidden_login_features,
     get_home_automode_visibility,
+    get_home_dashboard_enabled,
     get_home_route,
     get_instance_brand,
     get_instance_brand_short,
@@ -479,22 +479,9 @@ def _agent_attention_count(user: dict | None) -> int:
     """
     if not user or not get_agent_profiles_enabled():
         return 0
-    try:
-        from src.repositories import RequiresPostgresBackend, agent_runs_repo
+    from app.notifications import agent_attention_count
 
-        return int(agent_runs_repo().count_attention_for_owner(user["id"]))
-    except RequiresPostgresBackend:
-        # The frozen DuckDB backend cannot record runs. An ordinary state, not
-        # a fault — every instance on that backend hits it on every page.
-        logger.debug("rail: agent attention count needs the Postgres backend")
-        return 0
-    except Exception:
-        # Anything else — a dead pool, a half-applied migration, a timeout —
-        # produces a permanently-zero badge. The badge's whole premise is that
-        # a nightly failure finds you, so "the badge is broken" must not be the
-        # one failure nobody is told about.
-        logger.warning("rail: agent attention count failed", exc_info=True)
-        return 0
+    return agent_attention_count(user["id"])
 
 
 def _notifications_nav_enabled(user: dict | None) -> bool:
@@ -505,8 +492,8 @@ def _notifications_nav_enabled(user: dict | None) -> bool:
     return use_pg()
 
 
-def _notifications_bell(user: dict | None) -> dict:
-    from app.notifications import bell_counts, bell_label
+def _notifications_bell(user: dict | None, agents: int = 0) -> dict:
+    from app.notifications import admin_signal_count, bell_counts, bell_label, with_agents
 
     if not user or not _notifications_nav_enabled(user):
         return {"label": bell_label({})}
@@ -804,6 +791,7 @@ def _journey_rail(user_id: object) -> object:
 
 templates.env.globals["journey_rail"] = _journey_rail
 templates.env.globals["data_apps_enabled"] = _data_apps_nav_enabled
+templates.env.globals["home_dashboard_enabled"] = get_home_dashboard_enabled
 
 
 def _onboarding_enabled() -> bool:
@@ -1454,6 +1442,7 @@ def _config_proxy() -> type:
             # the legacy `--*` family and the matching `--ds-*` design-system
             # tokens. See app.instance_config.get_theme_css_overrides.
             return get_theme_css_overrides()
+
         @staticmethod
         def look_next_accent():
             return get_look_next_accent()
@@ -1854,46 +1843,6 @@ def _compute_data_stats() -> dict:
         "remote_tables": 0,
         "local_tables": total_tables,
     }
-
-
-@router.get("/dashboard", response_class=HTMLResponse)
-async def dashboard(
-    request: Request,
-    user: dict = Depends(get_current_user),
-):
-    # A REDIRECT, not a page. Deliberately a comment and not a docstring: a
-    # handler docstring becomes the endpoint's public OpenAPI `description`
-    # (tests/snapshots/openapi.json), and this is internal rationale.
-    #
-    # The Dashboard IS Chat's pre-conversation state — /chat with no active
-    # conversation renders the greeting, composer, activity panels and guided
-    # task starters (chat.html's empty-state blocks) — so this 302s there and
-    # the two surfaces can never drift apart.
-    #
-    # It used to fall through to a historical table-inventory render for the
-    # topnav chrome. That chrome was retired in Wave 0 (2026-08), which made
-    # the layout test above it unconditionally true and the 53-line body below
-    # it unreachable; both are gone, along with the `dashboard.html` template
-    # that had no other renderer.
-    #
-    # `can_chat` mirrors the rail nav's own predicate exactly (see
-    # _build_context: chat enabled AND has_explicit_grant) so the LANDING and
-    # the NAV agree. The dashboard exists to start Agnes conversations, so
-    # without a chat grant it would be a dead shell — those users 302 to the
-    # Library instead. That landing used to be My Stack, but /stack is no
-    # longer a rail destination (#1088), so grant-less callers would have
-    # landed on a surface the rail neither links to nor highlights, with the
-    # rail logo (href = home_route = /dashboard) bouncing them right back to
-    # it. The Library is the nearest thing to a data-estate home that IS in
-    # the nav. has_explicit_grant is stricter than /chat's own can_access
-    # guard, so the /chat redirect is loop-safe. 302 (not 308) so a later
-    # grant flip isn't cached permanently by the browser.
-    from app.auth.access import has_explicit_grant
-    from app.resource_types import ResourceType
-
-    chat_cfg = getattr(request.app.state, "chat_config", None)
-    can_chat = bool(chat_cfg and chat_cfg.enabled and has_explicit_grant(user["id"], ResourceType.CHAT.value, "chat"))
-    return RedirectResponse(url="/chat" if can_chat else "/library", status_code=302)
 
 
 def _time_of_day_greeting(hour: int | None = None) -> str:
@@ -5015,8 +4964,8 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # past. `agent_activity_attention` is 0 whenever it cannot be answered
         # (agent profiles off, `agent_runs` unavailable, or the read failing) —
         # a badge that cannot be trusted to be right is worse than none.
-        "agent_attention_count": _agent_attention_count(user),
-        "notifications_bell": _notifications_bell(user),
+        "agent_attention_count": (_agents_waiting := _agent_attention_count(user)),
+        "notifications_bell": _notifications_bell(user, _agents_waiting),
         # MCP connector surface visibility (#1024), same reason as
         # can_agent_profiles above — set independently here so it survives on
         # every _chrome_ctx page too.
@@ -9808,7 +9757,7 @@ async def chat_page(
 
 
 def _chat_page_response(request: Request, user: dict, conn: duckdb.DuckDBPyConnection | None):
-    from app.api.agents_admin import _PhaseClock, _phase_clock
+    from app.api.agents_admin import _phase_clock, _PhaseClock
     from src.request_memo import request_memo
 
     with request_memo():
@@ -10254,7 +10203,6 @@ def _chat_page_render(request: Request, user: dict, conn: duckdb.DuckDBPyConnect
     from src.chat_upload_types import picker_accept
 
     ctx["upload_accept"] = picker_accept("image", "document")
-    ctx["upload_hint"] = picker_hint("image", "document")
     # The streaming painter's kill switch (`features.chat_stream_block_sealing`),
     # stamped on <body> for chat.js. Resolved per request, not at import, so an
     # admin's flip in /admin/server-config reaches the next page load.

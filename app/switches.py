@@ -260,6 +260,45 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="agent_glass_avatars",
+        purpose="rollout",
+        introduced="2026-10-21",
+        config_keys=("features", "agent_glass_avatars_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Glass-bot avatars for named agents: a body colour that identifies the agent and an "
+            "accessory that shows its role (glasses for an analyst, a headset for support), chosen "
+            "from the agent's name, role, description, instructions and attached plugins and "
+            "knowledge. An AI step refines the choice when a model credential is available; "
+            "otherwise a keyword rule decides. Owners can change the look or ask Agnes to choose "
+            "again. Off: agents keep the single-colour avatar they have today and the avatar "
+            "routes answer 404. Choices are stored only on a Postgres-backed instance; on DuckDB "
+            "the keyword look is computed on the fly and an owner's override is unavailable."
+        ),
+    ),
+    Switch(
+        name="home_dashboard",
+        purpose="rollout",
+        introduced="2026-10-21",
+        config_keys=("features", "home_dashboard_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The Home page at /dashboard (what needs you, your agents' results, recent chats, "
+            "a calendar card) and its rail item above New chat. Off: /dashboard keeps "
+            "redirecting to Chat, or to the Library without a chat grant. Hides UI only."
+        ),
+    ),
+    Switch(
         name="chat_data_overview",
         purpose="rollout",
         introduced="2026-10-02",

@@ -53,6 +53,20 @@ def test_the_bell_number_stops_at_99_plus_and_the_label_follows(seeded_app, monk
     assert 'aria-label="Inbox — 99+ need you, 99+ new"' in over
     assert 'class="rail-i-attn is-wide" data-rail-badge' in over
     assert "is-wide" not in at_cap
+
+
+def test_the_bell_counts_agents_that_need_you_like_home_does(seeded_app, monkeypatch):
+    import app.web.router as router_mod
+
+    headers = _auth(seeded_app["analyst_token"])
+    monkeypatch.setattr(router_mod, "_notifications_nav_enabled", lambda user: True)
+    monkeypatch.setattr(router_mod, "_agent_attention_count", lambda user: 2)
+    monkeypatch.setattr("app.notifications.bell_counts", lambda user_id: _counts(5, 0, 0))
+    page = seeded_app["client"].get("/dashboard", headers=headers).text
+    assert 'title="7 items need you">7</span>' in page
+    assert 'aria-label="Inbox — 7 need you"' in page
+
+
 def test_the_bell_counts_admin_checks_for_an_admin(seeded_app, monkeypatch):
     import app.web.router as router_mod
     from app.services import admin_dashboard
