@@ -21764,6 +21764,20 @@
               }
             ]
           },
+          "standing_instruction_events": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/StandingInstructionEvent"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Standing Instruction Events"
+          },
           "tool_calls": {
             "anyOf": [
               {
@@ -82695,6 +82709,50 @@
           "current_prompt_version"
         ],
         "title": "StaleExtraction",
+        "type": "object"
+      },
+      "StandingInstructionEvent": {
+        "description": "A standing instruction this user message added, changed or removed.",
+        "properties": {
+          "action": {
+            "enum": [
+              "add",
+              "update",
+              "remove"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "instruction_id": {
+            "title": "Instruction Id",
+            "type": "string"
+          },
+          "revision_id": {
+            "title": "Revision Id",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "undoable": {
+            "title": "Undoable",
+            "type": "boolean"
+          },
+          "undone": {
+            "title": "Undone",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "instruction_id",
+          "revision_id",
+          "action",
+          "text",
+          "undone",
+          "undoable"
+        ],
+        "title": "StandingInstructionEvent",
         "type": "object"
       },
       "StatsRebuildRequest": {

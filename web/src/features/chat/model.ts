@@ -5,6 +5,14 @@ export type HistoryMessage = components['schemas']['ChatMessage']
 export type ReissuedTicket = components['schemas']['ReissuedTicket']
 export type CreatedSession = components['schemas']['CreatedSession']
 export type AgentQuestion = components['schemas']['AgentQuestionCard']
+export interface StoredStanding {
+  instructionId: string
+  revisionId: string
+  action: 'add' | 'update' | 'remove'
+  text: string
+  undone: boolean
+  undoable: boolean
+}
 
 export type NoticeTone = 'error' | 'warn' | 'info'
 
@@ -89,6 +97,7 @@ export interface ChatMessage {
   status?: DeliveryStatus
   streaming?: boolean
   agentQuestion?: AgentQuestion
+  standing?: readonly StoredStanding[]
 }
 
 export interface ChatNotice {

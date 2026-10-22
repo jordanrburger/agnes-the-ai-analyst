@@ -325,6 +325,7 @@ export const ChatPage = ({
             onContinue={readOnly ? null : () => session.send('continue')}
             onFeedback={feedback}
             onAskAgain={askAgain}
+            notes={{ client, chatId, agentId: agentId ?? null }}
             decisionHandlers={{
               brand,
               client,

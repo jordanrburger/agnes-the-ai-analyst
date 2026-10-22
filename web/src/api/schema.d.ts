@@ -40949,6 +40949,8 @@ export interface components {
             /** Sender Email */
             sender_email?: string | null;
             sources?: components["schemas"]["MessageSources"] | null;
+            /** Standing Instruction Events */
+            standing_instruction_events?: components["schemas"]["StandingInstructionEvent"][] | null;
             /** Tool Calls */
             tool_calls?: components["schemas"]["StoredToolCall"][] | null;
             /** Turn Id */
@@ -61952,6 +61954,27 @@ export interface components {
              * @constant
              */
             state: "stale";
+        };
+        /**
+         * StandingInstructionEvent
+         * @description A standing instruction this user message added, changed or removed.
+         */
+        StandingInstructionEvent: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "add" | "update" | "remove";
+            /** Instruction Id */
+            instruction_id: string;
+            /** Revision Id */
+            revision_id: string;
+            /** Text */
+            text: string;
+            /** Undoable */
+            undoable: boolean;
+            /** Undone */
+            undone: boolean;
         };
         /** StatsRebuildRequest */
         StatsRebuildRequest: {

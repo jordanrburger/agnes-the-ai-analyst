@@ -1,11 +1,14 @@
 import { JumpToLatest, ThinkingIndicator } from '@keboola/design'
-import { useLayoutEffect, useRef } from 'react'
+import { Fragment, useLayoutEffect, useMemo, useRef } from 'react'
 import { activityLabel } from './activityLabel'
 import type { SendFeedback } from './AnswerFooter'
 import { AssistantMessage, type AssistantIdentity } from './AssistantMessage'
 import type { DecisionHandlers } from './DecisionView'
 import type { ChatNotice, TranscriptItem, TranscriptState } from './model'
 import { NoticeRow } from './NoticeRow'
+import type { NotesContext } from './notesContext'
+import { standingByMessage } from './standing'
+import { StandingLine } from './StandingLine'
 import { useProgressive } from './useProgressive'
 import { useStickToBottom } from './useStickToBottom'
 import { waitingOn } from './waitingOn'
@@ -29,6 +32,7 @@ export interface TranscriptProps {
   onFeedback: SendFeedback
   onAskAgain: (() => void) | null
   decisionHandlers: DecisionHandlers
+  notes: NotesContext
 }
 
 const isAnswering = (state: TranscriptState) => {
@@ -68,7 +72,9 @@ export const Transcript = ({
   onFeedback,
   onAskAgain,
   decisionHandlers,
+  notes,
 }: TranscriptProps) => {
+  const standing = useMemo(() => standingByMessage(state.items), [state.items])
   const sent = state.items.filter((i) => i.kind === 'message' && i.message.role === 'user').length
   const { ref, atBottom, onScroll, jump } = useStickToBottom(state, sent)
   const { hidden, flush } = useProgressive(state.items.length, chatKey)
@@ -131,13 +137,17 @@ export const Transcript = ({
             }
             const { message } = item
             return message.role === 'user' ? (
-              <UserMessage
-                key={message.id}
-                message={message}
-                viewer={viewer}
-                onRetry={onRetry}
-                onDiscard={onDiscard}
-              />
+              <Fragment key={message.id}>
+                <UserMessage
+                  message={message}
+                  viewer={viewer}
+                  onRetry={onRetry}
+                  onDiscard={onDiscard}
+                />
+                {(standing.get(message.persistedId ?? message.id) ?? []).map((event) => (
+                  <StandingLine key={event.revisionId} event={event} context={notes} />
+                ))}
+              </Fragment>
             ) : (
               <AssistantMessage
                 key={message.id}

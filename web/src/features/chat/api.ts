@@ -224,6 +224,23 @@ export const chatApi = (api: ApiClient) => {
           body: { text },
         }),
       ),
+    undoStanding: (agentId: string, revisionId: string) =>
+      call(
+        api.POST('/api/v1/agents/{agent_id}/standing-instruction-revisions/{revision_id}/undo', {
+          params: { path: { agent_id: agentId, revision_id: revisionId } },
+        }),
+      ),
+    editStanding: (
+      agentId: string,
+      instructionId: string,
+      body: components['schemas']['InstructionEditBody'],
+    ) =>
+      call(
+        api.PATCH('/api/v1/agents/{agent_id}/standing-instructions/{instruction_id}', {
+          params: { path: { agent_id: agentId, instruction_id: instructionId } },
+          body,
+        }),
+      ),
     agents: async (): Promise<PickerAgent[]> => {
       const body: unknown = await call(
         api.GET('/api/v1/agents', { params: { query: { runnable: true, view: 'picker' } } }),
