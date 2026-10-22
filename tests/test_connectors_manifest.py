@@ -330,7 +330,7 @@ def test_cache_returns_same_object_on_repeat_call(fake_bundle: Path):
 
 
 def test_cache_invalidates_on_file_change(fake_bundle: Path):
-    path = _write_skill(fake_bundle, "connector-asana", _VALID_FM)
+    _write_skill(fake_bundle, "connector-asana", _VALID_FM)
     first = cm.load_manifest()
     assert first[0].display_name == "Asana"
     # Edit the file to change display_name. Different size → cache key

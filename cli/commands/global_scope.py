@@ -26,8 +26,6 @@ from cli.config import get_token, load_config, save_config
 from cli.error_render import render_error
 from cli.lib.launcher_quote import quote_launcher
 from cli.lib.user_scope import (
-    GLOBAL_CONTEXT_HOOK_CMD,
-    GLOBAL_UPDATE_HOOK_CMD,
     global_context_hook_cmd,
     global_update_hook_cmd,
     install_user_session_hook,

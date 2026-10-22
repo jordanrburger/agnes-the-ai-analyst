@@ -19,7 +19,6 @@ Covered endpoints (load-bearing, not exhaustive):
 """
 from __future__ import annotations
 
-import pytest
 
 
 # ---------------------------------------------------------------------------

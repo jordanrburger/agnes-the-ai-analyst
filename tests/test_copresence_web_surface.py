@@ -144,6 +144,5 @@ def test_empty_roster_leaves_the_host_empty():
 
 def test_no_raw_hex_or_legacy_primary_added():
     src = _src()
-    import re
     # the co-presence block must not introduce raw hex or var(--primary)
     assert "var(--primary)" not in src

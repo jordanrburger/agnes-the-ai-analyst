@@ -15,7 +15,6 @@ import threading
 from pathlib import Path
 
 import pandas as pd
-import pytest
 
 from connectors.jira.file_lock import parquet_month_lock
 

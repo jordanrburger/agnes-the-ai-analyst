@@ -267,6 +267,8 @@ from src.models.web_journeys import WebJourneySample
 from src.models.ui_preview_feedback import UiPreviewFeedback
 
 __all__ = [
+    "AgentActionTool",
+    "AgentConnectionSignIn",
     "AccessCredential",
     "AccessUsage",
     "PurchasedAccess",

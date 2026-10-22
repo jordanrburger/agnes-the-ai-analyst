@@ -472,7 +472,6 @@ async def _handle_dm(app, event: dict) -> None:
         await send_thread_reply(channel, thread_ts, _SENDER_LIMIT_MESSAGES["message_too_long"])
         return
     mgr = app.state.chat_manager
-    from app.chat.manager import SessionRuntimeUnavailable
     from app.chat.types import Surface
 
     if mgr is None:

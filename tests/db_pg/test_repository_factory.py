@@ -10,10 +10,7 @@ right one from the singleton in src.db / src.db_pg.
 """
 from __future__ import annotations
 
-import os
 
-import duckdb
-import pytest
 
 from tests.db_pg._schema_replay import migrate_to_head, url_string
 

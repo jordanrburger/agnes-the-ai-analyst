@@ -14,7 +14,6 @@ from pathlib import Path
 import pytest
 
 from src.store_guardrails import run_inline_checks
-from src.store_guardrails.runner import InlineResult
 
 
 # ---------------------------------------------------------------------------

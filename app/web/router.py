@@ -511,21 +511,6 @@ def _notifications_bell(user: dict | None) -> dict:
     return {**counts, "label": bell_label(counts)}
 
 
-def _data_apps_nav_enabled() -> bool:
-    """Whether the "Apps" primary-nav entry should render. Registered as a
-    Jinja global (like `static_url` above) rather than threaded through
-    per-route context, so `_app_rail.html` — shared by both `base.html`
-    (built via `_build_context`) and `base_ds.html`/`base_page.html` (built
-    via `_chrome_ctx`) — gates consistently regardless of which context
-    builder the current page uses. Re-read on every call (not cached at
-    import time) so an admin flipping `data_apps.enabled` via
-    /admin/server-config takes effect without a process restart."""
-    try:
-        return feature_enabled("data_apps", "enabled", env_var="AGNES_DATA_APPS_ENABLED", default=False)
-    except Exception:
-        return False
-
-
 def _personal_agent_nav_enabled(user: dict | None) -> bool:
     from src.personal_agent.audience import personal_agent_eligible
     from src.repositories import use_pg

@@ -4036,7 +4036,7 @@ def test_spawn_live_passes_previously_profiled_when_row_profile_resolves_to_none
                 return real_prepare(*args, **kwargs)
 
             manager._workdir_mgr.prepare_session_dir = _spy
-            live = await manager._spawn_live(s)
+            await manager._spawn_live(s)
             try:
                 assert captured.get("profile") is None
                 assert captured.get("previously_profiled") is True

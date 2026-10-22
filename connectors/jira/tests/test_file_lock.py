@@ -11,7 +11,6 @@ import fcntl
 import threading
 from pathlib import Path
 
-import pytest
 
 from connectors.jira.file_lock import issue_json_lock
 

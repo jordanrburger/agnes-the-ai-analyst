@@ -716,7 +716,7 @@ def _error_response(row: dict) -> Response:
     )
 
 
-async def _proxy(request: Request, slug: str, path: str, viewer_headers: Optional[dict[str, str]] = None) -> Response:
+async def _proxy(request: Request, slug: str, path: str, viewer_headers: dict[str, str] | None = None) -> Response:
     """Stream-proxy one request to ``agnes-dataapp-<slug>``'s runtime
     container. ``viewer_headers`` (``build_viewer_headers``) are added after
     the caller's own `x-agnes-viewer*` headers have been stripped.

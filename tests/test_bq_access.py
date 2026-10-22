@@ -271,7 +271,7 @@ class TestDefaultDuckdbSessionFactory:
         monkeypatch.setattr("connectors.bigquery.auth.get_metadata_token", lambda: "t")
 
         with pytest.raises(RuntimeError, match="boom"):
-            with _default_duckdb_session_factory(BqProjects(billing="b", data="d")) as conn:
+            with _default_duckdb_session_factory(BqProjects(billing="b", data="d")):
                 raise RuntimeError("boom")
         assert fake_conn.closed is True
 

@@ -1,7 +1,6 @@
 """Tests for JSON -> DuckDB migration script."""
 
 import json
-import os
 import pytest
 
 
@@ -61,7 +60,7 @@ def test_migration_runs(migration_env):
 
 def test_migration_idempotent(migration_env):
     from scripts.migrate_json_to_duckdb import migrate_all
-    stats1 = migrate_all(migration_env)
+    migrate_all(migration_env)
     stats2 = migrate_all(migration_env)
     # Second run should find existing items and skip them
     assert stats2["users"] == 0

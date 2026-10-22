@@ -32,7 +32,6 @@ import re
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Tuple
-from urllib.parse import urlparse
 
 # ---------------------------------------------------------------------------
 # Allowlist constants

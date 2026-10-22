@@ -1,5 +1,3 @@
-import os
-from pathlib import Path
 import duckdb
 from scripts.build_demo_extract import build_demo_extract
 

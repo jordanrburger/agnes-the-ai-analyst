@@ -1,6 +1,5 @@
 """Tests for /api/telegram/* endpoints — verify, unlink, status."""
 
-import pytest
 
 
 class TestTelegramStatus:

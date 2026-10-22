@@ -147,7 +147,7 @@ def _agnes_app(monkeypatch, *, bound=True, can_chat=True):
     from types import SimpleNamespace
     from src.db import _ensure_schema, get_system_db
     from app.chat.persistence import ChatRepository
-    from app.chat.types import ChatSession, Surface
+    from app.chat.types import ChatSession
     from datetime import datetime, timezone
     from services.slack_bot.binding import _ensure_table
 

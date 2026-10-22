@@ -2,10 +2,8 @@
 
 import os
 import tempfile
-from pathlib import Path
 
 import duckdb
-import pytest
 
 from tests.conftest import create_mock_extract
 
@@ -20,7 +18,7 @@ class TestFullSyncFlow:
     def test_register_tables_and_get_catalog(self, seeded_app):
         c = seeded_app["client"]
         t = seeded_app["admin_token"]
-        env = seeded_app["env"]
+        seeded_app["env"]
 
         # Register tables
         resp = c.post("/api/admin/register-table", json={

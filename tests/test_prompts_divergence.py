@@ -239,7 +239,6 @@ def test_t5_bind_stamps_blob_sha(admin_client, tmp_path, monkeypatch):
     """T5: POST bind-git stores base_sha == blob_sha(git_path), NOT the HEAD
     commit sha."""
     client, token = admin_client
-    import src.initial_workspace as iw
 
     iwt = _make_git_iwt(tmp_path / "iwt", install_body="INSTALL BODY")
     _point_iwt(monkeypatch, iwt)
@@ -266,7 +265,6 @@ def test_t6_not_diverged_right_after_bind(admin_client, tmp_path, monkeypatch):
     """T6: immediately after bind, GET reports diverged=False and
     current_blob_sha == base_sha."""
     client, token = admin_client
-    import src.initial_workspace as iw
 
     iwt = _make_git_iwt(tmp_path / "iwt", install_body="INSTALL BODY")
     _point_iwt(monkeypatch, iwt)
@@ -286,7 +284,6 @@ def test_t7_diverged_after_repo_edit(admin_client, tmp_path, monkeypatch):
     """T7: editing + committing the bound file in the clone makes GET report
     diverged=True and current_blob_sha != base_sha."""
     client, token = admin_client
-    import src.initial_workspace as iw
 
     iwt = _make_git_iwt(tmp_path / "iwt", install_body="INSTALL BODY")
     _point_iwt(monkeypatch, iwt)
@@ -317,7 +314,6 @@ def test_t8_legacy_commit_sha_base_is_diverged(admin_client, tmp_path, monkeypat
     """T8: a binding stamped under Slice-1 with a 40-char COMMIT sha (!= blob
     sha) reports diverged=True — the loud default for pre-Slice-2 bindings."""
     client, token = admin_client
-    import src.initial_workspace as iw
 
     iwt = _make_git_iwt(tmp_path / "iwt", install_body="INSTALL BODY")
     _point_iwt(monkeypatch, iwt)
@@ -346,7 +342,6 @@ def test_t9_file_deleted_from_repo_is_diverged(admin_client, tmp_path, monkeypat
     """T9: after bind, removing the file from the clone HEAD makes GET report
     diverged=True with current_blob_sha None."""
     client, token = admin_client
-    import src.initial_workspace as iw
 
     iwt = _make_git_iwt(tmp_path / "iwt", install_body="INSTALL BODY")
     _point_iwt(monkeypatch, iwt)

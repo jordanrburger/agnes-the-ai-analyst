@@ -12,7 +12,6 @@ All fixtures are fully self-contained; no shared state between tests.
 from __future__ import annotations
 
 import pytest
-import duckdb
 
 from src.db import get_system_db, SYSTEM_ADMIN_GROUP
 

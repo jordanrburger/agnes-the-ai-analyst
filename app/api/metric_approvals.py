@@ -29,7 +29,6 @@ from src.semantic.metric_approval import (
     approval_block,
     eligibility_findings,
     metric_table,
-    policy_fields,
     table_findings,
     time_column_type_findings,
 )

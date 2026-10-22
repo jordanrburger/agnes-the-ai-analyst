@@ -16,7 +16,6 @@ Asserts on the migration shape:
 from __future__ import annotations
 
 import duckdb
-import pytest
 
 from src.db import SCHEMA_VERSION, _ensure_schema, get_schema_version
 

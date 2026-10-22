@@ -113,7 +113,7 @@ def test_the_inventory_makes_no_per_agent_lookups(world, monkeypatch):
 
 
 def test_reach_counts_attachments_by_type(world):
-    from src.repositories import agents_repo, data_packages_repo, memory_domains_repo
+    from src.repositories import agents_repo, data_packages_repo
 
     pkg = data_packages_repo().create(
         name="Finance", slug="finance", description=None, icon=None, color=None, created_by="ada"

@@ -113,7 +113,7 @@ def test_zero_changes_is_noop(tmp_path, monkeypatch):
     pq_path.parent.mkdir(parents=True)
     pa_table = pa.table({"id": pa.array([1, 2], pa.int64())})
     pq.write_table(pa_table, pq_path, compression="snappy")
-    original_mtime = pq_path.stat().st_mtime
+    pq_path.stat().st_mtime
     original_bytes = pq_path.read_bytes()
 
     def fake_export(self, table_id, output_path, **kw):

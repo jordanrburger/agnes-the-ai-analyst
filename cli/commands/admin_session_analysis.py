@@ -17,6 +17,7 @@ session_analysis_app.add_typer(taxonomy_app, name="taxonomy")
 _ROOT = "/api/admin/session-analysis/taxonomy"
 _LIST_HINT = "Run `agnes admin session-analysis taxonomy list` to see node ids."
 _EVENT_KINDS = ("created", "renamed", "moved", "merged", "split", "dormant", "reactivated", "retired")
+_EVENT_KINDS_LIST = ", ".join(_EVENT_KINDS)
 
 
 def _plain(value: object) -> str:
@@ -156,7 +157,7 @@ def taxonomy_show(
 def taxonomy_events(
     since: Optional[str] = typer.Option(None, "--since", help="Only events on or after this day (YYYY-MM-DD)."),
     until: Optional[str] = typer.Option(None, "--until", help="Only events before this day (YYYY-MM-DD)."),
-    kind: Optional[list[str]] = typer.Option(None, "--kind", help=f"Repeatable: {', '.join(_EVENT_KINDS)}."),
+    kind: Optional[list[str]] = typer.Option(None, "--kind", help=f"Repeatable: {_EVENT_KINDS_LIST}."),
     node: Optional[str] = typer.Option(None, "--node", help="Only events naming this node (id or prefix)."),
     limit: int = typer.Option(200, "--limit", min=1, max=1000),
     as_json: bool = typer.Option(False, "--json"),

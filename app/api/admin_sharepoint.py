@@ -187,7 +187,6 @@ from app.api.admin_sharepoint_models import (
     SCOPES_RESPONSE,
     SEARCH_RESPONSE,
     TREE_RESPONSE,
-    ScopeCollectionRef,
     ScopeRemovalOut,
 )
 

@@ -6,7 +6,7 @@ from datetime import date, timedelta
 from connectors.llm.base import StructuredExtractor
 from connectors.llm.exceptions import LLMError
 from src.anonymization import find_contact_details
-from src.corporate_memory.excerpt import build_excerpt, excerpt_indices
+from src.corporate_memory.excerpt import excerpt_indices
 from src.corporate_memory.personal_signal_prompt import (
     PERSONAL_SIGNAL_SCHEMA,
     build_personal_prompt,
