@@ -38,7 +38,7 @@
   artifacts the caller can read, most recently updated first, up to 200 rows.
   Tiles read their numbers from `GET /api/artifacts/{id}/data/{name}`, so each
   reader sees what their own access allows. New table `home_pins` (migration
-  `0381_home_pins`, Postgres only).
+  `0382_home_pins`, Postgres only).
 - **`GET /api/me/home/pins?with_values=true` adds each available pin's
   `last_value`: the query's last stored result, through the same access, audience
   and security-hold checks as `/api/artifacts/{id}/data/{name}`, without running

@@ -297,6 +297,10 @@ model: [`RBAC.md`](RBAC.md#internal-usage-tables-the-agnes-usage-package).
 restores the previous behaviour exactly, since the per-row filter was and
 remains what separates one user's rows from another's.
 
+### Operating numbers for maintainers — the `agnes-ops` package
+
+The instance-wide aggregates a Maintainer reads without Admin (LLM spend and errors, sessions, actions, extraction runs, issues, active users, people counts, analysed conversations, the memory loop, and lists of recent calls and failures) are the `agnes_ops_*` tables, read-only views over the ledgers above. See [`RBAC.md`](RBAC.md#maintainer-ops-tables-the-agnes-ops-package).
+
 ## Chat cost — measured, not modelled
 
 ```bash

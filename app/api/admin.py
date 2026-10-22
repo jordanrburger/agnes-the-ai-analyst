@@ -3374,6 +3374,7 @@ _SECTION_RESTART_TARGETS: dict[str, tuple[str, ...]] = {
     "auth": ("api",),
     "server": ("api", "gateway"),
     "data_source": ("scheduler", "worker"),
+    "features": ("api",),
     "email": (),
     "telegram": (),
 }
@@ -6627,6 +6628,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "What people teach a named agent in its conversations also waits as a note in that "
                 "agent's notebook for its owner. OFF by default. Requires corporate memory and agent profiles."
+            ),
+        },
+        "maintainer_ops": {
+            "kind": "bool",
+            "default": _flag_default("features", "maintainer_ops", False),
+            "hint": (
+                "Operating numbers for the people who run the instance: agnes_ops_* "
+                "tables in a seeded agnes-ops data package, granted to a seeded "
+                "Maintainer group that starts with no members. Mostly daily totals plus lists of recent "
+                "calls and failures with opaque ids, with no account, e-mail, prompt or message column; "
+                "on a one-person instance they are that person's numbers. OFF by default. Requires a Postgres-backed instance. "
+                "Turning it off blocks queries at once; turning it on needs the API server restarted."
             ),
         },
         "chat_pdf_conversion": {

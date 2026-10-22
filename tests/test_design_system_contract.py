@@ -1266,7 +1266,6 @@ _NATIVE_DIALOG_ALLOWLIST: set[str] = {
     # reach control collapsed to Off / Available: the native dialog it was
     # grandfathered for lived in the Off-to-Everyone transition, which went
     # with `marketplace_plugins.is_system`.
-    "admin_tables.html",
     "agents.html",
     "agents_legacy.html",
     "catalog_legacy.html",
@@ -1496,8 +1495,6 @@ def test_a_fixed_layout_admin_table_has_a_width_floor() -> None:
     /admin/data-packages keeps its rules in a sheet of its own, shared with
     the page's React twin, so its floor is read from there."""
     for path, selector in (
-        (TEMPLATES / "admin_users.html", "#users-table"),
-        (TEMPLATES / "admin_tables.html", "#adminTablesFlat"),
         (STATIC / "css" / "admin_data_packages.css", ".adp-table"),
     ):
         name = path.name
