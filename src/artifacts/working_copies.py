@@ -194,6 +194,7 @@ class WorkingCopies:
 
     def update(
         self,
+        user: Any,
         user_id: str,
         working_copy_id: str,
         *,
@@ -215,11 +216,7 @@ class WorkingCopies:
                 hint="set agnes.mode in the front matter to match",
             )
         if current["artifact_id"] is not None:
-            artifact = self.artifact_repo.get(current["artifact_id"])
-            if artifact is not None and artifact["status"] == "final":
-                raise Finalized("this artifact is final", hint="reopen it as a draft to edit it")
-            if artifact is not None and artifact["status"] == "trashed":
-                raise InvalidState("this artifact is in the bin", hint="restore it first")
+            self._editable_artifact(user, current["artifact_id"])
         updated = self.repo.update_if_revision(
             working_copy_id,
             user_id,

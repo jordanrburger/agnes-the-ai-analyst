@@ -156,9 +156,10 @@ def save_working_copy(
     who: tuple[Any, str] = Depends(_person),
     svc: WorkingCopies = Depends(_wc),
 ) -> dict:
-    _user, user_id = who
+    user, user_id = who
     return _run(
         lambda: svc.update(
+            user,
             user_id,
             working_copy_id,
             markdown=body.markdown,
