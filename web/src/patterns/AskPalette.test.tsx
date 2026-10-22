@@ -25,7 +25,10 @@ describe('AskPalette', () => {
   it('closes on Escape', () => {
     const onClose = vi.fn()
     const { container } = render(<AskPalette open onClose={onClose} onSubmit={() => {}} />)
-    fireEvent(container.querySelector('dialog') as HTMLDialogElement, new Event('cancel', { cancelable: true }))
+    fireEvent(
+      container.querySelector('dialog') as HTMLDialogElement,
+      new Event('cancel', { cancelable: true }),
+    )
     expect(onClose).toHaveBeenCalled()
   })
 })
