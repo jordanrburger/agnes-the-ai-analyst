@@ -254,7 +254,7 @@ def test_spa_route_requires_rejects_bad_entries(entry, needle):
 def test_session_pages_declare_transcript_access():
     from app.web import spa
 
-    required = {route.path: route.requires for route in spa.SPA_ROUTES if route.requires != "admin"}
+    required = {route.path: route.requires for route in spa.SPA_ROUTES if route.requires == "transcript_access"}
     assert required == {
         "/admin/sessions": "transcript_access",
         "/admin/sessions/{username}/{session_file}": "transcript_access",

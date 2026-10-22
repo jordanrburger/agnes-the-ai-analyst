@@ -41,7 +41,7 @@ from pydantic import BaseModel
 
 from app.api.admin_session_taxonomy_health import hierarchy_enabled, refuse_unless_hierarchy
 from app.auth.access import require_admin
-from app.auth.super_admin import require_transcript_access
+from app.auth.super_admin import require_audit_log_access, require_transcript_access
 from app.instance_config import (
     get_memory_config,
     get_session_analysis_clustering_config,
@@ -711,7 +711,7 @@ def facets(
 def audit(
     days: int = Query(default=30, ge=1, le=365),
     source: str | None = Query(default=None),
-    _user: dict = Depends(require_admin),
+    _user: dict = Depends(require_audit_log_access),
 ) -> dict:
     """Stage-1 quality checks: can these numbers be trusted?
 

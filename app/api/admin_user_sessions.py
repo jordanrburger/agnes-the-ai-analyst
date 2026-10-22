@@ -32,7 +32,7 @@ from pydantic import BaseModel
 
 from app.auth.access import require_admin
 from app.auth.dependencies import _get_db
-from app.auth.super_admin import require_transcript_access
+from app.auth.super_admin import require_audit_log_access, require_transcript_access
 from src.audit_helpers import log_safe
 
 from src.repositories import (
@@ -433,7 +433,7 @@ def list_user_activity(
     user_id: str,
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_audit_log_access),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """List audit_log rows for a specific user.
