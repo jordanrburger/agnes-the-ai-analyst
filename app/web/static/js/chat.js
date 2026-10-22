@@ -12,6 +12,7 @@ import { applyInlineIcons, iconEl } from "./chat_icons.js";
 import { loadFoldCommentPrefill } from "./chat_fold_comment.js";
 import { PIN_COPY, pinCandidate, pinFailureCopy, pinToHome } from "./chat_pin_home.js";
 import { derivedClaims, mergeClaims, rowsLabel, stepTitle, trailSteps } from "./chat_answer_trail.js";
+import { askContextHref, splitAskContext } from "./chat_ask_context.js";
 import {
   artifactsFromList,
   insertMention,
@@ -12908,6 +12909,14 @@ function renderMessage(m) {
       attachedFromContent = true;
     }
   }
+  let askContext = null;
+  if (m.role === "user" && !parts) {
+    const asked = splitAskContext(attachedRest);
+    if (asked) {
+      askContext = asked.context;
+      attachedRest = asked.question;
+    }
+  }
   let uploadFiles = [];
   if (m.role === "user" && !parts) {
     const uploads = ChatAttachments.splitUploadLines(attachedRest);
@@ -12916,9 +12925,10 @@ function renderMessage(m) {
   }
   const grounded =
     m.role === "user" && !parts && window.GroundedSelection ? window.GroundedSelection.split(attachedRest) : null;
-  if ((attachedItems && window.ChatArtifactPicker) || uploadFiles.length || runAbout) {
+  if ((attachedItems && window.ChatArtifactPicker) || uploadFiles.length || runAbout || askContext) {
     const article = createMessageShell({ role: m.role, createdAt: m.created_at });
     const body = article.querySelector(".msg-body");
+    if (askContext) body.appendChild(_askContextChip(askContext));
     if (runAbout) body.appendChild(_runCards.aboutNode(runAbout.headline || runAbout.run_id));
     if (attachedItems && window.ChatArtifactPicker) body.appendChild(_artifactChipsNode(attachedItems));
     if (uploadFiles.length) body.appendChild(_uploadChipsNode(uploadFiles, m.created_at));
@@ -19029,6 +19039,26 @@ function _submitIdCarrying(artifacts, selection) {
  *  closed disclosure — the parse has no server marker, so what a row hides
  *  behind its chips is always one click away (review: a forged block from
  *  another sender must not be able to hide text from the owner). */
+function _askContextChip(context) {
+  const href = askContextHref(context);
+  const chip = document.createElement(href ? "a" : "span");
+  chip.className = "msg-ask-context";
+  if (href) {
+    chip.href = href;
+    chip.target = "_blank";
+    chip.rel = "noopener";
+  }
+  chip.title = `Asked from this ${context.kind}`;
+  const word = document.createElement("span");
+  word.className = "msg-ask-context-label";
+  word.textContent = "About:";
+  const name = document.createElement("span");
+  name.className = "msg-ask-context-name";
+  name.textContent = context.label;
+  chip.append(word, name);
+  return chip;
+}
+
 function _originalTextDisclosure(content) {
   const details = document.createElement("details");
   details.className = "msg-artifact-original";
