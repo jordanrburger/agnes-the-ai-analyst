@@ -21,7 +21,6 @@ from __future__ import annotations
 import logging
 from collections.abc import Collection
 from dataclasses import dataclass
-from uuid import uuid4
 
 from connectors.internal.access import INTERNAL_TABLES, InternalTable, is_aggregate_table
 from src.grant_sources import SYSTEM_SEED
@@ -30,6 +29,7 @@ from src.repositories import (
     resource_grants_repo,
     table_registry_repo,
     use_pg,
+    user_groups_repo,
 )
 
 logger = logging.getLogger(__name__)
@@ -426,18 +426,14 @@ def _seed_package(spec: _PackageSpec, tables: tuple[InternalTable, ...], fresh: 
 
 
 def _seed_maintainer_group(ops_package_id: str) -> None:
-    import sqlalchemy as sa
-
     from src.db_pg import get_engine
 
+    groups = user_groups_repo()
     try:
         with get_engine().begin() as conn:
-            existing = conn.execute(
-                sa.text("SELECT is_system, created_by FROM user_groups WHERE name = :name"),
-                {"name": MAINTAINER_GROUP},
-            ).first()
+            existing = groups.get_by_name(MAINTAINER_GROUP, conn=conn)
             if existing is not None:
-                if not (existing.is_system and existing.created_by == SEED_ACTOR):
+                if not (existing.get("is_system") and existing.get("created_by") == SEED_ACTOR):
                     logger.warning(
                         "ensure_internal_package_seeded: a group named '%s' already exists and was not created by "
                         "the seed; not granting it the '%s' package",
@@ -445,21 +441,10 @@ def _seed_maintainer_group(ops_package_id: str) -> None:
                         OPS_PACKAGE_SLUG,
                     )
                 return
-            group_id = uuid4().hex
-            created = conn.execute(
-                sa.text(
-                    "INSERT INTO user_groups (id, name, description, is_system, created_at, created_by) "
-                    "VALUES (:id, :name, :description, TRUE, now(), :created_by) "
-                    "ON CONFLICT (name) DO NOTHING RETURNING id"
-                ),
-                {
-                    "id": group_id,
-                    "name": MAINTAINER_GROUP,
-                    "description": MAINTAINER_GROUP_DESCRIPTION,
-                    "created_by": SEED_ACTOR,
-                },
-            ).first()
-            if created is None:
+            group_id = groups.create_if_absent(
+                MAINTAINER_GROUP, MAINTAINER_GROUP_DESCRIPTION, SEED_ACTOR, True, conn=conn
+            )
+            if group_id is None:
                 return
             resource_grants_repo().create(
                 group_id=group_id,
