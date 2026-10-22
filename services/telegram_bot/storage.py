@@ -25,7 +25,7 @@ def email_to_username(email: str, domain_suffix: str) -> str:
     if domain_suffix:
         local, sep, domain = email.rpartition("@")
         if sep and domain.lower() == domain_suffix.lower():
-            return local
+            return local.lower()
     return email
 
 
