@@ -1246,3 +1246,10 @@
 :root[data-look='next'] .landing-card .list-row {
   border-radius: 12px;
 }
+
+.landing-board[data-even] .landing-card__body:has(> .section-empty:only-child) {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+}
