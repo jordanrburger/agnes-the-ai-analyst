@@ -31,4 +31,21 @@ describe('AskPalette', () => {
     )
     expect(onClose).toHaveBeenCalled()
   })
+
+  it('shows the page it was opened from as a removable chip', () => {
+    const onClear = vi.fn()
+    render(
+      <AskPalette
+        open
+        onClose={() => {}}
+        onSubmit={() => {}}
+        context={{ kind: 'artifact', id: 'x1', label: 'Q3 revenue review' }}
+        onClearContext={onClear}
+      />,
+    )
+    expect(screen.getByText('This artifact:')).toBeTruthy()
+    expect(screen.getByText('Q3 revenue review')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Ask without this artifact' }))
+    expect(onClear).toHaveBeenCalled()
+  })
 })

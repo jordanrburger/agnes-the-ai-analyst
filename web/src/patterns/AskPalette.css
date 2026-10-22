@@ -24,6 +24,61 @@
   display: block;
 }
 
+.ask-palette__context {
+  display: flex;
+  min-width: 0;
+}
+
+.ask-palette__context-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-height: 26px;
+  padding: 0 4px 0 10px;
+  border-radius: var(--ds-radius-pill);
+  background: var(--ds-surface-sunken);
+  font-size: var(--fs-12, 12px);
+  color: var(--ds-text-secondary);
+}
+
+.ask-palette__context-kind {
+  flex: none;
+}
+
+.ask-palette__context-name {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: var(--fw-500, 500);
+  color: var(--ds-text-primary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ask-palette__context-clear {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ds-radius-pill);
+  background: transparent;
+  color: var(--ds-text-muted);
+  cursor: pointer;
+}
+
+.ask-palette__context-clear:hover {
+  background: var(--ds-state-hover);
+  color: var(--ds-text-primary);
+}
+
+.ask-palette__context-clear:focus-visible {
+  outline: var(--ds-focus-outline);
+  outline-offset: 1px;
+}
+
 .ask-palette__foot {
   display: flex;
   flex-wrap: wrap;

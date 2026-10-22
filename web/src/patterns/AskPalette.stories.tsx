@@ -11,3 +11,10 @@ export default meta
 type Story = StoryObj<typeof meta>
 
 export const Open: Story = {}
+
+export const FromAnArtifact: Story = {
+  args: {
+    context: { kind: 'artifact', id: 'TRqez3', label: 'Q3 revenue review' },
+    onClearContext: () => {},
+  },
+}

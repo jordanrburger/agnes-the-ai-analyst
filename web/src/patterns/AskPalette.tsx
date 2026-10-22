@@ -1,4 +1,6 @@
+import { XIcon } from '@keboola/design/icons'
 import { useEffect, useRef, useState } from 'react'
+import { ASK_CONTEXT_NOUN, type AskContext } from './askContext'
 import { Composer, type ComposerHandle } from './Composer'
 import './AskPalette.css'
 
@@ -7,9 +9,40 @@ export interface AskPaletteProps {
   onClose: () => void
   onSubmit: (text: string) => void
   fullChatHref?: string
+  context?: AskContext | null
+  onClearContext?: () => void
 }
 
-export function AskPalette({ open, onClose, onSubmit, fullChatHref = '/chat' }: AskPaletteProps) {
+function ContextChip({ context, onClear }: { context: AskContext; onClear?: () => void }) {
+  const noun = ASK_CONTEXT_NOUN[context.kind]
+  return (
+    <div className="ask-palette__context">
+      <span className="ask-palette__context-chip" title={context.label}>
+        <span className="ask-palette__context-kind">{`This ${noun}:`}</span>
+        <span className="ask-palette__context-name">{context.label}</span>
+        {onClear ? (
+          <button
+            type="button"
+            className="ask-palette__context-clear"
+            aria-label={`Ask without this ${noun}`}
+            onClick={onClear}
+          >
+            <XIcon aria-hidden size={12} />
+          </button>
+        ) : null}
+      </span>
+    </div>
+  )
+}
+
+export function AskPalette({
+  open,
+  onClose,
+  onSubmit,
+  fullChatHref = '/chat',
+  context = null,
+  onClearContext,
+}: AskPaletteProps) {
   const dialog = useRef<HTMLDialogElement | null>(null)
   const composer = useRef<ComposerHandle | null>(null)
   const [value, setValue] = useState('')
@@ -48,6 +81,7 @@ export function AskPalette({ open, onClose, onSubmit, fullChatHref = '/chat' }: 
           value={value}
           onChange={setValue}
           busy={sending}
+          above={context ? <ContextChip context={context} onClear={onClearContext} /> : undefined}
           onSubmit={(text) => {
             setSending(true)
             onSubmit(text)
