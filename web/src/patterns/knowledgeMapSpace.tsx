@@ -214,8 +214,9 @@ export default function KnowledgeMapSpace({
     [colour, dim, focus],
   )
 
-  const nodeLabel = useCallback(
-    (node: Node3D) => {
+  const labeller = useMemo(() => {
+    const made: HTMLElement[] = []
+    const draw = (node: Node3D) => {
       const id = String(node.id)
       const chosen = id === selectedId
       const wanted = chosen || (focus !== null ? focus.has(id) : labelled.has(id))
@@ -225,14 +226,16 @@ export default function KnowledgeMapSpace({
       element.className = 'knowledge-map__label'
       element.textContent = label(node.label, chosen)
       if (chosen) element.dataset.chosen = ''
+      made.push(element)
       const tag = new CSS2DObject(element)
       tag.position.y = 6 + Math.sqrt(node.weight ?? 1) * 1.6
       holder.add(tag)
       holder.addEventListener('removed', () => element.remove())
       return holder
-    },
-    [selectedId, focus, labelled, label],
-  )
+    }
+    return { made, draw }
+  }, [selectedId, focus, labelled, label])
+  useEffect(() => () => labeller.made.forEach((element) => element.remove()), [labeller])
 
   const linkTouches = useCallback(
     (link: SpaceLink) => {
@@ -263,7 +266,7 @@ export default function KnowledgeMapSpace({
         nodeResolution={18}
         nodeOpacity={0.95}
         nodeColor={nodeColour}
-        nodeThreeObject={nodeLabel}
+        nodeThreeObject={labeller.draw}
         nodeThreeObjectExtend
         nodeLabel={() => ''}
         linkColor={() => ink.line}
