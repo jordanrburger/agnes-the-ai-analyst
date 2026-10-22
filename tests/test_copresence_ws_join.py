@@ -15,6 +15,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from starlette.websockets import WebSocketDisconnect
 
 from app.chat.config import ChatConfig
 from app.chat.manager import ChatManager, LiveSession, SinkEntry
@@ -281,7 +282,7 @@ def test_join_ticket_stranger_rejected(co_ws_app):
 def test_ws_join_route_rejects_invalid_ticket(co_ws_app):
     """WS /join with a bogus ticket → close 4401."""
     client, co_id, owner_tk, collab_tk, stranger_tk = co_ws_app
-    with pytest.raises(Exception):
+    with pytest.raises(WebSocketDisconnect):
         # starlette test client raises on WS close codes
         with client.websocket_connect(f"/api/chat/sessions/{co_id}/join?ticket=bogus") as ws:
             ws.receive_json()
@@ -299,9 +300,11 @@ def test_ws_join_route_rejects_non_participant_ticket(co_ws_app):
     from app.api.chat import _issue_ticket
 
     bad_ticket = _issue_ticket(co_id, "wstranger@x.com")
-    with pytest.raises(Exception):
+    with pytest.MonkeyPatch.context() as mp, pytest.raises(WebSocketDisconnect) as closed:
+        mp.setattr(client.app.state, "chat_manager", MagicMock(), raising=False)
         with client.websocket_connect(f"/api/chat/sessions/{co_id}/join?ticket={bad_ticket}") as ws:
             ws.receive_json()
+    assert closed.value.code == 4403
 
 
 def test_owner_ticket_endpoint_serves_participant_a_join_url(co_ws_app):

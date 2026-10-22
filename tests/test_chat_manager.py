@@ -5246,7 +5246,7 @@ def test_shutdown_budget_stops_after_the_first_slow_session(tmp_path, caplog):
             s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
             ws = FakeWS()
             attach_tasks.append(asyncio.create_task(mgr.attach(s.id, ws)))
-            await _wait_until(lambda sid=s.id: _ws_seated(mgr, sid, ws))
+            await _wait_until(lambda sid=s.id, ws=ws: _ws_seated(mgr, sid, ws))
             sessions.append(s)
 
         drained: list[str] = []

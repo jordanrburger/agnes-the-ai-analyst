@@ -6,7 +6,9 @@ import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import duckdb
 import pytest
+from sqlalchemy.exc import IntegrityError
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -184,7 +186,7 @@ def test_get_by_ids_returns_present_rows_only(repo):
 
 def test_slug_unique_per_owner(repo):
     repo.create(id="a1", owner_user_id="u1", name="A", slug="x")
-    with pytest.raises(Exception):
+    with pytest.raises((duckdb.ConstraintException, IntegrityError)):
         repo.create(id="a2", owner_user_id="u1", name="B", slug="x")
     repo.create(id="a3", owner_user_id="u2", name="C", slug="x")  # other owner OK
 
@@ -194,7 +196,7 @@ def test_soft_delete_tombstones_slug(repo):
     repo.soft_delete("a1")
     assert repo.get_by_slug("u1", "x") is None  # invisible to runtime
     assert repo.get_by_id("a1")["deleted_at"] is not None
-    with pytest.raises(Exception):  # slug never reused
+    with pytest.raises((duckdb.ConstraintException, IntegrityError)):
         repo.create(id="a2", owner_user_id="u1", name="B", slug="x")
 
 

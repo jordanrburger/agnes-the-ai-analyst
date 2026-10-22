@@ -10,6 +10,7 @@ from pathlib import Path
 
 import duckdb
 import pytest
+import sqlalchemy as sa
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -105,7 +106,7 @@ def test_get_by_slug_returns_none_when_missing(repo):
 
 def test_slug_unique(repo):
     repo.create(slug="dup", title="A", instructions="i", source_corpus_ids=[], created_by="u")
-    with pytest.raises(Exception):
+    with pytest.raises((duckdb.ConstraintException, sa.exc.IntegrityError)):
         repo.create(slug="dup", title="B", instructions="i", source_corpus_ids=[], created_by="u")
 
 

@@ -440,14 +440,14 @@ def scan_raw_state_sql(files) -> dict[str, set[str]]:
         # map every call to its innermost enclosing function (module-level → <module>)
         parents: dict[ast.AST, str] = {}
 
-        def _walk(node, fname):
+        def _walk(node, fname, parents):
             for child in ast.iter_child_nodes(node):
                 cf = child.name if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) else fname
                 parents[child] = cf
-                _walk(child, cf)
+                _walk(child, cf, parents)
 
         parents[tree] = "<module>"
-        _walk(tree, "<module>")
+        _walk(tree, "<module>", parents)
         for call in ast.walk(tree):
             if (
                 isinstance(call, ast.Call)

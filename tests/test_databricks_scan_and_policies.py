@@ -1011,7 +1011,7 @@ class TestReviewFindings:
         # The premise, pinned: these do NOT parse as DuckDB, so the old default
         # was not merely a cosmetic mismatch.
         for unparseable in (sql, "SELECT * FROM `main`.`sales`.`orders_raw`"):
-            with pytest.raises(Exception):
+            with pytest.raises(sqlglot.errors.ParseError):
                 sqlglot.parse_one(unparseable, read="duckdb")
         # ...and do parse as Databricks.
         assert sqlglot.parse_one(sql, dialect="databricks") is not None

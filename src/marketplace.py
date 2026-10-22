@@ -1316,13 +1316,13 @@ def seed_builtin_marketplace() -> None:
             continue
         resource_id = f"{slug}/{plugin_name}"
 
-        def _find_grant() -> dict | None:
-            for row in grants_repo.list_all(resource_type="marketplace_plugin", group_id=group["id"]):
+        def _find_grant(group_id: str, resource_id: str) -> dict | None:
+            for row in grants_repo.list_all(resource_type="marketplace_plugin", group_id=group_id):
                 if row.get("resource_id") == resource_id:
                     return row
             return None
 
-        existed = _find_grant() is not None
+        existed = _find_grant(group["id"], resource_id) is not None
         grants_repo.ensure_grant(
             group_id=group["id"],
             resource_type="marketplace_plugin",
@@ -1331,7 +1331,7 @@ def seed_builtin_marketplace() -> None:
             scope=scope,
         )
         if plugin_name in _BUILTIN_REQUIRED and not existed:
-            created = _find_grant()
+            created = _find_grant(group["id"], resource_id)
             if created is not None:
                 grants_repo.update_requirement(created["id"], "required")
         logger.info(

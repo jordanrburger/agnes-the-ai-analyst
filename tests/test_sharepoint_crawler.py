@@ -5648,7 +5648,7 @@ class TestRunDeadline:
             _single_drive_scope_repo,
         )
 
-        with pytest.raises(BaseException):
+        with pytest.raises(RuntimeError):
             crawler.run_builtin_crawl({"connection_id": "conn1"})
 
         assert _state(crawl_env)["last_run"]["interrupted_reason"] == "error"

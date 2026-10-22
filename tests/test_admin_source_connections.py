@@ -1190,7 +1190,9 @@ class TestSourceConnectionsTables:
                 ),
                 patch(
                     "app.api.admin_source_connections.KeboolaStorageClient.verify_token",
-                    side_effect=lambda: called.append("verify") or {"bucketPermissions": {"in.c-main": "read"}},
+                    side_effect=lambda called=called: (
+                        called.append("verify") or {"bucketPermissions": {"in.c-main": "read"}}
+                    ),
                 ),
                 patch("app.api.admin._validate_url_not_private", return_value=None),
                 patch.dict("os.environ", {"KEBOOLA_STORAGE_TOKEN": "fake-token"}),

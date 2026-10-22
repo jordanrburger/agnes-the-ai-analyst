@@ -777,7 +777,7 @@ jobs:
         run: python3 scripts/ci/suite_cpu_ratchet.py "$PR_BASE" "$PR_HEAD"
 
   ruff:
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
     runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu' || 'ubuntu-latest' }}
     timeout-minutes: 10
     permissions:
@@ -785,7 +785,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
           persist-credentials: false
 
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
@@ -793,13 +792,13 @@ jobs:
           python-version: "3.13"
 
       - name: Install the ruff version uv.lock pins
-        run: pip install "ruff==$(python3 scripts/ci/ruff_ratchet.py --print-locked-version)"
+        run: |
+          version=$(grep -A1 '^name = "ruff"$' uv.lock | sed -n 's/^version = "\(.*\)"$/\1/p')
+          test -n "$version" || { echo "::error::uv.lock pins no ruff version"; exit 1; }
+          pip install "ruff==$version"
 
-      - name: No new ruff violations in the changed Python files
-        env:
-          PR_BASE: ${{ github.event.pull_request.base.sha }}
-          PR_HEAD: ${{ github.event.pull_request.head.sha }}
-        run: python3 scripts/ci/ruff_ratchet.py "$PR_BASE" "$PR_HEAD" --annotations
+      - name: ruff check
+        run: ruff check . --output-format=github
 
   test:
     needs: [decide, docs-tests, queue-guards, test-shard, test-pg, lock-check, web-static, web-unit, suite-cost, ruff]
@@ -816,8 +815,8 @@ jobs:
             echo "::error::suite-cost result was '${{ needs.suite-cost.result }}' — the change adds more test CPU than the budget allows; see that job's log for the fix"
             exit 1
           fi
-          if [ "${{ github.event_name }}" = pull_request ] && [ "${{ needs.ruff.result }}" != "success" ]; then
-            echo "::error::ruff result was '${{ needs.ruff.result }}' — the change adds ruff violations to a file it touches; run 'make lint' locally"
+          if { [ "${{ github.event_name }}" = pull_request ] || [ "${{ github.event_name }}" = merge_group ]; } && [ "${{ needs.ruff.result }}" != "success" ]; then
+            echo "::error::ruff result was '${{ needs.ruff.result }}' — ruff check found violations; run 'make lint' locally"
             exit 1
           fi
           if [ "${{ needs.lock-check.result }}" != "success" ]; then

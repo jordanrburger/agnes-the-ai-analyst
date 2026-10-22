@@ -2364,7 +2364,7 @@ def test_a_failed_extraction_is_recorded_as_an_error_and_still_raises(llm_record
     extractor = _Extractor(
         system_prompt="SYSTEM", model="claude-haiku-4-5", client=client, max_attempts=1, sleep=lambda _s: None
     )
-    with pytest.raises(Exception):
+    with pytest.raises(FactsExtractionUnavailable):
         extractor.call("first")
 
     assert llm_records, "a failed call must still be recorded"

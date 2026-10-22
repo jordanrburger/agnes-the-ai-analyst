@@ -1,5 +1,7 @@
 """AgentPrincipal is a frozen, restricted auth subject (V1d)."""
 
+import dataclasses
+
 import pytest
 
 
@@ -14,7 +16,7 @@ def test_agent_principal_is_frozen_and_carries_intersection():
         intersection={"table": frozenset({"t1"})},
     )
     assert p.intersection["table"] == frozenset({"t1"})
-    with pytest.raises(Exception):  # frozen dataclass
+    with pytest.raises(dataclasses.FrozenInstanceError):
         p.agent_id = "a2"  # type: ignore[misc]
 
 
@@ -47,5 +49,5 @@ def test_agent_principal_carries_distinct_caller_identity():
     )
     assert p.owner_user_id == "owner-1" and p.caller_user_id == "grantee-1"
     assert p.owner_email == "owner@example.com" and p.caller_email == "grantee@example.com"
-    with pytest.raises(Exception):  # frozen dataclass
+    with pytest.raises(dataclasses.FrozenInstanceError):
         p.caller_user_id = "other"  # type: ignore[misc]

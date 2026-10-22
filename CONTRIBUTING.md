@@ -842,17 +842,22 @@ command that exists but calls the wrong endpoint).
 
 ### Python lint (ruff)
 
-The `ruff` job in `ci.yml` (`scripts/ci/ruff_ratchet.py`, part of the required
-`test` check on a pull request) lints every Python file the PR changes twice,
-as it was at the merge base and as it is at the head, with the ruff version
-`uv.lock` pins and the rules `pyproject.toml` configures, and fails when a rule
-gains violations in a file. A new file has to be clean; existing violations in
-a touched file are not judged, and moving or renaming code costs nothing.
-`make lint` runs the same check against `origin/main` over the working tree,
-untracked files included. The post-edit hook runs `ruff check --fix` and
-`ruff format` over the whole edited file, so an agent's edit usually arrives
-cleaner than the gate asks. mypy stays advisory in the `lint` job; type
-checking that blocks covers the typed core (`scripts/typecheck-core.sh`).
+The `ruff` job in `ci.yml` (part of the required `test` check, on a pull
+request and in the merge queue) runs `ruff check .` over the whole tree with
+the ruff version `uv.lock` pins, and the tree must be clean. It blocks a small,
+explicit rule set, `[tool.ruff.lint] select` in `pyproject.toml`: pyflakes
+(`F`: undefined names, unused imports and variables, redefinitions, repeated
+dictionary keys) and four bugbear rules (`B006` mutable default arguments,
+`B008` calls in default arguments, `B017` `pytest.raises(Exception)`, `B023`
+closures over a loop variable). The rule set does not follow ruff's defaults,
+so a ruff upgrade does not change what blocks. An exception is a
+`per-file-ignores` entry in `pyproject.toml`, never a comment; a call that is
+meant to run once in a default argument, such as a FastAPI dependency factory,
+goes in `extend-immutable-calls`. Style (import order, modern annotations,
+`ruff format`) is not gated: the post-edit hook applies it to every file an
+agent edits, and reformatting the whole tree would conflict with every open
+PR. `make lint` runs the same check. mypy stays advisory in the `lint` job;
+type checking that blocks covers the typed core (`scripts/typecheck-core.sh`).
 
 ### Frontend toolchain (web/)
 

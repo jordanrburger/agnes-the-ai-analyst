@@ -1112,7 +1112,7 @@ def test_a_refused_registration_keeps_the_upload_and_reports_the_error(
 
 
 def test_a_failed_replacement_keeps_the_previous_table(tmp_path: Path) -> None:
-    from app.api.chat_uploads import _register_workspace_table
+    from app.api.chat_uploads import UnreadableUpload, _register_workspace_table
 
     uploads = tmp_path / "uploads"
     uploads.mkdir()
@@ -1121,7 +1121,7 @@ def test_a_failed_replacement_keeps_the_previous_table(tmp_path: Path) -> None:
     _register_workspace_table(uploads, good, "cities")
     broken = uploads / "cities.parquet"
     broken.write_bytes(b"PAR1" + b"\x00" * 64)
-    with pytest.raises(Exception):
+    with pytest.raises(UnreadableUpload):
         _register_workspace_table(uploads, broken, "cities")
     assert _registered_rows(uploads, "cities") == 2
     from src.duckdb_conn import _open_duckdb
