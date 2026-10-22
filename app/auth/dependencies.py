@@ -675,6 +675,13 @@ def revocable_credential_id(request: Request) -> Optional[str]:
     return payload.get("jti") or None
 
 
+def revocable_credential_lineage(request: Request) -> tuple[str, ...]:
+    from app.auth.pat_resolver import revocable_lineage
+
+    _token, payload = _request_credential(request)
+    return revocable_lineage(payload)
+
+
 def is_chat_session_credential(request: Request) -> bool:
     _token, payload = _request_credential(request)
     return bool(payload.get("typ") in _CHAT_SESSION_TOKEN_TYPES or payload.get("scope") == "chat")
