@@ -129,7 +129,10 @@ function connectionFacts(s: DataSource, c: SourceConnection, actions: SourceActi
     const mode = connectionMode(c)
     facts.push({
       label: 'Enforcement',
-      title: `${ENFORCEMENT_MEANING[mode]} ${PASSTHROUGH_PREREQUISITES}`,
+      title:
+        mode === 'passthrough'
+          ? `${ENFORCEMENT_MEANING[mode]} ${PASSTHROUGH_PREREQUISITES}`
+          : `${ENFORCEMENT_MEANING[mode]} To switch to Passthrough: ${PASSTHROUGH_PREREQUISITES.replace('Passthrough needs three things: ', '')}`,
       value: ENFORCEMENT_MODES.find((m) => m.value === mode)?.label,
       edit: {
         kind: 'menu',

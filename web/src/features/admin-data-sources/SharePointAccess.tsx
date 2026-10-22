@@ -276,7 +276,7 @@ export function SharePointAccess({ source, client, connection }: Props) {
                   <AppLink
                     href={`/admin/data-sources?source=${encodeURIComponent(id)}&sharepoint=${encodeURIComponent(id)}&sp=share`}
                   >
-                    Edit
+                    Share
                   </AppLink>
                 </>
               ),
