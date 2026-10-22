@@ -200,6 +200,8 @@ __all__ = [
     # Agent schedules (v119, agent schedules)
     "agent_schedules_repo",
     "agent_schedule_proposals_repo",
+    "knowledge_repositories_repo",
+    "knowledge_repository_leases_repo",
     # Agent runs (0121_agent_runs) — Postgres-only
     "agent_runs_repo",
     "agent_job_protocol_repo",
@@ -258,6 +260,7 @@ __all__ = [
     # LLM observability ledger + chat feedback (design 2026-09-08) — Postgres-only
     "llm_calls_repo",
     "chat_message_feedback_repo",
+    "past_conversations_repo",
     "agent_conversation_repo",
     "chat_channel_repo",
     "web_journeys_repo",
@@ -814,6 +817,12 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "agent_schedule_proposals": {
         PG: ("src.repositories.agent_schedule_proposals_pg", "AgentScheduleProposalsPgRepository"),
     },
+    "knowledge_repositories": {
+        PG: ("src.repositories.knowledge_repositories_pg", "KnowledgeRepositoriesPgRepository"),
+    },
+    "knowledge_repository_leases": {
+        PG: ("src.repositories.knowledge_repository_leases_pg", "KnowledgeRepositoryLeasesPgRepository"),
+    },
     # Agent runs (0121_agent_runs) — POSTGRES-ONLY under the A3 ratchet. No
     # DUCKDB key by design: a brand-new app-state table gets no DuckDB
     # sibling, so resolving this on a DuckDB instance raises
@@ -898,6 +907,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     # reasoning as the entry above.
     "chat_message_feedback": {
         PG: ("src.repositories.chat_message_feedback_pg", "ChatMessageFeedbackPgRepository"),
+    },
+    "past_conversations": {
+        PG: ("src.repositories.past_conversations_pg", "PastConversationsPgRepository"),
     },
     "agent_conversation": {
         PG: ("src.repositories.agent_conversations_pg", "AgentConversationPgRepository"),
@@ -1767,6 +1779,14 @@ def agent_schedule_proposals_repo() -> Any:
     return _build("agent_schedule_proposals")
 
 
+def knowledge_repositories_repo() -> Any:
+    return _build("knowledge_repositories")
+
+
+def knowledge_repository_leases_repo() -> Any:
+    return _build("knowledge_repository_leases")
+
+
 # Agent runs (0121_agent_runs) — POSTGRES-ONLY. Raises
 # RequiresPostgresBackend on a DuckDB-backed instance; read paths let it
 # propagate to the 501 handler, write paths swallow it.
@@ -1965,6 +1985,10 @@ def llm_calls_repo() -> Any:
 # posture as llm_calls_repo above.
 def chat_message_feedback_repo() -> Any:
     return _build("chat_message_feedback")
+
+
+def past_conversations_repo() -> Any:
+    return _build("past_conversations")
 
 
 def agent_conversation_repo() -> Any:

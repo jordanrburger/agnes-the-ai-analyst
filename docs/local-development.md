@@ -97,4 +97,4 @@ If you ever see the dev banner in a real deployment's logs, treat it as a P0 inc
 - [`docs/auth-google-oauth.md`](auth-google-oauth.md) — full Google OAuth setup for non-dev environments (client ID, scopes, redirect URIs).
 - [`docs/auth-microsoft-oauth.md`](auth-microsoft-oauth.md) — Microsoft Entra ID OAuth setup, single-tenant enforcement, and the guest-account trust model.
 - [`docs/QUICKSTART.md`](QUICKSTART.md) — first-time setup for a real (non-dev) instance.
-- [`CLAUDE.md`](../CLAUDE.md) — repo-wide engineering conventions (changelog discipline, vendor-agnostic OSS rules, project structure).
+- [`CLAUDE.md`](../CLAUDE.md) — the hard rules for changing this repository and a map to where each area's rules live.

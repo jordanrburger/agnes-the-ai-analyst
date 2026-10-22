@@ -210,6 +210,11 @@ POSTURE: dict[str, str] = {
     # The handler writes nothing itself — AuditFallbackMiddleware emits this
     # action on its behalf, same shape as `run` immediately above.
     "POST /api/admin/session-analysis/topics/refit": "session_topics_refit",
+    "POST /api/admin/session-analysis/taxonomy/nodes/{node_id}/rename": "session_analysis.taxonomy.rename",
+    "POST /api/admin/session-analysis/taxonomy/nodes/{node_id}/move": "session_analysis.taxonomy.move",
+    "POST /api/admin/session-analysis/taxonomy/nodes/{node_id}/merge": "session_analysis.taxonomy.merge",
+    "POST /api/admin/session-analysis/taxonomy/nodes/{node_id}/retire": "session_analysis.taxonomy.retire",
+    "POST /api/admin/session-analysis/taxonomy/rebuilds": "session_analysis.taxonomy.rebuild",
     # -- app.api.admin_sharepoint ----------------------------------------------
     "DELETE /api/admin/sharepoint/connections/{connection_id}/scopes": "sharepoint_connection.scope_remove",
     # Landed on `integration` in parallel with this wave, declared "fallback"
@@ -658,6 +663,14 @@ POSTURE: dict[str, str] = {
     # Same fetch-vs-push shape as app.marketplace_server.git_router above,
     # applied to one app's own repo instead of the aggregated marketplace.
     "POST /data-apps.git/{slug}/{path:path}": "data_app.git_fetch",
+    "POST /knowledge-repository.git/{path:path}": "knowledge_repository.fetched",
+    "POST /api/me/knowledge-repository": "knowledge_repository.created",
+    "DELETE /api/me/knowledge-repository": "knowledge_repository.deleted",
+    "PUT /api/me/knowledge-repository/local-only-paths": "knowledge_repository.local_only_paths_set",
+    "DELETE /api/admin/users/{user_id}/knowledge-repository": "knowledge_repository.erased",
+    "POST /api/me/knowledge-repository/lease": "knowledge_repository.lease_acquired",
+    "POST /api/me/knowledge-repository/lease/renew": "knowledge_repository.lease_renewed",
+    "DELETE /api/me/knowledge-repository/lease": "knowledge_repository.lease_released",
     # -- app.api.data_apps_proxy -----------------------------------------------
     # The legacy path-based app proxy forwards arbitrary non-GET calls into a
     # user's own running container; one shared action across all four verbs
@@ -764,6 +777,7 @@ POSTURE: dict[str, str] = {
     "PATCH /api/memory/proposals/{proposal_id}": "memory.proposal_decide",
     "POST /api/memory/proposals/{proposal_id}/evaluations": "memory_check.evaluation_requested",
     "POST /api/memory/items/{item_id}/retire": "memory.item_retire",
+    "PUT /api/memory/proposals/{proposal_id}/statement": "memory.proposal_statement_edited",
     "POST /api/memory/proposals/{proposal_id}/retargeting": "memory.proposal_retargeted",
     "POST /api/memory/proposals/{proposal_id}/promotion": "memory.source_gap_promoted",
     "POST /api/memory/open-questions/{question_id}/answer": "memory.open_question_answered",
@@ -815,6 +829,7 @@ POSTURE: dict[str, str] = {
     "DELETE /api/metric-approvals/{metric_id:path}/reference": "metric.reference_clear",
     "POST /api/certified-queries": "certified_query.create",
     "PATCH /api/certified-queries/{query_id}": "certified_query.update",
+    "PUT /api/certified-queries/{query_id}/refresh-policy": "certified_query.refresh_policy_update",
     "DELETE /api/certified-queries/{query_id}": "certified_query.delete",
     "PUT /api/certified-queries/{query_id}/certification": "certified_query.certify",
     "POST /api/certified-queries/{query_id}/certification/revoke": "certified_query.revoke",
@@ -1325,11 +1340,11 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/adoption/kpis": "adoption.kpis",
     "GET /api/admin/adoption/series": "exempt:ui_support",
     "GET /api/admin/adoption/top-skills": "exempt:ui_support",
-    "GET /api/admin/adoption/top-users": "exempt:ui_support",
+    "GET /api/admin/adoption/top-users": "adoption.top_users",
     "GET /api/admin/adoption/users/{user_id}/kpis": "adoption.user_kpis",
-    "GET /api/admin/adoption/users/{user_id}/series": "exempt:ui_support",
-    "GET /api/admin/adoption/users/{user_id}/top-skills": "exempt:ui_support",
-    "GET /api/admin/adoption/users/{user_id}/top-tools": "exempt:ui_support",
+    "GET /api/admin/adoption/users/{user_id}/series": "adoption.user_detail",
+    "GET /api/admin/adoption/users/{user_id}/top-skills": "adoption.user_detail",
+    "GET /api/admin/adoption/users/{user_id}/top-tools": "adoption.user_detail",
     # -- app.api.admin_chat --
     "GET /admin/chat": "chat.session.admin_list",
     "GET /admin/chat/readiness": "exempt:health",
@@ -1372,12 +1387,16 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/session-analysis/facets/{source}/{thread_id}/extraction": "session_analysis.extraction_view",
     "GET /api/admin/session-analysis/status": "exempt:ui_support",
     "GET /api/admin/session-analysis/summary": "exempt:ui_support",
+    "GET /api/admin/session-analysis/taxonomy/health": "exempt:ui_support",
     "GET /api/admin/session-analysis/tools": "exempt:ui_support",
     "GET /api/admin/session-analysis/topics": "exempt:ui_support",
-    "GET /api/admin/session-analysis/topics/{topic_id}": "exempt:ui_support",
+    "GET /api/admin/session-analysis/topics/{topic_id}": "session_analysis.topic_view",
+    "GET /api/admin/session-analysis/taxonomy": "exempt:ui_support",
+    "GET /api/admin/session-analysis/taxonomy/events": "exempt:ui_support",
+    "GET /api/admin/session-analysis/taxonomy/nodes/{node_id}": "session_analysis.taxonomy.node_view",
     # -- app.api.admin_sessions --
-    "GET /api/admin/sessions/facets": "exempt:ui_support",
-    "GET /api/admin/sessions/kpis": "exempt:ui_support",
+    "GET /api/admin/sessions/facets": "admin.sessions_facets",
+    "GET /api/admin/sessions/kpis": "admin.sessions_kpis",
     "GET /api/admin/sessions/list": "admin.sessions_browse",
     "GET /api/admin/sessions/search": "admin.sessions_search",
     "GET /api/admin/sessions/views": "exempt:ui_support",
@@ -1534,6 +1553,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/me/phone-calls": "exempt:self",
     "GET /api/me/preferences/language": "exempt:self",
     "GET /api/me/memory/notes": "agent.memory.list",
+    "GET /api/me/conversations/search": "chat.past_conversations.search",
     # -- app.api.admin_source_connections --
     "GET /api/admin/source-connections": "exempt:ui_support",
     "GET /api/admin/source-connections/{connection_id}": "exempt:ui_support",
@@ -1567,9 +1587,9 @@ READ_POSTURE: dict[str, str] = {
     # chat-cost, so cataloged rather than exempt.
     "GET /api/admin/telemetry/web-journeys": "usage.web_journeys",
     # -- app.api.admin_usage_summary --
-    "GET /api/admin/telemetry/facets": "exempt:ui_support",
-    "GET /api/admin/telemetry/kpis": "exempt:ui_support",
-    "GET /api/admin/telemetry/query": "exempt:ui_support",
+    "GET /api/admin/telemetry/facets": "usage.facets",
+    "GET /api/admin/telemetry/kpis": "usage.kpis",
+    "GET /api/admin/telemetry/query": "usage.events_query",
     "GET /api/admin/telemetry/summary": "usage.summary",
     # -- app.api.admin_user_sessions --
     "GET /api/admin/users/{user_id}/activity": "admin.user_activity_read",
@@ -1809,6 +1829,10 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/data-app-files-secrets": "data_app_files.secret.read",
     # -- app.api.data_apps_git --
     "GET /data-apps.git/{slug}/{path:path}": "data_app.git_fetch",
+    "GET /knowledge-repository.git/{path:path}": "exempt:self",
+    "GET /api/me/knowledge-repository": "exempt:self",
+    "GET /api/admin/knowledge-repositories": "knowledge_repository.metadata_read",
+    "GET /api/me/knowledge-repository/lease": "exempt:self",
     # -- app.api.data_apps_proxy --
     "GET /api/data-apps-tls-check": "exempt:health",
     "GET /apps/{slug}": "exempt:ui_support",
@@ -2183,6 +2207,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin": "exempt:ui_support",
     "GET /_legacy/admin": "exempt:ui_support",
     "GET /admin/access": "exempt:ui_support",
+    "GET /admin/access/resources": "exempt:ui_support",
     "GET /admin/activity": "exempt:ui_support",
     "GET /admin/adoption": "exempt:ui_support",
     "GET /_legacy/admin/adoption": "exempt:ui_support",
@@ -2477,6 +2502,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/artifacts/access-requests/mine": "exempt:ui_support",
     "GET /api/artifacts/{artifact_id}/actions": "artifact.read",
     "GET /api/artifacts/{artifact_id}/action-runs/{run_id}": "artifact.action.read",
+    "GET /api/artifacts/{artifact_id}/actions/{action_id}/previews/{preview_id}": "artifact.action.read",
     "GET /api/artifacts/{artifact_id}/decisions": "artifact.read",
     "GET /api/artifacts/{artifact_id}/decisions/{decision_id}": "artifact.read",
     # Turning a reader link's share id into the API id (same read gate).
@@ -2660,6 +2686,7 @@ READ_SELF_AUDITING: frozenset[str] = frozenset(
         "GET /api/source-credentials/callback",
         "GET /api/v1/chat-channel-threads/{thread_id}/messages",
         "GET /api/artifacts/{artifact_id}/action-runs/{run_id}",
+        "GET /api/artifacts/{artifact_id}/actions/{action_id}/previews/{preview_id}",
         "GET /api/admin/activity",
         "GET /api/admin/agents/{agent_id}/tools",
         "GET /api/admin/activity/health",
@@ -2673,9 +2700,13 @@ READ_SELF_AUDITING: frozenset[str] = frozenset(
         "GET /api/admin/telemetry/export",
         "GET /api/admin/telemetry/identities",
         "GET /api/admin/telemetry/ingest",
+        "GET /api/admin/telemetry/kpis",
+        "GET /api/admin/telemetry/query",
+        "GET /api/admin/sessions/kpis",
         "GET /api/admin/telemetry/required",
         "GET /api/admin/telemetry/summary",
         "GET /api/admin/users/{user_id}/activity",
+        "GET /api/admin/knowledge-repositories",
         "GET /api/admin/users/{user_id}/memory/summary",
         "GET /api/admin/users/{user_id}/sessions/download-all",
         "GET /api/admin/users/{user_id}/sessions/{session_file:path}/download",
@@ -2885,6 +2916,7 @@ JOB_POSTURE: dict[str, str] = {
     "session-facets": "job.run",
     "chat-upload-pdf-convert": "chat_upload.pdf_conversion",
     "client-session-projection": "job.run",
+    "private-session-batch-purge": "job.run",
     # Conversation-topic clustering (design 2026-09-16, Task 8), both halves
     # -- same posture as session-facets directly above: neither
     # `run_assign` nor `run_fit` (app/worker/kinds_session_topics.py) writes
@@ -2994,6 +3026,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "collection_file_read": "collection.file_preview",
     "collection_folder_reindex": "collection.folder_reindex_requested",
     "knowledge_search": "knowledge.search",
+    "past_conversations_search": "chat.past_conversations.search",
     "glossary_search": "exempt:ui_support",
     "glossary_get": "exempt:ui_support",
     "metrics_list": "exempt:ui_support",
@@ -3127,6 +3160,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "admin_telemetry_identity_assign": "telemetry.identity.assign",
     "admin_telemetry_identity_unassign": "telemetry.identity.unassign",
     "admin_store_lint_findings": "exempt:ui_support",
+    "admin_session_taxonomy": "exempt:ui_support",
     "admin_store_lint_audit": "run_store_lint_audit",
     "admin_store_lint_dismiss": "dismiss_store_lint_finding",
     "documentation_api": "exempt:static",  # reads a bundled markdown file, no self-call
@@ -3382,6 +3416,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "personal_agent_report_missed": "personal_agent.missed.report",
     "personal_agent_rule_set": "personal_agent.rule.set",
     "personal_agent_rule_remove": "personal_agent.rule.remove",
+    "knowledge_repository_lease": "knowledge_repository.lease_acquired",
     "issue_unlink_external": "issue.external_unlinked",
     "remember": "agent.memory.write",
 }

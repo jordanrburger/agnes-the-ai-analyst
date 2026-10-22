@@ -578,14 +578,16 @@ def backup_database(row, directory, configuration, app):
             deadline = time.monotonic() + 60
             while subprocess.run(
                 check=False,
-                args=["docker", "exec", restore, "pg_isready", "-U", user, "-d", database],
+                args=["docker", "exec", restore, "pg_isready", "-h", "127.0.0.1", "-U", user, "-d", database],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             ).returncode:
                 if time.monotonic() > deadline:
                     raise ValueError("Backup restore database did not become ready")
                 time.sleep(1)
-            with path.open("rb") as source:
+            diagnostic = directory / (name + ".restore.log")
+            with diagnostic.open("wb") as errors, path.open("rb") as source:
+                diagnostic.chmod(0o600)
                 result = subprocess.run(
                     check=False,
                     args=[
@@ -597,6 +599,8 @@ def backup_database(row, directory, configuration, app):
                         "--exit-on-error",
                         "--no-owner",
                         "--no-privileges",
+                        "-h",
+                        "127.0.0.1",
                         "-U",
                         user,
                         "-d",
@@ -604,11 +608,11 @@ def backup_database(row, directory, configuration, app):
                     ],
                     stdin=source,
                     stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
+                    stderr=errors,
                     timeout=600,
                 )
             if result.returncode:
-                raise ValueError("Database restore verification failed")
+                raise ValueError("Database restore verification failed; private diagnostic: " + diagnostic.name)
             count = run(
                 [
                     "docker",

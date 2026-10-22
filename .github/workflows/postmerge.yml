@@ -169,11 +169,11 @@ jobs:
 
       - name: Send the messages to Slack
         env:
-          CI_NIGHTLY_SLACK_WEBHOOK: ${{ secrets.CI_NIGHTLY_SLACK_WEBHOOK }}
+          POSTMERGE_SLACK_WEBHOOK: ${{ secrets.POSTMERGE_SLACK_WEBHOOK || secrets.CI_NIGHTLY_SLACK_WEBHOOK }}
         run: |
           shopt -s nullglob
           for payload in "$RUNNER_TEMP"/slack/slack-*.json; do
-            python3 scripts/rc/slack_message.py --payload "$payload" --webhook-env CI_NIGHTLY_SLACK_WEBHOOK --timeout-s "$POSTMERGE_SLACK_TIMEOUT_S"
+            python3 scripts/rc/slack_message.py --payload "$payload" --webhook-env POSTMERGE_SLACK_WEBHOOK --timeout-s "$POSTMERGE_SLACK_TIMEOUT_S"
           done
 
       - name: Keep the state for the next run
@@ -217,11 +217,11 @@ jobs:
 
       - name: Send the messages to Slack
         env:
-          CI_NIGHTLY_SLACK_WEBHOOK: ${{ secrets.CI_NIGHTLY_SLACK_WEBHOOK }}
+          POSTMERGE_SLACK_WEBHOOK: ${{ secrets.POSTMERGE_SLACK_WEBHOOK || secrets.CI_NIGHTLY_SLACK_WEBHOOK }}
         run: |
           shopt -s nullglob
           for payload in "$RUNNER_TEMP"/slack/slack-*.json; do
-            python3 scripts/rc/slack_message.py --payload "$payload" --webhook-env CI_NIGHTLY_SLACK_WEBHOOK --timeout-s "$POSTMERGE_SLACK_TIMEOUT_S"
+            python3 scripts/rc/slack_message.py --payload "$payload" --webhook-env POSTMERGE_SLACK_WEBHOOK --timeout-s "$POSTMERGE_SLACK_TIMEOUT_S"
           done
 
       - name: Keep the state for the next run

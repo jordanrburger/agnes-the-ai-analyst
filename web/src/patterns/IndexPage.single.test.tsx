@@ -45,7 +45,7 @@ function Harness({
   const [selection, setSelection] = useState<FacetSelection>(initial)
   return (
     <IndexPage<Row>
-      header={{ count: 'auto' }}
+      header={{ title: 'Rows', count: 'auto' }}
       viewsModel={{
         ...views,
         saved: {
@@ -69,9 +69,10 @@ function Harness({
 }
 
 describe('IndexPage — views model', () => {
-  it('takes the title and lede from the active view and counts the narrowed rows', () => {
+  it('keeps the page title, takes the lede from the active view and counts the narrowed rows', () => {
     render(<Harness initial={{ kind: ['Dataset'] }} />)
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Mine')
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Rows')
+    expect(screen.getByRole('heading', { level: 1 })).not.toHaveTextContent('Mine')
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('2 of 3')
     expect(screen.getByText('Rows you own.')).toBeInTheDocument()
   })

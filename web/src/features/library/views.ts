@@ -37,8 +37,6 @@ export const alwaysLede = (id: ViewId, brand: string): string | undefined =>
 
 export const homeLede = (brand: string) => `What you and ${brand} can use, and what you can add.`
 
-export const viewTitle = (id: ViewId): string => (id === 'all' ? 'Library' : VIEW_LABELS[id])
-
 export const viewLede = (
   id: ViewId,
   page: LibraryPage | undefined,

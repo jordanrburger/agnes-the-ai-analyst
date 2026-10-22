@@ -298,6 +298,18 @@ turn is in flight (e.g. an admin kill or idle-TTL expiry during streaming),
 the partial token output accumulated so far is persisted as an interrupted
 assistant message so the conversation history is never silently truncated.
 
+**Crash respawn.** When a native runner exits mid-turn, the manager respawns it
+up to twice (a third crash ends the session). The work the crashed sandbox had
+done in that turn is saved first, as an assistant message marked interrupted
+with reason `subprocess_crashed`, carrying its tool calls. A run's transcript
+therefore keeps every sandbox lifetime's tool calls. The unanswered request is
+then redelivered to the fresh runner with a note saying that the sandbox was
+restarted and listing the tool calls already made, so the agent continues the
+work instead of starting it again. The run record counts the restarts in
+`end_detail.sandbox_restarts`. The server log has a warning for each crash,
+with the runner's exit code and the container state the apps-runner reported:
+`absent` means something outside this gateway removed the container.
+
 **Kill-on-disconnect.** Set `chat.on_detach: kill` to hard-kill the
 sandbox when the last WS disconnects instead of pausing. (The removed
 `chat.e2b_kill_on_ws_disconnect` key no longer maps to this — see
@@ -469,7 +481,9 @@ The memory items that reach the caller (an active item whose audience
 includes them and that sits in a memory domain granted to them, see
 [`corporate-memory-v2.md`](corporate-memory-v2.md) → *Delivery (M3)*) reach
 their session as `.claude/rules/km_approved.md`, the core set within the
-bundle's token budget — the directory Claude Code loads at session start.
+organisation's part of the session's memory budget (see *One memory budget*
+in [`corporate-memory-v2.md`](corporate-memory-v2.md)) — the directory Claude
+Code loads at session start.
 There is no Required tier and no per-item `km_<id>.md` any more, and while
 `corporate_memory_v2` is off nothing is written. The selection is the body
 of `GET /api/memory/bundle`
@@ -537,18 +551,26 @@ archive and the prompt are byte-for-byte what they were.
 ### User memory
 
 Off by default (`features.chat_user_memory`, `/admin/server-config`);
-`kai-agent` only; needs a Postgres-backed instance and agent profiles.
+both providers; needs a Postgres-backed instance and agent profiles.
 
 The note store is the user's own Memory Notes: memory items in the
-`user:<id>` scope, served as the notebook of the user's default agent. With the feature available, a plain solo session of that
-agent gets `.claude/rules/agnes_memory.md` in its archive: the user's active
-notes, one per line with its id and with `&`, `<` and `>` written as entities,
-inside a fence the header names as saved data, and the recipe for
-proposing a new one
-(`app/chat/user_memory_rules.py`). The notebook file the agent overlay
-writes, `.claude/rules/agent_memory.md`, is withheld for that session — nothing
-loads it, and it would otherwise carry the notes of a conversation started
-without memory.
+`user:<id>` scope, served as the notebook of the user's default agent. With
+the feature available, a Private Conversation of the user with their default
+agent or with an agent they own gets `.claude/rules/agnes_memory.md`: the
+user's active notes within the personal part of the session's memory budget,
+one per line with its id and the date it was observed, with `&`, `<` and `>`
+written as entities, inside a fence the header names as saved data. A
+Private Conversation has the user as its only reader, origin `session`,
+`user_pat` or `slack_dm`, no co-session, no channel or Slack thread, no
+authoring profile, and was not started without memory, and a delegated child is one only when every
+conversation above it is one, on agents the user owns; a conversation later
+shared or driven by someone else stops receiving the notes at its next spawn,
+and someone else's agent never receives them (its owner can read the
+conversations on it). The default agent's file also carries the recipe for
+proposing a new note (`app/chat/user_memory_rules.py`); an agent the user owns
+gets the notes read-only. The engine archive and the native workdir are built
+from the same selection (`app/chat/session_memory.py`), so both ship the same
+bytes.
 
 The agent proposes a note with the `remember` MCP tool. The tool takes no
 session argument: the session comes from the `chat_session_id` claim of the
@@ -611,7 +633,7 @@ save automatically unless the user picks **Ask before saving** (`propose`) or
 still starts in `propose`. Migration `0324` switched every default agent
 still in `propose` to `auto` and stamped `agents.memory_auto_notice_at`. The
 first time such a person's notes are delivered to a chat session
-(`app/api/kai.py::_user_memory_members`),
+(`app/chat/session_memory.py::session_memory_members`),
 `app/services/memory_auto_default_notify.py` posts one Inbox item (kind
 `memory_auto_default`, event key `memory_auto_default:<agent id>`) and clears
 the stamp; a failure there never stops the chat.
@@ -1031,6 +1053,15 @@ deployment works once the host is in its `EGRESS_ALLOW_HOSTS`.
 
 ### Configuration
 
+The chat runtime reads its `chat:` section only from the admin overlay,
+`${STATE_DIR}/instance.yaml` (default `${DATA_DIR}/state/instance.yaml`).
+Unlike the rest of the app, it does not merge in the static
+`CONFIG_DIR/instance.yaml`, so a `chat:` block placed there is ignored and every
+`docker_*` key below runs on its default. When `provider: docker` is on and the
+overlay has no `chat:` section, startup logs a warning naming the path it
+read, the defaults in effect and, if the static file has a `chat:` section,
+that it was not read.
+
 ```yaml
 chat:
   enabled: true
@@ -1223,7 +1254,21 @@ server-side behind the broker, and per-session tickets arrive over stdin.
   of `chat.concurrency_per_user`; a spawn past it fails rather than
   oversubscribing the host.
 - Leftover containers from a crashed gateway are reconciled by ownership label
-  at gateway start and on the reaper tick.
+  at gateway start and on the reaper tick. The sweep removes only containers
+  this instance spawned: every sandbox carries an `agnes.instance` label with
+  the instance id (`instance.id`, else `AGNES_INSTANCE_ID`, else the id
+  persisted in `${STATE_DIR}/.instance_id`), and only containers on this
+  instance's `chat.docker_network` (or its internal sibling) are considered.
+  Two instances on one Docker daemon, even on the same `docker_network`,
+  therefore never sweep each other's sandboxes, though they share the
+  `docker_max_total_sandboxes` count for that network. A stack on an older
+  release still destroys the other stacks' sandboxes on its network (any
+  stack older than the network check does so on every network), so give such
+  stacks different networks until all of them are upgraded. A container
+  without the label, from a release before it existed, is never swept; remove
+  such leftovers with `docker rm`. The id is read once per process, so a
+  changed `instance.id` takes effect at the next restart, and the sandboxes
+  spawned under the old id are then unsweepable in the same way.
 
 ## kai-agent provider (embedded turn engine)
 
@@ -1883,6 +1928,26 @@ GET {kai_agent_url}/api/chat/{chat_id}/sandbox/file/download?path=<rel path>
     400 → same id-cannot-be-served case as the listing above; maps to a
           plain 404 here (no harvested-fallback distinction to make).
 ```
+
+## Native runtime: invariants for code changes
+
+- **Everything native is gated on the provider shape** —
+  `provides_own_credentials is not True` in `ChatManager`,
+  `native_session_context` in `WorkdirManager` — so an instance that keeps
+  `kai-agent` runs exactly the code it ran before the native runtime existed.
+  A change to the native path keeps that gate.
+- **Provider handoff preserves the conversation ID and the persisted
+  transcript** (`app/chat/runtime_handoff.py`). Durable per-chat state tracks
+  runtime generations; a new engine UUID prevents an earlier Kai process from
+  resuming stale context after another native period. Full paginated history,
+  including message parts and tool calls, accompanies a bounded prompt
+  excerpt. Shared and channel workspaces retain user files during handoff, and
+  native mode never contacts Kai to recover files.
+- **Enabling `docker` is deployment work**: the `customer-instance` module's
+  per-VM `chat_provider` provisions apps-runner, the sandbox image and
+  `AGNES_INTERNAL_URL`; saving the switch alone on a default VM fails the boot
+  gates loudly. `chat.llm.model` is resolved per turn and a pinned agent model
+  wins.
 
 ## Choosing a provider
 

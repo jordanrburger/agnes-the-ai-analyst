@@ -450,7 +450,6 @@ class SessionTopicsPgRepository:
                 a.assigned_by,
                 f.task_label,
                 f.task_summary,
-                f.task_category,
                 f.task_succeeded,
                 f.conversation_start,
             )

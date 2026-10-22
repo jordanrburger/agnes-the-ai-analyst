@@ -785,3 +785,25 @@ def test_search_with_meta_tokenizes_each_chunk_text_once(e2e_env, monkeypatch):
 
     assert meta["results"]
     assert {t: calls[t] for t in texts} == {t: 1 for t in texts}
+
+
+def test_rank_chunks_exact_token_beats_narrow_cosine_band():
+    import math
+
+    from src.ingest import retrieval
+
+    def unit(cosine: float) -> list[float]:
+        return [cosine, math.sqrt(1 - cosine * cosine)] + [0.0] * 382
+
+    decoys = [
+        {"id": f"d{i:02d}", "file_id": f"decoy-{i}", "text": f"Bulk warehouse note {i} weekly", "embedding": unit(0.77)}
+        for i in range(12)
+    ]
+    target = {
+        "id": "target",
+        "file_id": "bulk-00047",
+        "text": "Bulk record BULK-4101X00047: bay 37 holds 72369 units.",
+        "embedding": unit(0.63),
+    }
+    top, _confidence = retrieval.rank_chunks([*decoys, target], "BULK-4101X00047", k=10, q_vec=unit(1.0))
+    assert top[0][1]["id"] == "target"

@@ -26,6 +26,7 @@ from starlette.concurrency import run_in_threadpool
 from app.api.me_debug import require_debug_auth_enabled
 from app.api.semantic_models import readable_semantic_model_rows
 from app.auth.access import is_user_admin, require_admin
+from src.request_memo import memoized
 from app.auth.dependencies import _get_db, get_current_user, get_optional_user
 from app.auth.read_scope import get_read_scope
 from app.instance_config import (
@@ -8773,6 +8774,31 @@ async def admin_group_detail_redirect(
     return RedirectResponse(url=f"/admin/access?group={quote(group_id, safe='')}", status_code=308)
 
 
+_RESOURCE_VIEW_FACET_WORDS = {
+    "reach": {"everyone": "Everyone", "group": "Groups", "nobody": "Nobody"},
+    "tier": {"required": "Automatic", "available": "Optional"},
+    "origin": {"admin": "Granted here", "owner": "Shared by an owner", "managed": "Managed elsewhere"},
+}
+
+
+def _resource_view_redirect(request: Request) -> RedirectResponse | None:
+    params = request.query_params
+    by = params.get("by")
+    resource = params.get("resource") or ""
+    if by not in ("resource", "bundle") and not resource.startswith("table:"):
+        return None
+    carried: dict[str, str] = {}
+    for key in ("q", "resource", "kind"):
+        if params.get(key):
+            carried[key] = params[key]
+    for key, words in _RESOURCE_VIEW_FACET_WORDS.items():
+        values = [words[v] for v in (params.get(key) or "").split(",") if v in words]
+        if values:
+            carried[key] = ",".join(values)
+    query = urlencode(carried)
+    return RedirectResponse(url="/admin/access/resources" + (f"?{query}" if query else ""), status_code=308)
+
+
 @router.get("/admin/access", response_class=HTMLResponse)
 async def admin_access_page(request: Request, user: dict = Depends(require_admin)):
     """The Access surface — the third leg of People → Data → Access, and
@@ -8810,9 +8836,12 @@ async def admin_access_page(request: Request, user: dict = Depends(require_admin
     this one.
 
     ``?group=<id>`` selects that group — the shape ``/admin/groups/{id}``
-    now redirects to. ``?resource=<type>:<id>`` pre-filters the grant tree,
-    which is how /admin/tables' "Manage access" arrives.
+    now redirects to. ``?by=resource`` and ``?resource=table:<id>`` (how
+    /admin/tables' "Manage access" arrives) 308 to /admin/access/resources.
     """
+    redirect = _resource_view_redirect(request)
+    if redirect is not None:
+        return redirect
     ctx = _build_context(request, user=user)
     # Inviting from a group's People search completes an address rather than
     # asking for one. The instance's configured sign-in domains are the only
@@ -9745,6 +9774,28 @@ async def chat_page(
     tags render with empty href and the nav block short-circuits on
     ``{% if session.user %}``.
     """
+    return await run_in_threadpool(_chat_page_response, request, user, conn)
+
+
+def _chat_page_response(request: Request, user: dict, conn: duckdb.DuckDBPyConnection | None):
+    from app.api.agents_admin import _PhaseClock, _phase_clock
+    from src.request_memo import request_memo
+
+    with request_memo():
+        clock = _PhaseClock() if is_user_admin(user["id"], conn) else None
+        token = _phase_clock.set(clock)
+        try:
+            response = _chat_page_render(request, user, conn)
+        finally:
+            _phase_clock.reset(token)
+    if clock is not None:
+        response.headers["Server-Timing"] = clock.header()
+    return response
+
+
+def _chat_page_render(request: Request, user: dict, conn: duckdb.DuckDBPyConnection | None):
+    from app.api.agents_admin import _lap
+
     if not request.app.state.chat_config.enabled:
         return RedirectResponse("/")
     # Cloud chat is an RBAC resource (default-deny). Non-granted users (and
@@ -9818,6 +9869,7 @@ async def chat_page(
     # Resolved by the shared helper, not re-derived here: this used to be the
     # only page that understood `?preview=`, which is exactly why the switch
     # worked nowhere else.
+    _lap("gate")
     _dev_preview = _resolve_dev_preview(request)
     _forced = _dev_preview_tokens(_dev_preview)
 
@@ -9897,6 +9949,7 @@ async def chat_page(
     # but the state that decides whether anything needs saying at all —
     # `user_journey_state`, which the product has recorded per user all along
     # and this page never read.
+    _lap("admin_notice")
     _journey: dict = {}
     try:
         from src.repositories import user_journey_repo
@@ -9962,7 +10015,9 @@ async def chat_page(
     # lifecycle needs the number too and computing it twice would let the
     # heading and the suggestions disagree about whether this reader can
     # reach anything.
+    _lap("journey")
     _caps = _chat_capability_snapshot(conn, user)
+    _lap("capabilities")
     # MEMBERS only. An admin looking at an instance with nothing in it gets
     # `admin_notice` and a button; an admin who somehow has zero reach without
     # it still must not be told to "ask your admin", which is the one sentence
@@ -10074,6 +10129,7 @@ async def chat_page(
     # each call is a full member scan plus a three-way join plus a vault
     # query — paying that twice for an identical answer is the landing page's
     # own N+1. Same for the tool floor, which is a module import.
+    _lap("build_context")
     _pkg_status = _chat_package_status()
     _ready = _chat_ready_packages(_pkg_status)
     _tools = _chat_tool_floor()
@@ -10088,6 +10144,7 @@ async def chat_page(
     ctx["chat_agent_reach"][CHAT_DEFAULT_REACH_KEY] = _chat_default_starters(
         conn, user, _ready, status=_pkg_status, tools=_tools, accessible=_pkgs
     )
+    _lap("reach")
     if "member" in _forced:
         # The snapshot is what chat_dashboard.js picks the suggested questions
         # from, and it picks by `is_admin` — so without this the "member"
@@ -10155,6 +10212,15 @@ async def chat_page(
     # carry the existing ownership guards. A bad id fails those calls and
     # surfaces an error status in the UI; the page itself still renders.
     ctx["initial_session_id"] = request.query_params.get("session")
+    from app.auth.identity_fingerprint import fingerprint, identity_parts
+
+    chat_parts = identity_parts(user) or ("", "", False)
+    ctx["chat_identity"] = {
+        "viewer": chat_parts[0],
+        "reader": chat_parts[1],
+        "view_as": chat_parts[2],
+        "ident": fingerprint(user) or "",
+    }
     # The media dialog's `accept` list and its visible hint come from the SAME
     # allowlist the upload endpoint validates against. Hand-written copies are
     # what let the browse picker hide a format the server had started
@@ -10171,8 +10237,9 @@ async def chat_page(
     ctx["chat_stream_block_sealing"] = bool(switch_value("chat_stream_block_sealing"))
 
     from app.chat.user_memory import composer_state
+    from src.source_access.principal import is_view_as
 
-    ctx["chat_user_memory"] = composer_state(str(user["id"]), user.get("email"))
+    ctx["chat_user_memory"] = composer_state(str(user["id"]), user.get("email"), viewing_as=is_view_as(user))
     # The web-journey-metrics client instrumentation (#2951 phase 1): gated by
     # BOTH the kill switch and the app-state backend being Postgres, since
     # the ingest route and its storage are PG-only (A3) — on a DuckDB
@@ -10190,7 +10257,24 @@ async def chat_page(
     ctx["artifact_public_links"] = _artifact_public_links_enabled()
     ctx["voice_presence"] = _voice_enabled()
     ctx["voice_state"] = _voice_page_state() if ctx["voice_presence"] else {"available": False, "ready": False}
-    return templates.TemplateResponse(request, "chat.html", ctx)
+    _lap("ctx_rest")
+    ctx["chat_inline_open"] = _chat_inline_open(request, user)
+    _lap("inline_open")
+    response = templates.TemplateResponse(request, "chat.html", ctx)
+    _lap("template")
+    return response
+
+
+def _chat_inline_open(request: Request, user: dict) -> dict | None:
+    from app.middleware.frame_embedding import embedded_page
+
+    params = request.query_params
+    agent_ref = params.get("agent")
+    if not agent_ref or params.get("session") or params.get("artifact") or embedded_page(request.scope) is None:
+        return None
+    from app.web.chat_inline_open import inline_agent_open
+
+    return inline_agent_open(request, user, agent_ref)
 
 
 def _artifact_public_links_enabled() -> bool:
@@ -10297,7 +10381,7 @@ def _chat_package_status() -> dict[str, str] | None:
         from src.repositories import data_packages_repo
 
         repo = data_packages_repo()
-        members = repo.list_member_ids_bulk()
+        members = memoized(("package_member_ids_bulk",), repo.list_member_ids_bulk)
         pinned = repo.list_connection_ids_bulk()
         readable = readable_connection_ids()
     except Exception:
@@ -10902,7 +10986,10 @@ def _chat_default_starters(
         # stack-first sort below could bring the reader's own packages to the
         # front, and while `_chat_package_status` (unbounded) had already read
         # every one. Asked for explicitly so the two reads see the same set.
-        packages = data_packages_repo().list(limit=CHAT_PACKAGE_SCAN_CAP)
+        packages = memoized(
+            ("registry_scan", "data_package", CHAT_PACKAGE_SCAN_CAP),
+            lambda: data_packages_repo().list(limit=CHAT_PACKAGE_SCAN_CAP),
+        )
     except Exception:
         logger.exception("chat empty state: default starters lookup failed")
         out["state"] = "unknown"
@@ -10929,7 +11016,7 @@ def _chat_default_starters(
         try:
             from src.repositories import data_packages_repo as _dpr
 
-            _members = _dpr().list_member_ids_bulk()
+            _members = memoized(("package_member_ids_bulk",), _dpr().list_member_ids_bulk)
             usable = [
                 p
                 for p in usable
@@ -11014,7 +11101,7 @@ def _chat_default_starters(
         _allowed_tables = _queryable if _queryable is not None else None
         pools: list[tuple[int, int, str, list[str]]] = []
         reachable_metrics: list[str] = []
-        for index, m in enumerate(metric_repo().list() or []):
+        for index, m in enumerate(memoized(("metric_definitions_list",), lambda: list(metric_repo().list() or []))):
             name = (m.get("display_name") or m.get("name") or m.get("id") or "").strip()
             if not name:
                 continue
@@ -11159,6 +11246,14 @@ def _chat_agent_reach(
     # …and one `agent_scope` read per agent at most, shared by both hydration
     # helpers below rather than one each.
     _scope_cache: dict = {}
+    try:
+        _agent_ids = [r["id"] for r in rows if r.get("id")]
+        _batched_scopes = agents_repo().get_scope_for_agents(_agent_ids) if _agent_ids else {}
+        for _agent_id in _agent_ids:
+            _scope_cache[_agent_id] = _batched_scopes.get(_agent_id, [])
+    except Exception:
+        logger.debug("chat empty state: batched agent scopes unavailable", exc_info=True)
+        _scope_cache.clear()
     # `(granter_id, axis) -> ids that granter can reach`, for the delegated
     # rows above. Several scope rows commonly name one granter.
     _granter_reach: dict = {}
@@ -11178,7 +11273,7 @@ def _chat_agent_reach(
     def _metrics():
         if not _metrics_cache:
             try:
-                _metrics_cache.append(list(metric_repo().list() or []))
+                _metrics_cache.append(memoized(("metric_definitions_list",), lambda: list(metric_repo().list() or [])))
             except Exception:
                 logger.exception("chat empty state: metric list read failed")
                 _metrics_cache.append([])
@@ -11312,7 +11407,13 @@ def _chat_agent_reach(
             ("collection", file_corpora_repo),
         ):
             try:
-                for row in factory().list(limit=CHAT_PACKAGE_SCAN_CAP) or []:
+                for row in (
+                    memoized(
+                        ("registry_scan", kind, CHAT_PACKAGE_SCAN_CAP),
+                        lambda factory=factory: factory().list(limit=CHAT_PACKAGE_SCAN_CAP),
+                    )
+                    or []
+                ):
                     rid = row.get("id")
                     # First kind wins, which is the probe order this replaces.
                     if rid and rid not in _index:
@@ -11767,13 +11868,13 @@ def _chat_capability_snapshot(conn: duckdb.DuckDBPyConnection, user: dict) -> di
     fetch races. JSON gets embedded by the template via ``| tojson``.
     """
     from app.api.marketplace import _curated_stack_sets
+    from app.services.chat_reach import accessible_tables
     from src.marketplace_filter import resolve_allowed_plugins
-    from src.rbac import get_accessible_tables
 
     by_source: dict[str, int] = {}
     try:
-        all_tables = table_registry_repo().list_all()
-        accessible_ids = get_accessible_tables(user, conn)  # None => admin/all
+        all_tables = memoized(("table_registry_list_all",), lambda: table_registry_repo().list_all())
+        accessible_ids = accessible_tables(user, conn)  # None => admin/all
         allowed = None if accessible_ids is None else set(accessible_ids)
         for t in all_tables:
             if allowed is not None and t["id"] not in allowed:
@@ -12731,7 +12832,7 @@ def _agent_conversation_redirect(request: Request, user: dict) -> str | None:
 def _upgrade_discuss_to_bound(request: Request, user: dict) -> str | None:
     params = request.query_params
     ref = params.get("artifact")
-    if not ref or "ask" in params or "session" in params:
+    if not ref or "ask" in params or "session" in params or "action_preview" in params:
         return None
     try:
         from app.artifacts.access import agent_read_level, at_least, resolve_agent_artifact

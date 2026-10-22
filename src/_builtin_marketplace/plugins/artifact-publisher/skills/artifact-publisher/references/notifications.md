@@ -37,6 +37,18 @@ CLI: `agnes artifact webhook add ID --url URL --events version,comment`.
 - `artifact_webhook_test(id, webhook_id)` sends a test delivery
   (`kinds: ["test"]`); `artifact_webhook_list` / `artifact_webhook_remove`
   manage the rest.
+- A receiver that needs a credential of its own gets ONE extra request
+  header on every delivery and test: `header_name` + `header_value` on
+  `artifact_webhook_add`, `artifact_webhook_test_url` and (url channels)
+  `artifact_watch_channel_add`; CLI `--header "Name: value"`, or
+  `--header-stdin` so the value stays out of shell history. The name is
+  `Authorization` or `X-<Name>`; Agnes' own headers cannot be set. Use only a
+  value the user gave you, never repeat it in chat, and expect only
+  `auth_header_name` and `auth_header_set` back. It needs the server's vault
+  key (`409 vault_key_not_configured` otherwise). A webhook cannot be edited:
+  to change the header, remove it and add a new one (new signing secret).
+  On a channel, `artifact_watch_channel_update` takes `header_name` +
+  `header_value` to replace it or `clear_header=True` to remove it.
 
 ## Watches (any reader)
 

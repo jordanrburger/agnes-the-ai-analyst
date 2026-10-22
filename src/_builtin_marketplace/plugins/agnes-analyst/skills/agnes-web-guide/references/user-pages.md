@@ -7,15 +7,17 @@ user sees there, and when to send them.
 
 - `/chat` — a new conversation with you. The empty state is the landing
   dashboard: greeting, composer, task-starter suggestions.
-- `/chats` — every conversation the user has had: search, filter, sort,
-  rename, pin, bulk cleanup. "Where did our conversation from last week go?"
+- `/chats` — every conversation the user has had: tabs (Active, Pinned,
+  Shared, Archived, All), search, filter, ordering under Display, rename,
+  pin, bulk cleanup. "Where did our conversation from last week go?"
   → here. *Archive* (also the only removal the "⋮" menu offers in the rail
   and on `/chat`) takes a conversation out of the list but keeps it:
-  *Filter → Archived* shows it and *Restore* brings it back. *Delete*, offered
+  the *Archived* tab shows it and *Restore* brings it back. *Delete*, offered
   only on this page, removes it and every message in it for good.
 - `/library` — the browse surface for everything the user can have or
   already has. It opens on **Overview** (one search across everything,
-  connections that need the user's sign-in, one card per kind) beside the
+  connections that need the user's sign-in, a count per kind that opens
+  a card on hover or tap) beside the
   tabs **Skills**, **Data**, **Files**, **Apps** and **Connections**; a row
   opens a details panel beside the list. Agent templates are not here: they
   live in the Agents page's *Templates* view. What the Library holds depends

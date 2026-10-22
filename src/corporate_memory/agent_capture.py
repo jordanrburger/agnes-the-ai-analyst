@@ -10,21 +10,14 @@ from app.switches import switch_value
 from connectors.llm.base import StructuredExtractor
 from src.audit_helpers import log_safe
 from src.corporate_memory.capture_gate import AGENT_LESSON, Gate
-from src.corporate_memory.personal_capture import (
-    NEAR_DUPLICATE_SCORE,
-    PERSONAL_LOOKBACK_DAYS,
-    TEMPORARY_REFUSALS,
-    content_hash,
-)
+from src.corporate_memory.personal_capture import NEAR_DUPLICATE_SCORE, PERSONAL_LOOKBACK_DAYS, content_hash
+from src.corporate_memory.signal_routing import Notebook, route_batch, route_counts
 from src.corporate_memory.retrieval import lexical_score
 from src.repositories import agents_repo, chat_session_repo, memory_notes_repo, memory_signals_repo, users_repo
 from src.repositories.improvement_proposals_pg import normalise_statement
 from src.session_analysis.record import ConversationRecord
 
 logger = logging.getLogger(__name__)
-
-ROUTE_COUNTS = ("written", "duplicate", "declined", "refused", "deferred")
-
 
 def agent_capture_on() -> bool:
     from app.instance_config import get_memory_config
@@ -38,10 +31,6 @@ def agent_capture_on() -> bool:
 
 def _lookback_start() -> datetime:
     return datetime.now(UTC) - timedelta(days=PERSONAL_LOOKBACK_DAYS)
-
-
-def _counts() -> dict[str, int]:
-    return dict.fromkeys(ROUTE_COUNTS, 0)
 
 
 def _shared_or_memory_off(thread_id: str) -> bool:
@@ -88,7 +77,7 @@ def route_agent(agent_id: str, *, extractor: StructuredExtractor | None = None) 
 def _route_agent(agent_id: str, gate: Gate) -> dict[str, int]:
     from app.api.agent_memory import current_memory_config
 
-    counts = _counts()
+    counts = route_counts()
     signals = memory_signals_repo()
     agent = agents_repo().get_by_id(agent_id)
     if not agent or agent.get("deleted_at") is not None:
@@ -102,7 +91,7 @@ def _route_agent(agent_id: str, gate: Gate) -> dict[str, int]:
             )
             if not pending:
                 break
-            if _route_batch(signals, pending, agent, cfg, counts, gate):
+            if route_batch(pending, _notebook(signals, agent), cfg, counts, gate):
                 break
     if counts["written"]:
         notify_agent_capture(agent)
@@ -111,7 +100,7 @@ def _route_agent(agent_id: str, gate: Gate) -> dict[str, int]:
 
 def route_pending_agents(*, extractor: StructuredExtractor | None = None) -> dict[str, int]:
     gate = Gate(extractor, AGENT_LESSON)
-    totals = _counts()
+    totals = route_counts()
     try:
         memory_signals_repo().delete_stale_agent_signals(before=_lookback_start())
     except Exception:
@@ -172,63 +161,32 @@ def _speaker_erased(row: dict) -> bool:
     return bool(speaker) and users_repo().get_by_id(str(speaker)) is None
 
 
-def _route_batch(signals, pending, agent, cfg, counts, gate: Gate) -> bool:
-    from app.api.agent_memory import MemoryWriteRefused, write_memory
-
+def _notebook(signals, agent: dict) -> Notebook:
     owner = str(agent["owner_user_id"])
-    for row in pending:
-        statement = str(row.get("statement") or "")
-        if _speaker_erased(row):
-            counts["refused"] += 1
-            signals.mark_agent_routed(row["id"], note_id=None)
-            continue
-        if _known(statement, agent):
-            counts["duplicate"] += 1
-            signals.mark_agent_routed(row["id"], note_id=None)
-            continue
-        if signals.agent_declined(
-            agent_id=agent["id"], content_hash=content_hash(statement), reader=MemoryReader.agent_router(agent["id"])
-        ):
-            counts["declined"] += 1
-            signals.mark_agent_routed(row["id"], note_id=None)
-            continue
-        when = (row.get("conversation_end") or row["created_at"]).astimezone(UTC).date().isoformat()
-        try:
-            note = write_memory(
-                user_id=owner,
-                agent=agent,
-                session=None,
-                session_id=None,
-                content=statement,
-                cfg=cfg,
-                origin="observed",
-                reason=f"From a conversation with this agent on {when}",
-                captured_signal_id=row["id"],
-                apply_check=lambda statement=statement, signal_id=row["id"]: gate.passes(
-                    statement, f"agent_signal/{signal_id}"
-                ),
-            )
-        except MemoryWriteRefused as refusal:
-            if refusal.code in TEMPORARY_REFUSALS:
-                counts["deferred"] += 1
-                logger.info("agent-capture: %s, deferring the rest for %s", refusal.code, agent["id"])
-                _audit(
-                    owner,
-                    agent["id"],
-                    row["id"],
-                    {"signal_id": row["id"], "status": "deferred", "reason": refusal.code},
-                )
-                return True
-            counts["refused"] += 1
-            signals.mark_agent_routed(row["id"], note_id=None)
-            continue
-        memory_notes_repo().set_shared(note["id"], True, reader=MemoryReader.notebook_of_agent(str(agent["id"])))
-        counts["written"] += 1
-        signals.mark_agent_routed(row["id"], note_id=note["id"])
-        _audit(
-            owner,
-            agent["id"],
-            note["id"],
-            {"signal_id": row["id"], "note_id": note["id"], "status": note.get("status")},
-        )
-    return False
+    agent_id = str(agent["id"])
+    reader = MemoryReader.agent_router(agent_id)
+
+    def written(row: dict, note: dict) -> None:
+        memory_notes_repo().set_shared(note["id"], True, reader=MemoryReader.notebook_of_agent(agent_id))
+        _audit(owner, agent_id, note["id"], {"signal_id": row["id"], "note_id": note["id"], "status": note.get("status")})
+
+    def deferred(row: dict, code: str) -> None:
+        _audit(owner, agent_id, row["id"], {"signal_id": row["id"], "status": "deferred", "reason": code})
+
+    return Notebook(
+        label="agent-capture",
+        key=agent_id,
+        writer_user_id=owner,
+        agent=agent,
+        check_key="agent_signal",
+        reason="From a conversation with this agent on {when}",
+        known=lambda statement: _known(statement, agent),
+        declined=lambda statement: signals.agent_declined(
+            agent_id=agent_id, content_hash=content_hash(statement), reader=reader
+        ),
+        mark_routed=signals.mark_agent_routed,
+        session_id=lambda row: None,
+        on_written=written,
+        on_deferred=deferred,
+        refused=_speaker_erased,
+    )

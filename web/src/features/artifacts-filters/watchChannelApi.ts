@@ -86,7 +86,9 @@ export function describeChannel(c: WatchChannel): string {
     c.target_kind === 'agent'
       ? `your agent ${c.agent_slug ?? ''} → ${SURFACE_LABELS[c.deliver_to as Surface] ?? c.deliver_to}`
       : `a signed POST to ${c.url || 'your URL'}`
-  return `${target}, ${digestLabel(c.digest_minutes)}`
+  const header =
+    c.auth_header_set && c.auth_header_name ? `, auth header ${c.auth_header_name}` : ''
+  return `${target}${header}, ${digestLabel(c.digest_minutes)}`
 }
 
 export function channelItems(

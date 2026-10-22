@@ -7,7 +7,7 @@ anywhere, so a process restart or gateway takeover cannot double-count."""
 
 import pytest
 
-from app.chat.turn_usage import add_turn_usage, drain_turn_usage
+from app.chat.turn_usage import add_turn_usage, drain_turn_usage, last_call_prompt_tokens
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import reset_coordination_for_tests
 
@@ -44,6 +44,16 @@ def test_drain_is_destructive():
     add_turn_usage("s1", dict(_USAGE))
     assert drain_turn_usage("s1") is not None
     assert drain_turn_usage("s1") is None
+
+
+def test_last_call_prompt_size_is_the_latest_and_clears_with_the_turn():
+    add_turn_usage("s1", dict(_USAGE))
+    assert last_call_prompt_tokens("s1") == 117
+    add_turn_usage("s1", {"model": "claude-sonnet-5", "output_tokens": 3})
+    assert last_call_prompt_tokens("s1") is None
+    add_turn_usage("s1", dict(_USAGE))
+    drain_turn_usage("s1")
+    assert last_call_prompt_tokens("s1") is None
 
 
 def test_empty_drain_returns_none():

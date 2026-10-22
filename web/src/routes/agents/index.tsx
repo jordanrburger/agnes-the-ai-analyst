@@ -31,8 +31,10 @@ import {
   type TemplateDraft,
 } from '../../features/agents-list/templateModel'
 import { AgentDetail } from '../../features/agents-list/AgentDetail'
+import { stopOffText } from '../../features/agents-list/runStop'
 import { ConversationPane } from '../../features/agents-list/ConversationPane'
 import { UnavailableAgentPane } from '../../features/agents-list/UnavailableAgentPane'
+import { usePaintGate } from '../../features/agents-list/usePaintGate'
 import { useRailHold } from '../../features/agents-list/useRailHold'
 import { useRailOpensHere } from '../../features/agents-list/useRailOpensHere'
 import { useRailAgentCount } from '../../features/agents-list/useRailAgentCount'
@@ -209,13 +211,19 @@ function AgentsRoute() {
   const userId = bootstrap.user.id ?? bootstrap.user.email ?? ''
   const landingHeld = useRef(false)
 
-  const index = useQuery({ queryKey: QUERY_KEY, queryFn: client.index })
+  const paintGate = usePaintGate()
+  const index = useQuery({ queryKey: QUERY_KEY, queryFn: client.index, enabled: paintGate })
   const scheduleClient = useMemo(() => agentSchedulesApi(api), [api])
-  const ownerSchedules = useQuery({ queryKey: SCHEDULES_KEY, queryFn: scheduleClient.list })
+  const ownerSchedules = useQuery({
+    queryKey: SCHEDULES_KEY,
+    queryFn: scheduleClient.list,
+    enabled: paintGate,
+  })
   const templateQuery = useQuery({
     queryKey: ['agent-templates'],
     queryFn: client.templateCatalog,
     staleTime: 60_000,
+    enabled: paintGate,
   })
   const templateSections = useMemo(() => templateQuery.data?.sections ?? [], [templateQuery.data])
   const templateList = useMemo(() => allTemplates(templateSections), [templateSections])
@@ -653,7 +661,7 @@ function AgentsRoute() {
   const listTopics = useQuery({
     queryKey: ['agent-topics-list', openAgent?.id ?? null],
     queryFn: () => conversationApi.topics(openAgent?.id ?? ''),
-    enabled: topicsOn && openAgent !== null,
+    enabled: topicsOn && openAgent !== null && paintGate,
     retry: false,
   })
   useEffect(() => {
@@ -1113,8 +1121,17 @@ function AgentsRoute() {
       <ConversationPane
         agentId={openAgent.id}
         agentName={agentDisplayName(openAgent, brand)}
+        agentAliases={[search.open, openAgent.slug].filter((v): v is string => Boolean(v))}
         sessionId={search.session}
         sessionIsTopic={openTopicId !== null}
+        context={{
+          agent: openAgent,
+          schedules: schedulesByAgent.get(openAgent.id) ?? [],
+          topics: {
+            managed: topicsOn,
+            items: listTopics.isError ? null : listTopics.data,
+          },
+        }}
         question={search.ask}
         fullScreen={narrow}
         panelOpen={agentPanel.open}
@@ -1145,8 +1162,26 @@ function AgentsRoute() {
         }
       />
     )
+  ) : search.open && index.isPending && !search.schedule && !search.drawer && !templatesView ? (
+    <ConversationPane
+      agentId={search.open}
+      agentName=""
+      sessionId={search.session}
+      question={search.ask}
+      fullScreen={narrow}
+      panelOpen={agentPanel.open}
+      onPanel={agentPanel.set}
+      onClose={close}
+    />
   ) : null
 
+  const runStopping = useMemo(
+    () => ({
+      enabled: index.isError || index.data?.run_cancel_enabled === true,
+      offText: stopOffText(index.data?.is_admin ?? false),
+    }),
+    [index.isError, index.data?.run_cancel_enabled, index.data?.is_admin],
+  )
   const conversationOpen =
     openAgent !== null &&
     !search.schedule &&
@@ -1162,6 +1197,7 @@ function AgentsRoute() {
         schedules={schedulesByAgent.get(openAgent.id) ?? []}
         schedulesLoading={ownerSchedules.isPending}
         client={client}
+        runStopping={runStopping}
         scheduleClient={scheduleClient}
         onSchedulesChanged={() => {
           badgeTouched.current = true

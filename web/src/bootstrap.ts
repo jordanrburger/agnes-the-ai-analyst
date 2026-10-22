@@ -23,6 +23,7 @@ export const BootstrapSchema = z.object({
     brand: z.string(),
     brand_short: z.string().optional(),
     support: z.array(z.object({ text: z.string(), href: z.string().nullable() })).optional(),
+    has_logo: z.boolean().optional(),
   }),
   route: z.string(),
   routes: z.array(
@@ -61,6 +62,8 @@ export const BootstrapSchema = z.object({
   memory_review: z.object({ curator: z.boolean(), metric_owner: z.boolean() }).optional(),
   agent_conversations: z.boolean().optional(),
   standing_instructions: z.boolean().optional(),
+  news: z.boolean().optional(),
+  graph: z.boolean().optional(),
 })
 
 export type Bootstrap = z.infer<typeof BootstrapSchema>
