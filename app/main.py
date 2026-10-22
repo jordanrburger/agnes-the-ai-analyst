@@ -1969,11 +1969,12 @@ async def lifespan(app):
         # idempotent and routes through the factory, so it is correct on either
         # backend.
         try:
-            from src.db import _SYSTEM_GROUPS_SEED
+            from src.db import _SYSTEM_GROUPS_SEED, SYSTEM_SUPER_ADMIN_GROUP
 
             _ug_repo = user_groups_repo()
             for _grp_name, _grp_desc in _SYSTEM_GROUPS_SEED:
                 _ug_repo.ensure_system(_grp_name, _grp_desc)
+            _ug_repo.ensure_system_strict(SYSTEM_SUPER_ADMIN_GROUP, "System: super admins")
         except Exception as e:
             logger.warning("Could not seed system groups: %s", e)
 

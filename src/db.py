@@ -3978,6 +3978,7 @@ _LEGACY_ROLE_TO_CORE_KEY = {
 
 SYSTEM_ADMIN_GROUP = "Admin"
 SYSTEM_EVERYONE_GROUP = "Everyone"
+SYSTEM_SUPER_ADMIN_GROUP = "Super Admin"
 
 # Seed copy for the two hardcoded system groups. Names are referenced from
 # app.auth.access (admin short-circuit) and the OAuth callback (default

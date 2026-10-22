@@ -68,6 +68,8 @@ class ResourceType(StrEnum):
     MCP_SOURCE = "mcp_source"
     ARTIFACT = "artifact"
     DESIGN_SYSTEM = "design_system"
+    TRANSCRIPT_ACCESS = "transcript_access"
+    AUDIT_LOG_ACCESS = "audit_log_access"
 
 
 class ResourceFamily(StrEnum):
@@ -674,6 +676,41 @@ def _data_app_authoring_blocks() -> list[Block]:
                         "Create data apps, push code to their repositories and deploy them. "
                         "Viewing an app someone else authored is granted per app instead."
                     ),
+                }
+            ],
+        }
+    ]
+
+
+def _transcript_access_blocks() -> list[Block]:
+    return [
+        {
+            "id": "transcript_access",
+            "name": "Transcript access",
+            "items": [
+                {
+                    "resource_id": "transcript_access",
+                    "name": "Transcript access",
+                    "description": (
+                        "Read other people's conversations and what is derived from them. "
+                        "Granted only by a super admin."
+                    ),
+                }
+            ],
+        }
+    ]
+
+
+def _audit_log_access_blocks() -> list[Block]:
+    return [
+        {
+            "id": "audit_log_access",
+            "name": "Audit log access",
+            "items": [
+                {
+                    "resource_id": "audit_log_access",
+                    "name": "Audit log access",
+                    "description": "Read the audit trail of everyone. Granted only by a super admin.",
                 }
             ],
         }
@@ -1394,6 +1431,29 @@ RESOURCE_TYPES: dict[ResourceType, ResourceTypeSpec] = {
         ),
         id_format="data_app_authoring",
         list_blocks=_data_app_authoring_blocks,
+    ),
+    ResourceType.TRANSCRIPT_ACCESS: ResourceTypeSpec(
+        key=ResourceType.TRANSCRIPT_ACCESS,
+        family=ResourceFamily.CAPABILITY,
+        display_name="Transcript access",
+        description=(
+            "Who may read other people's conversations and what is derived from them. "
+            "While super admin mode is on, holding Admin does not include it; only a "
+            "super admin grants it."
+        ),
+        id_format="transcript_access",
+        list_blocks=_transcript_access_blocks,
+    ),
+    ResourceType.AUDIT_LOG_ACCESS: ResourceTypeSpec(
+        key=ResourceType.AUDIT_LOG_ACCESS,
+        family=ResourceFamily.CAPABILITY,
+        display_name="Audit log access",
+        description=(
+            "Who may read the audit trail of everyone. While super admin mode is on, "
+            "holding Admin does not include it; only a super admin grants it."
+        ),
+        id_format="audit_log_access",
+        list_blocks=_audit_log_access_blocks,
     ),
     ResourceType.SLACK_CHANNEL: ResourceTypeSpec(
         key=ResourceType.SLACK_CHANNEL,

@@ -428,6 +428,7 @@ def test_admin_endpoints_all_require_admin(shared_app):
     from fastapi.routing import APIRoute
 
     from app.auth.access import require_admin, require_admin_all_surface
+    from app.auth.super_admin import SUPER_ADMIN_GATES
 
     app = shared_app
 
@@ -437,7 +438,7 @@ def test_admin_endpoints_all_require_admin(shared_app):
     # `require_admin`, so it satisfies this rule (#1979, security review:
     # the access-policy previews moved to it because they return raw,
     # unpolicied rows).
-    _ADMIN_GATES = (require_admin, require_admin_all_surface)
+    _ADMIN_GATES = (require_admin, require_admin_all_surface, *SUPER_ADMIN_GATES)
 
     def _has_require_admin(dependant) -> bool:
         """Recursively walk the FastAPI dependant tree for an admin gate."""

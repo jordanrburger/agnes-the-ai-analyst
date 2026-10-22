@@ -1,0 +1,259 @@
+from __future__ import annotations
+
+import logging
+from typing import Any, Literal, NoReturn
+
+import duckdb
+from fastapi import Depends, HTTPException, status
+
+from app.auth.access import has_explicit_grant, is_user_admin, require_admin
+from app.auth.dependencies import _get_db, get_current_user
+from app.auth.session_principal import PRINCIPAL_TYPES
+from app.resource_types import ResourceType
+from src.db import SYSTEM_ADMIN_GROUP, SYSTEM_SUPER_ADMIN_GROUP
+from src.repositories import use_pg
+
+logger = logging.getLogger(__name__)
+
+SuperAdminStatus = Literal["off", "on", "misconfigured", "unsupported_backend"]
+
+SUPER_ADMIN_REQUIRED = "super_admin_required"
+TRANSCRIPT_ACCESS_REQUIRED = "transcript_access_required"
+AUDIT_LOG_ACCESS_REQUIRED = "audit_log_access_required"
+
+INTERNAL_DATA_RIGHTS: tuple[ResourceType, ...] = (ResourceType.TRANSCRIPT_ACCESS, ResourceType.AUDIT_LOG_ACCESS)
+
+_PROTECTED_GROUP_NAMES = frozenset(name.casefold() for name in (SYSTEM_ADMIN_GROUP, SYSTEM_SUPER_ADMIN_GROUP))
+_MODE_ON_GROUP_LABELS = {SYSTEM_ADMIN_GROUP: "Content admin", SYSTEM_SUPER_ADMIN_GROUP: "Super admin"}
+_SUPER_ADMIN_MEMBERSHIP_SOURCES = frozenset({"admin", "system_seed", "cli_break_glass"})
+_refusals_logged: set[str] = set()
+
+
+def access_settings() -> dict:
+    from app.instance_config import get_value
+
+    settings = get_value("access", default={}) or {}
+    return settings if isinstance(settings, dict) else {}
+
+
+def listed_super_admin_emails() -> frozenset[str]:
+    raw = access_settings().get("super_admins")
+    if isinstance(raw, str):
+        raw = [raw]
+    if not isinstance(raw, (list, tuple)):
+        return frozenset()
+    return frozenset(email.strip().lower() for email in raw if isinstance(email, str) and email.strip())
+
+
+def _switch_on() -> bool:
+    from app.instance_config import coerce_flag_value
+
+    return coerce_flag_value(access_settings().get("super_admin_enabled"), False)
+
+
+def _not_applied(reason: SuperAdminStatus) -> SuperAdminStatus:
+    if reason not in _refusals_logged:
+        _refusals_logged.add(reason)
+        logger.error("super admin mode is switched on but not applied (%s); every check behaves as off", reason)
+    return reason
+
+
+def super_admin_status() -> SuperAdminStatus:
+    if not _switch_on():
+        return "off"
+    if not use_pg():
+        return _not_applied("unsupported_backend")
+    if not listed_super_admin_emails():
+        return _not_applied("misconfigured")
+    return "on"
+
+
+def super_admin_mode() -> bool:
+    return super_admin_status() == "on"
+
+
+def _is_narrowed(user_id: str) -> bool:
+    from app.auth.admin_gate import is_admin_closed_subject
+    from app.auth.view_as import is_narrowed_subject
+
+    return is_narrowed_subject(user_id) or is_admin_closed_subject(user_id)
+
+
+def _user_row(user_id: str) -> dict | None:
+    from src.repositories import users_repo
+    from src.request_memo import memoized
+
+    return memoized(("user_row", user_id), lambda: users_repo().get_by_id(user_id))
+
+
+def _is_scheduler(row: dict) -> bool:
+    from app.auth.scheduler_token import SCHEDULER_USER_EMAIL
+    from src.service_accounts import SYSTEM_IDENTITY_KIND
+
+    if (row.get("email") or "").strip().lower() != SCHEDULER_USER_EMAIL:
+        return False
+    return row.get("kind", SYSTEM_IDENTITY_KIND) == SYSTEM_IDENTITY_KIND
+
+
+def _super_admin_group_id() -> str | None:
+    from src.repositories import user_groups_repo
+    from src.request_memo import memoized
+
+    row = memoized(
+        ("group_by_name", SYSTEM_SUPER_ADMIN_GROUP),
+        lambda: user_groups_repo().get_by_name(SYSTEM_SUPER_ADMIN_GROUP),
+    )
+    return row["id"] if row and row.get("is_system") else None
+
+
+def _is_super_admin_member(user_id: str) -> bool:
+    group_id = _super_admin_group_id()
+    if group_id is None:
+        return False
+    from src.repositories import user_group_members_repo
+    from src.request_memo import memoized
+
+    memberships = memoized(
+        ("group_meta", user_id),
+        lambda: user_group_members_repo().list_groups_with_meta_for_user(user_id),
+    )
+    return any(row["id"] == group_id and row.get("source") in _SUPER_ADMIN_MEMBERSHIP_SOURCES for row in memberships)
+
+
+def _holds_super_admin(user_id: str) -> bool:
+    row = _user_row(user_id)
+    if not row:
+        return False
+    if (row.get("email") or "").strip().lower() in listed_super_admin_emails():
+        return True
+    return _is_scheduler(row) or _is_super_admin_member(user_id)
+
+
+def _holds_right_by_grant(user_id: str, right: ResourceType, conn: Any) -> bool:
+    return has_explicit_grant(user_id, right.value, right.value, conn=conn)
+
+
+def is_super_admin(user_id: str, conn: Any = None) -> bool:
+    if not super_admin_mode():
+        return is_user_admin(user_id, conn)
+    if _is_narrowed(user_id):
+        return False
+    return _holds_super_admin(user_id)
+
+
+def holds_right(user_id: str, right: ResourceType, conn: Any = None) -> bool:
+    if not super_admin_mode():
+        return is_user_admin(user_id, conn)
+    if _is_narrowed(user_id):
+        return False
+    return _holds_super_admin(user_id) or _holds_right_by_grant(user_id, right, conn)
+
+
+def can_read_transcripts(user_id: str, conn: Any = None) -> bool:
+    return holds_right(user_id, ResourceType.TRANSCRIPT_ACCESS, conn)
+
+
+def can_read_audit_log(user_id: str, conn: Any = None) -> bool:
+    return holds_right(user_id, ResourceType.AUDIT_LOG_ACCESS, conn)
+
+
+def is_protected_account(user_id: str, conn: Any = None) -> bool:
+    if not super_admin_mode():
+        return False
+    if _holds_super_admin(user_id):
+        return True
+    return any(_holds_right_by_grant(user_id, right, conn) for right in INTERNAL_DATA_RIGHTS)
+
+
+def is_protected_group(group: dict, conn: Any = None) -> bool:
+    if not super_admin_mode():
+        return False
+    if str(group.get("name") or "").casefold() in _PROTECTED_GROUP_NAMES:
+        return True
+    group_id = group.get("id")
+    if not group_id:
+        return False
+    from src.repositories import resource_grants_repo
+
+    grants = resource_grants_repo()
+    return any(
+        grants.has_grant([group_id], right.value, right.value, include_everyone=False) for right in INTERNAL_DATA_RIGHTS
+    )
+
+
+def group_display_name(group: dict) -> str:
+    name = str(group.get("name") or "")
+    if group.get("is_system") and super_admin_mode():
+        return _MODE_ON_GROUP_LABELS.get(name, name)
+    return name
+
+
+def _is_restricted(user: Any) -> bool:
+    return isinstance(user, PRINCIPAL_TYPES) or not isinstance(user, dict) or bool(user.get("admin_gate_closed"))
+
+
+def _refuse(detail: str) -> NoReturn:
+    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=detail)
+
+
+def _require_right(user: Any, conn: Any, right: ResourceType, detail: str) -> Any:
+    if not super_admin_mode():
+        return require_admin(user, conn)
+    if _is_restricted(user) or not holds_right(user["id"], right, conn):
+        _refuse(detail)
+    return user
+
+
+def require_super_admin(
+    user=Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    if not super_admin_mode():
+        return require_admin(user, conn)
+    if _is_restricted(user) or not is_super_admin(user["id"], conn):
+        _refuse(SUPER_ADMIN_REQUIRED)
+    from app.auth.elevation import elevation_paused
+
+    if elevation_paused():
+        _refuse("admin_elevation_paused")
+    return user
+
+
+def require_transcript_access(
+    user=Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    return _require_right(user, conn, ResourceType.TRANSCRIPT_ACCESS, TRANSCRIPT_ACCESS_REQUIRED)
+
+
+def require_audit_log_access(
+    user=Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    return _require_right(user, conn, ResourceType.AUDIT_LOG_ACCESS, AUDIT_LOG_ACCESS_REQUIRED)
+
+
+SUPER_ADMIN_GATES: tuple = (require_super_admin, require_transcript_access, require_audit_log_access)
+
+
+def _actor_is_super_admin(actor: Any, conn: Any) -> bool:
+    return not _is_restricted(actor) and is_super_admin(actor["id"], conn)
+
+
+def guard_protected_group(group: dict, actor: dict, conn: Any = None) -> None:
+    if is_protected_group(group, conn) and not _actor_is_super_admin(actor, conn):
+        _refuse(SUPER_ADMIN_REQUIRED)
+
+
+def guard_protected_account(target_user_id: str, actor: dict, conn: Any = None) -> None:
+    if is_protected_account(target_user_id, conn) and not _actor_is_super_admin(actor, conn):
+        _refuse(SUPER_ADMIN_REQUIRED)
+
+
+def guard_listed_email(email: str, actor: dict, conn: Any = None) -> None:
+    listed = listed_super_admin_emails()
+    if (email or "").strip().lower() not in listed:
+        return
+    actor_email = "" if _is_restricted(actor) else str(actor.get("email") or "").strip().lower()
+    if actor_email not in listed:
+        _refuse(SUPER_ADMIN_REQUIRED)

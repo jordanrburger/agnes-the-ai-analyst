@@ -126,9 +126,10 @@ def _matched_tool_routes(app, tools):
     from fastapi.routing import APIRoute
 
     from app.auth.access import require_admin, require_admin_all_surface
+    from app.auth.super_admin import SUPER_ADMIN_GATES
 
     routes = [route for route in app.routes if isinstance(route, APIRoute)]
-    gates = {require_admin, require_admin_all_surface}
+    gates = {require_admin, require_admin_all_surface, *SUPER_ADMIN_GATES}
     tree = ast.parse(FOUNDATION_TOOLS_PATH.read_text())
     functions = {
         node.name: node for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
