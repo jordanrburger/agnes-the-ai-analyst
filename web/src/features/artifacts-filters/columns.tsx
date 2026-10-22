@@ -38,6 +38,7 @@ export interface RowContext {
   onSetStatus: (row: ArtifactRowData, status: 'final' | 'draft') => void
   onTrash: (row: ArtifactRowData) => void
   onRestore: (row: ArtifactRowData) => void
+  onShare: (row: ArtifactRowData) => void
 }
 
 export function readerUrl(row: ArtifactRowData): string | null {
@@ -485,9 +486,7 @@ export function RowMenu({ row, ctx }: { row: ArtifactRowData; ctx: RowContext })
           </DropdownMenu.Item>
         )}
         {row.capabilities?.share === true && !trashed && (
-          <DropdownMenu.Item asChild>
-            <a href={ctx.detailsHref(row, 'pd-access')}>Share…</a>
-          </DropdownMenu.Item>
+          <DropdownMenu.Item onSelect={() => ctx.onShare(row)}>Share…</DropdownMenu.Item>
         )}
         {canEdit && !trashed && (
           <>

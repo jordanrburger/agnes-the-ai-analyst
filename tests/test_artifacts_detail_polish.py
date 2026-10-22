@@ -90,7 +90,7 @@ def test_ten_versions_have_no_pager(web_client, owner_headers, fake_service, fak
 def test_choice_cards_are_clickable_as_a_whole(web_client, owner_headers, fake_service):  # noqa: F811
     pub = _make_pub(fake_service, "Cards doc")
     text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
-    for group in ("pd-data-mode", "pd-access-reach"):
+    for group in ("pd-data-mode",):
         fieldset = text.split(f'id="{group}"', 1)[1].split("</fieldset>", 1)[0]
         assert fieldset.count("-card=") == 3, group  # data-mode-card / data-reach-card
         assert fieldset.count('type="radio"') == 3, group

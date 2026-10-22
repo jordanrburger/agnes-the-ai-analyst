@@ -37,6 +37,9 @@ export interface OpenRequest {
   draft?: boolean
   isAdmin?: boolean
   usable?: boolean
+  linkUrl?: string | null
+  publicLinks?: boolean
+  instanceName?: string | null
 }
 
 export interface Model {

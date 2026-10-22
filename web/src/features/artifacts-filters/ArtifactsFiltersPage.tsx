@@ -40,13 +40,7 @@ import {
   isNoDefaultChannel,
   type FiltersApi,
 } from './api'
-import {
-  ArtifactCard,
-  toggleCheck,
-  columns,
-  ownerName,
-  type RowContext,
-} from './columns'
+import { ArtifactCard, toggleCheck, columns, ownerName, type RowContext } from './columns'
 import {
   DesignSystemDetails,
   NewDesignSystemPanel,
@@ -92,6 +86,7 @@ import { NewArtifactButton, NewArtifactContext, NewReportButton } from './Menus'
 import { SearchBox } from './SearchBox'
 import { NewArtifactDialog } from './NewArtifactDialog'
 import { WatchChannelDialog } from './WatchChannelDialog'
+import { ShareDialog } from '../share-dialog/ShareDialog'
 import { watchChannelApi } from './watchChannelApi'
 import type { TagCount } from './TagsField'
 import {
@@ -719,6 +714,7 @@ export function ArtifactsFiltersPage({
   const [needsChannel, setNeedsChannel] = useState(false)
   const [watchTarget, setWatchTarget] = useState<{ id: string; title: string } | null>(null)
   const [watchDialogOpen, setWatchDialogOpen] = useState(false)
+  const [shareTarget, setShareTarget] = useState<ArtifactRowData | null>(null)
   const [pendingWatches, setPendingWatches] = useState<ArtifactRowData[]>([])
   const refresh = () => queryClient.invalidateQueries({ queryKey: KEYS.all })
   const fail = (error: unknown) => {
@@ -977,6 +973,7 @@ export function ArtifactsFiltersPage({
     onRestore: (row) => {
       if (!restore.isPending) restore.mutate(row)
     },
+    onShare: setShareTarget,
   }
 
   const askToMake = canChat ? <AskAgnesButton prompt="Make me a weekly revenue report" /> : null
@@ -1876,6 +1873,24 @@ export function ArtifactsFiltersPage({
                 ),
               })
               return refresh()
+            }}
+          />
+        )}
+        {shareTarget && (
+          <ShareDialog
+            api={client}
+            request={{
+              resourceType: 'artifact',
+              resourceId: shareTarget.id,
+              title: shareTarget.title || 'Untitled artifact',
+              linkUrl: shareTarget.url || null,
+              publicLinks: shareTarget.capabilities?.public_links === true,
+            }}
+            onClose={() => setShareTarget(null)}
+            onDeclinesSeen={() => undefined}
+            onSaved={() => {
+              setShareTarget(null)
+              void refresh()
             }}
           />
         )}

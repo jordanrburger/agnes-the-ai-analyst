@@ -678,6 +678,42 @@
       };
     })();
 
+    (function shareDialog() {
+      const buttons = document.querySelectorAll("[data-pd-share]");
+      if (!buttons.length) return;
+      let opener = null;
+      function openShare(btn) {
+        const mount = document.querySelector('[data-agnes-island="share-dialog"]');
+        if (!mount || mount.dataset.ready !== "1") {
+          toast("error", "Sharing is still loading. Try again in a moment.");
+          return;
+        }
+        opener = btn;
+        document.dispatchEvent(new CustomEvent("agnes:share-dialog-open", {
+          detail: {
+            resourceType: "artifact",
+            resourceId: pubId,
+            title: page.dataset.pubTitle || "",
+            isAdmin: page.dataset.isAdmin === "true",
+            linkUrl: page.dataset.shareLink || "",
+            publicLinks: page.dataset.publicLinks === "true",
+            instanceName: page.dataset.instanceName || "",
+          },
+        }));
+      }
+      buttons.forEach(function (btn) {
+        btn.addEventListener("click", function () { openShare(btn); });
+      });
+      document.addEventListener("agnes:share-dialog-saved", function (e) {
+        if ((e.detail || {}).resourceId === pubId) window.location.reload();
+      });
+      document.addEventListener("agnes:share-dialog-closed", function () {
+        const back = opener;
+        opener = null;
+        if (back && back.isConnected) window.setTimeout(function () { back.focus(); }, 60);
+      });
+    })();
+
     document.addEventListener("agnes:artifact-compare", function (e) {
       const pair = e.detail || {};
       if (compare && pair.from && pair.to) compare.open(pair.from, pair.to);

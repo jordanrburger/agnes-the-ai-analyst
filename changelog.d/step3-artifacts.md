@@ -5,3 +5,8 @@
   with Compare and a switch that highlights the changed passages, then comments and versions. Open still
   opens the published page in a new tab. Tags, sharing, lifecycle, readers, data, analytics, watching and
   ownership moved into a Settings side sheet with one Save for every editable field.
+- **One Share dialog for artifacts, agents and apps.** On an artifact it now covers groups and their
+  roles, people with their own access, who can open the link (only those added, everyone signed in, or
+  anyone with the link where public links are allowed), the link to copy and who opened it recently, all
+  saved with one Save. The artifact page's Share button and the Artifacts card menu open it; apps show
+  their link in it too. The page's own group and people editors are gone.

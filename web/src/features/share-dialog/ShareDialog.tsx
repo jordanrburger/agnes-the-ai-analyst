@@ -32,6 +32,16 @@ import {
   type Tone,
 } from './model'
 import { StateView } from '../../patterns/StateView'
+import { CopyValue } from '../../patterns/CopyValue'
+import { LinkSection, OpenedBy, PeopleSection } from './ArtifactAccess'
+import {
+  peopleChanged,
+  peopleOf,
+  reachOf,
+  reachWrites,
+  type Person,
+  type Reach,
+} from './artifactReach'
 import { StatusMark } from '../../patterns/StatusMark'
 import type { StatusTone } from '../../patterns/statusWords'
 import { formatTimestamp } from '../../patterns/timeFormat'
@@ -114,9 +124,26 @@ export function ShareDialog({
   })
 
   const [model, setModel] = useState<Model | null>(null)
+  const artifactMode = type === 'artifact'
+  const [peopleAtOpen, setPeopleAtOpen] = useState<Person[]>([])
+  const [people, setPeople] = useState<Person[]>([])
+  const [reachAtOpen, setReachAtOpen] = useState<Reach>('groups')
+  const [reach, setReach] = useState<Reach>('groups')
   useEffect(() => {
-    if (groups.data && state.data && !model) setModel(newModel(request, groups.data, state.data))
-  }, [groups.data, state.data, model, request])
+    if (!groups.data || !state.data || model) return
+    const next = newModel(request, groups.data, state.data)
+    if (artifactMode) {
+      const listed = peopleOf(state.data)
+      setPeopleAtOpen(listed)
+      setPeople(listed)
+      const r = reachOf(state.data)
+      setReachAtOpen(r)
+      setReach(r)
+      setModel({ ...next, people: [], audience: null })
+    } else setModel(next)
+  }, [groups.data, state.data, model, request, artifactMode])
+  const peopleDirty = artifactMode && peopleChanged(peopleAtOpen, people)
+  const reachDirty = artifactMode && reach !== reachAtOpen
 
   const [query, setQuery] = useState('')
   const [pickerKey, setPickerKey] = useState(0)
@@ -137,7 +164,21 @@ export function ShareDialog({
     () => (model ? buildRows(model, (iso) => formatTimestamp(iso)) : []),
     [model],
   )
-  const summary = model ? changeSummary(model) : null
+  const groupSummary = model ? changeSummary(model) : null
+  const extraParts = [
+    peopleDirty ? 'changes who has access directly' : null,
+    reachDirty ? 'changes who can open the link' : null,
+  ].filter(Boolean)
+  const summary = groupSummary
+    ? groupSummary.dirty || !extraParts.length
+      ? extraParts.length
+        ? {
+            ...groupSummary,
+            text: `${groupSummary.text.replace(/\.$/, '')}, and ${extraParts.join(' and ')}.`,
+          }
+        : groupSummary
+      : { text: `Saving ${extraParts.join(' and ')}.`, dirty: true, saveLabel: 'Save' }
+    : null
   const options = model ? availableGroups(model, query) : []
 
   useEffect(() => {
@@ -194,9 +235,44 @@ export function ShareDialog({
     return true
   }
 
+  const saveReach = async (): Promise<boolean> => {
+    for (const write of reachWrites(reachAtOpen, reach)) {
+      const res =
+        write.path === 'audience'
+          ? await api
+              .PATCH('/api/artifacts/{artifact_id}', {
+                params: { path: { artifact_id: id } },
+                body: write.body,
+              } as never)
+              .catch(() => null)
+          : await api
+              .PUT('/api/artifacts/{artifact_id}/visibility', {
+                params: { path: { artifact_id: id } },
+                body: write.body,
+              } as never)
+              .catch(() => null)
+      if (!res?.response.ok) {
+        setError("Who can open the link couldn't be changed. Try again.")
+        return false
+      }
+    }
+    setReachAtOpen(reach)
+    return true
+  }
+
   const save = async (confirmBroadShare = false) => {
     if (!model) return
-    if (!needsSharingSave(model)) {
+    if (!needsSharingSave(model) && !peopleDirty && reachDirty) {
+      setBusy(true)
+      setError(null)
+      const ok = await saveReach()
+      setBusy(false)
+      if (!ok) return
+      toast('Sharing updated', 'success')
+      onSaved({ state: state.data ?? {}, queued: false })
+      return
+    }
+    if (!needsSharingSave(model) && !peopleDirty) {
       setBusy(true)
       setError(null)
       const cleared = clearedDeclines(model).length
@@ -253,6 +329,9 @@ export function ShareDialog({
           group_ids: ids,
           confirm_broad_share: confirmBroadShare,
           ...(levels ? { levels } : {}),
+          ...(peopleDirty
+            ? { users: people.map((p) => ({ email: p.email, level: p.level })) }
+            : {}),
         },
       })
       const data = (ok ?? failed ?? {}) as { detail?: unknown } & ShareState
@@ -277,6 +356,7 @@ export function ShareDialog({
         )
         return
       }
+      if (reachDirty && !(await saveReach())) return
       const added = model.added
       const removed = model.granted.filter((g) => model.removed[g])
       const withdrawn = model.pending.filter((g) => model.removed[g])
@@ -432,21 +512,22 @@ export function ShareDialog({
                   ref={listRef}
                   className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-1 tw:p-0"
                 >
-                  {rows.length === 0 && (
-                    <li
-                      className="tw:flex tw:flex-col tw:items-center tw:gap-1 tw:rounded-lg tw:px-4 tw:py-5 tw:text-center"
-                      style={{ background: C.sunken }}
-                    >
-                      <strong className="tw:text-sm" style={{ color: C.text }}>
-                        {model.agent ? 'Only you can use it' : 'Only you can see this'}
-                      </strong>
-                      <span className="tw:text-sm" style={{ color: C.textSecondary }}>
-                        {model.approval
-                          ? 'Add a group above. An admin reviews each new group before its members can use it.'
-                          : 'Add a group above to share it.'}
-                      </span>
-                    </li>
-                  )}
+                  {rows.length === 0 &&
+                    !(artifactMode && (people.length > 0 || reach !== 'groups')) && (
+                      <li
+                        className="tw:flex tw:flex-col tw:items-center tw:gap-1 tw:rounded-lg tw:px-4 tw:py-5 tw:text-center"
+                        style={{ background: C.sunken }}
+                      >
+                        <strong className="tw:text-sm" style={{ color: C.text }}>
+                          {model.agent ? 'Only you can use it' : 'Only you can see this'}
+                        </strong>
+                        <span className="tw:text-sm" style={{ color: C.textSecondary }}>
+                          {model.approval
+                            ? 'Add a group above. An admin reviews each new group before its members can use it.'
+                            : 'Add a group above to share it.'}
+                        </span>
+                      </li>
+                    )}
                   {rows.map((r) => (
                     <ShareRow
                       key={`${r.kind}:${r.id}`}
@@ -459,6 +540,22 @@ export function ShareDialog({
                     />
                   ))}
                 </ul>
+                {artifactMode && <PeopleSection api={api} people={people} onChange={setPeople} />}
+                {artifactMode && (
+                  <LinkSection
+                    reach={reach}
+                    onChange={setReach}
+                    instance={request.instanceName}
+                    publicLinks={!!request.publicLinks}
+                    linkUrl={request.linkUrl}
+                  />
+                )}
+                {!artifactMode && request.linkUrl && (
+                  <div className="tw:mt-5">
+                    <CopyValue label="Link" value={request.linkUrl} />
+                  </div>
+                )}
+                {artifactMode && <OpenedBy api={api} artifactId={id} />}
                 {extra}
               </div>
             )}

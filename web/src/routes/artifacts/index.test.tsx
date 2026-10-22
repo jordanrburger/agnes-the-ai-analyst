@@ -502,10 +502,8 @@ describe('ArtifactsFiltersPage', () => {
       'href',
       `${href}#pd-tags`,
     )
-    expect(screen.getByRole('menuitem', { name: 'Share…' })).toHaveAttribute(
-      'href',
-      `${href}#pd-access`,
-    )
+    const share = screen.getByRole('menuitem', { name: 'Share…' })
+    expect(share).not.toHaveAttribute('href')
   })
 
   it('sends an old ?sel= link for an artifact to its page', async () => {
