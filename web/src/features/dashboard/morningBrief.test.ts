@@ -145,6 +145,12 @@ describe('morning brief', () => {
       }),
     ).toEqual([])
   })
+
+  it('leaves what needs you to the one line when nothing else happened', () => {
+    expect(morningBrief({ since: SINCE, now: NOW, schedules: [], updates: [], needs: 4 })).toEqual(
+      [],
+    )
+  })
 })
 
 describe('brief visit', () => {

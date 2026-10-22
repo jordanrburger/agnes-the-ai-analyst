@@ -164,5 +164,6 @@ export function morningBrief({
   const agents = agentLines(schedules ?? [], since, now)
   const room = BRIEF_LINES - (needsLine ? 1 : 0)
   const body = [...agents, ...changed].slice(0, room)
+  if (body.length === 0) return []
   return needsLine ? [...body, needsLine] : body
 }
