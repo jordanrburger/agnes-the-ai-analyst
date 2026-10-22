@@ -1,7 +1,6 @@
 import type { Entry } from './types'
 
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)+$/
-const SNAKE = /^[a-z0-9]+(?:[_-][a-z0-9]+)+$/
 const SLUG_KINDS = new Set(['skill', 'plugin'])
 const ACRONYMS = new Set([
   'ai',
