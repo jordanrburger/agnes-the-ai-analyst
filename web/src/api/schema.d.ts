@@ -48415,6 +48415,11 @@ export interface components {
         /** HomeLayoutBody */
         HomeLayoutBody: {
             /**
+             * If Updated At
+             * @description The `updated_at` this edit is based on (null when none was saved). When sent, a newer stored arrangement answers 409 `layout_conflict` instead of being overwritten.
+             */
+            if_updated_at?: string | null;
+            /**
              * Layout
              * @description Opaque Home arrangement; a JSON object with an integer `version`, at most 16384 bytes.
              */
@@ -110167,6 +110172,13 @@ export interface operations {
             };
             /** @description Insufficient permissions */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A newer arrangement was saved since `if_updated_at` */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

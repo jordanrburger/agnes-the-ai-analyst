@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
 
 from app.artifacts.access import human_id
-from app.auth.dependencies import get_current_user
+from app.auth.dependencies import get_current_user, require_person_credential
 from src.audit_helpers import log_safe
 from src.models.home_layouts import HOME_LAYOUT_MAX_BYTES
 from src.repositories import home_layouts_repo
@@ -24,13 +24,17 @@ def _require_home_dashboard() -> None:
 router = APIRouter(
     prefix="/api/me/home",
     tags=["me-home"],
-    dependencies=[Depends(_require_home_dashboard)],
+    dependencies=[Depends(_require_home_dashboard), Depends(require_person_credential)],
 )
 
 
 class HomeLayoutBody(BaseModel):
     layout: dict[str, Any] = Field(
         description=f"Opaque Home arrangement; a JSON object with an integer `version`, at most {HOME_LAYOUT_MAX_BYTES} bytes."
+    )
+    if_updated_at: datetime | None = Field(
+        default=None,
+        description="The `updated_at` this edit is based on (null when none was saved). When sent, a newer stored arrangement answers 409 `layout_conflict` instead of being overwritten.",
     )
 
 
@@ -45,6 +49,16 @@ def _validate(layout: dict[str, Any]) -> None:
     version = layout.get("version")
     if not isinstance(version, int) or isinstance(version, bool):
         raise HTTPException(status_code=422, detail={"error": "invalid_layout", "message": "`version` must be an int"})
+    shapes = {"sections": dict, "widths": dict, "order": list}
+    for key, kind in shapes.items():
+        if key in layout and not isinstance(layout[key], kind):
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "error": "invalid_layout",
+                    "message": f"`{key}` must be a JSON {'object' if kind is dict else 'array'}",
+                },
+            )
     if len(json.dumps(layout).encode()) > HOME_LAYOUT_MAX_BYTES:
         raise HTTPException(status_code=413, detail={"error": "layout_too_large"})
 
@@ -55,11 +69,18 @@ def get_layout(user: Any = Depends(get_current_user)) -> HomeLayoutOut:
     return HomeLayoutOut(**row) if row else HomeLayoutOut()
 
 
-@router.put("/layout", response_model=HomeLayoutOut)
+@router.put(
+    "/layout",
+    response_model=HomeLayoutOut,
+    responses={409: {"description": "A newer arrangement was saved since `if_updated_at`"}},
+)
 def put_layout(body: HomeLayoutBody, user: Any = Depends(get_current_user)) -> HomeLayoutOut:
     _validate(body.layout)
     uid = human_id(user)
-    row = home_layouts_repo().put(uid, body.layout)
+    guarded = "if_updated_at" in body.model_fields_set
+    row = home_layouts_repo().put(uid, body.layout, if_updated_at=body.if_updated_at, guarded=guarded)
+    if row is None:
+        raise HTTPException(status_code=409, detail={"error": "layout_conflict"})
     log_safe(user_id=uid, action="home.layout.save", resource=f"user:{uid}", params={})
     return HomeLayoutOut(**row)
 

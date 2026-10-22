@@ -59,3 +59,50 @@ def test_validation(ctx, layout, status):
     c, admin, _b = ctx
     assert c.put("/api/me/home/layout", json={"layout": layout}, headers=admin).status_code == status
     assert c.put("/api/me/home/layout", json={"layout": [1]}, headers=admin).status_code == 422
+
+
+@pytest.mark.parametrize(
+    "layout",
+    [
+        {"version": 1, "sections": ["needs"]},
+        {"version": 1, "widths": "half"},
+        {"version": 1, "order": {"numbers": 0}},
+    ],
+)
+def test_shape_validation(ctx, layout):
+    c, admin, _b = ctx
+    r = c.put("/api/me/home/layout", json={"layout": layout}, headers=admin)
+    assert r.status_code == 422 and r.json()["detail"]["error"] == "invalid_layout"
+
+
+def test_stale_base_is_refused(ctx):
+    c, admin, _b = ctx
+    url = "/api/me/home/layout"
+    assert c.put(url, json={"layout": {"version": 1}, "if_updated_at": None}, headers=admin).status_code == 200
+    first = c.get(url, headers=admin).json()["updated_at"]
+    assert c.put(url, json={"layout": {"version": 1}, "if_updated_at": None}, headers=admin).status_code == 409
+    second = c.put(url, json={"layout": {"version": 1, "order": ["needs"]}, "if_updated_at": first}, headers=admin)
+    assert second.status_code == 200
+    stale = c.put(url, json={"layout": {"version": 1, "order": ["tasks"]}, "if_updated_at": first}, headers=admin)
+    assert stale.status_code == 409 and stale.json()["detail"]["error"] == "layout_conflict"
+    assert c.get(url, headers=admin).json()["layout"]["order"] == ["needs"]
+    fresh = second.json()["updated_at"]
+    assert c.put(url, json={"layout": {"version": 1}, "if_updated_at": fresh}, headers=admin).status_code == 200
+    assert c.put(url, json={"layout": {"version": 1, "order": ["new"]}}, headers=admin).status_code == 200
+
+
+def test_agent_credentials_are_refused(ctx):
+    c, admin, _b = ctx
+    from app.auth.dependencies import get_current_user
+    from app.auth.session_principal import AgentPrincipal
+
+    principal = AgentPrincipal(
+        session_id="s1", agent_id="a1", owner_user_id="admin1", owner_email="admin@test.com", intersection={}
+    )
+    c.app.dependency_overrides[get_current_user] = lambda: principal
+    try:
+        assert c.get("/api/me/home/layout", headers=admin).status_code == 403
+        assert c.put("/api/me/home/layout", json={"layout": {"version": 1}}, headers=admin).status_code == 403
+        assert c.delete("/api/me/home/layout", headers=admin).status_code == 403
+    finally:
+        c.app.dependency_overrides.pop(get_current_user, None)
