@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="{{ static_url('css/ds_dropdown.css') }}">
 <style>
   .upload-lint { border: 1px solid var(--ds-border); border-radius: var(--radius-lg); background: var(--ds-surface); padding: var(--space-4); margin-bottom: var(--space-4); }
-  .upload-lint-head { font-size: var(--text-xs); text-transform: uppercase; letter-spacing: .4px; font-weight: var(--font-semibold); color: var(--ds-text-muted); margin-bottom: var(--space-2); }
+  .upload-lint-head { font-size: var(--text-xs); text-transform: var(--tt-label, uppercase); letter-spacing: var(--ls-label, .4px); font-weight: var(--font-semibold); color: var(--ds-text-muted); margin-bottom: var(--space-2); }
   .upload-lint-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
   .upload-lint-row { display: flex; align-items: flex-start; gap: var(--space-2); }
   .upload-lint-sev { flex: 0 0 auto; font-size: var(--text-xs); font-weight: var(--font-semibold); padding: 2px 8px; border-radius: var(--radius-full); background: var(--ds-surface-dim); color: var(--ds-text-secondary); }
@@ -22,7 +22,7 @@
   .upload-hero .meta { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
   .upload-hero .pill {
     background: rgba(255,255,255,0.15); padding: 6px 12px;
-    border-radius: 6px; font-family: var(--font-mono); font-size: 12px; color: #fff;
+    border-radius: 6px; font-family: var(--font-mono); font-size: var(--fs-12, 12px); color: #fff;
   }
 
   /* ── Progress bar (4-segment style, matches first-time-setup) ──── */
@@ -51,33 +51,33 @@
     width: 26px; height: 26px;
     background: var(--ds-primary); color: #fff;
     border-radius: 50%; display: inline-flex; align-items: center;
-    justify-content: center; font-size: 12px; font-weight: 700; flex-shrink: 0;
+    justify-content: center; font-size: var(--fs-12, 12px); font-weight: var(--fw-700, 700); flex-shrink: 0;
   }
-  .card-title { font-size: 16px; font-weight: 600; color: var(--text-primary, #111827); }
+  .card-title { font-size: var(--fs-16, 16px); font-weight: var(--fw-600, 600); color: var(--text-primary, #111827); }
   .card-sub {
-    font-size: 13px; color: var(--text-secondary, #6b7280);
+    font-size: var(--fs-13, 13px); color: var(--text-secondary, #6b7280);
     line-height: 1.6; margin: 0 0 14px;
   }
   .card-sub code {
     background: var(--border-light, #f3f4f6); padding: 1px 6px;
-    border-radius: 4px; font-family: var(--font-mono); font-size: 12px;
+    border-radius: 4px; font-family: var(--font-mono); font-size: var(--fs-12, 12px);
     color: var(--text-primary, #111827);
   }
 
   /* ── Form bits ─────────────────────────────────────────────────── */
   .field { margin-bottom: 16px; }
   .field-label {
-    display: block; font-size: 13px; font-weight: 500;
+    display: block; font-size: var(--fs-13, 13px); font-weight: var(--fw-500, 500);
     color: var(--text-primary, #111827); margin-bottom: 6px;
   }
-  .field-hint { font-size: 12px; color: var(--text-secondary, #6b7280); margin-top: 6px; }
+  .field-hint { font-size: var(--fs-12, 12px); color: var(--text-secondary, #6b7280); margin-top: 6px; }
   .field input[type=text],
   .field input[type=url],
   .field textarea,
   .field select {
     width: 100%; padding: 10px 12px;
     border: 1px solid var(--border, #d1d5db); border-radius: 8px;
-    font-size: 14px; font-family: var(--font-primary, inherit);
+    font-size: var(--fs-14, 14px); font-family: var(--font-primary, inherit);
     box-sizing: border-box; background: var(--ds-surface);
     transition: border-color 0.15s ease, box-shadow 0.15s ease;
   }
@@ -106,9 +106,9 @@
   }
   .type-tiles input[type=radio] { display: none; }
   .type-tiles .type-name {
-    font-weight: 600; font-size: 14px; color: var(--text-primary, #111827); margin-bottom: 4px;
+    font-weight: var(--fw-600, 600); font-size: var(--fs-14, 14px); color: var(--text-primary, #111827); margin-bottom: 4px;
   }
-  .type-tiles .type-hint { font-size: 11px; color: var(--text-secondary, #6b7280); line-height: 1.4; }
+  .type-tiles .type-hint { font-size: var(--fs-11, 11px); color: var(--text-secondary, #6b7280); line-height: 1.4; }
 
   /* ── ZIP drop zone (file input wrapper) ────────────────────────── */
   .file-drop {
@@ -129,20 +129,20 @@
     width: 36px; height: 36px; border-radius: 8px;
     background: color-mix(in srgb, var(--ds-primary) 10%, transparent); color: var(--ds-primary);
     display: flex; align-items: center; justify-content: center;
-    flex-shrink: 0; font-size: 16px;
+    flex-shrink: 0; font-size: var(--fs-16, 16px);
   }
   .file-drop.has-file .icon { background: rgba(16, 185, 129, 0.1); color: #10b981; }
   .file-drop .file-info { flex: 1; min-width: 0; }
-  .file-drop .file-info .label { font-size: 13px; font-weight: 500; color: var(--text-primary, #111827); }
+  .file-drop .file-info .label { font-size: var(--fs-13, 13px); font-weight: var(--fw-500, 500); color: var(--text-primary, #111827); }
   .file-drop .file-info .label .filename { color: var(--ds-primary); margin-left: 6px; }
   .file-drop.has-file .file-info .label { color: #047857; }
-  .file-drop .file-info .meta { font-size: 12px; color: var(--text-secondary, #6b7280); margin-top: 2px; }
+  .file-drop .file-info .meta { font-size: var(--fs-12, 12px); color: var(--text-secondary, #6b7280); margin-top: 2px; }
   .file-drop input[type=file] { display: none; }
   .file-drop button {
     appearance: none; padding: 7px 14px;
     border: 1px solid var(--border, #d1d5db); background: var(--ds-surface);
     color: var(--text-primary, #111827); border-radius: 8px;
-    font-size: 12px; font-weight: 500; cursor: pointer;
+    font-size: var(--fs-12, 12px); font-weight: var(--fw-500, 500); cursor: pointer;
     flex-shrink: 0; font-family: var(--font-primary, inherit);
   }
   .file-drop button:hover { border-color: var(--ds-primary); color: var(--ds-primary); }
@@ -152,20 +152,20 @@
   .doc-item {
     display: flex; align-items: center; gap: 10px; justify-content: space-between;
     padding: 8px 12px; border: 1px solid var(--border, #e5e7eb);
-    border-radius: 8px; background: var(--background, #f9fafb); font-size: 13px;
+    border-radius: 8px; background: var(--background, #f9fafb); font-size: var(--fs-13, 13px);
   }
   .doc-item .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-primary, #111827); }
-  .doc-item .size { color: var(--text-secondary, #6b7280); flex-shrink: 0; font-size: 12px; }
+  .doc-item .size { color: var(--text-secondary, #6b7280); flex-shrink: 0; font-size: var(--fs-12, 12px); }
   .doc-item button {
     appearance: none; border: none; background: transparent;
-    color: #b91c1c; cursor: pointer; font-size: 16px;
+    color: #b91c1c; cursor: pointer; font-size: var(--fs-16, 16px);
     padding: 0 4px; line-height: 1;
   }
   .doc-add {
     appearance: none; padding: 8px 14px;
     border: 1px dashed var(--border, #d1d5db); background: transparent;
     color: var(--text-secondary, #6b7280); border-radius: 8px;
-    font-size: 13px; cursor: pointer; align-self: flex-start;
+    font-size: var(--fs-13, 13px); cursor: pointer; align-self: flex-start;
     font-family: var(--font-primary, inherit);
   }
   .doc-add:hover { border-color: var(--ds-primary); color: var(--ds-primary); }
@@ -180,10 +180,10 @@
   .banner[hidden] { display: none !important; }
   .banner {
     padding: 12px 16px; border-radius: 8px; margin-bottom: 16px;
-    font-size: 13px; line-height: 1.5; display: flex; align-items: flex-start; gap: 10px;
+    font-size: var(--fs-13, 13px); line-height: 1.5; display: flex; align-items: flex-start; gap: 10px;
   }
   .banner.error { background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; }
-  .banner .ico { flex-shrink: 0; font-size: 16px; line-height: 1.5; }
+  .banner .ico { flex-shrink: 0; font-size: var(--fs-16, 16px); line-height: 1.5; }
   /* Preserve newlines in structured upload-error messages (multi-line
      finding lists). textContent assignment wouldn't render them
      otherwise. */
@@ -195,7 +195,7 @@
 
   /* ── Description char counter + guidelines disclosure ──────────── */
   .desc-counter {
-    margin-top: 4px; font-size: 12px;
+    margin-top: 4px; font-size: var(--fs-12, 12px);
     color: var(--text-secondary, #6b7280);
     font-family: var(--font-mono);
   }
@@ -228,7 +228,7 @@
     border-radius: 8px;
     padding: 0 14px;
     font-family: var(--font-mono);
-    font-size: 13px;
+    font-size: var(--fs-13, 13px);
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
@@ -246,7 +246,7 @@
     margin-bottom: 14px;
     padding: 10px 12px;
     border-radius: 10px;
-    font-size: 13px;
+    font-size: var(--fs-13, 13px);
     line-height: 1.45;
     background: var(--ds-accent-warn-bg);
     color: var(--ds-accent-warn-ink);
@@ -269,7 +269,7 @@
     cursor: pointer;
     padding: 12px 14px;
     border: 0; background: transparent;
-    font-size: 13px; font-weight: 600;
+    font-size: var(--fs-13, 13px); font-weight: var(--fw-600, 600);
     color: var(--text-primary, #111827);
     font-family: inherit;
     user-select: none;
@@ -282,7 +282,7 @@
   .guidelines-toggle:hover { background: var(--ds-state-hover); }
   .guidelines-toggle::before {
     content: "▸"; transition: transform 0.15s ease;
-    display: inline-block; color: var(--ds-primary); font-weight: 700;
+    display: inline-block; color: var(--ds-primary); font-weight: var(--fw-700, 700);
   }
   .guidelines-toggle[aria-expanded="true"] {
     background: color-mix(in srgb, var(--ds-primary) 8%, transparent);
@@ -290,7 +290,7 @@
   }
   .guidelines-toggle[aria-expanded="true"]::before { transform: rotate(90deg); }
   .guidelines-body {
-    padding: 10px 14px 14px 30px; font-size: 13px;
+    padding: 10px 14px 14px 30px; font-size: var(--fs-13, 13px);
     color: var(--text-primary, #374151); line-height: 1.6;
     background: #ffffff;
   }
@@ -299,20 +299,20 @@
   .guidelines-body ul { margin: 4px 0; padding-left: 18px; }
   .guidelines-body code {
     background: var(--border-light, #eef2f7); padding: 1px 5px;
-    border-radius: 4px; font-size: 12px; color: var(--text-primary, #111827);
+    border-radius: 4px; font-size: var(--fs-12, 12px); color: var(--text-primary, #111827);
   }
 
   /* ── Component preview table ───────────────────────────────────── */
   .comp-list {
     margin-top: 12px; border: 1px solid var(--border, #e5e7eb);
     border-radius: 8px; overflow: hidden;
-    font-size: 13px;
+    font-size: var(--fs-13, 13px);
   }
   .comp-list-header {
     background: var(--background, #f9fafb);
-    padding: 8px 12px; font-weight: 600; font-size: 12px;
+    padding: 8px 12px; font-weight: var(--fw-600, 600); font-size: var(--fs-12, 12px);
     color: var(--text-secondary, #6b7280); border-bottom: 1px solid var(--border, #e5e7eb);
-    text-transform: uppercase; letter-spacing: 0.4px;
+    text-transform: var(--tt-label, uppercase); letter-spacing: var(--ls-label, 0.4px);
   }
   .comp-row {
     padding: 8px 12px;
@@ -328,20 +328,20 @@
   .comp-dot.bad { background: #dc2626; }
   .comp-text { flex: 1; min-width: 0; }
   .comp-text .file {
-    font-family: var(--font-mono); font-size: 12px;
+    font-family: var(--font-mono); font-size: var(--fs-12, 12px);
     color: var(--text-primary, #111827);
   }
   .comp-text .type {
     display: inline-block; margin-left: 6px; padding: 1px 6px;
     border-radius: 4px; background: color-mix(in srgb, var(--ds-primary) 8%, transparent);
-    color: var(--ds-primary); font-size: 11px;
+    color: var(--ds-primary); font-size: var(--fs-11, 11px);
   }
   .comp-text .preview {
-    margin-top: 3px; color: var(--text-secondary, #6b7280); font-size: 12px;
+    margin-top: 3px; color: var(--text-secondary, #6b7280); font-size: var(--fs-12, 12px);
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
   .comp-text .issue {
-    margin-top: 3px; color: #b91c1c; font-size: 12px;
+    margin-top: 3px; color: #b91c1c; font-size: var(--fs-12, 12px);
   }
 </style>
 {% endblock %}
@@ -363,9 +363,9 @@
   <div id="banner" class="banner error" hidden>
     <span class="ico">!</span><span id="banner-text"></span>
   </div>
-  <div id="banner-actions" hidden style="margin: -10px 0 14px 0; font-size: 13px;">
+  <div id="banner-actions" hidden style="margin: -10px 0 14px 0; font-size: var(--fs-13, 13px);">
     <a href="/store/examples" target="_blank" rel="noopener"
-       style="color: var(--ds-primary); text-decoration: none; font-weight: 500;">
+       style="color: var(--ds-primary); text-decoration: none; font-weight: var(--fw-500, 500);">
       See submission examples ↗
     </a>
   </div>
@@ -431,7 +431,7 @@
             </p>
             <p style="margin-top: 10px;">
               <a href="/store/examples" target="_blank" rel="noopener"
-                 style="color: var(--ds-primary); text-decoration: none; font-weight: 500;">
+                 style="color: var(--ds-primary); text-decoration: none; font-weight: var(--fw-500, 500);">
                 See full examples ↗
               </a>
             </p>
@@ -522,7 +522,7 @@
             </ul>
             <p style="margin-top: 10px;">
               <a href="/store/examples" target="_blank" rel="noopener"
-                 style="color: var(--ds-primary); text-decoration: none; font-weight: 500;">
+                 style="color: var(--ds-primary); text-decoration: none; font-weight: var(--fw-500, 500);">
                 See full examples ↗
               </a>
             </p>
@@ -549,7 +549,7 @@
         </div>
 
         <div class="field">
-          <label class="field-label" for="tagline">Short description <span style="color:var(--text-secondary,#6b7280);font-weight:400;">(optional)</span></label>
+          <label class="field-label" for="tagline">Short description <span style="color:var(--text-secondary,#6b7280);font-weight:var(--fw-400, 400);">(optional)</span></label>
           <input type="text" id="tagline" maxlength="200"
                  placeholder="One-line summary shown alongside the entity name">
           <div id="tagline-counter" class="desc-counter">0 / 200 max</div>
@@ -624,7 +624,7 @@
         {% endif %}
 
         <div class="field">
-          <label class="field-label">Cover photo <span style="color:var(--text-secondary,#6b7280);font-weight:400;">(optional)</span></label>
+          <label class="field-label">Cover photo <span style="color:var(--text-secondary,#6b7280);font-weight:var(--fw-400, 400);">(optional)</span></label>
           <div class="file-drop" id="photo-drop">
             <div class="icon">{{ ico.icon('image', 28) }}</div>
             <div class="file-info">
@@ -637,12 +637,12 @@
         </div>
 
         <div class="field">
-          <label class="field-label" for="video_url">Video URL <span style="color:var(--text-secondary,#6b7280);font-weight:400;">(optional)</span></label>
+          <label class="field-label" for="video_url">Video URL <span style="color:var(--text-secondary,#6b7280);font-weight:var(--fw-400, 400);">(optional)</span></label>
           <input type="url" id="video_url" placeholder="https://...">
         </div>
 
         <div class="field">
-          <label class="field-label">Documentation <span style="color:var(--text-secondary,#6b7280);font-weight:400;">(optional)</span></label>
+          <label class="field-label">Documentation <span style="color:var(--text-secondary,#6b7280);font-weight:var(--fw-400, 400);">(optional)</span></label>
           <div class="doc-list" id="doc-list"></div>
           <input type="file" id="doc-input" hidden
             accept=".pdf,.md,.markdown,.txt,application/pdf,text/markdown,text/plain">

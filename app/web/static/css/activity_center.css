@@ -31,8 +31,8 @@
   margin-bottom: 16px;
 }
 .obs-topbar-left { flex: 1; min-width: 0; }
-.obs-narrative { font-size: 16px; color: var(--obs-fg); line-height: 1.45; }
-.obs-narrative b { font-weight: 600; }
+.obs-narrative { font-size: var(--fs-16, 16px); color: var(--obs-fg); line-height: 1.45; }
+.obs-narrative b { font-weight: var(--fw-600, 600); }
 .obs-narrative a { color: var(--obs-link); text-decoration: none; border-bottom: 1px dashed transparent; cursor: pointer; }
 .obs-narrative a:hover { border-bottom-color: var(--obs-link); }
 
@@ -44,7 +44,7 @@
    baseline; `.obs-live` takes the select's own box height so its text
    centres where the select's does. */
 .obs-topbar-right { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
-.obs-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.4px;
+.obs-label { font-size: var(--fs-11, 11px); text-transform: var(--tt-label, uppercase); letter-spacing: var(--ls-label, 0.4px);
   color: var(--obs-muted); display: block; margin-bottom: 2px; }
 /* 38px on the native select too, so the row has ONE control height rather
    than one per theme: the paper skin hides this select and renders a 38px
@@ -54,7 +54,7 @@
    lines that should take it. */
 .obs-window select { padding: 6px 8px; min-height: 38px; border: 1px solid var(--obs-border); border-radius: 6px; background: var(--obs-bg); font: inherit; }
 .obs-live { display: flex; align-items: center; gap: 6px; min-height: 38px;
-  font-size: 13px; color: var(--obs-muted); cursor: pointer; }
+  font-size: var(--fs-13, 13px); color: var(--obs-muted); cursor: pointer; }
 .obs-live-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ds-text-disabled); transition: background 0.2s; }
 .obs-live input:checked ~ .obs-live-dot { background: var(--ds-primary); animation: obs-pulse 2s ease-in-out infinite; }
 @keyframes obs-pulse {
@@ -69,7 +69,7 @@
    earlier; `.obs-views`, `.obs-views-panel`, `.obs-chev` are now
    dead-code — left in place for a future revival or a dead-code sweep. */
 .obs-views { position: relative; }
-.obs-chev { font-size: 10px; color: var(--obs-muted); }
+.obs-chev { font-size: var(--fs-10, 10px); color: var(--obs-muted); }
 .obs-views-panel {
   position: absolute; right: 0; top: calc(100% + 6px);
   background: var(--obs-bg); border: 1px solid var(--obs-border); border-radius: 8px;
@@ -86,7 +86,7 @@
 .obs-view-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .obs-view-del { opacity: 0; transition: opacity 0.15s; color: var(--obs-err); border: 0; background: none; cursor: pointer; padding: 2px 6px; }
 .obs-view-item:hover .obs-view-del { opacity: 1; }
-.obs-views-empty { padding: 12px 8px; color: var(--obs-muted); font-size: 13px; text-align: center; }
+.obs-views-empty { padding: 12px 8px; color: var(--obs-muted); font-size: var(--fs-13, 13px); text-align: center; }
 
 /* KPI cards ------------------------------------------------------------ */
 .obs-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr)); gap: 12px; margin-bottom: 16px; }
@@ -96,9 +96,9 @@
   display: flex; flex-direction: column; gap: 4px; min-width: 0;
 }
 .obs-kpi:hover { border-color: var(--obs-link); background: var(--obs-soft); }
-.obs-kpi-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.4px; color: var(--obs-muted); }
-.obs-kpi-value { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--obs-fg); }
-.obs-kpi-sub { font-size: 12px; color: var(--obs-muted); font-variant-numeric: tabular-nums; }
+.obs-kpi-label { font-size: var(--fs-11, 11px); text-transform: var(--tt-label, uppercase); letter-spacing: var(--ls-label, 0.4px); color: var(--obs-muted); }
+.obs-kpi-value { font-size: var(--fs-22, 22px); font-weight: var(--fw-600, 600); font-variant-numeric: tabular-nums; color: var(--obs-fg); }
+.obs-kpi-sub { font-size: var(--fs-12, 12px); color: var(--obs-muted); font-variant-numeric: tabular-nums; }
 
 /* Filter bar ----------------------------------------------------------- */
 .obs-filters {
@@ -109,7 +109,7 @@
 .obs-filter { display: flex; flex-direction: column; gap: 4px; min-width: 140px; }
 .obs-filter-grow { flex: 1; min-width: 200px; }
 .obs-filter label {
-  font-size: 11px; text-transform: uppercase; letter-spacing: 0.4px; color: var(--obs-muted);
+  font-size: var(--fs-11, 11px); text-transform: var(--tt-label, uppercase); letter-spacing: var(--ls-label, 0.4px); color: var(--obs-muted);
 }
 .obs-select, .obs-filter input {
   padding: 6px 8px; border: 1px solid var(--obs-border); border-radius: 6px; background: var(--obs-bg); font: inherit;
@@ -121,11 +121,11 @@
 .obs-table-wrap {
   border: 1px solid var(--obs-border); border-radius: 8px; overflow: hidden; background: var(--obs-bg);
 }
-.obs-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.obs-table { width: 100%; border-collapse: collapse; font-size: var(--fs-13, 13px); }
 .obs-table thead th {
   text-align: left; padding: 10px 12px; background: var(--ds-surface);
   border-bottom: 1px solid var(--obs-border);
-  font-weight: 500; color: var(--obs-muted); font-size: 12px; line-height: 16px;
+  font-weight: var(--fw-500, 500); color: var(--obs-muted); font-size: var(--fs-12, 12px); line-height: 16px;
   white-space: nowrap;
 }
 .obs-table thead th button {
@@ -134,7 +134,7 @@
 }
 .obs-table thead th[aria-sort="ascending"] .obs-sort-arrow::before { content: "▲"; }
 .obs-table thead th[aria-sort="descending"] .obs-sort-arrow::before { content: "▼"; }
-.obs-sort-arrow { font-size: 9px; color: var(--obs-muted); }
+.obs-sort-arrow { font-size: var(--fs-9, 9px); color: var(--obs-muted); }
 .obs-table tbody td {
   padding: 8px 12px; border-bottom: 1px solid var(--obs-soft); vertical-align: top;
 }
@@ -144,22 +144,22 @@
 .obs-table tbody tr.is-selected { background: var(--ds-info-bg); }
 .obs-time { white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--obs-muted); }
 .obs-user-primary { color: var(--obs-fg); }
-.obs-user-id { color: var(--obs-muted); font-family: var(--ds-font-mono); font-size: 11px; }
-.obs-action-cell { font-family: var(--ds-font-mono); font-size: 12px; }
+.obs-user-id { color: var(--obs-muted); font-family: var(--ds-font-mono); font-size: var(--fs-11, 11px); }
+.obs-action-cell { font-family: var(--ds-font-mono); font-size: var(--fs-12, 12px); }
 .obs-dur-cell { text-align: right; font-variant-numeric: tabular-nums; color: var(--obs-muted); }
-.obs-result-ok { color: var(--obs-ok); background: var(--obs-ok-bg); padding: 2px 6px; border-radius: 4px; font-size: 11px; }
-.obs-result-err { color: var(--obs-err); background: var(--obs-err-bg); padding: 2px 6px; border-radius: 4px; font-size: 11px; }
-.obs-source-pill { display: inline-block; padding: 2px 6px; border-radius: 4px; font-size: 11px;
+.obs-result-ok { color: var(--obs-ok); background: var(--obs-ok-bg); padding: 2px 6px; border-radius: 4px; font-size: var(--fs-11, 11px); }
+.obs-result-err { color: var(--obs-err); background: var(--obs-err-bg); padding: 2px 6px; border-radius: 4px; font-size: var(--fs-11, 11px); }
+.obs-source-pill { display: inline-block; padding: 2px 6px; border-radius: 4px; font-size: var(--fs-11, 11px);
   text-transform: lowercase; letter-spacing: 0.2px; background: var(--obs-soft); color: var(--obs-muted); }
 .obs-source-pill.is-scheduler { background: var(--ds-kind-agent-soft); color: var(--ds-kind-agent); }
 .obs-source-pill.is-cli       { background: var(--ds-kind-library-soft); color: var(--ds-kind-library); }
 .obs-source-pill.is-web       { background: var(--ds-accent-success-bg); color: var(--ds-accent-success-ink); }
-.obs-empty { padding: 40px 16px; text-align: center; color: var(--obs-muted); font-size: 13px; }
+.obs-empty { padding: 40px 16px; text-align: center; color: var(--obs-muted); font-size: var(--fs-13, 13px); }
 .obs-table-footer {
   display: flex; justify-content: space-between; align-items: center;
   padding: 10px 14px; border-top: 1px solid var(--obs-border); background: var(--obs-soft);
 }
-.obs-row-count { color: var(--obs-muted); font-size: 12px; }
+.obs-row-count { color: var(--obs-muted); font-size: var(--fs-12, 12px); }
 
 /* Detail side panel ---------------------------------------------------- */
 .obs-panel {
@@ -172,14 +172,14 @@
   display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px;
   margin: 0 0 16px; padding: 20px 0; border-bottom: 1px solid var(--border);
 }
-.obs-panel-head h2 { margin: 0; font-size: 16px; font-weight: 600; font-family: var(--ds-font-mono); }
-.obs-panel-meta { margin: 0 0 16px; display: grid; grid-template-columns: 110px 1fr; gap: 6px 12px; font-size: 13px; }
+.obs-panel-head h2 { margin: 0; font-size: var(--fs-16, 16px); font-weight: var(--fw-600, 600); font-family: var(--ds-font-mono); }
+.obs-panel-meta { margin: 0 0 16px; display: grid; grid-template-columns: 110px 1fr; gap: 6px 12px; font-size: var(--fs-13, 13px); }
 .obs-panel-meta dt { color: var(--obs-muted); }
 .obs-panel-meta dd { margin: 0; word-break: break-word; }
-.obs-panel h3 { font-size: 11px; text-transform: uppercase; letter-spacing: 0.4px; color: var(--obs-muted); margin: 16px 0 6px; }
+.obs-panel h3 { font-size: var(--fs-11, 11px); text-transform: var(--tt-label, uppercase); letter-spacing: var(--ls-label, 0.4px); color: var(--obs-muted); margin: 16px 0 6px; }
 .obs-panel-pre {
   background: var(--obs-soft); border-radius: 6px; padding: 10px 12px;
-  margin: 0; font-family: var(--ds-font-mono); font-size: 12px;
+  margin: 0; font-family: var(--ds-font-mono); font-size: var(--fs-12, 12px);
   white-space: pre-wrap; word-break: break-word; max-height: 280px; overflow: auto;
 }
 .obs-panel-actions { display: flex; gap: 8px; margin-top: 16px; flex-wrap: wrap; }
@@ -202,9 +202,9 @@
   background: var(--obs-bg); border-radius: 12px; padding: 24px; width: min(420px, 90vw);
   box-shadow: 0 24px 48px rgba(0,0,0,0.18);
 }
-.obs-modal-body h2 { margin: 0 0 8px; font-size: 18px; }
-.obs-modal-help { margin: 0 0 12px; color: var(--obs-muted); font-size: 13px; }
-.obs-modal-body label { display: block; font-size: 12px; color: var(--obs-muted); margin-bottom: 4px; }
+.obs-modal-body h2 { margin: 0 0 8px; font-size: var(--fs-18, 18px); }
+.obs-modal-help { margin: 0 0 12px; color: var(--obs-muted); font-size: var(--fs-13, 13px); }
+.obs-modal-body label { display: block; font-size: var(--fs-12, 12px); color: var(--obs-muted); margin-bottom: 4px; }
 .obs-modal-body input[type=text] {
   width: 100%; padding: 8px 10px; border: 1px solid var(--obs-border); border-radius: 6px; font: inherit;
   box-sizing: border-box;

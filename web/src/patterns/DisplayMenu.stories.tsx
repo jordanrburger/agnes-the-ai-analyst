@@ -80,6 +80,10 @@ export const OrderingAndLayout: Story = {
   args: { grouping: undefined, fields: undefined },
 }
 
+export const Disabled: Story = {
+  args: { disabled: true },
+}
+
 export const IconOnly: Story = {
   args: { compact: true },
 }

@@ -96,6 +96,19 @@ export function periodLabel(input: MomentInput, now: Date = new Date()): string 
   return at.getFullYear() === now.getFullYear() ? month : `${month} ${at.getFullYear()}`
 }
 
+export function recencyLabel(input: MomentInput, now: Date = new Date()): string {
+  const at = toDate(input)
+  if (!at) return 'Earlier'
+  const days = daysFrom(at, now)
+  if (days >= 0) return 'Today'
+  if (days === -1) return 'Yesterday'
+  if (weeksBack(at, now) <= 0) return 'Earlier this week'
+  const sameYear = at.getFullYear() === now.getFullYear()
+  if (sameYear && at.getMonth() === now.getMonth()) return 'Earlier this month'
+  const month = at.toLocaleDateString(undefined, { month: 'long' })
+  return sameYear ? month : `${month} ${at.getFullYear()}`
+}
+
 export interface Period<T> {
   label: string
   items: T[]
@@ -105,10 +118,11 @@ export function groupByPeriod<T>(
   items: readonly T[],
   momentOf: (item: T) => MomentInput,
   now: Date = new Date(),
+  labelOf: (input: MomentInput, now: Date) => string = periodLabel,
 ): Period<T>[] {
   const periods: Period<T>[] = []
   for (const item of items) {
-    const label = periodLabel(momentOf(item), now)
+    const label = labelOf(momentOf(item), now)
     const last = periods[periods.length - 1]
     if (last && last.label === label) last.items.push(item)
     else periods.push({ label, items: [item] })

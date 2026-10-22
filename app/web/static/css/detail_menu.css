@@ -71,7 +71,7 @@
     background: none;
     color: var(--ds-text-primary);
     font: inherit;
-    font-size: 13.5px;
+    font-size: var(--fs-13-5, 13.5px);
     text-align: left;
     text-decoration: none;
     cursor: pointer;

@@ -197,7 +197,7 @@
             <a href="?{{ base_qs }}submitter={{ s.submitter_id }}" data-noprop="1">{{ s.submitter_email or s.submitter_id }}</a>
           </td>
           <td>
-            <span style="color: var(--text-secondary, #6b7280); font-size: 11px;">{{ s.type }}</span>
+            <span style="color: var(--text-secondary, #6b7280); font-size: var(--fs-11, 11px);">{{ s.type }}</span>
             {# Real link, not just the row's JS click handler — a keyboard user
                had no way to reach a submission's detail page at all otherwise.
                data-noprop matches the submitter-email link above so a real
@@ -209,13 +209,13 @@
             {%- if s.version_no -%}
               <strong>v{{ s.version_no }}</strong>
               {%- if s.entity_version_no and s.entity_version_no == s.version_no %}
-              <span style="display:inline-block;padding:1px 5px;margin-left:4px;border-radius:999px;background:var(--ds-accent-success-bg);color:var(--ds-accent-success-ink);font-size:9px;font-weight:600;text-transform:uppercase;letter-spacing:0.3px;">current</span>
+              <span style="display:inline-block;padding:1px 5px;margin-left:4px;border-radius:999px;background:var(--ds-accent-success-bg);color:var(--ds-accent-success-ink);font-size:var(--fs-9, 9px);font-weight:var(--fw-600, 600);text-transform:uppercase;letter-spacing:0.3px;">current</span>
               {%- endif %}
             {%- else -%}
               <span style="color: var(--text-secondary, #9ca3af);">—</span>
             {%- endif -%}
           </td>
-          <td><code style="font-size:11px;">{{ s.version[:12] if s.version else "" }}</code></td>
+          <td><code style="font-size:var(--fs-11, 11px);">{{ s.version[:12] if s.version else "" }}</code></td>
           <td><span class="badge {{ s.status }}" title="{{ s.status }}">{{ s.status_label or s.status }}</span></td>
           <td class="vis" style="white-space: nowrap;"
               {%- if s.entity_visibility_status %} title="visibility_status: {{ s.entity_visibility_status }}"{% endif %}>
@@ -242,7 +242,7 @@
             error: {{ s.llm_findings.error }}
             {%- endif -%}
           </td>
-          <td><span style="font-size: 11px; color: var(--text-secondary, #6b7280);">{{ s.reviewed_by_model or "" }}</span></td>
+          <td><span style="font-size: var(--fs-11, 11px); color: var(--text-secondary, #6b7280);">{{ s.reviewed_by_model or "" }}</span></td>
         </tr>
         {% endfor %}
       </tbody>

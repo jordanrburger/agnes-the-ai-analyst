@@ -434,7 +434,7 @@ function iwRender(data) {
   const actions = document.getElementById("iw-actions");
   if (!data.configured) {
     body.innerHTML = `
-      <div class="section-help" style="font-size: 13px;">
+      <div class="section-help" style="font-size: var(--fs-13, 13px);">
         No template repository linked. Click <strong>Link to Template Repository</strong>
         to register one. The repo's contents will replace the default
         <code>agnes init</code> workspace skeleton for every analyst on this instance.

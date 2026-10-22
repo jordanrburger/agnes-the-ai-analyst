@@ -1,5 +1,4 @@
-import { ToggleGroup } from '@keboola/design'
-
+import { Segmented } from './Segmented'
 export interface TimeRangeOption<T extends string> {
   value: T
   label: string
@@ -22,7 +21,7 @@ export function TimeRange<T extends string>({
   disabled,
 }: TimeRangeProps<T>) {
   return (
-    <ToggleGroup
+    <Segmented
       type="single"
       size="small"
       aria-label={label}
@@ -33,15 +32,15 @@ export function TimeRange<T extends string>({
       }}
     >
       {options.map((option) => (
-        <ToggleGroup.Item
+        <Segmented.Item
           key={option.value}
           value={option.value}
           aria-label={option.title ?? option.label}
           title={option.title}
         >
           {option.label}
-        </ToggleGroup.Item>
+        </Segmented.Item>
       ))}
-    </ToggleGroup>
+    </Segmented>
   )
 }

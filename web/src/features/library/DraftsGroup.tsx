@@ -68,7 +68,7 @@ export function DraftsGroup({ userId }: DraftsGroupProps) {
       <IndexSection
         key={version}
         title="Unfinished drafts"
-        meta="Saved in this browser only, not yet in your Library"
+        meta="Saved in this browser only, not yet in Plugins"
         query={{ data: drafts, isPending: false, isError: false }}
         body={{
           columns: COLUMNS,

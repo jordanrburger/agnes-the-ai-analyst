@@ -1,4 +1,13 @@
-import { cardAttention, cardDescription, cardKind, cardTopics, cardWhen, cardWho } from './columns'
+import {
+  cardAttention,
+  cardDescription,
+  cardKind,
+  cardLine,
+  cardMeta,
+  cardTopics,
+  cardWhen,
+  cardWho,
+} from './columns'
 import { addMenu, newFolderAction, offersUpload } from './addMenu'
 import { displayName, humanize } from './display'
 import { accessLabel, inReview, ownerLine } from './sharing'
@@ -8,10 +17,10 @@ import { discardDraft, readDrafts } from './drafts'
 import { buildFacets } from './facets'
 import { entry, row, SECTION } from './fixtures'
 import {
-  entryView,
   groupingsFor,
   inView,
   nextSearch,
+  sliceOf,
   sameSearch,
   selectionOf,
   validateSearch,
@@ -50,25 +59,26 @@ describe('library list state', () => {
       owner: 'Ana\\,Bo',
       tag: 'a',
     })
-    expect(nextSearch({ tab: 'capabilities', view: 'all' })).toEqual({ view: 'all' })
+    expect(nextSearch({ tab: 'capabilities', view: 'data' })).toEqual({ view: 'data' })
   })
 
-  it('opens legacy links on the kind tab or on All with the matching Agents use it filter', () => {
-    const sections = [
-      section('knowledge', 'files', [row('a')]),
-      section('capabilities', 'skill', [row('b')]),
-    ]
-    expect(entryView({}, sections)).toBe('all')
-    expect(entryView({ tab: 'capabilities' }, sections)).toBe('all')
-    expect(entryView({ section: 'skill' }, sections)).toBe('skills')
-    expect(entryView({ stack: 'in_stack' }, sections)).toBe('all')
-    expect(entryView({ view: 'skills', section: 'skill' }, sections)).toBe('skills')
-    expect(validateSearch({ view: 'plugins' })).toEqual({ view: 'skills', kind: 'Plugins' })
+  it('opens legacy links on All, keeps old kind links on their kind, with the matching filter', () => {
+    expect(sliceOf({}, 'library')).toBeNull()
+    expect(sliceOf(validateSearch({ tab: 'capabilities' }), 'library')).toBeNull()
+    expect(sliceOf(validateSearch({ section: 'files' }), 'library')).toBeNull()
+    expect(sliceOf(validateSearch({ sel: 'mcp_source:lin' }), 'plugins')).toBeNull()
+    expect(sliceOf(validateSearch({ view: 'files' }), 'library')).toBe('files')
+    expect(sliceOf(validateSearch({ tab: 'connections' }), 'plugins')).toBe('connections')
+    expect(sliceOf(nextSearch({ stack: 'in_stack' }), 'library')).toBeNull()
+    expect(validateSearch({ view: 'plugins' })).toEqual({ view: 'plugins' })
+    expect(validateSearch({ view: 'yours' })).toEqual({})
+    expect(validateSearch({ tab: 'connections' }).view).toBe('connections')
+    expect(validateSearch({ tab: 'capabilities' }).view).toBeUndefined()
     expect(selectionOf({ stack: 'in_stack' })).toEqual({ avail: ['Added', 'Always on'] })
     expect(selectionOf({ scope: 'available' })).toEqual({ avail: ['Not added'] })
     expect(nextSearch({ scope: 'available', q: 'x' })).toEqual({ q: 'x', avail: 'Not added' })
-    expect(validateSearch({ view: 'capabilities' })).toEqual({ view: 'all' })
-    expect(validateSearch({ view: 'agents' })).toEqual({ view: 'all', avail: 'Added,Always on' })
+    expect(validateSearch({ view: 'capabilities' })).toEqual({})
+    expect(validateSearch({ view: 'agents' })).toEqual({ avail: 'Added,Always on' })
     expect(selectionOf({ avail: 'On,Required' })).toEqual({ avail: ['Added', 'Always on'] })
   })
 
@@ -77,12 +87,12 @@ describe('library list state', () => {
       inView(view, entry('a', {}, { section: { ...entry('a').section, key } }))
     expect(inTab('data', 'recipe')).toBe(true)
     expect(inTab('data', 'data_app_table')).toBe(true)
-    expect(inTab('all', 'data_app_table')).toBe(true)
-    expect(inTab('skills', 'plugin')).toBe(true)
     expect(inTab('data', 'skill')).toBe(false)
-    expect(inTab('all', 'skill')).toBe(true)
+    expect(inTab('skills', 'skill')).toBe(true)
+    expect(inTab('skills', 'plugin')).toBe(false)
+    expect(inTab('plugins', 'plugin')).toBe(true)
+    expect(inTab('connections', 'mcp_source')).toBe(true)
     expect(inTab('memory', 'memory_domain')).toBe(true)
-    expect(inTab('all', 'memory_domain')).toBe(false)
   })
 })
 
@@ -92,10 +102,24 @@ describe('library display names and owners', () => {
     expect(humanize('renewal-prep')).toBe('Renewal prep')
     expect(
       displayName(
+        entry('c', {}, { name: 'sanity_changelog', section: { ...SECTION, key: 'mcp_source' } }),
+      ),
+    ).toBe('Sanity changelog')
+    expect(
+      displayName(
         entry('a', {}, { name: 'arr-bridge-explainer', section: { ...SECTION, key: 'skill' } }),
       ),
     ).toBe('ARR bridge explainer')
     expect(displayName(entry('b', {}, { name: 'q3-board-pack' }))).toBe('q3-board-pack')
+    expect(
+      displayName(
+        entry(
+          'c',
+          { type_label: 'Image', added_iso: '' },
+          { name: '8bc844fd-679b-4259-8a60-e783c216b3d4-20261022-005932-1.png' },
+        ),
+      ),
+    ).toMatch(/^Image uploaded /)
     expect(ownerLine(entry('a', { ownership: 'shared_with_me' }), 'Your workspace')).toBe(
       'Your organization',
     )
@@ -117,60 +141,73 @@ describe('library display names and owners', () => {
           agent: true,
         },
       }) as unknown as LibraryPage
-    const offer = (view: ViewId, admin = true) => addMenu(page(admin), () => {}, view)
-    const labels = (view: ViewId, admin = true) => {
-      const action = offer(view, admin)
+    const offer = (surface: 'library' | 'plugins', admin = true) =>
+      addMenu(page(admin), () => {}, surface)
+    const labels = (surface: 'library' | 'plugins', admin = true) => {
+      const action = offer(surface, admin)
       if (!action) return []
       return 'menu' in action ? action.menu.map((item) => item.label) : [action.label]
     }
-    expect(labels('all')).toEqual([
-      'Build a skill',
-      'Upload files',
-      'Connect a data source',
-      'New data package',
-      'Add an app from a tool',
-      'Connect a tool',
-    ])
-    const overview = offer('all')
-    expect(overview && 'menu' in overview && overview.menu.map((i) => i.group)).toEqual([
-      undefined,
+    expect(labels('library')).toEqual(['Upload files', 'Connect a data source', 'New data package'])
+    const library = offer('library')
+    expect(library && 'menu' in library && library.menu.map((i) => i.group)).toEqual([
       undefined,
       'Admin',
       'Admin',
-      'Admin',
-      'Admin',
     ])
-    expect(labels('all', false)).toEqual(['Build a skill', 'Upload files'])
-    expect(labels('skills')).toEqual(['Build a skill'])
-    expect(offer('skills')).not.toHaveProperty('menu')
-    expect(labels('files')).toEqual(['Upload files'])
-    expect(labels('data')).toEqual(['Connect a data source', 'New data package'])
-    const data = offer('data')
-    expect(data && 'menu' in data && data.menu.every((i) => i.group === undefined)).toBe(true)
-    expect(labels('data', false)).toEqual([])
-    expect(labels('apps')).toEqual(['Add an app from a tool'])
-    expect(labels('connections')).toEqual(['Connect a tool'])
-    expect(labels('memory')).toEqual([])
+    expect(labels('library', false)).toEqual(['Upload files'])
+    expect(labels('plugins')).toEqual(['Build a skill', 'Build a plugin', 'Connect a tool'])
+    const tab = (view: ViewId, admin = true) => {
+      const action = addMenu(page(admin), () => {}, 'plugins', view)
+      return action && !('menu' in action) ? action.label : action
+    }
+    expect(tab('skills')).toBe('Build a skill')
+    expect(tab('plugins')).toBe('Build a plugin')
+    expect(tab('connections')).toBe('Connect a tool')
+    expect(tab('connections', false)).toBeUndefined()
   })
 
   it('knows when the header already offers Upload files', () => {
     const page = (build: boolean) =>
       ({ add_menu: { upload: true, build } }) as unknown as LibraryPage
-    expect(offersUpload(addMenu(page(true), () => {}, 'all'))).toBe(true)
-    expect(offersUpload(addMenu(page(false), () => {}, 'all'))).toBe(true)
-    expect(offersUpload(addMenu(page(true), () => {}, 'data'))).toBe(false)
+    expect(offersUpload(addMenu(page(true), () => {}, 'library'))).toBe(true)
+    expect(offersUpload(addMenu(page(false), () => {}, 'library'))).toBe(true)
+    expect(offersUpload(addMenu(page(true), () => {}, 'plugins'))).toBe(false)
   })
 
-  it('offers New folder only on the Files tab', () => {
+  it('offers New folder on Files, and on All once you hold files', () => {
     const page = { add_menu: { upload: true } } as unknown as LibraryPage
     expect(newFolderAction(page, () => {}, 'files')?.label).toBe('New folder')
-    expect(newFolderAction(page, () => {}, 'all')).toBeUndefined()
+    expect(newFolderAction(page, () => {}, null, true)?.label).toBe('New folder')
+    expect(newFolderAction(page, () => {}, null, false)).toBeUndefined()
+    expect(newFolderAction(page, () => {}, 'data', true)).toBeUndefined()
   })
 })
 
 describe('library cards', () => {
   const inSection = (key: string, overrides: Parameters<typeof entry>[1] = {}, rest = {}) =>
     entry('x', overrides, { section: { ...SECTION, key }, ...rest })
+
+  it('gives a card one muted line and one meta line without the organization', () => {
+    const now = new Date('2026-10-13')
+    const org = inSection('memory_domain', {
+      owner_label: 'Your organization',
+      type_label: 'Memory',
+      added_iso: '2026-08-25T10:00:00Z',
+    })
+    expect(cardLine(org)).toBe('Memory')
+    expect(cardMeta(org, now)).not.toMatch(/organization/)
+    expect(cardMeta(org, now)).toMatch(/25/)
+    const person = inSection(
+      'files',
+      { owner_label: 'Olga Petrova', added_iso: null },
+      {
+        description: 'Board pack.',
+      },
+    )
+    expect(cardLine(person)).toBe('Board pack.')
+    expect(cardMeta(person, now)).toBe('Olga Petrova')
+  })
 
   it('gives every card the same slots with the same meaning', () => {
     const skillRow = inSection('skill', {
@@ -225,16 +262,16 @@ describe('library cards', () => {
 describe('library saved views', () => {
   it('keeps the view, facets, group and order, and drops the search and open details', () => {
     const search = {
-      view: 'all',
+      view: 'data',
       owner: 'Ana',
       group: 'owner',
       q: 'x',
       sel: 'files:a',
       v: 'v1',
     } as const
-    expect(viewSearch(search)).toEqual({ view: 'all', owner: 'Ana', group: 'owner' })
-    expect(sameSearch(search, { view: 'all', owner: 'Ana', group: 'owner', open: 'z' })).toBe(true)
-    expect(sameSearch(search, { view: 'all', owner: 'Ana' })).toBe(false)
+    expect(viewSearch(search)).toEqual({ view: 'data', owner: 'Ana', group: 'owner' })
+    expect(sameSearch(search, { view: 'data', owner: 'Ana', group: 'owner', open: 'z' })).toBe(true)
+    expect(sameSearch(search, { view: 'data', owner: 'Ana' })).toBe(false)
   })
 
   it('groups by kind in section order and points each group at its section anchor', () => {
@@ -359,13 +396,16 @@ describe('library agents toggle', () => {
 
   it('offers kind-specific columns and hides one that is empty everywhere', () => {
     expect(fieldsShown('files', false, null)).toEqual(['format', 'owner', 'sharing'])
-    expect(fieldsShown('skills', false, null)).toEqual(['kind', 'owner', 'sharing'])
-    expect(fieldsShown('all', true, null)).toEqual(['owner', 'sharing'])
+    expect(fieldsShown('skills', false, null)).toEqual(['owner', 'sharing'])
+    expect(fieldsShown('data', true, null)).toEqual([])
+    expect(fieldsShown('all', true, null)).toEqual([])
+    expect(fieldsShown('all', false, null)).toEqual(['kind'])
     expect(fieldsShown('files', false, ['owner', 'usage'])).toEqual(['owner'])
     expect(fieldDefs('connections', false).map((f) => f.key)).toEqual([
       'status',
       'owner',
       'access',
+      'tags',
       'added',
     ])
   })

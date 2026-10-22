@@ -75,8 +75,8 @@
      uses a ring; it has 28px and no room for anything else.) */
   .aov-meter { text-align: right; line-height: 1.2; }
   .aov-meter__txt {
-    font-size: 12.5px;
-    font-weight: 600;
+    font-size: var(--fs-12-5, 12.5px);
+    font-weight: var(--fw-600, 600);
     color: var(--ds-text-secondary);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
@@ -133,8 +133,8 @@
 
   .aov-step__mark {
     grid-column: 1;
-    font-size: 13px;
-    font-weight: 700;
+    font-size: var(--fs-13, 13px);
+    font-weight: var(--fw-700, 700);
     line-height: 1.5;
     text-align: center;
     font-variant-numeric: tabular-nums;
@@ -163,8 +163,8 @@
 
   .aov-step__title {
     grid-column: 2;
-    font-size: 13.5px;
-    font-weight: 600;
+    font-size: var(--fs-13-5, 13.5px);
+    font-weight: var(--fw-600, 600);
     line-height: 1.45;
     color: var(--ds-text-primary);
   }
@@ -174,7 +174,7 @@
     grid-column: 3;
     min-width: 0;
     margin: 0;
-    font-size: 13px;
+    font-size: var(--fs-13, 13px);
     line-height: 1.45;
     color: var(--ds-text-secondary);
   }
@@ -198,10 +198,10 @@
   .aov-step__flag {
     grid-column: 4;
     justify-self: end;
-    font-size: 10.5px;
-    font-weight: 700;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
+    font-size: var(--fs-10-5, 10.5px);
+    font-weight: var(--fw-700, 700);
+    letter-spacing: var(--ls-label, 0.06em);
+    text-transform: var(--tt-label, uppercase);
     white-space: nowrap;
     color: var(--ds-text-primary);
   }
@@ -210,8 +210,8 @@
   .aov-step__go {
     grid-column: 4;
     justify-self: end;
-    font-size: 12.5px;
-    font-weight: 600;
+    font-size: var(--fs-12-5, 12.5px);
+    font-weight: var(--fw-600, 600);
     color: var(--ds-text-link);
     text-decoration: none;
     white-space: nowrap;
@@ -220,8 +220,8 @@
   /* The same link inside row two's action flow (a step's secondary
      destination), where the grid placement above does not apply. */
   .aov-step__link {
-    font-size: 12.5px;
-    font-weight: 600;
+    font-size: var(--fs-12-5, 12.5px);
+    font-weight: var(--fw-600, 600);
     color: var(--ds-text-link);
     text-decoration: none;
   }
@@ -236,7 +236,7 @@
      tinted row it was a second frame around framed text. */
   .aov-step__why {
     margin: 0;
-    font-size: 12.5px;
+    font-size: var(--fs-12-5, 12.5px);
     line-height: 1.5;
     color: var(--ds-text-secondary);
     max-width: 76ch;
@@ -251,8 +251,8 @@
     align-items: flex-start;
     gap: 6px;
     margin-top: 2px;
-    font-size: 12.5px;
-    font-weight: 600;
+    font-size: var(--fs-12-5, 12.5px);
+    font-weight: var(--fw-600, 600);
     line-height: 1.45;
     color: var(--ds-accent-warn-ink);
     text-decoration: none;
@@ -297,7 +297,7 @@
      once); this is the note that rides its baseline. */
   .aov-zone { margin-bottom: var(--space-7); }
   .aov-zone:last-of-type { margin-bottom: 0; }
-  .aov-zone__note { font-size: 13px; color: var(--ds-text-muted); }
+  .aov-zone__note { font-size: var(--fs-13, 13px); color: var(--ds-text-muted); }
 
   /* ── Signal rows ─────────────────────────────────────────────────────
      The LIST is the panel; a row inside it is whitespace and a hairline.
@@ -348,8 +348,8 @@
     flex: 0 0 auto;
     min-width: 2.5ch;
     text-align: right;
-    font-size: 20px;
-    font-weight: 700;
+    font-size: var(--fs-20, 20px);
+    font-weight: var(--fw-700, 700);
     font-variant-numeric: tabular-nums;
     line-height: 1.25;
     color: var(--ds-text-primary);
@@ -360,22 +360,22 @@
   .adash-row__body { flex: 1 1 auto; min-width: 0; }
   .adash-row__title {
     display: block;
-    font-size: 13.5px;
-    font-weight: 600;
+    font-size: var(--fs-13-5, 13.5px);
+    font-weight: var(--fw-600, 600);
     color: var(--ds-text-primary);
   }
   .adash-row__blurb {
     display: block;
     margin-top: 1px;
-    font-size: 12.5px;
+    font-size: var(--fs-12-5, 12.5px);
     line-height: 1.45;
     color: var(--ds-text-secondary);
   }
   .adash-row__go {
     flex: 0 0 auto;
     align-self: center;
-    font-size: 12.5px;
-    font-weight: 600;
+    font-size: var(--fs-12-5, 12.5px);
+    font-weight: var(--fw-600, 600);
     color: var(--ds-text-link);
     white-space: nowrap;
   }
@@ -388,13 +388,13 @@
   .adash-clear,
   .adash-skeleton {
     padding: 2px 0;
-    font-size: 13px;
+    font-size: var(--fs-13, 13px);
     color: var(--ds-text-muted);
   }
   .adash-clear::before {
     content: "✓";
     margin-right: 8px;
-    font-weight: 700;
+    font-weight: var(--fw-700, 700);
     color: var(--ds-accent-success-ink);
   }
 

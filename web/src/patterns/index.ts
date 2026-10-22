@@ -168,13 +168,10 @@ export {
 } from './sharing'
 export {
   IconFlag,
-  StatusLabel,
   TagChip,
   TrustBadge,
   AuthorTrust,
   type IconFlagProps,
-  type MarkStatus,
-  type StatusLabelProps,
   type TagChipProps,
   type TrustLevel,
 } from './ResourceMarks'

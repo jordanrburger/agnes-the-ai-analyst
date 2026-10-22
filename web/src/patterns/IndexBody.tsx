@@ -147,6 +147,7 @@ export interface IndexBodyProps<T> {
   nested?: (row: T) => NestedRows<T> | undefined
   rowProps?: (row: T) => HTMLAttributes<HTMLElement>
   compact?: boolean
+  hideLoneHeader?: boolean
   collapsed?: ReadonlySet<string>
   onCollapsedChange?: (next: ReadonlySet<string>) => void
   results?: never
@@ -300,6 +301,7 @@ export function IndexBody<T>({
   nested,
   rowProps,
   compact: compactProp,
+  hideLoneHeader = false,
   collapsed: controlledCollapsed,
   onCollapsedChange,
 }: IndexBodyProps<T>) {
@@ -569,7 +571,7 @@ export function IndexBody<T>({
             leaves, which carry no such finding. */}
         <thead>
           {groupHead && <GroupHeadRow colSpan={colSpan} {...groupHead} />}
-          <tr>
+          <tr hidden={(hideLoneHeader && columns.length === 1 && !selection) || undefined}>
             {selection && (
               <th className="index-select">
                 {selectableKeys.length > 0 && (

@@ -183,8 +183,8 @@
     align-items: center;
     gap: 6px;
     margin: 0 0 10px;
-    font-size: 13px;
-    font-weight: 600;
+    font-size: var(--fs-13, 13px);
+    font-weight: var(--fw-600, 600);
     color: var(--ds-text-secondary);
     text-decoration: none;
 }
@@ -227,8 +227,8 @@
   align-items: center;
   justify-content: center;
   gap: 9px;
-  font-size: 14px;
-  font-weight: 600;
+  font-size: var(--fs-14, 14px);
+  font-weight: var(--fw-600, 600);
   text-decoration: none;
   min-height: 158px;
   transition: color var(--ds-motion-fast) var(--ds-ease-standard), border-color var(--ds-motion-fast) var(--ds-ease-standard);
@@ -237,7 +237,7 @@
 .sl-new:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
 /* The plus at the weight of the cards' icon tile, so the first cell has a mark
    where its neighbours have one and the row's rhythm survives. */
-.sl-new__plus { font-size: 19px; font-weight: 500; line-height: 1; }
+.sl-new__plus { font-size: var(--fs-19, 19px); font-weight: var(--fw-500, 500); line-height: 1; }
 
 /* An invalid document is still a real card, flagged rather than styled
    away — an attribute selector rather than a second class on the `<article>`
@@ -254,7 +254,7 @@
 .sl-errors {
     margin: 0;
     padding: 0 0 0 18px;
-    font-size: 12px;
+    font-size: var(--fs-12, 12px);
     color: var(--ds-accent-danger-ink);
 }
 .sl-errors li { margin-bottom: 2px; }
@@ -264,7 +264,7 @@
    page's `.sl-*` vocabulary along with the rest of the page-local CSS. */
 .sl-empty-related-link {
     margin: var(--space-3) 0 0;
-    font-size: 12.5px;
+    font-size: var(--fs-12-5, 12.5px);
     color: var(--ds-text-secondary);
 }
 
@@ -294,7 +294,7 @@
    the reason it changed: a native select opens the OS menu, so the one part of
    the control a reader actually interacts with was unstyled. */
 .sl-sort { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; }
-.sl-sort__label { font-size: 12.5px; color: var(--ds-text-muted); }
+.sl-sort__label { font-size: var(--fs-12-5, 12.5px); color: var(--ds-text-muted); }
 /* Chips clear of the bar that SET them: butted against it they read as a second
    row of the control rather than as its result. Scoped to the page's own chip
    row (not `.sl-flat`'s, which is inside a bucket) — the row lives above the
@@ -305,7 +305,7 @@
    back" (tabs, count, rows). Bigger than the gaps inside either group, so the
    eye finds the two zones without reading them. */
 .sl-tabs { margin: 20px 0 0; }
-.sl-crosslink { margin: 8px 0 0; font-size: 13px; }
+.sl-crosslink { margin: 8px 0 0; font-size: var(--fs-13, 13px); }
 /* Three tabs with counts do not fit 375px, so the strip scrolls — and a strip
    that scrolls with its last tab cut flush at the edge looks clipped rather
    than scrollable. The padding leaves a sliver of the next tab showing, which
@@ -323,25 +323,25 @@
 }
 .sl-countline {
     margin: 14px 0 10px;
-    font-size: 12.5px;
+    font-size: var(--fs-12-5, 12.5px);
     color: var(--ds-text-muted);
 }
 /* No top padding: this sits directly under the count line, which already
    spaced it, and the empty bucket above it renders nothing at all now. */
 .sl-elsewhere { padding: 2px 0 24px; }
 .sl-elsewhere[hidden] { display: none; }
-.sl-elsewhere__lede { margin: 0 0 10px; font-size: 13.5px; color: var(--ds-text-secondary); }
+.sl-elsewhere__lede { margin: 0 0 10px; font-size: var(--fs-13-5, 13.5px); color: var(--ds-text-secondary); }
 .sl-elsewhere__jumps { display: flex; gap: 8px; flex-wrap: wrap; }
 .sl-elsewhere__btn {
     padding: 0; border: none; background: none; font: inherit;
-    font-weight: 600; color: var(--ds-primary); cursor: pointer;
+    font-weight: var(--fw-600, 600); color: var(--ds-primary); cursor: pointer;
 }
 .sl-elsewhere__btn:hover { text-decoration: underline; }
 /* Where the rest of the answer is — muted, on the count's own line, because it
    is a fact about the result set and not a notice. */
 .sl-crosstab { color: var(--ds-text-muted); }
 .sl-crosstab[hidden] { display: none; }
-.sl-crosstab__link { color: var(--ds-primary); font-weight: 600; text-decoration: none; }
+.sl-crosstab__link { color: var(--ds-primary); font-weight: var(--fw-600, 600); text-decoration: none; }
 .sl-crosstab__link:hover { text-decoration: underline; }
 .sl-scroll {
     border: 1px solid var(--ds-border);
@@ -391,7 +391,7 @@
 .sl-row:hover .sl-row__dot { opacity: 0.85; }
 
 .sl-row__main { flex: 1; min-width: 0; }
-.sl-row__name { font-weight: 600; font-size: 13px; color: var(--ds-text-primary); }
+.sl-row__name { font-weight: var(--fw-600, 600); font-size: var(--fs-13, 13px); color: var(--ds-text-primary); }
 /* Two lines, wrapped — for a METRIC as much as for a term. One line meant a
    description a few words too long was cut mid-sentence on the row and then
    restated in full inside the panel, so the reader paid a click to be told
@@ -399,7 +399,7 @@
    registry actually carries; the panel keeps the overflow case (see
    `trimRedundantDescriptions` below), so nothing is ever unreadable. */
 .sl-row__desc {
-    font-size: 12px;
+    font-size: var(--fs-12, 12px);
     color: var(--ds-text-muted);
     margin-top: 1px;
     white-space: normal;
@@ -422,7 +422,7 @@
    and there is simply no second layer. */
 .sl-seealso {
     padding: 0; border: none; background: none; font: inherit;
-    color: var(--ds-primary); font-weight: 600; cursor: pointer;
+    color: var(--ds-primary); font-weight: var(--fw-600, 600); cursor: pointer;
 }
 .sl-seealso:hover { text-decoration: underline; }
 .sl-seealso-sep { color: var(--ds-border); margin: 0 2px; }
@@ -433,16 +433,16 @@
   flex: none; display: inline-grid; place-items: center;
   width: 22px; height: 22px; border-radius: 6px;
   background: var(--ds-surface-dim); color: var(--ds-text-muted);
-  font-size: 11px; font-weight: 700;
+  font-size: var(--fs-11, 11px); font-weight: var(--fw-700, 700);
 }
 /* Where a term is defined, on the row — the same quiet register the metrics
    row uses for its source badge. */
-.sl-row__prov { font-size: 12px; color: var(--ds-text-muted); white-space: nowrap; }
+.sl-row__prov { font-size: var(--fs-12, 12px); color: var(--ds-text-muted); white-space: nowrap; }
 .sl-row__chev {
     color: var(--ds-text-muted);
     flex-shrink: 0;
     transition: transform 0.15s;
-    font-size: 16px;
+    font-size: var(--fs-16, 16px);
     line-height: 1;
 }
 .sl-item.is-open .sl-row__chev { transform: rotate(90deg); }
@@ -463,7 +463,7 @@
     padding: 14px 18px 14px 38px;
     background: var(--ds-surface-dim);
     border-top: 1px solid var(--ds-border);
-    font-size: 13px;
+    font-size: var(--fs-13, 13px);
     color: var(--ds-text-secondary);
 }
 .sl-item.is-open .sl-detail { display: block; }
@@ -475,7 +475,7 @@
     display: flex;
     flex-wrap: wrap;
     gap: 4px 14px;
-    font-size: 12px;
+    font-size: var(--fs-12, 12px);
     color: var(--ds-text-muted);
     margin-bottom: 10px;
     padding-bottom: 10px;
@@ -490,13 +490,13 @@
     padding: 10px 12px;
     border-radius: var(--radius-md);
     overflow-x: auto;
-    font-size: 11px;
+    font-size: var(--fs-11, 11px);
     margin: 0 0 8px;
     border: 1px solid var(--ds-border);
     line-height: 1.5;
 }
 .sl-detail__desc { margin: 0 0 10px; overflow-x: auto; }
-.sl-variant-name { margin: 0 0 4px; font-size: 11px; color: var(--ds-text-muted); }
+.sl-variant-name { margin: 0 0 4px; font-size: var(--fs-11, 11px); color: var(--ds-text-muted); }
 /* Every heading level, not just h2-h3. The html_source allowlist preserves
    h1/h5/h6 because dropping them fused the sections they separated
    ("Section ASection B") — but a preserved tag with no rule here falls back
@@ -506,12 +506,12 @@
    how big it looks. */
 .sl-detail__desc h1, .sl-detail__desc h2, .sl-detail__desc h3,
 .sl-detail__desc h4, .sl-detail__desc h5, .sl-detail__desc h6 {
-    font-size: 13px; font-weight: 600; color: var(--ds-text-primary); margin: 8px 0 4px;
+    font-size: var(--fs-13, 13px); font-weight: var(--fw-600, 600); color: var(--ds-text-primary); margin: 8px 0 4px;
 }
 .sl-detail__desc table { border-collapse: collapse; margin: 0 0 8px; }
-.sl-detail__desc th, .sl-detail__desc td { border: 1px solid var(--ds-border); padding: 2px 8px; font-size: 12px; }
-.sl-detail__desc code { background: var(--ds-surface); padding: 0 4px; border-radius: var(--radius-sm); font-size: 11px; }
-.sl-detail__model-link { margin: 0 0 8px; font-size: 12px; }
+.sl-detail__desc th, .sl-detail__desc td { border: 1px solid var(--ds-border); padding: 2px 8px; font-size: var(--fs-12, 12px); }
+.sl-detail__desc code { background: var(--ds-surface); padding: 0 4px; border-radius: var(--radius-sm); font-size: var(--fs-11, 11px); }
+.sl-detail__model-link { margin: 0 0 8px; font-size: var(--fs-12, 12px); }
 
 /* ── Glossary grid ───────────────────────────────────────────────────── */
 /* The glossary's card grid and `.sl-term` styles went with the cards: one
@@ -524,13 +524,13 @@
     padding: 40px 18px;
     text-align: center;
     color: var(--ds-text-muted);
-    font-size: 13px;
+    font-size: var(--fs-13, 13px);
 }
 .sl-empty code {
     background: var(--ds-surface-dim);
     padding: 2px 6px;
     border-radius: var(--radius-sm);
-    font-size: 12px;
+    font-size: var(--fs-12, 12px);
     border: 1px solid var(--ds-border);
 }
 
@@ -552,20 +552,20 @@
     height: 28px;
     padding: 0 5px 0 11px;
     margin: 0 0 var(--space-4);
-    font-size: 12.5px;
-    font-weight: 600;
+    font-size: var(--fs-12-5, 12.5px);
+    font-weight: var(--fw-600, 600);
     color: var(--ds-primary);
     background: var(--ds-primary-light);
     border: 1px solid color-mix(in srgb, var(--ds-primary) 30%, transparent);
     border-radius: var(--ds-radius-pill);
 }
-.slb-filter-chip__label { flex: none; font-weight: 500; color: var(--ds-text-secondary); }
+.slb-filter-chip__label { flex: none; font-weight: var(--fw-500, 500); color: var(--ds-text-secondary); }
 .slb-filter-chip__value {
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-weight: 600;
+    font-weight: var(--fw-600, 600);
 }
 .slb-filter-chip__x {
     display: inline-grid;
@@ -578,7 +578,7 @@
     color: var(--ds-primary);
     border-radius: 50%;
     font: inherit;
-    font-size: 13px;
+    font-size: var(--fs-13, 13px);
     line-height: 1;
     text-decoration: none;
 }

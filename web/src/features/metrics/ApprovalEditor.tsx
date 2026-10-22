@@ -1,13 +1,4 @@
-import {
-  Alert,
-  Button,
-  Checkbox,
-  FormGroup,
-  Label,
-  Select,
-  TextInput,
-  ToggleGroup,
-} from '@keboola/design'
+import { Alert, Button, Checkbox, FormGroup, Label, Select, TextInput } from '@keboola/design'
 import { useEffect, useRef, useState } from 'react'
 import { ApiError } from '../../api/errors'
 import { ConfirmAction, FactList, Note, Timestamp } from '../../patterns'
@@ -31,6 +22,7 @@ import {
   unplacedFindings,
 } from './state'
 import type { ApprovalBlock, ApprovalFinding, ApprovalPreview, EditorMetric } from './types'
+import { Segmented } from '../../patterns/Segmented'
 
 type Client = ReturnType<typeof metricsApi>
 
@@ -365,7 +357,7 @@ export function ApprovalEditor({
             </FormGroup>
             <FormGroup>
               <Label>{`Grains${flag('grains')}`}</Label>
-              <ToggleGroup
+              <Segmented
                 type="multiple"
                 size="small"
                 aria-label="Grains"
@@ -374,11 +366,11 @@ export function ApprovalEditor({
                 onValueChange={(next) => set({ grains: GRAINS.filter((g) => next.includes(g)) })}
               >
                 {GRAINS.map((grain) => (
-                  <ToggleGroup.Item key={grain} value={grain}>
+                  <Segmented.Item key={grain} value={grain}>
                     {grain}
-                  </ToggleGroup.Item>
+                  </Segmented.Item>
                 ))}
-              </ToggleGroup>
+              </Segmented>
               <FormGroup.Help>
                 {draft.grains.length > 0
                   ? `Selected: ${draft.grains.join(', ')}. Readers can break this number down by these time periods.`

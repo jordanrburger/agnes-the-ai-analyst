@@ -19,11 +19,11 @@
     margin-bottom: 12px;
 }
 .hp-stats-title {
-    font-size: 13px;
-    font-weight: 600;
+    font-size: var(--fs-13, 13px);
+    font-weight: var(--fw-600, 600);
     color: var(--hp-text-muted, #555);
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
+    text-transform: var(--tt-label, uppercase);
+    letter-spacing: var(--ls-label, 0.05em);
 }
 .hp-stats-toggle {
     display: inline-flex;
@@ -35,7 +35,7 @@
     border: 0;
     padding: 4px 12px;
     font: inherit;
-    font-size: 12px;
+    font-size: var(--fs-12, 12px);
     background: transparent;
     color: var(--hp-text-muted, #555);
     cursor: pointer;
@@ -58,20 +58,20 @@
     background: var(--hp-stat-bg, rgba(0,0,0,0.025));
 }
 .hp-stat .lbl {
-    font-size: 11px;
+    font-size: var(--fs-11, 11px);
     color: var(--hp-text-muted, #6b7280);
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
+    text-transform: var(--tt-label, uppercase);
+    letter-spacing: var(--ls-label, 0.04em);
     margin-bottom: 4px;
 }
 .hp-stat .val {
-    font-size: 22px;
-    font-weight: 600;
+    font-size: var(--fs-22, 22px);
+    font-weight: var(--fw-600, 600);
     color: var(--hp-text, #111);
     font-variant-numeric: tabular-nums;
 }
 .hp-stat .sub {
-    font-size: 11px;
+    font-size: var(--fs-11, 11px);
     color: var(--hp-text-muted, #6b7280);
     margin-top: 2px;
 }

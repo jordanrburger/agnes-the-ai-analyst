@@ -123,7 +123,7 @@ export function ResourceName({
         ) : (
           alignWithExpand && <span aria-hidden className="resource-name__expand-slot" />
         ))}
-      {mark ?? (kind && <KindTile kind={kind} tone={tone} size={card ? 40 : nested ? 24 : 32} />)}
+      {mark ?? (kind && <KindTile kind={kind} tone={tone} size={card ? 32 : nested ? 24 : 32} />)}
       <span className="resource-name__text">
         <span className="resource-name__line">
           {titleNode}

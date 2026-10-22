@@ -36,7 +36,7 @@
 .ag-status--ready { color: var(--ds-accent-success-ink); background: var(--ds-accent-success-bg); border: 1px solid var(--ds-accent-success-line); }
 
 /* ── Builder ── */
-.ag-back { border: none; background: none; color: var(--ds-text-secondary); font: inherit; font-size: 13.5px; font-weight: 600; cursor: pointer; padding: 4px 8px 4px 0; flex-shrink: 0; }
+.ag-back { border: none; background: none; color: var(--ds-text-secondary); font: inherit; font-size: var(--fs-13-5, 13.5px); font-weight: var(--fw-600, 600); cursor: pointer; padding: 4px 8px 4px 0; flex-shrink: 0; }
 .ag-back:hover { color: var(--ds-primary); }
 /* One row: leave, identity, state, act. The builder is a workspace now, so
    the header is chrome above it rather than a page title block. */
@@ -54,16 +54,16 @@ body.ag-building .idx-head { padding: 0; }
 body.ag-building .ag-build-head { margin: 0; padding: 14px 28px; }
 /* A footer under a viewport-height workspace is dead scroll. */
 body.ag-building .idx > footer { display: none; }
-.ag-build-head h2 { font-size: 19px; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ag-build-head h2 { font-size: var(--fs-19, 19px); margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Which mode the header is in, said quietly beside the name — the same
    treatment /skills gives it, so the two builders read alike. */
-.ag-title-mode { color: var(--ds-text-muted); font-weight: 400; }
+.ag-title-mode { color: var(--ds-text-muted); font-weight: var(--fw-400, 400); }
 /* What the thing IS, beside the title rather than as a panel section. */
 .ag-build-badge { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 .ag-build-avatar { display: inline-grid; place-items: center; width: 32px; height: 32px; }
 .ag-build-actions { display: flex; align-items: center; gap: 10px; flex-shrink: 0; flex-wrap: wrap; max-width: 100%; margin-top: 4px; }
 /* Says why Save is lit. Quiet — it is a state, not a warning. */
-.ag-unsaved { font-size: 12.5px; color: var(--ds-accent-warn-ink); background: var(--ds-accent-warn-bg); border: 1px solid var(--ds-accent-warn-line); border-radius: var(--ds-radius-pill); padding: 2px 10px; white-space: nowrap; }
+.ag-unsaved { font-size: var(--fs-12-5, 12.5px); color: var(--ds-accent-warn-ink); background: var(--ds-accent-warn-bg); border: 1px solid var(--ds-accent-warn-line); border-radius: var(--ds-radius-pill); padding: 2px 10px; white-space: nowrap; }
 /* Delete sits left of the status button — a real button so it reads as an
    action next to "Mark ready", but danger-tinted only on hover/focus so it
    never competes with the primary affordance. */
@@ -106,13 +106,13 @@ body.ag-building .idx > footer { display: none; }
    just an ordinal. Soft accent tint, no border, tabular figures so 1 and 4
    occupy the same width. */
 .ag-sec-no { width: 24px; height: 24px; border-radius: 50%; background: var(--ds-primary-light);
-  color: var(--ds-primary); font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums;
+  color: var(--ds-primary); font-size: var(--fs-12, 12px); font-weight: var(--fw-700, 700); font-variant-numeric: tabular-nums;
   display: grid; place-items: center; flex-shrink: 0; }
-.ag-sec-head h3 { font-size: 15px; margin: 0; }
-.ag-sec-head h3 .ag-sec-note { font-weight: 400; color: var(--ds-text-muted); font-size: 13px; margin-left: 4px; }
-.ag-sec-sub { margin: 12px 0 0; font-size: 12.5px; line-height: 1.55; color: var(--ds-text-secondary); }
+.ag-sec-head h3 { font-size: var(--fs-15, 15px); margin: 0; }
+.ag-sec-head h3 .ag-sec-note { font-weight: var(--fw-400, 400); color: var(--ds-text-muted); font-size: var(--fs-13, 13px); margin-left: 4px; }
+.ag-sec-sub { margin: 12px 0 0; font-size: var(--fs-12-5, 12.5px); line-height: 1.55; color: var(--ds-text-secondary); }
 .ag-sec-grow { flex: 1; min-width: 0; }
-.ag-sec-sum { font-size: 12.5px; color: var(--ds-text-muted); white-space: nowrap; min-width: 0; max-width: 50%; overflow: hidden; text-overflow: ellipsis; }
+.ag-sec-sum { font-size: var(--fs-12-5, 12.5px); color: var(--ds-text-muted); white-space: nowrap; min-width: 0; max-width: 50%; overflow: hidden; text-overflow: ellipsis; }
 .ag-sec-chev { color: var(--ds-text-muted); transition: transform var(--ds-motion-fast) var(--ds-ease-standard); }
 .ag-sec-chev svg { width: 16px; height: 16px; display: block; }
 .ag-sec.collapsed .ag-sec-chev { transform: rotate(-90deg); }
@@ -132,14 +132,14 @@ body.ag-building .idx > footer { display: none; }
    instead of a quiet line. The label is always the first child (every
    `.ag-field` in the codebase opens with it), so scoping it here fixes the
    hints at their own specificity rather than escalating each one. */
-.ag-field > span:first-child { display: block; font-size: 13px; font-weight: 600; margin-bottom: 6px; color: var(--ds-text-primary); }
-.ag-field > span:first-child em { font-weight: 400; color: var(--ds-text-muted); font-style: normal; }
+.ag-field > span:first-child { display: block; font-size: var(--fs-13, 13px); font-weight: var(--fw-600, 600); margin-bottom: 6px; color: var(--ds-text-primary); }
+.ag-field > span:first-child em { font-weight: var(--fw-400, 400); color: var(--ds-text-muted); font-style: normal; }
 /* Softer rule, more room, rounder. The border was a full-strength
    `--ds-border` on a white card, which made every input the loudest thing in
    its section and the column a stack of identical boxes. */
 .ag-field input[type=text], .ag-field input[type=password], .ag-field textarea { width: 100%; padding: 10px 13px;
   border: 1px solid color-mix(in srgb, var(--ds-border) 78%, transparent);
-  border-radius: 10px; font: inherit; font-size: 14px; background: var(--ds-surface);
+  border-radius: 10px; font: inherit; font-size: var(--fs-14, 14px); background: var(--ds-surface);
   color: var(--ds-text-primary); resize: vertical;
   transition: border-color var(--ds-motion-fast) var(--ds-ease-standard),
               box-shadow var(--ds-motion-fast) var(--ds-ease-standard); }
@@ -151,20 +151,20 @@ body.ag-building .idx > footer { display: none; }
   border-color: var(--ds-primary);
   box-shadow: 0 0 0 3px var(--ds-primary-light); }
 .ag-chips { display: flex; flex-wrap: wrap; gap: 8px; }
-.ag-chip { font-size: 13px; font-weight: 500; padding: 5px 13px; border-radius: var(--ds-radius-pill); border: 1px solid var(--ds-border); background: var(--ds-surface); color: var(--ds-text-secondary); cursor: pointer; font-family: inherit; }
-.ag-chip.on, .ag-chip[aria-pressed="true"] { border-color: var(--ds-primary); color: var(--ds-primary); background: var(--ds-primary-light); font-weight: 600; }
+.ag-chip { font-size: var(--fs-13, 13px); font-weight: var(--fw-500, 500); padding: 5px 13px; border-radius: var(--ds-radius-pill); border: 1px solid var(--ds-border); background: var(--ds-surface); color: var(--ds-text-secondary); cursor: pointer; font-family: inherit; }
+.ag-chip.on, .ag-chip[aria-pressed="true"] { border-color: var(--ds-primary); color: var(--ds-primary); background: var(--ds-primary-light); font-weight: var(--fw-600, 600); }
 
 /* Ingredient rows (knowledge / capabilities / surfaces). */
 .ag-row { display: flex; align-items: flex-start; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--ds-border); }
 .ag-row:last-child { border-bottom: none; padding-bottom: 2px; }
 .ag-row-body { flex: 1; min-width: 0; }
-.ag-row-name { font-size: 14px; font-weight: 600; color: var(--ds-text-primary); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.ag-row-desc { font-size: 12.5px; color: var(--ds-text-secondary); margin-top: 2px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.ag-row-meta { font-size: 12px; color: var(--ds-text-muted); margin-left: 4px; }
+.ag-row-name { font-size: var(--fs-14, 14px); font-weight: var(--fw-600, 600); color: var(--ds-text-primary); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ag-row-desc { font-size: var(--fs-12-5, 12.5px); color: var(--ds-text-secondary); margin-top: 2px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.ag-row-meta { font-size: var(--fs-12, 12px); color: var(--ds-text-muted); margin-left: 4px; }
 .ag-row-desc--warn { color: var(--ds-accent-danger-ink); }
 .ag-withheld { margin: 2px 0 0; padding-left: 18px; display: block; -webkit-line-clamp: unset; overflow: visible; }
-.ag-row-meta--warn { color: var(--ds-accent-danger-ink); font-weight: 600; }
-.ag-kind { font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; border-radius: var(--ds-radius-pill); padding: 1px 8px; }
+.ag-row-meta--warn { color: var(--ds-accent-danger-ink); font-weight: var(--fw-600, 600); }
+.ag-kind { font-size: var(--fs-11, 11px); font-weight: var(--fw-700, 700); letter-spacing: var(--ls-label, 0.04em); text-transform: var(--tt-label, uppercase); border-radius: var(--ds-radius-pill); padding: 1px 8px; }
 .ag-kind--data { background: var(--ds-kind-data-soft); color: var(--ds-kind-data); }
 .ag-kind--memory { background: var(--ds-kind-memory-soft); color: var(--ds-kind-memory); }
 .ag-kind--plugin { background: var(--ds-kind-plugin-soft); color: var(--ds-kind-plugin); }
@@ -177,16 +177,16 @@ body.ag-building .idx > footer { display: none; }
 .ag-toolbar { display: flex; align-items: center; gap: 10px; margin: 14px 0 4px; }
 .ag-search { flex: 1; min-width: 0; padding: 9px 13px;
   border: 1px solid color-mix(in srgb, var(--ds-border) 78%, transparent);
-  border-radius: 10px; font: inherit; font-size: 13.5px; background: var(--ds-surface);
+  border-radius: 10px; font: inherit; font-size: var(--fs-13-5, 13.5px); background: var(--ds-surface);
   color: var(--ds-text-primary); }
 .ag-search:focus { outline: none; border-color: var(--ds-primary);
   box-shadow: 0 0 0 3px var(--ds-primary-light); }
-.ag-toolcount { font-size: 12.5px; color: var(--ds-text-muted); white-space: nowrap; flex-shrink: 0; }
-.ag-emptyrows { padding: 16px 2px; font-size: 13px; color: var(--ds-text-muted); }
+.ag-toolcount { font-size: var(--fs-12-5, 12.5px); color: var(--ds-text-muted); white-space: nowrap; flex-shrink: 0; }
+.ag-emptyrows { padding: 16px 2px; font-size: var(--fs-13, 13px); color: var(--ds-text-muted); }
 /* "Already in your stack" marker — the axis the caller cares about now that
    the pool is everything available, not just the stack. */
-.ag-instack { font-size: 11px; font-weight: 600; border-radius: var(--ds-radius-pill); padding: 1px 8px; color: var(--ds-agnes); background: var(--ds-agnes-soft); border: 1px solid var(--ds-agnes-line); white-space: nowrap; }
-.ag-tglbtn { flex-shrink: 0; font: inherit; font-size: 12.5px; font-weight: 600; padding: 5px 12px; border-radius: 8px; border: 1px solid var(--ds-border); background: var(--ds-surface); color: var(--ds-text-secondary); cursor: pointer; }
+.ag-instack { font-size: var(--fs-11, 11px); font-weight: var(--fw-600, 600); border-radius: var(--ds-radius-pill); padding: 1px 8px; color: var(--ds-agnes); background: var(--ds-agnes-soft); border: 1px solid var(--ds-agnes-line); white-space: nowrap; }
+.ag-tglbtn { flex-shrink: 0; font: inherit; font-size: var(--fs-12-5, 12.5px); font-weight: var(--fw-600, 600); padding: 5px 12px; border-radius: 8px; border: 1px solid var(--ds-border); background: var(--ds-surface); color: var(--ds-text-secondary); cursor: pointer; }
 .ag-tglbtn.on { border-color: var(--ds-primary); color: var(--ds-primary); background: var(--ds-primary-light); }
 .ag-tglbtn[disabled] { opacity: 0.5; cursor: not-allowed; }
 /* A row that is present for reference but cannot be picked — the linked-apps
@@ -199,15 +199,15 @@ body.ag-building .idx > footer { display: none; }
 /* Remove is quiet until you reach for it: in the panel every row already
    IS attached, so a row of loud buttons would be the noisiest thing in the
    configuration while being the least likely thing anyone wants. */
-.ag-tglbtn--rm { border-color: transparent; color: var(--ds-text-muted); font-weight: 500; }
+.ag-tglbtn--rm { border-color: transparent; color: var(--ds-text-muted); font-weight: var(--fw-500, 500); }
 .ag-row:hover .ag-tglbtn--rm { border-color: var(--ds-border); color: var(--ds-text-secondary); }
 .ag-tglbtn--rm:hover, .ag-tglbtn--rm:focus-visible { border-color: var(--ds-accent-danger-line); color: var(--ds-accent-danger-ink); background: var(--ds-accent-danger-bg); }
 
 /* The header "+" — the by-hand path into a section's picker. */
-.ag-addbtn { flex-shrink: 0; width: 26px; height: 26px; border-radius: 8px; border: 1px solid var(--ds-border); background: var(--ds-surface); color: var(--ds-text-secondary); font: inherit; font-size: 16px; line-height: 1; cursor: pointer; display: grid; place-items: center; }
+.ag-addbtn { flex-shrink: 0; width: 26px; height: 26px; border-radius: 8px; border: 1px solid var(--ds-border); background: var(--ds-surface); color: var(--ds-text-secondary); font: inherit; font-size: var(--fs-16, 16px); line-height: 1; cursor: pointer; display: grid; place-items: center; }
 .ag-addbtn:hover, .ag-addbtn:focus-visible { border-color: var(--ds-primary); color: var(--ds-primary); background: var(--ds-primary-light); }
 /* The same action, spelled out, at the end of a list or in an empty slot. */
-.ag-addrow { margin-top: 12px; font: inherit; font-size: 13px; font-weight: 600; padding: 8px 14px; border-radius: 9px; border: 1px dashed var(--ds-border); background: none; color: var(--ds-text-secondary); cursor: pointer; width: 100%; }
+.ag-addrow { margin-top: 12px; font: inherit; font-size: var(--fs-13, 13px); font-weight: var(--fw-600, 600); padding: 8px 14px; border-radius: 9px; border: 1px dashed var(--ds-border); background: none; color: var(--ds-text-secondary); cursor: pointer; width: 100%; }
 .ag-addrow:hover, .ag-addrow:focus-visible { border-color: var(--ds-primary); color: var(--ds-primary); border-style: solid; background: var(--ds-primary-light); }
 /* The row is sometimes a link rather than a button — "+ Connect an MCP source"
    from the linked-apps builder's zero state goes to another page. It has to
@@ -215,8 +215,8 @@ body.ag-building .idx > footer { display: none; }
 a.ag-addrow { display: block; box-sizing: border-box; text-align: center; text-decoration: none; }
 /* Empty section: says what the conversation would do, offers the manual way. */
 .ag-slot { padding: 14px 0 2px; }
-.ag-slot-head { margin: 0; font-size: 13.5px; font-weight: 600; color: var(--ds-text-primary); }
-.ag-slot-body { margin: 4px 0 0; font-size: 12.5px; color: var(--ds-text-secondary); line-height: 1.55; }
+.ag-slot-head { margin: 0; font-size: var(--fs-13-5, 13.5px); font-weight: var(--fw-600, 600); color: var(--ds-text-primary); }
+.ag-slot-body { margin: 4px 0 0; font-size: var(--fs-12-5, 12.5px); color: var(--ds-text-secondary); line-height: 1.55; }
 
 /* Picker modal — the full pool, one click behind the "+". Widens and caps
    the shared .modal-card so a long catalogue scrolls inside the card rather
@@ -233,7 +233,7 @@ a.ag-addrow { display: block; box-sizing: border-box; text-align: center; text-d
 .ag-pick-head { display: flex; align-items: flex-start; gap: 12px; }
 .ag-pick-head > div { flex: 1; min-width: 0; }
 .ag-pick-head p.sub { margin: 4px 0 0; }
-.ag-pick-x { flex-shrink: 0; border: none; background: none; font: inherit; font-size: 15px; color: var(--ds-text-muted); cursor: pointer; padding: 2px 6px; border-radius: 6px; }
+.ag-pick-x { flex-shrink: 0; border: none; background: none; font: inherit; font-size: var(--fs-15, 15px); color: var(--ds-text-muted); cursor: pointer; padding: 2px 6px; border-radius: 6px; }
 .ag-pick-x:hover, .ag-pick-x:focus-visible { color: var(--ds-text-primary); background: var(--ds-state-hover); }
 /* The Filter button, its faceted menu and the applied-filter chips are the
    Library's own components (filter_toolbar.css) driven by the Library's own
@@ -273,9 +273,9 @@ a.ag-addrow { display: block; box-sizing: border-box; text-align: center; text-d
    the gutter says "worth knowing" without spending another fill on it.
    The tinted variants below keep the box — those are events rather than
    standing text, and the box is what marks them out from it. */
-.ag-note { font-size: 12.5px; line-height: 1.55; color: var(--ds-text-secondary); border-left: 2px solid color-mix(in srgb, var(--ds-text-muted) 32%, transparent); padding: 1px 0 1px 12px; margin: 12px 0 0; }
+.ag-note { font-size: var(--fs-12-5, 12.5px); line-height: 1.55; color: var(--ds-text-secondary); border-left: 2px solid color-mix(in srgb, var(--ds-text-muted) 32%, transparent); padding: 1px 0 1px 12px; margin: 12px 0 0; }
 .ag-note a { color: var(--ds-primary); }
-.ag-note code { font-family: var(--ds-font-mono); font-size: 11.5px; background: var(--ds-surface-sunken); border-radius: 4px; padding: 0 4px; }
+.ag-note code { font-family: var(--ds-font-mono); font-size: var(--fs-11-5, 11.5px); background: var(--ds-surface-sunken); border-radius: 4px; padding: 0 4px; }
 /* Two tints on the neutral note, for the two things a builder has to say that
    are not standing guidance: a step that failed, and a degraded engine. These
    two are where the box survives — a bordered, tinted panel is what separates
@@ -290,7 +290,7 @@ a.ag-addrow { display: block; box-sizing: border-box; text-align: center; text-d
    fields it was reporting on. Same markup, no chrome. */
 .ag-prog {
   display: flex; align-items: baseline; justify-content: flex-start; gap: 6px;
-  margin: 0; padding: 0; font-size: 12px; line-height: 1.35;
+  margin: 0; padding: 0; font-size: var(--fs-12, 12px); line-height: 1.35;
   color: var(--ds-text-muted); max-width: 100%;
 }
 /* The count is one token and never breaks — squeezed by the label beside it
@@ -305,7 +305,7 @@ a.ag-addrow { display: block; box-sizing: border-box; text-align: center; text-d
 /* `.ag-cfg-blurb` and its `.pdw-blurb` override are gone: they were two of
    the four looks the "what this is" sentence wore across four builders, and
    all four now share `.ag-about` below. */
-.ag-prog-n { font-weight: 700; color: var(--ds-text-primary); font-variant-numeric: tabular-nums; }
+.ag-prog-n { font-weight: var(--fw-700, 700); color: var(--ds-text-primary); font-variant-numeric: tabular-nums; }
 /* Everything required is answered. A count that has run out is not the same
    statement as "you can save this now", and the header is where an author
    looks to find out which one they are in. */
@@ -326,13 +326,13 @@ a.ag-addrow { display: block; box-sizing: border-box; text-align: center; text-d
    an unstyled paragraph above it competed with it while reading as another
    speaker in the transcript. Tinted and boxed, one turn down, it reads as a
    note about the conversation instead of a turn in it. */
-.ag-about { display: flex; gap: 11px; align-items: flex-start; font-size: 13px;
+.ag-about { display: flex; gap: 11px; align-items: flex-start; font-size: var(--fs-13, 13px);
   line-height: 1.6; color: var(--ds-text-secondary);
   background: var(--ds-surface-dim); border-radius: 12px; padding: 13px 15px; }
 .ag-about-body { min-width: 0; }
 .ag-about-body p { margin: 0; }
 .ag-about-body p + p { margin-top: 5px; }
-.ag-about strong { color: var(--ds-text-primary); font-weight: 650; }
+.ag-about strong { color: var(--ds-text-primary); font-weight: var(--fw-650, 650); }
 .ag-about a { color: var(--ds-primary); }
 /* The tile matches the assistant's own dot across the column below it — same
    left edge, one step larger, so the definition reads as the thing the
@@ -347,7 +347,7 @@ a.ag-addrow { display: block; box-sizing: border-box; text-align: center; text-d
 /* What the type wants from you — a different KIND of statement from the
    sentence above it, so it takes its own line. */
 .ag-about-takes { color: var(--ds-text-muted); }
-.ag-about-takes strong { color: var(--ds-text-secondary); font-weight: 650; }
+.ag-about-takes strong { color: var(--ds-text-secondary); font-weight: var(--fw-650, 650); }
 
 /* A notice that is a direct child of a pane — the scripted-stand-in and
    no-model warnings — takes the pane's own gutter. The transcript and the
@@ -366,10 +366,10 @@ a.ag-addrow { display: block; box-sizing: border-box; text-align: center; text-d
 
 /* Boundaries (read-only, admin-managed). */
 .ag-bnd { margin-top: 12px; border: 1px solid var(--ds-border); border-radius: 10px; overflow: hidden; }
-.ag-bnd-row { display: flex; justify-content: space-between; gap: 12px; padding: 9px 13px; font-size: 13px; border-bottom: 1px solid var(--ds-border); }
+.ag-bnd-row { display: flex; justify-content: space-between; gap: 12px; padding: 9px 13px; font-size: var(--fs-13, 13px); border-bottom: 1px solid var(--ds-border); }
 .ag-bnd-row:last-child { border-bottom: none; }
 .ag-bnd-k { color: var(--ds-text-secondary); }
-.ag-bnd-v { color: var(--ds-text-primary); font-weight: 550; text-align: right; }
+.ag-bnd-v { color: var(--ds-text-primary); font-weight: var(--fw-550, 550); text-align: right; }
 
 /* Schedules (unattended runs). Status chips ride the shared status accent
    vocabulary; `backlogged` wears the WARN treatment deliberately — it means
@@ -381,28 +381,28 @@ a.ag-addrow { display: block; box-sizing: border-box; text-align: center; text-d
 .ag-sch-status--failed { color: var(--ds-accent-danger-ink); background: var(--ds-accent-danger-bg); border: 1px solid var(--ds-accent-danger-line); }
 .ag-sch-status--backlogged { color: var(--ds-accent-warn-ink); background: var(--ds-accent-warn-bg); border: 1px solid var(--ds-accent-warn-line); }
 .ag-row--sch-off .ag-row-name, .ag-row--sch-off .ag-row-desc, .ag-row--sch-off .ag-sch-last { opacity: 0.55; }
-.ag-sch-last { font-size: 12px; color: var(--ds-text-muted); margin-top: 3px; }
+.ag-sch-last { font-size: var(--fs-12, 12px); color: var(--ds-text-muted); margin-top: 3px; }
 .ag-sch-acts { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
 .ag-sch-form { margin-top: 14px; border-top: 1px dashed var(--ds-border); }
-.ag-sch-form h4 { font-size: 13.5px; margin: 14px 0 0; color: var(--ds-text-primary); }
+.ag-sch-form h4 { font-size: var(--fs-13-5, 13.5px); margin: 14px 0 0; color: var(--ds-text-primary); }
 /* The question the last run asked, over the prompt that can answer it. The
    info tone the Schedules tab gives a question. */
 .ag-sch-asked {
   margin: 12px 0 0; padding: 9px 12px; border-radius: 9px;
   background: var(--ds-accent-info-bg); border: 1px solid var(--ds-accent-info-line);
-  font-size: 12.5px; line-height: 1.45; color: var(--ds-text-primary);
+  font-size: var(--fs-12-5, 12.5px); line-height: 1.45; color: var(--ds-text-primary);
 }
 .ag-sch-asked span { display: block; margin-top: 2px; color: var(--ds-text-secondary); }
 .ag-field select { width: 100%; padding: 10px 13px;
   border: 1px solid color-mix(in srgb, var(--ds-border) 78%, transparent);
-  border-radius: 10px; font: inherit; font-size: 14px; background: var(--ds-surface);
+  border-radius: 10px; font: inherit; font-size: var(--fs-14, 14px); background: var(--ds-surface);
   color: var(--ds-text-primary); }
 .ag-field select:focus { outline: none; border-color: var(--ds-primary);
   box-shadow: 0 0 0 3px var(--ds-primary-light); }
 /* Sub-label under a control — see the `:first-child` note on the label rule
    above for why this now takes effect without escalating its specificity. */
-.ag-hint { display: block; font-weight: 400; font-size: 12px; color: var(--ds-text-muted); margin: 5px 0 0; line-height: 1.5; }
-.ag-hint code { font-family: var(--ds-font-mono); font-size: 11.5px; background: var(--ds-surface-sunken); border: 1px solid var(--ds-border); border-radius: 5px; padding: 0 4px; }
+.ag-hint { display: block; font-weight: var(--fw-400, 400); font-size: var(--fs-12, 12px); color: var(--ds-text-muted); margin: 5px 0 0; line-height: 1.5; }
+.ag-hint code { font-family: var(--ds-font-mono); font-size: var(--fs-11-5, 11.5px); background: var(--ds-surface-sunken); border: 1px solid var(--ds-border); border-radius: 5px; padding: 0 4px; }
 
 /* A value the builder OWNS: shown, never typed — an agent's address, say.
    It kept the box metrics of the editable fields so the column keeps one
@@ -410,11 +410,11 @@ a.ag-addrow { display: block; box-sizing: border-box; text-align: center; text-d
    it reads as a readout rather than an input someone forgot to enable.
    (It was a `.ag-bnd` key/value row, which put the slug left and a whole
    sentence hard right inside what looked exactly like a text field.) */
-.ag-readonly { padding: 10px 13px; border: 1px solid var(--ds-border-light); border-radius: 10px; background: var(--ds-surface-sunken); color: var(--ds-text-primary); font-family: var(--ds-font-mono); font-size: 13px; line-height: 1.5; word-break: break-all; }
-.ag-sch-en { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; color: var(--ds-text-primary); margin-top: 14px; cursor: pointer; }
-.ag-sch-err { margin-top: 12px; font-size: 13px; color: var(--ds-accent-danger-ink); background: var(--ds-accent-danger-bg); border: 1px solid var(--ds-accent-danger-line); border-radius: 9px; padding: 8px 12px; }
+.ag-readonly { padding: 10px 13px; border: 1px solid var(--ds-border-light); border-radius: 10px; background: var(--ds-surface-sunken); color: var(--ds-text-primary); font-family: var(--ds-font-mono); font-size: var(--fs-13, 13px); line-height: 1.5; word-break: break-all; }
+.ag-sch-en { display: inline-flex; align-items: center; gap: 7px; font-size: var(--fs-13, 13px); color: var(--ds-text-primary); margin-top: 14px; cursor: pointer; }
+.ag-sch-err { margin-top: 12px; font-size: var(--fs-13, 13px); color: var(--ds-accent-danger-ink); background: var(--ds-accent-danger-bg); border: 1px solid var(--ds-accent-danger-line); border-radius: 9px; padding: 8px 12px; }
 .ag-sch-foot { display: flex; align-items: center; gap: 12px; margin-top: 14px; flex-wrap: wrap; }
-.ag-sch-fine { font-size: 12px; color: var(--ds-text-muted); margin: 0; }
+.ag-sch-fine { font-size: var(--fs-12, 12px); color: var(--ds-text-muted); margin: 0; }
 
 /* ── Builder workspace ──
    Two panes: a conversation that writes the configuration (left) and the
@@ -454,7 +454,7 @@ a.ag-addrow { display: block; box-sizing: border-box; text-align: center; text-d
 /* Create | Preview switch. */
 .ag-tabs { display: flex; justify-content: center; padding: 14px 16px 0; }
 .ag-tabs-in { display: inline-flex; background: var(--ds-surface-sunken); border: 1px solid var(--ds-border); border-radius: 10px; padding: 3px; gap: 3px; }
-.ag-tab { border: none; background: none; font-family: inherit; font-size: 13.5px; font-weight: 600; color: var(--ds-text-secondary); padding: 6px 20px; border-radius: 8px; cursor: pointer; }
+.ag-tab { border: none; background: none; font-family: inherit; font-size: var(--fs-13-5, 13.5px); font-weight: var(--fw-600, 600); color: var(--ds-text-secondary); padding: 6px 20px; border-radius: 8px; cursor: pointer; }
 .ag-tab[aria-selected="true"] { background: var(--ds-surface); color: var(--ds-text-primary); box-shadow: var(--ds-shadow-sm); }
 
 /* Conversation. */
@@ -465,7 +465,7 @@ a.ag-addrow { display: block; box-sizing: border-box; text-align: center; text-d
    almost against the pane's top edge. The strip gives back what it used to
    add below it, so the tabbed pages are unchanged. */
 .ag-conv { flex: 1; overflow-y: auto; padding: 22px 22px 4px; display: flex; flex-direction: column; gap: 16px; }
-.ag-msg { display: flex; gap: 12px; font-size: 14.5px; line-height: 1.6; }
+.ag-msg { display: flex; gap: 12px; font-size: var(--fs-14-5, 14.5px); line-height: 1.6; }
 .ag-msg-dot { width: 20px; height: 20px; border-radius: 6px; background: var(--ds-agnes); flex-shrink: 0; margin-top: 2px; }
 /* Assistant and owner turns are told apart by alignment + surface, never by
    colour alone. An escaped row keeps its newlines with `pre-wrap`; a
@@ -483,19 +483,19 @@ a.ag-addrow { display: block; box-sizing: border-box; text-align: center; text-d
 /* Streamed text reads as text, not as a muted label; the status line under
    it (a tool running after the model spoke) is the muted part. */
 .ag-msg--busy .ag-msg-text.msg-body { color: var(--ds-text-primary); font-style: normal; }
-.ag-msg-phase { display: block; margin-top: 4px; font-size: 12px; font-style: italic; color: var(--ds-text-muted); }
+.ag-msg-phase { display: block; margin-top: 4px; font-size: var(--fs-12, 12px); font-style: italic; color: var(--ds-text-muted); }
 /* The slow-start hint under a phase label, revealed after 8 s in ONE phase.
    A CSS delay, not a timer: the busy row is rebuilt whenever the phase
    changes, which restarts the animation, so nothing has to be cleared. */
-.ag-msg-slow { display: block; max-height: 0; overflow: hidden; visibility: hidden; font-size: 12px; font-style: normal;
+.ag-msg-slow { display: block; max-height: 0; overflow: hidden; visibility: hidden; font-size: var(--fs-12, 12px); font-style: normal;
   color: var(--ds-text-muted); animation: ag-reveal 0s 8s forwards; }
 /* `visibility`, not opacity alone: hidden, the hint is out of the
    accessibility tree too, so a screen reader does not announce it early. */
 @keyframes ag-reveal { to { max-height: 3em; visibility: visible; margin-top: 4px; } }
-.ag-conv-empty { margin: auto; text-align: center; color: var(--ds-text-muted); font-size: 14px; display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 20px; }
+.ag-conv-empty { margin: auto; text-align: center; color: var(--ds-text-muted); font-size: var(--fs-14, 14px); display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 20px; }
 .ag-conv-empty svg { width: 26px; height: 26px; opacity: 0.55; }
 .ag-conv-empty-ring { width: 62px; height: 62px; border-radius: 50%; border: 1px solid var(--ds-border); display: grid; place-items: center; }
-.ag-conv-err { font-size: 13px; color: var(--ds-accent-danger-ink); background: var(--ds-accent-danger-bg); border: 1px solid var(--ds-accent-danger-line); border-radius: 9px; padding: 9px 12px; }
+.ag-conv-err { font-size: var(--fs-13, 13px); color: var(--ds-accent-danger-ink); background: var(--ds-accent-danger-bg); border: 1px solid var(--ds-accent-danger-line); border-radius: 9px; padding: 9px 12px; }
 
 /* Composer + starter chips. */
 .ag-comp { padding: 10px 22px 20px; }
@@ -525,7 +525,7 @@ a.ag-addrow { display: block; box-sizing: border-box; text-align: center; text-d
   color: var(--ds-text-secondary);
   border-radius: 11px;
   padding: 7px 12px;
-  font-size: 13px;
+  font-size: var(--fs-13, 13px);
   font-family: inherit;
   text-align: left;
   cursor: pointer;
@@ -546,9 +546,9 @@ a.ag-addrow { display: block; box-sizing: border-box; text-align: center; text-d
   border-color: var(--ds-primary);
   color: var(--ds-primary);
   background: var(--ds-primary-light);
-  font-weight: 600;
+  font-weight: var(--fw-600, 600);
 }
-.ag-chip { border: 1px solid var(--ds-border); background: var(--ds-surface); color: var(--ds-text-secondary); border-radius: var(--ds-radius-pill); padding: 6px 14px; font-size: 13px; font-family: inherit; cursor: pointer; }
+.ag-chip { border: 1px solid var(--ds-border); background: var(--ds-surface); color: var(--ds-text-secondary); border-radius: var(--ds-radius-pill); padding: 6px 14px; font-size: var(--fs-13, 13px); font-family: inherit; cursor: pointer; }
 .ag-chip:hover { border-color: var(--ds-primary); color: var(--ds-primary); }
 /* The chat composer's pill, to the number: `.cloud-chat-composer` under the
    rail layout is `border-radius: 26px` with a 1.5px rule and 6px of padding
@@ -564,7 +564,7 @@ a.ag-addrow { display: block; box-sizing: border-box; text-align: center; text-d
    forced the browser's own scrollbar inside the box. `min-height` covers the
    gap the JS resize doesn't run for yet, without touching the JS grow-on-type
    behavior (`max-height` below still caps it at 140px). */
-.ag-comp-box textarea { flex: 1; border: none; background: none; resize: none; font-family: inherit; font-size: 14.5px; line-height: 1.4; color: var(--ds-text-primary); padding: 6px 0; min-height: 56px; max-height: 140px; }
+.ag-comp-box textarea { flex: 1; border: none; background: none; resize: none; font-family: inherit; font-size: var(--fs-14-5, 14.5px); line-height: 1.4; color: var(--ds-text-primary); padding: 6px 0; min-height: 56px; max-height: 140px; }
 .ag-comp-box textarea:focus { outline: none; }
 /* The chat's send control — a circle on `--ds-assistant` carrying the glyph
    alone, no visible label (`.cloud-chat-send-btn`, chat.css).
@@ -619,13 +619,13 @@ a.ag-addrow { display: block; box-sizing: border-box; text-align: center; text-d
 .ag-attached-ico { flex-shrink: 0; display: grid; place-items: center; color: var(--ds-text-muted); }
 .ag-attached-ico svg { width: 15px; height: 15px; display: block; }
 .ag-attached-txt { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
-.ag-attached-name { font-size: 13px; color: var(--ds-text-primary); font-weight: 500;
+.ag-attached-name { font-size: var(--fs-13, 13px); color: var(--ds-text-primary); font-weight: var(--fw-500, 500);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
-.ag-attached-meta { font-size: 12px; color: var(--ds-text-muted); }
+.ag-attached-meta { font-size: var(--fs-12, 12px); color: var(--ds-text-muted); }
 /* What this door means, before the turn rather than after it. */
-.ag-attached-note { flex-basis: 100%; font-size: 11.5px; line-height: 1.45; color: var(--ds-text-muted); }
+.ag-attached-note { flex-basis: 100%; font-size: var(--fs-11-5, 11.5px); line-height: 1.45; color: var(--ds-text-muted); }
 .ag-attached-rm { flex-shrink: 0; width: 24px; height: 24px; border: none; background: none;
-  border-radius: var(--ds-radius-pill); color: var(--ds-text-muted); font-size: 17px; line-height: 1;
+  border-radius: var(--ds-radius-pill); color: var(--ds-text-muted); font-size: var(--fs-17, 17px); line-height: 1;
   cursor: pointer; display: grid; place-items: center; }
 .ag-attached-rm:hover { background: var(--ds-state-hover); color: var(--ds-text-primary); }
 .ag-attached-rm:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
@@ -642,7 +642,7 @@ a.ag-addrow { display: block; box-sizing: border-box; text-align: center; text-d
   content: "Read as source material";
   position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
   background: var(--ds-primary); color: var(--ds-text-inverse);
-  font-size: 12.5px; font-weight: 600; padding: 7px 14px;
+  font-size: var(--fs-12-5, 12.5px); font-weight: var(--fw-600, 600); padding: 7px 14px;
   border-radius: var(--ds-radius-pill); pointer-events: none; white-space: nowrap;
 }
 
@@ -655,26 +655,26 @@ a.ag-addrow { display: block; box-sizing: border-box; text-align: center; text-d
 /* The claim. One step up in size and colour from the rest of the card —
    it is the sentence the decision is about, and it was set at the same
    weight as the footnote under the buttons. */
-.ag-offer-text { font-size: 13.5px; line-height: 1.5; color: var(--ds-text-primary); margin: 0 0 5px; }
+.ag-offer-text { font-size: var(--fs-13-5, 13.5px); line-height: 1.5; color: var(--ds-text-primary); margin: 0 0 5px; }
 /* The two things a reader scans this card for. The filename carries weight
    because it answers "which file"; the size is a measurement, so it gets the
    same mono chip the receipt's `−5 +2 lines` uses — one vocabulary for
    "how much" across the pane. */
-.ag-offer-src { font-weight: 600; }
+.ag-offer-src { font-weight: var(--fw-600, 600); }
 .ag-offer-size { display: inline-block; margin-right: 4px; font-family: var(--ds-font-mono);
-  font-size: 11px; font-weight: 600; color: var(--ds-text-secondary);
+  font-size: var(--fs-11, 11px); font-weight: var(--fw-600, 600); color: var(--ds-text-secondary);
   background: var(--ds-surface-sunken); border-radius: 5px; padding: 1px 6px;
   vertical-align: 0; }
 /* Reassurance is a different kind of statement from the claim, so it gets its
    own quiet line instead of being appended to the sentence. */
-.ag-offer-reassure { font-size: 12.5px; line-height: 1.5; color: var(--ds-text-muted); margin: 0 0 11px; }
+.ag-offer-reassure { font-size: var(--fs-12-5, 12.5px); line-height: 1.5; color: var(--ds-text-muted); margin: 0 0 11px; }
 /* The third control, in the row it belongs to. Named for what it does rather
    than phrased as an instruction, and set as a quiet text button so the two
    buttons that decide something keep the weight. `margin-left: auto` pushes
    it to the far end: read is not a third option in the choice, it is the way
    to inform the choice. */
 .ag-offer-read { margin-left: auto; padding: 5px 2px; border: none; background: none;
-  font-family: inherit; font-size: 12.5px; font-weight: 500; color: var(--ds-text-secondary);
+  font-family: inherit; font-size: var(--fs-12-5, 12.5px); font-weight: var(--fw-500, 500); color: var(--ds-text-secondary);
   cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
 .ag-offer-read:hover { color: var(--ds-text-primary); }
 .ag-offer-read:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
@@ -687,7 +687,7 @@ a.ag-addrow { display: block; box-sizing: border-box; text-align: center; text-d
    clipped, so nothing on screen said there was more. */
 .ag-offer-peek { margin: 0 0 9px; padding: 8px 10px; border-radius: 7px;
   background: var(--ds-surface-sunken); border: 1px solid var(--ds-border);
-  font-family: var(--ds-font-mono); font-size: 11.5px; line-height: 1.5;
+  font-family: var(--ds-font-mono); font-size: var(--fs-11-5, 11.5px); line-height: 1.5;
   color: var(--ds-text-secondary); white-space: pre-wrap; overflow-wrap: anywhere;
   /* Lower than it was. Even expanded, the card must leave the conversation
      visible behind it — at 300px plus the sentence, the note, two buttons and
@@ -699,10 +699,10 @@ a.ag-addrow { display: block; box-sizing: border-box; text-align: center; text-d
    the affordance to read at all, and macOS overlay scrollbars hide until
    touched — which is why the proposal's size is stated in the sentence above
    rather than left to the scrollbar to imply. */
-.ag-offer-meta { margin: -4px 0 9px; font-size: 11.5px; color: var(--ds-text-muted); }
+.ag-offer-meta { margin: -4px 0 9px; font-size: var(--fs-11-5, 11.5px); color: var(--ds-text-muted); }
 /* What the button commits to, before it is pressed. */
 .ag-offer-stakes { margin: 11px 0 0; padding-top: 9px; border-top: 1px solid var(--ds-border);
-  font-size: 11.5px; line-height: 1.5; color: var(--ds-text-muted); }
+  font-size: var(--fs-11-5, 11.5px); line-height: 1.5; color: var(--ds-text-muted); }
 /* `scroll-margin-bottom` so the auto-scroll that reveals these (see
    renderLeftPane) leaves them a gutter rather than flush against the edge —
    and enough of it to clear the stakes line that sits under them. */
@@ -713,12 +713,12 @@ a.ag-addrow { display: block; box-sizing: border-box; text-align: center; text-d
    quiet line that can be reopened, rather than a card that has to be earned
    back by finding the file on disk and paying another turn for it. */
 .ag-offer--shut { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 12px; }
-.ag-offer-shut-txt { flex: 1; min-width: 0; font-size: 12.5px; color: var(--ds-text-muted); }
+.ag-offer-shut-txt { flex: 1; min-width: 0; font-size: var(--fs-12-5, 12.5px); color: var(--ds-text-muted); }
 /* Done with it entirely. Quiet, because it throws the proposal away and the
    file behind it is gone — not a third button competing with the two that
    decide something. */
 .ag-offer-x { flex-shrink: 0; width: 24px; height: 24px; border: none; background: none;
-  border-radius: var(--ds-radius-pill); color: var(--ds-text-muted); font-size: 17px; line-height: 1;
+  border-radius: var(--ds-radius-pill); color: var(--ds-text-muted); font-size: var(--fs-17, 17px); line-height: 1;
   cursor: pointer; display: grid; place-items: center; }
 .ag-offer-x:hover { background: var(--ds-state-hover); color: var(--ds-text-primary); }
 .ag-offer-x:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
@@ -727,7 +727,7 @@ a.ag-addrow { display: block; box-sizing: border-box; text-align: center; text-d
    and smaller than the reply: this is a margin note about the work, not more
    speech from the assistant. It rides the message so it survives the next
    turn — scrolling back should reconstruct what happened to the draft. */
-.ag-msg-note { display: block; margin-top: 5px; font-size: 12px; line-height: 1.5;
+.ag-msg-note { display: block; margin-top: 5px; font-size: var(--fs-12, 12px); line-height: 1.5;
   color: var(--ds-text-muted); }
 /* A row the PAGE wrote, not the model — a resumed draft, a routed .zip, a
    file lost to a reload. Same shape, hollow dot, so a reader can tell which
@@ -740,11 +740,11 @@ a.ag-addrow { display: block; box-sizing: border-box; text-align: center; text-d
 .ag-receipt-row { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
 /* The number that would have said five rules had gone. Monospaced so the
    figure reads as a measurement rather than prose. */
-.ag-receipt-shape { font-family: var(--ds-font-mono); font-size: 11.5px; font-weight: 600;
+.ag-receipt-shape { font-family: var(--ds-font-mono); font-size: var(--fs-11-5, 11.5px); font-weight: var(--fw-600, 600);
   color: var(--ds-text-secondary); background: var(--ds-surface-sunken);
   border-radius: 5px; padding: 1px 7px; }
 .ag-receipt-link { padding: 0; border: none; background: none; font-family: inherit;
-  font-size: 12.5px; font-weight: 500; color: var(--ds-primary); cursor: pointer;
+  font-size: var(--fs-12-5, 12.5px); font-weight: var(--fw-500, 500); color: var(--ds-primary); cursor: pointer;
   text-decoration: underline; text-underline-offset: 2px; }
 .ag-receipt-link:hover { color: var(--ds-primary-dark, var(--ds-primary)); }
 .ag-receipt-link:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
@@ -755,7 +755,7 @@ a.ag-addrow { display: block; box-sizing: border-box; text-align: center; text-d
    tint — a diff that only works in colour does not work. */
 .ag-diff { margin: 9px 0 0; padding: 8px 10px; border-radius: 7px;
   background: var(--ds-surface-sunken); border: 1px solid var(--ds-border);
-  font-family: var(--ds-font-mono); font-size: 11.5px; line-height: 1.55;
+  font-family: var(--ds-font-mono); font-size: var(--fs-11-5, 11.5px); line-height: 1.55;
   white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ds-text-secondary);
   max-height: min(34vh, 260px); overflow-y: auto; overscroll-behavior: contain; }
 .ag-diff:focus-visible { outline: var(--ds-focus-outline); outline-offset: 1px; }
@@ -763,7 +763,7 @@ a.ag-addrow { display: block; box-sizing: border-box; text-align: center; text-d
 .ag-diff-add { display: block; color: var(--ds-accent-success-ink, var(--ds-text-primary)); background: var(--ds-accent-success-bg, var(--ds-primary-light)); }
 .ag-diff-same { display: block; color: var(--ds-text-muted); }
 .ag-diff-gap { display: block; color: var(--ds-text-muted); text-align: center; letter-spacing: 2px; }
-.ag-offer-act { font-size: 12.5px; font-weight: 500; padding: 5px 12px; border-radius: var(--ds-radius-pill);
+.ag-offer-act { font-size: var(--fs-12-5, 12.5px); font-weight: var(--fw-500, 500); padding: 5px 12px; border-radius: var(--ds-radius-pill);
   border: 1px solid var(--ds-border); background: var(--ds-surface); color: var(--ds-text-secondary);
   cursor: pointer; font-family: inherit; }
 .ag-offer-act:hover { border-color: var(--ds-primary); color: var(--ds-primary); }
@@ -781,8 +781,8 @@ a.ag-addrow { display: block; box-sizing: border-box; text-align: center; text-d
    cards under it rather than floating over them. */
 .ag-cfg-head { display: flex; flex-direction: column; align-items: flex-start; gap: 7px; padding: 16px 22px 14px; border-bottom: 1px solid var(--ds-border); }
 .ag-cfg-head-main { display: flex; align-items: baseline; justify-content: flex-start; gap: 12px; flex-wrap: wrap; }
-.ag-cfg-head h3 { font-size: 15.5px; margin: 0; color: var(--ds-text-primary); }
-.ag-cfg-head p { font-size: 13px; margin: 0; color: var(--ds-text-muted); }
+.ag-cfg-head h3 { font-size: var(--fs-15-5, 15.5px); margin: 0; color: var(--ds-text-primary); }
+.ag-cfg-head p { font-size: var(--fs-13, 13px); margin: 0; color: var(--ds-text-muted); }
 .ag-cfg-body { flex: 1; overflow-y: auto; padding: 22px; }
 /* A field the assistant just wrote, flagged for one beat so the owner can
    see WHAT the conversation changed rather than re-reading the whole form. */
@@ -791,11 +791,11 @@ a.ag-addrow { display: block; box-sizing: border-box; text-align: center; text-d
 
 /* What the last turn wrote — the page's own account, under the transcript.
    Muted and small: it is a receipt, not another thing said. */
-.sk-patch-note { font-size: 12px; color: var(--ds-text-muted); margin: 2px 22px 0; text-align: left; }
+.sk-patch-note { font-size: var(--fs-12, 12px); color: var(--ds-text-muted); margin: 2px 22px 0; text-align: left; }
 
 /* "writes" marker on an MCP tool row — a warning tint, not the accent, so it
    reads as a property of the tool rather than as decoration. */
-.mcp-writes { font-size: 10.5px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase;
+.mcp-writes { font-size: var(--fs-10-5, 10.5px); font-weight: var(--fw-700, 700); letter-spacing: var(--ls-label, .04em); text-transform: var(--tt-label, uppercase);
   color: var(--ds-accent-warn-ink); background: var(--ds-accent-warn-bg);
   border: 1px solid var(--ds-accent-warn-line); border-radius: var(--ds-radius-pill);
   padding: 1px 7px; margin-left: 7px; vertical-align: 1px; }
@@ -805,7 +805,7 @@ a.ag-addrow { display: block; box-sizing: border-box; text-align: center; text-d
    is how every unannotated tool came to look like a declared write. Neutral
    and quiet, the same size and shape as its sibling so the two read as two
    values of one field. */
-.mcp-unmarked { font-size: 10.5px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase;
+.mcp-unmarked { font-size: var(--fs-10-5, 10.5px); font-weight: var(--fw-700, 700); letter-spacing: var(--ls-label, .04em); text-transform: var(--tt-label, uppercase);
   color: var(--ds-text-muted); background: var(--ds-border-light);
   border: 1px solid var(--ds-border); border-radius: var(--ds-radius-pill);
   padding: 1px 7px; margin-left: 7px; vertical-align: 1px; }
@@ -814,14 +814,14 @@ a.ag-addrow { display: block; box-sizing: border-box; text-align: center; text-d
    The note line holds two sentences in ONE grid cell and shows one of them
    (`data-stale`), so it is always as tall as the taller: the stale banner
    replacing the usual line on a keystroke never shifts the transcript. */
-.ag-live-note { display: grid; font-size: 12px; color: var(--ds-text-muted); text-align: center; padding: 0 22px 10px; }
+.ag-live-note { display: grid; font-size: var(--fs-12, 12px); color: var(--ds-text-muted); text-align: center; padding: 0 22px 10px; }
 .ag-live-note > span { grid-area: 1 / 1; }
 .ag-live-note:not([data-stale]) .ag-live-note-stale,
 .ag-live-note[data-stale] .ag-live-note-std { visibility: hidden; }
-.ag-live-note-stale { color: var(--ds-accent-warn-ink); font-weight: 600; }
-.ag-live-note a { color: var(--ds-primary); font-weight: 600; text-decoration: none; }
+.ag-live-note-stale { color: var(--ds-accent-warn-ink); font-weight: var(--fw-600, 600); }
+.ag-live-note a { color: var(--ds-primary); font-weight: var(--fw-600, 600); text-decoration: none; }
 .ag-live-note a:hover { text-decoration: underline; }
-.ag-live-restart { border: none; background: none; padding: 0; font: inherit; font-weight: 600; color: var(--ds-primary); cursor: pointer; }
+.ag-live-restart { border: none; background: none; padding: 0; font: inherit; font-weight: var(--fw-600, 600); color: var(--ds-primary); cursor: pointer; }
 .ag-live-restart:hover { text-decoration: underline; }
 .ag-live-restart:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
 
@@ -954,19 +954,19 @@ body.ag-building #pkg-builder-view { display: flex; flex-direction: column; min-
 /* A label over a list, sharing its line with a count — the same pairing the
    section heads use, at body scale rather than heading scale. */
 .la-prev-lbl { display: flex; align-items: baseline; gap: 8px; margin: 0 0 4px; }
-.la-prev-lbl > span:first-child { font-size: 13.5px; font-weight: 600; color: var(--ds-text-primary); }
+.la-prev-lbl > span:first-child { font-size: var(--fs-13-5, 13.5px); font-weight: var(--fw-600, 600); color: var(--ds-text-primary); }
 .la-prev-lbl .ag-row-meta { margin: 0; }
 .la-prev-lbl:not(:first-child) { margin-top: 22px; }
 .la-prev-pills { display: flex; gap: 6px; flex-wrap: wrap; }
-.la-prev-none { font-size: 12.5px; line-height: 1.55; color: var(--ds-text-muted); margin: 0; }
+.la-prev-none { font-size: var(--fs-12-5, 12.5px); line-height: 1.55; color: var(--ds-text-muted); margin: 0; }
 /* The glyph sits with the app's NAME, not centred on the row, so a two-line
    description does not drag it down the row. */
 .la-prev-row { align-items: flex-start; gap: 10px; }
 .la-prev-glyph { width: 18px; height: 18px; flex: 0 0 auto; margin-top: 2px; color: var(--ds-text-muted); }
 .la-prev-empty { margin: auto; max-width: 34ch; text-align: center; color: var(--ds-text-muted); }
 .la-prev-empty-glyph { width: 34px; height: 34px; margin-bottom: 12px; color: var(--ds-border); }
-.la-prev-empty-head { font-size: 14px; font-weight: 600; color: var(--ds-text-secondary); margin: 0 0 6px; }
-.la-prev-empty-body { font-size: 12.5px; line-height: 1.55; margin: 0; }
+.la-prev-empty-head { font-size: var(--fs-14, 14px); font-weight: var(--fw-600, 600); color: var(--ds-text-secondary); margin: 0 0 6px; }
+.la-prev-empty-body { font-size: var(--fs-12-5, 12.5px); line-height: 1.55; margin: 0; }
 /* No breakpoint of its own. Below 900px the shell already stacks the panes and
    caps each at `70vh` so it keeps its own scroll region (see the media block
    above) — which is exactly what `.la-prev-body` needs. An `overflow: visible`
@@ -974,7 +974,7 @@ body.ag-building #pkg-builder-view { display: flex; flex-direction: column; min-
 
 /* Sharing, stated rather than offered — the editing path cannot change it.
    See `accessReadOnlyBody` in skills.html. */
-.sk-access-ro { margin: 0 0 8px; font-size: 14px; font-weight: 600; color: var(--ds-text-primary); }
+.sk-access-ro { margin: 0 0 8px; font-size: var(--fs-14, 14px); font-weight: var(--fw-600, 600); color: var(--ds-text-primary); }
 
 
 /* ── One card per turn ──
@@ -990,26 +990,26 @@ body.ag-building #pkg-builder-view { display: flex; flex-direction: column; min-
 /* A glyph, not colour alone: done and open-question have to be tellable
    apart without it. */
 .ag-turn-mark { flex-shrink: 0; width: 17px; height: 17px; margin-top: 1px; border-radius: 50%;
-  display: grid; place-items: center; font-size: 10px; font-weight: 700; line-height: 1;
+  display: grid; place-items: center; font-size: var(--fs-10, 10px); font-weight: var(--fw-700, 700); line-height: 1;
   background: var(--ds-surface-sunken); color: var(--ds-text-muted); }
 .ag-turn-mark--done { background: var(--ds-accent-success-bg, var(--ds-primary-light)); color: var(--ds-accent-success-ink, var(--ds-primary)); }
 .ag-turn-mark--ask { background: var(--ds-primary-light); color: var(--ds-primary); }
 .ag-turn-main { flex: 1; min-width: 0; }
-.ag-turn-line { margin: 0; font-size: 13px; line-height: 1.45; color: var(--ds-text-primary); }
-.ag-turn-sub { margin: 2px 0 0; font-size: 12px; line-height: 1.45; color: var(--ds-text-muted); }
+.ag-turn-line { margin: 0; font-size: var(--fs-13, 13px); line-height: 1.45; color: var(--ds-text-primary); }
+.ag-turn-sub { margin: 2px 0 0; font-size: var(--fs-12, 12px); line-height: 1.45; color: var(--ds-text-muted); }
 /* The file that drove the row — the thing a reader scans for. */
-.ag-turn-src { font-weight: 600; }
+.ag-turn-src { font-weight: var(--fw-600, 600); }
 /* The fields a proposal would change, one per line: "Tone: formal → concise". */
 .ag-offer-changes { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 2px; }
 .ag-offer-changes .ag-turn-src { color: var(--ds-text-primary); }
 /* A measurement, in the one mono chip this pane uses for "how much". */
-.ag-turn-size { display: inline-block; font-family: var(--ds-font-mono); font-size: 11px;
-  font-weight: 600; color: var(--ds-text-secondary); background: var(--ds-surface-sunken);
+.ag-turn-size { display: inline-block; font-family: var(--ds-font-mono); font-size: var(--fs-11, 11px);
+  font-weight: var(--fw-600, 600); color: var(--ds-text-secondary); background: var(--ds-surface-sunken);
   border-radius: 5px; padding: 1px 6px; }
 .ag-turn-acts { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 8px;
   scroll-margin-bottom: 44px; }
-.ag-turn-link { padding: 0; border: none; background: none; font-family: inherit; font-size: 12.5px;
-  font-weight: 500; color: var(--ds-primary); cursor: pointer; text-decoration: underline;
+.ag-turn-link { padding: 0; border: none; background: none; font-family: inherit; font-size: var(--fs-12-5, 12.5px);
+  font-weight: var(--fw-500, 500); color: var(--ds-primary); cursor: pointer; text-decoration: underline;
   text-underline-offset: 2px; }
 .ag-turn-link:hover { color: var(--ds-primary-dark, var(--ds-primary)); }
 .ag-turn-link:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
@@ -1017,10 +1017,10 @@ body.ag-building #pkg-builder-view { display: flex; flex-direction: column; min-
 .ag-turn-link--end { margin-left: auto; color: var(--ds-text-secondary); }
 .ag-turn-link--end:hover { color: var(--ds-text-primary); }
 /* A proposal put down but not thrown away reads quieter than a live one. */
-.ag-turn-row--shut .ag-turn-line { color: var(--ds-text-muted); font-size: 12.5px; }
+.ag-turn-row--shut .ag-turn-line { color: var(--ds-text-muted); font-size: var(--fs-12-5, 12.5px); }
 /* What the buttons commit to, once, under everything. */
 .ag-turn-foot { margin: 0; padding: 9px 14px; border-top: 1px solid var(--ds-border);
-  background: var(--ds-surface-sunken); font-size: 11.5px; line-height: 1.5; color: var(--ds-text-muted); }
+  background: var(--ds-surface-sunken); font-size: var(--fs-11-5, 11.5px); line-height: 1.5; color: var(--ds-text-muted); }
 
 /* ── Cards the engine-backed conversation parks on ──
    A question (AskUserQuestion) or an approval, drawn after the last message
@@ -1028,23 +1028,23 @@ body.ag-building #pkg-builder-view { display: flex; flex-direction: column; min-
    the transcript's own surface, one step quieter than the composer. */
 .ag-q, .ag-appr { margin: 10px 0 0 22px; padding: 12px 14px; border: 1px solid var(--ds-border); border-radius: 12px; background: var(--ds-surface); }
 .ag-q-one + .ag-q-one { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--ds-border); }
-.ag-q-head { font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ds-text-muted); margin-bottom: 4px; }
-.ag-q-text { font-size: 13.5px; line-height: 1.5; color: var(--ds-text-primary); margin-bottom: 8px; }
+.ag-q-head { font-size: var(--fs-11, 11px); font-weight: var(--fw-600, 600); letter-spacing: var(--ls-label, 0.04em); text-transform: var(--tt-label, uppercase); color: var(--ds-text-muted); margin-bottom: 4px; }
+.ag-q-text { font-size: var(--fs-13-5, 13.5px); line-height: 1.5; color: var(--ds-text-primary); margin-bottom: 8px; }
 .ag-q-opts { display: flex; flex-wrap: wrap; gap: 6px; align-items: flex-start; }
-.ag-q-opt { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; font-size: 13px; font-weight: 500; padding: 6px 12px; border-radius: 10px; border: 1px solid var(--ds-border); background: var(--ds-surface); color: var(--ds-text-secondary); cursor: pointer; font-family: inherit; max-width: 100%; }
+.ag-q-opt { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; font-size: var(--fs-13, 13px); font-weight: var(--fw-500, 500); padding: 6px 12px; border-radius: 10px; border: 1px solid var(--ds-border); background: var(--ds-surface); color: var(--ds-text-secondary); cursor: pointer; font-family: inherit; max-width: 100%; }
 .ag-q-opt:hover { border-color: var(--ds-text-muted); }
-.ag-q-opt.is-on, .ag-q-opt[aria-pressed="true"] { border-color: var(--ds-primary); color: var(--ds-primary); background: var(--ds-primary-light); font-weight: 600; }
-.ag-q-desc { font-size: 11.5px; font-weight: 400; color: var(--ds-text-muted); }
-.ag-q-other { flex: 1 1 160px; min-width: 120px; font: inherit; font-size: 13px; padding: 6px 10px; border-radius: 10px; border: 1px solid var(--ds-border); background: var(--ds-surface-sunken); color: var(--ds-text-primary); }
+.ag-q-opt.is-on, .ag-q-opt[aria-pressed="true"] { border-color: var(--ds-primary); color: var(--ds-primary); background: var(--ds-primary-light); font-weight: var(--fw-600, 600); }
+.ag-q-desc { font-size: var(--fs-11-5, 11.5px); font-weight: var(--fw-400, 400); color: var(--ds-text-muted); }
+.ag-q-other { flex: 1 1 160px; min-width: 120px; font: inherit; font-size: var(--fs-13, 13px); padding: 6px 10px; border-radius: 10px; border: 1px solid var(--ds-border); background: var(--ds-surface-sunken); color: var(--ds-text-primary); }
 .ag-q-other:focus { outline: none; border-color: var(--ds-primary); }
 .ag-q-acts { display: flex; gap: 8px; margin-top: 12px; }
-.ag-appr-question { font-size: 14px; font-weight: 600; line-height: 1.4; color: var(--ds-text-primary); margin-bottom: 6px; }
+.ag-appr-question { font-size: var(--fs-14, 14px); font-weight: var(--fw-600, 600); line-height: 1.4; color: var(--ds-text-primary); margin-bottom: 6px; }
 .ag-appr .cc-btn--danger { background: var(--ds-accent-danger-ink); border-color: var(--ds-accent-danger-ink); color: var(--ds-text-inverse); }
 .ag-appr .cc-btn--danger:hover { background: color-mix(in srgb, var(--ds-accent-danger-ink) 88%, black); border-color: color-mix(in srgb, var(--ds-accent-danger-ink) 88%, black); }
-.ag-appr-cmd { font-family: var(--ds-font-mono); font-size: 11.5px; line-height: 1.45; white-space: pre-wrap; word-break: break-word; margin: 0 0 8px; padding: 8px 10px; border-radius: 8px; background: var(--ds-surface-sunken); color: var(--ds-text-secondary); max-height: 160px; overflow: auto; }
+.ag-appr-cmd { font-family: var(--ds-font-mono); font-size: var(--fs-11-5, 11.5px); line-height: 1.45; white-space: pre-wrap; word-break: break-word; margin: 0 0 8px; padding: 8px 10px; border-radius: 8px; background: var(--ds-surface-sunken); color: var(--ds-text-secondary); max-height: 160px; overflow: auto; }
 /* An artifact tool's readable card (TEAG-374): the shared body
    (approval_preview.css) under the head, the raw command one click away. */
-.ag-appr-details { margin-top: 8px; font-size: 12px; color: var(--ds-text-muted); }
+.ag-appr-details { margin-top: 8px; font-size: var(--fs-12, 12px); color: var(--ds-text-muted); }
 .ag-appr-details summary { cursor: pointer; }
 .ag-appr-details .ag-appr-cmd { margin-top: 6px; }
 

@@ -28,7 +28,7 @@
                 <form method="POST" action="{{ url_for('email_auth.send_magic_link_web') }}" class="login-form" style="width: 100%; max-width: 320px;">
                     <input type="hidden" name="next" value="{{ next_path|default('', true) }}">
                     <div class="form-group" style="margin-bottom: 16px;">
-                        <label for="email" style="display: block; margin-bottom: 6px; font-weight: 500; font-size: 14px;">Email Address</label>
+                        <label for="email" style="display: block; margin-bottom: 6px; font-weight: var(--fw-500, 500); font-size: var(--fs-14, 14px);">Email Address</label>
                         <input type="email"
                                id="email"
                                name="email"
@@ -36,7 +36,7 @@
                                required
                                autocomplete="username"
                                autofocus
-                               style="width: 100%; padding: 10px 12px; border: 1px solid #d1d5db; border-radius: 6px; font-size: 15px; box-sizing: border-box;">
+                               style="width: 100%; padding: 10px 12px; border: 1px solid #d1d5db; border-radius: 6px; font-size: var(--fs-15, 15px); box-sizing: border-box;">
                     </div>
 
                     {{ ds.button('Send Sign-In Link', variant='primary',

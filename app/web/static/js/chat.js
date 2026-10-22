@@ -18516,7 +18516,8 @@ function _uploadChipsNode(files, createdAt) {
     chip.className = "msg-artifact-chip msg-upload-chip";
     chip.appendChild(iconEl("file-text", "msg-artifact-chip-icon"));
     const label = document.createElement("span");
-    label.textContent = file.name;
+    label.textContent = ChatAttachments.readableUploadName(file.name, createdAt);
+    if (label.textContent !== file.name) label.title = file.name;
     chip.appendChild(label);
     chips.appendChild(chip);
     if (_sentConversions) _sentConversions.track(chip, file.name, createdAt);
@@ -19429,6 +19430,22 @@ function renderCoPresence(host, participants) {
 // therefore resolves from the sandbox's working directory, for a file pasted
 // mid-conversation as much as one uploaded before it started.
 const ChatAttachments = (() => {
+  const _STORED_UPLOAD_NAME =
+    /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{32})(?:-(\d{8})-\d{6}(?:-\d+)?)?(?:\.([a-z0-9]{1,8}))?$/i;
+  const _UPLOAD_KIND_BY_EXT = {
+    png: "Image", jpg: "Image", jpeg: "Image", gif: "Image", webp: "Image", svg: "Image", heic: "Image",
+    pdf: "PDF", csv: "Spreadsheet", tsv: "Spreadsheet", xls: "Spreadsheet", xlsx: "Spreadsheet",
+    doc: "Document", docx: "Document", md: "Document", txt: "Document",
+  };
+
+  function readableUploadName(name, createdAt) {
+    const raw = String(name || "");
+    const match = _STORED_UPLOAD_NAME.exec(raw.trim());
+    const kind = _UPLOAD_KIND_BY_EXT[String(match[2] || "").toLowerCase()] || "File";
+    const stamp = match[1];
+    if (!at || Number.isNaN(at.getTime())) return `${kind} upload`;
+  }
+
   // Mirrors MAX_CHAT_UPLOAD_BYTES in app/api/chat_uploads.py. Checked here so
   // a 40 MB paste fails instantly against a local number instead of after the
   // whole body has been pushed up the wire for the server to reject.
@@ -19645,7 +19662,7 @@ const ChatAttachments = (() => {
     const label = document.createElement("span");
     label.className = "cloud-chat-attachment-name";
     // textContent: the name is user-supplied and reaches the DOM as text only.
-    label.textContent = item.uploadName;
+    label.textContent = readableUploadName(item.uploadName);
     label.setAttribute("data-tip", item.error || item.uploadName);
     chip.appendChild(label);
 
@@ -20296,6 +20313,7 @@ const ChatAttachments = (() => {
     composeText,
     splitUploadLines,
     uploadName,
+    readableUploadName,
     // Exposed for tests (tests/test_chat_paste_attachments_ui.py runs these
     // under node against the shipped source).
     _pure: {

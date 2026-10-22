@@ -1,6 +1,7 @@
-import { SearchInput, ToggleGroup, TooltipProvider } from '@keboola/design'
+import { SearchInput, TooltipProvider } from '@keboola/design'
 import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import './ListPaneHeader.css'
+import { Segmented } from './Segmented'
 
 export interface ListPaneTab {
   value: string
@@ -91,7 +92,7 @@ function PaneViews({
         via.current = 'pointer'
       }}
     >
-      <ToggleGroup
+      <Segmented
         type="single"
         size="small"
         aria-label={tabs.label}
@@ -101,7 +102,7 @@ function PaneViews({
         }}
       >
         {tabs.items.map((t) => (
-          <ToggleGroup.Item key={t.value} value={t.value}>
+          <Segmented.Item key={t.value} value={t.value}>
             <span className="list-pane-header__view">
               {t.label}
               {t.count ? <span className="list-pane-header__count">{capped(t.count)}</span> : null}
@@ -112,9 +113,9 @@ function PaneViews({
                 </>
               ) : null}
             </span>
-          </ToggleGroup.Item>
+          </Segmented.Item>
         ))}
-      </ToggleGroup>
+      </Segmented>
     </div>
   )
 }

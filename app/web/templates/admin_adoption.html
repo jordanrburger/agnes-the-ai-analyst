@@ -23,45 +23,45 @@
 @media(max-width:620px){ .obs-kpis{ grid-template-columns:repeat(2,1fr); } }
 .obs-kpi{ padding:14px 16px; border:1px solid var(--ds-border); border-radius:8px; background:var(--ds-surface);
   display:flex; flex-direction:column; gap:4px; }
-.obs-kpi-label{ font-size:11px; text-transform:uppercase; letter-spacing:.4px; color:var(--ds-text-secondary); }
-.obs-kpi-value{ font-size:22px; font-weight:600; font-variant-numeric:tabular-nums; }
-.obs-kpi-sub{ font-size:12px; color:var(--ds-text-secondary); font-variant-numeric:tabular-nums; }
+.obs-kpi-label{ font-size:var(--fs-11, 11px); text-transform:var(--tt-label, uppercase); letter-spacing:var(--ls-label, .4px); color:var(--ds-text-secondary); }
+.obs-kpi-value{ font-size:var(--fs-22, 22px); font-weight:var(--fw-600, 600); font-variant-numeric:tabular-nums; }
+.obs-kpi-sub{ font-size:var(--fs-12, 12px); color:var(--ds-text-secondary); font-variant-numeric:tabular-nums; }
 
 .adopt-section-head{ display:flex; align-items:baseline; justify-content:space-between; gap:16px; margin:28px 0 12px; }
-.adopt-section-head h2{ font-size:15px; font-weight:600; margin:0; }
-.adopt-section-head .hint{ font-size:12px; color:var(--ds-text-muted); }
+.adopt-section-head h2{ font-size:var(--fs-15, 15px); font-weight:var(--fw-600, 600); margin:0; }
+.adopt-section-head .hint{ font-size:var(--fs-12, 12px); color:var(--ds-text-muted); }
 
 .adopt-charts{ display:grid; grid-template-columns:repeat(3,1fr); gap:14px; }
 @media(max-width:1000px){ .adopt-charts{ grid-template-columns:repeat(2,1fr); } }
 @media(max-width:620px){ .adopt-charts{ grid-template-columns:1fr; } }
 .adopt-chart-card{ border:1px solid var(--ds-border); border-radius:var(--ds-radius-card); background:var(--ds-surface); padding:14px 16px; }
-.adopt-chart-card .ct{ font-size:12px; text-transform:uppercase; letter-spacing:.4px; color:var(--ds-text-secondary); }
-.adopt-chart-card .cv{ font-size:20px; font-weight:600; font-variant-numeric:tabular-nums; margin-top:2px; }
-.adopt-chart-card .cv small{ font-size:12px; font-weight:500; color:var(--ds-text-muted); }
+.adopt-chart-card .ct{ font-size:var(--fs-12, 12px); text-transform:var(--tt-label, uppercase); letter-spacing:var(--ls-label, .4px); color:var(--ds-text-secondary); }
+.adopt-chart-card .cv{ font-size:var(--fs-20, 20px); font-weight:var(--fw-600, 600); font-variant-numeric:tabular-nums; margin-top:2px; }
+.adopt-chart-card .cv small{ font-size:var(--fs-12, 12px); font-weight:var(--fw-500, 500); color:var(--ds-text-muted); }
 .adopt-chart-card svg{ display:block; width:100%; height:70px; margin-top:8px; overflow:visible; }
 
 .obs-table-wrap{ border:1px solid var(--ds-border); border-radius:8px; overflow:hidden; background:var(--ds-surface); }
-.obs-table{ width:100%; border-collapse:collapse; font-size:13px; }
+.obs-table{ width:100%; border-collapse:collapse; font-size:var(--fs-13, 13px); }
 .obs-table thead th{ text-align:left; padding:10px 12px; background:var(--ds-surface); border-bottom:1px solid var(--ds-border);
-  font-weight:500; color:var(--ds-text-muted); font-size:12px; white-space:nowrap; }
+  font-weight:var(--fw-500, 500); color:var(--ds-text-muted); font-size:var(--fs-12, 12px); white-space:nowrap; }
 .obs-table tbody td{ padding:9px 12px; border-bottom:1px solid var(--ds-border-light); vertical-align:middle; }
 .obs-table tbody tr:last-child td{ border-bottom:none; }
 .obs-table tbody tr:hover{ background:var(--ds-border-light); }
 .obs-num{ text-align:right; font-variant-numeric:tabular-nums; }
-.obs-empty{ padding:32px 16px; text-align:center; color:var(--ds-text-muted); font-size:13px; }
-.adopt-link{ color:var(--ds-primary-dark); text-decoration:none; font-weight:600; }
+.obs-empty{ padding:32px 16px; text-align:center; color:var(--ds-text-muted); font-size:var(--fs-13, 13px); }
+.adopt-link{ color:var(--ds-primary-dark); text-decoration:none; font-weight:var(--fw-600, 600); }
 .adopt-link:hover{ text-decoration:underline; }
 .adopt-rank{ display:inline-block; width:22px; color:var(--ds-text-muted); font-variant-numeric:tabular-nums; }
 /* Registered users get an inline background:hsl(…) from AgnesIdentity (so
    the circle matches /admin/users). The .is-empty variant is used for
    unregistered session identities — a muted ring with no initials. */
 .adopt-avatar{ display:inline-flex; width:24px; height:24px; border-radius:50%;
-  color:#fff; align-items:center; justify-content:center; font-size:11px; font-weight:700; margin-right:8px; vertical-align:middle; flex-shrink:0; }
+  color:#fff; align-items:center; justify-content:center; font-size:var(--fs-11, 11px); font-weight:var(--fw-700, 700); margin-right:8px; vertical-align:middle; flex-shrink:0; }
 .adopt-avatar.is-empty{ background:var(--ds-border); }
 /* name + email stacked in the user cell, mirroring /admin/users */
 .adopt-user{ display:inline-flex; align-items:center; gap:0; }
 .adopt-user-meta{ display:inline-flex; flex-direction:column; min-width:0; line-height:1.25; }
-.adopt-user-meta .email{ font-size:11px; font-weight:400; color:var(--ds-text-secondary); }
+.adopt-user-meta .email{ font-size:var(--fs-11, 11px); font-weight:var(--fw-400, 400); color:var(--ds-text-secondary); }
 </style>
 {% endblock %}
 

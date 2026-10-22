@@ -20,7 +20,7 @@
   .ds-wguide {
     border: 1px solid var(--ds-border); border-radius: 10px;
     padding: 12px 14px; margin-bottom: 16px;
-    background: var(--ds-surface-dim); font-size: 13px;
+    background: var(--ds-surface-dim); font-size: var(--fs-13, 13px);
     color: var(--ds-text-secondary);
   }
   .ds-wguide a { color: var(--ds-primary); }
@@ -53,18 +53,18 @@
             </div>
 
             <!-- Status message -->
-            <div id="status-msg" style="display: none; padding: 10px 14px; border-radius: 6px; margin-bottom: 16px; font-size: 14px;"></div>
+            <div id="status-msg" style="display: none; padding: 10px 14px; border-radius: 6px; margin-bottom: 16px; font-size: var(--fs-14, 14px);"></div>
 
             <!-- Step 1: Create Admin -->
             <div id="step-1">
                 <form id="admin-form" onsubmit="return createAdmin(event)">
-                    <label style="display: block; margin-bottom: 4px; font-size: 14px; font-weight: 500;">Email</label>
+                    <label style="display: block; margin-bottom: 4px; font-size: var(--fs-14, 14px); font-weight: var(--fw-500, 500);">Email</label>
                     <input type="email" id="admin-email" required placeholder="admin@company.com"
-                        style="width: 100%; padding: 10px 12px; border: 1px solid var(--ds-border); border-radius: 6px; margin-bottom: 12px; font-size: 14px; box-sizing: border-box; background: var(--ds-surface); color: var(--ds-text-primary);">
+                        style="width: 100%; padding: 10px 12px; border: 1px solid var(--ds-border); border-radius: 6px; margin-bottom: 12px; font-size: var(--fs-14, 14px); box-sizing: border-box; background: var(--ds-surface); color: var(--ds-text-primary);">
 
-                    <label style="display: block; margin-bottom: 4px; font-size: 14px; font-weight: 500;">Password</label>
+                    <label style="display: block; margin-bottom: 4px; font-size: var(--fs-14, 14px); font-weight: var(--fw-500, 500);">Password</label>
                     <input type="password" id="admin-password" required minlength="8" placeholder="Min. 8 characters"
-                        style="width: 100%; padding: 10px 12px; border: 1px solid var(--ds-border); border-radius: 6px; margin-bottom: 16px; font-size: 14px; box-sizing: border-box; background: var(--ds-surface); color: var(--ds-text-primary);">
+                        style="width: 100%; padding: 10px 12px; border: 1px solid var(--ds-border); border-radius: 6px; margin-bottom: 16px; font-size: var(--fs-14, 14px); box-sizing: border-box; background: var(--ds-surface); color: var(--ds-text-primary);">
 
                     {{ ds.button('Create Admin Account', variant='primary',
                                  type='submit', id='btn-admin',
@@ -75,7 +75,7 @@
             <!-- Step 2: Data Source -->
             <div id="step-2" style="display: none;">
                 <form id="source-form" onsubmit="return configureSource(event)">
-                    <label style="display: block; margin-bottom: 4px; font-size: 14px; font-weight: 500;">Data Source</label>
+                    <label style="display: block; margin-bottom: 4px; font-size: var(--fs-14, 14px); font-weight: var(--fw-500, 500);">Data Source</label>
                     {# The real <select> stays the control `toggleSourceFields()` /
                        `configureSource()` read (untouched — the paired dropdown
                        dispatches a real `change` event so the inline `onchange`
@@ -84,7 +84,7 @@
                        decision (paper-skin.css), not a template one. See
                        _components.html's `dropdown` macro. #}
                     <select id="data-source" onchange="toggleSourceFields()" class="ds-dropdown-native"
-                        style="width: 100%; padding: 10px 12px; border: 1px solid var(--ds-border); border-radius: 6px; margin-bottom: 12px; font-size: 14px; box-sizing: border-box; background: var(--ds-surface); color: var(--ds-text-primary);">
+                        style="width: 100%; padding: 10px 12px; border: 1px solid var(--ds-border); border-radius: 6px; margin-bottom: 12px; font-size: var(--fs-14, 14px); box-sizing: border-box; background: var(--ds-surface); color: var(--ds-text-primary);">
                         <option value="keboola">Keboola</option>
                         <option value="bigquery">BigQuery</option>
                     </select>
@@ -108,23 +108,23 @@
                     </div>
 
                     <div id="keboola-fields">
-                        <label style="display: block; margin-bottom: 4px; font-size: 14px; font-weight: 500;">Keboola URL</label>
+                        <label style="display: block; margin-bottom: 4px; font-size: var(--fs-14, 14px); font-weight: var(--fw-500, 500);">Keboola URL</label>
                         <input type="url" id="keboola-url" placeholder="https://connection.keboola.com"
-                            style="width: 100%; padding: 10px 12px; border: 1px solid var(--ds-border); border-radius: 6px; margin-bottom: 12px; font-size: 14px; box-sizing: border-box; background: var(--ds-surface); color: var(--ds-text-primary);">
+                            style="width: 100%; padding: 10px 12px; border: 1px solid var(--ds-border); border-radius: 6px; margin-bottom: 12px; font-size: var(--fs-14, 14px); box-sizing: border-box; background: var(--ds-surface); color: var(--ds-text-primary);">
 
-                        <label style="display: block; margin-bottom: 4px; font-size: 14px; font-weight: 500;">Storage API Token</label>
+                        <label style="display: block; margin-bottom: 4px; font-size: var(--fs-14, 14px); font-weight: var(--fw-500, 500);">Storage API Token</label>
                         <input type="password" id="keboola-token" placeholder="Your Keboola storage token"
-                            style="width: 100%; padding: 10px 12px; border: 1px solid var(--ds-border); border-radius: 6px; margin-bottom: 16px; font-size: 14px; box-sizing: border-box; background: var(--ds-surface); color: var(--ds-text-primary);">
+                            style="width: 100%; padding: 10px 12px; border: 1px solid var(--ds-border); border-radius: 6px; margin-bottom: 16px; font-size: var(--fs-14, 14px); box-sizing: border-box; background: var(--ds-surface); color: var(--ds-text-primary);">
                     </div>
 
                     <div id="bigquery-fields" style="display: none;">
-                        <label style="display: block; margin-bottom: 4px; font-size: 14px; font-weight: 500;">GCP Project</label>
+                        <label style="display: block; margin-bottom: 4px; font-size: var(--fs-14, 14px); font-weight: var(--fw-500, 500);">GCP Project</label>
                         <input type="text" id="bq-project" placeholder="my-gcp-project"
-                            style="width: 100%; padding: 10px 12px; border: 1px solid var(--ds-border); border-radius: 6px; margin-bottom: 12px; font-size: 14px; box-sizing: border-box; background: var(--ds-surface); color: var(--ds-text-primary);">
+                            style="width: 100%; padding: 10px 12px; border: 1px solid var(--ds-border); border-radius: 6px; margin-bottom: 12px; font-size: var(--fs-14, 14px); box-sizing: border-box; background: var(--ds-surface); color: var(--ds-text-primary);">
 
-                        <label style="display: block; margin-bottom: 4px; font-size: 14px; font-weight: 500;">Location</label>
+                        <label style="display: block; margin-bottom: 4px; font-size: var(--fs-14, 14px); font-weight: var(--fw-500, 500);">Location</label>
                         <input type="text" id="bq-location" value="us" placeholder="us"
-                            style="width: 100%; padding: 10px 12px; border: 1px solid var(--ds-border); border-radius: 6px; margin-bottom: 16px; font-size: 14px; box-sizing: border-box; background: var(--ds-surface); color: var(--ds-text-primary);">
+                            style="width: 100%; padding: 10px 12px; border: 1px solid var(--ds-border); border-radius: 6px; margin-bottom: 16px; font-size: var(--fs-14, 14px); box-sizing: border-box; background: var(--ds-surface); color: var(--ds-text-primary);">
                     </div>
 
                     {{ ds.button('Configure Data Source', variant='primary',
@@ -139,14 +139,14 @@
 
             <!-- Step 3: Discover Tables -->
             <div id="step-3" style="display: none;">
-                <p style="font-size: 14px; color: var(--ds-text-muted); margin-bottom: 16px;">
+                <p style="font-size: var(--fs-14, 14px); color: var(--ds-text-muted); margin-bottom: 16px;">
                     Browse your data source and register the tables you want. Use "Select all" for the fast path.
                 </p>
                 {{ ds.button('Browse tables', variant='primary',
                              type='button', id='btn-discover',
                              klass='btn-block',
                              attrs='onclick="discoverTables()"') }}
-                <div id="discover-result" style="display: none; margin-top: 12px; padding: 12px; background: var(--ds-accent-success-bg); border-radius: 6px; font-size: 14px;"></div>
+                <div id="discover-result" style="display: none; margin-top: 12px; padding: 12px; background: var(--ds-accent-success-bg); border-radius: 6px; font-size: var(--fs-14, 14px);"></div>
                 {{ ds.button('Continue', variant='primary',
                              type='button', id='btn-next-sync',
                              klass='btn-block',
@@ -159,7 +159,7 @@
 
             <!-- Step 4: First Sync & Done -->
             <div id="step-4" style="display: none;">
-                <p style="font-size: 14px; color: var(--ds-text-muted); margin-bottom: 16px;">
+                <p style="font-size: var(--fs-14, 14px); color: var(--ds-text-muted); margin-bottom: 16px;">
                     Start the first data sync and go to {{ _home_word }}.
                 </p>
                 {{ ds.button('Start First Sync', variant='primary',

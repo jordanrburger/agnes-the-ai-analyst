@@ -1,11 +1,12 @@
 import { useRouter } from '@tanstack/react-router'
-import type { AnchorHTMLAttributes, MouseEvent, ReactNode } from 'react'
+import type { AnchorHTMLAttributes, MouseEvent, ReactNode, Ref } from 'react'
 import type { RouterContext } from '../router'
 import { leavesShell } from '../routePattern'
 
 export type AppLinkProps = Omit<AnchorHTMLAttributes<HTMLAnchorElement>, 'href' | 'children'> & {
   href: string
   children: ReactNode
+  ref?: Ref<HTMLAnchorElement>
 }
 
 export function AppLink({ href, children, onClick: onClickProp, ...rest }: AppLinkProps) {

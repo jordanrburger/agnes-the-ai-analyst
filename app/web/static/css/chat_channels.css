@@ -43,14 +43,14 @@
 
 .cc-eyebrow {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--fs-12, 12px);
   color: var(--ds-text-muted);
 }
 
 .cc-title {
   margin: 2px 0 0;
-  font-size: 18px;
-  font-weight: 600;
+  font-size: var(--fs-18, 18px);
+  font-weight: var(--fw-600, 600);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -60,7 +60,7 @@
   flex: 0 0 auto;
   margin: 0;
   padding: 10px 24px;
-  font-size: 13px;
+  font-size: var(--fs-13, 13px);
   border-bottom: 1px solid var(--ds-accent-warn-line);
   background: var(--ds-accent-warn-bg);
   color: var(--ds-accent-warn-ink);
@@ -89,8 +89,8 @@
 
 .cc-threads-title {
   margin: 0 0 8px;
-  font-size: 12px;
-  font-weight: 600;
+  font-size: var(--fs-12, 12px);
+  font-weight: var(--fw-600, 600);
   color: var(--ds-text-muted);
 }
 
@@ -106,7 +106,7 @@
   min-width: 0;
   padding: 6px 8px;
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-13, 13px);
   color: var(--ds-text-primary);
   background: var(--ds-surface);
   border: 1px solid var(--ds-border);
@@ -130,7 +130,7 @@
   padding: 8px 10px;
   text-align: left;
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-13, 13px);
   color: var(--ds-text-secondary);
   background: transparent;
   border: 0;
@@ -150,7 +150,7 @@
 .cc-thread-row[aria-current="true"] {
   color: var(--ds-state-selected-ink);
   background: var(--ds-state-selected-bg);
-  font-weight: 600;
+  font-weight: var(--fw-600, 600);
 }
 
 .cc-thread-label {
@@ -173,7 +173,7 @@
   margin: 12px 0 4px;
   padding: 4px 10px;
   font: inherit;
-  font-size: 12px;
+  font-size: var(--fs-12, 12px);
   color: var(--ds-text-muted);
   background: transparent;
   border: 0;
@@ -205,8 +205,8 @@
 
 .cc-thread-title {
   margin: 0;
-  font-size: 15px;
-  font-weight: 600;
+  font-size: var(--fs-15, 15px);
+  font-weight: var(--fw-600, 600);
 }
 
 .cc-thread-actions,
@@ -224,7 +224,7 @@
   margin: 48px auto;
   max-width: 420px;
   text-align: center;
-  font-size: 14px;
+  font-size: var(--fs-14, 14px);
   color: var(--ds-text-secondary);
 }
 
@@ -285,8 +285,8 @@
   gap: 10px;
   list-style: none;
   color: var(--ds-primary);
-  font-size: 12px;
-  font-weight: 600;
+  font-size: var(--fs-12, 12px);
+  font-weight: var(--fw-600, 600);
 }
 
 .cc-new-divider::before,
@@ -301,12 +301,12 @@
   display: flex;
   align-items: baseline;
   gap: 8px;
-  font-size: 12px;
+  font-size: var(--fs-12, 12px);
   color: var(--ds-text-muted);
 }
 
 .cc-msg-author {
-  font-weight: 600;
+  font-weight: var(--fw-600, 600);
   color: var(--ds-text-secondary);
 }
 
@@ -315,7 +315,7 @@
 }
 
 .cc-msg-body {
-  font-size: 14px;
+  font-size: var(--fs-14, 14px);
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
@@ -345,7 +345,7 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font-family: var(--ds-font-mono);
-  font-size: 12.5px;
+  font-size: var(--fs-12-5, 12.5px);
   background: var(--ds-code-bg);
   color: var(--ds-code-ink);
   border-radius: var(--ds-radius-sm);
@@ -366,7 +366,7 @@
 
 .cc-msg.is-system {
   align-items: center;
-  font-size: 12.5px;
+  font-size: var(--fs-12-5, 12.5px);
   color: var(--ds-text-muted);
 }
 
@@ -376,7 +376,7 @@
 
 .cc-unread-gap {
   margin: 0 auto 12px;
-  font-size: 12.5px;
+  font-size: var(--fs-12-5, 12.5px);
   color: var(--ds-text-muted);
   text-align: center;
 }
@@ -388,7 +388,7 @@
   gap: 10px;
   margin: 0 24px 8px;
   padding: 8px 12px;
-  font-size: 13px;
+  font-size: var(--fs-13, 13px);
   color: var(--ds-accent-info-ink);
   background: var(--ds-accent-info-bg);
   border: 1px solid var(--ds-accent-info-line);
@@ -399,7 +399,7 @@
   flex: 0 0 auto;
   margin: 0 24px 8px;
   padding: 8px 12px;
-  font-size: 13px;
+  font-size: var(--fs-13, 13px);
   color: var(--ds-accent-danger-ink);
   background: var(--ds-accent-danger-bg);
   border: 1px solid var(--ds-accent-danger-line);
@@ -440,7 +440,7 @@
   box-sizing: border-box;
   padding: 8px 0;
   font: inherit;
-  font-size: 14px;
+  font-size: var(--fs-14, 14px);
   line-height: 20px;
   color: var(--ds-text-primary);
   background: transparent;
@@ -465,7 +465,7 @@
 
 .cc-help {
   margin: 6px 0 0 16px;
-  font-size: 12px;
+  font-size: var(--fs-12, 12px);
   color: var(--ds-text-muted);
   opacity: 0.8;
 }
@@ -532,7 +532,7 @@
   background: var(--ds-surface);
   color: var(--ds-text-secondary);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--fs-12, 12px);
   cursor: pointer;
 }
 
@@ -562,8 +562,8 @@
   border: 1px solid var(--ds-surface);
   background: var(--ds-surface-sunken);
   color: var(--ds-text-secondary);
-  font-size: 9px;
-  font-weight: 600;
+  font-size: var(--fs-9, 9px);
+  font-weight: var(--fw-600, 600);
   line-height: 1;
 }
 
@@ -600,7 +600,7 @@
   align-items: center;
   gap: 8px;
   padding: 6px 4px;
-  font-size: 13px;
+  font-size: var(--fs-13, 13px);
 }
 
 .cc-members-text {
@@ -610,13 +610,13 @@
 }
 
 .cc-members-name {
-  font-weight: 600;
+  font-weight: var(--fw-600, 600);
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .cc-members-detail {
-  font-size: 12px;
+  font-size: var(--fs-12, 12px);
   color: var(--ds-text-muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -625,7 +625,7 @@
 .cc-members-add {
   display: block;
   padding: 6px 4px 2px;
-  font-size: 13px;
+  font-size: var(--fs-13, 13px);
   color: var(--ds-primary);
 }
 
@@ -646,7 +646,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 14px;
+  font-size: var(--fs-14, 14px);
   color: var(--ds-text-primary);
 }
 
@@ -656,21 +656,21 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 13px;
+  font-size: var(--fs-13, 13px);
   color: var(--ds-text-muted);
 }
 
 .cc-menu-type {
   flex: 0 0 auto;
   margin-left: auto;
-  font-size: 12px;
+  font-size: var(--fs-12, 12px);
   color: var(--ds-text-muted);
 }
 
 .cc-mention {
   padding: 0 4px;
   border-radius: 4px;
-  font-weight: 600;
+  font-weight: var(--fw-600, 600);
 }
 
 .cc-mention.is-person {
@@ -697,5 +697,5 @@
   background: var(--ds-surface);
   color: var(--ds-text-primary);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-13, 13px);
 }

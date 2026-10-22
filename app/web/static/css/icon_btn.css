@@ -2,7 +2,7 @@
    `.primary`/`.danger` tinted-outline variants) — shared component. */
 .icon-btn {
     background: transparent; border: 1px solid var(--ds-border); border-radius: 6px;
-    padding: 5px 10px; font-size: 12px; cursor: pointer;
+    padding: 5px 10px; font-size: var(--fs-12, 12px); cursor: pointer;
     color: var(--ds-text-secondary); transition: all 0.15s;
     text-decoration: none; line-height: 1.4; white-space: nowrap;
 }

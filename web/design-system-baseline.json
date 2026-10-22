@@ -368,9 +368,7 @@
     "src/routes/admin/ontology.tsx": {
       "a": 1
     },
-    "src/routes/admin/semantic-layer.tsx": {
-      "a": 2
-    },
+    "src/routes/admin/semantic-layer.tsx": {},
     "src/routes/admin/semantic-sources.tsx": {
       "a": 1
     },
@@ -383,9 +381,7 @@
     "src/routes/admin/sync.tsx": {
       "a": 1
     },
-    "src/routes/admin/tables.tsx": {
-      "a": 1
-    },
+    "src/routes/admin/tables.tsx": {},
     "src/routes/admin/users.tsx": {
       "a": 3
     },

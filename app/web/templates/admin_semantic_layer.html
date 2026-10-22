@@ -24,18 +24,18 @@
 
   .sl-empty {
     text-align: center; padding: 28px 20px;
-    font-size: 13px; color: var(--ds-text-secondary);
+    font-size: var(--fs-13, 13px); color: var(--ds-text-secondary);
     background: var(--ds-surface);
     border: 1px solid var(--ds-border);
     border-radius: 10px;
   }
   .sl-empty a { color: var(--ds-primary); }
-  .sl-note { margin: 8px 0 0; font-size: 13px; color: var(--ds-text-muted); line-height: 1.5; }
-  .sl-mono { font-family: var(--font-mono, ui-monospace, monospace); font-size: 11px; }
+  .sl-note { margin: 8px 0 0; font-size: var(--fs-13, 13px); color: var(--ds-text-muted); line-height: 1.5; }
+  .sl-mono { font-family: var(--font-mono, ui-monospace, monospace); font-size: var(--fs-11, 11px); }
 
-  .sl-source-name { font-weight: 600; color: var(--ds-text-primary); }
+  .sl-source-name { font-weight: var(--fw-600, 600); color: var(--ds-text-primary); }
   .sl-source-detail {
-    font-size: 11px; color: var(--ds-text-secondary);
+    font-size: var(--fs-11, 11px); color: var(--ds-text-secondary);
     font-family: var(--font-mono, ui-monospace, monospace);
   }
 
@@ -44,7 +44,7 @@
      type in this build), and dressing it like one would invent work. */
   .sl-badge {
     display: inline-block; min-width: 64px; text-align: center;
-    font-size: 11px; font-weight: 600; letter-spacing: 0.02em;
+    font-size: var(--fs-11, 11px); font-weight: var(--fw-600, 600); letter-spacing: 0.02em;
     padding: 2px 8px; border-radius: 6px;
     border: 1px solid transparent;
   }
@@ -61,22 +61,22 @@
   .sl-cell:focus-visible { outline: 2px solid var(--ds-primary); outline-offset: 2px; border-radius: 6px; }
 
   .sl-detail { display: grid; gap: 8px; padding: 4px 0 8px; }
-  .sl-detail-title { font-size: 12px; font-weight: 600; color: var(--ds-text-primary); }
-  .sl-detail-body { font-size: 12px; color: var(--ds-text-secondary); line-height: 1.5; }
+  .sl-detail-title { font-size: var(--fs-12, 12px); font-weight: var(--fw-600, 600); color: var(--ds-text-primary); }
+  .sl-detail-body { font-size: var(--fs-12, 12px); color: var(--ds-text-secondary); line-height: 1.5; }
   .sl-detail-raw {
     font-family: var(--font-mono, ui-monospace, monospace);
-    font-size: 11px; color: var(--ds-text-secondary);
+    font-size: var(--fs-11, 11px); color: var(--ds-text-secondary);
     background: var(--ds-surface); border: 1px solid var(--ds-border);
     border-radius: 8px; padding: 8px 10px; margin: 0;
     white-space: pre-wrap; word-break: break-word; max-height: 320px; overflow: auto;
   }
-  .sl-detail-action a { color: var(--ds-primary); font-size: 12px; font-weight: 600; }
+  .sl-detail-action a { color: var(--ds-primary); font-size: var(--fs-12, 12px); font-weight: var(--fw-600, 600); }
 
   /* Tagging form — the one input the report cannot derive. */
   .sl-tagform { display: grid; gap: 10px; max-width: 720px; }
-  .sl-tagform label { font-size: 12px; font-weight: 600; color: var(--ds-text-primary); }
+  .sl-tagform label { font-size: var(--fs-12, 12px); font-weight: var(--fw-600, 600); color: var(--ds-text-primary); }
   .sl-tagform select, .sl-tagform input {
-    width: 100%; padding: 7px 10px; font-size: 13px;
+    width: 100%; padding: 7px 10px; font-size: var(--fs-13, 13px);
     color: var(--ds-text-primary); background: var(--ds-surface);
     border: 1px solid var(--ds-border); border-radius: 8px;
   }
@@ -85,24 +85,24 @@
 
   /* Feedback queue — the report list + its inline resolve form. */
   .sl-fb-filter { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; }
-  .sl-fb-filter label { font-size: 12px; font-weight: 600; color: var(--ds-text-primary); }
+  .sl-fb-filter label { font-size: var(--fs-12, 12px); font-weight: var(--fw-600, 600); color: var(--ds-text-primary); }
   .sl-fb-filter select {
-    padding: 6px 10px; font-size: 13px;
+    padding: 6px 10px; font-size: var(--fs-13, 13px);
     color: var(--ds-text-primary); background: var(--ds-surface);
     border: 1px solid var(--ds-border); border-radius: 8px;
   }
-  .sl-fb-when { font-size: 11px; color: var(--ds-text-secondary); white-space: nowrap; }
-  .sl-fb-who { font-size: 12px; color: var(--ds-text-secondary); word-break: break-word; }
+  .sl-fb-when { font-size: var(--fs-11, 11px); color: var(--ds-text-secondary); white-space: nowrap; }
+  .sl-fb-who { font-size: var(--fs-12, 12px); color: var(--ds-text-secondary); word-break: break-word; }
   .sl-fb-question { color: var(--ds-text-primary); }
   .sl-fb-context { display: grid; gap: 2px; margin-top: 4px; }
   .sl-fb-context span {
-    font-size: 11px; color: var(--ds-text-secondary);
+    font-size: var(--fs-11, 11px); color: var(--ds-text-secondary);
     font-family: var(--font-mono, ui-monospace, monospace);
     white-space: pre-wrap; word-break: break-word;
   }
   .sl-fb-resolveform { display: grid; gap: 8px; padding: 4px 0 8px; max-width: 720px; }
   .sl-fb-resolveform input {
-    width: 100%; padding: 7px 10px; font-size: 13px;
+    width: 100%; padding: 7px 10px; font-size: var(--fs-13, 13px);
     color: var(--ds-text-primary); background: var(--ds-surface);
     border: 1px solid var(--ds-border); border-radius: 8px;
   }
@@ -110,7 +110,7 @@
 
   .sl-placeholder {
     padding: 28px 20px; text-align: center;
-    font-size: 13px; color: var(--ds-text-secondary);
+    font-size: var(--fs-13, 13px); color: var(--ds-text-secondary);
     background: var(--ds-surface);
     border: 1px dashed var(--ds-border);
     border-radius: 10px;
@@ -120,7 +120,7 @@
   .sl-toast {
     position: fixed; bottom: 24px; right: 24px;
     padding: 10px 16px; border-radius: 8px;
-    font-size: 13px; font-weight: 500;
+    font-size: var(--fs-13, 13px); font-weight: var(--fw-500, 500);
     box-shadow: 0 4px 12px var(--ds-shadow, rgba(0, 0, 0, 0.12));
     z-index: 9999; display: none; align-items: center; gap: 8px; max-width: 520px;
     /* Failure text is the whole point of the toast — readable and

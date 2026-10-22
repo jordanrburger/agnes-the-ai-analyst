@@ -13,15 +13,15 @@
 
 .tmap-title {
   font-family: var(--ds-font);
-  font-size: 1.0625rem;
-  font-weight: 600;
+  font-size: var(--fs-17, 1.0625rem);
+  font-weight: var(--fw-600, 600);
   color: var(--ds-text-primary);
   margin: 0 0 0.25rem;
 }
 
 .tmap-sub,
 .tmap-empty {
-  font-size: 0.8125rem;
+  font-size: var(--fs-13, 0.8125rem);
   line-height: 1.5;
   color: var(--ds-text-muted);
   margin: 0;
@@ -70,13 +70,13 @@ a.tmap-chip:focus-visible {
 
 .tmap-count {
   font-variant-numeric: tabular-nums;
-  font-weight: 600;
-  font-size: 0.9375rem;
+  font-weight: var(--fw-600, 600);
+  font-size: var(--fs-15, 0.9375rem);
   color: var(--ds-text-primary);
 }
 
 .tmap-type {
-  font-size: 0.8125rem;
+  font-size: var(--fs-13, 0.8125rem);
   color: var(--ds-text-secondary);
   text-transform: lowercase;
 }

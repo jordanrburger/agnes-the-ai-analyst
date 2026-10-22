@@ -242,7 +242,7 @@ function NumberControl({ item, id, value, disabled, placeholder, onChange }: Con
   return (
     <div className="settings__control-stack settings__number">
       {forever && (
-        <ToggleGroup
+        <Segmented
           type="single"
           size="small"
           aria-label={item.label}
@@ -255,16 +255,16 @@ function NumberControl({ item, id, value, disabled, placeholder, onChange }: Con
             onChange({ value: Number(next) })
           }}
         >
-          <ToggleGroup.Item value="0">Forever</ToggleGroup.Item>
+          <Segmented.Item value="0">Forever</Segmented.Item>
           {presets.map((p) => (
-            <ToggleGroup.Item key={p.days} value={String(p.days)}>
+            <Segmented.Item key={p.days} value={String(p.days)}>
               {p.label}
-            </ToggleGroup.Item>
+            </Segmented.Item>
           ))}
-          <ToggleGroup.Item value="custom">
+          <Segmented.Item value="custom">
             {presets.length ? 'Other…' : 'Delete after…'}
-          </ToggleGroup.Item>
-        </ToggleGroup>
+          </Segmented.Item>
+        </Segmented>
       )}
       {showInput && (
         <TextInput
@@ -665,7 +665,7 @@ function Control(props: ControlProps) {
   }
   if (control === 'seg') {
     return (
-      <ToggleGroup
+      <Segmented
         type="single"
         size="small"
         aria-label={item.label}
@@ -674,11 +674,11 @@ function Control(props: ControlProps) {
         onValueChange={(next: string) => next && onChange({ value: next })}
       >
         {(item.options ?? []).map((o) => (
-          <ToggleGroup.Item key={o.value} value={o.value}>
+          <Segmented.Item key={o.value} value={o.value}>
             {o.label}
-          </ToggleGroup.Item>
+          </Segmented.Item>
         ))}
-      </ToggleGroup>
+      </Segmented>
     )
   }
   if (control === 'swatches') {
@@ -1205,6 +1205,7 @@ export { AppLink } from './AppLink'
 import { AppLink } from './AppLink'
 import { PageSkeleton } from './PageSkeleton'
 import { SideNav, SideNavPage, SideNavSkeleton, type SideNavItem } from './SideNavPage'
+import { Segmented } from './Segmented'
 
 export interface AreaNavItem {
   id: string

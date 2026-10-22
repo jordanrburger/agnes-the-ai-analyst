@@ -1,5 +1,11 @@
 import { Button, ButtonInline, Tooltip, TooltipProvider } from '@keboola/design'
-import { InfoIcon, OctagonAlertIcon, TriangleAlertIcon, XIcon } from '@keboola/design/icons'
+import {
+  ChevronRight,
+  InfoIcon,
+  OctagonAlertIcon,
+  TriangleAlertIcon,
+  XIcon,
+} from '@keboola/design/icons'
 import { useLayoutEffect, useRef, type ReactNode } from 'react'
 
 export type NoteAction =
@@ -23,9 +29,16 @@ interface NoteBase {
   dismissLabel?: string
 }
 
+export interface NoteDetails {
+  summary: string
+  body: ReactNode
+}
+
 interface NoteBodyProps extends NoteBase {
   tone: 'warn' | 'neutral' | 'danger'
+  icon?: 'warn' | 'neutral' | 'danger'
   children: ReactNode
+  details?: NoteDetails
   action?: NoteAction
   actions?: NoteAction[]
   onDismiss?: () => void
@@ -34,6 +47,8 @@ interface NoteBodyProps extends NoteBase {
 
 interface NoteListProps extends NoteBase {
   tone?: never
+  icon?: never
+  details?: never
   items: NoteItem[]
   children?: ReactNode
   action?: never
@@ -189,18 +204,32 @@ function NoteList({ id, heading, dismissLabel, items, children }: NoteListProps)
   )
 }
 
+function Details({ details }: { details: NoteDetails }) {
+  return (
+    <details className="note__details">
+      <summary className="note__details-summary">
+        <ChevronRight className="note__details-chevron" aria-hidden size={14} />
+        {details.summary}
+      </summary>
+      <div className="note__details-body">{details.body}</div>
+    </details>
+  )
+}
+
 export function Note(props: NoteProps) {
   if (props.items) return props.items.length > 0 ? <NoteList {...props} /> : null
-  const { tone, id, heading, children, action, actions, onDismiss, dismissLabel } = props
-  const Icon = ICON[tone]
+  const { tone, icon, id, heading, children, details, action, actions, onDismiss, dismissLabel } =
+    props
+  const Icon = ICON[icon ?? tone]
   const fixes = actions ?? []
-  if (heading || fixes.length > 0 || onDismiss) {
+  if (heading || fixes.length > 0 || onDismiss || details) {
     return (
       <div className={`note note--${tone} note--stacked${heading ? ' note--headed' : ''}`} id={id}>
-        <Icon className="note__icon" aria-hidden="true" />
+        <Icon className="note__icon" data-icon={icon} aria-hidden="true" />
         <div className="note__body">
           {heading ? <p className="note__heading">{heading}</p> : null}
           <div className="note__content">{children}</div>
+          {details ? <Details details={details} /> : null}
           {fixes.length > 0 ? (
             <div className="note__actions">
               <FixButton action={fixes[0]!} />
@@ -220,7 +249,9 @@ export function Note(props: NoteProps) {
   }
   return (
     <div className={`note note--${tone}`} id={id}>
-      {tone === 'warn' ? <Icon className="note__icon" aria-hidden="true" /> : null}
+      {tone === 'warn' || icon ? (
+        <Icon className="note__icon" data-icon={icon} aria-hidden="true" />
+      ) : null}
       <div className="note__body">{children}</div>
       {action ? (
         <span className="note__end">

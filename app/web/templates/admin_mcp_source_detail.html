@@ -18,9 +18,9 @@
   .mcp-icon-slot--lg.mcp-icon-swatch img { width: 20px; height: 20px; }
   .mcp-icon-slot.mcp-mono {
     background: var(--ds-surface-dim); color: var(--ds-text-secondary);
-    font-weight: 700; font-size: 11px; letter-spacing: 0.02em;
+    font-weight: var(--fw-700, 700); font-size: var(--fs-11, 11px); letter-spacing: 0.02em;
   }
-  .mcp-icon-slot--card.mcp-mono, .mcp-icon-slot--lg.mcp-mono { font-size: 13px; }
+  .mcp-icon-slot--card.mcp-mono, .mcp-icon-slot--lg.mcp-mono { font-size: var(--fs-13, 13px); }
   .mcp-icon-slot.mcp-mono--data    { background: var(--ds-kind-data-soft);    color: var(--ds-kind-data); }
   .mcp-icon-slot.mcp-mono--plugin  { background: var(--ds-kind-plugin-soft);  color: var(--ds-kind-plugin); }
   .mcp-icon-slot.mcp-mono--memory  { background: var(--ds-kind-memory-soft);  color: var(--ds-kind-memory); }
@@ -30,7 +30,7 @@
   .mcp-icon-slot.mcp-mono--agent   { background: var(--ds-kind-agent-soft);   color: var(--ds-kind-agent); }
   .status-pill {
     display: inline-block; padding: 2px 8px; border-radius: 999px;
-    font-size: 11px; font-weight: 600; white-space: nowrap;
+    font-size: var(--fs-11, 11px); font-weight: var(--fw-600, 600); white-space: nowrap;
   }
   .status-connected  { background: var(--ds-accent-success-bg); color: var(--ds-accent-success-ink); }
   .status-needs-auth { background: var(--ds-accent-warn-bg);    color: var(--ds-accent-warn-ink); }
@@ -43,21 +43,21 @@
     display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
     margin: 10px 0 4px;
   }
-  .src-status-strip .status-pill { font-size: 12px; padding: 3px 10px; }
+  .src-status-strip .status-pill { font-size: var(--fs-12, 12px); padding: 3px 10px; }
   .src-status-fact {
-    font-size: 12.5px; color: var(--ds-text-muted);
+    font-size: var(--fs-12-5, 12.5px); color: var(--ds-text-muted);
     display: inline-flex; align-items: center; gap: 4px;
   }
   .src-status-sep { color: var(--ds-text-disabled); }
   .src-dup-note {
     display: inline-flex; align-items: center; gap: 4px;
-    font-size: 12px; color: var(--ds-accent-warn-ink);
+    font-size: var(--fs-12, 12px); color: var(--ds-accent-warn-ink);
   }
   .src-dup-note svg { width: 13px; height: 13px; }
   .src-status-detail[hidden] { display: none; }
   .src-status-detail {
     display: block; margin: 0 0 14px; padding: 8px 10px; border-radius: 8px;
-    font-size: 12px; line-height: 1.5;
+    font-size: var(--fs-12, 12px); line-height: 1.5;
     background: var(--ds-accent-warn-bg);
     border: 1px solid var(--ds-accent-warn-line);
     color: var(--ds-accent-warn-ink);
@@ -66,8 +66,8 @@
   .src-status-detail p + p { margin-top: 4px; }
 
   .src-group-label {
-    font-size: 11px; font-weight: 700; text-transform: uppercase;
-    letter-spacing: 0.04em; color: var(--ds-text-muted);
+    font-size: var(--fs-11, 11px); font-weight: var(--fw-700, 700); text-transform: var(--tt-label, uppercase);
+    letter-spacing: var(--ls-label, 0.04em); color: var(--ds-text-muted);
     margin: 28px 0 10px;
   }
   .src-group-label:first-of-type { margin-top: 4px; }
@@ -77,7 +77,7 @@
   .auth-stale[hidden] { display: none; }
   .auth-stale {
     display: block; margin-top: 8px; padding: 8px 10px; border-radius: 8px;
-    font-size: 12px; line-height: 1.5;
+    font-size: var(--fs-12, 12px); line-height: 1.5;
     background: var(--ds-accent-warn-bg);
     border: 1px solid var(--ds-accent-warn-line);
     color: var(--ds-accent-warn-ink);
@@ -87,7 +87,7 @@
     display: flex; justify-content: space-between; align-items: center;
     gap: 12px; margin-bottom: 18px; flex-wrap: wrap;
   }
-  .src-back { font-size: 12px; color: var(--ds-text-secondary); text-decoration: none; }
+  .src-back { font-size: var(--fs-12, 12px); color: var(--ds-text-secondary); text-decoration: none; }
   .src-back:hover { color: var(--ds-primary); }
 
   .src-card {
@@ -103,24 +103,24 @@
     border-bottom: 1px solid var(--ds-border);
     background: var(--ds-surface-dim);
   }
-  .src-card-head h3 { margin: 0; font-size: 14px; font-weight: 600; }
+  .src-card-head h3 { margin: 0; font-size: var(--fs-14, 14px); font-weight: var(--fw-600, 600); }
   .src-card-body { padding: 18px; }
 
   /* Config summary table */
-  .cfg-table { width: 100%; font-size: 13px; border-collapse: collapse; }
+  .cfg-table { width: 100%; font-size: var(--fs-13, 13px); border-collapse: collapse; }
   .cfg-table th {
     text-align: left; padding: 8px 12px;
-    font-weight: 500; color: var(--ds-text-secondary);
-    font-size: 12px; width: 180px; vertical-align: top;
+    font-weight: var(--fw-500, 500); color: var(--ds-text-secondary);
+    font-size: var(--fs-12, 12px); width: 180px; vertical-align: top;
   }
   .cfg-table td {
     padding: 8px 12px;
     color: var(--ds-text-primary);
-    font-size: 13px;
+    font-size: var(--fs-13, 13px);
   }
   .cfg-table td.mono {
     font-family: var(--font-mono, ui-monospace, monospace);
-    font-size: 12px;
+    font-size: var(--fs-12, 12px);
     word-break: break-all;
   }
   .cfg-table tr + tr th, .cfg-table tr + tr td {
@@ -129,8 +129,8 @@
 
   .transport-pill {
     display: inline-block; padding: 2px 8px; border-radius: 999px;
-    font-size: 11px; font-weight: 600;
-    text-transform: uppercase; letter-spacing: 0.4px;
+    font-size: var(--fs-11, 11px); font-weight: var(--fw-600, 600);
+    text-transform: var(--tt-label, uppercase); letter-spacing: var(--ls-label, 0.4px);
   }
   .transport-stdio { background: var(--ds-accent-info-bg);    color: var(--ds-accent-info-ink); }
   .transport-http  { background: var(--ds-accent-success-bg); color: var(--ds-accent-success-ink); }
@@ -138,8 +138,8 @@
 
   .mode-pill {
     display: inline-block; padding: 2px 8px; border-radius: 999px;
-    font-size: 11px; font-weight: 600;
-    text-transform: uppercase; letter-spacing: 0.4px;
+    font-size: var(--fs-11, 11px); font-weight: var(--fw-600, 600);
+    text-transform: var(--tt-label, uppercase); letter-spacing: var(--ls-label, 0.4px);
   }
   .mode-materialize { background: var(--ds-accent-success-bg); color: var(--ds-accent-success-ink); }
   .mode-passthrough { background: var(--ds-accent-info-bg);    color: var(--ds-accent-info-ink); }
@@ -149,10 +149,10 @@
   /* Edit form */
   .edit-form { display: none; }
   .edit-form.is-active { display: block; }
-  .edit-form label { display: block; font-size: 12px; font-weight: 500; color: var(--ds-text-secondary); margin: 10px 0 4px; }
+  .edit-form label { display: block; font-size: var(--fs-12, 12px); font-weight: var(--fw-500, 500); color: var(--ds-text-secondary); margin: 10px 0 4px; }
   .edit-form input[type="text"], .edit-form input[type="url"], .edit-form select, .edit-form textarea {
     width: 100%; padding: 8px 11px; border: 1px solid var(--ds-border);
-    border-radius: 6px; font-size: 13px; box-sizing: border-box;
+    border-radius: 6px; font-size: var(--fs-13, 13px); box-sizing: border-box;
     background: var(--ds-surface); color: var(--ds-text-primary);
     font-family: inherit;
   }
@@ -165,15 +165,15 @@
      cfg-table above stays bespoke — it's a key-value summary, not a data grid. */
   .tool-name {
     font-family: var(--font-mono, ui-monospace, monospace);
-    font-size: 12px; font-weight: 600;
+    font-size: var(--fs-12, 12px); font-weight: var(--fw-600, 600);
     color: var(--ds-text-primary);
   }
   .tool-desc {
-    margin-top: 4px; font-size: 12px; color: var(--ds-text-secondary);
+    margin-top: 4px; font-size: var(--fs-12, 12px); color: var(--ds-text-secondary);
     line-height: 1.4;
   }
   .tool-reason {
-    margin-top: 4px; font-size: 11px; color: var(--ds-text-muted);
+    margin-top: 4px; font-size: var(--fs-11, 11px); color: var(--ds-text-muted);
     font-style: italic;
   }
 
@@ -182,18 +182,18 @@
   }
   .mode-radio-group label {
     display: inline-flex; align-items: center; gap: 4px;
-    font-size: 12px; cursor: pointer;
+    font-size: var(--fs-12, 12px); cursor: pointer;
     color: var(--ds-text-secondary);
   }
   .mode-radio-group input[type="radio"] { margin: 0; cursor: pointer; }
 
   .exposed-name-input {
-    width: 180px; padding: 4px 8px; font-size: 12px;
+    width: 180px; padding: 4px 8px; font-size: var(--fs-12, 12px);
     font-family: var(--font-mono, ui-monospace, monospace);
     border: 1px solid var(--ds-border); border-radius: 4px;
   }
   .schedule-input {
-    width: 140px; padding: 4px 8px; font-size: 12px;
+    width: 140px; padding: 4px 8px; font-size: var(--fs-12, 12px);
     font-family: var(--font-mono, ui-monospace, monospace);
     border: 1px solid var(--ds-border); border-radius: 4px;
   }
@@ -203,23 +203,23 @@
 
   .empty-row {
     text-align: center; padding: 32px 12px;
-    color: var(--ds-text-secondary); font-size: 13px;
+    color: var(--ds-text-secondary); font-size: var(--fs-13, 13px);
   }
 
   .test-result {
     margin-top: 10px; padding: 10px 12px; border-radius: 8px;
     font-family: var(--font-mono, ui-monospace, monospace);
-    font-size: 12px; display: none;
+    font-size: var(--fs-12, 12px); display: none;
   }
   .test-result.ok  { background: var(--ds-accent-success-bg); border: 1px solid var(--ds-accent-success-line); color: var(--ds-accent-success-ink); display: block; }
   .test-result.err { background: var(--ds-accent-danger-bg);  border: 1px solid var(--ds-accent-danger-line);  color: var(--ds-accent-danger-ink);  display: block; }
-  .last-check { margin-top: 14px; font-size: 13px; color: var(--ds-text-primary); }
-  .last-check h4 { margin: 0 0 6px; font-size: 13px; font-weight: 600; }
+  .last-check { margin-top: 14px; font-size: var(--fs-13, 13px); color: var(--ds-text-primary); }
+  .last-check h4 { margin: 0 0 6px; font-size: var(--fs-13, 13px); font-weight: var(--fw-600, 600); }
   .last-check p { margin: 2px 0; }
   .last-check .lc-muted { color: var(--ds-text-secondary); }
   .last-check .lc-ok { color: var(--ds-accent-success-ink); }
   .last-check .lc-failed { color: var(--ds-accent-danger-ink); }
-  .last-check .lc-message { font-family: var(--font-mono, ui-monospace, monospace); font-size: 12px; word-break: break-word; }
+  .last-check .lc-message { font-family: var(--font-mono, ui-monospace, monospace); font-size: var(--fs-12, 12px); word-break: break-word; }
 
   /* Toast */
   .toast-stack {
@@ -228,7 +228,7 @@
   }
   .toast {
     background: var(--ds-text-primary); color: var(--ds-text-inverse); padding: 10px 16px;
-    border-radius: 8px; font-size: 13px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.25);
+    border-radius: 8px; font-size: var(--fs-13, 13px); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.25);
     opacity: 0; transform: translateY(8px); transition: opacity 0.2s, transform 0.2s;
     pointer-events: auto; max-width: 380px;
   }
@@ -347,11 +347,11 @@
 
         <label for="edit-connect-hint">Connect hint</label>
         <textarea id="edit-connect-hint" autocomplete="off" placeholder="Generate a token in Settings → API, then paste it below."></textarea>
-        <div class="help" style="font-size:11px; color: var(--ds-text-muted); margin-top:4px;">Shown to analysts on the connect page for a per_user source — where to obtain their personal token. Markdown supported.</div>
+        <div class="help" style="font-size:var(--fs-11, 11px); color: var(--ds-text-muted); margin-top:4px;">Shown to analysts on the connect page for a per_user source — where to obtain their personal token. Markdown supported.</div>
 
         <label for="edit-env">Environment variables (KEY=VALUE per line)</label>
         <textarea id="edit-env" autocomplete="off" placeholder="CRM_API_URL=https://api.example.com&#10;REGION=eu"></textarea>
-        <div class="help" style="font-size:11px; color: var(--ds-text-muted); margin-top:4px;">Non-secret env vars passed to the stdio subprocess (KEY=VALUE per line).</div>
+        <div class="help" style="font-size:var(--fs-11, 11px); color: var(--ds-text-muted); margin-top:4px;">Non-secret env vars passed to the stdio subprocess (KEY=VALUE per line).</div>
 
         <label for="edit-auth-method">Auth method</label>
         <select id="edit-auth-method" class="ds-dropdown-native">
@@ -373,9 +373,9 @@
 
         <label for="edit-auth-secret-env" style="margin-top:16px;">Auth secret env var — Advanced (legacy)</label>
         <input id="edit-auth-secret-env" type="text" autocomplete="off">
-        <div class="help" style="font-size:11px; color: var(--ds-text-muted); margin-top:4px;">Advanced/legacy: names a host env var holding the secret. Prefer the vault — set the secret value below so no host env var is needed.</div>
+        <div class="help" style="font-size:var(--fs-11, 11px); color: var(--ds-text-muted); margin-top:4px;">Advanced/legacy: names a host env var holding the secret. Prefer the vault — set the secret value below so no host env var is needed.</div>
 
-        <label style="display:inline-flex; align-items:center; gap:6px; margin-top:14px; font-weight:500; color: var(--ds-text-primary);">
+        <label style="display:inline-flex; align-items:center; gap:6px; margin-top:14px; font-weight:var(--fw-500, 500); color: var(--ds-text-primary);">
           <input id="edit-enabled" type="checkbox"> Enabled
         </label>
 
@@ -407,14 +407,14 @@
   <div class="src-card" id="vault-secret-card" hidden>
     <div class="src-card-head">
       <h3>Vault secret</h3>
-      <span id="secret-status" style="font-size: 12px; color: var(--ds-text-secondary);">…</span>
+      <span id="secret-status" style="font-size: var(--fs-12, 12px); color: var(--ds-text-secondary);">…</span>
     </div>
     <div class="src-card-body">
-      <p style="margin: 0 0 12px; font-size: 13px; color: var(--ds-text-secondary);">
+      <p style="margin: 0 0 12px; font-size: var(--fs-13, 13px); color: var(--ds-text-secondary);">
         Store this source's secret encrypted at rest in the vault — no host env var needed.
         The value is write-only: it can be set, rotated, or cleared, but never read back.
       </p>
-      <p id="vault-peruser-note" hidden style="margin: 0 0 12px; font-size: 13px; color: var(--ds-text-secondary);">
+      <p id="vault-peruser-note" hidden style="margin: 0 0 12px; font-size: var(--fs-13, 13px); color: var(--ds-text-secondary);">
         This source is <strong>per_user</strong>-scoped, so an analyst's own call
         never borrows this secret — only their own connection (below) does. This
         one only backs runs with no signed-in caller, like scheduled tool discovery.
@@ -422,7 +422,7 @@
       <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
         <input id="set-vault-secret" type="password" autocomplete="new-password"
                placeholder="Enter secret value to set or rotate"
-               style="flex:1; min-width:240px; padding:8px 11px; border:1px solid var(--ds-border); border-radius:6px; font-size:13px; box-sizing:border-box;">
+               style="flex:1; min-width:240px; padding:8px 11px; border:1px solid var(--ds-border); border-radius:6px; font-size:var(--fs-13, 13px); box-sizing:border-box;">
         {{ ds.button('Set / rotate', variant='primary', id='set-secret-btn') }}
         {{ ds.button('Clear', variant='danger', id='clear-secret-btn') }}
       </div>
@@ -434,7 +434,7 @@
   <div class="src-card" id="peruser-card" hidden>
     <div class="src-card-head">
       <h3>Per-user secret coverage</h3>
-      <span id="peruser-count" style="font-size: 12px; color: var(--ds-text-secondary);"></span>
+      <span id="peruser-count" style="font-size: var(--fs-12, 12px); color: var(--ds-text-secondary);"></span>
     </div>
     <div class="src-card-body" style="padding:0;">
       <table class="ds-table" id="peruser-table">
@@ -460,10 +460,10 @@
   <div class="src-card" id="oauth-client-card" hidden>
     <div class="src-card-head">
       <h3>OAuth client</h3>
-      <span id="oauthclient-status" style="font-size: 12px; color: var(--ds-text-secondary);">…</span>
+      <span id="oauthclient-status" style="font-size: var(--fs-12, 12px); color: var(--ds-text-secondary);">…</span>
     </div>
     <div class="src-card-body">
-      <p style="margin: 0 0 12px; font-size: 13px; color: var(--ds-text-secondary);">
+      <p style="margin: 0 0 12px; font-size: var(--fs-13, 13px); color: var(--ds-text-secondary);">
         Register an OAuth client for this source's authorization server before
         any analyst can connect their own account. Auto-discovery (RFC 9728 +
         RFC 8414 + dynamic client registration) works for most servers; use
@@ -493,18 +493,18 @@
       </div>
       <div id="oauthclient-manual-form" style="display:none; margin-top: 12px; flex-direction:column; gap:8px; max-width: 480px;">
         <input id="oauthclient-manual-client-id" type="text" placeholder="Client ID"
-               style="padding:8px 11px; border:1px solid var(--ds-border); border-radius:6px; font-size:13px; box-sizing:border-box;">
+               style="padding:8px 11px; border:1px solid var(--ds-border); border-radius:6px; font-size:var(--fs-13, 13px); box-sizing:border-box;">
         <input id="oauthclient-manual-client-secret" type="password" autocomplete="new-password"
                placeholder="Client secret (leave blank for a public/PKCE-only client)"
-               style="padding:8px 11px; border:1px solid var(--ds-border); border-radius:6px; font-size:13px; box-sizing:border-box;">
+               style="padding:8px 11px; border:1px solid var(--ds-border); border-radius:6px; font-size:var(--fs-13, 13px); box-sizing:border-box;">
         <input id="oauthclient-manual-authz" type="text" placeholder="Authorization endpoint (https://…)"
-               style="padding:8px 11px; border:1px solid var(--ds-border); border-radius:6px; font-size:13px; box-sizing:border-box;">
+               style="padding:8px 11px; border:1px solid var(--ds-border); border-radius:6px; font-size:var(--fs-13, 13px); box-sizing:border-box;">
         <input id="oauthclient-manual-token" type="text" placeholder="Token endpoint (https://…)"
-               style="padding:8px 11px; border:1px solid var(--ds-border); border-radius:6px; font-size:13px; box-sizing:border-box;">
+               style="padding:8px 11px; border:1px solid var(--ds-border); border-radius:6px; font-size:var(--fs-13, 13px); box-sizing:border-box;">
         <input id="oauthclient-manual-issuer" type="text" placeholder="Issuer (optional — defaults to the authorization endpoint's origin)"
-               style="padding:8px 11px; border:1px solid var(--ds-border); border-radius:6px; font-size:13px; box-sizing:border-box;">
+               style="padding:8px 11px; border:1px solid var(--ds-border); border-radius:6px; font-size:var(--fs-13, 13px); box-sizing:border-box;">
         <input id="oauthclient-manual-scopes" type="text" placeholder="Scopes (optional, space-separated)"
-               style="padding:8px 11px; border:1px solid var(--ds-border); border-radius:6px; font-size:13px; box-sizing:border-box;">
+               style="padding:8px 11px; border:1px solid var(--ds-border); border-radius:6px; font-size:var(--fs-13, 13px); box-sizing:border-box;">
         {{ ds.button('Save manual client', variant='primary', id='oauthclient-manual-save-btn') }}
       </div>
       <div id="oauthclient-result" class="test-result"></div>
@@ -521,17 +521,17 @@
   <div class="src-card" id="my-connection-card" hidden>
     <div class="src-card-head">
       <h3>Your connection</h3>
-      <span id="myconn-status" style="font-size: 12px; color: var(--ds-text-secondary);">…</span>
+      <span id="myconn-status" style="font-size: var(--fs-12, 12px); color: var(--ds-text-secondary);">…</span>
     </div>
     <div class="src-card-body">
-      <p id="myconn-desc-secret" style="margin: 0 0 12px; font-size: 13px; color: var(--ds-text-secondary);">
+      <p id="myconn-desc-secret" style="margin: 0 0 12px; font-size: var(--fs-13, 13px); color: var(--ds-text-secondary);">
         This source is <strong>per_user</strong>-scoped: every analyst connects
         their own credential (yours is what Introspect / Test connection run
         under). Analysts do this on <a href="/settings/connections">Settings › Connections</a>;
         as an admin you can connect yours right here. Write-only — the value is
         never shown back.
       </p>
-      <p id="myconn-desc-oauth" style="display:none; margin: 0 0 12px; font-size: 13px; color: var(--ds-text-secondary);">
+      <p id="myconn-desc-oauth" style="display:none; margin: 0 0 12px; font-size: var(--fs-13, 13px); color: var(--ds-text-secondary);">
         This source is <strong>per_user</strong>-scoped and OAuth-authenticated:
         every analyst authorizes their own account in their browser (yours is
         what Introspect / Test connection run under). Analysts do this on
@@ -541,12 +541,12 @@
       <div id="myconn-secret-controls" style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
         <input id="myconn-token" type="password" autocomplete="new-password"
                placeholder="Paste your personal token for this source"
-               style="flex:1; min-width:240px; padding:8px 11px; border:1px solid var(--ds-border); border-radius:6px; font-size:13px; box-sizing:border-box;">
+               style="flex:1; min-width:240px; padding:8px 11px; border:1px solid var(--ds-border); border-radius:6px; font-size:var(--fs-13, 13px); box-sizing:border-box;">
         {{ ds.button('Save', variant='primary', id='myconn-save-btn') }}
         {{ ds.button('Test', variant='secondary', id='myconn-test-btn') }}
         {{ ds.button('Disconnect', variant='danger', id='myconn-clear-btn') }}
       </div>
-      <div id="myconn-oauth-noclient" style="display:none; font-size: 13px; color: var(--ds-accent-warn-ink);">
+      <div id="myconn-oauth-noclient" style="display:none; font-size: var(--fs-13, 13px); color: var(--ds-accent-warn-ink);">
         No OAuth client is registered for this source yet — register one above before connecting.
       </div>
       <div id="myconn-oauth-controls" style="display:none; gap:8px; align-items:center; flex-wrap:wrap;">
@@ -568,11 +568,11 @@
       </div>
     </div>
     <div class="src-card-body">
-      <p style="margin: 0 0 12px; font-size: 13px; color: var(--ds-text-secondary);">
+      <p style="margin: 0 0 12px; font-size: var(--fs-13, 13px); color: var(--ds-text-secondary);">
         Connect to the upstream MCP server, list its tools, and run the heuristic classifier.
         Pick a mode per tool, optionally override the exposed name, and click <strong>Save selected tools</strong>.
       </p>
-      <div id="discover-status" style="font-size: 12px; color: var(--ds-text-secondary); margin-bottom: 10px;"></div>
+      <div id="discover-status" style="font-size: var(--fs-12, 12px); color: var(--ds-text-secondary); margin-bottom: 10px;"></div>
       <div id="discover-body">
         <div class="empty-row">No tools discovered yet — click <strong>Introspect now</strong> to fetch them from the upstream server.</div>
       </div>
@@ -586,7 +586,7 @@
   <div class="src-card">
     <div class="src-card-head">
       <h3>Registered tools for this source</h3>
-      <span id="registered-count" style="font-size: 12px; color: var(--ds-text-secondary);"></span>
+      <span id="registered-count" style="font-size: var(--fs-12, 12px); color: var(--ds-text-secondary);"></span>
     </div>
     <div class="src-card-body" style="padding:0;">
       {# `data-table-wrap`: five columns of tool config plus a row of controls

@@ -5,7 +5,7 @@
        redesign opts into. */
     font-family: var(--ds-font);
     color: var(--ds-text-primary);
-    font-size: 15px;
+    font-size: var(--fs-15, 15px);
     line-height: 1.55;
 }
 .home-mock,
@@ -49,7 +49,7 @@
     border-radius: 50%;
     background: rgba(255, 255, 255, 0.14);
     color: white;
-    font-size: 18px;
+    font-size: var(--fs-18, 18px);
     line-height: 1;
     cursor: pointer;
     display: inline-flex;
@@ -69,7 +69,7 @@
     border-radius: 10px;
     background: var(--ds-border-light);
     color: var(--ds-text-secondary);
-    font-size: 13px;
+    font-size: var(--fs-13, 13px);
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -79,28 +79,28 @@
    (rendered via `ds.button`). The page-local bg/border/padding rules
    used to live here; the canonical .btn family supplies them now. */
 .home-mock .install-hero .eyebrow {
-    font-size: 11px;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.8px;
+    font-size: var(--fs-11, 11px);
+    font-weight: var(--fw-600, 600);
+    text-transform: var(--tt-label, uppercase);
+    letter-spacing: var(--ls-label, 0.8px);
     opacity: 0.85;
     margin-bottom: 10px;
 }
 .home-mock .install-hero h1 {
-    font-size: 30px;
-    font-weight: 600;
+    font-size: var(--fs-30, 30px);
+    font-weight: var(--fw-600, 600);
     letter-spacing: -0.4px;
     margin-bottom: 12px;
     line-height: 1.2;
     color: white;
 }
 .home-mock .install-hero .lead {
-    font-size: 15px;
+    font-size: var(--fs-15, 15px);
     opacity: 0.94;
     line-height: 1.6;
     margin-bottom: 22px;
 }
-.home-mock .install-hero .lead strong { font-weight: 600; }
+.home-mock .install-hero .lead strong { font-weight: var(--fw-600, 600); }
 
 /* ── Getting Started + Overview + Usage modes (added in PR #289) ───
    Three new content cards rendered between the install-hero and the
@@ -140,13 +140,13 @@
 
 .home-mock .home-overview > h2,
 .home-mock .home-usage > header h2 {
-    font-size: 18px;
-    font-weight: 600;
+    font-size: var(--fs-18, 18px);
+    font-weight: var(--fw-600, 600);
     margin: 0 0 6px;
     color: var(--ds-text-primary);
 }
 .home-mock .home-usage > header p {
-    font-size: 13px;
+    font-size: var(--fs-13, 13px);
     color: var(--ds-text-secondary);
     margin: 0 0 14px;
 }
@@ -161,7 +161,7 @@
     border-radius: 50%;
     background: transparent;
     color: var(--ds-text-muted);
-    font-size: 18px;
+    font-size: var(--fs-18, 18px);
     line-height: 1;
     cursor: pointer;
     display: inline-flex;
@@ -177,7 +177,7 @@
 
 
 .home-mock .home-overview-body {
-    font-size: 14px;
+    font-size: var(--fs-14, 14px);
     line-height: 1.6;
     color: var(--ds-text-primary);
 }
@@ -211,15 +211,15 @@
     border-color: var(--ds-primary);
     background: var(--ds-state-hover);
 }
-.home-mock .home-usage-item .ico { font-size: 20px; }
-.home-mock .home-usage-item strong { font-weight: 600; }
+.home-mock .home-usage-item .ico { font-size: var(--fs-20, 20px); }
+.home-mock .home-usage-item strong { font-weight: var(--fw-600, 600); }
 .home-mock .home-usage-item span {
-    font-size: 13px;
+    font-size: var(--fs-13, 13px);
     color: var(--ds-text-secondary);
     line-height: 1.5;
 }
 .home-mock .home-usage-foot {
-    font-size: 13px;
+    font-size: var(--fs-13, 13px);
     color: var(--ds-text-secondary);
     margin: 0;
 }
@@ -248,10 +248,10 @@
     box-shadow: 0 4px 12px color-mix(in srgb, var(--ds-primary) 14%, transparent);
     transform: translateY(-1px);
 }
-.home-mock .what-is-item .ico { font-size: 22px; margin-bottom: 8px; display: block; }
+.home-mock .what-is-item .ico { font-size: var(--fs-22, 22px); margin-bottom: 8px; display: block; }
 .home-mock .what-is-item .ttl {
-    font-size: 14px;
-    font-weight: 600;
+    font-size: var(--fs-14, 14px);
+    font-weight: var(--fw-600, 600);
     color: var(--ds-text-primary);
     margin-bottom: 4px;
     display: flex;
@@ -261,20 +261,20 @@
 }
 .home-mock .what-is-item .ttl .arrow {
     color: var(--ds-primary);
-    font-weight: 600;
+    font-weight: var(--fw-600, 600);
     transition: transform 0.15s ease;
 }
 .home-mock a.what-is-item:hover .ttl .arrow {
     transform: translateX(2px);
 }
 .home-mock .what-is-item .desc {
-    font-size: 13px;
+    font-size: var(--fs-13, 13px);
     color: var(--ds-text-secondary);
     line-height: 1.55;
 }
 
 .home-mock .look-around-lead {
-    font-size: 13px;
+    font-size: var(--fs-13, 13px);
     color: var(--ds-text-secondary);
     line-height: 1.55;
     margin: -4px 0 12px;
@@ -301,8 +301,8 @@
     background: transparent;
     border: none;
     color: rgba(255, 255, 255, 0.60);
-    font-size: 12px;
-    font-weight: 500;
+    font-size: var(--fs-12, 12px);
+    font-weight: var(--fw-500, 500);
     padding: 8px 14px;
     cursor: pointer;
     border-bottom: 2px solid transparent;
@@ -318,12 +318,12 @@
    so we need an explicit override to actually hide the inactive tab panel. */
 .home-mock .install-cmd[hidden] { display: none; }
 .home-mock .install-block .label {
-    font-size: 11px;
-    text-transform: uppercase;
-    letter-spacing: 0.6px;
+    font-size: var(--fs-11, 11px);
+    text-transform: var(--tt-label, uppercase);
+    letter-spacing: var(--ls-label, 0.6px);
     opacity: 0.78;
     margin-bottom: 10px;
-    font-weight: 600;
+    font-weight: var(--fw-600, 600);
 }
 .home-mock .install-cmd {
     background: #0F172A;
@@ -331,7 +331,7 @@
     border-radius: 8px;
     padding: 14px 18px;
     font-family: var(--ds-font-mono);
-    font-size: 13.5px;
+    font-size: var(--fs-13-5, 13.5px);
     color: #FBBF24;
     display: flex;
     align-items: flex-start;
@@ -345,15 +345,15 @@
     border: 1px solid rgba(255, 255, 255, 0.18);
     padding: 7px 14px;
     border-radius: 6px;
-    font-size: 12px;
+    font-size: var(--fs-12, 12px);
     cursor: pointer;
-    font-weight: 500;
+    font-weight: var(--fw-500, 500);
     flex-shrink: 0;
 }
 .home-mock .install-cmd .copy-btn:hover { background: rgba(255, 255, 255, 0.18); }
 
 .home-mock .install-note {
-    font-size: 12.5px;
+    font-size: var(--fs-12-5, 12.5px);
     color: rgba(255, 255, 255, 0.85);
     margin-top: 12px;
     line-height: 1.55;
@@ -378,7 +378,7 @@
     padding: 1px 6px;
     border-radius: 4px;
     font-family: var(--ds-font-mono);
-    font-size: 11.5px;
+    font-size: var(--fs-11-5, 11.5px);
 }
 /* Links inside the blue install-hero need a non-blue color — the default
    `<a>` style elsewhere on /home renders as `var(--ds-primary)` blue,
@@ -398,10 +398,10 @@
 }
 
 .home-mock .section-label {
-    font-size: 11px;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.6px;
+    font-size: var(--fs-11, 11px);
+    font-weight: var(--fw-600, 600);
+    text-transform: var(--tt-label, uppercase);
+    letter-spacing: var(--ls-label, 0.6px);
     color: var(--ds-text-secondary);
     margin: 30px 0 12px;
 }
@@ -418,15 +418,15 @@
     border-radius: var(--ds-radius-card);
     padding: 22px;
 }
-.home-mock .card h3 { font-size: 14px; font-weight: 600; margin-bottom: 6px; }
-.home-mock .card p { font-size: 13px; color: var(--ds-text-secondary); line-height: 1.55; margin-bottom: 12px; }
+.home-mock .card h3 { font-size: var(--fs-14, 14px); font-weight: var(--fw-600, 600); margin-bottom: 6px; }
+.home-mock .card p { font-size: var(--fs-13, 13px); color: var(--ds-text-secondary); line-height: 1.55; margin-bottom: 12px; }
 .home-mock .card-list { list-style: none; padding: 0; margin: 0; }
 .home-mock .card-list li {
     display: flex;
     align-items: flex-start;
     gap: 10px;
     padding: 8px 0;
-    font-size: 13px;
+    font-size: var(--fs-13, 13px);
     border-bottom: 1px solid var(--ds-border-light);
 }
 .home-mock .card-list li:last-child { border-bottom: none; }
@@ -437,13 +437,13 @@
     color: var(--ds-primary);
     flex-shrink: 0;
     display: flex; align-items: center; justify-content: center;
-    font-weight: 700; font-size: 11px;
+    font-weight: var(--fw-700, 700); font-size: var(--fs-11, 11px);
 }
 .home-mock .card-list .step-text { flex: 1; line-height: 1.55; }
 .home-mock .card-list .step-text strong { display: block; margin-bottom: 2px; }
 .home-mock .card-list .step-text code {
     font-family: var(--ds-font-mono);
-    font-size: 11.5px;
+    font-size: var(--fs-11-5, 11.5px);
     background: var(--ds-border-light);
     padding: 1px 5px;
     border-radius: 3px;
@@ -469,29 +469,29 @@
     background: var(--ds-state-hover);
 }
 .home-mock .explore-item .ico {
-    font-size: 22px;
+    font-size: var(--fs-22, 22px);
     flex-shrink: 0;
     width: 28px;
     text-align: center;
 }
 .home-mock .explore-item .explore-text {
     flex: 1;
-    font-size: 13px;
+    font-size: var(--fs-13, 13px);
     color: var(--ds-text-secondary);
     line-height: 1.45;
 }
 .home-mock .explore-item .explore-text strong {
     display: block;
     color: var(--ds-text-primary);
-    font-size: 13.5px;
-    font-weight: 600;
+    font-size: var(--fs-13-5, 13.5px);
+    font-weight: var(--fw-600, 600);
     margin-bottom: 2px;
 }
 .home-mock .explore-item .arrow {
     color: var(--ds-primary);
-    font-size: 16px;
+    font-size: var(--fs-16, 16px);
     flex-shrink: 0;
-    font-weight: 600;
+    font-weight: var(--fw-600, 600);
 }
 
 .home-mock .advanced-pointer {
@@ -513,32 +513,32 @@
     border-color: var(--ds-primary);
 }
 .home-mock .advanced-pointer .ico {
-    font-size: 22px;
+    font-size: var(--fs-22, 22px);
     flex-shrink: 0;
     line-height: 1;
 }
 .home-mock .advanced-pointer-text {
     flex: 1;
-    font-size: 13px;
+    font-size: var(--fs-13, 13px);
     color: var(--ds-text-secondary);
     line-height: 1.55;
 }
 .home-mock .advanced-pointer-text strong {
     display: block;
     color: var(--ds-text-primary);
-    font-size: 14px;
-    font-weight: 600;
+    font-size: var(--fs-14, 14px);
+    font-weight: var(--fw-600, 600);
     margin-bottom: 2px;
 }
 .home-mock .advanced-pointer .arrow {
     color: var(--ds-primary);
-    font-size: 16px;
-    font-weight: 600;
+    font-size: var(--fs-16, 16px);
+    font-weight: var(--fw-600, 600);
     flex-shrink: 0;
 }
 
 .home-mock .setup-cta-lead {
-    font-size: 13px;
+    font-size: var(--fs-13, 13px);
     color: rgba(255, 255, 255, 0.82);
     margin-bottom: 14px;
     line-height: 1.55;
@@ -548,7 +548,7 @@
     padding: 1px 6px;
     border-radius: 4px;
     font-family: var(--ds-font-mono);
-    font-size: 11.5px;
+    font-size: var(--fs-11-5, 11.5px);
 }
 .home-mock .setup-cta-row {
     display: flex;
@@ -558,8 +558,8 @@
 }
 .home-mock .btn-setup-primary {
     font-family: inherit;
-    font-size: 13px;
-    font-weight: 600;
+    font-size: var(--fs-13, 13px);
+    font-weight: var(--fw-600, 600);
     background: var(--ds-hero-cta-bg);
     color: var(--ds-hero-cta-fg);
     border: 1px solid var(--ds-hero-cta-bg);
@@ -586,7 +586,7 @@
     flex-wrap: wrap;
 }
 .home-mock .setup-cta-hint {
-    font-size: 12px;
+    font-size: var(--fs-12, 12px);
     color: rgba(255, 255, 255, 0.65);
 }
 .home-mock details.manual-fallback {
@@ -597,7 +597,7 @@
 .home-mock details.manual-fallback > summary {
     cursor: pointer;
     list-style: none;
-    font-size: 12.5px;
+    font-size: var(--fs-12-5, 12.5px);
     color: rgba(255, 255, 255, 0.78);
     padding: 4px 0;
     user-select: none;
@@ -618,7 +618,7 @@
     border-radius: 8px;
     padding: 14px 16px;
     font-family: var(--ds-font-mono);
-    font-size: 12.5px;
+    font-size: var(--fs-12-5, 12.5px);
     line-height: 1.55;
     overflow-x: auto;
     white-space: pre-wrap;
@@ -640,7 +640,7 @@
    inline install steps inside the blue hero. */
 .home-mock .self-mark {
     margin-top: 16px;
-    font-size: 13px;
+    font-size: var(--fs-13, 13px);
     color: rgba(255, 255, 255, 0.85);
 }
 .home-mock .self-mark button {
@@ -649,8 +649,8 @@
     border: 1px solid rgba(255, 255, 255, 0.30);
     padding: 6px 12px;
     border-radius: 6px;
-    font-size: 12px;
-    font-weight: 500;
+    font-size: var(--fs-12, 12px);
+    font-weight: var(--fw-500, 500);
     cursor: pointer;
     margin-left: 6px;
 }
@@ -668,18 +668,18 @@
     border: 1px solid rgba(255, 255, 255, 0.18);
     border-radius: 10px;
     color: rgba(255, 255, 255, 0.92);
-    font-size: 13px;
+    font-size: var(--fs-13, 13px);
     line-height: 1.55;
     display: flex;
     align-items: flex-start;
     gap: 10px;
 }
 .home-mock .install-done .check {
-    font-size: 16px;
+    font-size: var(--fs-16, 16px);
     line-height: 1.3;
     flex-shrink: 0;
 }
-.home-mock .install-done strong { font-weight: 600; color: white; }
+.home-mock .install-done strong { font-weight: var(--fw-600, 600); color: white; }
 
 /* News perex (admin-edited) — bottom of /home.
    Keeps the styling within the admin-defined class vocabulary
@@ -703,22 +703,22 @@
     border-bottom: 1px solid #A7F3D0;
 }
 .home-mock .home-news-head h2 {
-    font-size: 14px;
-    font-weight: 600;
+    font-size: var(--fs-14, 14px);
+    font-weight: var(--fw-600, 600);
     color: #047857;               /* darker green for contrast on the band */
     margin: 0;
-    text-transform: uppercase;
-    letter-spacing: 0.6px;
+    text-transform: var(--tt-label, uppercase);
+    letter-spacing: var(--ls-label, 0.6px);
 }
 .home-mock .home-news-more {
-    font-size: 13px;
-    font-weight: 500;
+    font-size: var(--fs-13, 13px);
+    font-weight: var(--fw-500, 500);
     color: #047857;
     text-decoration: none;
 }
 .home-mock .home-news-more:hover { text-decoration: underline; }
 .home-mock .home-news-body {
-    font-size: 14px;
+    font-size: var(--fs-14, 14px);
     line-height: 1.55;
     color: var(--ds-text-primary);
     padding: 18px 22px;
@@ -737,7 +737,7 @@
     padding: 1px 6px;
     border-radius: 4px;
     font-family: var(--ds-font-mono);
-    font-size: 12px;
+    font-size: var(--fs-12, 12px);
     color: #FBBF24;
 }
 
@@ -760,8 +760,8 @@
 .home-mock details.terminal-howto > summary {
     cursor: pointer;
     list-style: none;
-    font-size: 12.5px;
-    font-weight: 600;
+    font-size: var(--fs-12-5, 12.5px);
+    font-weight: var(--fw-600, 600);
     color: #FBBF24;
     user-select: none;
 }
@@ -770,7 +770,7 @@
 .home-mock details.terminal-howto[open] > summary::before { content: "▾ "; }
 .home-mock .terminal-howto-body {
     margin-top: 10px;
-    font-size: 12.5px;
+    font-size: var(--fs-12-5, 12.5px);
     color: rgba(255, 255, 255, 0.92);
     line-height: 1.6;
 }
@@ -781,7 +781,7 @@
     border-bottom-width: 2px;
     border-radius: 4px;
     padding: 1px 6px;
-    font-size: 11px;
+    font-size: var(--fs-11, 11px);
     font-family: var(--ds-font-mono);
     color: white;
 }
@@ -799,7 +799,7 @@
     color: rgba(255, 255, 255, 0.92);
     padding: 8px 14px;
     border-radius: 8px;
-    font-size: 12.5px;
+    font-size: var(--fs-12-5, 12.5px);
 }
 .home-mock .auto-detect-badge .pulse {
     width: 8px; height: 8px;
@@ -813,7 +813,7 @@
     padding: 1px 5px;
     border-radius: 3px;
     font-family: var(--ds-font-mono);
-    font-size: 11.5px;
+    font-size: var(--fs-11-5, 11.5px);
 }
 @keyframes agnes-pulse {
     0% { box-shadow: 0 0 0 0 rgba(251, 191, 36, 0.65); }
@@ -856,8 +856,8 @@
     font-family: inherit;
 }
 .cta-modal h2 {
-    font-size: 18px;
-    font-weight: 600;
+    font-size: var(--fs-18, 18px);
+    font-weight: var(--fw-600, 600);
     margin: 0 0 6px;
     color: var(--ds-accent-success-ink);
     display: flex;
@@ -865,7 +865,7 @@
     gap: 8px;
 }
 .cta-modal .lead {
-    font-size: 13px;
+    font-size: var(--fs-13, 13px);
     color: var(--ds-text-secondary);
     margin: 0 0 18px;
     line-height: 1.55;
@@ -885,7 +885,7 @@
     background: var(--ds-surface-dim);
     border-radius: 8px;
     margin-bottom: 10px;
-    font-size: 13.5px;
+    font-size: var(--fs-13-5, 13.5px);
     line-height: 1.5;
 }
 .cta-modal ol li::before {
@@ -894,8 +894,8 @@
     border-radius: 50%;
     background: var(--primary);
     color: white;
-    font-weight: 700;
-    font-size: 12px;
+    font-weight: var(--fw-700, 700);
+    font-size: var(--fs-12, 12px);
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -908,7 +908,7 @@
     padding: 1px 6px;
     border-radius: 4px;
     font-family: var(--ds-font-mono, ui-monospace, monospace);
-    font-size: 12px;
+    font-size: var(--fs-12, 12px);
 }
 .cta-modal ol li kbd { border-bottom-width: 2px; }
 .cta-modal ol li strong { display: block; margin-bottom: 4px; color: var(--ds-text-primary); }
@@ -918,7 +918,7 @@
     padding-top: 12px;
     border-top: 1px solid var(--ds-border-light);
 }
-.cta-modal-foot .meta { font-size: 12px; color: var(--ds-text-secondary); }
+.cta-modal-foot .meta { font-size: var(--fs-12, 12px); color: var(--ds-text-secondary); }
 /* `.cta-modal-foot button` styling moved onto `.btn.btn-primary`
    (rendered via `ds.button`). The canonical .btn-primary supplies the
    green-fill CTA pattern and the hover-darken behavior. */
@@ -962,10 +962,10 @@
     pointer-events: none;
 }
 .home-mock .home-hero-intro .eyebrow {
-    font-size: 12px;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 1.5px;
+    font-size: var(--fs-12, 12px);
+    font-weight: var(--fw-700, 700);
+    text-transform: var(--tt-label, uppercase);
+    letter-spacing: var(--ls-label, 1.5px);
     /* Eyebrow accent follows the theme: mint-green on navy
        (default) or translucent white on blue. `--ds-hero-eyebrow`
        is set per-theme in design-tokens.css. */
@@ -974,8 +974,8 @@
     position: relative;
 }
 .home-mock .home-hero-intro h1 {
-    font-size: 44px;
-    font-weight: 800;
+    font-size: var(--fs-44, 44px);
+    font-weight: var(--fw-800, 800);
     letter-spacing: -1px;
     margin: 0 0 16px;
     color: #ffffff;
@@ -984,14 +984,14 @@
 }
 .home-mock .home-hero-intro h1 .accent { color: var(--ds-brand-accent); }
 .home-mock .home-hero-intro .lede {
-    font-size: 18px;
+    font-size: var(--fs-18, 18px);
     line-height: 1.6;
     color: rgba(255, 255, 255, 0.8);
     margin: 0 0 28px;
     max-width: 720px;
     position: relative;
 }
-.home-mock .home-hero-intro .lede strong { color: #ffffff; font-weight: 600; }
+.home-mock .home-hero-intro .lede strong { color: #ffffff; font-weight: var(--fw-600, 600); }
 .home-mock .home-hero-cta {
     display: flex;
     flex-wrap: wrap;
@@ -1005,8 +1005,8 @@
     gap: 6px;
     padding: 12px 22px;
     border-radius: 10px;
-    font-size: 14.5px;
-    font-weight: 600;
+    font-size: var(--fs-14-5, 14.5px);
+    font-weight: var(--fw-600, 600);
     text-decoration: none;
     transition: transform 0.12s ease, background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
     border: 1px solid transparent;
@@ -1050,15 +1050,15 @@
 }
 .home-mock .pillar {
     color: rgba(255, 255, 255, 0.82);
-    font-size: 13.5px;
+    font-size: var(--fs-13-5, 13.5px);
     background: transparent;
     border: none;
     padding: 0;
     border-radius: 0;
 }
 .home-mock .pillar-h {
-    font-size: 14.5px;
-    font-weight: 600;
+    font-size: var(--fs-14-5, 14.5px);
+    font-weight: var(--fw-600, 600);
     color: #ffffff;
     display: flex;
     align-items: center;
@@ -1075,7 +1075,7 @@
     flex-shrink: 0;
 }
 .home-mock .pillar p {
-    font-size: 13px;
+    font-size: var(--fs-13, 13px);
     color: rgba(255, 255, 255, 0.78);
     line-height: 1.55;
     margin: 0;
@@ -1091,14 +1091,14 @@
     position: relative;
 }
 .home-mock .home-hero-footnotes p {
-    font-size: 13.5px;
+    font-size: var(--fs-13-5, 13.5px);
     color: rgba(255, 255, 255, 0.78);
     line-height: 1.6;
     margin: 0 0 12px;
     max-width: 860px;
 }
 .home-mock .home-hero-footnotes p:last-child { margin-bottom: 0; }
-.home-mock .home-hero-footnotes strong { color: #ffffff; font-weight: 600; }
+.home-mock .home-hero-footnotes strong { color: #ffffff; font-weight: var(--fw-600, 600); }
 .home-mock .home-hero-footnotes code {
     background: rgba(15, 23, 42, 0.55);
     color: #FBBF24;
@@ -1106,7 +1106,7 @@
     padding: 1px 6px;
     border-radius: 4px;
     font-family: var(--ds-font-mono);
-    font-size: 11.5px;
+    font-size: var(--fs-11-5, 11.5px);
 }
 /* Support callout — operator-owned panel rendered inside the welcome
    hero, below the Overview footnotes. Mint-tint background + brand-
@@ -1125,13 +1125,13 @@
     position: relative;
 }
 .home-mock .home-hero-support-icon {
-    font-size: 22px;
+    font-size: var(--fs-22, 22px);
     line-height: 1.2;
     flex-shrink: 0;
     color: var(--ds-brand-accent);
 }
 .home-mock .home-hero-support-body {
-    font-size: 13.5px;
+    font-size: var(--fs-13-5, 13.5px);
     color: rgba(255, 255, 255, 0.92);
     line-height: 1.55;
     flex: 1;
@@ -1139,13 +1139,13 @@
 }
 .home-mock .home-hero-support-body p { margin: 0 0 8px; }
 .home-mock .home-hero-support-body p:last-child { margin-bottom: 0; }
-.home-mock .home-hero-support-body strong { color: #ffffff; font-weight: 600; }
+.home-mock .home-hero-support-body strong { color: #ffffff; font-weight: var(--fw-600, 600); }
 .home-mock .home-hero-support-body a {
     color: #ffffff;
     text-decoration: underline;
     text-decoration-color: var(--ds-brand-accent);
     text-underline-offset: 2px;
-    font-weight: 600;
+    font-weight: var(--fw-600, 600);
 }
 .home-mock .home-hero-support-body a:hover,
 .home-mock .home-hero-support-body a:focus {
@@ -1159,11 +1159,11 @@
     padding: 1px 6px;
     border-radius: 4px;
     font-family: var(--ds-font-mono);
-    font-size: 11.5px;
+    font-size: var(--fs-11-5, 11.5px);
 }
 @media (max-width: 880px) {
     .home-mock .home-hero-intro { padding: 32px 24px 28px; }
-    .home-mock .home-hero-intro h1 { font-size: 26px; }
+    .home-mock .home-hero-intro h1 { font-size: var(--fs-26, 26px); }
     .home-mock .home-hero-pillars { grid-template-columns: repeat(2, 1fr); }
 }
 @media (max-width: 480px) {
@@ -1186,8 +1186,8 @@
     border-radius: 999px;
     background: var(--ds-brand-accent);
     color: var(--ds-hero-bg);
-    font-size: 11.5px;
-    font-weight: 600;
+    font-size: var(--fs-11-5, 11.5px);
+    font-weight: var(--fw-600, 600);
     letter-spacing: 0.2px;
 }
 .home-mock .setup-chip-quiet {
@@ -1197,8 +1197,8 @@
     border-radius: 999px;
     background: rgba(255, 255, 255, 0.10);
     color: rgba(255, 255, 255, 0.82);
-    font-size: 11.5px;
-    font-weight: 500;
+    font-size: var(--fs-11-5, 11.5px);
+    font-weight: var(--fw-500, 500);
     border: 1px solid rgba(255, 255, 255, 0.14);
 }
 .home-mock .progress-bar {
@@ -1232,8 +1232,8 @@
     border-radius: 50%;
     background: var(--ds-brand-accent);
     color: var(--ds-hero-bg);
-    font-weight: 700;
-    font-size: 13px;
+    font-weight: var(--fw-700, 700);
+    font-size: var(--fs-13, 13px);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -1251,10 +1251,10 @@
     margin: 36px 0;
 }
 .home-mock .first-session > .eyebrow {
-    font-size: 12px;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 1.5px;
+    font-size: var(--fs-12, 12px);
+    font-weight: var(--fw-700, 700);
+    text-transform: var(--tt-label, uppercase);
+    letter-spacing: var(--ls-label, 1.5px);
     color: var(--ds-primary-dark);
     margin-bottom: 14px;
 }
@@ -1263,15 +1263,15 @@
    GREEN circle with WHITE text + soft green shadow, content h3 18px
    + p 15px. */
 .home-mock .first-session > h2 {
-    font-size: 28px;
-    font-weight: 700;
+    font-size: var(--fs-28, 28px);
+    font-weight: var(--fw-700, 700);
     letter-spacing: -0.5px;
     line-height: 1.2;
     margin: 0 0 8px;
     color: var(--ds-text-primary);
 }
 .home-mock .first-session > .lede {
-    font-size: 18px;
+    font-size: var(--fs-18, 18px);
     color: var(--ds-text-secondary);
     line-height: 1.55;
     margin: 0 0 24px;
@@ -1288,7 +1288,7 @@
     display: flex;
     gap: 16px;
     align-items: center;
-    font-size: 14.5px;
+    font-size: var(--fs-14-5, 14.5px);
     color: var(--ds-text-secondary);
     line-height: 1.55;
     box-shadow: var(--ds-shadow-sm);
@@ -1301,7 +1301,7 @@
     color: var(--ds-primary-dark);
     display: grid;
     place-items: center;
-    font-size: 22px;
+    font-size: var(--fs-22, 22px);
     flex-shrink: 0;
 }
 .home-mock .session-intro strong { color: var(--ds-text-primary); }
@@ -1328,31 +1328,31 @@
     color: #ffffff;
     display: grid;
     place-items: center;
-    font-weight: 700;
-    font-size: 16px;
+    font-weight: var(--fw-700, 700);
+    font-size: var(--fs-16, 16px);
     box-shadow: 0 2px 6px color-mix(in srgb, var(--ds-primary) 25%, transparent);
     flex-shrink: 0;
 }
 .home-mock .session-content { min-width: 0; }
 .home-mock .session-content h3 {
     margin: 0 0 6px;
-    font-size: 18px;
-    font-weight: 600;
+    font-size: var(--fs-18, 18px);
+    font-weight: var(--fw-600, 600);
     color: var(--ds-text-primary);
 }
 .home-mock .session-content > p {
-    font-size: 15px;
+    font-size: var(--fs-15, 15px);
     color: var(--ds-text-secondary);
     line-height: 1.55;
     margin: 0 0 10px;
 }
 .home-mock .session-content > p:last-child { margin-bottom: 0; }
 .home-mock .session-content .annotation {
-    font-size: 13.5px;
+    font-size: var(--fs-13-5, 13.5px);
     color: var(--ds-text-muted);
     margin: 10px 0 0;
     line-height: 1.55;
-    font-weight: 400;
+    font-weight: var(--fw-400, 400);
     text-transform: none;
     letter-spacing: 0;
 }
@@ -1363,7 +1363,7 @@
     padding: 1px 6px;
     border-radius: 4px;
     font-family: var(--ds-font-mono);
-    font-size: 12.5px;
+    font-size: var(--fs-12-5, 12.5px);
 }
 .home-mock .session-tldr {
     background: var(--ds-primary-light);
@@ -1371,7 +1371,7 @@
     padding: 20px 24px;
     border-radius: 0 8px 8px 0;
     margin-top: 28px;
-    font-size: 15px;
+    font-size: var(--fs-15, 15px);
     color: var(--ds-text-primary);
     line-height: 1.6;
 }
@@ -1411,12 +1411,12 @@
 .home-mock .terminal-bar .terminal-title {
     margin-left: 8px;
     font-family: var(--ds-font-mono);
-    font-size: 12px;
+    font-size: var(--fs-12, 12px);
     color: rgba(255, 255, 255, 0.55);
 }
 .home-mock .terminal-body {
     font-family: var(--ds-font-mono);
-    font-size: 13px;
+    font-size: var(--fs-13, 13px);
     line-height: 1.65;
     color: var(--ds-code-ink);
     padding: 16px 20px;
@@ -1436,10 +1436,10 @@
 .home-mock .terminal-body .ai-name {
     color: color-mix(in srgb, var(--ds-primary) 45%, var(--ds-code-ink));
 }
-.home-mock .terminal-body .ai-name { font-weight: 600; }
+.home-mock .terminal-body .ai-name { font-weight: var(--fw-600, 600); }
 .home-mock .terminal-body .path { color: #8b9fe0; }
 .home-mock .terminal-body .dim { color: rgba(215, 228, 255, 0.55); }
-.home-mock .terminal-body strong { color: #ffffff; font-weight: 600; }
+.home-mock .terminal-body strong { color: #ffffff; font-weight: var(--fw-600, 600); }
 .home-mock .terminal-body .caret {
     display: inline-block;
     width: 8px;
@@ -1458,23 +1458,23 @@
 .home-mock .surfaces { padding: 24px 28px; }
 .home-mock .surfaces > header { margin-bottom: 20px; }
 .home-mock .surfaces > header .eyebrow {
-    font-size: 12px;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 1.5px;
+    font-size: var(--fs-12, 12px);
+    font-weight: var(--fw-700, 700);
+    text-transform: var(--tt-label, uppercase);
+    letter-spacing: var(--ls-label, 1.5px);
     color: var(--ds-primary-dark);
     margin-bottom: 14px;
 }
 .home-mock .surfaces > header h2 {
-    font-size: 28px;
-    font-weight: 700;
+    font-size: var(--fs-28, 28px);
+    font-weight: var(--fw-700, 700);
     letter-spacing: -0.5px;
     line-height: 1.2;
     margin: 0 0 8px;
     color: var(--ds-text-primary);
 }
 .home-mock .surfaces > header p {
-    font-size: 18px;
+    font-size: var(--fs-18, 18px);
     color: var(--ds-text-secondary);
     line-height: 1.55;
     margin: 0 0 12px;
@@ -1505,13 +1505,13 @@
     background: linear-gradient(180deg, #fdecec 0%, var(--ds-surface) 60%);
 }
 .home-mock .surface-icon {
-    font-size: 26px;
+    font-size: var(--fs-26, 26px);
     line-height: 1;
     margin-bottom: 6px;
 }
 .home-mock .surface-card h3 {
-    font-size: 18px;
-    font-weight: 600;
+    font-size: var(--fs-18, 18px);
+    font-weight: var(--fw-600, 600);
     margin: 0;
     color: var(--ds-text-primary);
     display: flex;
@@ -1522,25 +1522,25 @@
 .home-mock .surface-card .badge {
     background: var(--ds-primary);
     color: #ffffff;
-    font-size: 10px;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
+    font-size: var(--fs-10, 10px);
+    font-weight: var(--fw-700, 700);
+    text-transform: var(--tt-label, uppercase);
+    letter-spacing: var(--ls-label, 0.5px);
     padding: 3px 8px;
     border-radius: 4px;
 }
 .home-mock .surface-card .badge-warn {
     background: #e35e5e;
     color: #ffffff;
-    font-size: 10px;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
+    font-size: var(--fs-10, 10px);
+    font-weight: var(--fw-700, 700);
+    text-transform: var(--tt-label, uppercase);
+    letter-spacing: var(--ls-label, 0.5px);
     padding: 3px 8px;
     border-radius: 4px;
 }
 .home-mock .surface-card .what {
-    font-size: 14px;
+    font-size: var(--fs-14, 14px);
     color: var(--ds-text-secondary);
     line-height: 1.55;
     margin: 0;
@@ -1552,7 +1552,7 @@
     padding: 1px 6px;
     border-radius: 4px;
     font-family: var(--ds-font-mono);
-    font-size: 12px;
+    font-size: var(--fs-12, 12px);
 }
 /* VS Code thumb — anchor wrapping the real screenshot. Clicking opens
    the lightbox. `.thumb-fallback` is only visible when the `<img>` is
@@ -1595,7 +1595,7 @@
 .home-mock .vscode-thumb .thumb-fallback {
     display: none;
     padding: 18px;
-    font-size: 12px;
+    font-size: var(--fs-12, 12px);
     color: var(--ds-text-muted);
     text-align: center;
 }
@@ -1605,7 +1605,7 @@
     justify-content: center;
     gap: 14px;
     flex-wrap: wrap;
-    font-weight: 600;
+    font-weight: var(--fw-600, 600);
     color: var(--ds-code-ink);
 }
 .home-mock .vscode-thumb .dot {
@@ -1622,11 +1622,11 @@
 .home-mock .vscode-thumb .dot.d-t3 { background: #8b6ec7; }
 .home-mock .vscode-thumb .thumb-fallback-hint {
     margin-top: 10px;
-    font-size: 11.5px;
+    font-size: var(--fs-11-5, 11.5px);
     color: rgba(215, 228, 255, 0.6);
 }
 .home-mock .vscode-thumb .thumb-fallback-hint code {
-    font-size: 11.5px;
+    font-size: var(--fs-11-5, 11.5px);
 }
 .home-mock .vscode-thumb .thumb-caption {
     position: absolute;
@@ -1634,8 +1634,8 @@
     bottom: 12px;
     background: rgba(15, 27, 58, 0.78);
     color: white;
-    font-size: 11px;
-    font-weight: 600;
+    font-size: var(--fs-11, 11px);
+    font-weight: var(--fw-600, 600);
     letter-spacing: 0.3px;
     padding: 4px 10px;
     border-radius: 999px;
@@ -1650,17 +1650,17 @@
     border-radius: 8px;
     padding: 12px 16px;
     margin: 4px 0;
-    font-size: 13px;
+    font-size: var(--fs-13, 13px);
     color: var(--ds-text-primary);
 }
 .home-mock .surface-card .steps .steps-eyebrow {
-    font-size: 12px;
-    letter-spacing: 1px;
+    font-size: var(--fs-12, 12px);
+    letter-spacing: var(--ls-label, 1px);
     color: var(--ds-text-muted);
     display: block;
     margin-bottom: 8px;
-    font-weight: 700;
-    text-transform: uppercase;
+    font-weight: var(--fw-700, 700);
+    text-transform: var(--tt-label, uppercase);
 }
 .home-mock .surface-card .steps ol {
     margin: 0;
@@ -1679,7 +1679,7 @@
     padding: 1px 5px;
     border-radius: 4px;
     font-family: var(--ds-font-mono);
-    font-size: 12px;
+    font-size: var(--fs-12, 12px);
 }
 .home-mock .surface-card .steps kbd {
     background: var(--ds-surface);
@@ -1687,7 +1687,7 @@
     border-bottom-width: 2px;
     padding: 1px 6px;
     border-radius: 4px;
-    font-size: 12px;
+    font-size: var(--fs-12, 12px);
     font-family: var(--ds-font-mono);
 }
 .home-mock .surface-card .steps a {
@@ -1703,7 +1703,7 @@
 /* When-to-use footer — top-border + ink-muted body, brand-dark for
    links. Per design spec. */
 .home-mock .surface-card .when-to-use {
-    font-size: 13px;
+    font-size: var(--fs-13, 13px);
     color: var(--ds-text-muted);
     border-top: 1px solid var(--ds-border);
     padding-top: 12px;
@@ -1719,7 +1719,7 @@
     border: 1px dashed #e35e5e;
     border-radius: 8px;
     padding: 12px 16px;
-    font-size: 13px;
+    font-size: var(--fs-13, 13px);
     color: #7a1f1f;
     line-height: 1.55;
 }
@@ -1741,10 +1741,10 @@
 .home-mock .recommend-pill {
     display: inline-block;
     margin-left: 6px;
-    font-size: 10.5px;
-    font-weight: 700;
-    letter-spacing: 0.5px;
-    text-transform: uppercase;
+    font-size: var(--fs-10-5, 10.5px);
+    font-weight: var(--fw-700, 700);
+    letter-spacing: var(--ls-label, 0.5px);
+    text-transform: var(--tt-label, uppercase);
     padding: 2px 8px;
     background: var(--ds-brand-accent);
     color: var(--ds-hero-bg);
@@ -1778,23 +1778,23 @@
     margin: 36px 0;
 }
 .home-mock .browse-section .eyebrow {
-    font-size: 12px;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 1.5px;
+    font-size: var(--fs-12, 12px);
+    font-weight: var(--fw-700, 700);
+    text-transform: var(--tt-label, uppercase);
+    letter-spacing: var(--ls-label, 1.5px);
     color: var(--ds-primary-dark);
     margin-bottom: 14px;
 }
 .home-mock .browse-section h2 {
-    font-size: 28px;
-    font-weight: 700;
+    font-size: var(--fs-28, 28px);
+    font-weight: var(--fw-700, 700);
     letter-spacing: -0.5px;
     line-height: 1.2;
     margin: 0 0 8px;
     color: var(--ds-text-primary);
 }
 .home-mock .browse-section .lede {
-    font-size: 18px;
+    font-size: var(--fs-18, 18px);
     color: var(--ds-text-secondary);
     line-height: 1.55;
     margin: 0 0 20px;
@@ -1826,13 +1826,13 @@
     border-color: var(--ds-primary);
 }
 .home-mock .browse-card .browse-icon {
-    font-size: 28px;
+    font-size: var(--fs-28, 28px);
     margin-bottom: 4px;
     line-height: 1;
 }
 .home-mock .browse-card .browse-title {
-    font-weight: 600;
-    font-size: 15px;
+    font-weight: var(--fw-600, 600);
+    font-size: var(--fs-15, 15px);
     color: var(--ds-text-primary);
     display: flex;
     align-items: center;
@@ -1841,14 +1841,14 @@
 }
 .home-mock .browse-card .browse-title .arrow {
     color: var(--ds-primary-dark);
-    font-weight: 600;
+    font-weight: var(--fw-600, 600);
     transition: transform 0.15s ease;
 }
 .home-mock .browse-card:hover .browse-title .arrow {
     transform: translateX(2px);
 }
 .home-mock .browse-card .browse-desc {
-    font-size: 12.5px;
+    font-size: var(--fs-12-5, 12.5px);
     color: var(--ds-text-muted);
     line-height: 1.45;
     flex-grow: 1;
@@ -1861,8 +1861,8 @@
     right: 12px;
     background: var(--ds-primary);
     color: #ffffff;
-    font-size: 10px;
-    font-weight: 700;
+    font-size: var(--fs-10, 10px);
+    font-weight: var(--fw-700, 700);
     padding: 2px 6px;
     border-radius: 3px;
     letter-spacing: 0.5px;
@@ -1935,7 +1935,7 @@
 }
 .home-mock .install-hero h1 {
     color: var(--ds-text-primary);
-    font-size: 24px;
+    font-size: var(--fs-24, 24px);
 }
 .home-mock .install-hero .lead,
 .home-mock .install-hero .lead-privacy {
@@ -2002,13 +2002,13 @@
     height: 40px;
     background: var(--ds-surface-dim);
     color: var(--ds-text-secondary);
-    font-size: 16px;
-    font-weight: 700;
+    font-size: var(--fs-16, 16px);
+    font-weight: var(--fw-700, 700);
 }
 .home-mock .install-block .label {
     color: var(--ds-text-primary);
-    font-size: 17px;
-    font-weight: 700;
+    font-size: var(--fs-17, 17px);
+    font-weight: var(--fw-700, 700);
     text-transform: none;
     letter-spacing: 0;
     opacity: 1;
@@ -2019,12 +2019,12 @@
    the step accomplishes before the OS tabs / code panel appear. */
 .home-mock .install-block .step-lede {
     color: var(--ds-text-secondary);
-    font-size: 14.5px;
+    font-size: var(--fs-14-5, 14.5px);
     line-height: 1.55;
     margin: 0 0 12px;
     max-width: 720px;
 }
-.home-mock .install-block .step-lede strong { color: var(--ds-text-primary); font-weight: 600; }
+.home-mock .install-block .step-lede strong { color: var(--ds-text-primary); font-weight: var(--fw-600, 600); }
 .home-mock .install-block .step-lede code {
     background: var(--ds-primary-light);
     color: var(--ds-primary-dark);
@@ -2032,7 +2032,7 @@
     padding: 1px 6px;
     border-radius: 4px;
     font-family: var(--ds-font-mono);
-    font-size: 12px;
+    font-size: var(--fs-12, 12px);
 }
 /* OS tabs sit on white now — borders + colors flip to ink. */
 .home-mock .os-tabs {
@@ -2057,7 +2057,7 @@
    design's body type. */
 .home-mock .install-note {
     color: var(--ds-text-secondary);
-    font-size: 14px;
+    font-size: var(--fs-14, 14px);
     line-height: 1.55;
     margin-top: 10px;
 }
@@ -2068,7 +2068,7 @@
    function gets installed. Visually mirrors `.os-tabs` but with a
    labeled heading above. */
 .home-mock .install-block .step-mode-heading {
-    font-weight: 600;
+    font-weight: var(--fw-600, 600);
     margin: 14px 0 6px;
     color: var(--ds-text-primary);
 }
@@ -2082,8 +2082,8 @@
     background: transparent;
     border: none;
     color: var(--ds-text-muted);
-    font-size: 13px;
-    font-weight: 600;
+    font-size: var(--fs-13, 13px);
+    font-weight: var(--fw-600, 600);
     padding: 8px 14px;
     cursor: pointer;
     border-bottom: 2px solid transparent;
@@ -2098,7 +2098,7 @@
    The text is tight enough to fit at typical widths; on narrow
    viewports it wraps gracefully. */
 .home-mock .install-block .mode-panel-lede {
-    font-size: 13.5px;
+    font-size: var(--fs-13-5, 13.5px);
     line-height: 1.5;
     color: var(--ds-text-secondary);
     margin: 10px 0 12px;
@@ -2109,12 +2109,12 @@
     padding: 1px 6px;
     border-radius: 4px;
     font-family: var(--ds-font-mono);
-    font-size: 12px;
+    font-size: var(--fs-12, 12px);
 }
 /* `.setup-section-header` (eyebrow + heading + lede above a wizard
    card) extracted to shared app/web/static/css/components.css. */
 .setup-section-header .lead.lead-privacy {
-    font-size: 13.5px;
+    font-size: var(--fs-13-5, 13.5px);
     color: var(--ds-text-muted);
     margin-bottom: 0;
 }
@@ -2131,7 +2131,7 @@
 }
 .home-mock .install-block .setup-cta-row .manual-fallback {
     margin-left: auto;
-    font-size: 13px;
+    font-size: var(--fs-13, 13px);
 }
 .home-mock .install-block .setup-cta-row .manual-fallback[open] {
     flex-basis: 100%;
@@ -2160,7 +2160,7 @@
     justify-content: space-between;
     flex-wrap: wrap;
     gap: 12px;
-    font-size: 13px;
+    font-size: var(--fs-13, 13px);
     color: var(--ds-text-muted);
 }
 .home-mock .install-hero .setup-finish-text code {
@@ -2169,7 +2169,7 @@
     padding: 1px 6px;
     border-radius: 4px;
     font-family: var(--ds-font-mono);
-    font-size: 11.5px;
+    font-size: var(--fs-11-5, 11.5px);
 }
 .home-mock .install-hero .setup-finish-link {
     color: var(--ds-text-muted);
@@ -2247,14 +2247,14 @@
 }
 .home-mock details.terminal-howto > summary {
     color: var(--ds-info-ink);
-    font-weight: 700;
-    font-size: 14px;
+    font-weight: var(--fw-700, 700);
+    font-size: var(--fs-14, 14px);
 }
 .home-mock details.terminal-howto > summary::before { color: var(--ds-info-ink); }
 .home-mock .terminal-howto-body {
     color: var(--ds-info-ink);
     margin-top: 8px;
-    font-size: 14px;
+    font-size: var(--fs-14, 14px);
 }
 .home-mock .terminal-howto-body p { margin: 0 0 6px; }
 .home-mock .terminal-howto-body p:last-child { margin: 0; }
@@ -2266,7 +2266,7 @@
     border-bottom-width: 2px;
     padding: 1px 6px;
     border-radius: 4px;
-    font-size: 12px;
+    font-size: var(--fs-12, 12px);
     font-family: var(--ds-font-mono);
 }
 /* Step 3 (home_automode) extra .install-cmd nested inside — already
@@ -2336,8 +2336,8 @@
    "copy install script" action in Step 5. */
 .home-mock .btn-setup-warn {
     font-family: inherit;
-    font-size: 13px;
-    font-weight: 600;
+    font-size: var(--fs-13, 13px);
+    font-weight: var(--fw-600, 600);
     background: var(--ds-warn-line);
     color: var(--ds-warn-ink);
     border: 1px solid var(--ds-warn-line);
@@ -2364,23 +2364,23 @@
 
 .home-mock .agent-setup-header { margin-bottom: 14px; }
 .home-mock .agent-setup-header .eyebrow {
-    font-size: 11px;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 1.2px;
+    font-size: var(--fs-11, 11px);
+    font-weight: var(--fw-700, 700);
+    text-transform: var(--tt-label, uppercase);
+    letter-spacing: var(--ls-label, 1.2px);
     color: var(--ds-primary);
     margin-bottom: 8px;
 }
 .home-mock .agent-setup-header .setup-heading {
-    font-size: 26px;
-    font-weight: 700;
+    font-size: var(--fs-26, 26px);
+    font-weight: var(--fw-700, 700);
     color: var(--ds-text-primary);
     margin: 0 0 10px;
     line-height: 1.25;
 }
 .home-mock .agent-setup-header .lead {
     color: var(--ds-text-secondary);
-    font-size: 14.5px;
+    font-size: var(--fs-14-5, 14.5px);
     line-height: 1.55;
     margin: 0;
     max-width: 720px;
@@ -2409,8 +2409,8 @@
     background: var(--ds-surface-sunken);
     color: var(--ds-text-secondary);
     font-family: inherit;
-    font-size: 12.5px;
-    font-weight: 600;
+    font-size: var(--fs-12-5, 12.5px);
+    font-weight: var(--fw-600, 600);
     cursor: pointer;
     transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
 }
@@ -2430,8 +2430,8 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    font-size: 12px;
-    font-weight: 700;
+    font-size: var(--fs-12, 12px);
+    font-weight: var(--fw-700, 700);
     color: var(--ds-text-muted);
 }
 .home-mock .agent-tile-label { text-align: center; line-height: 1.25; }
@@ -2447,13 +2447,13 @@
     border: 1px solid var(--ds-border);
     border-radius: 8px;
     font-family: var(--ds-font-mono);
-    font-size: 13px;
+    font-size: var(--fs-13, 13px);
     line-height: 1.7;
     white-space: pre-wrap;
     word-break: break-word;
 }
 .home-mock .agent-panel-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.home-mock .agent-folder { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; font-size: 13px; color: var(--ds-text-secondary); }
+.home-mock .agent-folder { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; font-size: var(--fs-13, 13px); color: var(--ds-text-secondary); }
 .home-mock .agent-folder-label { white-space: nowrap; }
 .home-mock .agent-folder-input {
     flex: 1;
@@ -2465,10 +2465,10 @@
     background: var(--ds-surface);
     color: var(--ds-text-primary);
     font-family: var(--ds-font-mono);
-    font-size: 13px;
+    font-size: var(--fs-13, 13px);
 }
-.home-mock .agent-panel-meta { font-size: 12.5px; color: var(--ds-text-muted); margin: 10px 0 0; }
-.home-mock .agent-panel-hint { font-size: 13.5px; color: var(--ds-text-secondary); margin: 4px 0 0; }
+.home-mock .agent-panel-meta { font-size: var(--fs-12-5, 12.5px); color: var(--ds-text-muted); margin: 10px 0 0; }
+.home-mock .agent-panel-hint { font-size: var(--fs-13-5, 13.5px); color: var(--ds-text-secondary); margin: 4px 0 0; }
 .home-mock .agent-connector-row { display: flex; align-items: center; gap: 10px; }
 .home-mock .agent-connector-row .agent-connector-url {
     background: var(--ds-surface-sunken);
@@ -2476,7 +2476,7 @@
     border-radius: 6px;
     padding: 6px 10px;
     font-family: var(--ds-font-mono);
-    font-size: 13px;
+    font-size: var(--fs-13, 13px);
     color: var(--ds-text-primary);
     word-break: break-all;
 }
@@ -2487,9 +2487,9 @@
     padding-top: 16px;
     border-top: 1px solid var(--ds-border);
 }
-.home-mock .agent-tryitout-lede { font-size: 13.5px; font-weight: 600; color: var(--ds-text-primary); margin: 0 0 10px; }
+.home-mock .agent-tryitout-lede { font-size: var(--fs-13-5, 13.5px); font-weight: var(--fw-600, 600); color: var(--ds-text-primary); margin: 0 0 10px; }
 .home-mock .agent-tryitout-waiting {
-    font-size: 13.5px;
+    font-size: var(--fs-13-5, 13.5px);
     color: var(--ds-text-secondary);
     margin: 0;
 }
@@ -2506,7 +2506,7 @@
 }
 .home-mock .agent-example code {
     font-family: var(--ds-font-mono);
-    font-size: 12.5px;
+    font-size: var(--fs-12-5, 12.5px);
     color: var(--ds-text-primary);
 }
 
@@ -2521,8 +2521,8 @@
 .home-mock details.agent-setup-disclosure > summary {
     cursor: pointer;
     list-style: none;
-    font-size: 13.5px;
-    font-weight: 600;
+    font-size: var(--fs-13-5, 13.5px);
+    font-weight: var(--fw-600, 600);
     color: var(--ds-primary);
     padding: 8px 0;
     user-select: none;
@@ -2551,7 +2551,7 @@
 .home-mock .agent-prestep-summary {
     cursor: pointer;
     padding: 10px 14px;
-    font-weight: 600;
+    font-weight: var(--fw-600, 600);
     color: var(--ds-text-primary);
 }
 .home-mock .agent-prestep-body {

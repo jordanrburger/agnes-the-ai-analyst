@@ -39,35 +39,35 @@
     display: flex; justify-content: space-between; align-items: flex-start;
     gap: 16px; flex-wrap: wrap; margin-bottom: 16px;
   }
-  .prompt-card__title { font-size: 18px; font-weight: 600; margin: 0; }
+  .prompt-card__title { font-size: var(--fs-18, 18px); font-weight: var(--fw-600, 600); margin: 0; }
   .prompt-card__path { font-family: var(--ds-font-mono, monospace);
-    font-size: 12px; color: var(--ds-text-muted); margin-top: 4px; }
+    font-size: var(--fs-12, 12px); color: var(--ds-text-muted); margin-top: 4px; }
   .prompt-toggle { display: inline-flex; gap: 4px; border: 1px solid var(--ds-border);
     border-radius: 8px; padding: 3px; background: var(--ds-surface-dim); }
   .prompt-toggle button {
     border: 0; background: transparent; padding: 6px 14px; border-radius: 6px;
-    font-size: 13px; cursor: pointer; color: var(--ds-text-secondary);
+    font-size: var(--fs-13, 13px); cursor: pointer; color: var(--ds-text-secondary);
   }
   .prompt-toggle button.is-active { background: var(--ds-surface);
-    color: var(--ds-text-primary); font-weight: 600;
+    color: var(--ds-text-primary); font-weight: var(--fw-600, 600);
     box-shadow: var(--ds-shadow-sm); }
   .prompt-toggle button:disabled { opacity: .5; cursor: not-allowed; }
-  .prompt-meta { font-size: 12px; color: var(--ds-text-muted); margin: 8px 0 0; }
+  .prompt-meta { font-size: var(--fs-12, 12px); color: var(--ds-text-muted); margin: 8px 0 0; }
   .prompt-editor .CodeMirror { height: 320px; border: 1px solid var(--ds-border);
-    border-radius: 6px; font-size: 13px; }
+    border-radius: 6px; font-size: var(--fs-13, 13px); }
   .prompt-actions { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; align-items: center; }
   .prompt-git-field { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; align-items: center; }
   .prompt-git-field input { flex: 1 1 320px; }
-  .prompt-status { font-size: 13px; margin-left: auto; }
+  .prompt-status { font-size: var(--fs-13, 13px); margin-left: auto; }
   .prompt-status.is-ok { color: var(--ds-primary-dark); }
   .prompt-status.is-err { color: var(--error); }
   .prompt-badge { display: inline-block; margin-left: 8px; padding: 2px 8px;
-    border-radius: 6px; font-size: 11px; font-weight: 600; }
+    border-radius: 6px; font-size: var(--fs-11, 11px); font-weight: var(--fw-600, 600); }
   .prompt-badge.is-diverged { background: var(--error-bg, #fdecea); color: var(--error, #b3261e); }
   .prompt-badge.is-synced { background: var(--ds-surface-dim); color: var(--ds-text-muted); }
-  .prompt-hint { font-size: 12px; color: var(--ds-text-muted); margin-top: 10px; }
+  .prompt-hint { font-size: var(--fs-12, 12px); color: var(--ds-text-muted); margin-top: 10px; }
   .prompt-hint a { color: var(--ds-text-link); }
-  .prompt-guidance { margin-top: 10px; font-size: 13px; color: var(--ds-text-secondary); }
+  .prompt-guidance { margin-top: 10px; font-size: var(--fs-13, 13px); color: var(--ds-text-secondary); }
   .prompt-guidance summary { cursor: pointer; }
   .prompt-guidance li { margin: 4px 0; }
   .hidden { display: none; }
@@ -110,7 +110,7 @@
     <div class="prompt-card__head">
       <div>
         <h2 class="prompt-card__title">{{ card.title }}</h2>
-        <div class="prompt-card__sub" style="font-size:13px;color:var(--ds-text-secondary);">{{ card.sub }}</div>
+        <div class="prompt-card__sub" style="font-size:var(--fs-13, 13px);color:var(--ds-text-secondary);">{{ card.sub }}</div>
         <div class="prompt-card__path" data-role="provenance"></div>
         <span class="prompt-badge hidden" data-role="divergence"></span>
       </div>

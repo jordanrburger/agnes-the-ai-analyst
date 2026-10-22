@@ -1,5 +1,6 @@
 import '../../app/web/static/style-custom.css'
 import '../../app/web/static/css/design-tokens.css'
+import '../../app/web/static/css/motion.css'
 import '../../app/web/static/css/components.css'
 import '../../app/web/static/css/stack_card.css'
 import '../../app/web/static/css/state_panel.css'

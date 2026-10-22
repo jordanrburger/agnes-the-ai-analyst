@@ -52,6 +52,15 @@ export const WithMetaAndActions: Story = {
   },
 }
 
+export const WithDescription: Story = {
+  args: {
+    id: 'groups',
+    title: 'Groups',
+    meta: '12 groups',
+    description: 'Everything you can reach is granted to a group you belong to.',
+  },
+}
+
 export const Danger: Story = {
   args: {
     id: 'danger-zone',

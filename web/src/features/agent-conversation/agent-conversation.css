@@ -13,8 +13,8 @@
 }
 .agent-conv-header__name {
   margin: 0;
-  font-size: 1rem;
-  font-weight: 600;
+  font-size: var(--fs-16, 1rem);
+  font-weight: var(--fw-600, 600);
   color: var(--ds-text-primary);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -22,7 +22,7 @@
 }
 .agent-conv-header__line {
   margin: 0;
-  font-size: 0.8125rem;
+  font-size: var(--fs-13, 0.8125rem);
   color: var(--ds-text-muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -66,10 +66,10 @@
   color: var(--ds-text-muted);
 }
 .agent-conv-menu__unread {
-  font-weight: 600;
+  font-weight: var(--fw-600, 600);
 }
 .agent-conv-header__earlier {
-  font-size: 0.8125rem;
+  font-size: var(--fs-13, 0.8125rem);
   color: var(--ds-text-muted);
   white-space: nowrap;
 }
