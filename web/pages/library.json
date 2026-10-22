@@ -10,53 +10,12 @@
     "admin": false,
     "sheet": true,
     "full_width": true,
-    "redirect": "library_named"
+    "redirect": "library_named",
+    "legacy": false
   },
   "gate": {
     "maxDiffRatio": 0.001,
-    "masks": [
-      ".lib-head__titles > :not(h1)",
-      ".lib-head__bar > :not(.lib-head__titles)",
-      ".lib-defs",
-      ".idx-band",
-      ".site-footer",
-      ".page-header__title span",
-      ".page-header__subtitle",
-      ".page-header__actions",
-      ".index-page > :not(.page-header)",
-      ".index-page-frame > :not(.index-page-frame__list)"
-    ],
-    "seed": "library-connected",
-    "reason": "The React page is a deliberate redesign (decisions D45 and D46), so only the page title is compared (without the React item count beside it). Legacy: the intro paragraph, the + Add button, the Definitions strip, the Knowledge / Capabilities tabs, the Agents use it switch and the grouped card list go. React: the Overview / Skills / Data / Files / Apps tabs with the Definitions link, the Add menu, the search field, the Overview briefing (summary sentence, ledger, popular with your team, new from your team) and the grouped table with its docked panel are new."
-  },
-  "mirror": {
-    "legacy_route": "/_legacy/library",
-    "flipped": "2026-10-16",
-    "heads": {
-      "jinja": [
-        "app/web/templates/library.html",
-        "app/web/static/js/filter_toolbar.js",
-        "app/web/static/css/catalog_card.css",
-        "app/web/static/css/filter_toolbar.css",
-        "app/web/static/css/ds_dropdown.css",
-        "app/web/static/css/share_dialog.css",
-        "app/web/static/css/drawer.css",
-        "app/web/static/css/package_drawer.css"
-      ],
-      "react": [
-        "web/src/routes/library/index.tsx",
-        "web/src/features/library/"
-      ]
-    },
-    "shared": [
-      {
-        "path": "app/library_model.py",
-        "note": "builds the rows, sections and access blocks both heads render; a field one head reads must stay in the page API"
-      },
-      {
-        "path": "app/library_page.py",
-        "note": "page-level helpers (add-menu availability, folder peek, row projection) behind both the Jinja route and GET /api/library/page"
-      }
-    ]
+    "masks": [],
+    "seed": "library-connected"
   }
 }

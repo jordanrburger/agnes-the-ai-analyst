@@ -8,29 +8,12 @@
     "title": "Submission detail",
     "chrome": "admin",
     "admin": true,
-    "entity": "store_submission"
-  },
-  "mirror": {
-    "legacy_route": "/_legacy/admin/store/submissions/{submission_id}",
-    "flipped": "2026-10-15",
-    "heads": {
-      "jinja": [
-        "app/web/templates/admin_store_submission_detail.html"
-      ],
-      "react": [
-        "web/src/routes/admin/store/submissions/$submission_id.tsx",
-        "web/src/features/store-submission-detail/"
-      ]
-    },
-    "shared": []
+    "entity": "store_submission",
+    "legacy": false
   },
   "gate": {
     "maxDiffRatio": 0.001,
-    "masks": [
-      ".det-page",
-      ".detail-page"
-    ],
-    "seed": "store-submission",
-    "reason": "The submission detail is rebuilt on DetailPage (agnes#4342): a page header with the decision actions and facts, a pending note, and a main column of checks, review and timeline beside an aside of metadata, against the legacy back link, header and stacked det-card sections. The same content and actions in a different layout."
+    "masks": [],
+    "seed": "store-submission"
   }
 }

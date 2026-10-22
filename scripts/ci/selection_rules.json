@@ -348,6 +348,12 @@
       "Makefile"
     ]
   },
+  "hot_scopes": {
+    "min_test_share": 0.05,
+    "min_runtime_share": 0.03,
+    "close_footprint": 40,
+    "sample_share": 0.1
+  },
   "frontend_trees": [
     "web/"
   ],

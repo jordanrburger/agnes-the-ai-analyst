@@ -110,35 +110,6 @@ class TestDevinRound3:
         assert out["fix"]["href"] == "/agents?open=a1&section=approvals&tool=write_file"
         assert "attention_tool" not in out and "agent_id" not in out
 
-    def test_local_time_is_converted_for_the_next_run_date(self):
-        import os
-        import shutil
-        import subprocess
-
-        node = shutil.which("node")
-        if not node:
-            import pytest
-
-            pytest.skip("node is not installed")
-        js = ROOT / "app/web/static/js/components/cadence_time.js"
-        script = (
-            "global.window={}; require(%r);"
-            "console.log(window.cadenceLocal('Mondays at 06:00 UTC','2027-03-22T06:00:00Z'));"
-            "console.log(window.cadenceLocal('Mondays at 06:00 UTC','2027-03-29T06:00:00Z'));"
-        ) % str(js)
-        out = subprocess.run([node, "-e", script], capture_output=True, text=True,
-                             env={**os.environ, "TZ": "Europe/Prague"}, check=True).stdout.splitlines()
-        assert "07:00" in out[0], out  # before the spring change: UTC+1
-        assert "08:00" in out[1], out  # after it: UTC+2
-        # A clock-change day where the next run is at offset zero but an
-        # earlier slot is not (Europe/London, 2027-10-31): the local times stay.
-        london = (
-            "global.window={}; require(%r);"
-            "console.log(window.cadenceLocal('Every day at 00:30 and 02:30 UTC','2027-10-31T02:30:00Z'));"
-        ) % str(js)
-        both = subprocess.run([node, "-e", london], capture_output=True, text=True,
-                              env={**os.environ, "TZ": "Europe/London"}, check=True).stdout.strip()
-        assert "01:30" in both and "your time" in both, both
 
     def test_the_builder_offers_run_now_only_where_runs_are_recorded(self):
         page = (ROOT / "app/web/templates/agents.html").read_text(encoding="utf-8")

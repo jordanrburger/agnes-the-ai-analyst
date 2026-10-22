@@ -188,16 +188,6 @@ def chat_surface_options(rows: list[dict]) -> list[tuple[str, str, int]]:
     return options if len(options) > 1 else []
 
 
-def build_chats_context(app: Any, user: dict) -> dict:
-    rows = build_chat_rows(app, user)
-    return {
-        "chat_rows": rows,
-        "chat_bucket_counts": chat_counts(rows),
-        "chat_agent_options": chat_agent_options(rows),
-        "chat_surface_options": chat_surface_options(rows),
-    }
-
-
 def build_chats_list(app: Any, user: dict) -> ChatsList:
     rows = build_chat_rows(app, user)
     return ChatsList(

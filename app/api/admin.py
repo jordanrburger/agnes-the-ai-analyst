@@ -3376,6 +3376,7 @@ _SECTION_RESTART_TARGETS: dict[str, tuple[str, ...]] = {
     "auth": ("api",),
     "server": ("api", "gateway"),
     "data_source": ("scheduler", "worker"),
+    "features": ("api",),
     "email": (),
     "telegram": (),
 }
@@ -3630,6 +3631,30 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
     },
     "knowledge": {
+        "retrieval": {
+            "kind": "object",
+            "hint": "How strictly search keeps only results that match the query.",
+            "fields": {
+                "min_lexical": {
+                    "kind": "float",
+                    "default": 0.3,
+                    "hint": (
+                        "Smallest share of the query's content words (0 to 1) a passage must match to be kept. "
+                        "A value outside 0 to 1 is ignored and the default is used. Only used while "
+                        "knowledge_search_relevance_floor is on. Read on every search."
+                    ),
+                },
+                "min_cosine": {
+                    "kind": "float",
+                    "default": 0.58,
+                    "hint": (
+                        "Smallest meaning similarity (0 to 1) that keeps a passage that matches few of the "
+                        "query's words. A value outside 0 to 1 is ignored and the default is used. Only used "
+                        "while knowledge_search_relevance_floor is on. Read on every search."
+                    ),
+                },
+            },
+        },
         "packaging": {
             "kind": "object",
             "hint": "Per-collection knowledge.duckdb artifacts that agnes pull downloads.",
@@ -6507,6 +6532,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "via the API."
             ),
         },
+        "knowledge_search_relevance_floor": {
+            "kind": "bool",
+            "default": _flag_default("features", "knowledge_search_relevance_floor", False),
+            "hint": (
+                "Knowledge and collection search return only results that match the query and show "
+                "each hit's own score. OFF by default: every candidate is returned and each source "
+                "is rescaled to 0 to 1. Takes effect on the next search."
+            ),
+        },
         "mcp_passthrough_cap": {
             "kind": "bool",
             "default": _flag_default("features", "mcp_passthrough_cap", False),
@@ -6514,6 +6548,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Shorten a tool result from a registered MCP source that is larger than "
                 "mcp.passthrough_max_chars before it reaches the chat model. OFF by default: "
                 "results reach the model unchanged. Takes effect on the next tool call."
+            ),
+        },
+        "agent_artifact_reach": {
+            "kind": "bool",
+            "default": _flag_default("features", "agent_artifact_reach", False),
+            "hint": (
+                "Let an agent profile read and comment on every artifact its owner can reach, not only the "
+                "ones it published. OFF by default. Takes effect on the next request."
             ),
         },
         "chat_data_overview": {
@@ -6567,6 +6609,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "What people teach a named agent in its conversations also waits as a note in that "
                 "agent's notebook for its owner. OFF by default. Requires corporate memory and agent profiles."
+            ),
+        },
+        "maintainer_ops": {
+            "kind": "bool",
+            "default": _flag_default("features", "maintainer_ops", False),
+            "hint": (
+                "Operating numbers for the people who run the instance: agnes_ops_* "
+                "tables in a seeded agnes-ops data package, granted to a seeded "
+                "Maintainer group that starts with no members. Mostly daily totals plus lists of recent "
+                "calls and failures with opaque ids, with no account, e-mail, prompt or message column; "
+                "on a one-person instance they are that person's numbers. OFF by default. Requires a Postgres-backed instance. "
+                "Turning it off blocks queries at once; turning it on needs the API server restarted."
             ),
         },
         "chat_pdf_conversion": {
