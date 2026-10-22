@@ -42,6 +42,7 @@ from cli.commands.admin_sharepoint import admin_sharepoint_app
 from cli.commands.admin_skills import admin_skills_app
 from cli.commands.admin_sso import admin_sso_app
 from cli.commands.admin_store import admin_store_app
+from cli.commands.admin_super_admin import super_admin_app as admin_super_admin_app
 from cli.commands.admin_support import admin_support_secret_app
 from cli.commands.admin_ui_preview import admin_ui_preview_app
 from cli.commands.admin_usage import app as admin_usage_app
@@ -246,6 +247,12 @@ admin_app.add_typer(
     admin_service_account_app,
     name="service-account",
     help="Manage service accounts: sign-in-free identities with their own grants.",
+    rich_help_panel=_SECTION_USERS,
+)
+admin_app.add_typer(
+    admin_super_admin_app,
+    name="super-admin",
+    help="Manage super admins, who decide who is an admin and who reads internal data.",
     rich_help_panel=_SECTION_USERS,
 )
 admin_app.add_typer(
@@ -1767,6 +1774,17 @@ def _fail(resp, prefix: str = "Failed") -> None:
     raise typer.Exit(1)
 
 
+def _fail_membership(resp) -> None:
+    if resp.status_code == 403 and error_detail_object(resp) == "super_admin_required":
+        typer.echo(
+            "Refused: only a super admin changes the members of Content admin, Super admin and the groups that "
+            "hold transcript access or audit log access.",
+            err=True,
+        )
+        raise typer.Exit(1)
+    _fail(resp)
+
+
 def _print_rows(rows: list, columns: list[tuple[str, str, int]]) -> None:
     header = "  " + "  ".join(f"{h:<{w}s}" for _, h, w in columns)
     typer.echo(header)
@@ -1889,11 +1907,14 @@ def group_add_member(
     group_ref: str = typer.Argument(..., help="Group id or name"),
     email: str = typer.Argument(..., help="User email"),
 ):
-    """Add a user to a group (source='admin' — survives Google sync)."""
+    """Add a user to a group (source='admin' — survives Google sync).
+
+    With super admin mode on, only a super admin changes the members of Admin, Super Admin and any group that
+    holds transcript access or audit log access."""
     gid = _resolve_group_id(group_ref)
     resp = api_post(f"/api/admin/groups/{gid}/members", json={"email": email})
     if resp.status_code != 201:
-        _fail(resp)
+        _fail_membership(resp)
     typer.echo(f"Added {email} to {group_ref}")
 
 
@@ -1902,14 +1923,17 @@ def group_remove_member(
     group_ref: str = typer.Argument(..., help="Group id or name"),
     email: str = typer.Argument(..., help="User email"),
 ):
-    """Remove a user from a group (only admin-source rows can be removed this way)."""
+    """Remove a user from a group (only admin-source rows can be removed this way).
+
+    With super admin mode on, only a super admin changes the members of Admin, Super Admin and any group that
+    holds transcript access or audit log access."""
     gid = _resolve_group_id(group_ref)
     user_id = _resolve_user_id(email)
     resp = api_delete(f"/api/admin/groups/{gid}/members/{user_id}")
     if resp.status_code in (200, 204):
         typer.echo(f"Removed {email} from {group_ref}")
         return
-    _fail(resp)
+    _fail_membership(resp)
 
 
 @grant_app.command("list")
@@ -2384,11 +2408,8 @@ def break_glass_grant_admin(
     The DuckDB file must not be locked by a running app process — stop the
     app or use a separate replica before running this.
     """
-    import uuid as _uuid
-
     from src.db import SYSTEM_ADMIN_GROUP, get_system_db
     from src.repositories import use_pg
-    from src.user_identity import normalize_email
 
     if not yes:
         confirm = typer.confirm(
@@ -2416,22 +2437,7 @@ def break_glass_grant_admin(
             )
             raise typer.Exit(2)
 
-        # Normalize BEFORE the read: get_by_email_ci folds case in SQL but does
-        # NOT trim, so a padded argument would miss the existing row and then
-        # fail the UNIQUE(email) constraint on insert — the last-resort admin
-        # recovery dying on a stray space.
-        normalized = normalize_email(email)
-        existing = users.get_by_email_ci(normalized)
-        if existing is None:
-            user_id = _uuid.uuid4().hex
-            users.create(
-                id=user_id,
-                email=normalized,
-                name=normalized.split("@", 1)[0],
-            )
-            typer.echo(f"Created user {email} (id={user_id[:8]}…)")
-        else:
-            user_id = existing["id"]
+        user_id = _break_glass_account(users, email)
 
         if members.has_membership(user_id, admin_group["id"]):
             typer.echo(f"{email} is already a member of '{SYSTEM_ADMIN_GROUP}'.")
@@ -2450,6 +2456,60 @@ def break_glass_grant_admin(
                 conn.close()
             except Exception:
                 pass
+
+
+def _break_glass_account(users, email: str) -> str:
+    import uuid as _uuid
+
+    from src.user_identity import normalize_email
+
+    normalized = normalize_email(email)
+    existing = users.get_by_email_ci(normalized)
+    if existing is not None:
+        return existing["id"]
+    user_id = _uuid.uuid4().hex
+    users.create(id=user_id, email=normalized, name=normalized.split("@", 1)[0])
+    typer.echo(f"Created user {email} (id={user_id[:8]}…)")
+    return user_id
+
+
+@breakglass_app.command("grant-super-admin")
+def break_glass_grant_super_admin(
+    email: str = typer.Argument(..., help="Email of the user to make a super admin"),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation prompt"),
+) -> None:
+    """Make a user a super admin without going through the API.
+
+    Shell access on the server is the operator, the same trust as editing access.super_admins in
+    instance.yaml. The membership is recorded with source='cli_break_glass' and takes effect while super
+    admin mode is on (access.super_admin_enabled with at least one address in access.super_admins).
+    """
+    from app.auth.super_admin import SuperAdminGroupUnavailable, add_super_admin_member
+    from src.db import SYSTEM_SUPER_ADMIN_GROUP, get_system_db
+    from src.repositories import use_pg
+
+    if not yes and not typer.confirm(f"Make {email!r} a super admin (break-glass)?", default=False):
+        typer.echo("Aborted.")
+        raise typer.Exit(1)
+    conn = None if use_pg() else get_system_db()
+    try:
+        user_id = _break_glass_account(users_repo(), email)
+        try:
+            added = add_super_admin_member(user_id, "cli_break_glass", "cli:break-glass")
+        except SuperAdminGroupUnavailable:
+            typer.echo(
+                f"FATAL: a group that is not the system group holds the name '{SYSTEM_SUPER_ADMIN_GROUP}'. "
+                "Rename it, then retry.",
+                err=True,
+            )
+            raise typer.Exit(2)
+        if not added:
+            typer.echo(f"{email} is already a super admin.")
+            return
+        typer.echo(f"Made {email} a super admin. Audit source='cli_break_glass'.")
+    finally:
+        if conn is not None:
+            conn.close()
 
 
 @admin_app.command("duplicate-accounts", rich_help_panel=_SECTION_USERS)
