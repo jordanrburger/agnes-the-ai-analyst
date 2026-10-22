@@ -3066,7 +3066,7 @@ FIELDS: dict[str, _Field] = {
         "group": "Agents",
         "tier": "advanced",
         "help": "An agent profile can read and comment on every artifact its owner can open, not only the ones it "
-        "published. A shared agent or a channel only reaches what everyone involved can open.",
+        "published. A shared agent only reaches what both people can open.",
         "control": "toggle",
     },
     "features.chat_data_overview": {

@@ -1969,8 +1969,8 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "An agent profile reads and comments on every artifact its owner can reach: owned by them, shared "
             "with them or one of their groups through the artifact's own sharing, or visible to everyone on the "
-            "instance. A shared agent run by someone else, and a channel, only reach what the other people "
-            "involved can open too. It never edits, publishes or manages an artifact it did not publish itself. "
+            "instance. A shared agent run by someone else only reaches what both people can open; "
+            "Slack and team channels reach no artifacts. It never edits, publishes or manages an artifact it did not publish itself. "
             "Off: an agent sees only the artifacts it published and those named in its owner's artifact grants."
         ),
     ),

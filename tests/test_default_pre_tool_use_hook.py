@@ -275,6 +275,36 @@ def test_prompts_for_data_app_mutations(command):
 @pytest.mark.parametrize(
     "command",
     [
+        "agnes artifact comment art_1 --body hello",
+        "agnes artifact comment-status art_1 thr_1 --dismiss",
+        "agnes artifact update art_1 --file x.html",
+        "agnes artifact share art_1 --group g",
+        "agnes artifact decision add art_1 --title t",
+        "agnes artifact trash art_1",
+    ],
+)
+def test_prompts_for_artifact_writes(command):
+    rc, out = _run({"tool_name": "Bash", "tool_input": {"command": command}})
+    assert out.get("permissionDecision") == "ask", command
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "agnes artifact comments art_1",
+        "agnes artifact read art_1",
+        "agnes artifact show art_1",
+        "agnes artifact list",
+    ],
+)
+def test_artifact_reads_stay_allowed(command):
+    rc, out = _run({"tool_name": "Bash", "tool_input": {"command": command}})
+    assert out.get("permissionDecision") != "ask", command
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
         "agnes app link legacy-bi 'Legacy BI' --url https://bi.example.com/",
         "agnes app link legacy-bi 'Legacy BI' --url=https://bi.example.com/",
     ],

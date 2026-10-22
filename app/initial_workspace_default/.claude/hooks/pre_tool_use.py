@@ -147,6 +147,49 @@ DATA_APP_PROMPT_PREFIXES = (
     "agnes app stop",
 )
 
+# Artifact writes (comments, versions, sharing, settings). Parity with the chat
+# approval gate: the same writes are one Bash call away through the CLI.
+ARTIFACT_WRITE_PROMPT_PREFIXES = (
+    "agnes artifact create",
+    "agnes artifact starter",
+    "agnes artifact update",
+    "agnes artifact delete-version",
+    "agnes artifact tag",
+    "agnes artifact summary",
+    "agnes artifact comment",
+    "agnes artifact comment-status",
+    "agnes artifact share",
+    "agnes artifact settings",
+    "agnes artifact link add",
+    "agnes artifact link remove",
+    "agnes artifact cover set",
+    "agnes artifact cover clear",
+    "agnes artifact visibility",
+    "agnes artifact password",
+    "agnes artifact rotate-link",
+    "agnes artifact trash",
+    "agnes artifact restore",
+    "agnes artifact purge",
+    "agnes artifact data-settings",
+    "agnes artifact webhook add",
+    "agnes artifact webhook remove",
+    "agnes artifact webhook test",
+    "agnes artifact channel add",
+    "agnes artifact channel update",
+    "agnes artifact channel remove",
+    "agnes artifact watch add",
+    "agnes artifact watch remove",
+    "agnes artifact follow add",
+    "agnes artifact follow remove",
+    "agnes artifact follow settings",
+    "agnes artifact decision add",
+    "agnes artifact decision update",
+    "agnes artifact decision delete",
+    "agnes artifact decision suggest",
+    "agnes artifact access-requests approve",
+    "agnes artifact access-requests decline",
+)
+
 # Semantic-layer mutations. Same rationale as DATA_APP_PROMPT_PREFIXES above —
 # parity with app/chat/runner.py::ApprovalGate, which gates every non-read-only
 # MCP semantic tool (apply_semantic_model, semantic_model_coverage_tag/untag,
@@ -1141,6 +1184,14 @@ def _scan(cmd: str) -> list[tuple[str, str]]:
                 (
                     "ask",
                     "This command creates, changes or tears down a hosted data app; confirm before running.",
+                )
+            )
+
+        if any(_matches_prefix_word(unwrapped_lower, p) for p in ARTIFACT_WRITE_PROMPT_PREFIXES):
+            verdicts.append(
+                (
+                    "ask",
+                    "This command writes to an artifact (a comment, a version, sharing or settings); confirm before running.",
                 )
             )
 

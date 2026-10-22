@@ -586,3 +586,21 @@ def test_shared_agent_run_by_a_caller_without_access_does_not_reach_the_artifact
     assert "own" in mod.resolve_agent_authority("a1")["artifact"]
     caller = mod.resolve_caller_authority("a1", "u2")
     assert "own" not in caller.get("artifact", frozenset())
+
+
+def test_artifact_reach_on_includes_a_direct_user_grant(monkeypatch):
+    import src.agent_scope_intersection as mod
+
+    captured = {}
+
+    class _Repo:
+        def reachable_ids_for_user(self, user_id, group_ids):
+            captured["args"] = (user_id, group_ids)
+            return ["direct_grant_artifact"]
+
+    monkeypatch.setattr(mod, "_artifact_reach_enabled", lambda: True)
+    monkeypatch.setattr(mod, "_allowed_ids_for_user", _rt_aware({}))
+    monkeypatch.setattr("app.auth.access._user_group_ids", lambda uid, conn=None: {"g2", "g1"})
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: _Repo())
+    assert mod._owner_ids_for_type("u1", "artifact") == frozenset({"direct_grant_artifact"})
+    assert captured["args"] == ("u1", ["g1", "g2"])
