@@ -46,7 +46,7 @@ def _spa_only_pages() -> set[str]:
     return {
         r["path"]
         for r in manifest["routes"]
-        if r.get("spa") and r.get("legacy") is False and not r.get("admin", True) and "{" not in r["path"]
+        if r.get("spa") and not r.get("admin", True) and "{" not in r["path"]
     }
 
 

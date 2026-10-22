@@ -11,6 +11,7 @@ from tests.remote._client import RemoteClient, brief, error_code, json_or_none
 from tests.remote._findings import (
     BUDGET_REFUSAL_S,
     TOOLS_PROMPT,
+    anchors,
     create_agent,
     create_group,
     feature_flag,
@@ -35,6 +36,7 @@ ACCESS_POLICIES_ENABLED = ("access_policies", "enabled")
 POLICY_ROWS = 4
 POLICY_NOTE = "RC regression probe: rows filtered to their owner, ssn masked; removed with the table"
 LEGACY_GRAPH_CODE = "facts_disabled"
+SKIPPED_LINK_MARKERS = ("logout",)
 CSRF_VALUE = "rcqa-csrf-probe"
 
 
@@ -193,6 +195,28 @@ def test_package_editor_access_summary_follows_grants(admin, seeded_tables):
         "W2B-02: loading the existing grants ticks the group rows but never refreshes the Access summary, "
         "so a granted package reads 'Nobody until you add a group'"
     )
+
+
+def test_whats_new_links_resolve(analyst_a):
+    response = analyst_a.get("/api/whats-new?page=1")
+    assert response.status_code == 200, f"W2B-18 setup: /api/whats-new; {brief(response)}"
+    base = analyst_a.base_url + "/whats-new"
+    html = "".join(
+        entry["headline_html"] + entry["detail_html"]
+        for version in response.json()["versions"]
+        for section in version["sections"]
+        for entry in section["entries"]
+    )
+    paths = set()
+    for href, _ in anchors(html):
+        target = urlsplit(urljoin(base, href))
+        if target.netloc != urlsplit(base).netloc or not target.path or target.path == "/whats-new":
+            continue
+        if any(marker in target.path for marker in SKIPPED_LINK_MARKERS):
+            continue
+        paths.add(target.path)
+    broken = sorted(p for p in paths if analyst_a.get(p).status_code == 404)
+    assert not broken, f"W2B-18: /whats-new links to {len(broken)} missing same-origin page(s), e.g. {broken[:5]}"
 
 
 def test_library_search_finds_tables_by_name(analyst_a, seeded_tables):

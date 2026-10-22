@@ -1674,17 +1674,24 @@ class SlugNotCookieSafeError(ValueError):
 _PREVIEW_TOKEN_TTL_S = 1800
 
 
-def _preview_claims(slug: str, chat_session_id: str | None) -> dict[str, str]:
+def _preview_claims(slug: str, chat_session_id: str | None, parent_token_id: str | None) -> dict[str, str]:
     from app.auth.session_binding import CARRIED_SESSION_CLAIM
 
     claims = {"scope": f"{DATA_APP_PREVIEW_SCOPE_PREFIX}{slug}"}
     if chat_session_id:
         claims[CARRIED_SESSION_CLAIM] = chat_session_id
+    if parent_token_id:
+        claims[PARENT_TOKEN_ID_CLAIM] = parent_token_id
     return claims
 
 
 def _mint_preview_token(
-    row: dict, requester: dict, *, ttl_s: int = _PREVIEW_TOKEN_TTL_S, chat_session_id: str | None = None
+    row: dict,
+    requester: dict,
+    *,
+    ttl_s: int = _PREVIEW_TOKEN_TTL_S,
+    chat_session_id: str | None = None,
+    parent_token_id: str | None = None,
 ) -> tuple[str, str]:
     """Mint a short-TTL `data-app-preview:<slug>` scoped token for the
     ``requester`` (the RBAC-approved caller who asked for the grant — owner,
@@ -1731,7 +1738,7 @@ def _mint_preview_token(
         token_id=token_id,
         typ="pat",
         expires_delta=ttl,
-        extra_claims=_preview_claims(slug, chat_session_id),
+        extra_claims=_preview_claims(slug, chat_session_id, parent_token_id),
     )
     access_token_repo().create(
         id=token_id,
@@ -3285,7 +3292,9 @@ async def create_preview_grant(
     if viewer_mode(row):
         refuse_viewer_data_for_a_refused_session(chat_session_id, user)
     try:
-        _token, cookie = _mint_preview_token(row, user, chat_session_id=chat_session_id)
+        _token, cookie = _mint_preview_token(
+            row, user, chat_session_id=chat_session_id, parent_token_id=revocable_credential_id(request)
+        )
     except SlugNotCookieSafeError:
         # The mint's own header-safety refusal (slug unsafe in a cookie name)
         # is deliberate and side-effect-free — surface it as a clean 400, not
