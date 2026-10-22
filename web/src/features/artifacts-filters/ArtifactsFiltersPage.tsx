@@ -22,6 +22,7 @@ import {
   useFacetMenu,
 } from '../../patterns'
 import { appliedCount, applyFacets, type FacetSelection } from '../../patterns/facets'
+import { startWriting, WorkingCopiesSection } from '../artifact-editor/WorkingCopiesSection'
 import { plural } from './format'
 import { T } from './styles'
 import type { ArtifactRowData, FacetQuery } from './types'
@@ -195,6 +196,7 @@ export interface ArtifactsFiltersPageProps {
 }
 
 export interface ArtifactSettings {
+  web_editor?: boolean
   public_links: boolean
   default_visibility: 'instance' | 'public'
   host: string | null
@@ -1369,6 +1371,9 @@ export function ArtifactsFiltersPage({
         action={{
           label: 'New',
           menu: [
+            ...(instanceSettings?.web_editor
+              ? [{ label: 'Write a document', onClick: () => void startWriting(client) }]
+              : []),
             { label: 'New artifact', onClick: openNewArtifactDialog },
             { label: 'New report', href: NEW_REPORT_PATH },
           ],
@@ -1425,6 +1430,7 @@ export function ArtifactsFiltersPage({
               primaryAction={headerPrimary}
             />
             {viewTabs}
+            {!isLibrary && instanceSettings?.web_editor && <WorkingCopiesSection client={client} />}
             {isLibrary && (
               <>
                 <div className="fbar fbar--ranked" role="group" aria-label="Find systems">
