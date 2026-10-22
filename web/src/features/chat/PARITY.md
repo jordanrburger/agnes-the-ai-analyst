@@ -64,30 +64,30 @@ mount or absorb them.
 - [x] ` ```svg ` fence holding one SVG document renders as the chart — `svgFenceDocument`
 - [ ] Inline SVG charts sized responsively — `makeResponsiveSvg`
 - [x] Flint fences: Jinja has no renderer and shows them as code — none (decided: React renders flint through the design system, D13)
-- [ ] `sources`, `next_actions` and `run_report` fences removed from the visible text — `stripSourcesFence`, `stripNextActionsFence`, `stripRunReportFence`
+- [x] `sources`, `next_actions` and `run_report` fences removed from the visible text — `stripSourcesFence`, `stripNextActionsFence`, `stripRunReportFence`
 - [ ] Long message collapses with "Show more" / "Show less" — `maybeMakeCollapsible`
 - [ ] Copy message button, toasts "Message copied" / "Couldn't copy to clipboard" — `attachMessageActions`
 - [ ] "Ask the same question again" on the latest answer — `attachMessageActions`, `_markLatestAssistant`
 - [ ] Feedback "Good answer" / "Bad answer"; bad opens "What was wrong? (optional)" sent on Enter — `buildFeedbackControls`
 - [ ] Feedback errors "Couldn't send feedback." / "Feedback needs the Postgres app-state backend." — `submitFeedback`
-- [ ] Interrupted answer rows show the outcome ("This answer was interrupted — ask again if you still need it", "Not answered — send again", "Stopped") — `_isInterruptedRow`, `_interruptedReason`, `TURN_OUTCOME_COPY`
+- [ ] Interrupted answer rows show the outcome ("This answer was interrupted — ask again if you still need it", "Not answered — send again", "Stopped") — `_isInterruptedRow`, `_interruptedReason`, `TURN_OUTCOME_COPY` (partial: interrupted and paused notes; "Not answered — send again" not yet)
 - [ ] Rewritten user message offers "Show original text" — `_originalTextDisclosure`
 
 ### Tool steps
 
 - [x] One step per tool call with a human label, running state and elapsed seconds when slow — `renderToolCallStart`, `renderToolCallEnd`, `_toolLabel`
 - [x] Consecutive steps grouped under one summary line ("Steps: …", "Working: …") — `_buildToolGroup`, `_updateToolGroupSummary`, island `transcript-items/RunGroup.tsx`
-- [ ] Group failure line "Some of these steps didn't work…" / "These steps didn't work…" — `RunGroup.tsx`
+- [x] Group failure line "Some of these steps didn't work…" / "These steps didn't work…" — `RunGroup.tsx`
 - [x] Finished steps collapse to their header at turn end — `_collapseFinishedToolCalls`
-- [ ] Expanded step shows arguments (JSON or code), secrets and auth headers masked — `_argsPanels`, `_maskSecretHeaders`
+- [ ] Expanded step shows arguments (JSON or code), secrets and auth headers masked — `_argsPanels`, `_maskSecretHeaders` (partial: no "Show all (N chars)" cap yet)
 - [ ] Long argument "Show all (N chars)" — `_jsonPanel`
-- [ ] Result preview as table or console table, "Show full result", "Raw JSON (all N rows)", "Show less" — `_renderToolResultPreview`, `_coerceToTablePreview`, `_renderConsoleTableResult`
-- [ ] Failed step shows the error on its header, raw payload behind the expander — `_buildToolCard`, `_plainStepError`, `_looksLikeToolError`
+- [ ] Result preview as table or console table, "Show full result", "Raw JSON (all N rows)", "Show less" — `_renderToolResultPreview`, `_coerceToTablePreview`, `_renderConsoleTableResult` (partial: table preview up to 50 rows; no console table or raw-JSON toggle yet)
+- [ ] Failed step shows the error on its header, raw payload behind the expander — `_buildToolCard`, `_plainStepError`, `_looksLikeToolError` (partial: error line on the row; plain-language rewrite not yet)
 - [ ] Semantic validation notice on a query result — `_appendSemanticValidationNotice`
 - [ ] "Connect {source}" action on a not-connected tool error — `_addConnectAction`, `_notConnectedTarget`
 - [ ] Definition lookup step links "Open your organization's definitions" — `_buildToolCard`, `_definitionLookupLabel`
 - [x] Steps from history replay with their persisted outcome — `renderMessage`, `_groupConsecutiveToolCards`
-- [ ] Cancelled/interrupted markers in history render no empty step — `renderMessage`
+- [x] Cancelled/interrupted markers in history render no empty step — `renderMessage`
 
 ### Streaming and activity
 

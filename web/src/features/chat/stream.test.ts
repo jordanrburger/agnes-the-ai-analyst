@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ServerFrame } from '../../api/chatFrames'
-import { RECONNECT_FAILED_COPY, SESSION_READ_ONLY_COPY } from './errorCopy'
+import { QUIESCE_COPY, RECONNECT_FAILED_COPY, SESSION_READ_ONLY_COPY } from './errorCopy'
 import {
   CLOSE,
   createChatStream,
@@ -279,7 +279,7 @@ describe('chat stream: close codes', () => {
     t.drop(CLOSE.tryAgainLater, 'chat_turn_quiescing')
     expect(t.statuses.at(-1)).toEqual({
       phase: 'quiescing',
-      message: 'Finishing the interrupted answer…',
+      message: QUIESCE_COPY.chat_turn_quiescing,
     })
     await vi.advanceTimersByTimeAsync(1999)
     expect(t.sockets).toHaveLength(1)
