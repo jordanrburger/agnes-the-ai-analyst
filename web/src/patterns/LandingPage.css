@@ -1676,8 +1676,11 @@
   background: var(--ds-primary);
 }
 
-.landing-arrange-menu.landing-arrange-menu {
-  z-index: 1000000000;
+[data-radix-popper-content-wrapper]:has(.landing-arrange-menu) {
+  z-index: 1000000000 !important;
+}
+
+.landing-arrange-menu {
   width: min(340px, calc(100vw - 32px));
 }
 
