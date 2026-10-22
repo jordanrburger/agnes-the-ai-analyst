@@ -203,24 +203,48 @@ Refreshing preflight evidence cannot change those pinned resources.
 
 The sandbox count is an explicit operator input, not a number derived from turn
 latency. `capacity.py --intervals` reports turn overlap only and deliberately
-emits no recommended sandbox count. Running and paused allocation intervals
-must cover the observation window for the rehearsal gate. Keep their source
-records as evidence; do not relabel turn records as allocation records.
+emits no recommended sandbox count. Use historical demand, including the time
+between a completed turn and a pause, to select a proposed limit, then prove it
+with the exact native release. Parked source-provider sandboxes are historical
+workspaces, not a requirement to keep that many native containers resident.
+Native sandbox admission checks the configured container limit and creates its network
+under one host-side lock, including when the shared memory reserve is disabled.
+Native capacity reclaim removes the least-recently-paused container while
+retaining its workspace and conversation history. Running and paused **native**
+allocation intervals must cover the rehearsal window; keep their source records
+as evidence and do not relabel turn records as allocation records.
 
 The capacity report carries `measurement: sandbox_allocations`,
+`runtime: docker`, the exact `application_image` and `sandbox_tag`,
 `includes_paused: true`, `coverage_complete: true`, `source_evidence`,
-`peak_allocated_sandboxes`, the instance identity, collection time, window start
-and end, and a fresh `host_inventory`. The inventory includes all containers,
-limits and states, total host memory and CPU count. The gate requires a complete
-30-day window ending within a day of collection, and collection within a day of
-validation. Missing telemetry blocks cutover instead of inventing an estimate.
+`peak_allocated_sandboxes`, `allocation_intervals`, the instance identity,
+collection time, window start and end, and a fresh `host_inventory`.
+Each interval names `sandbox_id`, `state` (`running`, `paused` or `stopped`),
+`started_at` and `ended_at`; timestamps include a timezone. The gate recomputes
+the peak from these intervals. Both the running peak and the total resident peak
+must equal the configured limit, and paused allocations must have been observed.
+An underfilled test, an over-allocation or an E2B history report cannot qualify.
+The complete rehearsal window must fall within the day before collection, and
+collection within a day of validation. A 30-day native history is not required
+to migrate an instance that has never run the native provider.
+
+The inventory includes all host containers, limits and states, total host memory
+and CPU count. The complete configured sandbox allowance, including paused
+containers, is still charged to the RAM budget alongside every retained service
+and the host reserve. Missing native rehearsal telemetry blocks cutover.
 
 The exact-release rehearsal declares the same sandbox count, memory and CPU
 limits, host memory and CPUs, and memory/CPU reserves as the descriptor. Bind
-its `host_budget_sha256` to the canonical JSON output of `memory_budget`.
+its `host_budget_sha256` to the canonical JSON output of `memory_budget`, and
+`allocation_evidence_sha256` to the capacity report with only `host_inventory`
+and `collected_at` excluded. Both hashes use `rehearsal_gate.digest`.
 The required cases are both history/file handoffs, configured concurrent turns,
 concurrent admission, unchanged disabled-provider behavior, reboot, Docker
-daemon recovery, and coexistence with data apps. Every case needs a passing
+daemon recovery, coexistence with data apps, and `paused_capacity_reclaim`.
+The reclaim case fills the configured limit, pauses one chat, admits another,
+then returns to the evicted chat and verifies its history and files. It must also
+prove that a fully active limit refuses an additional request without evicting
+active work. Every case needs a passing
 result and an evidence reference; a written checklist is not execution evidence.
 
 `data_apps.host_memory_reserve_bytes` is a live admin setting. Zero preserves
@@ -233,6 +257,13 @@ work retains its allocation, and a new request receives a capacity refusal.
 The instance must have one apps-runner container, with a shared state directory
 for its workers. Enabled admission refuses multiple active apps-runner containers. Independent runners on different state mounts and containers
 started directly outside the runner are not coordinated by its admission lock.
+
+Bundle verification checks the archive configuration digest and the loaded
+execution settings and filesystem layers. When Docker's containerd image store
+reports a manifest ID instead of the configuration ID, the loader streams an
+image export to verify the stored configuration digest without writing another
+image archive to disk. Empty Docker configuration defaults remain equivalent;
+changed execution settings or layers are refused.
 
 This reserve is not an uptime guarantee: the Docker daemon and the host remain
 single failure domains. Files and database history persist independently of the

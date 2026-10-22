@@ -1096,6 +1096,17 @@ tr.is-expired,
   text-align: right;
 }
 
+.pattern-facts[data-layout='rows'][data-labels='wrap'] .pattern-facts__row {
+  display: grid;
+  grid-template-columns: auto auto;
+  justify-content: space-between;
+}
+
+.pattern-facts[data-layout='rows'][data-labels='wrap'] .pattern-facts__label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .pattern-facts[data-layout='grid'] {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -4316,6 +4327,11 @@ button.resource-chip:active {
   border-radius: 0 var(--radius-md, 8px) var(--radius-md, 8px) 0;
   background: linear-gradient(to right, transparent, var(--ds-surface-dim));
   pointer-events: none;
+}
+
+.pattern-code__pre[data-wrap='true'] {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .pattern-code__pre[data-expanded='true'] {

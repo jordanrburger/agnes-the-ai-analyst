@@ -329,3 +329,22 @@ def test_update_names_each_unremoved_private_session_once_with_its_cause_teag_50
     assert "sid-refused (HTTP 503)" in stuck["detail"] and "sid-slow" not in stuck["detail"]
     assert unconfirmed["detail"].startswith("1 ") and "sid-slow" in unconfirmed["detail"]
     assert read_private_sent(tmp_path) == {"sid-gone"}
+
+
+def test_push_backs_off_a_telemetry_mark_the_server_reported_failed_teag_604(tmp_path, monkeypatch, deletes, puts):
+    from datetime import UTC, datetime, timedelta
+
+    from cli.lib.upload_log import mark_private_failed
+
+    add_private(tmp_path, "sid-new")
+    add_private(tmp_path, "sid-old")
+    mark_private_failed(tmp_path, "sid-old", datetime.now(UTC) - timedelta(minutes=2))
+    _push_env(monkeypatch, tmp_path)
+    puts.outcome["resp"] = _Resp(200, {"status": "ok", "removed": {"sessions": 1}, "failed": ["telemetry_batches"]})
+
+    first = json.loads(runner.invoke(push_app, ["--json"]).output)
+    second = json.loads(runner.invoke(push_app, ["--json"]).output)
+
+    assert sorted(puts) == ["/api/upload/private-sessions/sid-new", "/api/upload/private-sessions/sid-old"]
+    assert first["retract_failed"] == 2 and second["retract_failed"] == 2
+    assert read_private_sent(tmp_path) == set()
