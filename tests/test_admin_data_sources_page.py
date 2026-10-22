@@ -2821,6 +2821,7 @@ class TestDataSourcesOverviewEndpoint:
                 "status": "expired",
                 "metadata_reason": None,
             },
+            "last_run": None,
         }
 
     def test_non_admin_is_refused(self, seeded_app):

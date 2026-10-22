@@ -1,7 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import { ApiError } from '../../api/errors'
 import { testSharePoint } from './sharepoint'
-import { EMPTY_RUN_NOW, notIndexedRows, runNowBody, spStatusFrom } from './spOps'
+import {
+  EMPTY_RUN_NOW,
+  notIndexedRows,
+  rejectionGroups,
+  runDiagnostics,
+  runNowBody,
+  shardRows,
+  spStatusFrom,
+} from './spOps'
 
 describe('runNowBody', () => {
   it('sends only the ticked options and no body when nothing is ticked', () => {
@@ -56,5 +64,40 @@ describe('testSharePoint', () => {
     expect(result.tone).toBe('warn')
     expect(result.text).toContain('Finance')
     expect(result.text).not.toContain('Sales')
+  })
+})
+
+describe('rejectionGroups', () => {
+  it('folds repeats of the same document and reason into one row with a count', () => {
+    const rows = rejectionGroups([
+      {
+        doc_id: 'a',
+        reason: 'verbatim_gate_failed',
+        doc: { name: 'Plan.docx', collection: 'Sales' },
+      },
+      {
+        doc_id: 'a',
+        reason: 'verbatim_gate_failed',
+        doc: { name: 'Plan.docx', collection: 'Sales' },
+      },
+      { doc_id: 'b', reason: 'unresolved_doc_id', doc: null },
+    ])
+    expect(rows.map((r) => r.count)).toEqual([2, 1])
+  })
+})
+
+describe('runDiagnostics and shardRows', () => {
+  it('flags throttling and a stuck shard on a running crawl', () => {
+    const run = {
+      mode: 'sharded',
+      files_done: 1,
+      files_seen: 2,
+      http_429: 3,
+      shards: [
+        { index: 0, label: 'Root', outcome: 'running', files_done: 1, files_seen: 2, stuck: true },
+      ],
+    } as never
+    expect(runDiagnostics(run).warnings).toHaveLength(1)
+    expect(shardRows(run)[0]?.warn).toBe(true)
   })
 })
