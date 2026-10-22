@@ -48,6 +48,7 @@ ResolutionReason = Literal[
     "task_yielded",
     "pat_scope_forbidden",
     "pat_parent_revoked",
+    "pat_parent_expired",
     "session_revoked",
     "wrong_token_type",
     "channel_capability_not_allowed",
@@ -703,6 +704,8 @@ def resolve_token_to_user(
         parent = tokens_repo.get_by_id(parent_id)
         if not parent or parent.get("revoked_at") is not None:
             return None, "pat_parent_revoked"
+        if pat_is_expired(parent):
+            return None, "pat_parent_expired"
 
     if pat_is_expired(record):
         return None, "pat_expired"
