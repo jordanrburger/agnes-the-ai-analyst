@@ -11,6 +11,7 @@ import { initChatDashboard, showSuggestionFailure, updateDashboardSuggestions } 
 import { applyInlineIcons, iconEl } from "./chat_icons.js";
 import { loadFoldCommentPrefill } from "./chat_fold_comment.js";
 import { PIN_COPY, pinCandidate, pinFailureCopy, pinToHome } from "./chat_pin_home.js";
+import { derivedClaims, mergeClaims, rowsLabel, stepTitle, trailSteps } from "./chat_answer_trail.js";
 import {
   QUIESCE_COPY,
   SOCKET_STOP_ACK_MS,
@@ -3526,29 +3527,6 @@ function _linkArtifactIds(bubble, claims) {
 /** Chips under an assistant turn. `verdict` is the server's, never recomputed
  *  here — the client has no record of what actually ran, and a second opinion
  *  derived from less information would be worse than none. */
-/** Did this answer render something a reader would want a source for?
- *  Checked in the DOM after rendering — mermaid may still be its `<pre>` at
- *  this point (rendering is async), so both forms count. Both names are
- *  load-bearing and neither is `mermaid`: the fence sanitizes to
- *  `<pre><code class="language-mermaid">`, and the rendered figure is
- *  `.msg-mermaid`. The earlier `pre.mermaid, .mermaid` pair matched neither,
- *  so a diagram-only answer was read as having no figure at all. */
-function _bubbleHasFigure(bubble) {
-  const body = bubble && bubble.querySelector(".msg-body");
-  if (!body) return false;
-  // Scoped to `.msg-body`, and CHROME is excluded: every code block gets a
-  // copy button with an icon, so a bare `svg, img` query matched a plain
-  // answer that merely contained a snippet — including greetings — and hung
-  // "Sources — none declared" under it. Only marks that came from the
-  // answer's own markdown count. (Devin Review.)
-  const candidates = body.querySelectorAll("table, svg, img, code.language-mermaid, .msg-mermaid");
-  for (const el of candidates) {
-    if (el.closest("button, .msg-actions, .code-actions, .tool-block")) continue;
-    return true;
-  }
-  return false;
-}
-
 //: The category icon a chip wears instead of spelling its category out. With
 //: five tables cited, "table" was read five times; the glyph says it in a
 //: fraction of the width, and the WORD survives in the chip's aria-label and
@@ -3593,6 +3571,7 @@ const _SOURCES_VISIBLE = 4;
 //: facts-scope line land under the suggestions it is supposed to precede.
 const _BUBBLE_TAIL_ORDER = [
   ".msg-sources",
+  ".msg-trail",
   ".msg-sources.is-assumptions",
   ".msg-facts-scope",
   ".msg-actions",
@@ -3654,34 +3633,12 @@ function _renderAssumptionChip(c) {
   return chip;
 }
 
-function renderSourcesChips(bubble, verdict) {
-  if (!verdict) return;
-  const claims = verdict.claims || [];
-  // Nothing declared AND nothing claimed: stay silent. "No source declared"
-  // under a greeting or a clarifying question is noise, and the server cannot
-  // tell a figure from a sentence. The honest signal is the one below —
-  // shown only once an answer has claimed something, or has been asked to.
-  // Nothing declared: normally silent, EXCEPT when the answer rendered a
-  // figure. The comment above is right that the server cannot tell a figure
-  // from a sentence — but this runs after the body is in the DOM, so the
-  // client can: a table, a chart or an image is exactly the case this feature
-  // exists to expose, and staying quiet there showed an unsourced figure as
-  // an ordinary answer. A greeting still gets nothing. (Devin Review.)
-  if (!verdict.declared && claims.length === 0 && !_bubbleHasFigure(bubble)) return;
+function renderSourcesChips(bubble, verdict, steps) {
+  const hasSteps = Array.isArray(steps) && steps.length > 0;
+  if (!verdict && !hasSteps) return;
+  const claims = (verdict && verdict.claims) || [];
+  if (claims.length === 0 && !hasSteps) return;
 
-  // Two rows, not one. A `table:`, `metric:` or `document:` is something the
-  // answer READ; an `assumption:` is something it DECIDED. Filed together
-  // under one SOURCES label, six `assumes …` chips read as neither
-  // (TCRD-289) — and the "none declared" signal below is about provenance,
-  // so it is judged on the references alone: an answer that named only
-  // assumptions has, truthfully, declared no source.
-  //
-  // Which makes this split load-bearing for every kind, not just today's
-  // three: it keys on "not an assumption" rather than on a list of
-  // reference kinds, so `document:` — added because the vocabulary having
-  // no word for a file is what pushed five PDF citations into the
-  // assumptions row, under a "none declared" that was counting only SQL —
-  // landed here without a line of its own.
   const provenance = claims.filter((c) => c.kind !== "assumption");
   const assumptions = claims.filter((c) => c.kind === "assumption");
   _linkArtifactIds(bubble, provenance.filter((c) => c.kind === "artifact"));
@@ -3689,18 +3646,14 @@ function renderSourcesChips(bubble, verdict) {
   const wrap = document.createElement("div");
   wrap.className = "msg-sources";
 
-  const label = document.createElement("span");
-  label.className = "msg-sources-label";
-  label.textContent = "Sources";
-  wrap.appendChild(label);
-
-  const showsSources = provenance.length > 0 || _bubbleHasFigure(bubble);
-  if (!provenance.length) {
-    const none = document.createElement("span");
-    none.className = "msg-source-chip is-none";
-    none.textContent = "none declared";
-    wrap.appendChild(none);
+  if (provenance.length) {
+    const label = document.createElement("span");
+    label.className = "msg-sources-label";
+    label.textContent = "Sources";
+    wrap.appendChild(label);
   }
+
+  const showsSources = provenance.length > 0 || hasSteps;
 
   const list = document.createElement("span");
   list.className = "msg-sources-list";
@@ -3810,6 +3763,7 @@ function renderSourcesChips(bubble, verdict) {
     flag.appendChild(flagWord);
     wrap.appendChild(flag);
   }
+  if (hasSteps) wrap.appendChild(_trailToggle(bubble, steps));
   if (showsSources) _placeInTail(bubble, wrap, ".msg-sources");
 
   // The assumptions row is TCRD-289's, not a prose line of mine: an origin
@@ -4192,6 +4146,155 @@ function _clearNextActions() {
  *  removed, SVG fences drawn as charts, then sanitized. Streaming and both
  *  final render paths go through here so a fence can never reach the screen
  *  from one path and not another. */
+let _trailSeq = 0;
+
+const _TRAIL_ICON = {
+  query: "database",
+  metric: "chart-line",
+  glossary: "book-open",
+  "glossary-search": "book-open",
+  search: "search",
+  document: "file-text",
+  table: "table",
+};
+
+function renderAnswerTrail(bubble, verdict, toolParts) {
+  const steps = trailSteps(toolParts);
+  const claims = mergeClaims(verdict && verdict.claims, derivedClaims(steps));
+  const merged = verdict || claims.length ? { ...(verdict || { declared: false }), claims } : null;
+  renderSourcesChips(bubble, merged, steps);
+}
+
+function _trailToggle(bubble, steps) {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "msg-trail-toggle";
+  btn.setAttribute("aria-expanded", "false");
+  const words = document.createElement("span");
+  words.textContent = "How I got this";
+  btn.append(iconEl("list-checks", "msg-trail-toggle-icon"), words, iconEl("chevron-down", "msg-trail-chevron"));
+  let panel = null;
+  btn.onclick = (e) => {
+    e.stopPropagation();
+    if (!panel) {
+      panel = _trailPanel(steps);
+      panel.id = `msg-trail-${++_trailSeq}`;
+      btn.setAttribute("aria-controls", panel.id);
+      _placeInTail(bubble, panel, ".msg-trail");
+    }
+    const open = btn.getAttribute("aria-expanded") !== "true";
+    btn.setAttribute("aria-expanded", open ? "true" : "false");
+    panel.hidden = !open;
+  };
+  return btn;
+}
+
+function _trailPanel(steps) {
+  const panel = document.createElement("div");
+  panel.className = "msg-trail";
+  const list = document.createElement("ol");
+  list.className = "msg-trail-steps";
+  for (const step of steps) list.appendChild(_trailStep(step));
+  panel.appendChild(list);
+  enhanceCodeBlocks(panel);
+  return panel;
+}
+
+function _trailLink(text, href) {
+  const a = document.createElement("a");
+  a.className = "msg-trail-link";
+  a.href = href;
+  a.target = "_blank";
+  a.rel = "noopener";
+  a.textContent = text;
+  return a;
+}
+
+function _trailMeta(step) {
+  if (step.kind === "query") return rowsLabel(step);
+  if (step.failed) return "Didn't work";
+  if (step.kind === "search") return step.hits.length === 1 ? "1 document matched" : `${step.hits.length} documents matched`;
+  return "";
+}
+
+function _trailStep(step) {
+  const li = document.createElement("li");
+  li.className = `msg-trail-step${step.failed ? " is-failed" : ""}`;
+  const icon = document.createElement("span");
+  icon.className = "msg-trail-icon";
+  icon.appendChild(iconEl(_TRAIL_ICON[step.kind] || "circle-check"));
+  li.appendChild(icon);
+
+  const main = document.createElement("div");
+  main.className = "msg-trail-main";
+  const head = document.createElement("p");
+  head.className = "msg-trail-title";
+  const title = document.createElement("span");
+  title.textContent = stepTitle(step);
+  head.appendChild(title);
+  const metaText = _trailMeta(step);
+  if (metaText) {
+    const meta = document.createElement("span");
+    meta.className = "msg-trail-meta";
+    meta.textContent = metaText;
+    head.appendChild(meta);
+  }
+  main.appendChild(head);
+
+  if (step.kind === "query") {
+    if (step.filters) {
+      const filters = document.createElement("p");
+      filters.className = "msg-trail-detail";
+      const label = document.createElement("span");
+      label.className = "msg-trail-label";
+      label.textContent = "Filtered by";
+      const code = document.createElement("code");
+      code.textContent = step.filters;
+      filters.append(label, code);
+      main.appendChild(filters);
+    }
+    const pre = document.createElement("pre");
+    pre.className = "msg-trail-sql";
+    const code = document.createElement("code");
+    code.className = "language-sql";
+    code.textContent = step.sql;
+    pre.appendChild(code);
+    main.appendChild(pre);
+  } else if (step.kind === "metric" && !step.failed) {
+    const detail = document.createElement("p");
+    detail.className = "msg-trail-detail";
+    detail.appendChild(_trailLink("Open the definition", _claimHref({ kind: "metric", ref: step.id })));
+    main.appendChild(detail);
+  } else if (step.kind === "glossary" && !step.failed) {
+    const detail = document.createElement("p");
+    detail.className = "msg-trail-detail";
+    detail.appendChild(_trailLink("Open the term", _claimHref({ kind: "glossary", ref: step.id })));
+    main.appendChild(detail);
+  } else if (step.kind === "table" && !step.failed) {
+    const detail = document.createElement("p");
+    detail.className = "msg-trail-detail";
+    detail.appendChild(_trailLink("Open the table", _claimHref({ kind: "table", ref: step.id })));
+    main.appendChild(detail);
+  } else if (step.kind === "search" && step.hits.length) {
+    const hits = document.createElement("p");
+    hits.className = "msg-trail-detail msg-trail-hits";
+    for (const hit of step.hits) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "msg-trail-hit";
+      btn.append(iconEl("file-text"), document.createTextNode(hit.filename));
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        openCitationPanel({ kind: "document", ref: hit.filename, verified: true }, btn);
+      };
+      hits.appendChild(btn);
+    }
+    main.appendChild(hits);
+  }
+  li.appendChild(main);
+  return li;
+}
+
 function renderAnswerMarkdown(content) {
   return renderMarkdownSafe(stripNextActionsFence(stripSourcesFence(content)), answerParseOptions());
 }
@@ -12889,7 +12992,7 @@ function renderMessage(m) {
   // live path (finalizeAssistantMessage) puts them — so they read as the end
   // of the answer on reload too, not a tail stapled after its first segment.
   const tailBubble = tailArticle.querySelector(".msg-bubble");
-  if (m.role === "assistant") renderSourcesChips(tailBubble, m.sources);
+  if (m.role === "assistant") renderAnswerTrail(tailBubble, m.sources, m.trail_parts && m.trail_parts.length ? m.trail_parts : _trailPartsOf(m));
 
   // The feedback thumbs (attachMessageActions, below) key off this — a
   // history row from GET /sessions/{id}/messages carries the same `turn_id`
@@ -14618,7 +14721,7 @@ function finalizeAssistantMessage(frame) {
   if (!currentAssistantArticle && !tail.trim() && segmented) {
     const article = _turnSealedArticles[_turnSealedArticles.length - 1];
     const bubble = article.querySelector(".msg-bubble");
-    renderSourcesChips(bubble, frame && frame.sources);
+    renderAnswerTrail(bubble, frame && frame.sources, _takeTurnTrail());
     const modelActions = extractNextActions(content).actions;
     renderNextActions(bubble, modelActions);
     renderFactsScopeLine(bubble);
@@ -14646,7 +14749,7 @@ function finalizeAssistantMessage(frame) {
     // The live turn and a later reload must agree, so both read the SERVER's
     // verdict — stamped onto this frame before the fan-out and recomputed
     // identically by GET /sessions/{id}/messages.
-    renderSourcesChips(currentAssistantBody.closest(".msg-bubble"), frame && frame.sources);
+    renderAnswerTrail(currentAssistantBody.closest(".msg-bubble"), frame && frame.sources, _takeTurnTrail());
     const modelActions = extractNextActions(content).actions;
     renderNextActions(currentAssistantBody.closest(".msg-bubble"), modelActions);
     renderFactsScopeLine(currentAssistantBody.closest(".msg-bubble"));
@@ -14669,6 +14772,7 @@ function finalizeAssistantMessage(frame) {
       content: tail,
       tool_calls: frame && frame.tool_calls,
       sources: frame && frame.sources,
+      trail_parts: _takeTurnTrail(),
       created_at: new Date().toISOString(),
       // renderMessage stamps this onto the article for the feedback thumbs.
       turn_id: frame && frame.turn_id,
@@ -16546,6 +16650,7 @@ function _islandRecordStep(runId, part) {
 
 function renderToolCallStart(frame) {
   clearThinkingPlaceholder();
+  _turnTrail.set(_toolCallId(frame), { type: "tool", tool: frame.tool, args: frame.args || {} });
   // The card lands AFTER the streamed text so far and any further text
   // belongs below it — seal the streaming bubble first (#1504: the
   // transcript keeps the frame order, text → card → text).
@@ -16607,6 +16712,11 @@ function renderToolCallEnd(frame) {
   const wrap = inFlightToolCalls.get(id);
   if (!wrap) return;
   inFlightToolCalls.delete(id);
+  const traced = _turnTrail.get(id);
+  if (traced) {
+    traced.result = frame.result;
+    traced.is_error = typeof frame.is_error === "boolean" ? frame.is_error : _looksLikeToolError(frame.result);
+  }
   if (wrap.dataset.islandStep) {
     _settleIslandStep(wrap, frame);
     return;
@@ -16687,6 +16797,18 @@ function renderToolCallEnd(frame) {
 // returned one number. The newest one is offered on the answer that closes
 // the turn (attachMessageActions); a new submit forgets them.
 let _turnPinCandidates = [];
+let _turnTrail = new Map();
+
+function _takeTurnTrail() {
+  const parts = [..._turnTrail.values()];
+  _turnTrail = new Map();
+  return parts;
+}
+
+function _trailPartsOf(m) {
+  if (Array.isArray(m.parts) && m.parts.length) return m.parts.filter((p) => p && p.type === "tool");
+  return Array.isArray(m.tool_calls) ? m.tool_calls.filter((tc) => tc && tc.tool).map((tc) => ({ type: "tool", tool: tc.tool, args: tc.args || {} })) : [];
+}
 
 function _pinToHomeAvailable() {
   const body = document.body;
@@ -18242,6 +18364,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   if (_agentConvDetail && _agentConvDetail.readOnly) return;
   _flushUserNoteDismissals();
   _turnPinCandidates = [];
+  _turnTrail = new Map();
   if (currentChatId) _snapshots.drop(currentChatId);
   const submitId = givenId || _newSubmitId();
   let sentActionNote = null;

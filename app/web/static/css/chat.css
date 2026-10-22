@@ -1156,11 +1156,6 @@ button.msg-source-chip:focus-visible {
 .msg-source-more:focus-visible {
   text-decoration: underline;
 }
-.msg-source-chip.is-none {
-  border-style: dashed;
-  color: var(--ds-text-muted);
-  font-family: var(--ds-font);
-}
 /* A table / metric chip is an <a> to the thing it names (chat.js _claimHref).
    It keeps the chip's own state colour — the verified/unverified signal is what
    the row is FOR, and repainting it link-blue would trade that for a second
@@ -1801,6 +1796,129 @@ pre.code-block-wrap code .hljs-deletion {
 .msg-pin-home.is-pinned { color: var(--ds-text-secondary); }
 .msg-pin-home svg { width: 12px; height: 12px; }
 :root[data-look="next"] .msg-pin-home { font-size: var(--ds-fs-caption); }
+
+.msg-trail-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+  padding: 0 6px;
+  height: 22px;
+  border: none;
+  background: transparent;
+  color: var(--ds-text-secondary);
+  border-radius: var(--radius-sm);
+  font: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+.msg-trail-toggle:hover { background: var(--ds-state-hover); color: var(--ds-text-primary); }
+.msg-trail-toggle:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
+.msg-trail-toggle svg { width: 12px; height: 12px; }
+.msg-trail-chevron { transition: transform var(--transition-fast); }
+.msg-trail-toggle[aria-expanded="true"] .msg-trail-chevron { transform: rotate(180deg); }
+.msg-trail {
+  margin-top: var(--space-2);
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--ds-surface-dim);
+}
+.msg-trail[hidden] { display: none; }
+.msg-trail-steps {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.msg-trail-step {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  gap: var(--space-2);
+  align-items: start;
+}
+.msg-trail-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  color: var(--ds-text-secondary);
+}
+.msg-trail-icon svg { width: 14px; height: 14px; }
+.msg-trail-main { min-width: 0; }
+.msg-trail-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  margin: 1px 0 0;
+  font-size: var(--text-sm);
+  color: var(--ds-text-primary);
+}
+.msg-trail-meta { font-size: var(--text-xs); color: var(--ds-text-secondary); }
+.msg-trail-step.is-failed .msg-trail-title { color: var(--ds-text-secondary); }
+.msg-trail-detail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 6px;
+  margin: 4px 0 0;
+  font-size: var(--text-xs);
+  color: var(--ds-text-secondary);
+}
+.msg-trail-detail code {
+  padding: 1px 6px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: var(--ds-surface);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--ds-text-primary);
+  overflow-wrap: anywhere;
+}
+.msg-trail-link { color: var(--ds-primary); text-decoration: none; }
+.msg-trail-link:hover, .msg-trail-link:focus-visible { text-decoration: underline; }
+.msg-trail-hit {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  font-size: var(--text-xs);
+  color: var(--ds-primary);
+  cursor: pointer;
+}
+.msg-trail-hit:hover, .msg-trail-hit:focus-visible { text-decoration: underline; }
+.msg-trail-hit svg { width: 12px; height: 12px; }
+.msg-trail pre.code-block-wrap {
+  position: relative;
+  margin: 6px 0 0;
+  padding: var(--space-2) var(--space-3);
+  max-height: 240px;
+  overflow: auto;
+  background: var(--ds-code-bg);
+  color: var(--ds-code-ink);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: 1.55;
+}
+.msg-trail pre.code-block-wrap code {
+  background: transparent;
+  padding: 0;
+  color: inherit;
+  border: none;
+  border-radius: 0;
+  white-space: pre;
+}
+.msg-trail pre.code-block-wrap:hover .code-block-copy { opacity: 1; }
+:root[data-look="next"] .msg-trail-toggle,
+:root[data-look="next"] .msg-trail-meta,
+:root[data-look="next"] .msg-trail-detail { font-size: var(--ds-fs-caption); }
 .cloud-chat-toast-sep { margin: 0 6px; color: var(--ds-text-muted); }
 .cloud-chat-toast-link {
   color: var(--ds-text-primary);
