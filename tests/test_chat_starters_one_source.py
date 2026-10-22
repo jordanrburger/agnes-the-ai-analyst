@@ -27,4 +27,9 @@ def test_the_plain_chat_shows_them_and_a_named_agent_keeps_its_own():
     assert "export const CHAT_STARTERS_EVENT = 'agnes:chat-starters'" in ISLAND
     assert "} else if (!_lastNamed && _chatStarters && _chatStarters.length) {" in DASHBOARD_JS
     zero = DASHBOARD_JS.index("actions = zeroInstanceActions(isAdmin);")
-    assert zero < DASHBOARD_JS.index("!_lastNamed && _chatStarters")
+    assert zero < DASHBOARD_JS.index("!_lastNamed && _chatStarters && ")
+
+
+def test_the_plain_chat_waits_for_them_instead_of_swapping():
+    assert "if (reachable !== 0 && !_lastNamed && _chatStartersPending) {" in DASHBOARD_JS
+    assert "const CHAT_STARTERS_WAIT_MS = 5000;" in DASHBOARD_JS

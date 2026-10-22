@@ -557,10 +557,19 @@ let _lastState = null;
 let _lastProvenance = true;
 let _lastNamed = false;
 let _chatStarters = null;
+let _chatStartersPending = true;
 
 export const CHAT_STARTERS_EVENT = "agnes:chat-starters";
+const CHAT_STARTERS_WAIT_MS = 5000;
+
+setTimeout(() => {
+  if (!_chatStartersPending) return;
+  _chatStartersPending = false;
+  updateDashboardSuggestions(null);
+}, CHAT_STARTERS_WAIT_MS);
 
 function _adoptChatStarters(items) {
+  _chatStartersPending = false;
   _chatStarters = Array.isArray(items) ? items.filter((item) => item && typeof item.label === "string" && item.label.trim()) : null;
 }
 
@@ -612,6 +621,11 @@ export function updateDashboardSuggestions(sessions, agentStarters, opts) {
   const starters = (agentStarters || []).filter((s) => s && s.text);
 
   let actions = [];
+  if (reachable !== 0 && !_lastNamed && _chatStartersPending) {
+    list.innerHTML = "";
+    section.hidden = false;
+    return;
+  }
   if (reachable === 0) {
     // Nothing this reader can reach, whichever agent is selected: the only
     // answerable questions left are about the product.
