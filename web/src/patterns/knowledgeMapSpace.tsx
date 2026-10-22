@@ -39,7 +39,8 @@ export interface KnowledgeMapSpaceProps {
   onSelect?: (id: string | null) => void
 }
 
-const FLY_DISTANCE = 90
+const FIT_PADDING = 24
+const FOCUS_PADDING = 90
 const ROTATE_SPEED = 0.45
 
 const endId = (end: unknown): string =>
@@ -82,7 +83,7 @@ export default function KnowledgeMapSpace({
     const methods = graph.current
     if (!methods || ready.current) return
     ready.current = true
-    const bloom = new UnrealBloomPass(new Vector2(width, height), 0.9, 0.55, 0.1)
+    const bloom = new UnrealBloomPass(new Vector2(width, height), 0.42, 0.4, 0.28)
     methods.postProcessingComposer().addPass(bloom)
     const controls = orbit()
     if (controls) {
@@ -106,18 +107,53 @@ export default function KnowledgeMapSpace({
     else graph.current.resumeAnimation()
   }, [paused])
 
+  const around = useCallback(
+    (id: string) => {
+      const ids = new Set([id])
+      for (const link of links) {
+        const a = endId(link.source)
+        const b = endId(link.target)
+        if (a === id) ids.add(b)
+        if (b === id) ids.add(a)
+      }
+      return ids
+    },
+    [links],
+  )
+
+  const latest = useRef({ selectedId, around })
   useEffect(() => {
-    if (!selectedId || !graph.current) return
-    const node = nodes.find((n) => n.id === selectedId) as Node3D | undefined
-    if (node?.x === undefined || node.y === undefined || node.z === undefined) return
-    const length = Math.hypot(node.x, node.y, node.z) || 1
-    const ratio = 1 + FLY_DISTANCE / length
-    graph.current.cameraPosition(
-      { x: node.x * ratio, y: node.y * ratio, z: node.z * ratio },
-      { x: node.x, y: node.y, z: node.z },
-      1200,
-    )
-  }, [selectedId, nodes])
+    latest.current = { selectedId, around }
+  })
+
+  useEffect(() => {
+    let tries = 0
+    const timer = window.setInterval(() => {
+      tries += 1
+      const methods = graph.current
+      if (methods) {
+        window.clearInterval(timer)
+        window.setTimeout(() => {
+          const { selectedId: chosen, around: near } = latest.current
+          if (chosen) {
+            const ids = near(chosen)
+            methods.zoomToFit(0, FOCUS_PADDING, (n) => ids.has(String(n.id)))
+          } else methods.zoomToFit(0, FIT_PADDING)
+        }, 60)
+      } else if (tries > 50) window.clearInterval(timer)
+    }, 100)
+    return () => window.clearInterval(timer)
+  }, [nodes, width, height])
+
+  useEffect(() => {
+    if (!graph.current || !fitted.current) return
+    if (!selectedId) {
+      graph.current.zoomToFit(900, FIT_PADDING)
+      return
+    }
+    const ids = around(selectedId)
+    graph.current.zoomToFit(1100, FOCUS_PADDING, (n) => ids.has(String(n.id)))
+  }, [selectedId, around])
 
   const nodeColour = useCallback(
     (node: Node3D) => {
@@ -135,6 +171,8 @@ export default function KnowledgeMapSpace({
       if (!wanted) return new Group()
       const sprite = new SpriteText(label(node.label, chosen), chosen ? 5.2 : 4)
       sprite.color = ink.text
+      sprite.material.opacity = chosen ? 1 : 0.82
+      sprite.material.transparent = true
       sprite.fontFace = ink.font
       sprite.fontWeight = chosen ? '600' : '500'
       sprite.material.depthWrite = false
@@ -186,7 +224,10 @@ export default function KnowledgeMapSpace({
         onEngineStop={() => {
           if (fitted.current) return
           fitted.current = true
-          graph.current?.zoomToFit(900, 20)
+          if (selectedId) {
+            const ids = around(selectedId)
+            graph.current?.zoomToFit(900, FOCUS_PADDING, (n) => ids.has(String(n.id)))
+          } else graph.current?.zoomToFit(900, FIT_PADDING)
         }}
         onNodeHover={(node) => onHover(node ? String(node.id) : null)}
         onNodeClick={(node) => onSelect?.(String(node.id))}

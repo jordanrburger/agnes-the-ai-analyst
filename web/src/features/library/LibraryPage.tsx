@@ -630,9 +630,9 @@ export function useLibraryPage({
 
   const selected = lookup(search.sel)
   const overview = knowledge.overview.data
-  const exploring = knowledgeOn && search.map === '1'
+  const exploring = knowledgeOn && search.map === 'open'
   const explore = (entity: string | null) =>
-    change({ map: '1', entity: entity ?? undefined, doc: undefined, sel: undefined })
+    change({ map: 'open', entity: entity ?? undefined, doc: undefined, sel: undefined })
   const knowledgeCard =
     knowledgeOn &&
     (overview === undefined || overview.nodes.length > 0) &&
