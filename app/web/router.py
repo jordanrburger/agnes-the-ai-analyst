@@ -942,7 +942,7 @@ def _admin_nav_user(ctx) -> dict | None:
 
 
 def _admin_nav_rights(user: dict | None) -> dict[str, bool]:
-    from app.auth.super_admin import can_read_audit_log, can_read_transcripts, is_super_admin, super_admin_mode
+    from app.auth.super_admin import can_read_audit_log, can_read_transcripts, super_admin_mode
 
     if not super_admin_mode():
         return dict.fromkeys(ADMIN_NAV_RIGHT_FLAGS, True)
@@ -955,7 +955,6 @@ def _admin_nav_rights(user: dict | None) -> dict[str, bool]:
             lambda: {
                 "can_read_transcripts": can_read_transcripts(user_id),
                 "can_read_audit_log": can_read_audit_log(user_id),
-                "is_super_admin": is_super_admin(user_id),
             },
         )
     except Exception:

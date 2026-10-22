@@ -1424,7 +1424,7 @@ def test_a_holder_who_is_not_an_admin_still_cannot_enter_view_as(va, super_admin
     refused = _enter(client, target_id=ADMIN2, csrf=csrf)
 
     assert refused.status_code == 403
-    assert refused.json()["detail"] != "super_admin_required"
+    assert refused.json()["detail"] == "Admin access required"
     assert not client.cookies.get(VIEW_AS_COOKIE)
 
 

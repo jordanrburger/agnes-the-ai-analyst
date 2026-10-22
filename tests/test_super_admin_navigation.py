@@ -13,14 +13,12 @@ RESTRICTED = {
     "/admin/sessions": "can_read_transcripts",
     "/admin/session-analysis": "can_read_transcripts",
     "/admin/activity": "can_read_audit_log",
-    "/admin/server-config": "is_super_admin",
 }
-STILL_SHOWN = ("/admin/telemetry", "/admin/adoption", "/admin/prompts", "/admin/chat")
+STILL_SHOWN = ("/admin/telemetry", "/admin/adoption", "/admin/prompts", "/admin/chat", "/admin/server-config")
 
 REQUIRES_TO_FLAG = {
     "transcript_access": "can_read_transcripts",
     "audit_log_access": "can_read_audit_log",
-    "super_admin": "is_super_admin",
 }
 
 
@@ -82,7 +80,6 @@ def test_admin_holding_transcript_access_sees_sessions_and_session_analysis(seed
         "/admin/sessions": True,
         "/admin/session-analysis": True,
         "/admin/activity": False,
-        "/admin/server-config": False,
     }
 
 
@@ -96,7 +93,6 @@ def test_admin_holding_audit_log_access_sees_only_the_audit_log(seeded_app, supe
         "/admin/sessions": False,
         "/admin/session-analysis": False,
         "/admin/activity": True,
-        "/admin/server-config": False,
     }
 
 
@@ -125,8 +121,10 @@ def test_the_search_palette_leaves_out_the_restricted_entries(seeded_app, super_
     assert set(RESTRICTED) <= _palette_hrefs(seeded_app, seeded_app["admin_token"])
 
     super_admin_on([ROOT_EMAIL])
+    hrefs = _palette_hrefs(seeded_app, seeded_app["admin_token"])
 
-    assert not set(RESTRICTED) & _palette_hrefs(seeded_app, seeded_app["admin_token"])
+    assert not set(RESTRICTED) & hrefs
+    assert "/admin/server-config" in hrefs
 
 
 def test_a_holder_who_is_not_an_admin_sees_only_the_entries_for_the_right(seeded_app, super_admin_on):
@@ -156,7 +154,6 @@ def test_a_holder_of_both_rights_sees_the_entries_of_both(seeded_app, super_admi
         "/admin/sessions": True,
         "/admin/session-analysis": True,
         "/admin/activity": True,
-        "/admin/server-config": False,
     }
 
 
@@ -235,7 +232,6 @@ def test_the_holder_entries_follow_the_rights_in_inventory_order():
         "/admin/sessions",
         "/admin/session-analysis",
     ]
-    assert holder_entries(lambda flag: flag == "is_super_admin") == []
     assert holder_entries(lambda flag: False) == []
 
 

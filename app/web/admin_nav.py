@@ -93,11 +93,7 @@ exist for that reason and carry constraints worth knowing before editing:
     on `can_contribute_skill`, Store moderation on `can_store_moderation`.
     The rows STAY in this inventory on purpose:
     it is what `tests/test_web_admin_nav.py` walks to prove every admin page
-    has a home in the column, and the pages are hidden, not deleted. Add a new
-    flag here and in the template context (`_chrome_ctx`); a name nobody
-    provides reads as off and hides the row for everyone. The flags in
-    `ADMIN_NAV_RIGHT_FLAGS` are the exception: `_admin_nav_rights` in
-    `app/web/router.py` answers them from the viewer's rights.
+    has a home in the column, and the pages are hidden, not deleted.
   - `/admin/chat` — genuinely `require_admin`, but registered from
     `app/api/admin_chat.py` (a router with `prefix="/admin/chat"`), not
     `app/web/router.py`. `tests/test_web_admin_nav.py` reads BOTH modules for
@@ -141,8 +137,7 @@ from urllib.parse import parse_qs
 # primary rail, one tier up — see admin-nav.css's header).
 ADMIN_NAV_HOME: dict = {"label": "Overview", "href": "/admin"}
 IMPROVEMENT_PATH = "/admin/improvement"
-HOLDER_RIGHT_FLAGS: tuple[str, ...] = ("can_read_transcripts", "can_read_audit_log")
-ADMIN_NAV_RIGHT_FLAGS: tuple[str, ...] = (*HOLDER_RIGHT_FLAGS, "is_super_admin")
+ADMIN_NAV_RIGHT_FLAGS: tuple[str, ...] = ("can_read_transcripts", "can_read_audit_log")
 
 # `divider_before` — the LABEL of the half this section opens. The partial
 # renders a small labelled rule above the row; the text lives here rather than
@@ -509,7 +504,6 @@ ADMIN_NAV_SECTIONS: list[dict] = [
                 "href": "/admin/server-config",
                 "gloss": "Name, logo, sign-in, limits and the rest of how this instance is set up",
                 "match": ["/admin/server-config"],
-                "when": "is_super_admin",
             },
             # ONE row for what were two: the managed prompts and the template
             # repo they bind to. They were never independent — the Prompts page
@@ -905,7 +899,7 @@ def holder_entries(is_enabled: Callable[[str], bool]) -> list[dict]:
     out: list[dict] = []
     for section in ADMIN_NAV_SECTIONS:
         for entry in _section_entries(section):
-            if entry.get("when") in HOLDER_RIGHT_FLAGS and is_enabled(entry["when"]):
+            if entry.get("when") in ADMIN_NAV_RIGHT_FLAGS and is_enabled(entry["when"]):
                 out.append({"label": entry["label"], "href": entry["href"], "icon": section["icon"]})
     return out
 

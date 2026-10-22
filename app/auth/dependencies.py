@@ -455,7 +455,7 @@ def _maybe_view_as(user: dict, conn: duckdb.DuckDBPyConnection) -> Optional[dict
     """The TARGET's user row when this request is a live read-only view-as,
     else ``None`` (the caller keeps their own identity).
 
-    Four conditions, all re-evaluated on EVERY request — the ticket carries no
+    Each condition below is re-evaluated on EVERY request — the ticket carries no
     authority of its own (``app/auth/view_as.py``), exactly like an
     ``AgentPrincipal``'s intersection is rebuilt per request rather than baked
     into its token:
