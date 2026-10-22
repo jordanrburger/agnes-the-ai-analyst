@@ -31,6 +31,7 @@ COVERED_MODULES = [
     "src/ingest/vision.py",
     "src/anonymization_ner.py",
     "app/chat/auto_title.py",
+    "app/agent_avatar_ai.py",
     "app/chat/readiness.py",
     "app/api/entity_builder.py",
     "app/api/agent_builder.py",
