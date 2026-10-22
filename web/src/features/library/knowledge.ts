@@ -156,7 +156,12 @@ export function knowledgeApi(api: ApiClient) {
       }
       const groups = [...map.types]
         .sort((a, b) => b.count - a.count)
-        .map((t) => ({ key: t.type, label: pluralLabel(t.type, t.count), count: t.count }))
+        .map((t) => ({
+          key: t.type,
+          label: pluralLabel(t.type, t.count),
+          one: typeLabel(t.type),
+          count: t.count,
+        }))
       const nodes = [...subjects.values()]
         .filter((s) => subjects.has(s.id))
         .map((s) => ({

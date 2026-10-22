@@ -43,6 +43,7 @@ export interface KnowledgeMapLink {
 export interface KnowledgeMapGroup {
   key: string
   label: string
+  one?: string
   count?: number
 }
 
@@ -713,7 +714,7 @@ export function KnowledgeMapExplorer({
     if (pickedGroup && hidden.has(pickedGroup)) reveal(pickedGroup)
   }, [pickedGroup, hidden, reveal])
   const [query, setQuery] = useState('')
-  const groupLabel = useMemo(() => new Map(groups.map((g) => [g.key, g.label])), [groups])
+  const groupLabel = useMemo(() => new Map(groups.map((g) => [g.key, g.one ?? g.label])), [groups])
   const results = useMemo(() => {
     const term = query.trim()
     if (!term) return []

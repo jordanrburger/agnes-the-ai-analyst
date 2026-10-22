@@ -376,7 +376,7 @@
     right: 8px;
     bottom: 8px;
     left: 8px;
-    max-height: 62vh;
+    height: 62vh;
     flex-direction: column;
   }
 
