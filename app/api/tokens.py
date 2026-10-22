@@ -14,6 +14,7 @@ from app.auth.access import require_admin
 from app.auth.dependencies import require_session_token, require_person_credential, get_current_user, _get_db
 from app.auth.jwt import create_access_token
 from app.auth.pat_resolver import TELEMETRY_SCOPE
+from app.auth.super_admin import guard_protected_account
 
 from src.audit_helpers import log_safe
 from src.repositories import (
@@ -353,6 +354,7 @@ async def admin_revoke_token(
     row = repo.get_by_id(token_id)
     if not row:
         raise HTTPException(status_code=404, detail="Token not found")
+    guard_protected_account(row["user_id"], user, conn)
     repo.revoke(token_id)
     disable_push_devices(token_id, "token_revoked_by_admin")
     _audit(conn, user["id"], "token.admin_revoke", token_id, {"owner_id": row["user_id"]})

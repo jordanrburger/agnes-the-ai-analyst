@@ -95,6 +95,15 @@ function AdminUserDetailRoute() {
     onSuccess: (result) => {
       setConfirm(null)
       if (!query.data) return
+      if (!result.reset_url) {
+        toast(
+          result.email_sent
+            ? `Reset link emailed to ${query.data.email}`
+            : `The reset link could not be emailed to ${query.data.email}`,
+          result.email_sent ? 'success' : 'error',
+        )
+        return
+      }
       setLink({
         title: 'Password reset link',
         email: query.data.email,

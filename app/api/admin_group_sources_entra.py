@@ -316,7 +316,7 @@ def list_entra_bindings(
 
 
 @router.delete("/bindings/{user_id}", status_code=204)
-def unlink_entra_binding(user_id: str, user: dict = Depends(require_admin)) -> None:
+def unlink_entra_binding(user_id: str, user: dict = Depends(require_super_admin)) -> None:
     """Forget an account's Entra binding and remove its Entra memberships; the next refresh or Microsoft sign-in binds it again."""
     if not _repo().unlink(user_id, entra.SOURCE):
         raise HTTPException(status_code=404, detail="binding_not_found")

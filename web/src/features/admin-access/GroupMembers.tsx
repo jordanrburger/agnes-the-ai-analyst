@@ -13,6 +13,7 @@ import {
   type Column,
   type PersonOption,
 } from '../../patterns'
+import { rawDetail } from '../../api/errors'
 import { toast } from '../../patterns/toast'
 import { MEMBERS_KEY, type AccessApi, type GroupMember, type OverviewGroup } from './api'
 import { canEditMembers, isAdminGroup, memberSource, syncLabel } from './groups'
@@ -76,6 +77,10 @@ export function GroupMembers({ group, client, accountTotal, refresh }: GroupMemb
     setBusy(true)
     try {
       const response = await client.invite(email)
+      if (rawDetail(response.error) === 'link_needs_super_admin')
+        throw new Error(
+          'email is not configured on this server, so only a super admin can invite someone',
+        )
       if (!response.response.ok && response.response.status !== 409)
         throw new Error(`the account could not be created (${response.response.status})`)
       try {

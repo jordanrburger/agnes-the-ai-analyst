@@ -427,9 +427,13 @@ async def list_sso_identities(
 
 
 @router.delete("/identities/{user_id}", status_code=204)
-async def unlink_sso_identity(user_id: str, user: dict = Depends(require_admin)):
+def unlink_sso_identity(user_id: str, user: dict = Depends(require_super_admin)):
     """Admin unlink — hard delete of the identity row; the recovery tool for
     a mis-attach. Does not touch the user row itself."""
+    from app.auth.super_admin import guard_listed_email
+    from src.repositories import users_repo
+
+    guard_listed_email((users_repo().get_by_id(user_id) or {}).get("email") or "", user)
     if not user_external_identities_repo().unlink(user_id):
         raise HTTPException(status_code=404, detail="identity_not_found")
     from src.repositories import sharepoint_memberships_repo

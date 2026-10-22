@@ -57577,10 +57577,12 @@ export interface components {
         };
         /** ResetPasswordResponse */
         ResetPasswordResponse: {
+            /** Email */
+            email: string;
             /** Email Sent */
             email_sent: boolean;
             /** Reset Url */
-            reset_url: string;
+            reset_url?: string | null;
         };
         /** ResolveBody */
         ResolveBody: {

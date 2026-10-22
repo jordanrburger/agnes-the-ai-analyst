@@ -35,6 +35,7 @@ from pydantic import BaseModel, Field
 
 from app.auth.access import can_access, require_admin
 from app.auth.pat_resolver import pat_is_expired
+from app.auth.super_admin import guard_protected_account
 from app.resource_types import ResourceType
 from app.services.agent_share_preview import SharePreview, build_share_preview
 from app.services.admin_agents_inventory import (
@@ -351,6 +352,7 @@ def admin_transfer_agent(
         raise _transfer_refusal(
             400, "system_agent_untransferable", "this agent is part of the platform, not a person's"
         )
+    guard_protected_account(old_owner_id, user)
     new_owner = users.get_by_id(body.new_owner_user_id)
     if new_owner is None:
         raise _transfer_refusal(404, "user_not_found", "no such user")

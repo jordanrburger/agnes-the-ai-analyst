@@ -365,7 +365,10 @@ def add_user(
     invite: bool = typer.Option(
         False,
         "--invite",
-        help="Also issue a setup link and email it (needs SMTP_HOST). The link is printed either way.",
+        help=(
+            "Also issue a setup link and email it (needs SMTP_HOST). The link is printed too, unless the server "
+            "sends it only by email."
+        ),
     ),
 ):
     """Add a new user, optionally inviting them.
@@ -382,8 +385,7 @@ def add_user(
         json={"email": email, "name": name or email.split("@")[0], "send_invite": invite},
     )
     if resp.status_code != 201:
-        typer.echo(f"Failed: {error_detail(resp)}", err=True)
-        raise typer.Exit(1)
+        _fail_account(resp)
 
     data = resp.json()
     typer.echo(f"Created user: {data['email']} (id: {data['id']})")
@@ -399,6 +401,9 @@ def add_user(
     # An invite the server never issued must not read as one that went out —
     # the person would sit waiting for mail that is not coming.
     setup_url = data.get("invite_url")
+    if not setup_url and data.get("invite_email_sent"):
+        typer.echo(f"  Invitation emailed to {data['email']}.")
+        return
     if not setup_url:
         typer.echo(
             "  Invitation requested but the server returned no setup link.\n"
@@ -1728,13 +1733,22 @@ def reset_password(user_ref: str = typer.Argument(..., help="User id or email"))
     """Generate a reset token (emailed if SMTP/SendGrid configured)."""
     uid = _resolve_user_id(user_ref)
     resp = api_post(f"/api/users/{uid}/reset-password")
-    if resp.status_code == 200:
-        data = resp.json()
+    if resp.status_code != 200:
+        _fail_account(resp)
+    data = resp.json()
+    if data.get("reset_url"):
         typer.echo(f"Reset URL: {data['reset_url']}")
-        typer.echo(f"Email sent: {data['email_sent']}")
+    elif data.get("email_sent"):
+        typer.echo(f"Reset link emailed to {data.get('email') or user_ref}.")
+        return
     else:
-        typer.echo(f"Failed: {error_detail(resp)}", err=True)
+        typer.echo(
+            f"The reset link could not be emailed to {data.get('email') or user_ref}; "
+            "it is shown only to a super admin.",
+            err=True,
+        )
         raise typer.Exit(1)
+    typer.echo(f"Email sent: {data['email_sent']}")
 
 
 @admin_app.command("set-password", rich_help_panel=_SECTION_USERS)
@@ -1754,8 +1768,7 @@ def set_password(
     if resp.status_code == 204:
         typer.echo(f"Password set for {user_ref}")
     else:
-        typer.echo(f"Failed: {error_detail(resp)}", err=True)
-        raise typer.Exit(1)
+        _fail_account(resp)
 
 
 # ---- Access management (v12 — user_groups + members + resource_grants) ----
@@ -1781,6 +1794,28 @@ def _fail_membership(resp) -> None:
             "hold transcript access or audit log access.",
             err=True,
         )
+        raise typer.Exit(1)
+    _fail(resp)
+
+
+_ACCOUNT_REFUSALS = {
+    (403, "super_admin_required"): (
+        "Refused: only a super admin changes a super admin's account or the account of someone who holds "
+        "transcript access or audit log access, sets another person's password, or prepares an account for an "
+        "address listed in access.super_admins."
+    ),
+    (409, "link_needs_super_admin"): (
+        "Refused: email is not configured on this server, so the link could only be shown here, and only a super "
+        "admin may see it. Ask a super admin, or configure email (SMTP_HOST)."
+    ),
+}
+
+
+def _fail_account(resp) -> None:
+    detail = error_detail_object(resp)
+    message = _ACCOUNT_REFUSALS.get((resp.status_code, detail)) if isinstance(detail, str) else None
+    if message:
+        typer.echo(message, err=True)
         raise typer.Exit(1)
     _fail(resp)
 

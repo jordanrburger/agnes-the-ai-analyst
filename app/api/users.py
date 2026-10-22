@@ -13,6 +13,14 @@ from pydantic import BaseModel
 from app.api._display_name import normalize_display_name
 from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import _get_db
+from app.auth.super_admin import (
+    guard_listed_email,
+    guard_protected_account,
+    guard_super_admin_change,
+    is_super_admin_session,
+    require_super_admin,
+    super_admin_mode,
+)
 from app.auth.token_hash import hash_token
 from src.audit_helpers import client_kind_from_user, log_safe
 from src.db import SYSTEM_ADMIN_GROUP
@@ -92,7 +100,8 @@ class UsersSummaryResponse(BaseModel):
 
 
 class ResetPasswordResponse(BaseModel):
-    reset_url: str
+    email: str
+    reset_url: str | None = None
     email_sent: bool
 
 
@@ -141,17 +150,21 @@ def _resolve_role(u: dict, conn: duckdb.DuckDBPyConnection | None = None) -> str
     return "admin" if is_user_admin(u["id"]) else "user"
 
 
-def _user_groups(user_id: str, conn: duckdb.DuckDBPyConnection | None = None) -> list[GroupBrief]:
+def _user_groups(
+    user_id: str, conn: duckdb.DuckDBPyConnection | None = None, viewer_super: bool = False
+) -> list[GroupBrief]:
     """Groups the user is a member of, sorted with system groups first.
 
     ``conn`` is ignored — kept only for backward-compat signature
     stability. Pulls through the repo factory.
     """
-    from app.api.access import _derive_origin, google_group_display_name
+    from app.api.access import _derive_origin, _display_name, _hidden_from_viewer
 
     rows = user_group_members_repo().list_groups_with_meta_for_user(user_id)
     briefs = []
     for r in rows:
+        if _hidden_from_viewer(r, viewer_super):
+            continue
         origin = _derive_origin({"is_system": bool(r["is_system"]), "name": r["name"], "created_by": r["created_by"]})
         briefs.append(
             GroupBrief(
@@ -159,7 +172,7 @@ def _user_groups(user_id: str, conn: duckdb.DuckDBPyConnection | None = None) ->
                 name=r["name"],
                 is_system=bool(r["is_system"]),
                 origin=origin,
-                display_name=google_group_display_name(r["name"], origin),
+                display_name=_display_name(r),
             )
         )
     return briefs
@@ -245,8 +258,9 @@ def _to_response(
     invite_email_sent: bool | None = None,
     pkg_grants: dict | None = None,
     domain_warning: str | None = None,
+    viewer_super: bool = False,
 ) -> UserResponse:
-    groups = _user_groups(u["id"])
+    groups = _user_groups(u["id"], viewer_super=viewer_super)
     # See UserResponse for why this is derived rather than stored, and why an
     # admin gets their explicit count rather than a synthetic total.
     if pkg_grants is None:
@@ -273,6 +287,19 @@ def _to_response(
     )
 
 
+LINK_NEEDS_SUPER_ADMIN = "link_needs_super_admin"
+
+
+def _link_withheld(actor: dict, conn: duckdb.DuckDBPyConnection | None = None) -> bool:
+    if not super_admin_mode() or is_super_admin_session(actor, conn):
+        return False
+    from app.auth.providers.password import _has_email_transport
+
+    if not _has_email_transport():
+        raise HTTPException(status_code=409, detail=LINK_NEEDS_SUPER_ADMIN)
+    return True
+
+
 @router.get("", response_model=list[UserResponse])
 def list_users(
     search: str | None = Query(default=None, description="Filter by email or name (case-insensitive)"),
@@ -289,10 +316,15 @@ def list_users(
     ``limit`` defaults to 1000 so list-everything callers (the ``agnes admin
     list-users`` CLI, the setup health check) keep their prior reach; only
     the ordering changed (recency-first instead of email-sorted)."""
+    from app.api.access import _hidden_from_viewer
+
+    viewer_super = is_super_admin_session(user)
+    if group_id and _hidden_from_viewer(user_groups_repo().get(group_id) or {}, viewer_super):
+        return []
     rows = users_repo().search_recent(limit=limit, search=search, group_id=group_id, active=active)
     # One grant read for the whole page — see `_data_package_grants_by_group`.
     pkg_grants = _data_package_grants_by_group()
-    return [_to_response(u, pkg_grants=pkg_grants) for u in rows]
+    return [_to_response(u, pkg_grants=pkg_grants, viewer_super=viewer_super) for u in rows]
 
 
 @router.get("/summary", response_model=UsersSummaryResponse)
@@ -323,7 +355,7 @@ async def get_user(
     target = users_repo().get_by_id(user_id)
     if not target:
         raise HTTPException(status_code=404, detail="User not found")
-    return _to_response(target)
+    return _to_response(target, viewer_super=is_super_admin_session(user))
 
 
 @router.post("", response_model=UserResponse, status_code=201)
@@ -347,6 +379,7 @@ async def create_user(
     local, _, domain = email.partition("@")
     if not local or not domain:
         raise HTTPException(status_code=422, detail="A valid email address is required")
+    guard_listed_email(email, user, conn)
     if repo.get_by_email_ci(email):
         raise HTTPException(status_code=409, detail="User with this email already exists")
     # Outside the sign-in allowlist? Say so, but do NOT refuse. Google,
@@ -373,6 +406,7 @@ async def create_user(
         logger.exception("allowed-domain check failed for %s", email)
     import secrets
 
+    link_withheld = payload.send_invite and _link_withheld(user, conn)
     user_id = str(uuid.uuid4())
     repo.create(id=user_id, email=email, name=payload.name)
     # New users are auto-granted the Everyone system group at creation
@@ -414,7 +448,7 @@ async def create_user(
         )
         from app.auth.providers.password import build_setup_url, send_setup_email
 
-        invite_url = build_setup_url(request, email, token)
+        invite_url = None if link_withheld else build_setup_url(request, email, token)
         invite_email_sent = send_setup_email(request, email, token)
         _audit(conn, user["id"], "user.invite", user_id, {"email": email, "email_sent": invite_email_sent})
         product_events.record(
@@ -433,6 +467,7 @@ async def create_user(
         invite_url=invite_url,
         invite_email_sent=invite_email_sent,
         domain_warning=domain_warning,
+        viewer_super=is_super_admin_session(user, conn),
     )
 
 
@@ -455,6 +490,7 @@ async def update_user(
         updates["name"] = normalize_display_name(payload.name)
 
     if payload.active is not None:
+        guard_protected_account(target["id"], user, conn)
         if target["id"] == user["id"] and payload.active is False:
             raise HTTPException(status_code=409, detail="Cannot deactivate yourself")
         if target_is_admin and payload.active is False and repo.count_admins(active_only=True) <= 1:
@@ -485,7 +521,7 @@ async def update_user(
             _reconcile_requester_notices(user_id)
         if "active" in updates:
             _sync_owned_agent_declines(user_id)
-    return _to_response(repo.get_by_id(user_id), conn)
+    return _to_response(repo.get_by_id(user_id), conn, viewer_super=is_super_admin_session(user, conn))
 
 
 def _sync_owned_agent_declines(user_id: str) -> None:
@@ -690,6 +726,7 @@ async def delete_user(
         raise HTTPException(status_code=404, detail="User not found")
     if target["id"] == user["id"]:
         raise HTTPException(status_code=409, detail="Cannot delete yourself")
+    guard_protected_account(target["id"], user, conn)
     _reject_if_sso(target["id"], conn)
     if is_user_admin(target["id"], conn) and repo.count_admins(active_only=True) <= 1:
         raise HTTPException(status_code=409, detail="Cannot delete the last active admin")
@@ -719,7 +756,10 @@ async def reset_password(
     target = repo.get_by_id(user_id)
     if not target:
         raise HTTPException(status_code=404, detail="User not found")
+    guard_protected_account(target["id"], user, conn)
+    guard_listed_email(target["email"], user, conn)
     _reject_if_sso(target["id"], conn)
+    link_withheld = _link_withheld(user, conn)
     token = secrets.token_urlsafe(32)
     repo.update(
         id=user_id,
@@ -732,9 +772,9 @@ async def reset_password(
     # log them in without prompting for a new password).
     from app.auth.providers.password import build_reset_url, send_reset_email
 
-    reset_url = build_reset_url(request, target["email"], token)
+    reset_url = None if link_withheld else build_reset_url(request, target["email"], token)
     email_sent = send_reset_email(request, target["email"], token)
-    return ResetPasswordResponse(reset_url=reset_url, email_sent=email_sent)
+    return ResetPasswordResponse(email=target["email"], reset_url=reset_url, email_sent=email_sent)
 
 
 @router.post("/{user_id}/set-password", status_code=204)
@@ -751,6 +791,10 @@ async def set_password(
     target = repo.get_by_id(user_id)
     if not target:
         raise HTTPException(status_code=404, detail="User not found")
+    guard_protected_account(target["id"], user, conn)
+    guard_listed_email(target["email"], user, conn)
+    if super_admin_mode() and target["id"] != user["id"]:
+        guard_super_admin_change(user, conn)
     _reject_if_sso(target["id"], conn)
     ph = PasswordHasher()
     # An admin-chosen password is communicated out-of-band, so force the
@@ -799,7 +843,7 @@ class IdentityRelinkResponse(BaseModel):
 
 
 @router.post("/{user_id}/identity-relink", response_model=IdentityRelinkResponse)
-def relink_user_identity(user_id: str, user: dict = Depends(require_admin)):
+def relink_user_identity(user_id: str, user: dict = Depends(require_super_admin)):
     """Remove the user's linked SSO identity and their SharePoint membership snapshot.
 
     The next SSO sign-in links the identity it asserts. Use it after the SSO tenant changed or
@@ -807,8 +851,10 @@ def relink_user_identity(user_id: str, user: dict = Depends(require_admin)):
     from src.repositories import sharepoint_memberships_repo, user_external_identities_repo
     from src.sharepoint_access.readability_cache import publish_invalidation
 
-    if users_repo().get_by_id(user_id) is None:
+    target = users_repo().get_by_id(user_id)
+    if target is None:
         raise HTTPException(status_code=404, detail="user_not_found")
+    guard_listed_email(target["email"], user)
     removed = bool(user_external_identities_repo().unlink(user_id))
     dropped = bool(sharepoint_memberships_repo().drop_user_snapshot(user_id))
     publish_invalidation()
