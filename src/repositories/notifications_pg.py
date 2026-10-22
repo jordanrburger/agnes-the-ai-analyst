@@ -33,7 +33,7 @@ class TelegramPgRepository:
     def link_with_code(self, user_id: str, code: str, ttl_seconds: int) -> tuple[str, Optional[int]]:
         now = datetime.now(timezone.utc)
         with self._engine.connect() as conn:
-            with conn.begin() as tx:
+            with conn.begin():
                 conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext('telegram_links'))"))
                 row = conn.execute(
                     sa.text("DELETE FROM pending_codes WHERE code = :c RETURNING chat_id, created_at"),
@@ -53,7 +53,6 @@ class TelegramPgRepository:
                     {"ch": chat_id, "u": user_id},
                 ).first()
                 if owner:
-                    tx.rollback()
                     return "taken", chat_id
                 conn.execute(
                     sa.text("DELETE FROM telegram_links WHERE chat_id = :ch AND user_id <> :u"),

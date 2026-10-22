@@ -76,7 +76,9 @@ def test_a_chat_held_by_an_active_account_is_not_taken_over(notif):
     assert links.get_link("other") is None
 
     links.unlink_user("owner")
-    assert links.link_with_code("other", "555555", 600) == ("linked", 888)
+    assert links.link_with_code("other", "555555", 600) == ("invalid", None)
+    codes.create_code("565656", 888, 600)
+    assert links.link_with_code("other", "565656", 600) == ("linked", 888)
     assert links.get_by_chat_id(888)["user_id"] == "other"
 
 

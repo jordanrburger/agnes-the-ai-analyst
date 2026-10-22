@@ -38,7 +38,7 @@ class TelegramRepository:
                 [chat_id, user_id],
             ).fetchone()
             if owner:
-                self.conn.execute("ROLLBACK")
+                self.conn.execute("COMMIT")
                 return "taken", chat_id
             self.conn.execute(
                 "DELETE FROM telegram_links WHERE chat_id = ? AND user_id <> ?", [chat_id, user_id]

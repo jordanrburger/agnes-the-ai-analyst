@@ -107,7 +107,9 @@ class TestTelegramPairing:
         assert client.post("/api/telegram/verify", json={"code": relink}, headers=viewer).status_code == 409
         assert client.get("/api/telegram/status", headers=headers).json()["linked"] is True
         assert client.post("/api/telegram/unlink", headers=headers).status_code == 200
-        assert client.post("/api/telegram/verify", json={"code": relink}, headers=viewer).status_code == 200
+        assert client.post("/api/telegram/verify", json={"code": relink}, headers=viewer).status_code == 400
+        fresh = create_verification_code(chat_id=4242)
+        assert client.post("/api/telegram/verify", json={"code": fresh}, headers=viewer).status_code == 200
         assert get_username_by_chat_id(4242, "test.com") == "viewer"
 
     def test_group_chats_act_as_no_account(self, seeded_app, monkeypatch):
