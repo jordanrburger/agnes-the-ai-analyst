@@ -342,7 +342,9 @@ def selected_selector(value: str) -> str:
     return COVERAGE if value == COVERAGE else IMPACTED
 
 
-def coverage_scope(repo_dir: Path, base_sha: str, head_sha: str, map_path: Path | None) -> tuple[str, list[str], str]:
+def coverage_scope(
+    repo_dir: Path, base_sha: str, head_sha: str, map_path: Path | None, sample_hot_scopes: bool = False
+) -> tuple[str, list[str], str]:
     from scripts.ci.coverage_map import load_map
     from scripts.ci.coverage_select import Repo, Selector
 
@@ -357,7 +359,7 @@ def coverage_scope(repo_dir: Path, base_sha: str, head_sha: str, map_path: Path 
         except (OSError, ValueError, EOFError) as error:
             note = f"coverage map unusable ({error}), rule layer only"
     try:
-        selection = Selector(Repo(repo_dir, base_sha, head_sha), coverage_map).run()
+        selection = Selector(Repo(repo_dir, base_sha, head_sha), coverage_map, sample_hot_scopes).run()
     except (OSError, ValueError, RuntimeError, KeyError, TypeError) as error:
         return FULL, [], f"coverage selection failed: {error}"
     if selection.full:
@@ -366,10 +368,15 @@ def coverage_scope(repo_dir: Path, base_sha: str, head_sha: str, map_path: Path 
     if not tests:
         return IMPACTED, smoke_tests(repo_dir), f"coverage selector ({note}) selected nothing: the smoke set"
     ids = sum(1 for entry in tests if is_test_id(entry))
+    sampled = (
+        f"; {len(selection.hot)} hot scopes ran their close tests and a seeded sample of the rest"
+        if selection.hot
+        else ""
+    )
     return (
         IMPACTED,
         tests,
-        f"coverage selector ({note}): {len(tests) - ids} test files and {ids} test ids",
+        f"coverage selector ({note}): {len(tests) - ids} test files and {ids} test ids{sampled}",
     )
 
 
@@ -433,6 +440,7 @@ def decide(
     impacted: bool = False,
     selector: str = IMPACTED,
     coverage_map: Path | None = None,
+    sample_hot_scopes: bool = False,
 ) -> tuple[str, list[str], str]:
     for sha in (base_sha, head_sha):
         if not _SHA_PATTERN.match(sha):
@@ -447,7 +455,7 @@ def decide(
         return FULL, [], "empty diff"
     code = [path for path in changed if not is_markdown_only_path(path)]
     if code and impacted and selector == COVERAGE:
-        return coverage_scope(repo_dir, base_sha, head_sha, coverage_map)
+        return coverage_scope(repo_dir, base_sha, head_sha, coverage_map, sample_hot_scopes)
     if code and impacted:
         return impacted_scope(repo_dir, changed, code, head_sha)
     if code:
@@ -458,7 +466,7 @@ def decide(
     except (RuntimeError, SyntaxError, UnicodeDecodeError) as error:
         return FULL, [], f"test selection failed: {error}"
     if consumer and impacted and selector == COVERAGE:
-        return coverage_scope(repo_dir, base_sha, head_sha, coverage_map)
+        return coverage_scope(repo_dir, base_sha, head_sha, coverage_map, sample_hot_scopes)
     if consumer and impacted:
         return impacted_scope(repo_dir, changed, changed, head_sha)
     if consumer:
@@ -509,10 +517,17 @@ def plan(
     also: Iterable[str] = (),
     selector: str = IMPACTED,
     coverage_map: Path | None = None,
+    sample_hot_scopes: bool = False,
 ) -> Plan:
     lane = selector if impacted else "full"
     scope, tests, reason = decide(
-        repo_dir, base_sha, head_sha, impacted=impacted, selector=selector, coverage_map=coverage_map
+        repo_dir,
+        base_sha,
+        head_sha,
+        impacted=impacted,
+        selector=selector,
+        coverage_map=coverage_map,
+        sample_hot_scopes=sample_hot_scopes,
     )
     extra = sorted(set(also) - set(tests))
     if extra and scope in (IMPACTED, DOCS, SAMPLE):
@@ -567,6 +582,11 @@ def main(argv: list[str] | None = None) -> int:
         "--coverage-map", type=Path, help="gzipped coverage map for --selector coverage; without it only the rules run"
     )
     parser.add_argument(
+        "--sample-hot-scopes",
+        action="store_true",
+        help="pull requests only: the coverage selector runs a hot scope's close tests and a seeded sample of the rest",
+    )
+    parser.add_argument(
         "--also-file", type=Path, help="test files to add to an impacted or markdown scope, one per line"
     )
     parser.add_argument("shas", nargs="*", metavar="SHA", help="<base_sha> <head_sha>; none runs the full suite")
@@ -585,6 +605,7 @@ def main(argv: list[str] | None = None) -> int:
             also=also,
             selector=selected_selector(args.selector),
             coverage_map=args.coverage_map,
+            sample_hot_scopes=args.sample_hot_scopes,
         )
     else:
         result = full_plan(args.main_shards, args.pg_shards, "no diff to classify for this event")
