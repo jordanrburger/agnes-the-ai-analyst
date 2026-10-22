@@ -26,7 +26,7 @@ accepted gaps listed below.
 | Term | Meaning |
 |---|---|
 | **Super admin** | Can do everything an admin can, plus: change who is an admin or super admin, grant and revoke the two internal-data rights, change server configuration and system secrets, and manage protected accounts. Holds both internal-data rights implicitly. |
-| **Admin** | Today's `Admin` group, minus everything this document moves to the super admin. |
+| **Content admin** | Today's `Admin` group (stored name unchanged), minus everything this document moves to the super admin; shown as "Admin" while the switch is off (Decision 16). This document says "admin" for it. |
 | **Transcript access** | Right to read other people's conversation content and what is derived from it. |
 | **Audit log access** | Right to read the audit trail of everyone. |
 | **Agnes usage** | Activity metadata: sessions, turns, tokens, cost, tool/skill/command counts, LLM calls without content, adoption, leaderboard, issue reports. Not conversation content and not the audit trail. |
@@ -109,6 +109,23 @@ skill but not the meaning.
     chat sandboxes stays with admins; the resulting gap is documented like
     Decision 8.
 15. View-as requires transcript access.
+16. With the switch on, the restricted role is called **Content admin**
+    wherever a person sees it: the React UI and `/admin/access`, user docs,
+    `docs/RBAC.md`, `GLOSSARY.md`, error messages and CLI help. Only the shown
+    name changes:
+    - The stored group keeps its name `Admin`. The code identifies it by that
+      name (`SYSTEM_ADMIN_GROUP = "Admin"`, `src/db.py:3979`, about fifty
+      references, and UI code comparing `name === "Admin"`), so existing
+      grants, `is_user_admin`, token scopes and directory mappings
+      (`AGNES_GROUP_ADMIN_EMAIL`, Okta/Entra `admin_group`) keep working.
+      APIs keep returning `name: "Admin"` for scripts and add a display label
+      the UI and CLI show.
+    - URLs `/admin/*`, `agnes admin …` and `agnes init --as-admin` stay.
+    - With the switch off the role is still shown as "Admin", because it still
+      holds everything; off means no change from today. Docs describe both
+      states.
+    - The word goes through the glossary skill (rule 17): "Content admin" is
+      the role, and "admin" for that restricted role goes on the avoid list.
 
 The author's own calls marked *(author's call)* below were shown to the owner
 with these questions and left unchanged.
