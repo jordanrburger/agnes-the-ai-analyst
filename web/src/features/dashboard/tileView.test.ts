@@ -77,6 +77,27 @@ describe('tileView', () => {
     })
   })
 
+  it('moves a percentage in points, not in percent of itself', () => {
+    const series = tileView(
+      result({
+        columns: ['period', 'value', 'unit'],
+        rows: [
+          ['2026-09', 63.4, '%'],
+          ['2026-10', 64.1, '%'],
+        ],
+      }),
+    )
+    const target = tileView(
+      result({ columns: ['value', 'target', 'unit'], rows: [[96.5, 98, '%']] }),
+    )
+
+    expect(series.state).toMatchObject({
+      value: '64.1%',
+      change: { movement: 'up', text: '0.7 pt vs previous period' },
+    })
+    expect(target.state).toMatchObject({ change: { text: '1.5 pt under target' } })
+  })
+
   it('falls back to the first numeric column and says so when there is none', () => {
     expect(tileView(result({ columns: ['n'], rows: [[5]] })).state).toMatchObject({ value: '5' })
     expect(tileView(result({ columns: ['label'], rows: [['x']] })).state).toMatchObject({
@@ -103,6 +124,8 @@ describe('formatValue and tileLabel', () => {
     expect(formatValue(4820000, 'EUR')).toBe('€4.82M')
     expect(formatValue(950, 'USD')).toBe('$950')
     expect(formatValue(3.24, '%')).toBe('3.2%')
+    expect(formatValue(64.1, '%')).toBe('64.1%')
+    expect(formatValue(64, '%')).toBe('64%')
     expect(formatValue(412, 'tickets')).toBe('412')
   })
 

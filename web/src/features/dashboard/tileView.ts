@@ -67,7 +67,7 @@ export function formatValue(value: number, unit: string | null): string {
       notation: Math.abs(value) >= 10_000 ? 'compact' : 'standard',
       maximumFractionDigits: Math.abs(value) >= 10_000 ? 2 : 0,
     }).format(value)
-  if (unit === '%') return `${value.toFixed(Math.abs(value) < 10 ? 1 : 0)}%`
+  if (unit === '%') return `${value.toFixed(Number.isInteger(value) ? 0 : 1)}%`
   return new Intl.NumberFormat('en', {
     notation: Math.abs(value) >= 100_000 ? 'compact' : 'standard',
     maximumFractionDigits: Math.abs(value) >= 100_000 ? 2 : Number.isInteger(value) ? 0 : 1,
@@ -78,6 +78,8 @@ function percent(value: number, base: number): string {
   const pct = Math.abs(((value - base) / Math.abs(base)) * 100)
   return `${pct.toFixed(pct < 10 ? 1 : 0)}%`
 }
+
+const points = (value: number, base: number) => `${Math.abs(value - base).toFixed(1)} pt`
 
 export function changeOf(
   value: number,
@@ -98,16 +100,26 @@ export function changeOf(
       : movement === compare.good
         ? 'good'
         : 'bad'
+  const share = compare.unit === '%'
   if (compare.target !== null) {
-    if (base === 0) return { movement, tone, text: 'Target is zero' }
+    if (base === 0 && !share) return { movement, tone, text: 'Target is zero' }
     const word = movement === 'up' ? 'over' : movement === 'down' ? 'under' : 'on'
     return {
       movement,
       tone,
-      text: movement === 'flat' ? 'On target' : `${percent(value, base)} ${word} target`,
+      text:
+        movement === 'flat'
+          ? 'On target'
+          : `${share ? points(value, base) : percent(value, base)} ${word} target`,
     }
   }
   const against = compare.series ? 'vs previous period' : 'vs previous'
+  if (share)
+    return {
+      movement,
+      tone,
+      text: movement === 'flat' ? `No change ${against}` : `${points(value, base)} ${against}`,
+    }
   if (base === 0) {
     const diff = value - base
     return {
