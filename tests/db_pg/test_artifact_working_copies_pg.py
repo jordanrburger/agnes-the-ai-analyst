@@ -247,7 +247,8 @@ def test_final_and_trashed_artifacts_keep_the_text_but_refuse_publishing(env):
     assert saved.status_code == 200, saved.text
     wc = saved.json()
     assert _publish(env, wc).json()["detail"]["error"] == "finalized"
-    assert c.post(BASE, json={"artifact_id": pub["id"]}, headers=owner).status_code == 200
+    existing = c.post(BASE, json={"artifact_id": pub["id"]}, headers=owner)
+    assert existing.status_code == 409 and existing.json()["detail"]["error"] == "finalized"
 
     assert c.patch(f"/api/artifacts/{pub['id']}", json={"status": "draft"}, headers=owner).status_code == 200
     assert c.delete(f"/api/artifacts/{pub['id']}", headers=owner).status_code == 204
