@@ -1,4 +1,5 @@
 import type { ToolPart } from './model'
+import { STEP_APPROVAL } from './approvalView'
 import { stepLabels } from './stepLabels'
 
 export const SLOW_MS = 2000
@@ -53,10 +54,14 @@ export const runLabel = (
   if (active) {
     const since = elapsedOf(active, now)
     const present = stepLabels(active.tool, active.args).present
+    if (active.approval === 'waiting') return `${present} · ${STEP_APPROVAL.waiting}`
     return since >= SLOW_MS ? `${present} · ${seconds(since)}` : present
   }
   const only = parts.length === 1 ? parts[0] : undefined
-  if (only) return stepLabels(only.tool, only.args).past
+  if (only) {
+    const past = stepLabels(only.tool, only.args).past
+    return only.approval ? `${past} · ${STEP_APPROVAL[only.approval]}` : past
+  }
   const failed = failedCount(parts)
   const retried = retriedCount(parts)
   const stopped = parts.filter((p) => stepVariant(p, live) === 'dismissed').length
