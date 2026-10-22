@@ -569,7 +569,8 @@ export function staleSince(
   return true
 }
 
-const WORK_DONE = /^\s*(checked|scanned|processed|reviewed|looked at|went through|analy[sz]ed)\b/i
+export const WORK_DONE =
+  /^\s*(checked|scanned|processed|reviewed|looked at|went through|analy[sz]ed)\b/i
 
 export function withoutFigure(headline: string, figure: string | null): string {
   if (!figure) return headline

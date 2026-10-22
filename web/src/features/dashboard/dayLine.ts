@@ -44,7 +44,13 @@ function meetingFact(meetings: DayItem[], now: Date): LineFact | null {
 
 const FIGURE = /(\d[\d,]*(?:\.\d+)?)\s?(%|pt)/
 
-function numberFact(pins: HomePin[]): LineFact | null {
+export interface NumberMove {
+  pin: HomePin
+  tone: 'good' | 'bad'
+  said: string
+}
+
+export function biggestMove(pins: HomePin[]): NumberMove | null {
   const moves = pins.flatMap((pin) => {
     if (!pin.available || !pin.last_value) return []
     const { state } = tileView(pin.last_value)
@@ -64,6 +70,13 @@ function numberFact(pins: HomePin[]): LineFact | null {
   const worst = moves.filter((m) => m.tone === 'bad').sort((a, b) => b.amount - a.amount)[0]
   const best = moves.filter((m) => m.tone === 'good').sort((a, b) => b.amount - a.amount)[0]
   const pick = worst ?? best
+  return pick
+    ? { pin: pick.pin, tone: pick.tone === 'bad' ? 'bad' : 'good', said: pick.said }
+    : null
+}
+
+export function numberFact(pins: HomePin[]): LineFact | null {
+  const pick = biggestMove(pins)
   return pick ? { id: `number:${pick.pin.id}`, text: pick.said, href: `#${NUMBERS_ID}` } : null
 }
 

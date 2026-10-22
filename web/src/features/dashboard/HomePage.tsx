@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import { useQuery, type UseQueryResult } from '@tanstack/react-query'
 import {
   AppLink,
+  BriefCard,
   FactLine,
   LandingArrange,
   LandingArtifacts,
@@ -23,6 +24,8 @@ import { connectionGroup, type DayGroup } from './dayModel'
 import { useNeedsYou } from './needsYouSource'
 import { dayLine } from './dayLine'
 import { useLivePins } from './livePins'
+import { morningBrief } from './morningBrief'
+import { useBriefVisit } from './briefVisit'
 import type { ApiClient } from '../../api/client'
 import {
   agentResults,
@@ -145,6 +148,71 @@ export function TodayLine({
 
 const RECENT_ARTIFACTS_KEY = ['home-dashboard', 'recent-artifacts'] as const
 const UPDATES_KEY = ['home-dashboard', 'updates'] as const
+
+function MorningBrief({
+  client,
+  home,
+  layout,
+  since,
+  onDismiss,
+}: {
+  client: Client
+  home: ReturnType<typeof useHomeSummary>
+  layout: HomeLayout
+  since: Date
+  onDismiss: () => void
+}) {
+  const live = useLivePins(client)
+  const updates = useQuery({ queryKey: UPDATES_KEY, queryFn: client.updates })
+  const needsGone = home.needs.failed && home.needs.total === undefined
+  const pending =
+    (home.needs.total === undefined && !needsGone) ||
+    !live.settled ||
+    updates.isPending ||
+    home.summary.schedules === undefined
+  if (pending) return null
+  const items = morningBrief({
+    since,
+    schedules: home.summary.schedules,
+    pins: sectionOn(layout, 'numbers') ? live.pins : undefined,
+    updates: updates.data,
+    needs: sectionOn(layout, 'needs') ? home.needs.total : undefined,
+  })
+  if (items.length === 0) return <TodayLine client={client} home={home} layout={layout} />
+  return (
+    <BriefCard
+      title="Since you were last here"
+      meta={<Timestamp value={since} focusable={false} />}
+      items={items}
+      onDismiss={onDismiss}
+    />
+  )
+}
+
+export function DayLead({
+  client,
+  home,
+  layout,
+  userId,
+}: {
+  client: Client
+  home: ReturnType<typeof useHomeSummary>
+  layout: HomeLayout
+  userId: string
+}) {
+  const visit = useBriefVisit(userId)
+  if (visit.open)
+    return (
+      <MorningBrief
+        client={client}
+        home={home}
+        layout={layout}
+        since={visit.since}
+        onDismiss={visit.dismiss}
+      />
+    )
+  return <TodayLine client={client} home={home} layout={layout} />
+}
 
 function PickUp({ client }: { client: Client }) {
   const artifacts = useQuery({ queryKey: RECENT_ARTIFACTS_KEY, queryFn: client.recentArtifacts })

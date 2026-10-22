@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { homeDashboardApi } from '../features/dashboard/api'
 import { Composer } from '../features/dashboard/HomeAsk'
 import { CustomizeLink, HomeArrangeBar } from '../features/dashboard/HomeCustomize'
-import { HomeBlocks, TodayLine, daySignals, useHomeSummary } from '../features/dashboard/HomePage'
+import { DayLead, HomeBlocks, daySignals, useHomeSummary } from '../features/dashboard/HomePage'
 import { DEFAULT_LAYOUT, useHomeLayout, type HomeLayout } from '../features/dashboard/homeLayout'
 import { firstName, greeting } from '../features/dashboard/model'
 import { LandingPage } from '../patterns'
@@ -70,7 +70,9 @@ function DashboardRoute() {
           <CustomizeLink onClick={() => setArranging(true)} />
         )
       }
-      lead={<TodayLine client={client} home={home} layout={layout} />}
+      lead={
+        <DayLead client={client} home={home} layout={layout} userId={bootstrap.user.id ?? ''} />
+      }
       hero={
         bootstrap.user.can_chat !== false ? (
           <Composer
