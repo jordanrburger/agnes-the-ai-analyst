@@ -126,6 +126,7 @@ class ChatSessionRow(BaseModel):
     agent_initials: str
     agent_deleted: bool
     unattended: bool
+    answered: bool | None = None
 
 
 class ChatSessionsPage(BaseModel):

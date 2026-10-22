@@ -51,9 +51,8 @@ def web_client(tmp_path, monkeypatch, shared_app):
     # here), so wire the two pieces the page + its endpoints read: a real repo
     # over the test system DB, and a manager whose only method they touch is
     # `kill` (archive and delete both stop the sandbox first).
-    from src.db import get_system_db
-
     from app.chat.persistence import ChatRepository
+    from src.db import get_system_db
 
     app.state.chat_repo = ChatRepository(get_system_db())
 
@@ -91,7 +90,7 @@ def admin_cookie(web_client):
 def _enable_chat(web_client, monkeypatch):
     """can_chat = chat enabled AND an explicit CHAT grant (admin god-mode does
     not short-circuit has_explicit_grant, so it is patched)."""
-    import app.auth.access as access
+    from app.auth import access
 
     monkeypatch.setattr(access, "has_explicit_grant", lambda *a, **k: True)
     web_client.app.state.chat_config = SimpleNamespace(enabled=True)
@@ -103,7 +102,7 @@ def _seed(
     title,
     pinned=False,
     archived=False,
-    messages=0,
+    messages=1,
     email="admin@test.com",
     agent_id=None,
     surface=Surface.WEB,
@@ -111,7 +110,8 @@ def _seed(
     repo = web_client.app.state.chat_repo
     s = repo.create_session(user_email=email, surface=surface, title=title, agent_id=agent_id)
     for i in range(messages):
-        repo.append_message(session_id=s.id, role="user" if i % 2 == 0 else "assistant", content="hi")
+        role = "user" if i % 2 == 0 else "assistant"
+        repo.append_message(session_id=s.id, role=role, content=f"{role} {i} in {s.id}")
     if pinned:
         repo.set_pinned(s.id, True)
     if archived:
@@ -238,9 +238,7 @@ class TestTheAgentCell:
 
         assert f"session={topic}" not in r.headers.get("location", "")
 
-    def test_a_topic_link_stays_in_chat_when_the_agent_is_not_yours_to_run(
-        self, web_client, admin_cookie, monkeypatch
-    ):
+    def test_a_topic_link_stays_in_chat_when_the_agent_is_not_yours_to_run(self, web_client, admin_cookie, monkeypatch):
         _enable_chat(web_client, monkeypatch)
         self._agent(web_client, uid="someone-else", id="agt_x", name="Not Shared", slug="not-shared")
         topic = _seed(web_client, title="Q3 churn", agent_id="agt_x", messages=2)
@@ -358,12 +356,44 @@ class TestChatsPage:
 
         # The route resolves the gate through the module at call time, so
         # patching the attribute is enough (no dependency override needed).
-        import app.auth.access as access
+        from app.auth import access
 
         monkeypatch.setattr(access, "can_access", lambda *a, **k: False)
         web_client.app.state.chat_config = SimpleNamespace(enabled=True)
         resp = web_client.get("/_legacy/chats", cookies=admin_cookie, follow_redirects=False)
         assert resp.status_code == 307
+
+    def test_a_row_previews_its_newest_message_as_plain_text(self, web_client, admin_cookie, monkeypatch):
+        _enable_chat(web_client, monkeypatch)
+        sid = _seed(web_client, title="Quarterly revenue")
+        repo = web_client.app.state.chat_repo
+        repo.append_message(session_id=sid, role="user", content="How did Q3 go?")
+        repo.append_message(
+            session_id=sid, role="assistant", content="## Summary\n\nRevenue grew **12%** in [Q3](http://x)."
+        )
+
+        rows = web_client.get("/api/chat/overview", cookies=admin_cookie).json()["rows"]
+
+        assert [r["last_message_preview"] for r in rows if r["id"] == sid] == ["Summary Revenue grew 12% in Q3."]
+
+    def test_lists_only_asked_chats_once_each_titled_from_the_question(self, web_client, admin_cookie, monkeypatch):
+        _enable_chat(web_client, monkeypatch)
+        repo = web_client.app.state.chat_repo
+        empty = _seed(web_client, title=None, messages=0)
+        older = _seed(web_client, title="Summarize a document", messages=0)
+        newer = _seed(web_client, title="Summarize a document", messages=0)
+        untitled = _seed(web_client, title=None, messages=0)
+        repo.append_message(session_id=older, role="user", content="Summarize a document")
+        repo.append_message(session_id=newer, role="user", content="Summarize a document")
+        repo.append_message(session_id=untitled, role="user", content="Which region sells more? Asking for Q3.")
+
+        rows = web_client.get("/api/chat/overview", cookies=admin_cookie).json()["rows"]
+        titles = {r["id"]: r["title"] for r in rows}
+
+        assert empty not in titles
+        assert older not in titles
+        assert titles[newer] == "Summarize a document"
+        assert titles[untitled] == "Which region sells more"
 
     def test_archiving_unpins_and_an_archived_row_never_reads_as_pinned(self, web_client, admin_cookie, monkeypatch):
         """The invariant, end to end. A pin means "keep this at the top of my

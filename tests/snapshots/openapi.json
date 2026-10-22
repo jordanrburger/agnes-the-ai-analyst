@@ -21915,6 +21915,11 @@
             "title": "Id",
             "type": "string"
           },
+          "last_message_preview": {
+            "default": "",
+            "title": "Last Message Preview",
+            "type": "string"
+          },
           "owned": {
             "title": "Owned",
             "type": "boolean"
@@ -22115,6 +22120,16 @@
           "agent_unresolved": {
             "title": "Agent Unresolved",
             "type": "boolean"
+          "answered": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answered"
           },
           "archived": {
             "title": "Archived",

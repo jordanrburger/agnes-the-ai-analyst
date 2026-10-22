@@ -14,13 +14,12 @@ from __future__ import annotations
 
 import json
 import secrets
-from datetime import datetime, timezone
-from typing import Optional
+from datetime import UTC, datetime
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
-from app.chat.types import ChatMessage, DuplicateClientMessage
+from app.chat.types import ChatMessage, ConversationHead, DuplicateClientMessage
 
 
 class TopicClosedOnAdmission(RuntimeError):
@@ -53,19 +52,19 @@ def insert_message_on(
     session_id: str,
     role: str,
     content: str,
-    tool_calls: Optional[list[dict]],
-    parts: Optional[list[dict]],
-    tokens_in: Optional[int],
-    tokens_out: Optional[int],
-    cache_read_tokens: Optional[int],
-    cache_creation_tokens: Optional[int],
-    llm_calls: Optional[int],
-    llm_duration_ms: Optional[int],
-    llm_ttfb_ms: Optional[int],
-    model: Optional[str],
-    sender_email: Optional[str],
-    turn_id: Optional[str],
-    client_msg_id: Optional[str],
+    tool_calls: list[dict] | None,
+    parts: list[dict] | None,
+    tokens_in: int | None,
+    tokens_out: int | None,
+    cache_read_tokens: int | None,
+    cache_creation_tokens: int | None,
+    llm_calls: int | None,
+    llm_duration_ms: int | None,
+    llm_ttfb_ms: int | None,
+    model: str | None,
+    sender_email: str | None,
+    turn_id: str | None,
+    client_msg_id: str | None,
 ) -> None:
     conn.execute(
         sa.text(
@@ -121,22 +120,22 @@ class ChatMessagePgRepository:
         session_id: str,
         role: str,
         content: str,
-        tool_calls: Optional[list[dict]] = None,
-        parts: Optional[list[dict]] = None,
-        tokens_in: Optional[int] = None,
-        tokens_out: Optional[int] = None,
-        cache_read_tokens: Optional[int] = None,
-        cache_creation_tokens: Optional[int] = None,
-        llm_calls: Optional[int] = None,
-        llm_duration_ms: Optional[int] = None,
-        llm_ttfb_ms: Optional[int] = None,
-        model: Optional[str] = None,
-        sender_email: Optional[str] = None,
-        turn_id: Optional[str] = None,
-        client_msg_id: Optional[str] = None,
+        tool_calls: list[dict] | None = None,
+        parts: list[dict] | None = None,
+        tokens_in: int | None = None,
+        tokens_out: int | None = None,
+        cache_read_tokens: int | None = None,
+        cache_creation_tokens: int | None = None,
+        llm_calls: int | None = None,
+        llm_duration_ms: int | None = None,
+        llm_ttfb_ms: int | None = None,
+        model: str | None = None,
+        sender_email: str | None = None,
+        turn_id: str | None = None,
+        client_msg_id: str | None = None,
     ) -> ChatMessage:
         msg_id = _gen_id("msg")
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         try:
             self._insert_message(
                 msg_id=msg_id,
@@ -194,19 +193,19 @@ class ChatMessagePgRepository:
         session_id: str,
         role: str,
         content: str,
-        tool_calls: Optional[list[dict]],
-        parts: Optional[list[dict]],
-        tokens_in: Optional[int],
-        tokens_out: Optional[int],
-        cache_read_tokens: Optional[int],
-        cache_creation_tokens: Optional[int],
-        llm_calls: Optional[int],
-        llm_duration_ms: Optional[int],
-        llm_ttfb_ms: Optional[int],
-        model: Optional[str],
-        sender_email: Optional[str],
-        turn_id: Optional[str],
-        client_msg_id: Optional[str],
+        tool_calls: list[dict] | None,
+        parts: list[dict] | None,
+        tokens_in: int | None,
+        tokens_out: int | None,
+        cache_read_tokens: int | None,
+        cache_creation_tokens: int | None,
+        llm_calls: int | None,
+        llm_duration_ms: int | None,
+        llm_ttfb_ms: int | None,
+        model: str | None,
+        sender_email: str | None,
+        turn_id: str | None,
+        client_msg_id: str | None,
     ) -> None:
         with self._engine.begin() as conn:
             if role == "user":
@@ -244,7 +243,7 @@ class ChatMessagePgRepository:
         if closed is not None:
             raise TopicClosedOnAdmission("topic_closed")
 
-    def list_messages(self, session_id: str, *, after_id: Optional[str] = None, limit: int = 500) -> list[ChatMessage]:
+    def list_messages(self, session_id: str, *, after_id: str | None = None, limit: int = 500) -> list[ChatMessage]:
         return self._select_page(session_id, turn_id=None, after_id=after_id, limit=limit)
 
     def list_messages_for_turn(
@@ -372,7 +371,7 @@ class ChatMessagePgRepository:
             for r in rows
         ]
 
-    def get_message_by_client_msg_id(self, session_id: str, client_msg_id: str) -> Optional[ChatMessage]:
+    def get_message_by_client_msg_id(self, session_id: str, client_msg_id: str) -> ChatMessage | None:
         """The user row a web submit landed as, or ``None`` while it has not
         (migration 0133). What tells a CONFIRMED duplicate — the row exists —
         from a claim merely held by a producer still mid-insert (Devin Review
@@ -415,7 +414,7 @@ class ChatMessagePgRepository:
             created_at=r["created_at"],
         )
 
-    def get_first_user_message(self, chat_id: str) -> Optional[str]:
+    def get_first_user_message(self, chat_id: str) -> str | None:
         with self._engine.connect() as conn:
             row = conn.execute(
                 sa.text(
@@ -482,10 +481,10 @@ class ChatMessagePgRepository:
     def cost_breakdown(
         self,
         *,
-        since: Optional[datetime] = None,
-        user_email: Optional[str] = None,
-        session_id: Optional[str] = None,
-        limit: Optional[int] = 50,
+        since: datetime | None = None,
+        user_email: str | None = None,
+        session_id: str | None = None,
+        limit: int | None = 50,
     ) -> list[dict]:
         """Per-(session, model) token sums, newest session activity first —
         the measured input for "what did this workflow actually cost".
@@ -709,6 +708,48 @@ class ChatMessagePgRepository:
                 params,
             ).fetchall()
         return [r[0] or "" for r in rows]
+
+    def latest_message_heads(self, session_ids: list[str], *, chars: int = 600) -> dict[str, str]:
+        if not session_ids:
+            return {}
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT ids.sid, LEFT(m.content, :chars) "
+                    "FROM unnest(CAST(:session_ids AS text[])) AS ids(sid) "
+                    "JOIN LATERAL (SELECT content FROM chat_messages "
+                    "WHERE session_id = ids.sid AND role IN ('user', 'assistant') "
+                    "AND content IS NOT NULL AND TRIM(content) <> '' "
+                    "ORDER BY created_at DESC, id DESC LIMIT 1) m ON TRUE"
+                ),
+                {"session_ids": list(session_ids), "chars": int(chars)},
+            ).all()
+        return {r[0]: r[1] or "" for r in rows}
+
+    def conversation_heads(self, session_ids: list[str], *, chars: int = 600) -> dict[str, ConversationHead]:
+        if not session_ids:
+            return {}
+        spoken = "role IN ('user', 'assistant') AND content IS NOT NULL AND TRIM(content) <> ''"
+        asked = "role = 'user' AND content IS NOT NULL AND TRIM(content) <> ''"
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT ids.sid, LEFT(f.content, :chars), q.n, l.role "
+                    "FROM unnest(CAST(:session_ids AS text[])) AS ids(sid) "
+                    "JOIN LATERAL (SELECT role FROM chat_messages WHERE session_id = ids.sid AND "
+                    + spoken
+                    + " ORDER BY created_at DESC, id DESC LIMIT 1) l ON TRUE "
+                    "LEFT JOIN LATERAL (SELECT content FROM chat_messages WHERE session_id = ids.sid AND "
+                    + asked
+                    + " ORDER BY created_at, id LIMIT 1) f ON TRUE "
+                    "LEFT JOIN LATERAL (SELECT COUNT(*) AS n FROM (SELECT 1 FROM chat_messages "
+                    "WHERE session_id = ids.sid AND " + asked + " LIMIT 2) two) q ON TRUE"
+                ),
+                {"session_ids": list(dict.fromkeys(session_ids)), "chars": int(chars)},
+            ).all()
+        return {
+            r[0]: ConversationHead(first_question=r[1] or "", questions=int(r[2] or 0), last_speaker=r[3]) for r in rows
+        }
 
     def list_for_sessions(self, session_ids: list[str]) -> dict[str, list[ChatMessage]]:
         """Every message for ``session_ids``, grouped by session and ordered

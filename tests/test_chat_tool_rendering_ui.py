@@ -745,7 +745,7 @@ def test_errors_and_cancels_reach_the_transcript():
     # The WHOLE function, not a fixed byte window: the claim is about how the
     # note gets its text, and a slice long enough to reach `textContent` today
     # stops reaching it the moment a comment above it grows.
-    start = js.index("function renderSystemNote")
+    start = js.index("function _systemNoteNode")
     body = js[start : js.index("\n}", start)]
     assert "textContent" in body and ".innerHTML" not in body
 

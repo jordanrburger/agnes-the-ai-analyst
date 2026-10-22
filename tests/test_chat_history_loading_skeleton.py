@@ -95,6 +95,7 @@ def _node(script: str) -> dict:
         "const api = (...args) => apiImpl(...args);\n"
         "const _historyFingerprint = (h) => JSON.stringify(h);\n"
         "const handleExpiredSession = () => false;\n"
+        "const HISTORY_LOAD_STATUS = \"Couldn't refresh this conversation. Nothing is lost.\";\n"
         "const statuses = [];\n"
         "const setStatus = (text, kind) => statuses.push({ text, kind });\n"
         "let _sessionEmptyConfirmed = false;\n"
@@ -259,7 +260,7 @@ def test_a_failed_switch_clears_the_skeleton_and_shows_capabilities():
     )
     assert res["events"] == ["hideCapabilities", "paint", "clear", "showCapabilities"]
     assert res["result"]["ok"] is False
-    assert res["statuses"] == [{"text": "Could not load history: 503 Service Unavailable", "kind": "warn"}]
+    assert res["statuses"] == [{"text": "Couldn't refresh this conversation. Nothing is lost.", "kind": "warn"}]
 
 
 def test_a_failed_non_switching_call_stays_silent_as_before():

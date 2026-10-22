@@ -41001,6 +41001,11 @@ export interface components {
             href: string;
             /** Id */
             id: string;
+            /**
+             * Last Message Preview
+             * @default
+             */
+            last_message_preview: string;
             /** Owned */
             owned: boolean;
             /** Pinned */
@@ -41068,6 +41073,8 @@ export interface components {
             agent_thread?: string | null;
             /** Agent Unresolved */
             agent_unresolved: boolean;
+            /** Answered */
+            answered?: boolean | null;
             /** Archived */
             archived: boolean;
             artifact_chat?: components["schemas"]["ArtifactChatState"] | null;

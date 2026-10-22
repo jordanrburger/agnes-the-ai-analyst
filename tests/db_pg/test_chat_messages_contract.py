@@ -58,6 +58,12 @@ class _PgChatFacade:
     def list_for_sessions(self, session_ids):
         return self._messages.list_for_sessions(session_ids)
 
+    def latest_message_heads(self, session_ids, **kwargs):
+        return self._messages.latest_message_heads(session_ids, **kwargs)
+
+    def conversation_heads(self, session_ids, **kwargs):
+        return self._messages.conversation_heads(session_ids, **kwargs)
+
     def has_turn(self, session_id, turn_id):
         return self._messages.has_turn(session_id, turn_id)
 
@@ -116,6 +122,51 @@ def test_list_for_sessions_empty_input_returns_empty_dict(repo):
     repo.append_message(session_id=s1.id, role="user", content="hi")
 
     assert repo.list_for_sessions([]) == {}
+
+
+def test_latest_message_heads_reads_each_sessions_newest_spoken_message(repo):
+    s1 = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
+    s2 = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
+    s3 = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
+    repo.append_message(session_id=s1.id, role="user", content="question")
+    repo.append_message(session_id=s1.id, role="assistant", content="answer " * 20)
+    repo.append_message(session_id=s1.id, role="tool", content="tool output")
+    repo.append_message(session_id=s1.id, role="assistant", content="  ")
+    repo.append_message(session_id=s2.id, role="user", content="only question")
+
+    heads = repo.latest_message_heads([s1.id, s2.id, s3.id], chars=12)
+
+    assert heads == {s1.id: "answer answe", s2.id: "only questio"}
+    assert repo.latest_message_heads([]) == {}
+
+
+def test_conversation_heads_reads_first_question_count_and_last_speaker(repo):
+    from app.chat.types import ConversationHead
+
+    answered = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
+    unanswered = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
+    empty = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
+    repo.append_message(session_id=answered.id, role="user", content="Which region sells more?")
+    repo.append_message(session_id=answered.id, role="assistant", content="North.")
+    repo.append_message(session_id=answered.id, role="user", content="And last year?")
+    repo.append_message(session_id=answered.id, role="assistant", content="South.")
+    repo.append_message(session_id=answered.id, role="user", content="And the year before?")
+    repo.append_message(session_id=answered.id, role="assistant", content="East.")
+    repo.append_message(session_id=answered.id, role="tool", content="tool output")
+    repo.append_message(session_id=answered.id, role="assistant", content="  ")
+    repo.append_message(session_id=unanswered.id, role="user", content="Summarize a document")
+    repo.append_message(session_id=empty.id, role="assistant", content="  ")
+    greeted = repo.create_session(user_email="u@x.com", surface=Surface.WEB)
+    repo.append_message(session_id=greeted.id, role="assistant", content="Hi, what can I do?")
+
+    heads = repo.conversation_heads([answered.id, unanswered.id, empty.id, greeted.id], chars=12)
+
+    assert heads == {
+        answered.id: ConversationHead(first_question="Which region", questions=2, last_speaker="assistant"),
+        unanswered.id: ConversationHead(first_question="Summarize a ", questions=1, last_speaker="user"),
+        greeted.id: ConversationHead(first_question="", questions=0, last_speaker="assistant"),
+    }
+    assert repo.conversation_heads([]) == {}
 
 
 def test_has_turn_vouches_only_for_the_sessions_own_turns(repo, request):

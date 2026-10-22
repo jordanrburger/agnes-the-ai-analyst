@@ -331,7 +331,7 @@ console.log(JSON.stringify({ chipClass: chips.className, labels: chips.children.
     assert out["disclosure"] == {
         "tag": "DETAILS",
         "cls": "msg-artifact-original",
-        "summary": "Show original text",
+        "summary": "Show the message as sent",
         "body": "Attached artifacts — raw block <script>",
     }
 

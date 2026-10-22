@@ -173,6 +173,13 @@ class ChatMessage:
 
 
 @dataclass
+class ConversationHead:
+    first_question: str
+    questions: int
+    last_speaker: str | None
+
+
+@dataclass
 class SessionParticipant:
     id: str
     session_id: str

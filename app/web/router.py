@@ -10230,11 +10230,7 @@ def _chat_page_render(request: Request, user: dict, conn: duckdb.DuckDBPyConnect
         "view_as": chat_parts[2],
         "ident": fingerprint(user) or "",
     }
-    # The media dialog's `accept` list and its visible hint come from the SAME
-    # allowlist the upload endpoint validates against. Hand-written copies are
-    # what let the browse picker hide a format the server had started
-    # accepting (Devin Review on #2505).
-    from src.chat_upload_types import picker_accept, picker_hint
+    from src.chat_upload_types import picker_accept
 
     ctx["upload_accept"] = picker_accept("image", "document")
     ctx["upload_hint"] = picker_hint("image", "document")
