@@ -235,7 +235,7 @@ admin_app.add_typer(
 admin_app.add_typer(
     admin_data_apps_app,
     name="apps",
-    help="See every app on the instance, move one to another owner, and clean up idle ones.",
+    help="See every app, hand one to another owner, remove unused ones.",
     rich_help_panel=_SECTION_CONTENT,
 )
 admin_app.add_typer(
