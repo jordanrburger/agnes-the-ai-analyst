@@ -268,7 +268,7 @@ export function SharePointAccess({ source, client, connection }: Props) {
                   ) : (
                     'No collection yet'
                   )}
-                  {[row.access, row.since, row.anonymized ? 'anonymized' : null]
+                  {[row.access, row.since, row.anonymization]
                     .filter(Boolean)
                     .map((part) => ` · ${part}`)
                     .join('')}

@@ -319,7 +319,7 @@ export interface ScopeRow {
   since: string | null
   collection: { name: string; slug: string } | null
   access: string
-  anonymized: boolean
+  anonymization: string | null
   warn: boolean
 }
 
@@ -344,7 +344,11 @@ export function scopeRows(scopes: readonly SpScope[]): ScopeRow[] {
       since,
       collection: s.collection ? { name: s.collection.name, slug: s.collection.slug } : null,
       access,
-      anonymized: s.anonymize,
+      anonymization: s.anonymization_declared
+        ? 'anonymized'
+        : s.anonymize
+          ? 'anonymization requested — applies on the next crawl'
+          : null,
       warn:
         s.no_group_warning || access === 'Mirrored · stale' || access === 'Mirrored · never synced',
     }

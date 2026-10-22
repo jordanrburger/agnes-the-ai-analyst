@@ -155,6 +155,7 @@ export function SharePointOps({ source, client, api }: Props) {
     seenVersion.current = version
     void queryClient.invalidateQueries({ queryKey: ['admin-data-sources', 'sp-runs', id] })
     void queryClient.invalidateQueries({ queryKey: ['admin-data-sources', 'sp-facts-counts', id] })
+    void queryClient.invalidateQueries({ queryKey: ['admin-data-sources'], exact: true })
   }, [version, id, queryClient])
 
   const refresh = () =>
@@ -655,14 +656,25 @@ function RunHistory({
         items={runs.data.runs.map((run, index) => ({
           id: String(run.id ?? index),
           summary: <RunHead run={run} />,
-          detail:
-            (run.errors ?? 0) > 0 || run.error ? (
-              <RunErrors client={client} connectionId={connectionId} run={run} />
-            ) : undefined,
+          detail: hasRunDetail(run) ? (
+            <RunErrors client={client} connectionId={connectionId} run={run} />
+          ) : undefined,
         }))}
       />
       {older > 0 && <p>{older} older crawls not shown.</p>}
     </>
+  )
+}
+
+function hasRunDetail(run: SpRun): boolean {
+  const r = run as SpRun & Record<string, unknown>
+  const positive = (v: unknown) => typeof v === 'number' && v > 0
+  return (
+    positive(r.errors) ||
+    Boolean(r.error) ||
+    positive(r.skipped_unsupported) ||
+    positive(r.skipped_doomed) ||
+    positive(r.skips_total)
   )
 }
 
