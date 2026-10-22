@@ -7,26 +7,12 @@
     "spa": true,
     "title": "Ontology builder",
     "chrome": "admin",
-    "admin": true
-  },
-  "mirror": {
-    "legacy_route": "/_legacy/admin/ontology",
-    "flipped": "2026-10-14",
-    "heads": {
-      "jinja": [
-        "app/web/templates/ontology_builder.html",
-        "app/web/static/css/type_map.css"
-      ],
-      "react": [
-        "web/src/routes/admin/ontology.tsx",
-        "web/src/features/admin-ontology/"
-      ]
-    },
-    "shared": []
+    "admin": true,
+    "legacy": false
   },
   "gate": {
     "maxDiffRatio": 0.001,
     "masks": [],
-    "skip": "Postgres-only page: ontology drafts live in Postgres-only tables and the fact graph is off by default, so on this DuckDB-backed gate server both heads show only their unavailable state (Jinja an explanatory page, React a blocked state view) and the comparison would audit that, not the builder."
+    "skip": "Postgres-only page: ontology drafts live in Postgres-only tables and the fact graph is off by default, so on this DuckDB-backed gate server the page shows only its blocked state view and the comparison would audit that, not the builder."
   }
 }

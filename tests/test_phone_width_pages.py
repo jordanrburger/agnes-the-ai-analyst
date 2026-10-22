@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import uuid
 
 import pytest
 
@@ -30,10 +29,6 @@ def _collection(client, token: str, name: str, description: str | None = None) -
     created = client.post("/api/collections", json={"name": name, "description": description}, headers=_auth(token))
     assert created.status_code == 201, created.text
     return created.json()
-
-
-
-
 
 
 @pytest.fixture
@@ -146,8 +141,6 @@ def test_collection_header_keeps_actions_beside_the_title_on_wider_screens(open_
     assert hero["actionsLeft"] >= hero["h1Right"] - 1
 
 
-
-
 def test_how_it_works_contents_bar_is_one_row_on_a_phone(open_page, seeded_app):
     page = open_page("/how-it-works", PHONE, seeded_app["analyst_token"])
     page.wait_for_selector("#hiw-toc")
@@ -169,18 +162,6 @@ def test_how_it_works_contents_bar_is_one_row_on_a_phone(open_page, seeded_app):
     assert bar["position"] != "sticky"
 
 
-def test_legacy_header_rule_no_longer_centres_page_headers_on_a_phone(open_page, seeded_app):
-    page = open_page("/_legacy/admin/users/analyst1", PHONE, seeded_app["admin_token"])
-    page.wait_for_selector(".ud-head")
-    page.wait_for_load_state("networkidle")
-
-    head = page.evaluate(
-        """() => { const h = document.querySelector('.ud-head'); const cs = getComputedStyle(h);
-            return {dir: cs.flexDirection, align: cs.textAlign}; }"""
-    )
-    assert head["dir"] != "column" or head["align"] != "center"
-
-
 @pytest.fixture
 def chat_list(chat_enabled):
     from app.chat.types import Surface
@@ -193,7 +174,3 @@ def chat_list(chat_enabled):
         session = chat_session_repo().create_session(user_email="admin@test.com", surface=Surface.WEB, title=title)
         chat_message_repo().append_message(session_id=session.id, role="user", content=title)
     return chat_enabled
-
-
-
-

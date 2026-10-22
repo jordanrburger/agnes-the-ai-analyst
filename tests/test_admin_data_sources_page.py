@@ -363,14 +363,6 @@ class TestAddDataWizard:
         body = self._page(seeded_app)
         assert 'has("add")' in body
 
-    def test_overview_carries_the_add_data_action(self, seeded_app):
-        c = seeded_app["client"]
-        hub = c.get(
-            "/_legacy/admin",
-            headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
-        ).text
-        assert "/admin/data-sources?add=1" in hub
-
 
 class TestAddDataConnectorPicker:
     """Step 1 opens on a connector picker (spec §3.7): Keboola and BigQuery

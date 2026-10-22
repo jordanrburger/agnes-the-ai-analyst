@@ -8,41 +8,12 @@
     "title": "Person",
     "chrome": "admin",
     "admin": true,
-    "entity": "user"
-  },
-  "mirror": {
-    "legacy_route": "/_legacy/admin/users/{user_id}",
-    "flipped": "2026-10-14",
-    "heads": {
-      "jinja": [
-        "app/web/templates/admin_user_detail.html",
-        "app/web/static/css/ds_dropdown.css",
-        "app/web/static/css/filter_toolbar.css",
-        "app/web/static/css/section_card.css",
-        "app/web/static/css/table_policy.css"
-      ],
-      "react": [
-        "web/src/routes/admin/users_.$user_id.tsx",
-        "web/src/features/admin-user-detail/"
-      ]
-    },
-    "shared": []
+    "entity": "user",
+    "legacy": false
   },
   "gate": {
     "maxDiffRatio": 0.001,
-    "masks": [
-      ".page-header__eyebrow",
-      ".page-header__facts",
-      ".page-header__actions",
-      ".detail-page__cols",
-      ".ud-facts",
-      ".ud-acts",
-      "#ud-name-edit-btn",
-      ".apg-strip",
-      ".apg-sec",
-      ".apg-foot"
-    ],
-    "seed": "admin-user",
-    "reason": "The person page is redesigned in React: member-since and last-pull facts sit in the page header, the actions are one ⋯ menu, and access, shares, effective access, credentials and activity are tabbed sections with their own tables instead of grouped collapsible cards with a closing footnote. The two heads hold the same information in shapes that cannot be compared record by record."
+    "masks": [],
+    "seed": "admin-user"
   }
 }

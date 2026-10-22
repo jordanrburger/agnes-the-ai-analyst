@@ -8,46 +8,12 @@
     "title": "Adoption · user",
     "chrome": "admin",
     "admin": true,
-    "entity": "user"
-  },
-  "mirror": {
-    "legacy_route": "/_legacy/admin/adoption/users/{user_id}",
-    "flipped": "2026-10-13",
-    "heads": {
-      "jinja": [
-        "app/web/templates/admin_adoption_user.html",
-        "app/web/static/css/ds_dropdown.css"
-      ],
-      "react": [
-        "web/src/routes/admin/adoption_.users.$user_id.tsx",
-        "web/src/features/admin-adoption-user/"
-      ]
-    },
-    "shared": [
-      {
-        "path": "web/src/features/admin-adoption/",
-        "note": "the KPI tile helpers, number formatters and time-range options the overview page and this page both render; a change there restyles both React heads"
-      }
-    ]
+    "entity": "user",
+    "legacy": false
   },
   "gate": {
     "maxDiffRatio": 0.001,
-    "masks": [
-      ".page-header__subtitle",
-      ".page-header__back",
-      ".adopt-back",
-      ".adopt-identity",
-      ".apg-timerange",
-      "#overview-title",
-      "#overview .detail-page__open-actions",
-      ".obs-kpi-label",
-      ".kpi-tile__label",
-      ".adopt-section-head .hint",
-      ".pattern-section__meta",
-      "#adopt-charts",
-      "#trends .detail-page__open-body"
-    ],
-    "seed": "user",
-    "reason": "The twin has a page-copy subtitle, a separate identity block and a '← Adoption' link in the toolbar; React puts the avatar, name and email in the page header with a back link. The time range is a ds.dropdown on the twin and a segmented TimeRange control in the overview head in React. KPI labels are uppercased by CSS on the twin. Section hints are page copy on the twin and pattern meta in React. The trend charts are hand-drawn cards with an inline 'today' on the twin and KpiTiles with sparklines in React."
+    "masks": [],
+    "seed": "user"
   }
 }

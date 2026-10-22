@@ -27,13 +27,6 @@ ROOT = Path(__file__).resolve().parents[1]
 SHELL = ROOT / "app" / "web" / "static" / "js" / "components" / "builder_shell.js"
 
 #: label -> the file that renders that builder's conversation pane.
-BUILDERS = {
-    "skills/plugins/agent templates": ROOT / "app" / "web" / "templates" / "skills.html",
-    "agents": ROOT / "app" / "web" / "templates" / "agents.html",
-    "data packages": ROOT / "app" / "web" / "static" / "js" / "components" / "package_drawer.js",
-    "MCP sources": ROOT / "app" / "web" / "static" / "js" / "components" / "mcp_builder.js",
-}
-
 TURN_ENDPOINTS = {
     "entity": ROOT / "app" / "api" / "entity_builder.py",
     "agent": ROOT / "app" / "api" / "agent_builder.py",
@@ -56,26 +49,6 @@ def test_the_shell_owns_the_notice(shell: str) -> None:
         "a real turn is noise that trains people to ignore it"
     )
     assert "AGNES_BUILDER_STUB" in shell, "the notice has to name the flag that causes it"
-
-
-@pytest.mark.parametrize("label", sorted(BUILDERS))
-def test_each_builder_renders_the_shared_notice(label: str) -> None:
-    src = BUILDERS[label].read_text(encoding="utf-8")
-    assert "BuilderShell.engineNotice(" in src, (
-        f"the {label} builder does not render the engine notice — it takes "
-        "`engine` off the wire and drops it, which is how a stubbed builder "
-        f"passes for a real one. Render BuilderShell.engineNotice() in its "
-        f"conversation pane ({BUILDERS[label].name})."
-    )
-
-
-@pytest.mark.parametrize("label", sorted(BUILDERS))
-def test_each_builder_records_the_engine_from_the_turn(label: str) -> None:
-    """Rendering the notice is no use against a variable nothing assigns."""
-    src = BUILDERS[label].read_text(encoding="utf-8")
-    assert "body.engine" in src or "res.engine" in src or ".engine || null" in src, (
-        f"the {label} builder never reads `engine` from a turn response, so its notice can only ever be hidden"
-    )
 
 
 @pytest.mark.parametrize("label", sorted(TURN_ENDPOINTS))
