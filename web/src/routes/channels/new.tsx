@@ -134,7 +134,7 @@ function NewChannelRoute() {
             kind: 'readonly',
             name: 'scope',
             label: 'Data the agent may use',
-            help: 'Fixed when the channel is created. Everyone you add later must be able to read all of it, and the agent only ever uses data every member may read. Tick nothing and the agent answers from its instructions alone, without data.',
+            help: 'Fixed when the channel is created. Everyone you add later must be able to read all of it, and the agent only ever uses data every member may read. Tick nothing and the agent works without tables or collections.',
             value: <ScopePicker options={scope} selected={selected} onChange={setSelected} />,
           },
         ],

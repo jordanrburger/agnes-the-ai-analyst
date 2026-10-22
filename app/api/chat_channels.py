@@ -656,7 +656,7 @@ def channel_scope_options(agent_ref: str, user: dict = Depends(_person)) -> dict
 
 @router.post("/chat-channels", response_model=ChatChannelOut, status_code=201)
 def create_channel(body: ChatChannelCreateBody, user: dict = Depends(_person)) -> dict:
-    """Create a channel with one shared agent and a fixed data scope. The caller becomes its owner. The agent must be runnable by the caller and its owner must allow channels (`403 agent_not_allowed_in_channels`). The scope (data packages, tables, collections) is expanded once into concrete items; every item must be reachable by the caller and the agent, and none may carry a row-level policy or per-document access (`422 scope_item_restricted`). An empty scope is allowed: the agent then answers from its instructions alone and reads no data in the channel."""
+    """Create a channel with one shared agent and a fixed data scope. The caller becomes its owner. The agent must be runnable by the caller and its owner must allow channels (`403 agent_not_allowed_in_channels`). The scope (data packages, tables, collections) is expanded once into concrete items; every item must be reachable by the caller and the agent, and none may carry a row-level policy or per-document access (`422 scope_item_restricted`). An empty scope is allowed: the agent then uses no table or collection in the channel."""
     from src.agent_scope_intersection import resolve_agent_authority
 
     agent = agents_repo().get_runnable_by_slug(user["id"], body.agent)

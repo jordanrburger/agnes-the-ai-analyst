@@ -67,7 +67,7 @@ export function ScopePicker({ options, selected, onChange }: ScopePickerProps) {
     return (
       <StateView
         state="empty"
-        message="No data to choose from: this agent and you do not both reach any data that is free of row-level or per-document restrictions. You can still create the channel; the agent then answers from its instructions alone."
+        message="No data to choose from: this agent and you do not both reach any data that is free of row-level or per-document restrictions. You can still create the channel; the agent then works without tables or collections."
       />
     )
   }

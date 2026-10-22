@@ -47,7 +47,7 @@ function ScopeList({ scope }: { scope: ChannelScopeItem[] | null }) {
     return (
       <StateView
         state="empty"
-        message="No data: the agent answers from its instructions alone in this channel."
+        message="No tables or collections: the agent uses none in this channel."
       />
     )
   }
