@@ -1676,7 +1676,8 @@
   background: var(--ds-primary);
 }
 
-.landing-arrange-menu {
+.landing-arrange-menu.landing-arrange-menu {
+  z-index: 1000000000;
   width: min(340px, calc(100vw - 32px));
 }
 
@@ -1877,8 +1878,10 @@
 }
 
 .landing-arrange-bar__title {
+  overflow: hidden;
   font-size: var(--fs-14, 14px);
   font-weight: var(--fw-600, 600);
+  text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--ds-text-primary);
 }
@@ -1951,6 +1954,10 @@
   .landing-arrange-bar__card {
     gap: 8px;
     padding: 6px 6px 6px 14px;
+  }
+
+  .landing-arrange-bar__actions {
+    gap: 2px;
   }
 
   .landing-arrange-bar__label {
