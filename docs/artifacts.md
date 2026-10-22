@@ -2785,7 +2785,7 @@ is not emailed.
 **Comment email preference.** Each person chooses `all` (the default),
 `mentions` or `none` on their Notifications settings
 (`GET`/`PUT /api/me/preferences/artifact-comment-emails`, stored in
-`user_preferences.artifact_comment_emails`, migration `0381`). `none` also stops
+`user_preferences.artifact_comment_emails`, migration `0381_user_comment_emails`). `none` also stops
 the mention email; the mention's in-app notice is unchanged. The choice is read
 when each email is sent. With the switch off the route answers
 `409 artifact_comment_emails_disabled`, the profile hides the choice and mention

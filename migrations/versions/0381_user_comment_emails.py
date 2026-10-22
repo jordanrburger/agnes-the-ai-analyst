@@ -5,7 +5,7 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0381_user_artifact_comment_emails"
+revision: str = "0381_user_comment_emails"
 down_revision: str | Sequence[str] | None = "0380_knowledge_repository_index"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
