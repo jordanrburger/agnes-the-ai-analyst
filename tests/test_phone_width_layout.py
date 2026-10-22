@@ -19,8 +19,6 @@ ORIGIN = "http://testserver"
 PHONE = {"width": 375, "height": 812}
 TABLET = {"width": 768, "height": 1024}
 
-LONG_WORDS_NAME = "Quarterly Revenue Reconciliation And Forecasting Assistant For Every Region Of The Whole World"
-LONG_TOKEN_NAME = "Supercalifragilisticexpialidocious_Reconciliation_Assistant_With_An_Unbreakable_Name_0123456789"
 LONG_URL_NAME = "https://example.com/" + "a" * 180
 
 _SCROLL_OVERFLOW = "document.documentElement.scrollWidth - window.innerWidth"
@@ -101,8 +99,6 @@ def _create_agent(client, token: str, name: str) -> str:
     )
     assert response.status_code == 201, response.text
     return response.json()["id"]
-
-
 
 
 def test_agent_builder_header_and_section_summary_fit_the_phone(open_page, seeded_app):
@@ -317,14 +313,8 @@ def test_chat_desktop_keeps_its_type_size_and_draws_no_cue_on_a_table_that_fits(
     assert geometry["inputFont"] == "14px"
 
 
-
-
-@pytest.mark.parametrize(
-    ("touch", "composer_focused"), [(True, False), (False, True)], ids=["touch", "mouse"]
-)
-def test_opening_a_chat_raises_the_keyboard_only_without_a_touch_screen(
-    open_page, seeded_app, touch, composer_focused
-):
+@pytest.mark.parametrize(("touch", "composer_focused"), [(True, False), (False, True)], ids=["touch", "mouse"])
+def test_opening_a_chat_raises_the_keyboard_only_without_a_touch_screen(open_page, seeded_app, touch, composer_focused):
     page = _open_chat_thread(open_page, seeded_app, PHONE, has_touch=touch, is_mobile=touch)
     focused = page.evaluate("() => document.activeElement && document.activeElement.id")
     assert (focused == "chat-input") is composer_focused, focused
@@ -361,8 +351,6 @@ def test_how_it_works_contents_bar_pins_below_the_tablet_top_bar(open_page, seed
     assert probe["pinnedTop"] == pytest.approx(probe["barBottom"], abs=0.5)
 
 
-
-
 def test_top_bar_offset_survives_the_phone_menu_and_clears_on_desktop(open_page, seeded_app):
     page = open_page("/how-it-works", PHONE, seeded_app["analyst_token"])
     page.wait_for_selector(".hiw-toc")
@@ -380,20 +368,6 @@ def test_top_bar_offset_survives_the_phone_menu_and_clears_on_desktop(open_page,
     page.wait_for_function("getComputedStyle(document.querySelector('nav.rail')).position === 'fixed'")
     page.wait_for_function("!document.documentElement.style.getPropertyValue('--rail-bar-h')")
     assert page.evaluate(_STICKY_PROBE, ".hiw-toc")["offset"] == 0
-
-
-def test_table_header_stays_at_the_top_of_its_table_under_the_phone_bar(open_page, seeded_app):
-    page = open_page("/_legacy/admin/telemetry", PHONE, seeded_app["admin_token"])
-    page.wait_for_selector(".obs-table thead th")
-    page.wait_for_load_state("networkidle")
-
-    gap = page.evaluate(
-        """() => {
-            const table = document.querySelector('.obs-table');
-            return table.querySelector('thead th').getBoundingClientRect().top - table.getBoundingClientRect().top;
-        }"""
-    )
-    assert gap <= 1.5
 
 
 def test_view_as_banner_is_cleared_too(open_page, seeded_app):

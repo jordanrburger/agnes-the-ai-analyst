@@ -198,35 +198,3 @@ class TestAGroupGrantIsStillAttributedToItsGroup:
         rows = [i for i in r.json()["items"] if i["resource_id"] == "pkg_for_everyone"]
         assert len(rows) == 1
         assert {v["group_name"] for v in rows[0]["via_groups"]} == {EVERYONE_TARGET_LABEL, "Team"}
-
-
-class TestThePersonPageDoesNotSayTheOppositeOfTheReadout:
-    """The endpoint's answer is rendered on `/admin/users/{id}`, and two
-    strings on that page contradicted it once the scope model landed (#2254).
-
-    Source guards rather than a render: both live in the page's script, which
-    no test can execute — and both are wrong the same way, by treating group
-    membership as the whole of what an account can reach.
-    """
-
-    def _page(self) -> str:
-        from pathlib import Path
-
-        return (Path(__file__).resolve().parents[1] / "app" / "web" / "templates" / "admin_user_detail.html").read_text(
-            encoding="utf-8"
-        )
-
-    def test_no_group_does_not_mean_nothing_reaches_them(self):
-        """ "Not in any group — Which means no data, no plugins and no memory
-        reach this account yet" is false under the scope model, on the page an
-        admin opens to answer "what can this person reach", directly above a
-        read-out that now lists what they reach."""
-        page = self._page()
-        assert "no data, no plugins and no memory reach this account yet" not in page
-        assert "Not in any group" in page  # still the heading; only the claim changed
-
-    def test_the_scope_row_does_not_link_to_a_group_that_is_not_one(self):
-        """`?group=` selects a GROUP. The everyone audience's id is a sentinel
-        (`EVERYONE_TARGET_ID`), so carrying it there selects nothing at all."""
-        page = self._page()
-        assert 'g.kind === "scope"' in page

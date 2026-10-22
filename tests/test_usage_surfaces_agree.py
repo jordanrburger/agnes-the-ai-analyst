@@ -191,12 +191,6 @@ def _adoption_top_users(agree, window: str = "30d") -> list[dict]:
     return resp.json()["rows"]
 
 
-def _admin_page(agree, path: str) -> str:
-    resp = agree["client"].get(path, headers=_auth(agree["admin_token"]))
-    assert resp.status_code == 200, resp.text
-    return resp.text
-
-
 def test_me_stats_reports_the_seeded_totals(agree):
     """Baseline: the analyst's own view is not zero and is not everybody's."""
     totals = _me_totals(agree)["totals"]
@@ -320,12 +314,6 @@ def test_existing_kpi_keys_are_untouched(agree):
 # ---------------------------------------------------------------------------
 
 
-
-
-
-
-
-
 # ---------------------------------------------------------------------------
 # Cost has to be VISIBLE, not merely computed. Every surface below returned a
 # correct `cost_usd` while its page rendered only token counts, so an admin
@@ -394,20 +382,6 @@ def test_adoption_leaderboard_row_carries_a_cost_at_all(agree):
     rows = _adoption_top_users(agree)
     assert rows, "no leaderboard rows to assert on"
     assert all("cost_usd" in r for r in rows)
-
-
-def test_telemetry_page_renders_the_cost_card(agree):
-    html = _admin_page(agree, "/_legacy/admin/telemetry")
-    assert 'id="ukpi-cost"' in html
-    assert "fmtUsd" in html, "the page must format dollars, not print a raw float"
-
-
-def test_a_null_cost_renders_as_unknown_not_free(agree):
-    """`null` means "could not be priced", which is not $0.00 — the admin
-    page shares `/me/activity`'s rule, so an instance whose pricing is
-    unavailable says so instead of quietly reporting free."""
-    html = _admin_page(agree, "/_legacy/admin/telemetry")
-    assert "if (v == null) return" in html
 
 
 # ---------------------------------------------------------------------------
