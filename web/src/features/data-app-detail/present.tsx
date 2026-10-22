@@ -5,7 +5,6 @@ import {
   type PageHeaderFact,
   type PageHeaderStatus,
 } from '../../patterns'
-import { NOT_PUBLISHED, appStatus as listStatus, isUnpublished } from '../artifacts-filters/appRows'
 import type { DataAppDetail } from './types'
 
 const VISIBILITY_LABEL: Record<DataAppDetail['visibility'], string> = {

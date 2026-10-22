@@ -1,10 +1,4 @@
-import {
-  useEffect,
-  useState,
-  type CSSProperties,
-  type ReactElement,
-  type ReactNode,
-} from 'react'
+import { useEffect, useState, type CSSProperties, type ReactElement, type ReactNode } from 'react'
 
 export type SceneKey = 'report' | 'deck' | 'living' | 'dashboard' | 'tool' | 'form'
 
@@ -214,7 +208,6 @@ function FormScene() {
   )
 }
 
-
 function BentoDashboardScene() {
   return (
     <div className="make-bento make-bento--dash">
@@ -223,9 +216,20 @@ function BentoDashboardScene() {
         <span className="make-bento__figure">
           12.4k<em>+18%</em>
         </span>
-        <svg className="make-bento__line" viewBox="0 0 240 80" preserveAspectRatio="none" aria-hidden>
-          <path className="make-bento__area" d="M0 70 L30 62 L60 64 L90 50 L120 54 L150 38 L180 40 L210 22 L240 12 L240 80 L0 80 Z" />
-          <path className="make-bento__stroke" d="M0 70 L30 62 L60 64 L90 50 L120 54 L150 38 L180 40 L210 22 L240 12" />
+        <svg
+          className="make-bento__line"
+          viewBox="0 0 240 80"
+          preserveAspectRatio="none"
+          aria-hidden
+        >
+          <path
+            className="make-bento__area"
+            d="M0 70 L30 62 L60 64 L90 50 L120 54 L150 38 L180 40 L210 22 L240 12 L240 80 L0 80 Z"
+          />
+          <path
+            className="make-bento__stroke"
+            d="M0 70 L30 62 L60 64 L90 50 L120 54 L150 38 L180 40 L210 22 L240 12"
+          />
         </svg>
       </div>
       <div className="make-bento__card make-bento__card--bars">
@@ -258,7 +262,10 @@ function BentoToolScene() {
         </span>
         <span className="make-bento__rows" aria-hidden>
           {BENTO_TOOL_ROWS.map((name, index) => (
-            <span key={name} className={index === 1 ? 'make-bento__row is-picked' : 'make-bento__row'}>
+            <span
+              key={name}
+              className={index === 1 ? 'make-bento__row is-picked' : 'make-bento__row'}
+            >
               <i />
               <b style={{ width: `${70 - index * 9}%` }} />
             </span>

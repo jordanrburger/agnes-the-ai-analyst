@@ -1802,6 +1802,8 @@ tr.is-expired,
    instead of widening the table. */
 .data-table--stack {
   table-layout: fixed;
+}
+
 .data-table--fixed {
   table-layout: fixed;
   min-width: 56rem;
@@ -5029,6 +5031,8 @@ button.resource-chip:active {
 
 .choice-list__detail {
   margin: 4px 0 8px;
+}
+
 .choice-list__group {
   margin: 14px 12px 4px;
   color: var(--ds-text-muted);
@@ -8653,6 +8657,27 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
   outline-offset: var(--ds-focus-outline-offset);
 }
 
+.make-guide {
+  display: grid;
+  grid-template-columns: minmax(0, 290px) minmax(0, 1fr);
+  gap: 20px;
+  min-height: 500px;
+}
+
+.make-guide__side {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.make-guide__side .choice-list__item {
+  align-items: center;
+  padding: 8px 10px;
+}
+
+.make-guide__side .choice-list__item.is-chosen {
+  background: var(--ds-surface-dim);
 }
 
 .make-guide__side .choice-list__text {
