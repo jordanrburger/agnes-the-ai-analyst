@@ -51,7 +51,7 @@ def ensure_members(c, ws: str) -> None:
         current = have.get(upn.lower())
         if current == right:
             continue
-        body = {"emailAddress": upn, "groupUserAccessRight": right, "principalType": "User"}
+        body = {"emailAddress": upn, "identifier": upn, "groupUserAccessRight": right, "principalType": "User"}
         r = c.put(users, json=body) if current else c.post(users, json=body)
         if r.status_code != 200:
             sys.exit(f"{upn} {right}: HTTP {r.status_code} {r.text[:300]}")
