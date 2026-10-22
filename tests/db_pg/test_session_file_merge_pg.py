@@ -344,6 +344,17 @@ def test_processing_the_merged_file_again_changes_nothing(pg_factories, tmp_path
     ) == first
 
 
+def test_a_merged_session_marked_private_keeps_no_working_directory(pg_factories, tmp_path):
+    from src.repositories import client_sessions_repo
+    from src.session_telemetry.projection import project_session
+
+    sid = _ingest(pg_factories, "claude_subagent_tool")
+    project_session(sid)
+    _process(_upload(tmp_path, "u-anna", f"{SUBAGENT}.jsonl", "claude_subagent_tool"), "u-anna")
+    client_sessions_repo().mark_private(SUBAGENT, "u-anna")
+    assert _all(pg_factories, "select count(*) from usage_events where cwd is not null") == [(0,)]
+
+
 def _transcript(tmp_path: Path, directory: str, sid_text: str) -> Path:
     import json
 

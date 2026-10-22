@@ -931,6 +931,11 @@ class ClientSessionsPgRepository:
                         },
                     )
                     stripped += 1
+                if row.legacy_key:
+                    conn.execute(
+                        sa.text("update usage_events set cwd = null where session_file = :k and cwd is not null"),
+                        {"k": row.legacy_key},
+                    )
             since = min(row.first_received_at for row in sessions).astimezone(UTC).date()
         keys = tuple(row.legacy_key for row in sessions if row.legacy_key)
         return PrivateMark(len(sessions), stripped, since, keys)
