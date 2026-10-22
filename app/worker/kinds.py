@@ -1477,6 +1477,12 @@ def _run_artifacts_summarize(payload: dict) -> dict:
     return run_summarize_job(payload)
 
 
+def _run_knowledge_repository_index(payload: dict) -> dict:
+    from src.knowledge_repository.indexer import run
+
+    return run(payload)
+
+
 def _run_artifacts_index(payload: dict) -> dict:
     """``artifacts-index`` — see ``src.artifacts.links.run_index_job``."""
     from src.artifacts.links import run_index_job
@@ -2748,6 +2754,15 @@ def register_all_kinds() -> None:
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=300,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="knowledge-repository-index",
+            handler=_run_knowledge_repository_index,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
+            retry_in_seconds=120,
         )
     )
     register_kind(

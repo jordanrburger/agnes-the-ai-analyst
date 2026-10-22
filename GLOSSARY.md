@@ -546,7 +546,7 @@ _Avoid_: Agent instructions (those define the agent, see Instruction Artifact), 
 A person's own notes, kept by their Scout engine and hosted by Agnes for that person alone. Interface text says Scout where it means the Scout product (its engine, its runs, its plugin); the thing Agnes stores is the Personal Knowledge Repository.
 
 **Personal Knowledge Repository**:
-A person's own git repository of notes about their work (people, projects, decisions, action items), kept by their Scout engine and hosted by Agnes for them alone. Only the person reads it, and their agents read it only in a Private Session; admins see its size and can erase it, never its content. Nothing in it or learned from it reaches another person's agent. Scout calls the same thing the vault.
+A person's own git repository of notes about their work (people, projects, decisions, action items), kept by their Scout engine and hosted by Agnes for them alone. Only the person reads it, and their agents read it only in a Private Session (in a Slack direct message, only the notes not marked private); admins see its size and can erase it, never its content. Nothing in it or learned from it reaches another person's agent. Scout calls the same thing the vault.
 _Avoid_: Vault (in Agnes, the store of secrets), Scout vault, knowledge base, notebook (a Memory Notebook is an agent's notes), second brain, Collection (a Collection can be granted and admins read it)
 
 **Local-Only Path**:
@@ -610,7 +610,7 @@ The kind of credential that started a chat conversation, or later drove it: a pe
 _Avoid_: Session source, channel
 
 **Private Session**:
-A chat session no other person can join, drive or receive results from, made so by the first read in it that only its starter may see, such as a Passthrough read, and never made shared again. Only a session the starter has to themselves can become private: their own agent or none, no other participant, not a Slack channel thread. Its conversation is left out of session analysis. An administrator still reads its transcript in the admin session viewer, and every such read is audited.
+A chat session no other person can join, drive or receive results from, made so by the first read in it that only its starter may see, such as a Passthrough read, and never made shared again. Only a session the starter has to themselves can become private: their own agent or none, no other participant, not a Slack channel thread. Its conversation is left out of session analysis. Unless it has read the starter's Personal Knowledge Repository, an administrator still reads its transcript in the admin session viewer, and every such read is audited. A read of the starter's Personal Knowledge Repository also makes a session private, never in a session an agent opened to answer another person's agent; once it has, admins see only that the session exists, not its messages, and what it hands on carries the same rule.
 _Avoid_: Private chat (Agnes uses that for nothing), incognito, Conversation without memory (a different choice, made by the person)
 
 ## Agent Wallet

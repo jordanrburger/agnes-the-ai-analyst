@@ -8412,6 +8412,32 @@ the paths the person added, matched ignoring case), carries a secret file such a
 `max_blob_mb`/`max_repository_mb` (`repository_too_large`). A git client shows
 the code as the `[remote rejected]` reason.
 
+The owner reads the repository through an index Agnes keeps of it, refreshed
+after every change of `main` (a push, or a server commit that removes newly
+Local-Only files). The three reads below work with the person's own token or
+browser session, or inside a chat session that is theirs alone: no agent or an
+agent they own, origin `session`, `user_pat`, `schedule` or `slack_dm` (a Slack DM reads non-private notes only, `private_notes_excluded: true`), never an
+agent-to-agent origin (`cos_thread`, `cos_helper`), not a co-session, not a
+channel or Slack channel thread, and not delegated from a session private to
+someone else. The first read in such a session makes it private to them (as a
+passthrough read does) and marks it as having read the repository; anywhere
+else the answer is `403 session_not_private` and nothing is marked. Admins
+never see the messages of a marked session on any admin transcript route
+(`403 transcript_withheld`), and such a session exports no prompt or completion
+content over OTLP whatever `observability.content_export` says.
+
+- `GET /api/me/knowledge-repository/search?q=&path_prefix=&type=&k=` — hits
+  with `path`, `title`, `section`, `snippet`, `type`, `visibility`, `commit`,
+  each labelled `origin: knowledge_repository` ("your repository"). Private
+  notes are included.
+- `GET /api/me/knowledge-repository/files/{path}?offset=` — one file at the
+  latest commit, 20,000 characters per page (`next_offset`), with its
+  frontmatter and privacy label (`visibility`, `federation_scope`, read exactly
+  as Scout's per-note privacy rules define them).
+- `GET /api/me/knowledge-repository/links?path=` — the note's `[[wikilinks]]`
+  (`outgoing`, each with the path it resolves to or `null`) and its backlinks
+  (`incoming`).
+
 **Repository Writer Lease.** One place at a time, the person's laptop or a run
 in Agnes, may write the repository.
 
@@ -8444,6 +8470,9 @@ an unleased push lands wholly before the first lease or not at all.
 
 - /api/me/knowledge-repository
 - /api/me/knowledge-repository/local-only-paths
+- /api/me/knowledge-repository/search
+- /api/me/knowledge-repository/files/{path}
+- /api/me/knowledge-repository/links
 - /api/me/knowledge-repository/lease
 - /api/me/knowledge-repository/lease/renew
 

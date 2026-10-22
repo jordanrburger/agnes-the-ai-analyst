@@ -1835,6 +1835,9 @@ READ_POSTURE: dict[str, str] = {
     "GET /data-apps.git/{slug}/{path:path}": "data_app.git_fetch",
     "GET /knowledge-repository.git/{path:path}": "exempt:self",
     "GET /api/me/knowledge-repository": "exempt:self",
+    "GET /api/me/knowledge-repository/search": "knowledge_repository.searched",
+    "GET /api/me/knowledge-repository/files/{path:path}": "knowledge_repository.file_read",
+    "GET /api/me/knowledge-repository/links": "knowledge_repository.links_read",
     "GET /api/admin/knowledge-repositories": "knowledge_repository.metadata_read",
     "GET /api/me/knowledge-repository/lease": "exempt:self",
     # -- app.api.data_apps_proxy --
@@ -2634,6 +2637,9 @@ READ_POSTURE: dict[str, str] = {
 # ---------------------------------------------------------------------------
 READ_SELF_AUDITING: frozenset[str] = frozenset(
     {
+        "GET /api/me/knowledge-repository/search",
+        "GET /api/me/knowledge-repository/files/{path:path}",
+        "GET /api/me/knowledge-repository/links",
         "GET /api/source-credentials/callback",
         "GET /api/v1/chat-channel-threads/{thread_id}/messages",
         "GET /api/artifacts/{artifact_id}/action-runs/{run_id}",
@@ -2833,6 +2839,7 @@ JOB_POSTURE: dict[str, str] = {
     # nothing beyond the generic `job.run` row.
     "artifacts-summarize": "job.run",
     "artifacts-index": "job.run",
+    "knowledge-repository-index": "job.run",
     "artifact-event-sequence": "job.run",
     "artifact-follow-backfill": "job.run",
     "artifact-follow-maintenance": "job.run",
@@ -2970,6 +2977,9 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "collection_folder_reindex": "collection.folder_reindex_requested",
     "knowledge_search": "knowledge.search",
     "past_conversations_search": "chat.past_conversations.search",
+    "knowledge_repository_search": "knowledge_repository.searched",
+    "knowledge_repository_read": "knowledge_repository.file_read",
+    "knowledge_repository_links": "knowledge_repository.links_read",
     "glossary_search": "exempt:ui_support",
     "glossary_get": "exempt:ui_support",
     "metrics_list": "exempt:ui_support",

@@ -2061,7 +2061,12 @@ SWITCHES: tuple[Switch, ...] = (
             "at /knowledge-repository.git, which only that person fetches and pushes with their own token. "
             "Admins see counts and sizes and can erase one, never its content. Members of "
             "`knowledge_repository.include_groups` may create one; the list is empty, so nobody, until set. "
-            "Off: the git route and /api/me/knowledge-repository answer 404; repositories already created "
+            "The owner searches and reads it (knowledge_repository_search/read/links, `agnes knowledge-repo "
+            "search|read|links`) through an index refreshed on every push; in chat only in a conversation that is "
+            "theirs alone, which the first read makes private, withholds from admin transcript routes and keeps "
+            "out of OTLP content export. "
+            "Off: the git route and /api/me/knowledge-repository answer 404 and the tools are not listed; "
+            "repositories already created "
             "stay on disk and the admin count and erase keep working. Postgres only. Read on every request."
         ),
     ),

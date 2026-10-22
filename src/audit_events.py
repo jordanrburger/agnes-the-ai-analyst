@@ -2412,6 +2412,22 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A person replaced the Local-Only Paths of their own repository; params count them, never name them.",
     ),
+    "knowledge_repository.searched": AuditEvent(
+        "knowledge_repository.searched",
+        "read",
+        "A person searched their own Personal Knowledge Repository; params count the hits and say whether it was "
+        "in a chat session, never the query or a path.",
+    ),
+    "knowledge_repository.file_read": AuditEvent(
+        "knowledge_repository.file_read",
+        "read",
+        "A person read one file of their own Personal Knowledge Repository; params count characters, never the path.",
+    ),
+    "knowledge_repository.links_read": AuditEvent(
+        "knowledge_repository.links_read",
+        "read",
+        "A person read the links and backlinks of one note of their own repository; params count them, never paths.",
+    ),
     "knowledge_repository.metadata_read": AuditEvent(
         "knowledge_repository.metadata_read",
         "read",

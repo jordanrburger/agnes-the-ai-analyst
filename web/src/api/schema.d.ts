@@ -21587,6 +21587,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/knowledge-repository/files/{path}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Own Repository File
+         * @description Read one file of your own Personal Knowledge Repository at its latest commit, 20,000 characters at a time.
+         *
+         *     The same rule as search applies: only you, and inside chat only in a conversation that is yours
+         *     alone, which this read makes private. The path is relative to the repository root, as search
+         *     returns it; `..` and absolute paths are refused. The answer carries the file's frontmatter and its
+         *     privacy label (`visibility`, `federation_scope`), read exactly as Scout reads them.
+         */
+        get: operations["read_own_repository_file_api_me_knowledge_repository_files__path__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/knowledge-repository/lease": {
         parameters: {
             query?: never;
@@ -21635,6 +21660,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/knowledge-repository/links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Own Repository Links
+         * @description The [[wikilinks]] one note of your own repository makes, and the notes that link to it (its backlinks).
+         *
+         *     The same rule as search applies: only you, and inside chat only in a conversation that is yours
+         *     alone, which this read makes private. A bare link such as [[sam]] counts when exactly one note in
+         *     the repository is named sam.md; an outgoing link nobody resolves has `path: null`.
+         */
+        get: operations["own_repository_links_api_me_knowledge_repository_links_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/knowledge-repository/local-only-paths": {
         parameters: {
             query?: never;
@@ -21648,6 +21697,38 @@ export interface paths {
          * @description Replace your Local-Only Paths: folders (ending in /) and files that never leave your computer. A push touching one is refused. Files already in the repository that the new list covers are removed from its main branch in a server commit.
          */
         put: operations["set_local_only_paths_api_me_knowledge_repository_local_only_paths_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/knowledge-repository/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search Own Repository
+         * @description Search your own Personal Knowledge Repository by content: full text, plus meaning when the instance has embeddings.
+         *
+         *     Only you can search it: with your own token or browser session, or inside a conversation that is
+         *     yours alone, with no agent or with an agent you own. The first search in a conversation makes that
+         *     conversation private to you, like a passthrough data read: nobody else can then read, join or
+         *     drive it, and admins see that it exists but not its messages. Anywhere else the answer is
+         *     `403 session_not_private` and nothing is marked. Private notes are included, they are yours, except in a
+         *     Slack direct message, whose answer is posted in Slack: there they are left out of every read
+         *     (`private_notes_excluded: true`).
+         *     Every hit is one excerpt (a section of a note) and carries `origin: knowledge_repository` ("your
+         *     repository"), the path, title, section, a snippet and the commit it was indexed at.
+         *     `index_pending: true` means your latest push is still being indexed (this call queued it), so
+         *     the newest changes may be missing. A repository you have not created answers `404`.
+         */
+        get: operations["search_own_repository_api_me_knowledge_repository_search_get"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -56563,6 +56644,78 @@ export interface components {
              */
             mentions?: string[] | null;
         };
+        /** RepositoryBacklinkOut */
+        RepositoryBacklinkOut: {
+            /** Link Text */
+            link_text: string;
+            /** Path */
+            path: string;
+            /** Title */
+            title?: string | null;
+        };
+        /**
+         * RepositoryFileResponse
+         * @description One file of your own repository at its latest commit: up to 20,000 characters from `offset`, its frontmatter and its privacy label.
+         */
+        RepositoryFileResponse: {
+            /** Blob Sha */
+            blob_sha: string;
+            /** Commit */
+            commit: string;
+            /** Frontmatter */
+            frontmatter: {
+                [key: string]: unknown;
+            };
+            /** Label */
+            label: {
+                [key: string]: unknown;
+            };
+            /** Next Offset */
+            next_offset?: number | null;
+            /** Offset */
+            offset: number;
+            /** Origin */
+            origin: string;
+            /** Origin Label */
+            origin_label: string;
+            /** Path */
+            path: string;
+            /** Size Bytes */
+            size_bytes: number;
+            /** Text */
+            text: string;
+            /** Title */
+            title?: string | null;
+            /** Total Chars */
+            total_chars: number;
+            /** Visibility */
+            visibility?: string | null;
+        };
+        /** RepositoryLinkOut */
+        RepositoryLinkOut: {
+            /** Link Text */
+            link_text: string;
+            /** Path */
+            path?: string | null;
+            /** Target */
+            target: string;
+        };
+        /**
+         * RepositoryLinksResponse
+         * @description The [[wikilinks]] a note makes and the notes that link to it, in your own repository.
+         */
+        RepositoryLinksResponse: {
+            /** Incoming */
+            incoming: components["schemas"]["RepositoryBacklinkOut"][];
+            /** Origin */
+            origin: string;
+            /** Origin Label */
+            origin_label: string;
+            /** Outgoing */
+            outgoing: components["schemas"]["RepositoryLinkOut"][];
+            /** Path */
+            path: string;
+        };
         /** RepositoryMetadata */
         RepositoryMetadata: {
             /** Created At */
@@ -56590,6 +56743,59 @@ export interface components {
             repositories: components["schemas"]["RepositoryMetadata"][];
             /** Total Size Bytes */
             total_size_bytes: number;
+        };
+        /** RepositorySearchHit */
+        RepositorySearchHit: {
+            /** Commit */
+            commit?: string | null;
+            /** Kind */
+            kind?: string | null;
+            /** Origin */
+            origin: string;
+            /** Origin Label */
+            origin_label: string;
+            /** Path */
+            path: string;
+            /** Score */
+            score: number;
+            /** Section */
+            section?: string | null;
+            /** Snippet */
+            snippet: string;
+            /** Title */
+            title?: string | null;
+            /** Type */
+            type?: string | null;
+            /** Visibility */
+            visibility?: string | null;
+        };
+        /**
+         * RepositorySearchResponse
+         * @description Notes from your own Personal Knowledge Repository that match the query, best first, each labelled your repository.
+         */
+        RepositorySearchResponse: {
+            /** Confidence */
+            confidence: string;
+            /**
+             * Index Pending
+             * @default false
+             */
+            index_pending: boolean;
+            /**
+             * Private Notes Excluded
+             * @default false
+             */
+            private_notes_excluded: boolean;
+            /** Query */
+            query: string;
+            /** Results */
+            results: components["schemas"]["RepositorySearchHit"][];
+            /** Retrieval Mode */
+            retrieval_mode: string;
+            /** Scope */
+            scope: string;
+            /** Source */
+            source: string;
         };
         /**
          * RepositoryStatus
@@ -108752,6 +108958,56 @@ export interface operations {
             };
         };
     };
+    read_own_repository_file_api_me_knowledge_repository_files__path__get: {
+        parameters: {
+            query?: {
+                /** @description Character offset of the page to read; use next_offset to continue */
+                offset?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                path: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RepositoryFileResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_lease_api_me_knowledge_repository_lease_get: {
         parameters: {
             query?: never;
@@ -108948,6 +109204,54 @@ export interface operations {
             };
         };
     };
+    own_repository_links_api_me_knowledge_repository_links_get: {
+        parameters: {
+            query: {
+                /** @description The note, as a path or a [[wikilink]] target */
+                path: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RepositoryLinksResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     set_local_only_paths_api_me_knowledge_repository_local_only_paths_put: {
         parameters: {
             query?: never;
@@ -108970,6 +109274,60 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LocalOnlyPathsResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    search_own_repository_api_me_knowledge_repository_search_get: {
+        parameters: {
+            query: {
+                /** @description Words to look for */
+                q: string;
+                /** @description Only notes under this folder, such as knowledge-base/people/ */
+                path_prefix?: string | null;
+                /** @description Only notes whose frontmatter `type` is this, such as person or project */
+                type?: string | null;
+                /** @description How many excerpts to return, best first; a long note can give several */
+                k?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RepositorySearchResponse"];
                 };
             };
             /** @description Not authenticated */

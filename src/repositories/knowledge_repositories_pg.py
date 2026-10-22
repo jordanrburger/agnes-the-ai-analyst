@@ -40,6 +40,33 @@ class KnowledgeRepositoriesPgRepository:
         out["local_only_paths"] = _paths(out["local_only_paths"])
         return out
 
+    def index_state(self, *, reader: RepositoryReader) -> dict[str, Any] | None:
+        user_id = reader.require_indexer()
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        "SELECT user_id, head_sha, indexed_sha, local_only_paths FROM knowledge_repositories "
+                        "WHERE user_id = :u"
+                    ),
+                    {"u": user_id},
+                )
+                .mappings()
+                .first()
+            )
+        if row is None:
+            return None
+        out = dict(row)
+        out["local_only_paths"] = _paths(out["local_only_paths"])
+        return out
+
+    def set_indexed_sha(self, user_id: str, indexed_sha: str | None) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE knowledge_repositories SET indexed_sha = :s WHERE user_id = :u"),
+                {"u": user_id, "s": indexed_sha},
+            )
+
     def metadata(self, *, reader: RepositoryReader) -> list[dict[str, Any]]:
         reader.require_metadata()
         with self._engine.connect() as conn:
