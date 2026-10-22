@@ -226,35 +226,24 @@
   // builds itself. Handles the future too (next refresh), which the global
   // datetime.js `formatRelative` does not.
   function parseTime(iso) {
-    if (!iso) return null;
-    if (window.AgnesWhen) return window.AgnesWhen.parse(String(iso));
-    if (window.AgnesTime && window.AgnesTime.parse) return window.AgnesTime.parse(String(iso));
-    const d = new Date(iso);
-    return isNaN(d.getTime()) ? null : d;
+    return iso ? window.AgnesWhen.parse(String(iso)) : null;
   }
   function relText(iso) {
     const d = parseTime(iso);
     if (!d) return "";
-    const diff = Math.round((d.getTime() - Date.now()) / 1000);
-    const future = diff > 0;
-    if (!future && window.AgnesWhen) return window.AgnesWhen.text(iso);
-    const sec = Math.abs(diff);
-    let span;
-    if (sec < 45) return future ? "in a moment" : "just now";
-    if (sec < 3600) span = Math.round(sec / 60) + " min";
-    else if (sec < 86400) span = Math.round(sec / 3600) + " h";
-    else if (sec < 86400 * 30) {
+    const sec = Math.round((d.getTime() - Date.now()) / 1000);
+    if (sec <= 0) return window.AgnesWhen.text(iso);
+    if (sec < 45) return "in a moment";
+    if (sec < 3600) return "in " + Math.round(sec / 60) + " min";
+    if (sec < 86400) return "in " + Math.round(sec / 3600) + " h";
+    if (sec < 86400 * 30) {
       const days = Math.round(sec / 86400);
-      span = days + (days === 1 ? " day" : " days");
-    } else {
-      return d.toLocaleDateString();
+      return "in " + days + (days === 1 ? " day" : " days");
     }
-    return future ? "in " + span : span + " ago";
+    return window.AgnesWhen.text(iso);
   }
   function fullTime(iso) {
-    if (window.AgnesWhen) return window.AgnesWhen.exact(iso);
-    const d = parseTime(iso);
-    return d ? d.toLocaleString() : "";
+    return window.AgnesWhen.exact(iso);
   }
   /** A `<time>` element reading "5 min ago", tooltip = local date + time. */
   function timeEl(iso) {

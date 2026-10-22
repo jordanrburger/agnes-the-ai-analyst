@@ -1207,7 +1207,7 @@ def versions_page(
 <div class="hero-meta">{"".join(facts)}</div>
 <div class="hero-links">
 <a class="primary" href="/p/{safe_id}">open current version</a>
-<a href="/p/{safe_id}/review">Comment</a>
+<a href="/p/{safe_id}/review">comment</a>
 <a href="/p/{safe_id}/versions">JSON</a>
 <a href="/p/{safe_id}/meta">metadata</a>
 </div>
