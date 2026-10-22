@@ -102,6 +102,21 @@ const LABEL_MAX = 24
 const shortLabel = (label: string, full: boolean) =>
   full || label.length <= LABEL_MAX ? label : `${label.slice(0, LABEL_MAX - 1).trimEnd()}…`
 
+function squashForce(aspect: number) {
+  let nodes: MapNode[] = []
+  const pull = aspect > 1.2 ? Math.min(0.12, 0.04 * aspect) : 0
+  return Object.assign(
+    (alpha: number) => {
+      for (const node of nodes) node.vy = (node.vy ?? 0) - (node.y ?? 0) * pull * alpha
+    },
+    {
+      initialize: (next: MapNode[]) => {
+        nodes = next
+      },
+    },
+  )
+}
+
 const endId = (end: unknown): string =>
   typeof end === 'object' && end !== null ? String((end as { id?: unknown }).id) : String(end)
 
@@ -150,6 +165,7 @@ export function KnowledgeMap({
   const frame = useRef<HTMLDivElement>(null)
   const graph = useRef<MapMethods | undefined>(undefined)
   const fitted = useRef(false)
+  const shaped = useRef(false)
   const [width, setWidth] = useState(0)
   const [hover, setHover] = useState<string | null>(null)
   const [expanded, setExpanded] = useState(false)
@@ -169,6 +185,7 @@ export function KnowledgeMap({
 
   const data = useMemo(() => {
     fitted.current = false
+    shaped.current = false
     return {
       nodes: nodes.map((n) => ({ ...n })) as MapNode[],
       links: links.map((l) => ({ ...l })) as MapLink[],
@@ -225,12 +242,17 @@ export function KnowledgeMap({
     const timer = window.setInterval(() => {
       tries += 1
       if (graph.current) {
+        if (!shaped.current) {
+          shaped.current = true
+          graph.current.d3Force('squash', squashForce(width / shownHeight))
+          if (!still) graph.current.d3ReheatSimulation()
+        }
         graph.current.zoomToFit(0, 28)
         window.clearInterval(timer)
       } else if (tries > 40) window.clearInterval(timer)
     }, 100)
     return () => window.clearInterval(timer)
-  }, [width, shownHeight, data])
+  }, [width, shownHeight, data, still])
 
   useEffect(() => {
     if (!selectedId || !graph.current) return
@@ -262,28 +284,54 @@ export function KnowledgeMap({
       ctx.lineWidth = 1.5 / scale
       ctx.strokeStyle = ink.surface
       ctx.stroke()
-      const named =
-        chosen ||
-        node.id === hover ||
-        (focus !== null ? focus.has(node.id) : labelled.has(node.id)) ||
-        scale > 2.4
-      if (named) {
-        const size = 11.5 / scale
-        ctx.font = `${chosen ? 600 : 500} ${size}px ${ink.font}`
-        ctx.textAlign = 'center'
-        ctx.textBaseline = 'top'
-        const ty = y + r + 3 / scale
-        ctx.lineJoin = 'round'
-        ctx.lineWidth = 3 / scale
-        ctx.strokeStyle = ink.surface
-        const text = shortLabel(node.label, chosen || node.id === hover)
-        ctx.strokeText(text, x, ty)
-        ctx.fillStyle = dimmed ? ink.muted : ink.text
-        ctx.fillText(text, x, ty)
-      }
       ctx.globalAlpha = 1
     },
-    [radius, focus, selectedId, hover, colour, ink, labelled],
+    [radius, focus, selectedId, hover, colour, ink],
+  )
+
+  const paintLabels = useCallback(
+    (ctx: CanvasRenderingContext2D, scale: number) => {
+      const rank = (node: MapNode) =>
+        node.id === selectedId ? 0 : node.id === hover ? 1 : focus?.has(node.id) ? 2 : 3
+      const order = [...data.nodes].sort(
+        (a, b) => rank(a) - rank(b) || (b.weight ?? 0) - (a.weight ?? 0),
+      )
+      const placed: [number, number, number, number][] = []
+      const pad = 3 / scale
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'top'
+      ctx.lineJoin = 'round'
+      for (const node of order) {
+        const chosen = node.id === selectedId || node.id === hover
+        const wanted =
+          chosen || (focus !== null ? focus.has(node.id) : labelled.has(node.id) || scale > 2.4)
+        if (!wanted) continue
+        const size = 11.5 / scale
+        ctx.font = `${node.id === selectedId ? 600 : 500} ${size}px ${ink.font}`
+        const text = shortLabel(node.label, chosen)
+        const w = ctx.measureText(text).width
+        const x = node.x ?? 0
+        const y = (node.y ?? 0) + radius(node) + pad
+        const box: [number, number, number, number] = [
+          x - w / 2 - pad,
+          y - pad,
+          w + 2 * pad,
+          size + 2 * pad,
+        ]
+        const clash = placed.some(
+          ([bx, by, bw, bh]) =>
+            box[0] < bx + bw && bx < box[0] + box[2] && box[1] < by + bh && by < box[1] + box[3],
+        )
+        if (clash && !chosen) continue
+        placed.push(box)
+        ctx.lineWidth = 3 / scale
+        ctx.strokeStyle = ink.surface
+        ctx.strokeText(text, x, y)
+        ctx.fillStyle = ink.text
+        ctx.fillText(text, x, y)
+      }
+    },
+    [data.nodes, selectedId, hover, focus, labelled, ink, radius],
   )
 
   const paintArea = useCallback(
@@ -325,6 +373,7 @@ export function KnowledgeMap({
             nodeId="id"
             nodeCanvasObject={paintNode}
             nodePointerAreaPaint={paintArea}
+            onRenderFramePost={paintLabels}
             linkColor={(link) => (linkTouches(link) ? ink.muted : ink.line)}
             linkWidth={(link) => (linkTouches(link) ? 1.6 : 0.6)}
             linkDirectionalParticles={(link) => (!still && linkTouches(link) ? 2 : 0)}
