@@ -2090,6 +2090,27 @@ SWITCHES: tuple[Switch, ...] = (
             "Off: an agent sees only the artifacts it published and those named in its owner's artifact grants."
         ),
     ),
+    Switch(
+        name="artifact_web_editor",
+        purpose="rollout",
+        issue=5334,
+        introduced="2026-10-22",
+        config_keys=("features", "artifact_web_editor"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Write and edit a Markdown artifact in the browser. A person keeps a private working copy of a "
+            "document (new, or taken from the Markdown source of an artifact they can edit), saved as they type, "
+            "previews it on the reader host and publishes it as a version. A document whose front matter says "
+            "`agnes: {mode: slides}` renders each part between thematic breaks as one slide. "
+            "Off: creating, saving, previewing and publishing a working copy answer 404 and a Markdown document "
+            "renders as before; the owner can still list and read their existing working copies to recover their text."
+        ),
+    ),
 )
 
 _BY_NAME: dict[str, Switch] = {s.name: s for s in SWITCHES}

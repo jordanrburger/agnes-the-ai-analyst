@@ -250,6 +250,45 @@ class BaseNotHead(_Coded):
         ArtifactError.__init__(self, self.CODE, self.STATUS, message, hint, extra)
 
 
+class StaleRevision(_Coded):
+    """The working copy moved on: the caller's ``revision`` is not the current one."""
+
+    CODE = "stale_revision"
+    STATUS = 409
+
+    def __init__(self, message: str, hint: str | None = None, extra: dict[str, Any] | None = None) -> None:
+        ArtifactError.__init__(self, self.CODE, self.STATUS, message, hint, extra)
+
+
+class PublishInProgress(_Coded):
+    """A publish of this working copy revision is already running or was left half-finished."""
+
+    CODE = "publish_in_progress"
+    STATUS = 409
+
+
+class WorkingCopyNotFound(_Coded):
+    CODE = "working_copy_not_found"
+    STATUS = 404
+
+
+class EditorDisabled(_Coded):
+    CODE = "artifact_web_editor_disabled"
+    STATUS = 404
+
+
+class NotMarkdownSource(_Coded):
+    """The head version has no Markdown source to edit."""
+
+    CODE = "source_not_markdown"
+    STATUS = 409
+
+
+class ModeMismatch(_Coded):
+    CODE = "mode_mismatch"
+    STATUS = 422
+
+
 class InsufficientLevel(_Coded):
     """The caller can see the artifact but not do this to it.
 

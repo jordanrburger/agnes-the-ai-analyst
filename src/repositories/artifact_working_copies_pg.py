@@ -1,0 +1,196 @@
+from __future__ import annotations
+
+from collections.abc import Iterator
+from contextlib import contextmanager
+from typing import Any
+
+import sqlalchemy as sa
+from sqlalchemy.engine import Engine
+
+_COLUMNS = (
+    "id, owner_user_id, artifact_id, title, markdown, mode, revision, base_version, "
+    "published_revision, published_version, created_at, updated_at"
+)
+
+
+class ArtifactWorkingCopiesPgRepository:
+    def __init__(self, engine: Engine):
+        self._engine = engine
+
+    @property
+    def engine(self) -> Engine:
+        return self._engine
+
+    @contextmanager
+    def publish_lock(self, working_copy_id: str) -> Iterator[bool]:
+        key = {"k": f"artifact-working-copy-publish:{working_copy_id}"}
+        with self._engine.connect() as conn:
+            held = bool(conn.execute(sa.text("SELECT pg_try_advisory_lock(hashtextextended(:k, 0))"), key).scalar())
+            conn.commit()
+            try:
+                yield held
+            finally:
+                if held:
+                    conn.execute(sa.text("SELECT pg_advisory_unlock(hashtextextended(:k, 0))"), key)
+                    conn.commit()
+
+    def create(
+        self,
+        *,
+        working_copy_id: str,
+        owner_user_id: str,
+        artifact_id: str | None,
+        title: str,
+        markdown: str,
+        mode: str,
+        base_version: int | None,
+    ) -> dict[str, Any] | None:
+        with self._engine.begin() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        f"""
+                        INSERT INTO artifact_working_copies
+                          (id, owner_user_id, artifact_id, title, markdown, mode, base_version)
+                        VALUES (:id, :owner, :aid, :title, :markdown, :mode, :base)
+                        ON CONFLICT DO NOTHING
+                        RETURNING {_COLUMNS}
+                        """
+                    ),
+                    {
+                        "id": working_copy_id,
+                        "owner": owner_user_id,
+                        "aid": artifact_id,
+                        "title": title,
+                        "markdown": markdown,
+                        "mode": mode,
+                        "base": base_version,
+                    },
+                )
+                .mappings()
+                .first()
+            )
+        return dict(row) if row else None
+
+    def get(self, working_copy_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(f"SELECT {_COLUMNS} FROM artifact_working_copies WHERE id = :id"),
+                    {"id": working_copy_id},
+                )
+                .mappings()
+                .first()
+            )
+        return dict(row) if row else None
+
+    def get_for_artifact(self, artifact_id: str, owner_user_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        f"SELECT {_COLUMNS} FROM artifact_working_copies "
+                        "WHERE artifact_id = :aid AND owner_user_id = :owner"
+                    ),
+                    {"aid": artifact_id, "owner": owner_user_id},
+                )
+                .mappings()
+                .first()
+            )
+        return dict(row) if row else None
+
+    def list_for_owner(self, owner_user_id: str) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        f"SELECT {_COLUMNS} FROM artifact_working_copies "
+                        "WHERE owner_user_id = :owner ORDER BY updated_at DESC, id"
+                    ),
+                    {"owner": owner_user_id},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
+    def update_if_revision(
+        self,
+        working_copy_id: str,
+        owner_user_id: str,
+        *,
+        expected_revision: int,
+        title: str,
+        markdown: str,
+        mode: str,
+    ) -> dict[str, Any] | None:
+        with self._engine.begin() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        f"""
+                        UPDATE artifact_working_copies
+                           SET title = :title, markdown = :markdown, mode = :mode,
+                               revision = revision + 1, updated_at = CURRENT_TIMESTAMP
+                         WHERE id = :id AND owner_user_id = :owner AND revision = :expected
+                        RETURNING {_COLUMNS}
+                        """
+                    ),
+                    {
+                        "id": working_copy_id,
+                        "owner": owner_user_id,
+                        "expected": expected_revision,
+                        "title": title,
+                        "markdown": markdown,
+                        "mode": mode,
+                    },
+                )
+                .mappings()
+                .first()
+            )
+        return dict(row) if row else None
+
+    def record_publish(
+        self,
+        working_copy_id: str,
+        owner_user_id: str,
+        *,
+        revision: int,
+        version: int,
+        artifact_id: str,
+    ) -> dict[str, Any] | None:
+        with self._engine.begin() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        f"""
+                        UPDATE artifact_working_copies
+                           SET artifact_id = COALESCE(artifact_id, :aid),
+                               base_version = :version,
+                               published_revision = :revision,
+                               published_version = :version
+                         WHERE id = :id AND owner_user_id = :owner
+                           AND (published_revision IS NULL OR published_revision <= :revision)
+                        RETURNING {_COLUMNS}
+                        """
+                    ),
+                    {
+                        "id": working_copy_id,
+                        "owner": owner_user_id,
+                        "aid": artifact_id,
+                        "revision": revision,
+                        "version": version,
+                    },
+                )
+                .mappings()
+                .first()
+            )
+        return dict(row) if row else None
+
+    def delete(self, working_copy_id: str, owner_user_id: str) -> bool:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text("DELETE FROM artifact_working_copies WHERE id = :id AND owner_user_id = :owner"),
+                {"id": working_copy_id, "owner": owner_user_id},
+            )
+        return bool(result.rowcount)

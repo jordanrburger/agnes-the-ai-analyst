@@ -1307,6 +1307,7 @@ class ArtifactsPgRepository:
         content_system_digest: str | None = None,
         writing_style_ref: str | None = None,
         writing_style_digest: str | None = None,
+        publish_token: str | None = None,
     ) -> None:
         """Write the ``reserved`` row that claims the object keys.
 
@@ -1321,16 +1322,17 @@ class ArtifactsPgRepository:
                   (artifact_id, number, state, author_user_id, author_agent_id, title, note,
                    base_version, source_type, html_key, source_key, design_system_ref,
                    design_system_ref_state, content_system_ref, content_system_digest, writing_style_ref, writing_style_digest,
-                   summary, keywords, summary_source)
+                   summary, keywords, summary_source, publish_token)
                 VALUES
                   (:pid, :n, 'reserved', :author, :agent, :title, :note, :base, :stype, :hkey, :skey, :ds,
-                   :ds_state, :cs, :cs_digest, :ws, :ws_digest, :summary, CAST(:keywords AS jsonb), :ssource)
+                   :ds_state, :cs, :cs_digest, :ws, :ws_digest, :summary, CAST(:keywords AS jsonb), :ssource, :ptoken)
                 """
             ),
             {
                 "summary": summary,
                 "keywords": _json(keywords),
                 "ssource": "author" if summary else None,
+                "ptoken": publish_token,
                 "pid": artifact_id,
                 "n": number,
                 "author": author_user_id,
@@ -1629,6 +1631,21 @@ class ArtifactsPgRepository:
                 conn.execute(
                     sa.text("SELECT * FROM artifact_versions WHERE artifact_id = :pid AND number = :n"),
                     {"pid": artifact_id, "n": number},
+                )
+                .mappings()
+                .first()
+            )
+        return dict(row) if row else None
+
+    def find_version_by_publish_token(self, publish_token: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        "SELECT * FROM artifact_versions WHERE publish_token = :t "
+                        "ORDER BY (state = 'live') DESC, reserved_at DESC LIMIT 1"
+                    ),
+                    {"t": publish_token},
                 )
                 .mappings()
                 .first()

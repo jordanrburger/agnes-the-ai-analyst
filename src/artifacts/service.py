@@ -589,8 +589,10 @@ class ArtifactsService:
                 if isinstance(source, str) and source.strip():
                     return document, source.encode("utf-8"), "source.md"
                 return document, None, None
+            from app.switches import switch_value
+
             markdown = content["markdown"]
-            document = build_from_markdown(markdown, title)
+            document = build_from_markdown(markdown, title, slides=bool(switch_value("artifact_web_editor")))
             return document, markdown.encode("utf-8"), "source.md"
         except BuildError as exc:
             raise BuildFailed(str(exc)) from exc
@@ -742,6 +744,7 @@ class ArtifactsService:
         keywords: list[str] | None = None,
         rename_to: str | None = None,
         require_head: bool = False,
+        publish_token: str | None = None,
     ) -> dict:
         """The two-phase publish, used by both :meth:`create` and
         :meth:`submit_version`. See the module docstring for the ordering.
@@ -818,6 +821,7 @@ class ArtifactsService:
                 writing_style_digest=writing_style[1],
                 summary=summary,
                 keywords=keywords,
+                publish_token=publish_token,
             )
 
         try:  # upload
@@ -1134,6 +1138,7 @@ class ArtifactsService:
         comments_visible: bool = True,
         reader_menu_hidden: list[str] | str | None = None,
         cover: Any = None,
+        publish_token: str | None = None,
     ) -> dict:
         """Create an artifact and its first, ``live`` version."""
         self._check_visibility(visibility)
@@ -1182,6 +1187,7 @@ class ArtifactsService:
                 summary=summary,
                 keywords=keywords,
                 preassign_id=cover_key is not None,
+                publish_token=publish_token,
             )
         except Exception:
             if cover_key is not None:
@@ -1227,6 +1233,7 @@ class ArtifactsService:
         summary: Any,
         keywords: Any,
         preassign_id: bool = False,
+        publish_token: str | None = None,
     ) -> dict:
         preassigned = {"artifact_id": artifact_id} if preassign_id else {}
         artifact = self.repo.create(
@@ -1271,6 +1278,7 @@ class ArtifactsService:
             actions=actions,
             summary=summary,
             keywords=keywords,
+            publish_token=publish_token,
         )
         return artifact
 
@@ -1291,6 +1299,7 @@ class ArtifactsService:
         require_head: bool = False,
         content_system_ref: Any = None,
         writing_style_ref: Any = None,
+        publish_token: str | None = None,
     ) -> dict:
         """Publish a new ``live`` version — Editors only (the owner, the
         ``manage`` level, an admin). Everyone else contributes a comment.
@@ -1373,6 +1382,7 @@ class ArtifactsService:
             keywords=checked["keywords"],
             rename_to=title.strip() if title is not None else None,
             require_head=require_head,
+            publish_token=publish_token,
         )
         self.notify_changed(artifact_id, "version")
         usage_telemetry.emit(
