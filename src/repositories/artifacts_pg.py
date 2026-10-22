@@ -834,12 +834,13 @@ class ArtifactsPgRepository:
     @staticmethod
     def _reachable_sql(include_everyone: bool = True) -> str:
         everyone = " OR g.scope = 'everyone'" if include_everyone else ""
+        instance = "OR (p.visibility = 'instance' AND p.instance_audience = 'everyone') " if include_everyone else ""
         return (
             "(EXISTS (SELECT 1 FROM resource_grants g WHERE g.resource_type = 'artifact' "
             f"AND g.resource_id = p.id AND (g.group_id = ANY(:groups){everyone})) "
             "OR EXISTS (SELECT 1 FROM artifact_grants pg WHERE pg.artifact_id = p.id "
             "AND pg.group_id = ANY(:groups)) "
-            "OR (p.visibility = 'instance' AND p.instance_audience = 'everyone') "
+            f"{instance}"
             "OR EXISTS (SELECT 1 FROM artifact_user_grants ug WHERE ug.artifact_id = p.id "
             "AND ug.user_id = :uid))"
         )

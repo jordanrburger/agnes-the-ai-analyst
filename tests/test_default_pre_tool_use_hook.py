@@ -290,6 +290,7 @@ def test_prompts_for_artifact_writes(command):
     "command",
     [
         "agnes artifact comments art_1",
+        "agnes artifact summary art_1",
         "agnes artifact data art_1 --json",
         "agnes --profile default artifact settings art_1",
     ],

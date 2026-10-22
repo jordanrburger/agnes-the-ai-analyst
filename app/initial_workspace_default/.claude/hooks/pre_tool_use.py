@@ -149,13 +149,11 @@ DATA_APP_PROMPT_PREFIXES = (
 
 ARTIFACT_WRITE_PROMPT_PREFIXES = (
     "agnes artifact create",
-    "agnes artifact starter",
     "agnes artifact update",
     "agnes artifact delete-version",
     "agnes artifact head",
     "agnes artifact channel test",
     "agnes artifact tag",
-    "agnes artifact summary",
     "agnes artifact comment",
     "agnes artifact comment-status",
     "agnes artifact share",
@@ -192,10 +190,11 @@ ARTIFACT_FLAG_GATED_PREFIXES = (
     ("agnes artifact code-review", ("--rerun",)),
 )
 
-ARTIFACT_READ_ONLY_OPTIONS = ("--json", "--scope")
+ARTIFACT_READ_ONLY_OPTIONS = ("--json", "--scope", "--version", "--suggest")
 
 ARTIFACT_SETTINGS_PREFIXES = (
     "agnes artifact settings",
+    "agnes artifact summary",
     "agnes artifact data-settings",
     "agnes artifact follow settings",
 )
