@@ -1,3 +1,4 @@
+import { SHARING_LABEL } from '../../patterns/sharing'
 import type { ShareState } from './model'
 
 export type Reach = 'groups' | 'everyone' | 'public'
@@ -55,15 +56,18 @@ export function reachChoices(instance: string | null | undefined, publicLinks: b
     },
     {
       value: 'everyone',
-      title: instance ? `Everyone signed in to ${instance}` : 'Everyone signed in',
-      description: 'Anyone with an account can open the link.',
+      title: SHARING_LABEL.everyone,
+      description: instance
+        ? `Everyone who can sign in to ${instance} can open the link.`
+        : 'Everyone who can sign in can open the link.',
     },
   ]
   if (publicLinks)
     choices.push({
       value: 'public',
-      title: 'Anyone with the link',
-      description: 'No sign-in needed. Add a password from the page’s ⋯ menu.',
+      title: SHARING_LABEL.public,
+      description:
+        'Anyone who has the link, no sign-in needed. Add a password from the page’s ⋯ menu.',
     })
   return choices
 }

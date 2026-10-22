@@ -341,7 +341,6 @@ export {
 } from './ArtifactCover'
 export {
   ArtifactFrame,
-  EMBED_GATE_MESSAGE,
   type ArtifactFrameProps,
   type ArtifactFrameState,
 } from './ArtifactFrame'

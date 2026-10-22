@@ -78,8 +78,8 @@ describe('ShareDialog for an artifact', () => {
   it('shows people, who can open the link, the link and who opened it', async () => {
     mount()
     expect(await screen.findByText('Ann')).toBeInTheDocument()
-    expect(screen.getByRole('radio', { name: /Everyone signed in/ })).toBeChecked()
-    expect(screen.queryByRole('radio', { name: /Anyone with the link/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: /^Everyone/ })).toBeChecked()
+    expect(screen.queryByRole('radio', { name: /Public link/ })).not.toBeInTheDocument()
     expect(screen.getByText('https://reader.example/p/x')).toBeInTheDocument()
     expect(await screen.findByText('Tom Berg')).toBeInTheDocument()
   })
