@@ -379,6 +379,12 @@ most of `main` as `Train N: #…`; the hand-driven train is retired.
   `github-actions[bot]`'s own, which the bridge cannot self-approve), and by
   a person only while that workflow has no token. A blocked PR names that
   approver.
+- **Raising the root `CLAUDE.md` size cap needs a person.** `tests/test_claude_md_router.py` caps the
+  router at `MAX_LINES` / `MAX_BYTES`. When a PR that raises either value, deletes one or deletes the
+  file enters the queue, `.github/workflows/claude-md-cap-guard.yml` (`pull_request_target` on
+  `enqueued`, so it runs the copy on `main`, never the PR's) takes it back out with a comment unless a
+  person, not Devin's bridge or another bot, approved the PR's current head. Approve, then queue it
+  again. Lowering the cap or leaving it alone is never stopped.
 - **The cut PR rides the same queue.** Queue it after the feature PRs you
   want in that version have landed. A fragment merged after the cut PR opened
   is a new file under `changelog.d/` and does not collide with the cut branch;

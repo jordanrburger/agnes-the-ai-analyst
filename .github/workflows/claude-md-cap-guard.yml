@@ -1,0 +1,31 @@
+name: CLAUDE.md size cap guard
+
+on:
+  pull_request_target:
+    types: [enqueued]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: claude-md-cap-guard-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Take a cap raise without a person's approval back out
+        run: python3 scripts/ci/claude_md_cap_guard.py --repo "$REPO" --pr "$PR" --head "$HEAD_SHA" --base-ref "$BASE_REF"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
