@@ -917,7 +917,7 @@ class TestSemanticPageChrome:
         for name in ("semantic_layer_list.html",):
             css = Path("app/web/templates/%s" % name).read_text(encoding="utf-8")
             css = css.split(".slb-back {")[1].split("}")[0]
-            assert "font-weight: 600" in css, name
+            assert "font-weight: var(--fw-600, 600)" in css, name
             assert "margin: 0 0 10px" in css, name
 
 

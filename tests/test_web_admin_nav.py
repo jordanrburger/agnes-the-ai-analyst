@@ -418,7 +418,7 @@ class TestAdminNavHeadPerChrome:
         assert ".admin-nav__instance {" in css
         # The base rule keeps the uppercase treatment for topnav.
         base = css.split(".admin-nav__title {", 1)[1].split("}", 1)[0]
-        assert "text-transform: uppercase" in base
+        assert "text-transform: var(--tt-label, uppercase)" in base
 
 
 class TestAdminNavGating:

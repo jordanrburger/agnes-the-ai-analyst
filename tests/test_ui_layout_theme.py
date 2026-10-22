@@ -3453,6 +3453,6 @@ class TestSidebarShortcutsMenusAndCounts:
         assert "admin@test.com" in header, "the menu header still names the account"
         css = web_client.get("/static/css/rail.css").text
         name = css.split('html[data-ui-layout="rail"] .rail-user-txt b {', 1)[1].split("}", 1)[0]
-        assert "font-weight: 500;" in name
+        assert "font-weight: var(--fw-500, 500);" in name
         avatar = css.split('html[data-ui-layout="rail"] .rail-user .app-avatar-img {', 1)[1].split("}", 1)[0]
         assert "width: 24px;" in avatar
