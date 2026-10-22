@@ -89,6 +89,8 @@ class TestTelegramPairing:
         headers = {"Authorization": f"Bearer {seeded_app['analyst_token']}"}
         first = create_verification_code(chat_id=4242)
         code = create_verification_code(chat_id=4242)
+        while code == first:
+            code = create_verification_code(chat_id=4242)
 
         assert client.post("/api/telegram/verify", json={"code": first}, headers=headers).status_code == 400
         resp = client.post("/api/telegram/verify", json={"code": code}, headers=headers)

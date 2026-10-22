@@ -129,7 +129,7 @@ Your Inbox keeps notifications for 90 days. You see only your own; nobody else, 
 
 You still get the same messages by email, Telegram or Slack where your instance sends them. The Inbox is the copy that stays in {{ brand }}, so nothing is lost when you are offline or have no chat linked.
 
-To link Telegram, send `/start` to your instance's bot in a private chat (the bot does not answer in groups) and enter the code it sends on your profile page within 10 minutes. After five wrong codes in a row, wait 10 minutes before trying again. A Telegram chat links to one account at a time: linking it from another account moves it there. If the bot no longer recognises you, send `/start` again and link once more.
+To link Telegram, send `/start` to your instance's bot in a private chat (in a group it only asks you to message it privately) and enter the code it sends on your profile page within 10 minutes. After five wrong codes in a row, wait 10 minutes before trying again. A Telegram chat links to one account at a time: to move it to another account, unlink it on the profile page of the account it is linked to, then send `/start` again. If the bot no longer recognises you, send `/start` again and link once more.
 
 ## From the command line or your agent
 
