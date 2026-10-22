@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from 'react'
 import ForceGraph3D, { type ForceGraphMethods, type NodeObject } from 'react-force-graph-3d'
-import SpriteText from 'three-spritetext'
 import { Group, Vector2 } from 'three'
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
+import { CSS2DObject, CSS2DRenderer } from 'three/examples/jsm/renderers/CSS2DRenderer.js'
 
 export interface SpaceNode {
   id: string
@@ -26,11 +26,12 @@ export interface KnowledgeMapSpaceProps {
   width: number
   height: number
   background: string
+  glow: boolean
   immersive: boolean
   inset: number
   colour: (group: string) => string
   dim: (colour: string) => string
-  ink: { text: string; line: string; font: string }
+  ink: { line: string }
   focus: ReadonlySet<string> | null
   labelled: ReadonlySet<string>
   selectedId: string | null
@@ -80,6 +81,7 @@ export default function KnowledgeMapSpace({
   width,
   height,
   background,
+  glow,
   immersive,
   inset,
   colour,
@@ -96,6 +98,12 @@ export default function KnowledgeMapSpace({
   const graph = useRef<Methods3D | undefined>(undefined)
   const frame = useRef<HTMLDivElement>(null)
   const ready = useRef(false)
+  const bloom = useRef<UnrealBloomPass | null>(null)
+  const labels = useMemo(() => {
+    const renderer = new CSS2DRenderer()
+    renderer.domElement.className = 'knowledge-map__labels'
+    return renderer
+  }, [])
   const fitted = useRef(false)
   const [engaged, setEngaged] = useState(false)
 
@@ -106,8 +114,9 @@ export default function KnowledgeMapSpace({
     const methods = graph.current
     if (!methods || ready.current) return
     ready.current = true
-    const bloom = new UnrealBloomPass(new Vector2(width, height), 0.42, 0.4, 0.28)
-    methods.postProcessingComposer().addPass(bloom)
+    bloom.current = new UnrealBloomPass(new Vector2(width, height), 0.42, 0.4, 0.28)
+    bloom.current.enabled = glow
+    methods.postProcessingComposer().addPass(bloom.current)
     methods.d3Force('gravity', gravityForce() as never)
     methods.d3ReheatSimulation()
     const controls = orbit()
@@ -118,6 +127,10 @@ export default function KnowledgeMapSpace({
       controls.enableZoom = immersive
     }
   })
+
+  useEffect(() => {
+    if (bloom.current) bloom.current.enabled = glow
+  }, [glow])
 
   useEffect(() => {
     const controls = orbit()
@@ -206,18 +219,18 @@ export default function KnowledgeMapSpace({
       const id = String(node.id)
       const chosen = id === selectedId
       const wanted = chosen || (focus !== null ? focus.has(id) : labelled.has(id))
-      if (!wanted) return new Group()
-      const sprite = new SpriteText(label(node.label, chosen), chosen ? 8 : 6)
-      sprite.color = ink.text
-      sprite.material.opacity = chosen ? 1 : 0.82
-      sprite.material.transparent = true
-      sprite.fontFace = ink.font
-      sprite.fontWeight = chosen ? '600' : '500'
-      sprite.material.depthWrite = false
-      sprite.position.y = 8 + Math.sqrt(node.weight ?? 1) * 1.6
-      return sprite
+      const holder = new Group()
+      if (!wanted) return holder
+      const element = document.createElement('div')
+      element.className = 'knowledge-map__label'
+      element.textContent = label(node.label, chosen)
+      if (chosen) element.dataset.chosen = ''
+      const tag = new CSS2DObject(element)
+      tag.position.y = 6 + Math.sqrt(node.weight ?? 1) * 1.6
+      holder.add(tag)
+      return holder
     },
-    [selectedId, focus, labelled, label, ink],
+    [selectedId, focus, labelled, label],
   )
 
   const linkTouches = useCallback(
@@ -231,10 +244,11 @@ export default function KnowledgeMapSpace({
   return (
     <div
       ref={frame}
-      onPointerDown={() => setEngaged(true)}
+      onPointerEnter={() => setEngaged(true)}
       onPointerLeave={() => setEngaged(false)}
     >
       <ForceGraph3D<SpaceNode, SpaceLink>
+        {...({ extraRenderers: [labels] } as Partial<ComponentProps<typeof ForceGraph3D>>)}
         ref={graph}
         graphData={{ nodes, links }}
         width={width}
@@ -251,7 +265,7 @@ export default function KnowledgeMapSpace({
         nodeThreeObject={nodeLabel}
         nodeThreeObjectExtend
         nodeLabel={() => ''}
-        linkColor={(link) => (linkTouches(link) ? ink.text : ink.line)}
+        linkColor={() => ink.line}
         linkOpacity={0.28}
         linkWidth={(link) => (linkTouches(link) ? 0.8 : 0)}
         linkDirectionalParticles={(link) => (linkTouches(link) ? 3 : 0)}

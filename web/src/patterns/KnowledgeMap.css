@@ -1,13 +1,38 @@
 .knowledge-map,
 .knowledge-explorer {
-  --knowledge-map-space: var(--ds-text-primary);
-  --knowledge-map-space-ink: var(--ds-text-inverse);
-  --knowledge-map-glass: color-mix(in srgb, var(--ds-surface) 88%, transparent);
+  --knowledge-map-space: var(--ds-surface-dim);
+  --knowledge-map-space-ink: var(--ds-text-muted);
+  --knowledge-map-glass: color-mix(in srgb, var(--ds-surface) 72%, transparent);
+  --knowledge-map-glass-line: color-mix(in srgb, var(--ds-surface) 60%, transparent);
 }
 
 :root[data-theme='dark'] :is(.knowledge-map, .knowledge-explorer) {
-  --knowledge-map-space: var(--ds-surface);
-  --knowledge-map-space-ink: var(--ds-text-primary);
+  --knowledge-map-space: var(--ds-bg);
+  --knowledge-map-space-ink: var(--ds-text-secondary);
+  --knowledge-map-glass: color-mix(in srgb, var(--ds-surface) 62%, transparent);
+  --knowledge-map-glass-line: color-mix(in srgb, var(--ds-text-primary) 12%, transparent);
+}
+
+.knowledge-map__labels {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.knowledge-map__label {
+  padding: 1px 6px;
+  border-radius: var(--ds-radius-pill);
+  background: color-mix(in srgb, var(--knowledge-map-space) 70%, transparent);
+  font-size: var(--fs-12, 12px);
+  font-weight: var(--fw-500, 500);
+  color: var(--ds-text-primary);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.knowledge-map__label[data-chosen] {
+  font-size: var(--fs-13, 13px);
+  font-weight: var(--fw-600, 600);
 }
 
 .knowledge-map {
@@ -208,11 +233,11 @@
 .knowledge-explorer .knowledge-map__legend[data-floating],
 .knowledge-explorer__panel,
 .knowledge-explorer__results {
-  border: 1px solid color-mix(in srgb, var(--ds-border) 50%, transparent);
+  border: 1px solid var(--knowledge-map-glass-line);
   background: var(--knowledge-map-glass);
   box-shadow: var(--ds-shadow-lg);
-  -webkit-backdrop-filter: blur(18px) saturate(1.3);
-  backdrop-filter: blur(18px) saturate(1.3);
+  -webkit-backdrop-filter: blur(24px) saturate(1.4);
+  backdrop-filter: blur(24px) saturate(1.4);
 }
 
 .knowledge-explorer__heading {

@@ -205,6 +205,16 @@ function readInk(element: HTMLElement | null): Ink {
 
 function useHiddenGroups(groups: readonly KnowledgeMapGroup[]) {
   const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set())
+  const reveal = useCallback(
+    (key: string) =>
+      setHidden((previous) => {
+        if (!previous.has(key)) return previous
+        const next = new Set(previous)
+        next.delete(key)
+        return next
+      }),
+    [],
+  )
   const toggle = (key: string) =>
     setHidden((previous) => {
       const next = new Set(previous)
@@ -212,7 +222,7 @@ function useHiddenGroups(groups: readonly KnowledgeMapGroup[]) {
       else if (next.size < groups.length - 1) next.add(key)
       return next
     })
-  return { hidden, toggle, reset: () => setHidden(new Set()) }
+  return { hidden, toggle, reveal, reset: () => setHidden(new Set()) }
 }
 
 interface CanvasProps extends MapData {
@@ -474,9 +484,10 @@ function MapCanvas({
               width={width}
               height={shownHeight}
               background={ink.space}
+              glow={env.dark}
               colour={colour}
               dim={(c) => mixHex(c, ink.space, 0.8)}
-              ink={{ text: ink.spaceInk, line: ink.spaceInk, font: ink.font }}
+              ink={{ line: ink.spaceInk }}
               focus={focus}
               labelled={labelled}
               selectedId={selectedId}
@@ -696,6 +707,11 @@ export function KnowledgeMapExplorer({
   panels = [],
 }: KnowledgeMapExplorerProps) {
   const legend = useHiddenGroups(groups)
+  const { hidden, reveal } = legend
+  const pickedGroup = selectedId ? nodes.find((n) => n.id === selectedId)?.group : undefined
+  useEffect(() => {
+    if (pickedGroup && hidden.has(pickedGroup)) reveal(pickedGroup)
+  }, [pickedGroup, hidden, reveal])
   const [query, setQuery] = useState('')
   const groupLabel = useMemo(() => new Map(groups.map((g) => [g.key, g.label])), [groups])
   const results = useMemo(() => {
