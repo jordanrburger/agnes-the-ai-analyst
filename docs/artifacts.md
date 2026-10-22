@@ -2780,7 +2780,9 @@ that dies after the relay accepted the email sends it again, and a reply whose
 enqueue fails three times sends no reply email. The email carries the sender,
 the artifact title, a 160-character excerpt and the reply's deep link; no Slack,
 Telegram or in-app notice. An artifact owner who never took part in the thread
-is not emailed.
+is not emailed. Neither is a participant who reads only through a public link
+without access of their own: the email carries the current link, and a
+rotated link or a password must keep cutting such readers off.
 
 **Comment email preference.** Each person chooses `all` (the default),
 `mentions` or `none` on their Notifications settings

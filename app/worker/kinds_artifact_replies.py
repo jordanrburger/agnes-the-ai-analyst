@@ -62,23 +62,6 @@ def enqueue_reply_jobs(reply_id: str, recipient_ids: list[str]) -> None:
                     )
 
 
-def participant_can_read_thread(user_id: str, artifact: dict, *, author_user_id: str | None) -> bool:
-    from app.artifacts.access import may_see_all_comments
-    from app.artifacts.reader_auth import reader_level
-    from src.artifacts.mentions import user_can_read_thread
-    from src.repositories import users_repo
-    from src.service_accounts import HUMAN_KIND
-
-    if user_can_read_thread(user_id, artifact, author_user_id=author_user_id):
-        return True
-    row = users_repo().get_by_id(user_id)
-    if not row or row.get("active") is False or (row.get("kind") or HUMAN_KIND) != HUMAN_KIND:
-        return False
-    if reader_level(row, artifact) is None:
-        return False
-    return may_see_all_comments("read", artifact) or author_user_id == user_id
-
-
 def _one_line(text: str) -> str:
     return " ".join((text or "").split())
 
@@ -102,7 +85,7 @@ def _email(sender: str, title: str, excerpt_text: str, link: str | None) -> tupl
 def run_reply_delivery(payload: dict) -> None:
     from app.auth._common import smtp_configured
     from src.artifacts import share_notify
-    from src.artifacts.mentions import excerpt
+    from src.artifacts.mentions import excerpt, user_can_read_thread
     from src.artifacts.service import service
     from src.repositories import artifact_comments_repo, artifacts_repo, users_repo
 
@@ -125,7 +108,7 @@ def run_reply_delivery(payload: dict) -> None:
         return
     if recipient_id == reply.get("author_user_id") or email_choice(str(recipient_id)) != "all":
         return
-    if not participant_can_read_thread(str(recipient_id), artifact, author_user_id=thread.get("author_user_id")):
+    if not user_can_read_thread(str(recipient_id), artifact, author_user_id=thread.get("author_user_id")):
         return
     recipient = users_repo().get_by_id(str(recipient_id))
     if not (recipient or {}).get("email"):

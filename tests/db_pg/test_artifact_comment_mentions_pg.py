@@ -544,15 +544,3 @@ def test_the_preference_route_is_closed_while_the_switch_is_off(env, reply_email
     assert env["c"].get("/api/me/preferences/artifact-comment-emails", headers=env["owner"]).json() == {
         "artifact_comment_emails": "all"
     }
-
-
-def test_a_public_link_participant_without_a_grant_still_gets_reply_emails(env):
-    from app.worker.kinds_artifact_replies import participant_can_read_thread
-    from src.repositories import artifacts_repo
-
-    stored = artifacts_repo().get(env["id"])
-    public = {**stored, "visibility": "public"}
-    assert participant_can_read_thread("dave1", public, author_user_id="dave1")
-    assert participant_can_read_thread("dave1", public, author_user_id="bob1")
-    assert not participant_can_read_thread("dave1", {**public, "comments_visible": False}, author_user_id="bob1")
-    assert not participant_can_read_thread("dave1", stored, author_user_id="dave1")
