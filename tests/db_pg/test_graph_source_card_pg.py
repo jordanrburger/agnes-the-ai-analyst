@@ -755,7 +755,7 @@ def test_admin_data_sources_page_route_issues_no_claims_statements(
     engine = db_pg.get_engine()
     sa.event.listen(engine, "before_cursor_execute", _capture)
     try:
-        resp = client.get("/admin/data-sources", headers={"Accept": "text/html"})
+        resp = client.get("/_legacy/admin/data-sources", headers={"Accept": "text/html"})
     finally:
         sa.event.remove(engine, "before_cursor_execute", _capture)
 
@@ -792,7 +792,7 @@ def test_admin_data_sources_page_response_size_is_bounded(tmp_path, monkeypatch,
     token = create_access_token("admin1", "admin1@test.com")
     client.cookies.set("access_token", token)
 
-    resp = client.get("/admin/data-sources", headers={"Accept": "text/html"})
+    resp = client.get("/_legacy/admin/data-sources", headers={"Accept": "text/html"})
     assert resp.status_code == 200, resp.text
     size = len(resp.content)
     assert size < 200_000, (
@@ -1203,7 +1203,7 @@ def test_admin_data_sources_page_serves_the_last_crawl_to_the_card(
 
     client = TestClient(shared_app)
     client.cookies.set("access_token", create_access_token("admin1", "admin1@test.com"))
-    resp = client.get("/admin/data-sources", headers={"Accept": "text/html"})
+    resp = client.get("/_legacy/admin/data-sources", headers={"Accept": "text/html"})
     assert resp.status_code == 200, resp.text
 
     # `SOURCE_PIPELINES` is inlined as `{{ source_pipelines | tojson }}`; pull
@@ -1250,7 +1250,7 @@ def test_admin_data_sources_page_costs_one_extraction_runs_statement(
     engine = db_pg.get_engine()
     sa.event.listen(engine, "before_cursor_execute", _capture)
     try:
-        resp = client.get("/admin/data-sources", headers={"Accept": "text/html"})
+        resp = client.get("/_legacy/admin/data-sources", headers={"Accept": "text/html"})
     finally:
         sa.event.remove(engine, "before_cursor_execute", _capture)
 
@@ -1347,7 +1347,7 @@ def test_last_crawl_liveness_costs_no_extra_query_for_an_ended_run(
     engine = db_pg.get_engine()
     sa.event.listen(engine, "before_cursor_execute", _capture)
     try:
-        resp = client.get("/admin/data-sources", headers={"Accept": "text/html"})
+        resp = client.get("/_legacy/admin/data-sources", headers={"Accept": "text/html"})
     finally:
         sa.event.remove(engine, "before_cursor_execute", _capture)
 
