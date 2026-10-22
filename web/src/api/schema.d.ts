@@ -61196,6 +61196,33 @@ export interface components {
              */
             title: string;
         };
+        /** SourceCertificate */
+        SourceCertificate: {
+            /** Auth Method */
+            auth_method?: string | null;
+            /** Env Name */
+            env_name?: string | null;
+            /** Error */
+            error?: string | null;
+            /** Expires In Days */
+            expires_in_days?: number | null;
+            /** Metadata Reason */
+            metadata_reason?: string | null;
+            /** Not After */
+            not_after?: string | null;
+            /** Origin */
+            origin?: string | null;
+            /** Set At */
+            set_at?: string | null;
+            /** Status */
+            status?: string | null;
+            /** Subject */
+            subject?: string | null;
+            /** Thumbprint Sha1 Hex */
+            thumbprint_sha1_hex?: string | null;
+            /** Thumbprint X5T */
+            thumbprint_x5t?: string | null;
+        };
         /**
          * SourceClaim
          * @description One line of an answer's ``sources`` block, checked against the turn's tool activity.
@@ -61355,6 +61382,7 @@ export interface components {
          * @description SharePoint status inputs; the full cell stays on ``/source-pipelines``.
          */
         SourceFileCell: {
+            certificate?: components["schemas"]["SourceCertificate"] | null;
             /** Certificate Status */
             certificate_status: string | null;
             /** Collections No Group */

@@ -25,6 +25,7 @@ import type {
 } from './types'
 import { semanticSourcesApi } from '../semantic-sources/api'
 import type { Confirmations } from './snowflake'
+import type { CrawlConfigPatch, FactsConfigPatch } from './spSettings'
 import {
   aclSnapshotFrom,
   type AclSnapshot,
@@ -460,6 +461,41 @@ export function adminDataSourcesApi(api: ApiClient) {
         }),
       )
     },
+    spCrawlConfig: (id: string, body: CrawlConfigPatch): Promise<unknown> =>
+      unwrap(
+        api.PATCH('/api/admin/sharepoint/connections/{connection_id}/extraction/crawl-config', {
+          params: { path: { connection_id: id } },
+          body,
+        }),
+      ),
+    spFactsConfig: (id: string, body: FactsConfigPatch): Promise<unknown> =>
+      unwrap(
+        api.PATCH('/api/admin/sharepoint/connections/{connection_id}/extraction/facts-config', {
+          params: { path: { connection_id: id } },
+          body,
+        }),
+      ),
+    spExtractionConfig: (id: string): Promise<unknown> =>
+      unwrap(
+        api.GET('/api/admin/sharepoint/connections/{connection_id}/extraction/config', {
+          params: { path: { connection_id: id } },
+        }),
+      ),
+    spRedactionPreview: (text: string, llm: boolean): Promise<unknown> =>
+      unwrap(
+        api.POST('/api/admin/sharepoint/anonymization/preview', {
+          body: { text, detector: llm ? 'llm' : 'regex' },
+        }),
+      ),
+    spShardPlan: (id: string, minModified: string): Promise<unknown> =>
+      unwrap(
+        api.GET('/api/admin/sharepoint/connections/{connection_id}/shard-plan', {
+          params: {
+            path: { connection_id: id },
+            query: minModified ? { min_modified: minModified } : {},
+          },
+        }),
+      ),
     groups: (): Promise<Group[]> => unwrap(api.GET('/api/admin/groups')),
     createGroup: (name: string): Promise<Group> =>
       unwrap(api.POST('/api/admin/groups', { body: { name, description: null } })),
