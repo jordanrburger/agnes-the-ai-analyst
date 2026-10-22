@@ -7,7 +7,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
-from app.auth.access import require_admin
+from app.auth.super_admin import require_transcript_access
 from src.repositories import memory_signals_repo
 from src.session_analysis.record import SIGNALS_PROMPT_VERSION
 from src.session_analysis.signals import SIGNAL_KINDS
@@ -56,7 +56,7 @@ def _serialise(row: dict[str, Any]) -> dict[str, Any]:
 def list_memory_signals(
     limit: int = Query(50, ge=1, le=200),
     kind: str | None = Query(None),
-    _user: dict = Depends(require_admin),
+    _user: dict = Depends(require_transcript_access),
 ) -> MemorySignalsResponse:
     """Memory signals from the current version of session analysis: what users taught or corrected, where the documented data sources are wrong or silent, and what knowledge was missing, and facts users chose to suggest for everyone. Admin only."""
     if kind is not None and kind not in SIGNAL_KINDS:

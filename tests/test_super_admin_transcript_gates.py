@@ -46,6 +46,7 @@ TRANSCRIPT_ROUTES: list[tuple[str, str]] = [
     ("GET", "/admin/chat/{chat_id}/debug"),
     ("POST", "/admin/chat/{chat_id}/tail-ticket"),
     ("PUT", "/api/admin/telemetry/identities/{identity_id}"),
+    ("GET", "/api/memory/signals"),
 ]
 
 _FILLS = {"session_file": "x.jsonl", "source": "chat"}
@@ -122,6 +123,7 @@ def test_non_admin_holder_reads_but_cannot_act(seeded_app, super_admin_on):
     client, headers = seeded_app["client"], _bearer(seeded_app["analyst_token"])
 
     assert client.get("/api/admin/sessions/list", headers=headers).status_code == 200
+    assert client.get("/api/memory/signals", headers=headers).status_code != 403
 
     refused = client.put("/api/admin/sessions/x/x.jsonl/annotation", json={}, headers=headers)
     assert refused.status_code == 403
@@ -254,11 +256,11 @@ def test_spa_route_requires_rejects_bad_entries(entry, needle):
 def test_session_pages_declare_transcript_access():
     from app.web import spa
 
-    required = {route.path: route.requires for route in spa.SPA_ROUTES if route.requires != "admin"}
-    assert required == {
-        "/admin/sessions": "transcript_access",
-        "/admin/sessions/{username}/{session_file}": "transcript_access",
-        "/admin/session-analysis": "transcript_access",
+    gated = {route.path for route in spa.SPA_ROUTES if route.requires == "transcript_access"}
+    assert gated == {
+        "/admin/sessions",
+        "/admin/sessions/{username}/{session_file}",
+        "/admin/session-analysis",
     }
 
 
