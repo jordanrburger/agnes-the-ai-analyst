@@ -108,7 +108,7 @@
 
 :root[data-theme='dark'] .segmented__pill,
 :root[data-theme='dark'] .segmented__drop {
-  background: color-mix(in srgb, var(--ds-text-primary) 14%, var(--ds-surface));
+  background: color-mix(in srgb, var(--ds-text-primary) 20%, var(--ds-surface));
 }
 
 :root[data-look='next'] .segmented > button:hover,

@@ -275,6 +275,8 @@
     --ds-radius-2xl: 24px;
 
     --ds-surface-raised: var(--ds-surface);
+    --ds-surface-float: var(--ds-surface);
+    --ds-border-float: var(--ds-border);
     --ds-divider: var(--ds-border-light);
     --ds-border-strong: color-mix(in srgb, var(--ds-text-muted) 28%, var(--ds-border));
     --ds-scrim: rgba(15, 23, 42, 0.55);
