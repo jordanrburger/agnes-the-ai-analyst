@@ -107,17 +107,27 @@ class TestTelegramPairing:
 
     def test_group_chats_act_as_no_account(self, seeded_app, monkeypatch):
         import asyncio
-        from unittest.mock import AsyncMock
+        import json
 
-        from services.telegram_bot import bot
+        import httpx
+
+        from services.telegram_bot import bot, sender
         from services.telegram_bot.storage import get_chat_id, get_username_by_chat_id
         from src.repositories import notifications_telegram_repo
 
         notifications_telegram_repo().link_user("analyst1", chat_id=-100)
-        sent = AsyncMock()
-        answered = AsyncMock()
-        monkeypatch.setattr(bot, "send_message", sent)
-        monkeypatch.setattr(bot, "answer_callback_query", answered)
+        replies = []
+
+        def telegram_api(request):
+            replies.append(json.loads(request.content))
+            return httpx.Response(200, json={"ok": True, "result": {}})
+
+        real_client = httpx.AsyncClient
+        monkeypatch.setattr(
+            sender.httpx,
+            "AsyncClient",
+            lambda **kw: real_client(transport=httpx.MockTransport(telegram_api), **kw),
+        )
 
         for text in ("/start", "/whoami", "/status"):
             asyncio.run(bot.handle_message({"chat": {"id": -100, "type": "group"}, "text": text}))
@@ -127,9 +137,9 @@ class TestTelegramPairing:
             )
         )
 
-        assert sent.await_count == 3
-        assert all("analyst" not in call.args[1] and not any(ch.isdigit() for ch in call.args[1]) for call in sent.await_args_list)
-        assert answered.await_count == 1
+        assert len(replies) == 4
+        texts = [r.get("text", "") for r in replies]
+        assert all("analyst" not in t and not any(ch.isdigit() for ch in t) for t in texts)
         assert get_chat_id("analyst", "test.com") is None
         assert get_username_by_chat_id(-100, "test.com") is None
 
