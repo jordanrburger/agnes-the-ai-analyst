@@ -515,3 +515,41 @@ class TestMarkdownH1MatchesTheOldRegex:
             with_title += expected is not None
             assert _title_from_markdown(md) == expected, repr(md)
         assert with_title > 300, "the generator stopped producing titles; the comparison proves little"
+
+
+SLIDES_FRONT_MATTER = "---\ntitle: Deck\nagnes:\n  mode: slides\n---\n"
+
+
+def _slide_sections(html: str) -> list[str]:
+    return re.findall(r'<section class="slide">(.*?)</section>', html, re.DOTALL)
+
+
+def test_slides_front_matter_wraps_each_part_between_top_level_breaks():
+    md = SLIDES_FRONT_MATTER + "# One\n\nfirst\n\n---\n\n# Two\n\nsecond\n\n***\n\nthird\n"
+    sections = _slide_sections(build_from_markdown(md, slides=True).html)
+    assert len(sections) == 3
+    assert "first" in sections[0] and "Two" in sections[1] and "third" in sections[2]
+    assert "title: Deck" not in "".join(sections)
+
+
+def test_slides_ignore_breaks_inside_fences_raw_html_lists_and_quotes():
+    md = (
+        SLIDES_FRONT_MATTER
+        + "intro\n\n```\n---\n```\n\n<div>\n---\n</div>\n\n- item\n\n  ---\n\n> quote\n>\n> ---\n\n---\n\nlast\n"
+    )
+    html = build_from_markdown(md, slides=True).html
+    assert len(_slide_sections(html)) == 2
+    assert "<pre><code>---" in html
+
+
+def test_slides_need_the_opt_in_key_and_the_flag():
+    plain = "# A\n\n---\n\n# B\n"
+    assert 'class="slide"' not in build_from_markdown(plain, slides=True).html
+    assert 'class="slide"' not in build_from_markdown(SLIDES_FRONT_MATTER + plain).html
+    other = "---\nagnes:\n  mode: document\nmode: slides\n---\n# A\n\n---\n\n# B\n"
+    assert 'class="slide"' not in build_from_markdown(other, slides=True).html
+
+
+def test_a_one_page_deck_is_a_single_section():
+    sections = _slide_sections(build_from_markdown(SLIDES_FRONT_MATTER + "# Only\n", slides=True).html)
+    assert len(sections) == 1
