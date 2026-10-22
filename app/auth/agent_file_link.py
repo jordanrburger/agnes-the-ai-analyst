@@ -51,7 +51,18 @@ def file_link_parent_alive(claims: dict[str, Any]) -> bool:
     if not parent_id:
         return True
     parent = access_token_repo().get_by_id(parent_id)
-    return bool(parent) and parent.get("revoked_at") is None and not pat_is_expired(parent)
+    if not parent or parent.get("revoked_at") is not None or pat_is_expired(parent):
+        return False
+    return _parent_agent_alive(parent.get("agent_id"))
+
+
+def _parent_agent_alive(agent_id: str | None) -> bool:
+    if not agent_id:
+        return True
+    from src.repositories import agents_repo
+
+    agent = agents_repo().get_by_id(agent_id)
+    return bool(agent) and agent.get("deleted_at") is None
 
 
 def verify_file_link_token(token: str) -> dict[str, Any] | None:
