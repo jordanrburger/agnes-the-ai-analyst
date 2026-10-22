@@ -1,0 +1,171 @@
+export interface Kept {
+  name: string
+  input: string
+  output: string
+  verbatim?: string[]
+}
+
+export const KEPT: Kept[] = [
+  {
+    name: 'front matter and a page break are kept as written',
+    input: '---\ntitle: T\nagnes:\n  mode: slides\n---\n\n# Hi\n\ntext\n\n---\n\nnext\n',
+    output: '---\ntitle: T\nagnes:\n  mode: slides\n---\n\n# Hi\n\ntext\n\n---\n\nnext\n',
+    verbatim: ['---\ntitle: T\nagnes:\n  mode: slides\n---\n\n'],
+  },
+  {
+    name: 'a slides document with one page',
+    input: '---\nagnes:\n  mode: slides\n---\n\n# Only\n',
+    output: '---\nagnes:\n  mode: slides\n---\n\n# Only\n',
+    verbatim: ['---\nagnes:\n  mode: slides\n---\n\n'],
+  },
+  {
+    name: 'a table keeps its alignment and an escaped pipe',
+    input: '| a | b | c |\n| :-- | :-: | --: |\n| 1 | x \\| y | 3 |\n',
+    output: '| a   | b      | c   |\n| :--- | :------: | ---: |\n| 1   | x \\| y | 3   |\n',
+  },
+  {
+    name: 'task lists keep their state',
+    input: '- [ ] one\n- [x] two\n',
+    output: '- [ ] one\n- [x] two\n',
+  },
+  {
+    name: 'a mermaid fence is kept byte for byte',
+    input: 'intro\n\n```mermaid\ngraph TD\n  A-->B\n```\n\nafter\n',
+    output: 'intro\n\n```mermaid\ngraph TD\n  A-->B\n```\n\nafter\n',
+    verbatim: ['```mermaid\ngraph TD\n  A-->B\n```\n'],
+  },
+  {
+    name: 'a tilde mermaid fence is kept byte for byte',
+    input: '~~~mermaid\nA-->B\n~~~\n',
+    output: '~~~mermaid\nA-->B\n~~~\n',
+    verbatim: ['~~~mermaid\nA-->B\n~~~\n'],
+  },
+  {
+    name: 'a raw HTML block is kept byte for byte',
+    input: 'intro\n\n<div class="x">\n  <b>hi</b>\n</div>\n\nafter\n',
+    output: 'intro\n\n<div class="x">\n  <b>hi</b>\n</div>\n\nafter\n',
+    verbatim: ['<div class="x">\n  <b>hi</b>\n</div>\n'],
+  },
+  {
+    name: 'an HTML comment is kept byte for byte',
+    input: '<!-- note -->\n\ntext\n',
+    output: '<!-- note -->\n\ntext\n',
+    verbatim: ['<!-- note -->\n'],
+  },
+  {
+    name: 'headings four to six stay headings',
+    input: '#### h4\n\n##### h5\n\n###### h6\n',
+    output: '#### h4\n\n##### h5\n\n###### h6\n',
+  },
+  {
+    name: 'a reference link becomes an inline link with its title',
+    input: 'See [a][1].\n\n[1]: https://x.test "T"\n',
+    output: 'See [a](https://x.test "T").\n',
+  },
+  {
+    name: 'an image title is kept',
+    input: '![alt](https://x.test/a.png "Title")\n',
+    output: '![alt](https://x.test/a.png "Title")\n',
+  },
+  {
+    name: 'a pasted image stays inside the document',
+    input: '![x](data:image/png;base64,iVBORw0KGgo=)\n',
+    output: '![x](data:image/png;base64,iVBORw0KGgo=)\n',
+  },
+  {
+    name: 'HTML written inside code is plain text',
+    input: '```html\n<div>x</div>\n```\n\n`<b>`\n',
+    output: '```html\n<div>x</div>\n```\n\n`<b>`\n',
+  },
+  {
+    name: 'a hard line break is kept',
+    input: 'a  \nb\n',
+    output: 'a  \nb\n',
+  },
+  {
+    name: 'an ampersand is written plainly',
+    input: 'Fish & chips R&D &amp; x\n\n`a &amp; b` and &amp;copy; and a < b <3\n',
+    output: 'Fish & chips R&D & x\n\n`a &amp; b` and &amp;copy; and a < b <3\n',
+  },
+  {
+    name: 'underscores inside words are written plainly',
+    input: 'Use snake_case here and \\_this\\_ stays\n',
+    output: 'Use snake_case here and \\_this\\_ stays\n',
+  },
+  {
+    name: 'other rule styles become a divider',
+    input: 'a\n\n***\n\nb\n',
+    output: 'a\n\n---\n\nb\n',
+  },
+  {
+    name: 'a nested list keeps its numbering',
+    input: '1. a\n2. b\n   - c\n3. d\n',
+    output: '1. a\n2. b\n   - c\n3. d\n',
+  },
+  {
+    name: 'an empty document stays empty',
+    input: '',
+    output: '',
+  },
+]
+
+export const REFUSED: { name: string; input: string }[] = [
+  { name: 'inline HTML', input: 'a <b>x</b> b\n' },
+  { name: 'a line break tag', input: 'a<br>b\n' },
+  { name: 'a named character code', input: 'caf&eacute;\n' },
+  { name: 'a footnote', input: 'x[^1]\n\n[^1]: note\n' },
+  { name: 'HTML inside a list', input: '- a\n\n  <div>x</div>\n' },
+  { name: 'HTML inside a quote', input: '> <div>x</div>\n' },
+]
+
+export interface Mode {
+  name: string
+  input: string
+  to: 'document' | 'slides'
+  output: string | null
+}
+
+export const MODES: Mode[] = [
+  {
+    name: 'adds the header when there is none',
+    input: '',
+    to: 'slides',
+    output: '---\nagnes:\n  mode: slides\n---\n\n',
+  },
+  {
+    name: 'removes a header that only held the mode',
+    input: '---\nagnes:\n  mode: slides\n---\n\n',
+    to: 'document',
+    output: '',
+  },
+  {
+    name: 'adds the key beside other keys',
+    input: '---\ntitle: T\n---\n\n',
+    to: 'slides',
+    output: '---\ntitle: T\nagnes:\n  mode: slides\n---\n\n',
+  },
+  {
+    name: 'changes the value inside a block',
+    input: '---\nagnes:\n  mode: slides\n  other: 1\ntitle: T\n---\n\n',
+    to: 'document',
+    output: '---\nagnes:\n  mode: document\n  other: 1\ntitle: T\n---\n\n',
+  },
+  {
+    name: 'adds the mode to an existing block',
+    input: '---\nagnes:\n  other: 1\n---\n\n',
+    to: 'slides',
+    output: '---\nagnes:\n  mode: slides\n  other: 1\n---\n\n',
+  },
+  {
+    name: 'rewrites a one-line form',
+    input: '---\nagnes: {mode: slides}\n---\n\n',
+    to: 'document',
+    output: '---\nagnes: {mode: document}\n---\n\n',
+  },
+  {
+    name: 'refuses a form it cannot edit safely',
+    input: '---\nagnes: &a\n  mode: slides\n---\n\n',
+    to: 'document',
+    output: null,
+  },
+]
