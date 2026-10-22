@@ -213,24 +213,48 @@ const keepTiming = (fresh: MessagePart, live: readonly MessagePart[]): MessagePa
     : fresh
 }
 
-const onAssistantMessage = (state: TranscriptState, frame: AssistantMessageFrame, now: number) =>
-  withOpenAssistant(state, seedFor(state, frame, now), (message) => {
-    const stored = frame.parts?.map(fromStoredPart) ?? []
-    const hasText = message.parts.some((p) => p.type === 'text' && p.text.trim() !== '')
-    const parts =
-      stored.length > 0
-        ? stored.map((p) => keepTiming(p, message.parts))
-        : hasText || !frame.content
-          ? message.parts
-          : appendText(message.parts, frame.content)
-    return {
-      ...message,
-      parts,
-      streaming: false,
-      turnId: frame.turn_id ?? message.turnId,
-      senderEmail: frame.sender_email ?? message.senderEmail,
+const lastAnswerIndex = (items: readonly TranscriptItem[]): number => {
+  for (let i = items.length - 1; i >= 0; i -= 1) {
+    const item = items[i]
+    if (item?.kind !== 'message') continue
+    return item.message.role === 'assistant' ? i : -1
+  }
+  return -1
+}
+
+const finalise = (message: ChatMessage, frame: AssistantMessageFrame): ChatMessage => {
+  const stored = frame.parts?.map(fromStoredPart) ?? []
+  const hasText = message.parts.some((p) => p.type === 'text' && p.text.trim() !== '')
+  const parts =
+    stored.length > 0
+      ? stored.map((p) => keepTiming(p, message.parts))
+      : hasText || !frame.content
+        ? message.parts
+        : appendText(message.parts, frame.content)
+  return {
+    ...message,
+    parts,
+    streaming: false,
+    turnId: frame.turn_id ?? message.turnId,
+    senderEmail: frame.sender_email ?? message.senderEmail,
+  }
+}
+
+const onAssistantMessage = (state: TranscriptState, frame: AssistantMessageFrame, now: number) => {
+  if (openAssistantIndex(state.items) === -1) {
+    const index = lastAnswerIndex(state.items)
+    const item = state.items[index]
+    const sameTurn =
+      item?.kind === 'message' &&
+      (!frame.turn_id || !item.message.turnId || item.message.turnId === frame.turn_id)
+    if (sameTurn) {
+      return state.items.map((it, i) =>
+        i === index && it.kind === 'message' ? messageItem(finalise(it.message, frame)) : it,
+      )
     }
-  })
+  }
+  return withOpenAssistant(state, seedFor(state, frame, now), (message) => finalise(message, frame))
+}
 
 const notice = (state: TranscriptState, value: ChatNotice): TranscriptItem[] => [
   ...closeOpenAssistant(state.items),

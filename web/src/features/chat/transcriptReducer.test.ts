@@ -158,6 +158,17 @@ describe('transcript reducer', () => {
     ])
   })
 
+  it('finalises the answer an error cut short instead of opening a second one', () => {
+    const state = run([
+      { type: 'send', clientMsgId: 'm1', text: 'hi', at: 'now' },
+      frame({ type: 'token', text: 'Starting…', turn_id: 't1' }),
+      frame({ type: 'error', kind: 'engine_error', message: 'upstream model overloaded' }),
+      frame({ type: 'assistant_message', content: 'Starting…', turn_id: 't1' }),
+    ])
+    expect(messages(state).map((m) => m.role)).toEqual(['user', 'assistant'])
+    expect(notices(state)).toHaveLength(1)
+  })
+
   it('drops a tool result whose call never arrived', () => {
     const state = run([
       frame({ type: 'token', text: 'working' }),

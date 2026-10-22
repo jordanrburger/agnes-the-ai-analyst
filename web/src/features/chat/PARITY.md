@@ -13,22 +13,22 @@ mount or absorb them.
 
 ### Page shell and header
 
-- [ ] Browser title "Chat — {instance}" — `chat.html` `block title`
-- [ ] Full-width app surface; the transcript owns the scroll and the page itself never scrolls — `.cloud-chat-shell`, `container--full`, `.chat-page-body`
-- [ ] Thread header shown inside a conversation, hidden on the empty state — `#chat-thread-header`, `setThreadTitle`
-- [ ] Thread title, falling back to "Untitled chat" — `#chat-thread-title`, `setThreadTitle`
-- [ ] Agent badge naming who answers (default agent: neutral glyph and instance name; own agent: accent and monogram) — `#chat-thread-agent`, `_syncAgentIdentity`
+- [x] Browser title "Chat — {instance}" — `chat.html` `block title`
+- [x] Full-width app surface; the transcript owns the scroll and the page itself never scrolls — `.cloud-chat-shell`, `container--full`, `.chat-page-body`
+- [x] Thread header shown inside a conversation, hidden on the empty state — `#chat-thread-header`, `setThreadTitle`
+- [x] Thread title, falling back to "Untitled chat" — `#chat-thread-title`, `setThreadTitle`
+- [x] Agent badge naming who answers (default agent: neutral glyph and instance name; own agent: accent and monogram) — `#chat-thread-agent`, `_syncAgentIdentity` (default agent shows the instance name)
 - [ ] Artifact-bound conversation badge "About this artifact", tooltip "This conversation answers from the artifact's own instructions" — `_syncAgentIdentity`, `ARTIFACT_BOUND_AGENT_LABEL`
 - [ ] Shared-agent meta line (owner, "via" groups, "About" link); hidden for own agents — `#chat-thread-agent-meta`, `_paintSharedAgentLine`
 - [ ] Narrow-width "More actions" menu holding the header actions (Session files, Copy transcript, Rename topic, Mark done, Open as a separate chat, Agent settings, Agent panel) — `_ensureThreadMoreMenu`, `_syncThreadMoreVisibility`
 - [ ] Toast region (polite live region, auto-dismiss, kinds ok/info/warn/error) — `#chat-toasts`, `showToast`
-- [ ] Status line, empty while connected (no "Connected" pill) — `#chat-status`, `setStatus`
+- [x] Status line, empty while connected (no "Connected" pill) — `#chat-status`, `setStatus`
 - [ ] Web journey timings (chat_load, chat_new, chat_open, chat_first_token) posted to `/api/telemetry/web-journeys` when enabled — `_journeyStart`, `_journeyFlush`, `data-web-journey-metrics`
 
 ### Deep link and restore
 
-- [ ] `/chat?session=<id>` opens that conversation once on boot — `_restoreInitialSessionEarly`, `_maybeOpenInitialSession`, `data-initial-session`
-- [ ] URL follows the open conversation (`?session=`), cleared on a new chat — `_syncSessionUrl`
+- [x] `/chat?session=<id>` opens that conversation once on boot — `_restoreInitialSessionEarly`, `_maybeOpenInitialSession`, `data-initial-session`
+- [x] URL follows the open conversation (`?session=`), cleared on a new chat — `_syncSessionUrl`
 - [ ] Forbidden deep link: toast "You do not have access to that conversation." and status "You do not have access to chat — ask an administrator to grant it." — `_renderAccessDeniedRestore`
 - [ ] Embedded fallback toast "That conversation isn't available to you, so this is your conversation with the agent instead." — `_renderRestoreFailure`
 - [ ] Status "Conversation could not be opened." and toast "That conversation could not be opened." — `_renderRestoreFailure`
@@ -36,8 +36,8 @@ mount or absorb them.
 
 ### History load
 
-- [ ] History from `GET /api/chat/sessions/{id}/messages` on open — `loadAndRenderHistory`
-- [ ] Loading skeleton while history loads — `_paintHistoryLoading`, `_clearHistoryLoading`
+- [x] History from `GET /api/chat/sessions/{id}/messages` on open — `loadAndRenderHistory`
+- [x] Loading skeleton while history loads — `_paintHistoryLoading`, `_clearHistoryLoading`
 - [ ] Newest page first; older pages load on scroll-up — `_armOlderHistory`, `_loadOlderHistory`, `_prependRenderedMessages`
 - [ ] Note "Could not load earlier messages" with Retry — `_showOlderHistoryFailure`
 - [ ] Toast "Still couldn't load the earlier messages." after a failed retry — `_retryHistoryLoad`
@@ -48,22 +48,22 @@ mount or absorb them.
 - [ ] Idle prefetch of recent conversations and agents — `_startIdlePrefetch`, `_prefetchAgent`
 - [ ] History reconciled after the REST-fetch-to-socket-attach gap — `reconcileHistory`, `_historyRecheckPending`
 - [ ] A row delivered twice (REST and replay) is drawn once — `renderMessage` (id guard)
-- [ ] Opens scrolled to the latest message — `scrollToLatestMessage`
+- [x] Opens scrolled to the latest message — `scrollToLatestMessage`
 
 ### Message rendering
 
-- [ ] User and assistant bubbles with avatars (user initial, agent avatar) — `createMessageShell`, `_paintMessageAvatars`
+- [x] User and assistant bubbles with avatars (user initial, agent avatar) — `createMessageShell`, `_paintMessageAvatars`
 - [ ] Segments of one answer after a tool call carry no second avatar — `renderMessage`
-- [ ] Timestamp on each message — `formatTime`, `createMessageShell`
-- [ ] Assistant text as sanitized Markdown — `renderMarkdownSafe`, `renderAnswerMarkdown`, `components/markdown_safe.js`
+- [x] Timestamp on each message — `formatTime`, `createMessageShell`
+- [x] Assistant text as sanitized Markdown — `renderMarkdownSafe`, `renderAnswerMarkdown`, `components/markdown_safe.js`
 - [ ] Code blocks highlighted, "Copy code" button, toasts "Code copied" / "Couldn't copy code" — `enhanceCodeBlocks`
-- [ ] Tables: sortable headers (click, Enter, Space; `aria-sort`), horizontal scroll cue — `enhanceTables`, `_sortTableByColumn`
-- [ ] Mermaid fences drawn as diagrams, re-drawn on theme change — `renderMermaidBlocks`, `rerenderMermaidForTheme`
+- [x] Tables: sortable headers (click, Enter, Space; `aria-sort`), horizontal scroll cue — `enhanceTables`, `_sortTableByColumn`
+- [x] Mermaid fences drawn as diagrams, re-drawn on theme change — `renderMermaidBlocks`, `rerenderMermaidForTheme`
 - [ ] Diagram toolbar: Expand (lightbox, Close, Escape), Copy source ("Copied"), SVG download — `_buildMermaidFigure`, `openMermaidLightbox`, `downloadMermaidSvg`
 - [ ] Undrawable diagram: "This diagram could not be drawn; its source is below." — `renderMermaidBlocks`
-- [ ] ` ```svg ` fence holding one SVG document renders as the chart — `svgFenceDocument`
+- [x] ` ```svg ` fence holding one SVG document renders as the chart — `svgFenceDocument`
 - [ ] Inline SVG charts sized responsively — `makeResponsiveSvg`
-- [ ] Flint fences: Jinja has no renderer and shows them as code — none
+- [x] Flint fences: Jinja has no renderer and shows them as code — none (decided: React renders flint through the design system, D13)
 - [ ] `sources`, `next_actions` and `run_report` fences removed from the visible text — `stripSourcesFence`, `stripNextActionsFence`, `stripRunReportFence`
 - [ ] Long message collapses with "Show more" / "Show less" — `maybeMakeCollapsible`
 - [ ] Copy message button, toasts "Message copied" / "Couldn't copy to clipboard" — `attachMessageActions`
@@ -75,10 +75,10 @@ mount or absorb them.
 
 ### Tool steps
 
-- [ ] One step per tool call with a human label, running state and elapsed seconds when slow — `renderToolCallStart`, `renderToolCallEnd`, `_toolLabel`
-- [ ] Consecutive steps grouped under one summary line ("Steps: …", "Working: …") — `_buildToolGroup`, `_updateToolGroupSummary`, island `transcript-items/RunGroup.tsx`
+- [x] One step per tool call with a human label, running state and elapsed seconds when slow — `renderToolCallStart`, `renderToolCallEnd`, `_toolLabel`
+- [x] Consecutive steps grouped under one summary line ("Steps: …", "Working: …") — `_buildToolGroup`, `_updateToolGroupSummary`, island `transcript-items/RunGroup.tsx`
 - [ ] Group failure line "Some of these steps didn't work…" / "These steps didn't work…" — `RunGroup.tsx`
-- [ ] Finished steps collapse to their header at turn end — `_collapseFinishedToolCalls`
+- [x] Finished steps collapse to their header at turn end — `_collapseFinishedToolCalls`
 - [ ] Expanded step shows arguments (JSON or code), secrets and auth headers masked — `_argsPanels`, `_maskSecretHeaders`
 - [ ] Long argument "Show all (N chars)" — `_jsonPanel`
 - [ ] Result preview as table or console table, "Show full result", "Raw JSON (all N rows)", "Show less" — `_renderToolResultPreview`, `_coerceToTablePreview`, `_renderConsoleTableResult`
@@ -86,36 +86,36 @@ mount or absorb them.
 - [ ] Semantic validation notice on a query result — `_appendSemanticValidationNotice`
 - [ ] "Connect {source}" action on a not-connected tool error — `_addConnectAction`, `_notConnectedTarget`
 - [ ] Definition lookup step links "Open your organization's definitions" — `_buildToolCard`, `_definitionLookupLabel`
-- [ ] Steps from history replay with their persisted outcome — `renderMessage`, `_groupConsecutiveToolCards`
+- [x] Steps from history replay with their persisted outcome — `renderMessage`, `_groupConsecutiveToolCards`
 - [ ] Cancelled/interrupted markers in history render no empty step — `renderMessage`
 
 ### Streaming and activity
 
-- [ ] Streaming tokens rendered as safe partial Markdown (open table head held back) — `appendToken`, `_streamingSafeText`, `_withholdOpenTableHead`
-- [ ] Finished blocks sealed and rendered once (`data-stream-block-sealing`) — `_sealStreamingSegment`, `_streamSealingEnabled`
-- [ ] Text after a tool call starts below the step — `_sealStreamingSegment`
-- [ ] Answer finalized on `assistant_message` — `finalizeAssistantMessage`
-- [ ] Thinking indicator: "Getting the agent ready…", "Thinking…", "{tool}…", "Compacting the conversation…" — `showThinkingPlaceholder`, `_ACTIVITY_LABELS`, `noteActivityHint`
-- [ ] Indicator lasts the whole turn, derived from one turn-in-flight state — `setTurnInFlight`, `syncActivityIndicator`
+- [x] Streaming tokens rendered as safe partial Markdown (open table head held back) — `appendToken`, `_streamingSafeText`, `_withholdOpenTableHead`
+- [x] Finished blocks sealed and rendered once (`data-stream-block-sealing`) — `_sealStreamingSegment`, `_streamSealingEnabled`
+- [x] Text after a tool call starts below the step — `_sealStreamingSegment`
+- [x] Answer finalized on `assistant_message` — `finalizeAssistantMessage`
+- [x] Thinking indicator: "Getting the agent ready…", "Thinking…", "{tool}…", "Compacting the conversation…" — `showThinkingPlaceholder`, `_ACTIVITY_LABELS`, `noteActivityHint`
+- [x] Indicator lasts the whole turn, derived from one turn-in-flight state — `setTurnInFlight`, `syncActivityIndicator`
 - [ ] `attachment_progress` frame shows a warning note — `handleFrame`
-- [ ] Auto-scroll follows the stream at the bottom and stops when the reader scrolls up — `maybeScrollToBottom`, `onMessagesScroll`, `stopFollowingStream`
-- [ ] "Jump to latest" button — `#chat-jump-latest`, `syncJumpToLatest`
+- [x] Auto-scroll follows the stream at the bottom and stops when the reader scrolls up — `maybeScrollToBottom`, `onMessagesScroll`, `stopFollowingStream`
+- [x] "Jump to latest" button — `#chat-jump-latest`, `syncJumpToLatest`
 - [ ] A card waiting on the reader is scrolled into view — `revealWaitingCard`
 
 ### WebSocket
 
-- [ ] Ticket from `POST /api/chat/sessions/{id}/ticket`, then connect — `openSession`
+- [x] Ticket from `POST /api/chat/sessions/{id}/ticket`, then connect — `openSession`
 - [ ] Composer focus prewarms the session — `prewarmSession`
-- [ ] Heartbeat ping every 20 s; stalled socket dropped after 45 s (90 s unconfirmed); idle pongs during a turn drop it — `_armWsHeartbeat`
-- [ ] Replay by `seq` with duplicate frames dropped; approval and question frames exempt — `handleFrame`, `lastSeenSeqByChat`, `REPLAYABLE_FRAME_TYPES`
-- [ ] `full_refresh` reloads history and redraws unsent messages — `handleFrame`
-- [ ] Silent background reconnect, exponential backoff, 3 attempts, then "Could not get back to this conversation. Send your message again, or reload the page." — `_scheduleWsReconnect`, `WS_RECONNECT_FAILED_COPY`
-- [ ] Close 4404 / 4409: no retry, same failure copy — `wsCloseAction`, `WS_CLOSE_REJECTED`
-- [ ] Close 4512: no retry, undelivered messages restored — `WS_CLOSE_SHUTTING_DOWN`
-- [ ] Close 1013 quiesce: "Finishing the interrupted answer…" / "Reconnecting to the server that runs this conversation…", retried, then given up — `_scheduleQuiesceRetry`, `_giveUpOnQuiesce`, `QUIESCE_COPY`
-- [ ] Close 1000: no reconnect — `wsCloseAction`
-- [ ] `ready` / `runner_ready` clear the status and correct the guessed turn state — `handleFrame`
-- [ ] `session_plugins_changed`: read-only conversation, composer paused, warning, no reconnect — `_markSessionReadOnly`, `_requireResumableSession`
+- [x] Heartbeat ping every 20 s; stalled socket dropped after 45 s (90 s unconfirmed); idle pongs during a turn drop it — `_armWsHeartbeat`
+- [x] Replay by `seq` with duplicate frames dropped; approval and question frames exempt — `handleFrame`, `lastSeenSeqByChat`, `REPLAYABLE_FRAME_TYPES`
+- [x] `full_refresh` reloads history and redraws unsent messages — `handleFrame`
+- [x] Silent background reconnect, exponential backoff, 3 attempts, then "Could not get back to this conversation. Send your message again, or reload the page." — `_scheduleWsReconnect`, `WS_RECONNECT_FAILED_COPY`
+- [x] Close 4404 / 4409: no retry, same failure copy — `wsCloseAction`, `WS_CLOSE_REJECTED`
+- [x] Close 4512: no retry, undelivered messages restored — `WS_CLOSE_SHUTTING_DOWN`
+- [x] Close 1013 quiesce: "Finishing the interrupted answer…" / "Reconnecting to the server that runs this conversation…", retried, then given up — `_scheduleQuiesceRetry`, `_giveUpOnQuiesce`, `QUIESCE_COPY`
+- [x] Close 1000: no reconnect — `wsCloseAction`
+- [x] `ready` / `runner_ready` clear the status and correct the guessed turn state — `handleFrame`
+- [x] `session_plugins_changed`: read-only conversation, composer paused, warning, no reconnect — `_markSessionReadOnly`, `_requireResumableSession`
 - [ ] `agent_access` error: "You no longer have access to this agent, so it cannot answer here.", no reconnect — `handleFrame`, `_agentAccessRevoked`
 - [ ] 401: "Your session expired — taking you to sign in…", then `/login?next=` — `handleExpiredSession`
 - [ ] 403: view-as read-only copy, "This agent is paused.", "This agent is paused: its owner's account is deactivated.", no chat access — `handleExpiredSession`
@@ -125,44 +125,44 @@ mount or absorb them.
 
 ### Send
 
-- [ ] Enter sends, Shift+Enter adds a line — `#chat-input` keydown
-- [ ] Composer grows with its text — `autosizeComposer`
-- [ ] Placeholder "Ask a question…" (admin setup: "Ask how to get {brand} set up…") — `#chat-input`
-- [ ] `user_msg` carries `client_msg_id`; message echoed immediately — `submitUserMessage`, `_newSubmitId`
-- [ ] First send on the empty state creates the conversation — `newChat`, `ensureWsReady`
+- [x] Enter sends, Shift+Enter adds a line — `#chat-input` keydown
+- [x] Composer grows with its text — `autosizeComposer`
+- [x] Placeholder "Ask a question…" (admin setup: "Ask how to get {brand} set up…") — `#chat-input` (admin setup placeholder not yet)
+- [x] `user_msg` carries `client_msg_id`; message echoed immediately — `submitUserMessage`, `_newSubmitId`
+- [x] First send on the empty state creates the conversation — `newChat`, `ensureWsReady`
 - [ ] Session-create errors in readable copy — `chatErrorCopy`, `startNewChatFromGesture`
-- [ ] `user_message_ack` settles the message — `_stampSubmittedMessage`, `_settlePendingSubmit`
-- [ ] `user_message_nack` handled — `_handleUserMessageNack`
-- [ ] Undelivered message marked "Not sent" with Resend and Discard — `_markUnsent`, `_resendUnsentSubmit`, `_discardUnsentSubmit`
+- [x] `user_message_ack` settles the message — `_stampSubmittedMessage`, `_settlePendingSubmit`
+- [x] `user_message_nack` handled — `_handleUserMessageNack`
+- [x] Undelivered message marked "Not sent" with Resend and Discard — `_markUnsent`, `_resendUnsentSubmit`, `_discardUnsentSubmit`
 - [ ] Notices "Your last message did not reach Agnes…" / "Your message was saved, but {brand} did not receive it…" — `SAY.undeliveredSubmit`, `SAY.undeliveredSubmitPersisted`
-- [ ] Undelivered text restored into the composer — `_restoreUndeliveredSubmits`
+- [x] Undelivered text restored into the composer — `_restoreUndeliveredSubmits`
 - [ ] Pending messages survive a reload and are reconciled with the rows — `_persistPendingSubmits`, `_reconcilePendingSubmitsAfterReload`, `_redrawUnsentSubmits`
 - [ ] Failed submit: "Your question is back in the box." — `_submitFailureNotice`
 - [ ] Refused artifact or selection submit returns text and chips to the composer — `_takeBackRefusedArtifacts`, `_restoreRefusedSubmit`
 - [ ] Draft and attachments kept across a sign-in redirect — `_stashDraftForSignIn`
 - [ ] Paused agent blocks sending, placeholder "This agent is paused" — `_paintPausedComposer`, `_agentPaused`
-- [ ] Up/Down recall this chat's sent messages (Up at caret start or while browsing; Down back to the draft) — `#chat-input` keydown, `_promptHistory`
+- [x] Up/Down recall this chat's sent messages (Up at caret start or while browsing; Down back to the draft) — `#chat-input` keydown, `_promptHistory`
 - [ ] Composer draft saved per conversation and moved to a new conversation — `_saveComposerDraft`, `_moveComposerDraft`, `_switchComposerDraft`, `_claimComposerDraft`
 - [ ] Escape blurs the composer; then N starts a new chat and / focuses the composer — `_shortcutContextAllows`, document keydown
 
 ### Stop
 
-- [ ] Send button turns into Stop while a turn runs — `#cancel-btn`, `setTurnInFlight`
-- [ ] Stop over the socket (`cancel`) or `POST …/turns/cancel` for a durable turn, with fallback — `requestStop`, `chooseStopTransport`, `_sendSocketCancel`, `_stopRunningTurnOverHttp`
+- [x] Send button turns into Stop while a turn runs — `#cancel-btn`, `setTurnInFlight`
+- [x] Stop over the socket (`cancel`) or `POST …/turns/cancel` for a durable turn, with fallback — `requestStop`, `chooseStopTransport`, `_sendSocketCancel`, `_stopRunningTurnOverHttp` (socket cancel; POST fallback after 5 s or on no_runner/turn_changed)
 - [ ] Stop progress: "Stop requested — waiting for confirmation", "Stopped", "Stopped — the answer had already finished", "Stop not confirmed — the answer may still be running", "Stop sent — reload to see where the answer ended", "Nothing is running to stop" — `createStopLine`, `STOP_COPY`
 - [ ] Stop confirmation polled — `_pollStopConfirmation`
 - [ ] "Could not send Stop — try again" — `requestStop`
-- [ ] `cancelled` frame: "This answer was stopped." — `handleFrame`
+- [x] `cancelled` frame: "This answer was stopped." — `handleFrame`
 
 ### Notes, errors, banners
 
-- [ ] System notes with tone (info, warn, error), optional action button and "Technical details" — `renderSystemNote`, island `transcript-items/Notice.tsx`
-- [ ] Error copy by kind: conversation cap, monthly budget, sender throttle, model busy, workspace restarting, run budget, rate limited (with retry-after), turn paused, no access, view-as read-only, server fault — `chatErrorCopy`, `chatErrorTone`, `chatErrorDetail`, `SAY`
-- [ ] Continue button on a resumable `human_input_timeout` / `turn_paused` stop — `handleFrame` (`canResume`)
+- [x] System notes with tone (info, warn, error), optional action button and "Technical details" — `renderSystemNote`, island `transcript-items/Notice.tsx`
+- [x] Error copy by kind: conversation cap, monthly budget, sender throttle, model busy, workspace restarting, run budget, rate limited (with retry-after), turn paused, no access, view-as read-only, server fault — `chatErrorCopy`, `chatErrorTone`, `chatErrorDetail`, `SAY`
+- [x] Continue button on a resumable `human_input_timeout` / `turn_paused` stop — `handleFrame` (`canResume`)
 - [ ] An earlier "pick up" action is retired once a new message lands — `_retireNoteAction`
-- [ ] `confirmation_required`: "Stopped early: this turn hit its tool-call budget (N). Send a message to continue where it left off." and status "Tool budget reached." — `handleFrame`
+- [x] `confirmation_required`: "Stopped early: this turn hit its tool-call budget (N). Send a message to continue where it left off." and status "Tool budget reached." — `handleFrame` (no status line yet)
 - [ ] `done`: conversation added to the history list if missing; files drawer told the turn ended — `handleFrame` (`agnes:turn-end`)
-- [ ] `session_renamed` updates the header title and the history row live — `applySessionRename`
+- [x] `session_renamed` updates the header title and the history row live — `applySessionRename` (header only; the history list is slice 6)
 - [ ] Passthrough tools warning "Passthrough tools, checked at run start", dismissible, remembered per conversation — `#chat-tools-note`, `_renderToolsNote`, `_rememberToolsNoteDismissed`
 
 ## Slice 2 — composer extras
