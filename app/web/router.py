@@ -30,7 +30,7 @@ from app.auth.access import is_user_admin, require_admin
 from src.request_memo import memoized
 from app.auth.dependencies import _get_db, get_current_user, get_optional_user
 from app.auth.read_scope import get_read_scope
-from app.auth.super_admin import guard_protected_account, require_transcript_access
+from app.auth.super_admin import guard_protected_account, require_audit_log_access, require_transcript_access
 from app.instance_config import (
     feature_enabled,
     get_agent_profiles_enabled,
@@ -5328,7 +5328,7 @@ async def activity_center_redirect():
 @router.get("/admin/activity", response_class=HTMLResponse)
 async def admin_activity(
     request: Request,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_audit_log_access),
 ):
     """Unified observability page — KPI cards, faceted filter bar, full
     audit_log table with sort/search/saved-views. All data loads
@@ -8697,7 +8697,7 @@ async def admin_telemetry_page(
 @router.get("/admin/sessions", response_class=HTMLResponse)
 async def admin_sessions_page(
     request: Request,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_transcript_access),
 ):
     """Global Sessions browser — every collected session JSONL across all
     users. The list page is a shell; data loads client-side via
@@ -8710,7 +8710,7 @@ async def admin_sessions_page(
 @router.get("/admin/session-analysis", response_class=HTMLResponse)
 async def admin_session_analysis_page(
     request: Request,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_transcript_access),
 ):
     """Aggregate view of conversation facets — task categories, failure
     types, sentiment, by-corpus split. A shell; data loads client-side from
@@ -8768,7 +8768,7 @@ async def admin_session_detail(
     request: Request,
     username: str,
     session_file: str,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_transcript_access),
 ):
     """Session transcript viewer. Username + session_file are revalidated by
     the API route (regex + path-escape guard) when /transcript is fetched;
