@@ -1057,8 +1057,8 @@ sample identically — see the table below.
 
 | Series | Kind | Labels (beyond `role`/`replica`) | Scope | Correct cross-replica aggregation |
 |---|---|---|---|---|
-| `agnes_http_requests_total` | Counter | `method`, `path_template`, `status` | Per-replica | `sum() by (...)` — additive. |
-| `agnes_http_request_duration_seconds` | Histogram | `method`, `path_template` | Per-replica | `sum() by (...)` (rate/histogram_quantile as usual) — additive. |
+| `agnes_http_requests_total` | Counter | `method`, `path_template`, `status` | Per-replica | `sum() by (...)` — additive. Shipped to Datadog as `agnes.http.requests.count`, without `replica`. |
+| `agnes_http_request_duration_seconds` | Histogram | `method`, `path_template` | Per-replica | `sum() by (...)` (rate/histogram_quantile as usual) — additive. Shipped to Datadog as the `agnes.http.request.duration` distribution. |
 | `agnes_jobs_queued` | Gauge | `kind` | **Global.** Sampled at scrape time from the shared job queue — every replica reports the same value each scrape. | `max() by (kind)` — `sum()` N-counts the true depth by however many replicas were scraped. |
 | `agnes_jobs_queued_capped` | Gauge | — | **Global.** 1 if the last scrape hit the bounded-scan cap (see the metric's own help text), else 0. | `max() by (...)` — same reasoning as above. |
 | `agnes_jobs_oldest_queued_age_seconds` | Gauge | `kind` | **Global.** `now - min(created_at)` by kind, sampled at scrape time from the SAME bounded scan `agnes_jobs_queued` uses (no second DB hit) — every replica reports the same value each scrape. When `agnes_jobs_queued_capped=1`, the scan (ordered `created_at DESC`) may have scanned the true oldest row(s) out of its window, so this value can UNDERSTATE the real oldest-queued age — uncapped, it's exact. Absent for a kind with no queued jobs (same as `agnes_jobs_queued`). | `max() by (kind)` — same reasoning as `agnes_jobs_queued`; never `sum()`, which is meaningless for an age value and N-counts the same reading by however many replicas were scraped. |
@@ -1107,14 +1107,27 @@ Terraform change or VM recreate; without an agent the label is inert. The
 agent reaches the container over the compose `default` network
 (`%%host_agnes_default%%`, i.e. a compose project named `agnes`, as on every
 module VM under `/opt/agnes`), so no host port is needed behind Caddy. It keeps
-only the chat start-latency histograms, as `agnes.chat.first_token_seconds` and
-`agnes.chat.model_start_seconds` distributions plus their `.sum` and `.count`:
-`sum / count` is the exact mean, while percentiles are only as accurate as the
-bucket a value falls in, because the agent places each bucket's samples at
-about the bucket's lower bound. The Prometheus `role` label is renamed to
-`process_role` so it does not collide with the module's `role` (prod/dev) host
-tag. Every other series stays local, because per-route HTTP histograms would
-each become billable custom metrics. Per-turn values (to the millisecond, for
+two groups of series, each its own check instance in the label:
+
+- the chat start-latency histograms, as `agnes.chat.first_token_seconds` and
+  `agnes.chat.model_start_seconds` distributions plus their `.sum` and `.count`:
+  `sum / count` is the exact mean, while percentiles are only as accurate as
+  the bucket a value falls in, because the agent places each bucket's samples
+  at about the bucket's lower bound;
+- the HTTP request series, as the `agnes.http.request.duration` distribution
+  (tags `method`, `path_template`, `process_role`) and the
+  `agnes.http.requests.count` count (the same plus `status`). `path_template`
+  is the matched route template, so a dashboard reads latency and errors per
+  endpoint. Without `.sum` and `.count`: the distribution's own `avg`, `max`,
+  `sum` and `count` are bucket approximations, which is what an endpoint
+  dashboard needs, and each extra series is a billable custom metric (about
+  200 route-and-method combinations and 230 with status on a busy instance).
+  The `replica` label is dropped; every module VM runs one app process.
+
+The Prometheus `role` label is renamed to `process_role` so it does not collide
+with the module's `role` (prod/dev) host tag. Every other series stays local.
+Percentiles of a distribution are queryable only once they are enabled on the
+metric in Datadog, which none of these is. Per-turn values (to the millisecond, for
 every turn that produced a token) come from the `chat_turn_start_latency` log
 line above, which reaches Datadog with the container logs. See
 [`DEPLOYMENT.md`](DEPLOYMENT.md) → *Host monitoring with Datadog*.
