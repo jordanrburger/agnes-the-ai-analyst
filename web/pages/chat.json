@@ -1,7 +1,7 @@
 {
   "path": "/chat",
   "status": {
-    "state": "building",
+    "state": "staged",
     "pr": 5245
   },
   "route": {
