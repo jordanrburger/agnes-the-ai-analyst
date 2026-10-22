@@ -88,4 +88,5 @@
   } else {
     hydrate();
   }
+  window.setInterval(function () { hydrate(); }, 60000);
 })();
