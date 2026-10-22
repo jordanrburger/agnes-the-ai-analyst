@@ -111,6 +111,11 @@ chat_id, linked_at; one account per chat). The bot needs the Postgres backend
 `POST /api/telegram/verify` lives on the coordination backend
 (`telegram-pair:attempts:<user_id>`, 5 attempts per 10 minutes).
 
+Script commands and the socket send API identify a user by OS username. The
+bot maps it to the linked account's email with `telegram.domain_suffix`
+(`alice` <-> `alice@<suffix>`); without a suffix the username is the full
+email, which `runner.py` refuses, so set the suffix where scripts are used.
+
 Bot service logs go to stdout (captured by Docker / journald). Tail with
 `docker compose logs -f telegram-bot` (or `journalctl -u notify-bot -f` on
 systemd hosts). The bot no longer writes to `/data/notifications/bot.log`.
