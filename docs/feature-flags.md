@@ -401,7 +401,7 @@ turns on only when it has agreed, as with `product_events`, so its default must
 never be flipped to on and the "Done" step of the lifecycle above does not
 apply to it. Its row is in the table above. What the tables hold and how they
 differ from the other exports:
-[`observability.md`](observability.md#maintainer-ops-tables--aggregate-operating-numbers-pulled-by-the-operator).
+[`observability.md`](observability.md#maintainer-ops-tables--operating-numbers-pulled-by-the-operator).
 Who may read them: [`RBAC.md`](RBAC.md#maintainer-ops-tables-the-agnes-ops-package).
 The operator's one-time setup:
 [`runbooks/maintainer-ops-service-account.md`](runbooks/maintainer-ops-service-account.md).

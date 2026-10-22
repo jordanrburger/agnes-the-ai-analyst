@@ -63,7 +63,7 @@ organization*, not *mutually hostile parties*.
 |---|---|---|
 | **Operator** | Everything | Controls the host, the DB, the keys, the reverse proxy. Fully trusted by construction. The operator is whoever runs the host: the organization itself on its own infrastructure, or the company that hosts the instance for it. |
 | **Org admin** | Reading and administering organization data | God-mode by design (see below). Actions are audited, not consent-gated. |
-| **Maintainer** | Reading a few tables of aggregate operating numbers | A service account in the seeded `Maintainer` group, held by the operator and never an admin. The group is seeded with a grant on the `agnes-ops` data package when the `maintainer_ops` switch is on (default off). The tables are totals per day with no account ids and no message text; on an instance with one active person a day's totals are that person's numbers. See [Maintainer access](#maintainer-access). |
+| **Maintainer** | Reading the `agnes_ops_*` tables of operating numbers | A service account in the seeded `Maintainer` group, held by the operator and never an admin. The group is seeded with a grant on the `agnes-ops` data package when the `maintainer_ops` switch is on (default off). The tables are mostly totals per day, plus a few lists of recent calls and sessions with opaque ids, and never an account id or message text; on an instance with one active person a day's totals are that person's numbers. See [Maintainer access](#maintainer-access). |
 | **Authenticated user** | Their own grants | Bounded by RBAC; cannot self-elevate through the API. |
 | **The agent / its sandbox** | **Nothing** | The agent never makes authorization decisions. The server re-derives authority on every request. |
 | **Content the agent reads** | **Nothing** | Query results, connector data, skills, files, messages — all untrusted input. |
@@ -290,21 +290,26 @@ operator an admin account. It sits behind a switch (`maintainer_ops`, an
 `instance.yaml` key an admin edits in `/admin/server-config`), off by default;
 turning it on applies after a restart and turning it off applies at once.
 
-- **What is read.** A handful of tables, the `agnes-ops` data package
-  (`agnes_ops_*`): LLM spend and errors, session outcomes, tool and action
-  counts, extraction runs, issue counts, active people and counts of people.
-  They are totals per day, so they carry no account, session or correlation
-  id, no path, no IP and no column holding a prompt, message, title, body or
-  query text. Short labels (tool, origin, model, action names) pass a filter
-  that accepts any short identifier-like text and some are client-reported, so
-  they are not guaranteed free of names. **On an instance with one active
-  person, a day's totals are that person's numbers.** They are never in the
-  `agnes-usage` package, never sent to a laptop by `agnes pull`, and chat and
-  agent sessions are refused them.
-- **Who reads it.** A service account that the operator holds, a member of the
-  seeded `Maintainer` group, authenticating with a bearer token over the same
+- **What is read.** The `agnes-ops` data package (`agnes_ops_*`): LLM spend
+  and errors, session outcomes, tool and action counts, extraction runs, issue
+  counts, counts of people, the outcomes of analysed conversations and the
+  health of the company-memory loop. Most tables are totals per day; a few list
+  the most recent calls, failures and sessions, one row each, with opaque
+  trace, span, session, correlation and job ids. No table has an account id, an
+  e-mail address, a path, an IP or a column holding a prompt, message, title,
+  body or query text, and the memory tables are organisation-wide only, never a
+  person's own. Opaque ids can be matched against logs the operator holds, so
+  they are not unlinkable. Short labels (tool, origin, model, action names) pass
+  a filter that accepts any short identifier-like text and some are
+  client-reported, so they are not guaranteed free of names. **On an instance
+  with one active person, a day's totals are that person's numbers.** The
+  tables are never in the `agnes-usage` package, never sent to a laptop by
+  `agnes pull`, and chat and agent sessions are refused them.
+- **Who reads it.** Normally a service account that the operator holds, a
+  member of the seeded `Maintainer` group, authenticating with a bearer token over the same
   `POST /api/query` every table uses. The group starts with no members; an
-  admin adds the account. The instance never sends these numbers anywhere; they
+  admin adds the account (or a person, who then uses `agnes query` like for any
+  other table). The instance never sends these numbers anywhere; they
   are pulled, and each pull is recorded in the audit log as a query by that
   account.
 - **What it cannot do.** A service account can never join the `Admin` group,

@@ -6,13 +6,14 @@ rotation. An instance run by its own organization needs none of this unless it
 wants an operator-side reader of its own.
 
 What it sets up: a service account the operator uses to pull the
-`agnes_ops_*` tables, which are aggregate operating numbers about how the
-instance runs: totals per day with no account id, no e-mail address and no
-prompt, message, title, body or query text. Short labels pass a filter that
-accepts any short identifier-like text, and on an instance with one active
-person a day's totals are that person's numbers. The instance sends nothing;
-the operator pulls. Background:
-[`observability.md`](../observability.md#maintainer-ops-tables--aggregate-operating-numbers-pulled-by-the-operator),
+`agnes_ops_*` tables, which are operating numbers about how the instance runs:
+mostly totals per day, plus a few lists of recent calls and sessions with
+opaque ids. No account id, e-mail address or prompt, message, title, body or
+query text. Short labels pass a filter that accepts any short identifier-like
+text, opaque ids can be matched against logs the operator holds, and on an
+instance with one active person a day's totals are that person's numbers. The
+instance sends nothing; the operator pulls. Background:
+[`observability.md`](../observability.md#maintainer-ops-tables--operating-numbers-pulled-by-the-operator),
 [`RBAC.md`](../RBAC.md#maintainer-ops-tables-the-agnes-ops-package).
 
 ## Before you start

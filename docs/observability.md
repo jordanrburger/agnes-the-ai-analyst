@@ -1605,40 +1605,45 @@ covered by this sweep: that table has no single "last changed" timestamp
 column to sweep on, only separate `created_at`/`activated_at`/`archived_at`
 markers for each lifecycle step.
 
-## Maintainer ops tables — aggregate operating numbers, pulled by the operator
+## Maintainer ops tables — operating numbers, pulled by the operator
 
-An instance can expose a few tables of aggregate operating numbers about how it
-runs, so whoever operates the host can see whether it is healthy without an
-admin account and without reading its conversations, files or documents. They are the
-`agnes_ops_*` tables of the seeded `agnes-ops` data package, granted to the
+An instance can expose a set of `agnes_ops_*` tables of operating numbers about
+how it runs, so whoever operates the host can see whether it is healthy without
+an admin account and without reading its conversations, files or documents.
+They are the tables of the seeded `agnes-ops` data package, granted to the
 seeded `Maintainer` group, and they exist behind the `maintainer_ops` switch
-(`features.maintainer_ops`, off by default, turning it on applies after a restart
-and turning it off applies at once, Postgres only; [`feature-flags.md`](feature-flags.md#maintainer_ops)). Off, nothing
-can query them, admins included.
+(`features.maintainer_ops`, off by default, turning it on applies after a
+restart and turning it off applies at once, Postgres only;
+[`feature-flags.md`](feature-flags.md#maintainer_ops)). Off, nothing can query
+them, admins included. Column lists are in the table descriptions (`agnes
+catalog`, `agnes schema <table>`) and in `connectors/internal/access.py`.
 
-| Table | One row per | Holds |
+| Family | Tables | What they hold |
 |---|---|---|
-| `agnes_ops_llm_daily` | day, workload, purpose, model, status, error type | LLM calls, tokens, USD cost, latency percentiles |
-| `agnes_ops_sessions_daily` | day, origin, model | session counts, prompts, tool calls and errors, MCP calls, tokens |
-| `agnes_ops_actions_daily` | day, action, result, client kind, MCP target | audited-action counts, distinct people, p95 duration |
-| `agnes_ops_active_users_daily` | day, client kind | distinct active people and the action count |
-| `agnes_ops_mcp_errors_daily` | day, event type, tool, source | tool, skill, sub-agent and MCP event counts and errors |
-| `agnes_ops_extraction_runs_daily` | day, status, phase | extraction run counts |
-| `agnes_ops_issues_daily` | day, status, surface, triage category | reported-issue counts |
-| `agnes_ops_users_summary` | the instance | counts of people (human accounts: active, admins, new, pulled recently) and one total of all accounts |
+| Daily totals | `llm_daily`, `sessions_daily`, `actions_daily`, `active_users_daily`, `mcp_errors_daily`, `extraction_runs_daily`, `issues_daily` | one row per UTC day (last 90 days) and a few labelled dimensions: LLM calls, tokens, USD cost and latency percentiles; session, tool and MCP counts; audited-action counts with distinct people; extraction and issue counts |
+| People | `users_summary` | one row: counts of people (human accounts: active, admins, new, pulled recently) and one total of all accounts |
+| Recent lists | `llm_errors_recent`, `llm_calls_recent`, `audit_errors_recent`, `sessions_recent` | the most recent calls, failures and sessions, one row each, with opaque trace, span, session, correlation and job ids; no account, prompt or response |
+| Analysed conversations | `facets_daily`, `facets_by_category`, `facets_by_failure_type`, `facets_by_sentiment`, `facets_by_source` | counts of conversations session analysis has analysed over the last 30 days, by task category, failure type, sentiment and source; no conversation text |
+| Company memory | `signal_counts`, `signals_recent`, `proposals_recent`, `memory_items_recent`, `memory_checks_active`, `memory_jobs_daily`, `memory_signals_daily`, `memory_judgement_daily`, `memory_proposals_daily`, `memory_captures_daily`, `memory_capture_status_daily`, `memory_delivered_daily`, `memory_health` | the memory loop's counts, statuses and health, for organisation-wide memory only; a person's own memory and agent notebooks are excluded, and no note text is carried |
 
-Each is an aggregate over every user, over the last 90 UTC days: totals per
-day with no account, session or correlation id, no path, no IP and no column
-holding a prompt, message, title, body or query text, and not scoped to the
-caller, so the package grant decides who reads it. Small cells are real: on an
-instance with one active person, a day's totals are that person's numbers.
-Every text column passes a label filter that accepts any short identifier-like
-text and turns anything else into `other`, and some labels (tool, origin,
-model) are reported by clients, so a label is not guaranteed free of names; calls made for a person's own
-memory fold into one `personal_memory` purpose; "people" are accounts of kind
-human, so service accounts are not counted as people. They are server-side only
-(`agnes pull` never carries them), they are not members of `agnes-usage`, and a
-chat or agent session is refused them.
+Not available to a Maintainer: the memory embeddings status, the memory check
+budget and queue state, and per-topic impact attribution.
+
+Every table is an aggregate or a list with no account id, e-mail address, path
+or IP and no column holding a prompt, message, title, body or query text, and
+none is scoped to the caller, so the package grant decides who reads it. That
+is not the same as unlinkable. The opaque ids in the recent lists can be matched
+against logs the operator holds, small cells are real (on an instance with one
+active person, a day's totals are that person's numbers), and every text column
+passes a label filter that accepts any short identifier-like text and turns
+anything else into `other`, with some labels (tool, origin, model) reported by
+clients, so a label is not guaranteed free of names. Calls made for a person's
+own memory fold into one `personal_memory` purpose or are left out of the
+lists; "people" are accounts of kind human, so service accounts are not counted
+as people. The tables are server-side only (`agnes pull` never carries them),
+they are not members of `agnes-usage`, and a chat or agent session is refused
+them. The reader is normally the operator's service account; a person an admin
+adds to `Maintainer` uses `agnes query` like for any other table.
 
 How this differs from the other ways numbers leave the instance:
 
@@ -1647,7 +1652,7 @@ How this differs from the other ways numbers leave the instance:
 | Product events (`product_events`) | pushed by the worker to a receiver an admin enters | one metadata line per action; the person is a hashed id and an e-mail domain, or absent with `include_person: false` | off |
 | OTLP traces | pushed to a collector the operator sets | one span per LLM completion; text only under the content policy above | off |
 | Conversation corpus export | pulled by an admin, or pushed by the worker to an endpoint set in `instance.yaml` | conversation content, under the content policy above | the push is off; the pull is admin-only |
-| Maintainer ops tables (`maintainer_ops`) | **pulled** by the operator's service account over `POST /api/query` | aggregate operating numbers per day; no account ids, no message text | off |
+| Maintainer ops tables (`maintainer_ops`) | **pulled** by the operator's service account over `POST /api/query` | operating numbers: daily totals and a few recent lists with opaque ids; no account ids, no message text | off |
 
 The instance sends nothing for this feature and opens no connection of its
 own, so there is no endpoint to configure and no row in the instance's
