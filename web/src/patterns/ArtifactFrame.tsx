@@ -1,0 +1,132 @@
+import { Button } from '@keboola/design'
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { ArtifactCover } from './ArtifactCover'
+import './ArtifactFrame.css'
+
+export const EMBED_GATE_MESSAGE = 'agnes-artifact-embed-gate'
+
+export type ArtifactFrameState = 'loading' | 'ready' | 'blocked' | 'failed'
+
+export interface ArtifactFrameProps {
+  title: string
+  seed: string
+  load: () => Promise<string | null>
+  loadKey: string
+  openHref?: string | null
+  note?: ReactNode
+  className?: string
+  style?: CSSProperties
+  onState?: (state: ArtifactFrameState) => void
+}
+
+const REVEAL_DELAY_MS = 150
+
+export function ArtifactFrame({
+  title,
+  seed,
+  load,
+  loadKey,
+  openHref,
+  note,
+  className,
+  style,
+  onState,
+}: ArtifactFrameProps) {
+  const frame = useRef<HTMLIFrameElement | null>(null)
+  const [src, setSrc] = useState<string | null>(null)
+  const [state, setState] = useState<ArtifactFrameState>('loading')
+  const [reason, setReason] = useState<'sign_in' | 'password'>('sign_in')
+  const loadRef = useRef(load)
+  loadRef.current = load
+  const onStateRef = useRef(onState)
+  onStateRef.current = onState
+
+  useEffect(() => {
+    onStateRef.current?.(state)
+  }, [state])
+
+  useEffect(() => {
+    let cancelled = false
+    setSrc(null)
+    setState('loading')
+    loadRef
+      .current()
+      .then((next) => {
+        if (cancelled) return
+        if (next) setSrc(next)
+        else setState('failed')
+      })
+      .catch(() => {
+        if (!cancelled) setState('failed')
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [loadKey])
+
+  useEffect(() => {
+    if (!src) return
+    const onMessage = (event: MessageEvent) => {
+      if (event.source !== frame.current?.contentWindow) return
+      const data = event.data as { type?: string; reason?: string } | null
+      if (data?.type !== EMBED_GATE_MESSAGE) return
+      setReason(data.reason === 'password' ? 'password' : 'sign_in')
+      setState('blocked')
+    }
+    window.addEventListener('message', onMessage)
+    return () => window.removeEventListener('message', onMessage)
+  }, [src])
+
+  const shown = state === 'ready'
+  const stopped = state === 'blocked' || state === 'failed'
+  return (
+    <div
+      className={['artifact-frame', className].filter(Boolean).join(' ')}
+      data-state={state}
+      style={style}
+    >
+      {src && !stopped && (
+        <iframe
+          ref={frame}
+          key={src}
+          src={src}
+          title={title}
+          className="artifact-frame__doc"
+          sandbox="allow-scripts"
+          referrerPolicy="no-referrer"
+          data-shown={shown || undefined}
+          onLoad={() =>
+            window.setTimeout(
+              () => setState((s) => (s === 'loading' ? 'ready' : s)),
+              REVEAL_DELAY_MS,
+            )
+          }
+        />
+      )}
+      {!shown && (
+        <div className="artifact-frame__cover" aria-hidden={!stopped || undefined}>
+          <ArtifactCover title={title} kind="page" seed={seed} />
+        </div>
+      )}
+      {stopped && (
+        <div className="artifact-frame__stop" role="status">
+          <p className="artifact-frame__stop-text">
+            {state === 'failed'
+              ? 'The preview couldn’t load here.'
+              : reason === 'password'
+                ? 'It’s password-protected. Open it once to unlock it, then the preview shows here.'
+                : 'Open it once to sign in on the reader, then the preview shows here.'}
+          </p>
+          {openHref && (
+            <Button variant="secondary" size="small" asChild>
+              <a href={openHref} target="_blank" rel="noopener noreferrer">
+                Open
+              </a>
+            </Button>
+          )}
+        </div>
+      )}
+      {note && shown && <div className="artifact-frame__note">{note}</div>}
+    </div>
+  )
+}

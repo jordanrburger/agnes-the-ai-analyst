@@ -214,24 +214,7 @@ function TitleLine({
   showFlags?: boolean
 }) {
   const flags = showFlags ? rowFlags(row, ctx.me) : []
-  const opens = readerUrl(row)
-  const link = opens
-    ? {
-        href: opens,
-        target: '_blank',
-        rel: 'noopener noreferrer',
-        onClick: toggleWhileSelecting(row, ctx),
-      }
-    : {
-        href: ctx.detailsHref(row),
-        onClick: (event: MouseEvent<HTMLAnchorElement>) => {
-          if (!isPlainClick(event)) return
-          if (ctx.checked.size > 0) {
-            event.preventDefault()
-            toggleCheck(row, ctx)
-          }
-        },
-      }
+  const link = { href: ctx.detailsHref(row), onClick: toggleWhileSelecting(row, ctx) }
   return (
     <div className="tw:flex tw:min-w-0 tw:items-center tw:gap-2">
       {lead}
@@ -247,7 +230,6 @@ function TitleLine({
         title={row.title || undefined}
       >
         {row.title || 'Untitled artifact'}
-        {opens && <span className="tw:sr-only"> (opens in a new tab)</span>}
       </a>
 
       {flags.length > 0 && (
@@ -488,8 +470,8 @@ export function RowMenu({ row, ctx }: { row: ArtifactRowData; ctx: RowContext })
           </DropdownMenu.Item>
         )}
         <DropdownMenu.Item asChild>
-          <a href={ctx.detailsHref(row)}>
-            {(app ? app.can_edit : canEdit) ? 'Open settings' : 'Open details'}
+          <a href={app ? ctx.detailsHref(row) : ctx.detailsHref(row, 'pd-sheet')}>
+            {app ? (app.can_edit ? 'Open settings' : 'Open details') : 'Settings…'}
           </a>
         </DropdownMenu.Item>
         {(app || row.url) && !trashed && (
@@ -549,24 +531,17 @@ function GridPreview({
   ctx: RowContext
   preview: ReactNode
 }) {
-  const opens = readerUrl(row)
   return (
     <div className="artifact-card__media">
-      {opens ? (
-        <a
-          href={opens}
-          target="_blank"
-          rel="noopener noreferrer"
-          tabIndex={-1}
-          aria-hidden
-          data-row-actions
-          onClick={toggleWhileSelecting(row, ctx)}
-        >
-          {preview}
-        </a>
-      ) : (
-        preview
-      )}
+      <a
+        href={ctx.detailsHref(row)}
+        tabIndex={-1}
+        aria-hidden
+        data-row-actions
+        onClick={toggleWhileSelecting(row, ctx)}
+      >
+        {preview}
+      </a>
       <span className="artifact-card__select">
         <SelectCell row={row} ctx={ctx} />
       </span>

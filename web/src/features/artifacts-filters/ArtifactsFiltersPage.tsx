@@ -42,7 +42,6 @@ import {
 } from './api'
 import {
   ArtifactCard,
-  readerUrl,
   toggleCheck,
   columns,
   ownerName,
@@ -1205,12 +1204,8 @@ export function ArtifactsFiltersPage({
         )}
         onRowActivate={(row) => {
           if (checked.size > 0) return toggleCheck(row, ctx)
-          const url = readerUrl(row)
-          if (url) window.open(url, '_blank', 'noopener,noreferrer')
-          else {
-            rememberScroll()
-            window.location.assign(detailsHref(row))
-          }
+          rememberScroll()
+          window.location.assign(detailsHref(row))
         }}
         footer={footer}
         groups={groupRows(drawn, display.group, me, [...selectedTags, ...tags.map((t) => t.tag)])}

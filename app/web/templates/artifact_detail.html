@@ -107,11 +107,6 @@
   .pd-menu-items__note .btn-link { padding: 0; }
   .pd-comments__scope { margin: 0 0 10px; padding: 8px 12px; font-size: var(--fs-13, 13px); line-height: 1.5; color: var(--ds-text-primary); background: var(--ds-surface-sunken); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn); }
   .pd-comments__scope[hidden] { display: none; }
-  .pd-sections-bar { display: flex; justify-content: flex-end; gap: 4px; margin: 0 0 -6px; }
-  .pd-sections-bar__btn { padding: 2px 8px; border: 0; border-radius: var(--ds-radius-btn); background: none; font: inherit; font-size: var(--fs-12-5, 12.5px); color: var(--ds-text-muted); cursor: pointer; }
-  .pd-sections-bar__btn:hover { color: var(--ds-text-primary); background: var(--ds-surface-sunken); }
-  .pd-sections-bar__btn:focus { outline: none; }
-  .pd-sections-bar__btn:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
   .pd-summary { margin: 0 0 10px; font-size: var(--fs-14, 14px); line-height: 1.55; color: var(--ds-text-primary); white-space: pre-line; }
   .pd-keywords { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; }
   .pd-tags { list-style: none; margin: 0 0 12px; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
@@ -400,6 +395,16 @@
   :root[data-look="next"][data-palette="next"] .pd-ar__row { border-color: transparent; background: var(--ds-surface-dim); }
   :root[data-look="next"][data-palette="next"] :is(.pd-iconbtn, .pd-rowmenu__btn) { border-color: transparent; background: transparent; }
   :root[data-look="next"][data-palette="next"] :is(.pd-iconbtn, .pd-rowmenu__btn):hover { background: var(--ds-state-hover); }
+  .pd-reading:empty { display: none; }
+  .pd-sheet .ds-drawer__panel { width: min(640px, 100vw); }
+  .pd-sheet__body > .detail-main { display: flex; flex-direction: column; gap: 18px; }
+  .pd-sheet__facts { padding: 4px 2px 0; }
+  .pd-sheet__state { min-width: 0; font-size: var(--fs-12-5, 12.5px); color: var(--ds-text-muted); }
+  .pd-sheet__state.is-dirty { color: var(--ds-text-primary); }
+  .pd-sheet__state.is-error { color: var(--ds-accent-danger-ink); }
+  .pd-sheet #pd-save-settings, .pd-sheet #pd-save-readers, .pd-sheet #pd-save-chat,
+  .pd-sheet #pd-access-save, .pd-sheet #pd-access-dirty, .pd-sheet #pd-data-save { display: none; }
+  @media (max-width: 640px) { .pd-sheet__body { padding: 14px 12px; } }
 </style>
 {% endblock %}
 
@@ -502,6 +507,7 @@
       {% if can_owner and pub.status != 'trashed' %}
       <a class="btn btn-secondary btn-sm" href="#pd-access" data-access-jump>Share</a>
       {% endif %}
+      <button type="button" class="btn btn-secondary btn-sm" data-pd-sheet-open>Settings</button>
     </span>
   </div>
 </div>
@@ -542,18 +548,416 @@
      & access section below, and this jumps there (js focuses its picker). #}
   <a class="btn btn-secondary" href="#pd-access" data-access-jump>Share</a>
   {% endif %}
+  <button type="button" class="btn btn-secondary" id="pd-settings-open" data-pd-sheet-open aria-haspopup="dialog" aria-controls="pd-sheet">Settings</button>
 {% endcall %}
 
 <div class="artifact-detail-page" data-pub-id="{{ pub.id }}" data-pub-title="{{ pub.title }}" data-pub-level="{{ level }}"
      data-reader-url="{{ pub.url or '' }}" data-head-version="{{ pub.head_version or '' }}">
-{{ detail.cols_open() }}
-{% if not detail.redesign %}{% set reach_variant = 'section' %}{% include "_artifact_reach.html" %}{% endif %}
-{# Open or fold every section at once; each section remembers the choice
-   exactly as a click on its own title does (js/detail_sections.js). #}
-<div class="pd-sections-bar" role="group" aria-label="All sections">
-  <button type="button" class="pd-sections-bar__btn" data-sections-all="open">Expand all</button>
-  <button type="button" class="pd-sections-bar__btn" data-sections-all="closed">Collapse all</button>
+<div class="detail-main pd-main">
+<div class="pd-reading" data-agnes-island="artifact-reading"></div>
+<script type="application/json" id="pd-reading-boot">{{ reading_boot | tojson }}</script>
+
+
+{% if can_owner and pub.status != 'trashed' %}
+{{ detail.section_open('Access requests', icon='user', id='access-requests', hidden=True) }}
+  <ul class="pd-ar__list" id="pd-ar-list" data-artifact-id="{{ pub.id }}"></ul>
+  <template id="pd-ar-template">
+    <li class="pd-ar__row">
+      <div class="pd-ar__who"><span data-ar-name></span> <span class="pd-ar__email" data-ar-email></span></div>
+      <div class="pd-ar__when" data-ar-when></div>
+      <p class="pd-ar__msg" data-ar-message></p>
+      <div class="pd-ar__actions">
+        <button type="button" class="btn btn-primary btn-sm" data-ar-approve>Approve as Reader</button>
+        <button type="button" class="btn btn-secondary btn-sm" data-ar-decline>Decline</button>
+      </div>
+      <p class="pd-ar__error" data-ar-error hidden></p>
+    </li>
+  </template>
+{{ detail.section_close() }}
+{% endif %}
+
+
+{# ── Comments ────────────────────────────────────────────────────────────
+   Both kinds of comment in one list: passage comments (a quote, left on the
+   review page) and document comments (a whole Markdown reply — typically
+   what someone's assistant sent). Editors mark each addressed in the
+   version that incorporated it, dismiss it, or reopen it; an author may
+   withdraw their own open comment. Filled by JS from `GET …/comments`;
+   bodies render through AgnesIssueMarkdown (createElement only — a comment
+   is another person's text). The write box stays hidden until the API says
+   `may_comment`. #}
+{{ detail.section_open('Comments', icon='chat', id='pd-comments-section', collapse='artifact-comments',
+     status=(threads_open ~ ' open') if threads_open else 'none open') }}
+  {# `data-fold-url` — the door "Incorporate into a new version" opens on an
+     open comment: `/chat?artifact=<share id>` (the "Discuss in Agnes"
+     conversation), to which the panel appends `&comment=<thread id>`. The
+     router stamps it only for an Editor who may start a chat, on an
+     artifact that can still take a version; absent, the panel renders no
+     such button. The sentence itself is built on the chat page from the
+     comment it fetches — no text of the comment ever rides in the URL. #}
+  <div id="pd-comments" data-can-manage="{{ 'true' if can_manage else 'false' }}"
+       data-live-versions="{{ versions | map(attribute='number') | join(',') }}"
+       data-review-url="{{ pub.review_url or '' }}"{% if fold_url %}
+       data-fold-url="{{ fold_url }}"{% endif %}>
+    {# Three audiences, three intros. An Editor sees every thread. Anyone
+       else sees every thread only while "Comments are visible to everyone"
+       is on (`comments_scope == 'all'`); otherwise only their own — and
+       says so up front, not only when the list is empty. Whether they may
+       write at all is `may_comment` (JS re-applies both from the API). #}
+    {% if can_manage %}
+    <p class="pd-note">Readers comment on passages on the review page, or send a document comment
+      (often from their assistant). Fold them into a new version, then mark each addressed in that version.{% if fold_url %}
+      <em>Incorporate into a new version</em> opens a chat about this artifact with that request ready to send — the version and the status change are yours to approve there.{% endif %}{% if not pub.comments_visible %}
+      Comments are private to their authors: only Editors see every comment.{% endif %}</p>
+    {% else %}
+    <p class="pd-comments__scope" data-pd-comment-scope-own{% if comments_scope != 'own' %} hidden{% endif %}>Only Editors see every comment here; you see your own.</p>
+    <p class="pd-note"><span data-pd-comment-scope-all{% if comments_scope == 'own' %} hidden{% endif %}>Comments from everyone who works on this artifact.</span>
+      <span data-pd-comment-invite{% if not may_comment %} hidden{% endif %}>Comment on a passage on the review
+      page, or write a document comment below — your notes or a complete suggested text, in Markdown.</span>
+      <span data-pd-comment-closed{% if may_comment %} hidden{% endif %}>{% if pub.status == 'trashed' %}This artifact is in the trash, so it takes no new comments.{% else %}Your access lets you read this artifact but not comment on it.{% endif %}</span>
+      Only Editors publish new versions.</p>
+    {% endif %}
+    <div class="pd-form-row pd-comments__filter">
+      {{ ds.drawer_select(id='pd-comments-status', label='Show', selected='open', options=[
+           {'value': 'open', 'label': 'Open'},
+           {'value': 'addressed', 'label': 'Addressed'},
+           {'value': 'dismissed', 'label': 'Dismissed'},
+           {'value': '', 'label': 'All'},
+         ]) }}
+      <span class="pd-comments__counts" id="pd-comments-counts"></span>
+    </div>
+    <p class="pd-err" id="pd-comments-err" hidden></p>
+    <ul class="pd-comments__list" id="pd-comments-list"><li class="pd-note">Loading…</li></ul>
+    {% if pub.status != 'trashed' %}
+    <div class="pd-comments__send" id="pd-comments-send" hidden>
+      <h4 class="pd-comments__heading">Write a document comment</h4>
+      {{ ds.drawer_field(id='pd-comments-title', label='Title', placeholder='Positioning — round 1', optional=True, attrs='maxlength="200"') }}
+      {{ ds.drawer_field(id='pd-comments-body', label='Comment (Markdown)', type='textarea',
+                         placeholder='Your notes, or a complete suggested text — Markdown headings and lists welcome', attrs='rows="8" maxlength="204800"') }}
+      <div class="pd-form-row">
+        {{ ds.button('Post comment', variant='primary', size='sm', id='pd-comments-submit') }}
+        <span class="pd-note pd-comments__about">About v{{ pub.head_version or '—' }} (the current head).</span>
+      </div>
+    </div>
+    {% endif %}
+  </div>
+{{ detail.section_close() }}
+
+
+{{ detail.section_open('Versions', icon='history', id='pd-versions', collapse='artifact-versions',
+     status=(versions | length) ~ ((' · head v' ~ pub.head_version) if pub.head_version else '')) }}
+  {% if not versions %}
+  {{ detail.empty('No versions yet.', icon='file') }}
+  {% else %}
+  <div class="data-table-wrap">
+    <table class="data-table" id="pd-versions-table">
+      <thead>
+        <tr><th>#</th><th>State</th><th>Note</th><th>Base</th><th>Created</th><th></th></tr>
+      </thead>
+      <tbody id="pd-versions-tbody">
+        {#- The head plus the nine newest others show; the rest are one
+            "Show more" away (js/detail_sections.js). -#}
+        {% set _vp = namespace(n=0) %}
+        {% for v in versions %}
+        {% set _is_head = pub.head_version == v.number %}
+        {% if not _is_head %}{% set _vp.n = _vp.n + 1 %}{% endif %}
+        {% set _paged_out = (not _is_head) and _vp.n > (9 if pub.head_version else 10) %}
+        {% set _vmenu = [] %}
+        {% if can_manage and not _is_head %}
+          {% set _ = _vmenu.append({'action': 'pin', 'label': 'Pin as head'}) %}
+        {% endif %}
+        {% if can_manage %}{% set _ = _vmenu.append({'action': 'delete-version', 'label': 'Delete', 'danger': True}) %}{% endif %}
+        <tr data-version="{{ v.number }}"{% if _paged_out %} hidden data-paged-out{% endif %}>
+          <td class="num">v{{ v.number }}{% if _is_head %} <span class="badge badge--success">head</span>{% endif %}</td>
+          <td class="pd-nowrap">
+            <span class="badge badge--success">live</span>
+          </td>
+          <td class="pd-vnote"{% if v.note %} title="{{ v.note }}"{% endif %}>{{ v.note or '—' }}</td>
+          <td class="num">{{ 'v' ~ v.base_version if v.base_version else '—' }}</td>
+          <td class="pd-nowrap">{{ rel_time(v.reserved_at) }}</td>
+          <td class="pd-actions-cell">
+            <span class="pd-row-actions">
+            {% if pub.head_version and not _is_head %}
+            <button type="button" class="btn btn-secondary btn-sm" data-pub-action="compare"
+                    data-from="{{ [v.number, pub.head_version] | min }}" data-to="{{ [v.number, pub.head_version] | max }}">Compare with head</button>
+            {% endif %}
+            {% if _vmenu %}
+            <details class="pd-rowmenu">
+              <summary class="pd-rowmenu__btn" aria-label="More actions for v{{ v.number }}" title="More actions">{{ detail.ico('dots') }}</summary>
+              <div class="pd-rowmenu__panel" role="menu">
+                {% for m in _vmenu %}
+                <button type="button" role="menuitem" class="pd-rowmenu__item{% if m.danger %} is-danger{% endif %}"
+                        data-pub-action="{{ m.action }}" data-version="{{ v.number }}">{{ m.label }}</button>
+                {% endfor %}
+              </div>
+            </details>
+            {% endif %}
+            </span>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {{ detail.more_pager('pd-versions-tbody', versions | length, [versions | length, 10] | min) }}
+  {% endif %}
+{{ detail.section_close() }}
+
+
+{# Wave 3: the HEAD version's summary + keywords — what the list shows and
+   searches. A summary belongs to its version, so a new head without one
+   shows the empty state rather than an older version's text. Keyword chips
+   link to the list filtered by that keyword. Edit is for a manager or the
+   head version's own author (`can_edit_summary`, the service's rule). #}
+{% if head_summary or head_keywords or can_edit_summary %}
+{{ detail.section_open('Summary', icon='info', id='pd-summary', collapse='artifact-summary',
+     status=('v' ~ pub.head_version) if head_summary else 'not written yet') }}
+  {% if head_summary %}
+  <p class="pd-summary" id="pd-summary-text">{{ head_summary }}</p>
+  {% else %}
+  <p class="pd-note">No summary for v{{ pub.head_version }} yet.{% if can_edit_summary %} Add one or two sentences so the list and search can describe it.{% endif %}</p>
+  {% endif %}
+  {% if head_keywords %}
+  <div class="pd-keywords" aria-label="Keywords">
+    {% for k in head_keywords %}{{ ds.pill_chip(label=k, href='/artifacts?topic=' ~ (k | lower | urlencode)) }}{% endfor %}
+  </div>
+  {% endif %}
+  {% if head_summary and head_summary_source == 'llm' %}<p class="pd-note pd-summary__source">Generated by the assistant from the document.</p>{% endif %}
+  {% if can_edit_summary %}
+  {# "Generate with AI" asks the server-side model for a suggestion (never
+     saved until the person saves it). Present for whoever may edit, enabled
+     only when the instance has a server-side model. #}
+  {% set _ai_title = 'Suggest a summary and keywords with the server-side model — you review before saving' if summary_ai_available else 'No server-side model is configured — an admin sets one in the AI config' %}
+  <div class="pd-form-row">
+    <button type="button" class="btn btn-secondary btn-sm" id="pd-summary-edit" data-version="{{ pub.head_version }}">{{ 'Edit summary' if head_summary else 'Add summary' }}</button>
+    {% if not head_summary %}
+    <span title="{{ _ai_title }}">{{ ds.button('Generate with AI', variant='secondary', size='sm', id='pd-summary-generate-empty', klass='pd-summary-generate', disabled=not summary_ai_available) }}</span>
+    {% endif %}
+  </div>
+  <div class="pd-summary-form" id="pd-summary-form" hidden>
+    {{ ds.drawer_field(id='pd-summary-input', label='Summary', type='textarea', value=head_summary or '',
+                       placeholder='One or two sentences: what this is and who it is for.',
+                       attrs='maxlength="2000" rows="3"') }}
+    {{ ds.drawer_field(id='pd-keywords-input', label='Keywords', value=head_keywords | join(', '),
+                       placeholder='revenue, q3, board', hint='Comma-separated, at most 20.') }}
+    <div class="pd-form-row">
+      {{ ds.button('Save summary', variant='primary', size='sm', id='pd-summary-save') }}
+      <span title="{{ _ai_title }}">{{ ds.button('Generate with AI', variant='secondary', size='sm', id='pd-summary-generate', klass='pd-summary-generate', disabled=not summary_ai_available) }}</span>
+      {{ ds.button('Cancel', variant='ghost', size='sm', id='pd-summary-cancel') }}
+    </div>
+  </div>
+  {% endif %}
+{{ detail.section_close() }}
+{% endif %}
+
+
+{% if decisions_card.data or decisions_card.can_write %}
+{% set _dc_titles = {} %}
+{% for d in decisions_card.data %}{% set _ = _dc_titles.update({d.id: d.title}) %}{% endfor %}
+{{ detail.section_open('Decisions', icon='check', id='pd-decisions', collapse='artifact-decisions',
+     status=(decisions_card.data | length) ~ ' recorded' if decisions_card.data else 'none yet') }}
+  <div id="pd-decisions-root"
+       data-base="/api/artifacts/{{ pub.id }}"
+       data-can-write="{{ 'true' if decisions_card.can_write else 'false' }}"
+       data-suggest-available="{{ 'true' if decisions_card.suggest_available else 'false' }}"
+       data-head-version="{{ pub.head_version or '' }}">
+    <p class="pd-decisions__intro">What was decided about this artifact, by whom and why. Decisions are a record beside the versions: they can be added after it is final, and never change the document.</p>
+    <div id="pd-decisions-body">
+    {% if not decisions_card.data %}
+    {{ detail.empty('No decisions recorded yet.', icon='check') }}
+    {% else %}
+    <ul class="pd-decisions" id="pd-decisions-list">
+      {% for d in decisions_card.data %}
+      <li class="pd-decision{% if d.superseded %} is-superseded{% endif %}" data-decision-id="{{ d.id }}" data-outcome="{{ d.outcome }}" data-superseded="{{ 'true' if d.superseded else 'false' }}">
+        <details class="pd-decision__details">
+          <summary class="pd-decision__summary">
+            <span class="pd-decision__title">{{ d.title }}</span>
+            <span class="pd-decision__badges">
+              <span class="badge {{ {'accepted': 'badge--success', 'rejected': 'badge--danger', 'deferred': 'badge--warn'}[d.outcome] }}">{{ d.outcome }}</span>
+              {% if d.superseded %}<span class="badge">superseded</span>{% endif %}
+              {% if d.version_number %}<span class="badge badge--info">v{{ d.version_number }}</span>{% endif %}
+            </span>
+            <span class="pd-decision__meta">
+              {% if d.decided_by_name %}{{ d.decided_by_name }} · {% endif %}<time datetime="{{ d.decided_at.isoformat() }}">{{ d.decided_at.strftime('%Y-%m-%d') }}</time>
+            </span>
+          </summary>
+          <div class="pd-decision__body">
+            {% if d.statement %}<div class="pd-decision__md" data-md>{{ d.statement }}</div>{% endif %}
+            {% if d.rationale %}
+            <h3 class="pd-decision__label">Rationale</h3>
+            <div class="pd-decision__md" data-md>{{ d.rationale }}</div>
+            {% endif %}
+            {% if d.superseded_by_id %}
+            <p class="pd-decision__note">Superseded by <a href="#pd-decisions" data-jump-decision="{{ d.superseded_by_id }}">{{ _dc_titles.get(d.superseded_by_id, 'a newer decision') }}</a>.</p>
+            {% endif %}
+            {% if d.supersedes_id %}
+            <p class="pd-decision__note">Replaces <a href="#pd-decisions" data-jump-decision="{{ d.supersedes_id }}">{{ _dc_titles.get(d.supersedes_id, 'an earlier decision') }}</a>.</p>
+            {% endif %}
+            {% if d.source_threads %}
+            <h3 class="pd-decision__label">Comments it came from</h3>
+            <ul class="pd-decision__sources">
+              {% for s in d.source_threads %}
+              {% if s.available %}
+              <li>{% if s.url %}<a href="{{ s.url }}">{{ s.label }}</a>{% else %}{{ s.label }}{% endif %}{% if s.version_number %} <span class="pd-decision__srcmeta">on v{{ s.version_number }}</span>{% endif %}</li>
+              {% else %}
+              <li class="is-unavailable">Source comment unavailable</li>
+              {% endif %}
+              {% endfor %}
+            </ul>
+            {% endif %}
+            {% if d.recorded_by_name %}<p class="pd-decision__note">Recorded by {{ d.recorded_by_name }}.</p>{% endif %}
+            {% if decisions_card.can_write %}
+            <div class="pd-form-row">
+              <button type="button" class="btn btn-secondary btn-sm" data-decision-action="edit" data-decision-id="{{ d.id }}">Edit</button>
+              <button type="button" class="btn btn-secondary btn-sm" data-decision-action="delete" data-decision-id="{{ d.id }}">Delete</button>
+            </div>
+            {% endif %}
+          </div>
+        </details>
+      </li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+    </div>
+
+    {% if decisions_card.can_write %}
+    <div class="pd-form-row pd-decisions__toolbar">
+      {{ ds.button('Record a decision', variant='secondary', size='sm', id='pd-decision-new') }}
+      {% if decisions_card.live_versions %}
+      <span class="pd-decisions__suggest" title="{{ 'Draft decisions from what changed in a version — you review before saving' if decisions_card.suggest_available else 'No server-side model is configured — an admin sets one in the AI config' }}">
+        <label class="pd-decisions__suggestlabel" for="pd-decision-suggest-version">Suggest from</label>
+        <span class="fbar-select">
+          <select id="pd-decision-suggest-version" {% if not decisions_card.suggest_available %}disabled{% endif %}>
+            {% for n in decisions_card.live_versions %}<option value="{{ n }}"{% if n == pub.head_version %} selected{% endif %}>v{{ n }}</option>{% endfor %}
+          </select>
+        </span>
+        {{ ds.button('Suggest', variant='secondary', size='sm', id='pd-decision-suggest', disabled=not decisions_card.suggest_available) }}
+      </span>
+      {% endif %}
+    </div>
+    <div class="pd-decision-err" id="pd-decision-err" role="alert" hidden></div>
+
+    <div class="pd-decision-drafts" id="pd-decision-drafts" hidden>
+      <h3 class="pd-decision__label">Suggested decisions <span class="pd-decision__srcmeta">— nothing is saved until you record one</span></h3>
+      <ul class="pd-decisions" id="pd-decision-drafts-list"></ul>
+    </div>
+
+    <form class="pd-decision-form" id="pd-decision-form" hidden autocomplete="off">
+      <h3 class="pd-decision__label" id="pd-decision-form-title">Record a decision</h3>
+      {{ ds.drawer_field(id='pd-decision-title', label='Decision', placeholder='One line: what was decided', attrs='maxlength="200" required') }}
+      <div class="pd-decision-form__grid">
+        <div class="ds-drawer__field ds-drawer__select">
+          <label for="pd-decision-outcome">Outcome</label>
+          <span class="fbar-select">
+            <select id="pd-decision-outcome">
+              <option value="accepted" selected>Accepted</option>
+              <option value="rejected">Rejected</option>
+              <option value="deferred">Deferred</option>
+            </select>
+          </span>
+        </div>
+        {{ ds.drawer_field(id='pd-decision-by', label='Decided by', optional=True, placeholder='e.g. CEO, product review', attrs='maxlength="200"') }}
+        {{ ds.drawer_field(id='pd-decision-at', label='Decided on', type='date', optional=True) }}
+        <div class="ds-drawer__field ds-drawer__select">
+          <label for="pd-decision-version">Version <span class="ds-drawer__opt">(optional)</span></label>
+          <span class="fbar-select">
+            <select id="pd-decision-version">
+              <option value="">None</option>
+              {% for n in decisions_card.live_versions %}<option value="{{ n }}">v{{ n }}</option>{% endfor %}
+            </select>
+          </span>
+        </div>
+      </div>
+      {{ ds.drawer_field(id='pd-decision-statement', label='Statement', type='textarea', optional=True,
+                         placeholder='The decision itself (Markdown).', attrs='rows="3" maxlength="20000"') }}
+      {{ ds.drawer_field(id='pd-decision-rationale', label='Rationale', type='textarea', optional=True,
+                         placeholder='Why (Markdown).', attrs='rows="3" maxlength="20000"') }}
+      <div class="ds-drawer__field ds-drawer__select">
+        <label for="pd-decision-supersedes">Replaces <span class="ds-drawer__opt">(optional)</span></label>
+        <span class="fbar-select">
+          <select id="pd-decision-supersedes"><option value="">Nothing</option></select>
+        </span>
+      </div>
+      <fieldset class="pd-decision-form__sources" id="pd-decision-sources-field" hidden>
+        <legend>Comments it came from</legend>
+        <div id="pd-decision-sources"></div>
+      </fieldset>
+      <div class="pd-form-row">
+        {{ ds.button('Save decision', variant='primary', size='sm', id='pd-decision-save', type='submit') }}
+        {{ ds.button('Cancel', variant='ghost', size='sm', id='pd-decision-cancel') }}
+      </div>
+    </form>
+    {% endif %}
+  </div>
+{{ detail.section_close() }}
+{% endif %}
+
+
+{{ detail.section_open('Knowledge map', icon='network', id='pd-connections-section', collapse='artifact-connections',
+     status='related artifacts, references and decisions') }}
+  <div class="pd-connections" id="pd-connections" data-view="map">
+    <div class="pd-context__seg" id="pd-connections-view" role="group" aria-label="Knowledge map view">
+      <button type="button" data-view="map" aria-pressed="true">Map</button>
+      <button type="button" data-view="list" aria-pressed="false">List</button>
+    </div>
+  <div class="pd-context" id="pd-context-panel" data-artifact-id="{{ pub.id }}" data-context-url="/api/artifacts/{{ pub.id }}/context" data-cytoscape-url="{{ static_url('vendor/cytoscape.min.js') }}">
+    <div class="pd-context__stage" id="pd-context-stage" hidden>
+      <div class="pd-context__canvaswrap">
+        <div class="pd-context__canvas" id="pd-context-canvas" role="img" aria-label="Map of artifacts connected to this one"></div>
+        <div class="pd-context__zoom">
+          <button type="button" id="pd-context-zoom-in" aria-label="Zoom in">+</button>
+          <button type="button" id="pd-context-zoom-out" aria-label="Zoom out">&minus;</button>
+          <button type="button" id="pd-context-zoom-fit" aria-label="Fit to view">&#9633;</button>
+        </div>
+      </div>
+      <div class="pd-context__side" id="pd-context-side"></div>
+    </div>
+    <div class="pd-context__legend pd-context__legend--row" id="pd-context-legend" aria-label="Map legend" hidden></div>
+    <p class="pd-note" id="pd-context-empty" hidden>No connections yet — add a related artifact or link to one from the document.</p>
+    <p class="pd-note" id="pd-context-status" role="status"></p>
+  </div>
+  <div id="pd-links-panel" hidden data-artifact-id="{{ pub.id }}" data-can-manage="{{ 'true' if can_manage and pub.status != 'trashed' else 'false' }}">
+    <div id="pd-links-list"></div>
+    <p class="pd-note" id="pd-links-status" role="status"></p>
+    {% if can_manage and pub.status != 'trashed' %}
+    <div class="pd-links-add">
+      <svg class="pd-links-add__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5" stroke-linecap="round"/></svg>
+      <input type="search" id="pd-links-search" role="combobox" aria-expanded="false" aria-controls="pd-links-results" aria-autocomplete="list" placeholder="Add a related artifact…" aria-label="Find an artifact to link as related" autocomplete="off">
+      <ul class="pd-links-results" id="pd-links-results" role="listbox" aria-label="Matching artifacts" hidden></ul>
+    </div>
+    {% endif %}
+  </div>
+  </div>
+{{ detail.section_close() }}
+
 </div>
+
+<div class="ds-drawer pd-sheet" id="pd-sheet" hidden>
+  <div class="ds-drawer__backdrop" data-pd-sheet-close></div>
+  <div class="ds-drawer__panel" role="dialog" aria-modal="true" aria-labelledby="pd-sheet-title">
+    <div class="ds-drawer__head">
+      <div class="ds-drawer__head-main">
+        <h2 class="ds-drawer__title" id="pd-sheet-title">Settings</h2>
+        <p class="ds-drawer__sub">{{ pub.title }}</p>
+      </div>
+      <button type="button" class="ds-drawer__x" data-pd-sheet-close aria-label="Close">&times;</button>
+    </div>
+    <div class="ds-drawer__body pd-sheet__body" id="pd-sheet-body">
+<div class="detail-main">
+{% set reach_variant = 'section' %}{% include "_artifact_reach.html" %}
+<div class="pd-sheet__facts">
+  {{ detail.side_rows([
+       {'key': 'Status', 'html': True, 'val': detail.status(_status_label, _status_tone, mark={'final': 'ready', 'trashed': 'stopped'}.get(pub.status, 'draft'))|trim},
+       {'key': 'Owner', 'val': owner_label},
+       {'key': 'Reach', 'val': _reach_label},
+       {'key': 'Password', 'val': ('Set' if pub.password_active else 'Stored, inactive (not a public link)') if pub.has_password else 'None'},
+       {'key': 'Head', 'val': ('v' ~ pub.head_version) if pub.head_version else ''},
+       {'key': 'Your role', 'val': _role.get(level, level)},
+       {'key': 'Comments', 'val': _comments_label},
+       {'key': 'Updated', 'html': True, 'val': rel_time(pub.updated_at) if pub.updated_at else ''},
+     ]) }}
+</div>
+
 
 {{ detail.section_open('Your tags', icon='layers', id='pd-tags', collapse='artifact-tags',
      status=((my_tags | length) ~ ' tag' ~ ('s' if my_tags | length != 1 else '')) if my_tags is not none else 'not available') }}
@@ -577,6 +981,7 @@
   <p class="pd-sr-only" id="pd-tags-live" role="status" aria-live="polite"></p>
   {% endif %}
 {{ detail.section_close() }}
+
 
 {# ── People & access (PO, 2026-09-23; reader menu moved out 2026-09-26) ───
    Sharing lives on the page, not only behind a small dialog: the owner,
@@ -753,354 +1158,6 @@
 </div>
 {{ detail.section_close() }}
 
-{# Wave 3: the HEAD version's summary + keywords — what the list shows and
-   searches. A summary belongs to its version, so a new head without one
-   shows the empty state rather than an older version's text. Keyword chips
-   link to the list filtered by that keyword. Edit is for a manager or the
-   head version's own author (`can_edit_summary`, the service's rule). #}
-{% if head_summary or head_keywords or can_edit_summary %}
-{{ detail.section_open('Summary', icon='info', id='pd-summary', collapse='artifact-summary',
-     status=('v' ~ pub.head_version) if head_summary else 'not written yet') }}
-  {% if head_summary %}
-  <p class="pd-summary" id="pd-summary-text">{{ head_summary }}</p>
-  {% else %}
-  <p class="pd-note">No summary for v{{ pub.head_version }} yet.{% if can_edit_summary %} Add one or two sentences so the list and search can describe it.{% endif %}</p>
-  {% endif %}
-  {% if head_keywords %}
-  <div class="pd-keywords" aria-label="Keywords">
-    {% for k in head_keywords %}{{ ds.pill_chip(label=k, href='/artifacts?topic=' ~ (k | lower | urlencode)) }}{% endfor %}
-  </div>
-  {% endif %}
-  {% if head_summary and head_summary_source == 'llm' %}<p class="pd-note pd-summary__source">Generated by the assistant from the document.</p>{% endif %}
-  {% if can_edit_summary %}
-  {# "Generate with AI" asks the server-side model for a suggestion (never
-     saved until the person saves it). Present for whoever may edit, enabled
-     only when the instance has a server-side model. #}
-  {% set _ai_title = 'Suggest a summary and keywords with the server-side model — you review before saving' if summary_ai_available else 'No server-side model is configured — an admin sets one in the AI config' %}
-  <div class="pd-form-row">
-    <button type="button" class="btn btn-secondary btn-sm" id="pd-summary-edit" data-version="{{ pub.head_version }}">{{ 'Edit summary' if head_summary else 'Add summary' }}</button>
-    {% if not head_summary %}
-    <span title="{{ _ai_title }}">{{ ds.button('Generate with AI', variant='secondary', size='sm', id='pd-summary-generate-empty', klass='pd-summary-generate', disabled=not summary_ai_available) }}</span>
-    {% endif %}
-  </div>
-  <div class="pd-summary-form" id="pd-summary-form" hidden>
-    {{ ds.drawer_field(id='pd-summary-input', label='Summary', type='textarea', value=head_summary or '',
-                       placeholder='One or two sentences: what this is and who it is for.',
-                       attrs='maxlength="2000" rows="3"') }}
-    {{ ds.drawer_field(id='pd-keywords-input', label='Keywords', value=head_keywords | join(', '),
-                       placeholder='revenue, q3, board', hint='Comma-separated, at most 20.') }}
-    <div class="pd-form-row">
-      {{ ds.button('Save summary', variant='primary', size='sm', id='pd-summary-save') }}
-      <span title="{{ _ai_title }}">{{ ds.button('Generate with AI', variant='secondary', size='sm', id='pd-summary-generate', klass='pd-summary-generate', disabled=not summary_ai_available) }}</span>
-      {{ ds.button('Cancel', variant='ghost', size='sm', id='pd-summary-cancel') }}
-    </div>
-  </div>
-  {% endif %}
-{{ detail.section_close() }}
-{% endif %}
-
-{{ detail.section_open('Versions', icon='history', id='pd-versions', collapse='artifact-versions',
-     status=(versions | length) ~ ((' · head v' ~ pub.head_version) if pub.head_version else '')) }}
-  {% if not versions %}
-  {{ detail.empty('No versions yet.', icon='file') }}
-  {% else %}
-  <div class="data-table-wrap">
-    <table class="data-table" id="pd-versions-table">
-      <thead>
-        <tr><th>#</th><th>State</th><th>Note</th><th>Base</th><th>Created</th><th></th></tr>
-      </thead>
-      <tbody id="pd-versions-tbody">
-        {#- The head plus the nine newest others show; the rest are one
-            "Show more" away (js/detail_sections.js). -#}
-        {% set _vp = namespace(n=0) %}
-        {% for v in versions %}
-        {% set _is_head = pub.head_version == v.number %}
-        {% if not _is_head %}{% set _vp.n = _vp.n + 1 %}{% endif %}
-        {% set _paged_out = (not _is_head) and _vp.n > (9 if pub.head_version else 10) %}
-        {% set _vmenu = [] %}
-        {% if can_manage and not _is_head %}
-          {% set _ = _vmenu.append({'action': 'pin', 'label': 'Pin as head'}) %}
-        {% endif %}
-        {% if can_manage %}{% set _ = _vmenu.append({'action': 'delete-version', 'label': 'Delete', 'danger': True}) %}{% endif %}
-        <tr data-version="{{ v.number }}"{% if _paged_out %} hidden data-paged-out{% endif %}>
-          <td class="num">v{{ v.number }}{% if _is_head %} <span class="badge badge--success">head</span>{% endif %}</td>
-          <td class="pd-nowrap">
-            <span class="badge badge--success">live</span>
-          </td>
-          <td class="pd-vnote"{% if v.note %} title="{{ v.note }}"{% endif %}>{{ v.note or '—' }}</td>
-          <td class="num">{{ 'v' ~ v.base_version if v.base_version else '—' }}</td>
-          <td class="pd-nowrap">{{ rel_time(v.reserved_at) }}</td>
-          <td class="pd-actions-cell">
-            <span class="pd-row-actions">
-            {% if pub.head_version and not _is_head %}
-            <button type="button" class="btn btn-secondary btn-sm" data-pub-action="compare"
-                    data-from="{{ [v.number, pub.head_version] | min }}" data-to="{{ [v.number, pub.head_version] | max }}">Compare with head</button>
-            {% endif %}
-            {% if _vmenu %}
-            <details class="pd-rowmenu">
-              <summary class="pd-rowmenu__btn" aria-label="More actions for v{{ v.number }}" title="More actions">{{ detail.ico('dots') }}</summary>
-              <div class="pd-rowmenu__panel" role="menu">
-                {% for m in _vmenu %}
-                <button type="button" role="menuitem" class="pd-rowmenu__item{% if m.danger %} is-danger{% endif %}"
-                        data-pub-action="{{ m.action }}" data-version="{{ v.number }}">{{ m.label }}</button>
-                {% endfor %}
-              </div>
-            </details>
-            {% endif %}
-            </span>
-          </td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
-  {{ detail.more_pager('pd-versions-tbody', versions | length, [versions | length, 10] | min) }}
-  {% endif %}
-{{ detail.section_close() }}
-
-{% if decisions_card.data or decisions_card.can_write %}
-{% set _dc_titles = {} %}
-{% for d in decisions_card.data %}{% set _ = _dc_titles.update({d.id: d.title}) %}{% endfor %}
-{{ detail.section_open('Decisions', icon='check', id='pd-decisions', collapse='artifact-decisions',
-     status=(decisions_card.data | length) ~ ' recorded' if decisions_card.data else 'none yet') }}
-  <div id="pd-decisions-root"
-       data-base="/api/artifacts/{{ pub.id }}"
-       data-can-write="{{ 'true' if decisions_card.can_write else 'false' }}"
-       data-suggest-available="{{ 'true' if decisions_card.suggest_available else 'false' }}"
-       data-head-version="{{ pub.head_version or '' }}">
-    <p class="pd-decisions__intro">What was decided about this artifact, by whom and why. Decisions are a record beside the versions: they can be added after it is final, and never change the document.</p>
-    <div id="pd-decisions-body">
-    {% if not decisions_card.data %}
-    {{ detail.empty('No decisions recorded yet.', icon='check') }}
-    {% else %}
-    <ul class="pd-decisions" id="pd-decisions-list">
-      {% for d in decisions_card.data %}
-      <li class="pd-decision{% if d.superseded %} is-superseded{% endif %}" data-decision-id="{{ d.id }}" data-outcome="{{ d.outcome }}" data-superseded="{{ 'true' if d.superseded else 'false' }}">
-        <details class="pd-decision__details">
-          <summary class="pd-decision__summary">
-            <span class="pd-decision__title">{{ d.title }}</span>
-            <span class="pd-decision__badges">
-              <span class="badge {{ {'accepted': 'badge--success', 'rejected': 'badge--danger', 'deferred': 'badge--warn'}[d.outcome] }}">{{ d.outcome }}</span>
-              {% if d.superseded %}<span class="badge">superseded</span>{% endif %}
-              {% if d.version_number %}<span class="badge badge--info">v{{ d.version_number }}</span>{% endif %}
-            </span>
-            <span class="pd-decision__meta">
-              {% if d.decided_by_name %}{{ d.decided_by_name }} · {% endif %}<time datetime="{{ d.decided_at.isoformat() }}">{{ d.decided_at.strftime('%Y-%m-%d') }}</time>
-            </span>
-          </summary>
-          <div class="pd-decision__body">
-            {% if d.statement %}<div class="pd-decision__md" data-md>{{ d.statement }}</div>{% endif %}
-            {% if d.rationale %}
-            <h3 class="pd-decision__label">Rationale</h3>
-            <div class="pd-decision__md" data-md>{{ d.rationale }}</div>
-            {% endif %}
-            {% if d.superseded_by_id %}
-            <p class="pd-decision__note">Superseded by <a href="#pd-decisions" data-jump-decision="{{ d.superseded_by_id }}">{{ _dc_titles.get(d.superseded_by_id, 'a newer decision') }}</a>.</p>
-            {% endif %}
-            {% if d.supersedes_id %}
-            <p class="pd-decision__note">Replaces <a href="#pd-decisions" data-jump-decision="{{ d.supersedes_id }}">{{ _dc_titles.get(d.supersedes_id, 'an earlier decision') }}</a>.</p>
-            {% endif %}
-            {% if d.source_threads %}
-            <h3 class="pd-decision__label">Comments it came from</h3>
-            <ul class="pd-decision__sources">
-              {% for s in d.source_threads %}
-              {% if s.available %}
-              <li>{% if s.url %}<a href="{{ s.url }}">{{ s.label }}</a>{% else %}{{ s.label }}{% endif %}{% if s.version_number %} <span class="pd-decision__srcmeta">on v{{ s.version_number }}</span>{% endif %}</li>
-              {% else %}
-              <li class="is-unavailable">Source comment unavailable</li>
-              {% endif %}
-              {% endfor %}
-            </ul>
-            {% endif %}
-            {% if d.recorded_by_name %}<p class="pd-decision__note">Recorded by {{ d.recorded_by_name }}.</p>{% endif %}
-            {% if decisions_card.can_write %}
-            <div class="pd-form-row">
-              <button type="button" class="btn btn-secondary btn-sm" data-decision-action="edit" data-decision-id="{{ d.id }}">Edit</button>
-              <button type="button" class="btn btn-secondary btn-sm" data-decision-action="delete" data-decision-id="{{ d.id }}">Delete</button>
-            </div>
-            {% endif %}
-          </div>
-        </details>
-      </li>
-      {% endfor %}
-    </ul>
-    {% endif %}
-    </div>
-
-    {% if decisions_card.can_write %}
-    <div class="pd-form-row pd-decisions__toolbar">
-      {{ ds.button('Record a decision', variant='secondary', size='sm', id='pd-decision-new') }}
-      {% if decisions_card.live_versions %}
-      <span class="pd-decisions__suggest" title="{{ 'Draft decisions from what changed in a version — you review before saving' if decisions_card.suggest_available else 'No server-side model is configured — an admin sets one in the AI config' }}">
-        <label class="pd-decisions__suggestlabel" for="pd-decision-suggest-version">Suggest from</label>
-        <span class="fbar-select">
-          <select id="pd-decision-suggest-version" {% if not decisions_card.suggest_available %}disabled{% endif %}>
-            {% for n in decisions_card.live_versions %}<option value="{{ n }}"{% if n == pub.head_version %} selected{% endif %}>v{{ n }}</option>{% endfor %}
-          </select>
-        </span>
-        {{ ds.button('Suggest', variant='secondary', size='sm', id='pd-decision-suggest', disabled=not decisions_card.suggest_available) }}
-      </span>
-      {% endif %}
-    </div>
-    <div class="pd-decision-err" id="pd-decision-err" role="alert" hidden></div>
-
-    <div class="pd-decision-drafts" id="pd-decision-drafts" hidden>
-      <h3 class="pd-decision__label">Suggested decisions <span class="pd-decision__srcmeta">— nothing is saved until you record one</span></h3>
-      <ul class="pd-decisions" id="pd-decision-drafts-list"></ul>
-    </div>
-
-    <form class="pd-decision-form" id="pd-decision-form" hidden autocomplete="off">
-      <h3 class="pd-decision__label" id="pd-decision-form-title">Record a decision</h3>
-      {{ ds.drawer_field(id='pd-decision-title', label='Decision', placeholder='One line: what was decided', attrs='maxlength="200" required') }}
-      <div class="pd-decision-form__grid">
-        <div class="ds-drawer__field ds-drawer__select">
-          <label for="pd-decision-outcome">Outcome</label>
-          <span class="fbar-select">
-            <select id="pd-decision-outcome">
-              <option value="accepted" selected>Accepted</option>
-              <option value="rejected">Rejected</option>
-              <option value="deferred">Deferred</option>
-            </select>
-          </span>
-        </div>
-        {{ ds.drawer_field(id='pd-decision-by', label='Decided by', optional=True, placeholder='e.g. CEO, product review', attrs='maxlength="200"') }}
-        {{ ds.drawer_field(id='pd-decision-at', label='Decided on', type='date', optional=True) }}
-        <div class="ds-drawer__field ds-drawer__select">
-          <label for="pd-decision-version">Version <span class="ds-drawer__opt">(optional)</span></label>
-          <span class="fbar-select">
-            <select id="pd-decision-version">
-              <option value="">None</option>
-              {% for n in decisions_card.live_versions %}<option value="{{ n }}">v{{ n }}</option>{% endfor %}
-            </select>
-          </span>
-        </div>
-      </div>
-      {{ ds.drawer_field(id='pd-decision-statement', label='Statement', type='textarea', optional=True,
-                         placeholder='The decision itself (Markdown).', attrs='rows="3" maxlength="20000"') }}
-      {{ ds.drawer_field(id='pd-decision-rationale', label='Rationale', type='textarea', optional=True,
-                         placeholder='Why (Markdown).', attrs='rows="3" maxlength="20000"') }}
-      <div class="ds-drawer__field ds-drawer__select">
-        <label for="pd-decision-supersedes">Replaces <span class="ds-drawer__opt">(optional)</span></label>
-        <span class="fbar-select">
-          <select id="pd-decision-supersedes"><option value="">Nothing</option></select>
-        </span>
-      </div>
-      <fieldset class="pd-decision-form__sources" id="pd-decision-sources-field" hidden>
-        <legend>Comments it came from</legend>
-        <div id="pd-decision-sources"></div>
-      </fieldset>
-      <div class="pd-form-row">
-        {{ ds.button('Save decision', variant='primary', size='sm', id='pd-decision-save', type='submit') }}
-        {{ ds.button('Cancel', variant='ghost', size='sm', id='pd-decision-cancel') }}
-      </div>
-    </form>
-    {% endif %}
-  </div>
-{{ detail.section_close() }}
-{% endif %}
-
-{# ── Comments ────────────────────────────────────────────────────────────
-   Both kinds of comment in one list: passage comments (a quote, left on the
-   review page) and document comments (a whole Markdown reply — typically
-   what someone's assistant sent). Editors mark each addressed in the
-   version that incorporated it, dismiss it, or reopen it; an author may
-   withdraw their own open comment. Filled by JS from `GET …/comments`;
-   bodies render through AgnesIssueMarkdown (createElement only — a comment
-   is another person's text). The write box stays hidden until the API says
-   `may_comment`. #}
-{{ detail.section_open('Comments', icon='chat', id='pd-comments-section', collapse='artifact-comments',
-     status=(threads_open ~ ' open') if threads_open else 'none open') }}
-  {# `data-fold-url` — the door "Incorporate into a new version" opens on an
-     open comment: `/chat?artifact=<share id>` (the "Discuss in Agnes"
-     conversation), to which the panel appends `&comment=<thread id>`. The
-     router stamps it only for an Editor who may start a chat, on an
-     artifact that can still take a version; absent, the panel renders no
-     such button. The sentence itself is built on the chat page from the
-     comment it fetches — no text of the comment ever rides in the URL. #}
-  <div id="pd-comments" data-can-manage="{{ 'true' if can_manage else 'false' }}"
-       data-live-versions="{{ versions | map(attribute='number') | join(',') }}"
-       data-review-url="{{ pub.review_url or '' }}"{% if fold_url %}
-       data-fold-url="{{ fold_url }}"{% endif %}>
-    {# Three audiences, three intros. An Editor sees every thread. Anyone
-       else sees every thread only while "Comments are visible to everyone"
-       is on (`comments_scope == 'all'`); otherwise only their own — and
-       says so up front, not only when the list is empty. Whether they may
-       write at all is `may_comment` (JS re-applies both from the API). #}
-    {% if can_manage %}
-    <p class="pd-note">Readers comment on passages on the review page, or send a document comment
-      (often from their assistant). Fold them into a new version, then mark each addressed in that version.{% if fold_url %}
-      <em>Incorporate into a new version</em> opens a chat about this artifact with that request ready to send — the version and the status change are yours to approve there.{% endif %}{% if not pub.comments_visible %}
-      Comments are private to their authors: only Editors see every comment.{% endif %}</p>
-    {% else %}
-    <p class="pd-comments__scope" data-pd-comment-scope-own{% if comments_scope != 'own' %} hidden{% endif %}>Only Editors see every comment here; you see your own.</p>
-    <p class="pd-note"><span data-pd-comment-scope-all{% if comments_scope == 'own' %} hidden{% endif %}>Comments from everyone who works on this artifact.</span>
-      <span data-pd-comment-invite{% if not may_comment %} hidden{% endif %}>Comment on a passage on the review
-      page, or write a document comment below — your notes or a complete suggested text, in Markdown.</span>
-      <span data-pd-comment-closed{% if may_comment %} hidden{% endif %}>{% if pub.status == 'trashed' %}This artifact is in the trash, so it takes no new comments.{% else %}Your access lets you read this artifact but not comment on it.{% endif %}</span>
-      Only Editors publish new versions.</p>
-    {% endif %}
-    <div class="pd-form-row pd-comments__filter">
-      {{ ds.drawer_select(id='pd-comments-status', label='Show', selected='open', options=[
-           {'value': 'open', 'label': 'Open'},
-           {'value': 'addressed', 'label': 'Addressed'},
-           {'value': 'dismissed', 'label': 'Dismissed'},
-           {'value': '', 'label': 'All'},
-         ]) }}
-      <span class="pd-comments__counts" id="pd-comments-counts"></span>
-    </div>
-    <p class="pd-err" id="pd-comments-err" hidden></p>
-    <ul class="pd-comments__list" id="pd-comments-list"><li class="pd-note">Loading…</li></ul>
-    {% if pub.status != 'trashed' %}
-    <div class="pd-comments__send" id="pd-comments-send" hidden>
-      <h4 class="pd-comments__heading">Write a document comment</h4>
-      {{ ds.drawer_field(id='pd-comments-title', label='Title', placeholder='Positioning — round 1', optional=True, attrs='maxlength="200"') }}
-      {{ ds.drawer_field(id='pd-comments-body', label='Comment (Markdown)', type='textarea',
-                         placeholder='Your notes, or a complete suggested text — Markdown headings and lists welcome', attrs='rows="8" maxlength="204800"') }}
-      <div class="pd-form-row">
-        {{ ds.button('Post comment', variant='primary', size='sm', id='pd-comments-submit') }}
-        <span class="pd-note pd-comments__about">About v{{ pub.head_version or '—' }} (the current head).</span>
-      </div>
-    </div>
-    {% endif %}
-  </div>
-{{ detail.section_close() }}
-
-{{ detail.section_open('Knowledge map', icon='network', id='pd-connections-section', collapse='artifact-connections',
-     status='related artifacts, references and decisions') }}
-  <div class="pd-connections" id="pd-connections" data-view="map">
-    <div class="pd-context__seg" id="pd-connections-view" role="group" aria-label="Knowledge map view">
-      <button type="button" data-view="map" aria-pressed="true">Map</button>
-      <button type="button" data-view="list" aria-pressed="false">List</button>
-    </div>
-  <div class="pd-context" id="pd-context-panel" data-artifact-id="{{ pub.id }}" data-context-url="/api/artifacts/{{ pub.id }}/context" data-cytoscape-url="{{ static_url('vendor/cytoscape.min.js') }}">
-    <div class="pd-context__stage" id="pd-context-stage" hidden>
-      <div class="pd-context__canvaswrap">
-        <div class="pd-context__canvas" id="pd-context-canvas" role="img" aria-label="Map of artifacts connected to this one"></div>
-        <div class="pd-context__zoom">
-          <button type="button" id="pd-context-zoom-in" aria-label="Zoom in">+</button>
-          <button type="button" id="pd-context-zoom-out" aria-label="Zoom out">&minus;</button>
-          <button type="button" id="pd-context-zoom-fit" aria-label="Fit to view">&#9633;</button>
-        </div>
-      </div>
-      <div class="pd-context__side" id="pd-context-side"></div>
-    </div>
-    <div class="pd-context__legend pd-context__legend--row" id="pd-context-legend" aria-label="Map legend" hidden></div>
-    <p class="pd-note" id="pd-context-empty" hidden>No connections yet — add a related artifact or link to one from the document.</p>
-    <p class="pd-note" id="pd-context-status" role="status"></p>
-  </div>
-  <div id="pd-links-panel" hidden data-artifact-id="{{ pub.id }}" data-can-manage="{{ 'true' if can_manage and pub.status != 'trashed' else 'false' }}">
-    <div id="pd-links-list"></div>
-    <p class="pd-note" id="pd-links-status" role="status"></p>
-    {% if can_manage and pub.status != 'trashed' %}
-    <div class="pd-links-add">
-      <svg class="pd-links-add__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5" stroke-linecap="round"/></svg>
-      <input type="search" id="pd-links-search" role="combobox" aria-expanded="false" aria-controls="pd-links-results" aria-autocomplete="list" placeholder="Add a related artifact…" aria-label="Find an artifact to link as related" autocomplete="off">
-      <ul class="pd-links-results" id="pd-links-results" role="listbox" aria-label="Matching artifacts" hidden></ul>
-    </div>
-    {% endif %}
-  </div>
-  </div>
-{{ detail.section_close() }}
 
 {% if pub.url %}
 {{ detail.section_open('Links to share', icon='share', id='pd-links', collapse='artifact-links', status='where this artifact can be opened: reader, review, presentation, raw', collapsed=True) }}
@@ -1120,6 +1177,7 @@
   </ul>
 {{ detail.section_close() }}
 {% endif %}
+
 
 {% if can_manage and pub.status != 'trashed' %}
 {{ detail.section_open('Lifecycle', icon='edit', id='pd-settings', collapse='artifact-settings',
@@ -1173,6 +1231,7 @@
   </div>
 {{ detail.section_close() }}
 {% endif %}
+
 
 {# ── For readers (PO, 2026-09-26) ─────────────────────────────────────────
    Presentation used to sit inside Lifecycle and the reader menu inside
@@ -1247,6 +1306,7 @@
 {{ detail.section_close() }}
 {% endif %}
 
+
 {# ── Ask Agnes (phase 2, spec §5.2) ───────────────────────────────────────
    Manage-only, like For readers, and rendered ONLY while the instance
    switch `artifacts.chat.enabled` is on (router: `artifact_chat_switch`) —
@@ -1280,6 +1340,7 @@
   </div>
 {{ detail.section_close() }}
 {% endif %}
+
 
 {# ── Data (wave 2, spec §2.1/§6) ──────────────────────────────────────────
    Manage-only. A reader never sees this section at all — freshness for
@@ -1446,23 +1507,6 @@
 {{ detail.section_close() }}
 {% endif %}
 
-{% if can_owner and pub.status != 'trashed' %}
-{{ detail.section_open('Access requests', icon='user', id='access-requests', hidden=True) }}
-  <ul class="pd-ar__list" id="pd-ar-list" data-artifact-id="{{ pub.id }}"></ul>
-  <template id="pd-ar-template">
-    <li class="pd-ar__row">
-      <div class="pd-ar__who"><span data-ar-name></span> <span class="pd-ar__email" data-ar-email></span></div>
-      <div class="pd-ar__when" data-ar-when></div>
-      <p class="pd-ar__msg" data-ar-message></p>
-      <div class="pd-ar__actions">
-        <button type="button" class="btn btn-primary btn-sm" data-ar-approve>Approve as Reader</button>
-        <button type="button" class="btn btn-secondary btn-sm" data-ar-decline>Decline</button>
-      </div>
-      <p class="pd-ar__error" data-ar-error hidden></p>
-    </li>
-  </template>
-{{ detail.section_close() }}
-{% endif %}
 
 {# ── Access analytics (wave 2 Task 5, spec §3) ───────────────────────────
    Manage-only. The recording switch, what recording means, four read-outs
@@ -1491,6 +1535,7 @@
   </div>
 {{ detail.section_close() }}
 {% endif %}
+
 
 {# ── Webhooks (your artifact) / Watch this artifact (someone else's) ─────
    ONE section, by role — both driven by js/artifact_watch.js:
@@ -1564,7 +1609,6 @@
       <a href="/artifacts">Artifacts</a>.</p>
   </div>
 {{ detail.section_close() }}
-{% include "_webhook_guide.html" %}
 {% elif pub.status != 'trashed' %}
 {{ detail.section_open('Watch this artifact', icon='history', id='pd-notifications', collapse='artifact-notifications', collapsed=True) }}
   <div class="aw-part" id="aw-panel" data-watches-url="/api/artifacts/{{ pub.id }}/watches">
@@ -1576,8 +1620,8 @@
     {% include "_artifact_watch_form.html" %}
   </div>
 {{ detail.section_close() }}
-{% include "_webhook_guide.html" %}
 {% endif %}
+
 
 {% if is_page_admin %}
 {{ detail.section_open('Transfer ownership (Admin)', icon='user', id='pd-transfer', collapse='artifact-transfer', status='admin only', collapsed=True) }}
@@ -1588,43 +1632,21 @@
   </div>
 {{ detail.section_close() }}
 {% endif %}
-
-{# On a non-paper instance there is no rail; the groups and levels are in
-   People & access at the top of the main column, so there is no separate
-   Sharing section repeating them. #}
-
-{{ detail.aside_open() }}
-{% if detail.redesign %}
-{% set reach_variant = 'side' %}{% include "_artifact_reach.html" %}
-
-{# Unlabelled, like every other facts block in the system: each row names
-   its own value. #}
-{{ detail.side_open('') }}
-  {{ detail.side_rows([
-       {'key': 'Status', 'html': True, 'val': detail.status(_status_label, _status_tone, mark={'final': 'ready', 'trashed': 'stopped'}.get(pub.status, 'draft'))|trim},
-       {'key': 'Reach', 'val': _reach_label},
-       {'key': 'Password', 'val': ('Set' if pub.password_active else 'Stored, inactive (not a public link)') if pub.has_password else 'None'},
-       {'key': 'Head', 'val': ('v' ~ pub.head_version) if pub.head_version else ''},
-       {'key': 'Your role', 'val': _role.get(level, level)},
-       {'key': 'Comments', 'val': _comments_label},
-       {'key': 'Updated', 'html': True, 'val': rel_time(pub.updated_at) if pub.updated_at else ''},
-     ]) }}
-{{ detail.side_close() }}
-
-{{ detail.side_open('Owner', icon='user') }}
-  {{ detail.owner(owner_label) }}
-{{ detail.side_close() }}
-
-{# Sharing in its canonical rail position, as a read-out: the groups, their
-   levels and every control are in People & access (main column). #}
-{{ detail.side_open('Sharing', icon='share') }}
-  {{ detail.visibility_chip(share_visibility, id='pd-vis-chip') }}
-  <p class="detail-side__note">{% if shared_with %}{{ shared_with | length }} group{{ 's' if shared_with | length != 1 else '' }} — {% else %}Not shared with any group yet — {% endif %}<a href="#pd-access">see People &amp; access</a>.</p>
-{{ detail.side_close() }}
-
-{% endif %}
-{{ detail.cols_close() }}
 </div>
+    </div>
+    {% if can_manage and pub.status != 'trashed' %}
+    <div class="ds-drawer__foot pd-sheet__foot">
+      <span class="pd-sheet__state" id="pd-sheet-state" role="status" aria-live="polite">Tags save as you add them. Everything else saves together.</span>
+      <span class="ds-drawer__foot-gap"></span>
+      {{ ds.button('Cancel', variant='invisible', size='sm', id='pd-sheet-cancel', attrs='data-pd-sheet-close') }}
+      {{ ds.button('Save', variant='primary', size='sm', id='pd-sheet-save', attrs='disabled') }}
+    </div>
+    {% endif %}
+  </div>
+</div>
+{% if (can_manage and (is_owner or not is_page_admin)) or pub.status != 'trashed' %}{% include "_webhook_guide.html" %}{% endif %}
+</div>
+
 
 {# ── Compare versions ─────────────────────────────────────────────────────
    Opened from a version row's "Compare with head". Two tabs:
@@ -1718,6 +1740,7 @@
 <script src="{{ static_url('js/artifact_copy_menu.js') }}" defer></script>
 <script src="{{ static_url('js/artifact_context.js') }}" defer></script>
 <script src="{{ static_url('js/artifact_decisions.js') }}" defer></script>
+{{ spa_island_tags('src/islands/artifact-reading/main.tsx') }}
 {% if can_owner and pub.status != 'trashed' %}
 <script>
 (function () {

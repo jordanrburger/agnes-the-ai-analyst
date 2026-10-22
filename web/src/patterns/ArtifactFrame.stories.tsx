@@ -1,0 +1,33 @@
+import type { Meta, StoryObj } from '@storybook/react-vite'
+import { ArtifactFrame } from './ArtifactFrame'
+
+const doc = `<!doctype html><html><body style="font-family:system-ui;margin:40px;color:#1f2937">
+<h1>Q3 revenue review</h1><p>Subscription revenue $5.06M, up 3.7% on Q2.</p>
+<p>EMEA down 5.4% on a weaker euro and one large churned account.</p></body></html>`
+
+const meta = {
+  title: 'Patterns/ArtifactFrame',
+  component: ArtifactFrame,
+  args: {
+    title: 'Q3 revenue review',
+    seed: 'q3-revenue',
+    loadKey: 'v3',
+    openHref: 'https://example.com/p/q3',
+    style: { height: 420 },
+    load: (): Promise<string | null> =>
+      Promise.resolve(`data:text/html;charset=utf-8,${encodeURIComponent(doc)}`),
+  },
+} satisfies Meta<typeof ArtifactFrame>
+
+export default meta
+type Story = StoryObj<typeof meta>
+
+export const Ready: Story = {}
+
+export const Loading: Story = {
+  args: { load: () => new Promise<string | null>(() => undefined) },
+}
+
+export const CouldNotLoad: Story = {
+  args: { load: () => Promise.resolve(null) },
+}

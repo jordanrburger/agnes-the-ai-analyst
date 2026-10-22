@@ -10854,6 +10854,64 @@ def _any_remote_table_registered() -> bool:
         return False
 
 
+def _artifact_reading_boot(svc, pub: dict, versions: list[dict], viewer_id: str) -> dict:
+    from src.repositories import agents_repo, users_repo
+
+    names: dict[str, str] = {}
+
+    def _author(row: dict) -> str | None:
+        uid = row.get("author_user_id")
+        aid = row.get("author_agent_id")
+        key = uid or (f"agent:{aid}" if aid else "")
+        if not key:
+            return None
+        if key not in names:
+            try:
+                if uid:
+                    found = users_repo().get_by_id(uid) or {}
+                    names[key] = found.get("name") or found.get("email") or uid
+                else:
+                    found = agents_repo().get_by_id(aid) or {}
+                    names[key] = found.get("name") or "An agent"
+            except Exception:
+                names[key] = uid or "An agent"
+        return names[key]
+
+    def _iso(value) -> str | None:
+        return value.isoformat() if hasattr(value, "isoformat") else (str(value) if value else None)
+
+    last_read = None
+    if pub.get("readership_enabled"):
+        try:
+            mine = next((r for r in svc.reads.readers(pub["id"]) if r.get("user_id") == viewer_id), None)
+        except Exception:
+            mine = None
+        if mine and mine.get("last_read_at"):
+            last_read = {"version": int(mine["version_number"]), "at": _iso(mine["last_read_at"])}
+
+    return {
+        "id": pub["id"],
+        "title": pub.get("title") or "",
+        "url": pub.get("url"),
+        "head": pub.get("head_version"),
+        "status": pub.get("status"),
+        "viewer": viewer_id,
+        "live_data": (pub.get("data_mode") or "none") != "none",
+        "last_read": last_read,
+        "versions": [
+            {
+                "number": v["number"],
+                "note": v.get("note"),
+                "summary": v.get("summary"),
+                "author": _author(v),
+                "author_user_id": v.get("author_user_id"),
+                "at": _iso(v.get("finalized_at") or v.get("reserved_at")),
+            }
+            for v in versions[:12]
+        ],
+    }
+
+
 def _artifact_shared_with(repo, artifact_id: str, granted_group_ids: "set[str] | None" = None) -> list[dict]:
     """The groups one artifact is shared with, each with its level.
 
@@ -11329,6 +11387,7 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
         "artifact_detail.html",
         {
             **_chrome_ctx(request, user),
+            "reading_boot": _artifact_reading_boot(svc, decorated, versions, human_id(user)),
             "list_href": _artifact_list_return(request.query_params.get("return")),
             "my_tags": my_tags,
             "pub": decorated,

@@ -478,7 +478,7 @@ describe('ArtifactsFiltersPage', () => {
     await waitFor(() => expect(tagCalls).toEqual([{ add: ['to-read'] }]))
   }, 20_000)
 
-  it('links Details, Edit tags and Share from the row menu to the artifact page', async () => {
+  it('links Settings, Edit tags and Share from the row menu to the artifact page', async () => {
     const user = userEvent.setup()
     mount(
       {
@@ -493,8 +493,9 @@ describe('ArtifactsFiltersPage', () => {
     await screen.findByText('Board pack')
     await user.click(screen.getByRole('button', { name: 'Actions for Board pack' }))
     expect(screen.queryByRole('menuitem', { name: 'Show details' })).not.toBeInTheDocument()
-    const details = await screen.findByRole('menuitem', { name: 'Open settings' })
-    const href = details.getAttribute('href') ?? ''
+    const details = await screen.findByRole('menuitem', { name: 'Settings…' })
+    const href = (details.getAttribute('href') ?? '').replace(/#pd-sheet$/, '')
+    expect(details).toHaveAttribute('href', `${href}#pd-sheet`)
     expect(href).toMatch(/^\/artifacts\/d9\?return=/)
     expect(decodeURIComponent(href)).not.toContain('sel=')
     expect(screen.getByRole('menuitem', { name: 'Edit tags…' })).toHaveAttribute(
@@ -582,18 +583,17 @@ describe('ArtifactsFiltersPage', () => {
 
   it('opens the artifact from a click anywhere on its grid card, and toggles the selection instead while selecting', async () => {
     window.localStorage.setItem('agnes.artifacts-filters.layout', 'grid')
-    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    const open = vi.fn()
+    vi.stubGlobal('location', { ...window.location, assign: open })
     const user = userEvent.setup()
     const { history } = mount()
     const title = await screen.findByRole('link', { name: /^Rough notes/ })
+    expect(title.getAttribute('href')).toMatch(/^\/artifacts\/d1\?return=/)
+    expect(title).not.toHaveAttribute('target')
     const meta = () =>
       title.closest('.index-card')!.querySelector<HTMLElement>('.artifact-card__meta')!
     await user.click(meta())
-    expect(open).toHaveBeenCalledWith(
-      'https://artifacts.example.com/p/d1',
-      '_blank',
-      'noopener,noreferrer',
-    )
+    expect(open).toHaveBeenCalledWith(expect.stringMatching(/^\/artifacts\/d1\?return=/))
     const checkbox = screen.getByRole('checkbox', { name: 'Select Rough notes' })
     await user.click(checkbox)
     expect(await screen.findByRole('region', { name: 'Selected artifacts' })).toBeInTheDocument()
@@ -604,7 +604,7 @@ describe('ArtifactsFiltersPage', () => {
     expect(checkbox).toBeChecked()
     expect(open).toHaveBeenCalledTimes(1)
     expect(history.location.search).not.toContain('sel=')
-    open.mockRestore()
+    vi.unstubAllGlobals()
   })
 
   it('draws a grid card as a cover and two calm lines, with actions over the cover', async () => {
