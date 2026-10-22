@@ -1097,6 +1097,8 @@ def _detail_back(kind: str, href: str, label: str, marketplace_tab: str | None =
     context so every detail template resolves it the same way, including the
     ones rendered from a minimal context.
     """
+    if kind == "data_app" and _artifacts_nav_enabled():
+        return {"href": "/artifacts?kind=App", "label": "Artifacts"}
     rail = _RAIL_DETAIL_BACK.get(kind)
     if not rail:
         return {"href": "/library", "label": "Library"}

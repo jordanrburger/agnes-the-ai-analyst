@@ -318,7 +318,16 @@ def _instance_initialized_redirect(_request: Request, _user: dict[str, Any] | No
         return None
 
 
+def _apps_into_artifacts_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
+    """`/apps` lists apps inside Artifacts, as the App kind, wherever Artifacts is on."""
+    if not _artifacts_available():
+        return None
+    q = request.query_params.get("q")
+    return "/artifacts?" + urlencode({"kind": "App", **({"q": q} if q else {})})
+
+
 REDIRECTS: dict[str, Callable[[Request, dict[str, Any] | None], str | None]] = {
+    "apps_into_artifacts": _apps_into_artifacts_redirect,
     "privacy_policy": lambda _request, _user: get_privacy_policy_url(),
     "login_page": _local_dev_login_redirect,
     "email_login": _email_login_redirect,

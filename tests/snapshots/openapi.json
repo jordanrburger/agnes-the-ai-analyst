@@ -30264,6 +30264,17 @@
             "title": "Owner Email",
             "type": "string"
           },
+          "owner_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Name"
+          },
           "owner_user_id": {
             "title": "Owner User Id",
             "type": "string"
@@ -30340,6 +30351,10 @@
               }
             ],
             "title": "Runtime Tag"
+          "sent_to_me": {
+            "default": false,
+            "title": "Sent To Me",
+            "type": "boolean"
           },
           "size": {
             "anyOf": [
@@ -30443,9 +30458,9 @@
           "reachable",
           "state_label",
           "owner_email",
+          "visibility",
           "my_role",
-          "can_edit",
-          "visibility"
+          "can_edit"
         ],
         "title": "DataAppDetailOut",
         "type": "object"
@@ -31008,6 +31023,17 @@
             "title": "Owner Email",
             "type": "string"
           },
+          "owner_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Name"
+          },
           "owner_user_id": {
             "title": "Owner User Id",
             "type": "string"
@@ -31085,6 +31111,11 @@
             ],
             "title": "Runtime Tag"
           },
+          "sent_to_me": {
+            "default": false,
+            "title": "Sent To Me",
+            "type": "boolean"
+          },
           "size": {
             "anyOf": [
               {
@@ -31161,6 +31192,22 @@
             "default": false,
             "title": "Usage Tracking",
             "type": "boolean"
+          },
+          "visibility": {
+            "anyOf": [
+              {
+                "enum": [
+                  "private",
+                  "shared",
+                  "workspace"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Visibility"
           }
         },
         "required": [
@@ -34576,6 +34623,17 @@
             ],
             "title": "Owner Email"
           },
+          "owner_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Name"
+          },
           "owner_user_id": {
             "anyOf": [
               {
@@ -34812,6 +34870,16 @@
               }
             ],
             "title": "Owner Email"
+          "owner_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Name"
           },
           "owner_user_id": {
             "anyOf": [
