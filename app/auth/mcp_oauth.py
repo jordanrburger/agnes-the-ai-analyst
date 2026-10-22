@@ -277,6 +277,17 @@ def _live_access_token(token: str, row: dict) -> AccessToken | None:
     )
 
 
+def _active_subject(subject: str | None) -> dict | None:
+    if not subject:
+        return None
+    from src.repositories import users_repo
+
+    user = users_repo().get_by_id(subject)
+    if not user or not bool(user.get("active", True)):
+        return None
+    return user
+
+
 def issued_access_token(token: str) -> AccessToken | None:
     from src.repositories import oauth_clients_repo
 
@@ -469,12 +480,9 @@ class AgnesMCPOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, 
         if not subject:
             raise TokenError(error="invalid_grant", error_description="No subject on code")
 
-        # Resolve user to get email for the JWT.
-        from src.repositories import users_repo
-
-        user = users_repo().get_by_id(subject)
+        user = _active_subject(subject)
         if not user:
-            raise TokenError(error="invalid_grant", error_description="User not found")
+            raise TokenError(error="invalid_grant", error_description="User not found or deactivated")
 
         jti = uuid.uuid4().hex
         access_jwt = create_access_token(
@@ -570,14 +578,14 @@ class AgnesMCPOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, 
         from datetime import timedelta
 
         from app.auth.jwt import create_access_token
-        from src.repositories import oauth_clients_repo, users_repo
+        from src.repositories import oauth_clients_repo
 
         subject = refresh_token.subject
         if not subject:
             raise TokenError(error="invalid_grant", error_description="No subject")
-        user = users_repo().get_by_id(subject)
+        user = _active_subject(subject)
         if not user:
-            raise TokenError(error="invalid_grant", error_description="User not found")
+            raise TokenError(error="invalid_grant", error_description="User not found or deactivated")
 
         # Preserve the resource binding (RFC 8707) across rotation: read it
         # off the stored refresh-token row before revoking. The SDK's
@@ -675,7 +683,10 @@ class AgnesMCPOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, 
         row = oauth_clients_repo().get_access_token(token)
         if row is None:
             return _access_token_from_pat(token)
-        return _live_access_token(token, row)
+        access = _live_access_token(token, row)
+        if access is None or _active_subject(access.subject) is None:
+            return None
+        return access
 
     # ------------------------------------------------------------------
     # Revocation
