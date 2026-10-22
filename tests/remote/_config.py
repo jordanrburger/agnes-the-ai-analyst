@@ -156,7 +156,7 @@ def _default_run_id() -> str:
 def load_config() -> RemoteConfig:
     base_url = os.environ.get(ENV_URL, "").strip().rstrip("/") or None
     admin_token = os.environ.get(ENV_TOKEN, "").strip() or None
-    run_id = os.environ.get(ENV_RUN_ID, "").strip() or _default_run_id()
+    run_id = (os.environ.get(ENV_RUN_ID, "").strip() or _default_run_id()).lower()
     return RemoteConfig(
         base_url=base_url,
         admin_token=admin_token,

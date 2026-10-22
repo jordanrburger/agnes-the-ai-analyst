@@ -98,6 +98,12 @@ Inside the workspace you can then ask Codex to run `agnes catalog`,
 `agnes query "SELECT …"` or `agnes pull` like any other command. The `agnes`
 tools work either way.
 
+On Windows the exception covers only the folders, not the network: Codex
+there refused every command with the network exception on an account without
+administrator rights. An `agnes` command that calls your {{ brand }} server
+asks for your approval each time, and `agnes doctor` shows this as `degraded`.
+The `agnes` tools are not affected.
+
 To run `agnes` commands from Codex in any folder, not only the workspace:
 
 ```bash

@@ -17,6 +17,7 @@
     "typecheck": "pnpm gen:routes && tsc --noEmit",
     "test": "vitest run",
     "gen:api": "openapi-typescript ../tests/snapshots/openapi.json -o src/api/schema.d.ts",
+    "gen:frames": "openapi-typescript ../tests/snapshots/chat_frames.json -o src/api/chatFrames.d.ts --root-types --root-types-no-schema-prefix --default-non-nullable false",
     "check": "pnpm lint && pnpm format && pnpm typecheck && pnpm test && pnpm build",
     "gates": "playwright test",
     "gates:parity": "playwright test parity",
@@ -28,7 +29,7 @@
     "build-storybook": "pnpm gen:routes && storybook build -o storybook-static --quiet"
   },
   "dependencies": {
-    "@keboola/design": "13.1.3",
+    "@keboola/design": "14.0.0",
     "@tanstack/react-query": "5.103.2",
     "@tanstack/react-router": "1.170.38",
     "openapi-fetch": "0.17.0",

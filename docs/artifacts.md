@@ -1902,6 +1902,32 @@ similar) the secret can be ignored. A webhook auto-deactivates after
 webhooks) consecutive delivery failures; the owner's own `DELETE
 /api/artifacts/{id}/webhooks/{webhook_id}` is the only way to remove a row.
 
+**Auth header.** A receiver that wants a credential of its own (an API key
+behind a gateway) can be given ONE extra request header, added to every
+delivery and every test send beside `x-agnes-signature`, which never changes.
+`POST /api/artifacts/{id}/webhooks` and `.../webhooks/test-url` take
+`auth_header: {name, value}` (CLI `--header "Name: value"` or `--header-stdin`;
+MCP `header_name` + `header_value`). The name is `Authorization` or
+`X-<Name>` (at most 64 characters); Agnes' own and proxy names (`x-agnes-*`,
+`x-forwarded-*`, `x-real-ip`, `x-original-url`, `x-rewrite-url`, `proxy-*`,
+`Host`, `Content-Type`, `Content-Length`, `Cookie`, `Transfer-Encoding`,
+`Connection`) are refused, as is a value that is not visible ASCII of 1 to
+4096 characters or that starts or ends with a space (`422 invalid_auth_header`,
+which never repeats the value). The value is stored encrypted with the server's
+vault key, bound to the webhook, its artifact and its URL, and is never
+returned: lists show `auth_header_name` and `auth_header_set`. With no vault key
+configured the call is `409 vault_key_not_configured` (`vault_key_invalid` when
+the key is malformed). A delivery whose header cannot be decrypted (key
+rotated, row tampered with) is not sent without it: it counts as a failed
+delivery and is retried. A webhook has no edit route, so rotating the header
+means deleting the webhook and adding a new one: the new webhook has a new
+signing secret, deliveries made in between are not replayed, and a delivery
+already in flight may still complete with the old header. Errors in test
+results and logs are generic (`connection failed`, `timed out`, `url
+refused: …`, `the receiver answered HTTP 4xx`), never the header or the
+receiver's reply. The detail page lists the header name next to the URL; it has
+no field to enter one, so use the CLI, the API or an agent.
+
 **Send test before saving.** Next to the URL field, *Send test* posts one
 signed `kinds: ["test"]` delivery to the URL you typed, before any webhook
 exists — `POST /api/artifacts/{id}/webhooks/test-url {url}` (manage; `agnes
@@ -1976,7 +2002,13 @@ and `artifact_watches`, migration `0159_artifact_watches`):
     the instruction to copy) and *Refresh agents* reloads the list in place.
   - **A URL** — a signed POST, with the same SSRF rules and the same
     signing scheme as an owner webhook (secret shown once, key
-    `HMAC-SHA256(secret, raw body)`, header `x-agnes-signature`).
+    `HMAC-SHA256(secret, raw body)`, header `x-agnes-signature`). It may carry
+    one extra request header, the same *Auth header* as an owner webhook
+    (rules, encryption and limits there): `auth_header: {name, value}` on
+    create, and on `PATCH` omitted = keep, an object = replace, `null` =
+    remove. Replacing the header does not re-enable a disabled channel;
+    `active: true` does. An agent channel refuses one (`422
+    invalid_auth_header`). The channels page lists the header name only.
 - A **watch** routes one artifact into one channel for a subset of the change
   kinds (`version`, `comment`; default `version`). One watch per
   (artifact, channel).
@@ -3052,7 +3084,11 @@ reader menu offers "Present"), `off` (no "Present" item in the reader menu;
 never `/raw`, `?raw=1` or `/review/frame`) opens straight into presentation
 mode, deferred to `load` exactly like `#present`. Leaving the presentation
 (Exit or Esc) shows the plain document and does not re-enter until the page
-is reloaded.
+is reloaded. A document that hides its own slides (its CSS gives an
+explicit slide mark `display: none` at load, the sign of a hand-written
+slide engine) is not auto-started: it opens as its author built it, and the
+Present button or `#present` still enters, with the slide Agnes shows forced
+visible over the author's hiding.
 
 1. **Explicit marks.** An element with `data-slide` or a `slide` class, at
    any depth. If a document nests one `.slide` inside another (a carousel
@@ -3648,7 +3684,8 @@ disclosure. The title and link
 are resolved by the SERVER for the session's **effective** identity — the
 same `content_principal` the delivered content and the broker's tool calls
 resolve for, so a co-session or a scoped agent sees its intersection, never
-the owner's whole authority — through `resolve_agent_artifact` and the write
+the owner's whole authority (with `agent_artifact_reach` on, that intersection
+includes the artifacts its owner can reach, at `read`) — through `resolve_agent_artifact` and the write
 route's own predicate, `effective_level` (what `require_artifact_level("read")`
 applies to `POST …/comments` and `POST …/versions`; NOT `agent_read_level`,
 which opens a public artifact by its share id for reading and would preview a

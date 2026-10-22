@@ -10,7 +10,7 @@ import duckdb
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
 from fastapi import APIRouter, Depends, Form, HTTPException, Request, Response
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel
 
 from app.auth.access import is_user_admin
@@ -21,7 +21,6 @@ from app.auth.provider_registry import require_provider
 from app.auth.providers.sso import sso_forced_for_email
 from app.auth.rate_limit import limiter as _rate_limiter
 from app.auth.token_hash import hash_token
-from app.web.legacy_mirror import LEGACY_MIRROR_PREFIX
 from src.repositories import (
     audit_repo,
     users_repo,
@@ -41,12 +40,6 @@ logger = logging.getLogger(__name__)
 router = APIRouter(
     prefix="/auth/password",
     tags=["auth"],
-    dependencies=[Depends(require_provider("password"))],
-)
-legacy_router = APIRouter(
-    prefix=f"{LEGACY_MIRROR_PREFIX}/auth/password",
-    tags=["auth"],
-    include_in_schema=False,
     dependencies=[Depends(require_provider("password"))],
 )
 
@@ -261,6 +254,14 @@ def _redirect(request: Request, url: str, status_code: int) -> Response:
     return RedirectResponse(url=url, status_code=status_code)
 
 
+def _password_login_error(next_path: str, code: str) -> RedirectResponse:
+    from app.auth._common import safe_next_path
+
+    target = safe_next_path(next_path, default="")
+    suffix = f"&next={quote(target, safe='')}" if target else ""
+    return RedirectResponse(url=f"/login/password?error={code}{suffix}", status_code=302)
+
+
 def _form_error(error: str, reason: str = "") -> JSONResponse:
     return JSONResponse({"detail": error, "reason": reason}, status_code=400)
 
@@ -435,7 +436,7 @@ async def password_login_web(
         user, any_hash = _row_verifying_password(repo, email, password)
     except Exception:
         logger.exception("Unexpected error during web password verification for %s", email)
-        return RedirectResponse(url="/login/password?err=auth_internal", status_code=302)
+        return _password_login_error(next, "auth_internal")
     if user is None:
         if any_hash:
             # M9: audit failed form-login attempts (mirrors /auth/token
@@ -444,9 +445,9 @@ async def password_login_web(
             canonical = repo.get_by_email_ci(email)
             if canonical:
                 _audit(canonical["id"], "login_failed", result="invalid_password")
-        return RedirectResponse(url="/login/password?error=invalid", status_code=302)
+        return _password_login_error(next, "invalid")
     if not bool(user.get("active", True)):
-        return RedirectResponse(url="/login/password?error=deactivated", status_code=302)
+        return _password_login_error(next, "deactivated")
 
     if user.get("must_change_password"):
         # Password set by someone else (seeded / admin-set): refuse a full
@@ -551,40 +552,6 @@ async def password_setup(
 
 
 # ---- Web flow: password RESET ----
-
-
-@legacy_router.get("/reset", response_class=HTMLResponse)
-@router.get("/reset", response_class=HTMLResponse)
-async def reset_page(
-    request: Request,
-    email: str = "",
-    token: str = "",
-    reason: str = "",
-):
-    """Render the reset flow's GET page.
-
-    With ``email`` + ``token`` (arriving via an emailed reset link) this is
-    the 'set new password' form. Without a token it renders the 'enter your
-    email' request form — the standalone forgot-password page the login page
-    links to. (It used to redirect back to the login page instead, leaving
-    the hidden-email POST from the login form as the only way to request a
-    reset — which silently submitted an empty address when the user clicked
-    Forgot Password before typing their email.)
-
-    ``reason=must_change`` marks the forced-rotation arrival (see
-    ``password_login_web``): the credentials were correct, but the password
-    was set by someone else and has to be replaced before a session is
-    issued. Without it the page is indistinguishable from "you forgot your
-    password", and first-time users reasonably conclude their password was
-    rejected.
-    """
-    if email and sso_forced_for_email(email):
-        # Emailed-link arrival for a forced address (the link predates the
-        # domain joining the allowlist): route to the door that opens.
-        return RedirectResponse(url="/auth/sso/login", status_code=302)
-    if not email or not token:
-        return _render_reset_request_form(request, email=email)
-    return _render_reset_form(request, email=email, token=token, reason=reason)
 
 
 @router.post("/reset")
@@ -835,25 +802,6 @@ async def reset_confirm(
 # ---- Web flow: initial SETUP ----
 
 
-@legacy_router.get("/setup", response_class=HTMLResponse)
-@router.get("/setup", response_class=HTMLResponse)
-async def setup_page(
-    request: Request,
-    email: str = "",
-    token: str = "",
-):
-    """Render the initial 'set password + name' form when arriving via invite link.
-
-    Note: we render the form based on URL params only, without a DB lookup, so
-    the response is identical for valid and invalid email/token combinations
-    (anti-enumeration). Token validity is checked at POST /setup/confirm."""
-    if not email or not token:
-        return RedirectResponse(url="/login/password", status_code=302)
-    if sso_forced_for_email(email):
-        return RedirectResponse(url="/auth/sso/login", status_code=302)
-    return _render_setup_form(request, email=email, token=token)
-
-
 @router.post("/setup/request")
 @_rate_limiter.limit("5/minute")
 async def setup_request(
@@ -1004,43 +952,6 @@ async def setup_confirm(
 # gates both routes: a PAT must never be able to rotate the credential it
 # was minted under, matching the other credential-minting/rotating doors
 # this dependency exists for (see its docstring).
-
-
-def _render_password_change_form(
-    request: Request,
-    user: dict,
-    *,
-    has_password: bool,
-    error: str = "",
-    success: str = "",
-):
-    from app.web.router import _build_context, _get_or_mint_web_csrf, _set_web_csrf_cookie, templates
-
-    csrf_token = _get_or_mint_web_csrf(request)
-    ctx = _build_context(
-        request,
-        user=user,
-        has_password=has_password,
-        error=error,
-        success=success,
-        csrf_token=csrf_token,
-    )
-    response = templates.TemplateResponse(request, "password_change.html", ctx)
-    _set_web_csrf_cookie(response, request, csrf_token)
-    return response
-
-
-@legacy_router.get("/change", response_class=HTMLResponse)
-@router.get("/change", response_class=HTMLResponse)
-def password_change_page(request: Request, user: dict = Depends(require_session_token)):
-    """Self-serve change-password page, linked from the account menu.
-
-    A forced-to-SSO account renders the same single-sign-on state a
-    hash-less account gets, even when it still holds a hash — the password
-    door is shut for it, so offering the change form would be a lie."""
-    from app.auth.password_state import has_password
-
-    return _render_password_change_form(request, user, has_password=has_password(str(user["id"])))
 
 
 @router.post("/change")

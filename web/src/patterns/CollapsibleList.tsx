@@ -6,6 +6,7 @@ export interface CollapsibleListItem {
   id: string
   summary: ReactNode
   detail?: ReactNode
+  defaultOpen?: boolean
   group?: ReactNode
   groupKey?: string
 }
@@ -88,7 +89,7 @@ export function CollapsibleList({
               <h3 className="collapsible-list__group">{item.group}</h3>
             )}
             {hasDetail(item) ? (
-              <Collapsible>
+              <Collapsible defaultOpen={item.defaultOpen}>
                 <Collapsible.Trigger className="collapsible-list__summary collapsible-list__toggle">
                   <ChevronRight className="collapsible-list__chevron" aria-hidden />
                   <span className="collapsible-list__summary-text">{item.summary}</span>

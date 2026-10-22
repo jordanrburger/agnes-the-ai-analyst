@@ -28,6 +28,7 @@ from urllib.parse import quote
 import typer
 
 from cli.client import api_delete, api_get, api_patch, api_post, api_put
+from cli.lib import auth_header as auth_header_lib
 from cli.query_hints import artifact_not_found_hint
 from src.artifacts.reader_menu import READER_MENU_ITEMS
 
@@ -565,12 +566,13 @@ def update(
 @artifact_app.command("actions", rich_help_panel=_SECTION_LIVE_DATA)
 def show_actions(
     artifact_id: str = _ARTIFACT_REF,
-    run: str | None = typer.Option(None, "--run", help="Read this action run's status instead of listing actions"),
+    run: str | None = typer.Option(None, "--run", help="Read an earlier run's status instead of listing actions"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """List the actions a report declares, or read one action run.
+    """List the actions a report declares, or read an earlier action run.
 
-    List the actions a report declares, or read one action run (--run). Confirming happens in the browser.
+    List the actions a report declares, or read an earlier action run (--run). Preparing an action and opening it
+    in a chat happens in the browser.
     """
     path = f"{_BASE}/{artifact_id}/action-runs/{run}" if run else f"{_BASE}/{artifact_id}/actions"
     resp = api_get(path)
@@ -1458,31 +1460,51 @@ def comments(
         resp = api_get(f"{_BASE}/{artifact_id}/comments/{thread}")
         if resp.status_code != 200:
             _fail(resp, ref=artifact_id)
+        from src.artifacts.agent_access import COMMENT_UNTRUSTED_NOTICE, fence_comment_thread, fence_untrusted
+
         row = resp.json()
         if as_json:
-            typer.echo(json.dumps(row, indent=2, default=str))
+            typer.echo(
+                json.dumps(
+                    {**fence_comment_thread(row), "untrusted": True, "notice": COMMENT_UNTRUSTED_NOTICE},
+                    indent=2,
+                    default=str,
+                )
+            )
             return
-        typer.echo(_comment_line(row), err=True)
+        typer.echo(COMMENT_UNTRUSTED_NOTICE)
+        typer.echo(fence_untrusted(_comment_line(row)), err=True)
         if row.get("status_note"):
-            typer.echo(f"note: {row['status_note']}", err=True)
-        typer.echo(row.get("body") or "")
+            typer.echo(f"note: {fence_untrusted(row['status_note'])}", err=True)
+        typer.echo(fence_untrusted(row.get("body") or ""))
         for reply in row.get("replies") or []:
-            typer.echo(f"\n— {reply.get('author_name') or 'a reader'}: {reply.get('body') or ''}")
+            typer.echo(
+                "\n— " + fence_untrusted(f"{reply.get('author_name') or 'a reader'}: {reply.get('body') or ''}")
+            )
         return
     params = {k: v for k, v in (("status", status), ("kind", kind), ("origin", origin), ("version", version)) if v is not None}
     resp = api_get(f"{_BASE}/{artifact_id}/comments", params=params or None)
     if resp.status_code != 200:
         _fail(resp, ref=artifact_id)
+    from src.artifacts.agent_access import COMMENT_UNTRUSTED_NOTICE, fence_comment_thread, fence_untrusted
+
     body = resp.json()
     rows = body.get("data", [])
     if as_json:
-        typer.echo(json.dumps(body, indent=2, default=str))
+        typer.echo(
+            json.dumps(
+                {**body, "data": [fence_comment_thread(r) for r in rows], "untrusted": True, "notice": COMMENT_UNTRUSTED_NOTICE},
+                indent=2,
+                default=str,
+            )
+        )
         return
     if not rows:
         typer.echo("No comments." if body.get("scope") != "own" else "No comments from you.")
         return
+    typer.echo(COMMENT_UNTRUSTED_NOTICE)
     for row in rows:
-        typer.echo(_comment_line(row))
+        typer.echo(fence_untrusted(_comment_line(row)))
 
 
 @artifact_app.command("comment", rich_help_panel=_SECTION_REVIEW)
@@ -2344,7 +2366,8 @@ def webhook_list(artifact_id: str = _ARTIFACT_REF, as_json: bool = typer.Option(
         typer.echo("No webhooks.")
         return
     for w in rows:
-        typer.echo(f"[{w.get('id')}] {w.get('url')} — events={w.get('events')}")
+        header = f" — auth header: {w.get('auth_header_name')} (set)" if w.get("auth_header_set") else ""
+        typer.echo(f"[{w.get('id')}] {w.get('url')} — events={w.get('events')}{header}")
 
 
 @webhook_app.command("add")
@@ -2356,11 +2379,17 @@ def webhook_add(
         "--events",
         help="Comma-separated subset of read,version,comment,expiry (expiry: the scheduled expiry reminder)",
     ),
+    header: str | None = typer.Option(None, "--header", help=auth_header_lib.HEADER_HELP),
+    header_stdin: bool = typer.Option(False, "--header-stdin", help=auth_header_lib.HEADER_STDIN_HELP),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Register one change webhook. The signing secret is shown ONCE."""
     event_list = [e.strip() for e in events.split(",") if e.strip()]
-    resp = api_post(f"{_BASE}/{artifact_id}/webhooks", json={"url": url, "events": event_list})
+    body: dict = {"url": url, "events": event_list}
+    auth_header = auth_header_lib.header_from_options(header, header_stdin)
+    if auth_header is not None:
+        body["auth_header"] = auth_header
+    resp = api_post(f"{_BASE}/{artifact_id}/webhooks", json=body)
     if resp.status_code != 201:
         _fail(resp, ref=artifact_id)
     row = resp.json()
@@ -2368,6 +2397,8 @@ def webhook_add(
         typer.echo(json.dumps(row, indent=2, default=str))
         return
     typer.echo(f"webhook {row.get('id')} — {url}")
+    if row.get("auth_header_set"):
+        typer.echo(f"auth header: {row.get('auth_header_name')} (set)")
     secret = row.get("secret")
     if secret:
         typer.echo(f"secret: {secret}")

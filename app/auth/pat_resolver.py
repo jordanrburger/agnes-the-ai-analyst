@@ -48,6 +48,7 @@ ResolutionReason = Literal[
     "task_yielded",
     "pat_scope_forbidden",
     "pat_parent_revoked",
+    "pat_parent_expired",
     "session_revoked",
     "wrong_token_type",
     "channel_capability_not_allowed",
@@ -646,6 +647,10 @@ def resolve_token_to_user(
         if payload.get(ADMIN_GATE_CLOSED_CLAIM) is True:
             user["admin_gate_closed"] = True
         if payload.get("scope") == "mcp-oauth":
+            from app.auth.mcp_oauth import issued_access_token
+
+            if issued_access_token(token) is None:
+                return None, "invalid_token"
             # F0 audit-context (Task 1): stamp so
             # src.audit_helpers.client_kind_from_user classifies every
             # request authenticated by an MCP-OAuth connector token (Claude
@@ -699,6 +704,8 @@ def resolve_token_to_user(
         parent = tokens_repo.get_by_id(parent_id)
         if not parent or parent.get("revoked_at") is not None:
             return None, "pat_parent_revoked"
+        if pat_is_expired(parent):
+            return None, "pat_parent_expired"
 
     if pat_is_expired(record):
         return None, "pat_expired"

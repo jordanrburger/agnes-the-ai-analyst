@@ -7,12 +7,12 @@ by ``tests/db_pg/test_user_journey_contract.py``.
 
 from __future__ import annotations
 
-from typing import Any, Dict
+from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
-from src.repositories.user_journey import JOURNEY_DEFAULT, _ALL_FIELDS
+from src.repositories.user_journey import _ALL_FIELDS, JOURNEY_DEFAULT, _changed_columns
 
 
 class UserJourneyPgRepository:
@@ -21,7 +21,7 @@ class UserJourneyPgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
 
-    def get(self, user_id: str) -> Dict[str, Any]:
+    def get(self, user_id: str) -> dict[str, Any]:
         with self._engine.connect() as conn:
             row = conn.execute(
                 sa.text(
@@ -45,41 +45,22 @@ class UserJourneyPgRepository:
             "successful_answers": int(row[7]),
         }
 
-    def update(self, user_id: str, **fields: Any) -> Dict[str, Any]:
+    def update(self, user_id: str, **fields: Any) -> dict[str, Any]:
         unknown = set(fields) - set(_ALL_FIELDS)
         if unknown:
             raise ValueError(f"Unknown journey field(s): {sorted(unknown)}")
 
-        current = self.get(user_id)
-        current.update(fields)
-
+        row = {**JOURNEY_DEFAULT, **fields}
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
-                    """
-                    INSERT INTO user_journey_state
-                      (user_id, first_asked, stack_setup_done, explored_stack,
-                       catalog_discovered, use_anywhere, agent_created, onboarded,
-                       successful_answers, updated_at)
-                    VALUES
-                      (:user_id, :first_asked, :stack_setup_done, :explored_stack,
-                       :catalog_discovered, :use_anywhere, :agent_created, :onboarded,
-                       :successful_answers, now())
-                    ON CONFLICT (user_id) DO UPDATE SET
-                      first_asked = EXCLUDED.first_asked,
-                      stack_setup_done = EXCLUDED.stack_setup_done,
-                      explored_stack = EXCLUDED.explored_stack,
-                      catalog_discovered = EXCLUDED.catalog_discovered,
-                      use_anywhere = EXCLUDED.use_anywhere,
-                      agent_created = EXCLUDED.agent_created,
-                      onboarded = EXCLUDED.onboarded,
-                      successful_answers = EXCLUDED.successful_answers,
-                      updated_at = now()
-                    """
+                    f"INSERT INTO user_journey_state (user_id, {', '.join(_ALL_FIELDS)}, updated_at) "
+                    f"VALUES (:user_id, {', '.join(':' + name for name in _ALL_FIELDS)}, now()) "
+                    f"ON CONFLICT (user_id) DO UPDATE SET {_changed_columns(fields)}"
                 ),
-                {"user_id": user_id, **current},
+                {"user_id": user_id, **row},
             )
-        return current
+        return self.get(user_id)
 
     def reset(self, user_id: str) -> None:
         with self._engine.begin() as conn:

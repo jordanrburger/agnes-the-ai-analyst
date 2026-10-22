@@ -404,6 +404,7 @@ POSTURE: dict[str, str] = {
     "PUT /api/admin/sso/config": "sso.config_update",
     "DELETE /api/admin/group-sources/okta/bindings/{user_id}": "group_source.binding_unlink",
     "PUT /api/admin/group-sources/okta/state": "group_source.state_change",
+    "PUT /api/admin/directory/sources/{source}": "directory.import",
     "POST /api/admin/group-sources/okta/key": "group_source.key_rotate",
     "POST /api/admin/group-sources/okta/test": "group_source.test",
     "PUT /api/admin/group-sources/okta/config": "group_source.config_update",
@@ -668,6 +669,9 @@ POSTURE: dict[str, str] = {
     "DELETE /api/me/knowledge-repository": "knowledge_repository.deleted",
     "PUT /api/me/knowledge-repository/local-only-paths": "knowledge_repository.local_only_paths_set",
     "DELETE /api/admin/users/{user_id}/knowledge-repository": "knowledge_repository.erased",
+    "POST /api/me/knowledge-repository/lease": "knowledge_repository.lease_acquired",
+    "POST /api/me/knowledge-repository/lease/renew": "knowledge_repository.lease_renewed",
+    "DELETE /api/me/knowledge-repository/lease": "knowledge_repository.lease_released",
     # -- app.api.data_apps_proxy -----------------------------------------------
     # The legacy path-based app proxy forwards arbitrary non-GET calls into a
     # user's own running container; one shared action across all four verbs
@@ -1040,7 +1044,6 @@ POSTURE: dict[str, str] = {
     # -- app.web.router --------------------------------------------------------
     "POST /auth/logout": "logout",
     "POST /me/profile/refetch-groups": "exempt:debug_dry_run_no_write",
-    "POST /slack/bind": "slack.bind",
     # Read-only view-as (app/auth/view_as.py). Both handlers write their own
     # row via log_safe — they know the target, which the fallback middleware
     # cannot derive from a form field — so these entries are the cross-check,
@@ -1337,11 +1340,11 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/adoption/kpis": "adoption.kpis",
     "GET /api/admin/adoption/series": "exempt:ui_support",
     "GET /api/admin/adoption/top-skills": "exempt:ui_support",
-    "GET /api/admin/adoption/top-users": "exempt:ui_support",
+    "GET /api/admin/adoption/top-users": "adoption.top_users",
     "GET /api/admin/adoption/users/{user_id}/kpis": "adoption.user_kpis",
-    "GET /api/admin/adoption/users/{user_id}/series": "exempt:ui_support",
-    "GET /api/admin/adoption/users/{user_id}/top-skills": "exempt:ui_support",
-    "GET /api/admin/adoption/users/{user_id}/top-tools": "exempt:ui_support",
+    "GET /api/admin/adoption/users/{user_id}/series": "adoption.user_detail",
+    "GET /api/admin/adoption/users/{user_id}/top-skills": "adoption.user_detail",
+    "GET /api/admin/adoption/users/{user_id}/top-tools": "adoption.user_detail",
     # -- app.api.admin_chat --
     "GET /admin/chat": "chat.session.admin_list",
     "GET /admin/chat/readiness": "exempt:health",
@@ -1387,13 +1390,13 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/session-analysis/taxonomy/health": "exempt:ui_support",
     "GET /api/admin/session-analysis/tools": "exempt:ui_support",
     "GET /api/admin/session-analysis/topics": "exempt:ui_support",
-    "GET /api/admin/session-analysis/topics/{topic_id}": "exempt:ui_support",
+    "GET /api/admin/session-analysis/topics/{topic_id}": "session_analysis.topic_view",
     "GET /api/admin/session-analysis/taxonomy": "exempt:ui_support",
     "GET /api/admin/session-analysis/taxonomy/events": "exempt:ui_support",
     "GET /api/admin/session-analysis/taxonomy/nodes/{node_id}": "session_analysis.taxonomy.node_view",
     # -- app.api.admin_sessions --
-    "GET /api/admin/sessions/facets": "exempt:ui_support",
-    "GET /api/admin/sessions/kpis": "exempt:ui_support",
+    "GET /api/admin/sessions/facets": "admin.sessions_facets",
+    "GET /api/admin/sessions/kpis": "admin.sessions_kpis",
     "GET /api/admin/sessions/list": "admin.sessions_browse",
     "GET /api/admin/sessions/search": "admin.sessions_search",
     "GET /api/admin/sessions/views": "exempt:ui_support",
@@ -1561,6 +1564,9 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/sso/config": "sso.config_read",
     "GET /api/admin/sso/identities": "sso.identities_list",
     "GET /api/admin/group-sources/okta": "group_source.read",
+    "GET /api/admin/directory/sources": "directory.sources_read",
+    "GET /api/directory/person": "directory.person_read",
+    "GET /api/directory/unit": "directory.unit_read",
     "GET /api/admin/group-sources/okta/bindings": "group_source.bindings_read",
     "GET /api/admin/group-sources/entra": "group_source.read",
     "GET /api/admin/group-sources/entra/bindings": "group_source.bindings_read",
@@ -1584,9 +1590,9 @@ READ_POSTURE: dict[str, str] = {
     # chat-cost, so cataloged rather than exempt.
     "GET /api/admin/telemetry/web-journeys": "usage.web_journeys",
     # -- app.api.admin_usage_summary --
-    "GET /api/admin/telemetry/facets": "exempt:ui_support",
-    "GET /api/admin/telemetry/kpis": "exempt:ui_support",
-    "GET /api/admin/telemetry/query": "exempt:ui_support",
+    "GET /api/admin/telemetry/facets": "usage.facets",
+    "GET /api/admin/telemetry/kpis": "usage.kpis",
+    "GET /api/admin/telemetry/query": "usage.events_query",
     "GET /api/admin/telemetry/summary": "usage.summary",
     # -- app.api.admin_user_sessions --
     "GET /api/admin/users/{user_id}/activity": "admin.user_activity_read",
@@ -1829,6 +1835,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /knowledge-repository.git/{path:path}": "exempt:self",
     "GET /api/me/knowledge-repository": "exempt:self",
     "GET /api/admin/knowledge-repositories": "knowledge_repository.metadata_read",
+    "GET /api/me/knowledge-repository/lease": "exempt:self",
     # -- app.api.data_apps_proxy --
     "GET /api/data-apps-tls-check": "exempt:health",
     "GET /apps/{slug}": "exempt:ui_support",
@@ -2172,9 +2179,6 @@ READ_POSTURE: dict[str, str] = {
     "GET /auth/password/change": "exempt:ui_support",
     "GET /auth/password/reset": "exempt:ui_support",
     "GET /auth/password/setup": "exempt:ui_support",
-    "GET /_legacy/auth/password/change": "exempt:ui_support",
-    "GET /_legacy/auth/password/reset": "exempt:ui_support",
-    "GET /_legacy/auth/password/setup": "exempt:ui_support",
     # -- app.auth.providers.sso --
     "GET /auth/sso/callback": "exempt:ui_support",
     "GET /auth/sso/login": "exempt:ui_support",
@@ -2202,7 +2206,9 @@ READ_POSTURE: dict[str, str] = {
     "GET /activity-center": "exempt:ui_support",
     "GET /admin": "exempt:ui_support",
     "GET /_legacy/admin": "exempt:ui_support",
+    "GET /_legacy/admin/access": "exempt:ui_support",
     "GET /admin/access": "exempt:ui_support",
+    "GET /admin/access/resources": "exempt:ui_support",
     "GET /admin/activity": "exempt:ui_support",
     "GET /admin/adoption": "exempt:ui_support",
     "GET /_legacy/admin/adoption": "exempt:ui_support",
@@ -2210,8 +2216,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /_legacy/admin/ontology": "exempt:ui_support",
     "GET /_legacy/admin/tables": "exempt:ui_support",
     "GET /_legacy/admin/data-sources": "exempt:ui_support",
+    "GET /_legacy/chat": "exempt:ui_support",
     "GET /_legacy/admin/activity": "exempt:ui_support",
-    "GET /_legacy/store/new": "exempt:ui_support",
     "GET /admin/adoption/users/{user_id}": "exempt:ui_support",
     "GET /_legacy/admin/adoption/users/{user_id}": "exempt:ui_support",
     "GET /_legacy/admin/sessions": "exempt:ui_support",
@@ -2311,9 +2317,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /channels/new": "exempt:ui_support",
     "GET /channels/{channel_id}/settings": "exempt:ui_support",
     "GET /apps": "exempt:ui_support",
-    "GET /_legacy/apps": "exempt:ui_support",
     "GET /apps/detail/{slug}": "exempt:ui_support",
-    "GET /_legacy/apps/detail/{slug}": "exempt:ui_support",
     "GET /artefacts": "exempt:ui_support",
     "GET /ask": "exempt:ui_support",
     "GET /auth/logout": "exempt:ui_support",
@@ -2324,13 +2328,10 @@ READ_POSTURE: dict[str, str] = {
     "GET /catalog/t/{table_id}": "exempt:ui_support",
     "GET /chat": "exempt:ui_support",
     "GET /chats": "exempt:ui_support",
-    "GET /_legacy/chats": "exempt:ui_support",
-    "GET /_legacy/agents": "exempt:ui_support",
     "GET /agents/build": "exempt:ui_support",
     "GET /agents/templates": "exempt:ui_support",
     "GET /agents/templates/{template_id}": "exempt:ui_support",
     "GET /agents/{agent_id}": "exempt:ui_support",
-    "GET /_legacy/library": "exempt:ui_support",
     "GET /connections/{source_id}": "exempt:ui_support",
     "GET /corporate-memory": "exempt:ui_support",
     # Data packages — its own named destination when `named_browse_
@@ -2339,19 +2340,15 @@ READ_POSTURE: dict[str, str] = {
     "GET /data-packages": "exempt:ui_support",
     "GET /dashboard": "exempt:ui_support",
     "GET /documentation/api": "exempt:ui_support",
-    "GET /_legacy/documentation/api": "exempt:ui_support",
     "GET /documentation": "exempt:static",
     "GET /features": "exempt:static",
     "GET /features/whats-new": "exempt:static",
     "GET /features/{slug}": "exempt:static",
     "GET /documentation/{slug}": "exempt:static",
     "GET /first-time-setup": "exempt:ui_support",
-    "GET /_legacy/first-time-setup": "exempt:ui_support",
     "GET /home": "exempt:ui_support",
-    "GET /_legacy/home": "exempt:ui_support",
     "GET /how-it-works": "exempt:ui_support",
     "GET /whats-new": "exempt:static",
-    "GET /_legacy/whats-new": "exempt:static",
     "GET /install": "exempt:ui_support",
     "GET /library": "exempt:ui_support",
     # The "search facets" typeahead JSON endpoint (round 3 of the 2026-09-03
@@ -2395,15 +2392,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /marketplace/guide/curated": "exempt:ui_support",
     "GET /marketplace/guide/flea": "exempt:ui_support",
     "GET /mcp-connect": "exempt:ui_support",
-    # Self-scoped tabs would be `exempt:ui_support`, but with `activity_leaderboard`
-    # on the same page lists OTHER people's names, teams and activity counts —
-    # "another user's data" in the READ_POSTURE rule above — so the route carries a
-    # real action; the handler logs it only when a leaderboard actually rendered.
-    # Listed in READ_SELF_AUDITING below, so the fallback middleware never writes
-    # the action for a visit where NO cross-user data was read (switch off, or
-    # nothing to rank) — which is every visit on a default instance.
-    "GET /me/activity": "usage.leaderboard_view",
-    "GET /_legacy/me/activity": "usage.leaderboard_view",
+    "GET /me/activity": "exempt:ui_support",
     "GET /me/ai-connector": "exempt:ui_support",
     "GET /me/connections": "exempt:ui_support",
     "GET /me/cowork": "exempt:ui_support",
@@ -2447,19 +2436,11 @@ READ_POSTURE: dict[str, str] = {
     "GET /memory/d/{slug}": "exempt:ui_support",
     "GET /memory/items": "exempt:ui_support",
     "GET /news": "exempt:ui_support",
-    "GET /_legacy/news": "exempt:ui_support",
     "GET /api/news": "exempt:ui_support",
     "GET /privacy": "exempt:ui_support",
-    "GET /_legacy/privacy": "exempt:ui_support",
-    "GET /_legacy/login": "exempt:ui_support",
-    "GET /_legacy/login/email": "exempt:ui_support",
-    "GET /_legacy/login/password": "exempt:ui_support",
-    "GET /_legacy/auth/logout": "exempt:ui_support",
     "GET /profile/sessions": "exempt:ui_support",
     "GET /profile/sessions/{filename}": "session_download",
     "GET /semantic-layer": "exempt:ui_support",
-    "GET /_legacy/semantic-layer": "exempt:ui_support",
-    "GET /_legacy/semantic-layer/new": "exempt:ui_support",
     # The builder page renders a blank draft and reads nothing about the
     # caller; the WRITE it leads to is POST /api/semantic-models/apply,
     # which carries its own audit action.
@@ -2467,11 +2448,9 @@ READ_POSTURE: dict[str, str] = {
     "GET /semantic-layer/{slug}": "exempt:ui_support",
     "GET /semantic-layer/{slug}/{_splat:path}": "exempt:ui_support",
     "GET /setup": "exempt:ui_support",
-    "GET /_legacy/setup": "exempt:ui_support",
     "GET /setup-advanced": "exempt:ui_support",
     "GET /skills": "exempt:ui_support",
     "GET /slack/bind": "exempt:ui_support",
-    "GET /_legacy/slack/bind": "exempt:ui_support",
     "GET /stack": "exempt:ui_support",
     "GET /store/examples": "exempt:ui_support",
     "GET /store/new": "exempt:ui_support",
@@ -2497,6 +2476,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/artifacts/access-requests/mine": "exempt:ui_support",
     "GET /api/artifacts/{artifact_id}/actions": "artifact.read",
     "GET /api/artifacts/{artifact_id}/action-runs/{run_id}": "artifact.action.read",
+    "GET /api/artifacts/{artifact_id}/actions/{action_id}/previews/{preview_id}": "artifact.action.read",
     "GET /api/artifacts/{artifact_id}/decisions": "artifact.read",
     "GET /api/artifacts/{artifact_id}/decisions/{decision_id}": "artifact.read",
     # Turning a reader link's share id into the API id (same read gate).
@@ -2680,6 +2660,7 @@ READ_SELF_AUDITING: frozenset[str] = frozenset(
         "GET /api/source-credentials/callback",
         "GET /api/v1/chat-channel-threads/{thread_id}/messages",
         "GET /api/artifacts/{artifact_id}/action-runs/{run_id}",
+        "GET /api/artifacts/{artifact_id}/actions/{action_id}/previews/{preview_id}",
         "GET /api/admin/activity",
         "GET /api/admin/agents/{agent_id}/tools",
         "GET /api/admin/activity/health",
@@ -2693,6 +2674,9 @@ READ_SELF_AUDITING: frozenset[str] = frozenset(
         "GET /api/admin/telemetry/export",
         "GET /api/admin/telemetry/identities",
         "GET /api/admin/telemetry/ingest",
+        "GET /api/admin/telemetry/kpis",
+        "GET /api/admin/telemetry/query",
+        "GET /api/admin/sessions/kpis",
         "GET /api/admin/telemetry/required",
         "GET /api/admin/telemetry/summary",
         "GET /api/admin/users/{user_id}/activity",
@@ -2714,14 +2698,6 @@ READ_SELF_AUDITING: frozenset[str] = frozenset(
         "GET /api/v2/schema/{table_id}",
         "GET /marketplace.zip",
         "GET /marketplace/cowork/{prefixed_name}.zip",
-        # Not a thread-offloaded handler — the one CONDITIONAL writer in the
-        # set. /me/activity writes usage.leaderboard_view itself, and only
-        # when the opt-in leaderboard actually rendered other people's rows;
-        # on every other visit nothing cross-user was read and the fallback
-        # must not claim otherwise. Verified by
-        # tests/test_web_me_activity_summary.py::TestLeaderboardAudit.
-        "GET /me/activity",
-        "GET /_legacy/me/activity",
         "GET /api/me/stats/summary",
     }
 )
@@ -3156,6 +3132,8 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "documentation_api": "exempt:static",  # reads a bundled markdown file, no self-call
     "documentation_search": "exempt:static",  # GET /api/documentation — shipped user-guide pages
     "documentation_get": "exempt:static",  # GET /api/documentation/{slug}
+    "directory_person": "directory.person_read",
+    "directory_unit": "directory.unit_read",
     "tool_docs": "exempt:static",  # reads TOOL_DOCS in-process, no self-call
     "list_contributed_skills": "exempt:ui_support",
     "contribute_skill": "contributed_skill.create",
@@ -3406,6 +3384,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "personal_agent_report_missed": "personal_agent.missed.report",
     "personal_agent_rule_set": "personal_agent.rule.set",
     "personal_agent_rule_remove": "personal_agent.rule.remove",
+    "knowledge_repository_lease": "knowledge_repository.lease_acquired",
     "issue_unlink_external": "issue.external_unlinked",
     "remember": "agent.memory.write",
 }

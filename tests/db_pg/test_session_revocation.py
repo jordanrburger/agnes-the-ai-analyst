@@ -188,13 +188,11 @@ def _seed_password_user(user_id: str, email: str, password: str) -> None:
 
 
 def _csrf_token(client, session_token: str) -> str:
-    import re
-
-    resp = client.get("/_legacy/auth/password/change", headers={"Authorization": f"Bearer {session_token}"})
+    resp = client.get("/auth/password/change", headers={"Authorization": f"Bearer {session_token}"})
     assert resp.status_code == 200, resp.text
-    m = re.search(r'data-csrf="([^"]+)"', resp.text)
-    assert m, resp.text
-    return m.group(1)
+    token = client.cookies.get("web_csrf")
+    assert token, resp.headers
+    return token
 
 
 def test_password_change_revokes_other_sessions_but_mints_a_working_one(_env):

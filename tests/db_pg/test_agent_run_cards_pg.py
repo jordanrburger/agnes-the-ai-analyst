@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -26,6 +27,7 @@ def env(pg_engine, tmp_path, monkeypatch):
     migrate_to_head(cfg)
 
     app, repo = _make_app(tmp_path, monkeypatch)
+    importlib.import_module("app.api.agent_runtime")
     from app.auth.dependencies import get_current_user
     from src import repositories
     from src.repositories import agent_schedules_repo, agents_repo, users_repo

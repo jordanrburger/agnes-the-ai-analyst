@@ -8,6 +8,7 @@ import pytest
 import sqlalchemy as sa
 
 from tests._wait import wait_until
+from tests.helpers.auth import mint_mcp_oauth_token
 
 pytestmark = pytest.mark.pg_only
 
@@ -81,7 +82,6 @@ def memory_world(migrated, monkeypatch, tmp_path):
 
     import app.api.kai as kai_mod
     import app.chat.user_memory as um
-    from app.auth.jwt import create_access_token
     from app.chat.types import Surface
     from src.repositories import agents_repo, chat_session_repo, users_repo
 
@@ -104,11 +104,7 @@ def memory_world(migrated, monkeypatch, tmp_path):
         )
 
     def bearer(session):
-        token = create_access_token(
-            user_id="u1",
-            email="analyst@example.com",
-            extra_claims={"scope": "mcp-oauth", "chat_session_id": session.id},
-        )
+        token = mint_mcp_oauth_token("u1", "analyst@example.com", chat_session_id=session.id)
         return f"Bearer {token}"
 
     return SimpleNamespace(kai=kai_mod, um=um, owner=owner, agent=agent, conversation=conversation, bearer=bearer)

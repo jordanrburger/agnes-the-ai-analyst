@@ -127,10 +127,11 @@ export function sourceCardProps(s: DataSource): SourceCardProps {
   const next = s.feeds?.next
   return {
     name: s.name,
-    href: s.derived
-      ? (s.settings_href ?? '/admin/tables')
-      : `/admin/data-sources?source=${encodeURIComponent(s.id)}`,
+    href: `/admin/data-sources?source=${encodeURIComponent(s.id)}`,
     kind: kindLabel(s.source_type),
+    detail:
+      [s.subtitle, !s.derived && s.is_default ? 'default' : null].filter(Boolean).join(' · ') ||
+      null,
     logo: { seed: s.source_type },
     status: status?.tone,
     reason: status?.reason,

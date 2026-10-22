@@ -34,13 +34,13 @@ export interface Loaded<T> {
   isError: boolean
 }
 
-function stateOf<T>(query: Loaded<T>, empty: boolean): ViewState | 'ready' {
+export function stateOf<T>(query: Loaded<T>, empty: boolean): ViewState | 'ready' {
   if (query.isPending) return 'loading'
   if (query.isError) return 'failed'
   return empty ? 'empty' : 'ready'
 }
 
-function emptyMessage(title: string, body: ReactNode): ReactNode {
+export function emptyMessage(title: string, body: ReactNode): ReactNode {
   return (
     <>
       <strong>{title}</strong> — {body}
@@ -102,8 +102,8 @@ const SOURCE_LABELS: Record<string, string> = {
   auto: 'Auto-joined — everyone here is a member',
 }
 
-function accessHref(groupId?: string): string {
-  return groupId ? `/admin/access?group=${encodeURIComponent(groupId)}` : '/admin/access'
+export function accessHref(groupId?: string): string {
+  return groupId ? `/admin/access?open=${encodeURIComponent(groupId)}` : '/admin/access'
 }
 
 const membershipColumns: Column<Membership>[] = [
@@ -314,7 +314,7 @@ function SharesBody({ shares }: { shares: Loaded<UserShares> }) {
   )
 }
 
-function viaGroups(item: EffectiveAccessItem): ViaGroup[] {
+export function viaGroups(item: EffectiveAccessItem): ViaGroup[] {
   return item.via_groups.flatMap((via) =>
     typeof via.group_id === 'string' && typeof via.group_name === 'string'
       ? [
@@ -601,6 +601,16 @@ export interface PagedProps<T> {
   onOffset: (offset: number) => void
 }
 
+function sessionDownloadHref(userId: string, sessionFile: string): string {
+  const slash = sessionFile.lastIndexOf('/')
+  if (slash < 0) {
+    return `/api/admin/users/${encodeURIComponent(userId)}/sessions/${encodeURIComponent(sessionFile)}/download`
+  }
+  const dir = sessionFile.slice(0, slash)
+  const file = sessionFile.slice(slash + 1)
+  return `/api/admin/sessions/${encodeURIComponent(dir)}/${encodeURIComponent(file)}/download`
+}
+
 function SessionsBody({
   userId,
   brand,
@@ -641,7 +651,7 @@ function SessionsBody({
             actions={[
               {
                 label: 'Download',
-                href: `/api/admin/users/${encodeURIComponent(userId)}/sessions/${encodeURIComponent(s.session_file)}/download`,
+                href: sessionDownloadHref(userId, s.session_file),
               },
             ]}
           />

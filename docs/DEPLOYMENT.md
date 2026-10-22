@@ -198,7 +198,7 @@ What runs on the host:
 | `http_check` | `/readyz` (status code), `/api/health` (body — that endpoint is always 200), and the port-80 ACME redirect |
 | `tls` | certificate expiry for the domain and any alias |
 | `postgres` | both side-cars, via Autodiscovery on the `postgres` image: liveness, connection headroom, database size, XID wraparound |
-| `openmetrics` | the app's chat start latency (`agnes.chat.first_token_seconds`, `agnes.chat.model_start_seconds`) from its `/metrics`, configured by the `com.datadoghq.ad.checks` label on the `app` service in `docker-compose.yml`, so it changes with the app image, not with the module |
+| `openmetrics` | the app's chat start latency (`agnes.chat.first_token_seconds`, `agnes.chat.model_start_seconds`) and per-endpoint HTTP latency and status counts (`agnes.http.request.duration.sum` / `.count`, `agnes.http.requests.count`) from its `/metrics`, configured by the `com.datadoghq.ad.checks` label on the `app` service in `docker-compose.yml`, so it changes with the app image (the upgrader refreshes `docker-compose.yml` from it), not with the module |
 
 Three things to know:
 
@@ -1170,6 +1170,23 @@ The app refuses to start otherwise, naming what is missing. Probes:
 `/healthz` (liveness), `/readyz` (readiness — background write-canary with
 hysteresis; point LB health checks here). `/api/health` is unchanged.
 Try it: `./scripts/dev/mtier-smoke.sh`.
+
+With hosted data apps on, something on the `agnes-dataapps-internal` network
+must answer the name `app` on port 8000: app containers clone their
+repository from `http://app:8000` and send their Agnes API calls there
+(`src/data_apps/spec.py::AGNES_INTERNAL_URL`). A split that retires the `app`
+service gives every service that runs the `api` role an `app` alias on that
+network (`api` below; `api1` and `api2` under `docker-compose.mtier.yml`, where
+both replicas take the alias and Docker DNS returns either):
+
+```yaml
+api:
+  networks:
+    agnes-dataapps-internal:
+      aliases: [app]
+```
+
+Without it every deploy fails with `Could not resolve host: app`.
 
 The `worker` role runs the durable job queue's worker runtime instead of
 handling HTTP traffic: three lanes — heavy (`data-refresh`, `jira-refresh`),

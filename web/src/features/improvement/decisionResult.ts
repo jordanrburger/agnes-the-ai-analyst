@@ -1,12 +1,22 @@
-import { failed, PROPOSAL_NOT_OPEN, succeeded, type DecisionOutcome } from './decide'
+import {
+  failed,
+  PROPOSAL_NOT_OPEN,
+  STATEMENT_CHANGED,
+  succeeded,
+  type DecisionOutcome,
+} from './decide'
 import type { DecisionBody } from './types'
 
 export type Verdict = DecisionBody['decision']
 
+const WIDENING_NEEDS_ADMIN = 'widening_needs_admin'
+
 const FAILURE_REASONS: Record<string, string> = {
   proposal_not_open: 'already decided by someone else',
-  target_not_active: 'its item was retired meanwhile',
+  target_not_active: 'its item no longer exists',
+  statement_changed: 'its statement was edited meanwhile',
   not_a_curator: 'outside your domains',
+  widening_needs_admin: 'only an admin can widen an item beyond its group',
 }
 
 const PAST: Record<Verdict, string> = { approve: 'approved', reject: 'rejected' }
@@ -40,6 +50,16 @@ function singleMessage(verdict: Verdict, outcome: DecisionOutcome): DecisionMess
     return {
       tone: 'error',
       text: 'Someone decided this proposal already. Showing its current state.',
+    }
+  if (outcome.error === WIDENING_NEEDS_ADMIN)
+    return {
+      tone: 'error',
+      text: 'Only an admin can widen this item beyond its group. Keep its scope to approve it.',
+    }
+  if (outcome.error === STATEMENT_CHANGED)
+    return {
+      tone: 'error',
+      text: 'Someone edited this statement meanwhile. Compare the wording and approve again.',
     }
   return { tone: 'error', text: `Could not save the decision: ${outcome.error}` }
 }

@@ -36,6 +36,8 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/documentation": ("docs list", "documentation_search"),
     "/api/documentation/api-reference": ("docs api", "documentation_api"),
     "/api/documentation/{slug}": ("docs show", "documentation_get"),
+    "/api/directory/person": ("directory person", "directory_person"),
+    "/api/directory/unit": ("directory unit", "directory_unit"),
     "/api/me/memory/notes": ("memory notes add", "remember"),
     "/api/me/conversations/search": ("memory search-conversations", "past_conversations_search"),
     # The metric registry. Grandfathered until the MCP half existed: REST and
@@ -579,6 +581,8 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/me/personal-agent/digests": ("personal-agent digests", "personal_agent_digests"),
     "/api/me/personal-agent/digests/{digest_id}": ("personal-agent digests", "personal_agent_digests"),
     "/api/me/personal-agent/missed": ("personal-agent missed", "personal_agent_report_missed"),
+    "/api/me/knowledge-repository/lease": ("knowledge-repo lease status", "knowledge_repository_lease"),
+    "/api/me/knowledge-repository/lease/renew": ("knowledge-repo lease renew", "knowledge_repository_lease"),
     # Artifacts GC (Task 8, spec §6, §18) — REST, CLI (`agnes admin artifacts gc`, Task 9) and MCP
     # (`admin_artifacts_gc`, Task 10) all shipped in the same plan.
     "/api/admin/artifacts/gc": ("admin artifacts gc", "admin_artifacts_gc"),
@@ -1438,19 +1442,20 @@ _EXEMPT: dict[str, str] = {
         "already reachable as `agnes admin semantic coverage|health|mutes` and their MCP tools, so it is REST-only"
     ),
     "/api/artifacts/{artifact_id}/actions/{action_id}/prepare": (
-        "preparing a report action freezes the reader's own results into a task and shows them on the trusted page; "
-        "it is a browser-session gesture (a PAT, an agent session or view-as is refused), so it has no CLI command "
-        "or MCP tool by design - the declarations and run status are `agnes artifact actions` and `artifact_actions`"
+        "preparing a report action freezes the reader's own results into a private preview of the task for the "
+        "trusted page; it is a browser-session gesture (a PAT, an agent session or view-as is refused), so it has "
+        "no CLI command or MCP tool by design - the declarations and legacy run status are `agnes artifact "
+        "actions` and `artifact_actions`"
+    ),
+    "/api/artifacts/{artifact_id}/actions/{action_id}/previews/{preview_id}": (
+        "a preview is the reader's own frozen task, read by the chat page to pre-fill its composer; it is a "
+        "browser-session read of private numbers, so it has no CLI command or MCP tool by design"
     ),
     "/api/artifacts/{artifact_id}/action-runs/{run_id}/confirm": (
-        "confirming a prepared action starts an agent that may act on an external system on the reader's behalf; "
-        "that must stay a human click on the trusted page and never something a token, CLI call or an agent's own "
-        "tool call can do, so it has no CLI command or MCP tool by design"
+        "retired: always answers 410 report_action_execution_retired, so it has no CLI command or MCP tool"
     ),
     "/api/artifacts/{artifact_id}/action-runs/{run_id}/approval": (
-        "allowing the one external change a running action asks to make is the initiating reader's own click on "
-        "the trusted page, bound to the exact call they were shown; a token, CLI call or an agent's own tool call "
-        "can never approve it, so it has no CLI command or MCP tool by design"
+        "retired: always answers 410 report_action_execution_retired, so it has no CLI command or MCP tool"
     ),
     "/api/me/memory/notes/{memory_id}": (
         "taking a note out of use is the person's own curation, reached by `agnes memory notes remove`; no MCP "
@@ -2160,6 +2165,16 @@ _EXEMPT: dict[str, str] = {
         "it reconfigures which directory this instance trusts to assign group "
         "memberships and the credential it authenticates with (the 'admin "
         "credential-provisioning writes' standing exemption in CONTRIBUTING.md)"
+    ),
+    "/api/admin/directory/sources/{source}": (
+        "Directory import (2026-10-21) — CLI-reachable via `agnes admin directory import`, deliberately "
+        "never MCP-exposed: it replaces the unit, manager and title of every person a source knows in one "
+        "call from a bulk personnel file, a human admin action rather than an agent tool"
+    ),
+    "/api/admin/directory/sources": (
+        "Directory import state (2026-10-21) — CLI-reachable via `agnes admin directory sources`; it only "
+        "reports import counts an agent has no use for, the agent-facing reads are `directory_person` and "
+        "`directory_unit`"
     ),
     "/api/admin/group-sources/entra": (
         "Entra group source (TEAG-398) — CLI-reachable via `agnes admin group-source entra status`, "
@@ -3689,7 +3704,7 @@ _EXEMPT: dict[str, str] = {
         "never MCP: an agent never curates (spec §7)"
     ),
     "/api/memory/impact": (
-        "admin reads corporate memory's impact on chat conversations; CLI only (agnes admin memory impact), "
+        "admin reads corporate memory's impact on chat and analyst conversations; CLI only (agnes admin memory impact), "
         "never MCP: an agent never curates (spec §7)"
     ),
     "/api/memory/proposals/{proposal_id}/promotion": (

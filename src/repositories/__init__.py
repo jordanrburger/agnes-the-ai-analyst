@@ -201,6 +201,7 @@ __all__ = [
     "agent_schedules_repo",
     "agent_schedule_proposals_repo",
     "knowledge_repositories_repo",
+    "knowledge_repository_leases_repo",
     # Agent runs (0121_agent_runs) — Postgres-only
     "agent_runs_repo",
     "agent_job_protocol_repo",
@@ -269,6 +270,7 @@ __all__ = [
     "export_watermarks_repo",
     # Per-user Google Workspace group sync clock — Postgres-only
     "google_group_sync_state_repo",
+    "directory_repo",
     "source_user_credentials_repo",
     "source_oauth_flows_repo",
     "group_sync_state_repo",
@@ -819,6 +821,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "knowledge_repositories": {
         PG: ("src.repositories.knowledge_repositories_pg", "KnowledgeRepositoriesPgRepository"),
     },
+    "knowledge_repository_leases": {
+        PG: ("src.repositories.knowledge_repository_leases_pg", "KnowledgeRepositoryLeasesPgRepository"),
+    },
     # Agent runs (0121_agent_runs) — POSTGRES-ONLY under the A3 ratchet. No
     # DUCKDB key by design: a brand-new app-state table gets no DuckDB
     # sibling, so resolving this on a DuckDB instance raises
@@ -1058,6 +1063,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     # on DuckDB the background resync is a no-op.
     "google_group_sync_state": {
         PG: ("src.repositories.google_group_sync_state_pg", "GoogleGroupSyncStatePgRepository"),
+    },
+    "directory": {
+        PG: ("src.repositories.directory_pg", "DirectoryPgRepository"),
     },
     "source_user_credentials": {
         PG: ("src.repositories.source_user_credentials_pg", "SourceUserCredentialsPgRepository"),
@@ -1779,6 +1787,10 @@ def knowledge_repositories_repo() -> Any:
     return _build("knowledge_repositories")
 
 
+def knowledge_repository_leases_repo() -> Any:
+    return _build("knowledge_repository_leases")
+
+
 # Agent runs (0121_agent_runs) — POSTGRES-ONLY. Raises
 # RequiresPostgresBackend on a DuckDB-backed instance; read paths let it
 # propagate to the 501 handler, write paths swallow it.
@@ -2016,6 +2028,10 @@ def export_watermarks_repo() -> Any:
 # (app/auth/group_resync.py) treats that as "feature off".
 def google_group_sync_state_repo() -> Any:
     return _build("google_group_sync_state")
+
+
+def directory_repo() -> Any:
+    return _build("directory")
 
 
 def source_user_credentials_repo() -> Any:

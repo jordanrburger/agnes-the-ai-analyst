@@ -66,6 +66,7 @@ _TAXONOMY_NODE_FIELDS = (
     "name_pinned",
     "conversations",
     "health",
+    "impact",
 )
 _TAXONOMY_EVENT_FIELDS = ("id", "created_at", "kind", "node_id", "related_node_id", "run_id", "actor_user_id")
 _TAXONOMY_EVENT_PAYLOAD_KEYS = frozenset(
@@ -107,6 +108,8 @@ def _taxonomy_node_aggregate(node: dict, *, compact: bool = False) -> dict:
         del out["description"]
         if isinstance(health, dict):
             out["health"] = {k: _rounded(health.get(k)) for k in _TAXONOMY_TREE_HEALTH_FIELDS}
+        if isinstance(out["impact"], dict):
+            out["impact"] = {k: _rounded(v) for k, v in out["impact"].items()}
     elif isinstance(health, dict):
         out["health"] = {k: v for k, v in health.items() if k not in _TAXONOMY_HEALTH_DROP}
     return out
@@ -126,6 +129,14 @@ def _taxonomy_event_aggregate(event: dict) -> dict:
             else None
         )
     return out
+
+
+def _auth_header_arg(header_name: str | None, header_value: str | None) -> dict[str, str] | None:
+    if header_name is None and header_value is None:
+        return None
+    if header_name is None or header_value is None:
+        raise ValueError("pass `header_name` and `header_value` together")
+    return {"name": header_name, "value": header_value}
 
 
 def _path_segment(value: object) -> str:
@@ -974,6 +985,8 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     # /documentation renders.
     "documentation_search",
     "documentation_get",
+    "directory_person",
+    "directory_unit",
     # On-demand full tool docs — wire descriptions carry only the first
     # docstring paragraph; this returns the rest. MCP-surface-only (meta-tool
     # over the MCP tool registry itself; no REST/CLI analogue applies).
@@ -1354,6 +1367,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "personal_agent_report_missed",
     "personal_agent_rule_set",
     "personal_agent_rule_remove",
+    "knowledge_repository_lease",
     "remember",
 )
 
@@ -1676,6 +1690,8 @@ _METRIC_INDEX_FIELDS: frozenset[str] = frozenset(
 #: mentions the flag — the common case.
 _FEATURE_GATED_TOOL_GROUPS: tuple[tuple[frozenset[str], str, str, str, bool], ...] = (
     (GRAPH_TOOL_NAMES, "graph", "enabled", "AGNES_GRAPH_ENABLED", False),
+    (frozenset({"knowledge_repository_lease"}), "knowledge_repository", "enabled", "", False),
+    (frozenset({"directory_person", "directory_unit"}), "features", "directory", "", False),
     (frozenset(DATA_APP_TOOL_NAMES) | {"data_app_link"}, "data_apps", "enabled", "AGNES_DATA_APPS_ENABLED", False),
     (ARTIFACT_TOOL_NAMES, "artifacts", "enabled", "AGNES_ARTIFACTS_ENABLED", False),
     (AGENT_PROFILE_TOOL_NAMES, "agent_profiles", "enabled", "AGNES_AGENT_PROFILES_ENABLED", True),
@@ -4152,6 +4168,8 @@ def register_foundation_tools(
         Errors: 422 ``invalid_document`` (schema errors — fix and retry),
         409 ``source_owned`` (the slug belongs to an imported model — it is
         edited at its source, not here), 409 ``stale_document``, 409
+        ``apply_in_progress`` and 503 ``apply_unavailable`` (another apply of
+        the same model is running or the database is busy — retry), 409
         ``duplicate_pending`` (an earlier proposal for this slug awaits
         review), 403 ``studio_disabled`` (non-admin queue closed on this
         instance).
@@ -5910,7 +5928,10 @@ def register_foundation_tools(
         attributed share; the tree leaves out descriptions. ``level`` (theme,
         category, topic) narrows the tree. A node read carries the description
         and the full health row, with the failure-type mix and memory signals
-        per conversation. ``placement`` counts placed, unplaced (no Conversation Category) and
+        per conversation. ``impact`` (null while corporate memory is off)
+        counts the node's conversations that used a corporate-memory item
+        and those in the same Topics that used none, with each group's
+        success rate. ``placement`` counts placed, unplaced (no Conversation Category) and
         probe conversations in the active run.
 
         With ``node_id`` returns that node with its ``path``, live
@@ -6150,6 +6171,35 @@ def register_foundation_tools(
         return ensure_output_size(
             payload, "documentation_get", hint=f"give the user the page's link instead: {payload.get('url', '')}"
         )
+
+    @tool(read_only=True)
+    async def directory_person(email: str = "") -> dict:
+        """Where one person sits in the company, from the directory an admin imported: their unit and the units above it, their manager, their title and their direct reports. Leave ``email`` empty for the person you work for. Use it to tell whom to escalate to, who someone's manager is, or who shares a unit; it says nothing about what anyone may access, and it never grants anything. ``in_directory`` is false for an account the directory does not know.
+
+        Args:
+            email: The person's email, or empty for your own card.
+
+        Mirrors ``GET /api/directory/person`` and ``agnes directory person``. 404 for an email nobody has; 501 on an instance without a Postgres app-state backend.
+        """
+        params = {"email": email.strip()} if email.strip() else None
+        async with httpx.AsyncClient() as c:
+            r = await c.get(f"{base_url}/api/directory/person", headers=headers_fn(), params=params, timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def directory_unit(name: str) -> dict:
+        """One unit of the company from the imported directory: its place in the tree, the units directly below it, how many people sit in it or below it, and the people whose own unit it is. Use it to find who is in a team or department before you ask someone; it describes the organization and grants nothing.
+
+        Args:
+            name: The unit's name as the directory spells it (``Data Platform``).
+
+        Mirrors ``GET /api/directory/unit`` and ``agnes directory unit``. 404 for a name no imported row carries.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(f"{base_url}/api/directory/unit", headers=headers_fn(), params={"name": name}, timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
 
     @tool(read_only=True)
     async def list_contributed_skills() -> dict:
@@ -11396,6 +11446,8 @@ def register_foundation_tools(
         not an Editor. Mirrors ``GET /api/artifacts/{id}/comments`` and
         ``agnes artifact comments``.
         """
+        from src.artifacts.agent_access import COMMENT_UNTRUSTED_NOTICE, fence_comment_thread
+
         artifact_id = await _artifact_id(artifact_id)
         params: dict[str, Any] = {}
         if status is not None:
@@ -11414,7 +11466,15 @@ def register_foundation_tools(
                 timeout=30,
             )
             _raise_for_status_with_detail(r)
-            return r.json()
+            payload = r.json()
+        if isinstance(payload.get("data"), list):
+            payload = {
+                **payload,
+                "data": [fence_comment_thread(t) for t in payload["data"]],
+                "untrusted": True,
+                "notice": COMMENT_UNTRUSTED_NOTICE,
+            }
+        return payload
 
     @tool(read_only=True, title="Get Artifact Comment")
     async def artifact_comment_get(artifact_id: str, thread_id: str) -> dict:
@@ -11428,10 +11488,15 @@ def register_foundation_tools(
         Mirrors ``GET /api/artifacts/{id}/comments/{thread_id}`` and
         ``agnes artifact comments --thread <id>``.
         """
+        from src.artifacts.agent_access import COMMENT_UNTRUSTED_NOTICE, fence_comment_thread
+
         artifact_id = await _artifact_id(artifact_id)
-        return await _artifact_call(
+        thread = await _artifact_call(
             "get", f"/api/artifacts/{_path_segment(artifact_id)}/comments/{_path_segment(thread_id)}"
         )
+        if not isinstance(thread, dict):
+            return thread
+        return {**fence_comment_thread(thread), "untrusted": True, "notice": COMMENT_UNTRUSTED_NOTICE}
 
     # "comment" is not in _TITLE_VERBS — "add" is.
     @tool(read_only=False, title="Add Artifact Comment")
@@ -11947,6 +12012,8 @@ def register_foundation_tools(
         artifact_id: str,
         url: str,
         events: list[Literal["read", "version", "comment", "expiry"]] | None = None,
+        header_name: str | None = None,
+        header_value: str | None = None,
     ) -> dict:
         """Register a webhook that fires ``artifact.changed`` on this artifact — owner or manager only.
 
@@ -11962,13 +12029,23 @@ def register_foundation_tools(
                              ``read``, ``version``, ``comment`` (a comment of
                              either kind, or a change to one); ``expiry``
                              (opt-in) adds the scheduled expiry reminder.
+            header_name, header_value: One request header (``Authorization`` or
+                             ``X-<Name>``) the receiver needs, added to every
+                             delivery and test send alongside the signature.
+                             Use only a value the user gave you and never
+                             repeat it in chat. Stored encrypted, never
+                             returned; the response shows ``auth_header_name``
+                             and ``auth_header_set``.
 
         Returns ``{"id", "url", "events", "secret", ...}``. Mirrors
         ``POST /api/artifacts/{id}/webhooks`` and
         ``agnes artifact webhook add``.
         """
         artifact_id = await _artifact_id(artifact_id)
-        payload = {"url": url, "events": events or ["read", "version", "comment"]}
+        payload: dict[str, Any] = {"url": url, "events": events or ["read", "version", "comment"]}
+        header = _auth_header_arg(header_name, header_value)
+        if header is not None:
+            payload["auth_header"] = header
         async with httpx.AsyncClient() as c:
             r = await c.post(
                 f"{base_url}/api/artifacts/{_path_segment(artifact_id)}/webhooks",
@@ -12021,7 +12098,9 @@ def register_foundation_tools(
         return f"{base_url}{_WATCH_CHANNELS}/{_path_segment(channel)}"
 
     @tool(read_only=False, title="Test Artifact Webhook URL")
-    async def artifact_webhook_test_url(artifact_id: str, url: str) -> dict:
+    async def artifact_webhook_test_url(
+        artifact_id: str, url: str, header_name: str | None = None, header_value: str | None = None
+    ) -> dict:
         """Send one signed test delivery to a URL BEFORE adding it as a webhook — owner or manager only.
 
         Same SSRF rules and body shape as a real delivery (``kinds:
@@ -12032,16 +12111,23 @@ def register_foundation_tools(
         Args:
             artifact_id: The artifact's id, share id, or reader link.
             url:            The receiver to try.
+            header_name, header_value: One request header to add to the test
+                             send, as for ``artifact_webhook_add``. Nothing is
+                             stored. Never repeat the value in chat.
 
         Returns ``{"status_code", "ok", "error", "duration_ms"}``. Mirrors
         ``POST /api/artifacts/{id}/webhooks/test-url`` and
         ``agnes artifact webhook test-url``.
         """
         artifact_id = await _artifact_id(artifact_id)
+        test_payload: dict[str, Any] = {"url": url}
+        header = _auth_header_arg(header_name, header_value)
+        if header is not None:
+            test_payload["auth_header"] = header
         async with httpx.AsyncClient() as c:
             r = await c.post(
                 f"{base_url}/api/artifacts/{_path_segment(artifact_id)}/webhooks/test-url",
-                json={"url": url},
+                json=test_payload,
                 headers=headers_fn(),
                 timeout=30,
             )
@@ -12057,6 +12143,8 @@ def register_foundation_tools(
         instruction: str | None = None,
         deliver_to: Literal["agnes", "telegram", "slack"] = "agnes",
         digest_minutes: int = 15,
+        header_name: str | None = None,
+        header_value: str | None = None,
     ) -> dict:
         """Create one of YOUR artifact watch channels — a notification destination (an agent run or a URL) for changes to artifacts you watch.
 
@@ -12086,6 +12174,12 @@ def register_foundation_tools(
                              linked (``artifact_watch_channel_list`` →
                              ``surfaces``).
             digest_minutes: 0-1440; 0 delivers every change on its own.
+            header_name, header_value: url channels only: one request header
+                             (``Authorization`` or ``X-<Name>``) the receiver
+                             needs, added to every delivery and test send.
+                             Use only a value the user gave you and never
+                             repeat it in chat. Stored encrypted, never
+                             returned.
 
         Returns the channel; a url channel's ``secret`` is shown ONCE.
         Mirrors ``POST /api/me/artifact-watch-channels`` and
@@ -12100,10 +12194,15 @@ def register_foundation_tools(
         for key, value in (("url", url), ("agent", agent), ("instruction", instruction)):
             if value is not None:
                 payload[key] = value
+        header = _auth_header_arg(header_name, header_value)
+        if header is not None:
+            payload["auth_header"] = header
         async with httpx.AsyncClient() as c:
             r = await c.post(f"{base_url}{_WATCH_CHANNELS}", json=payload, headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
-            return r.json()
+            from src.artifacts.watches import public_channel
+
+            return public_channel(r.json())
 
     @tool(read_only=True, title="List Artifact Watch Channels")
     async def artifact_watch_channel_list() -> dict:
@@ -12132,6 +12231,9 @@ def register_foundation_tools(
         deliver_to: Literal["agnes", "telegram", "slack"] | None = None,
         digest_minutes: int | None = None,
         active: bool | None = None,
+        header_name: str | None = None,
+        header_value: str | None = None,
+        clear_header: bool = False,
     ) -> dict:
         """Rename, retune or switch one of your artifact watch channels (artifact-change notification destinations, not team chat channels) on/off.
 
@@ -12141,11 +12243,17 @@ def register_foundation_tools(
                              ``artifact_watch_channel_add``; omit to keep.
             active:         ``false`` pauses it; ``true`` resumes it and
                              clears a failure streak that disabled it.
+            header_name, header_value: url channels only: replace the request
+                             header, as in ``artifact_watch_channel_add``;
+                             omit both to keep it. Never repeat the value in
+                             chat.
+            clear_header:   Remove the request header. Not with
+                             ``header_name`` / ``header_value``.
 
         Mirrors ``PATCH /api/me/artifact-watch-channels/{channel_id}`` and
         ``agnes artifact channel update``.
         """
-        payload = {
+        payload: dict[str, Any] = {
             k: v
             for k, v in {
                 "name": name,
@@ -12156,6 +12264,13 @@ def register_foundation_tools(
             }.items()
             if v is not None
         }
+        header = _auth_header_arg(header_name, header_value)
+        if clear_header:
+            if header is not None:
+                raise ValueError("pass either `clear_header` or `header_name` and `header_value`, not both")
+            payload["auth_header"] = None
+        elif header is not None:
+            payload["auth_header"] = header
         async with httpx.AsyncClient() as c:
             r = await c.patch(_channel_path(channel), json=payload, headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
@@ -12416,6 +12531,46 @@ def register_foundation_tools(
             )
             _raise_for_status_with_detail(r)
             return r.json()
+
+    @tool(read_only=False, title="Get Or Set Repository Writer Lease")
+    async def knowledge_repository_lease(
+        action: Literal["status", "acquire", "renew", "release"] = "status",
+        holder_ref: str | None = None,
+        holder_label: str | None = None,
+        holder_kind: Literal["laptop", "agnes"] = "laptop",
+        token: str | None = None,
+    ) -> dict:
+        """Read, take, renew or give back the writer lease of your own Personal Knowledge Repository.
+
+        Only the lease holder may push to the repository once anyone has taken a lease on it. ``status``
+        shows who holds it and until when, never a token. ``acquire`` needs ``holder_ref`` (a stable name
+        for the place that writes, e.g. ``laptop:<hostname>``) and returns ``token`` and ``generation``:
+        send both with every push, in the ``X-Agnes-Lease-Token`` and ``X-Agnes-Lease-Generation`` headers.
+        ``renew`` and ``release`` need that ``token``. ``409 repository_lease_held`` names the holder when
+        someone else has it; ``409 repository_lease_lost`` means your lease expired, was released or was
+        taken over, so acquire it again and fetch before writing. A wedged lease is freed only by its owner
+        with ``agnes knowledge-repo lease release --force``. Mirrors ``/api/me/knowledge-repository/lease``
+        and ``agnes knowledge-repo lease``.
+        """
+        url = f"{base_url}/api/me/knowledge-repository/lease"
+        async with httpx.AsyncClient() as c:
+            if action == "status":
+                r = await c.get(url, headers=headers_fn(), timeout=30)
+            elif action == "acquire":
+                if not holder_ref:
+                    raise ValueError("knowledge_repository_lease acquire needs holder_ref")
+                body = {"holder_kind": holder_kind, "holder_ref": holder_ref, "holder_label": holder_label or ""}
+                r = await c.post(url, json=body, headers=headers_fn(), timeout=30)
+            else:
+                if not token:
+                    raise ValueError(f"knowledge_repository_lease {action} needs the lease token")
+                headers = {**headers_fn(), "X-Agnes-Lease-Token": token}
+                if action == "renew":
+                    r = await c.post(f"{url}/renew", headers=headers, timeout=30)
+                else:
+                    r = await c.delete(url, headers=headers, timeout=30)
+            _raise_for_status_with_detail(r)
+            return {"released": True} if r.status_code == 204 else r.json()
 
     @tool(read_only=True, title="Read Personal Agent Status")
     async def personal_agent_status() -> dict:
@@ -13361,15 +13516,16 @@ def register_foundation_tools(
 
     @tool(read_only=True, title="List Report Actions Or Read An Action Run")
     async def artifact_actions(artifact_id: str, run_id: str | None = None) -> dict:
-        """List the actions a report declares, or read one action run's status.
+        """List the actions a report declares, or read an earlier action run's status.
 
         Without ``run_id``: ``{"version", "actions": [{"id", "label",
         "inputs"}]}`` for the artifact's current version. With ``run_id``:
-        that run's status (``prepared``, ``running``, ``succeeded``,
+        that earlier run's status (``prepared``, ``running``, ``succeeded``,
         ``failed``, ``unknown``, ``cancelled`` or ``expired``), its external
-        link and, for the reader who confirmed it, the frozen task. Preparing
-        and confirming an action is a browser-session gesture on the trusted
-        page and has no tool.
+        link and, for the reader who owns it, the frozen task. A report
+        action now opens a pre-filled chat instead of running an agent;
+        preparing it is a browser-session gesture on the trusted page and
+        has no tool.
 
         Args:
             artifact_id: The artifact's id, share id, or reader link.

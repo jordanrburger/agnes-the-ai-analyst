@@ -233,16 +233,7 @@ class TestTheWiringIsPresent:
     def _rail(self, monkeypatch):
         monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
 
-    def test_the_agents_page_offers_a_chat_action(self, seeded_app):
-        resp = seeded_app["client"].get("/_legacy/agents", headers=_auth(seeded_app["analyst_token"]))
-        assert resp.status_code == 200
-        assert "/chat?agent=" in resp.text, "no way to reach an agent from its card"
 
-    def test_the_work_in_progress_caveat_is_gone(self, seeded_app):
-        """It apologised for exactly the thing that now works."""
-        resp = seeded_app["client"].get("/_legacy/agents", headers=_auth(seeded_app["analyst_token"]))
-        assert "Work in progress" not in resp.text
-        assert "Actually running them" not in resp.text
 
 
 class TestAgentSlugDeepLinkDoesNotRaceASessionDeepLink:
@@ -318,9 +309,9 @@ class TestEveryChatRouteRefusesARestrictedPrincipal:
         bodies = src.split("\n@router.")[1:]
         missing = set()
         for body in bodies:
-            if "async def " not in body:
+            if "def " not in body:
                 continue
-            name = body.split("async def ", 1)[-1].split("(", 1)[0]
+            name = body.split("def ", 1)[-1].split("(", 1)[0]
             guarded = "_reject_restricted_principal(user" in body or "_hide_restricted_principal(user" in body
             if 'user["' in body and not guarded:
                 missing.add(name)

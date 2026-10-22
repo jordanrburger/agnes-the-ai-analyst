@@ -9,6 +9,7 @@ import re
 import secrets
 import threading
 import time
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
@@ -36,7 +37,6 @@ from app.instance_config import (
     get_company_decisions_enabled,
     get_contribute_skill_enabled,
     get_custom_scripts,
-    get_data_apps_config,
     get_hidden_login_features,
     get_home_automode_visibility,
     get_home_route,
@@ -89,21 +89,9 @@ from app.library_page import (  # noqa: F401
 )
 from app.library_page import data_apps_nav_enabled as _data_apps_nav_enabled
 from app.library_page import facts_repo_if_available as _facts_repo_if_available
-from app.services.activity_summary import (
-    ACTIVITY_VIEWS,
-    PERIOD_DAYS_CHOICES,
-    build_activity_leaderboard,
-    build_activity_strip,
-    last_session_upload_at,
-    record_leaderboard_view,
-    resolve_activity_view,
-    resolve_period_days,
-)
 from app.services.package_overview import (
     resolve_simulate_preview_ctx,
 )
-from app.services.semantic_layer_list import build_semantic_layer_context
-from app.services.semantic_layer_list import can_author_semantic_model as _can_author_semantic_model
 from app.services.user_shares import shares_owned_by
 from app.web import vocabulary
 from app.web.studio import get_domain as get_studio_domain
@@ -1538,258 +1526,6 @@ def instance_initialized() -> bool:
     return repo.count_all() > seeded
 
 
-@router.get("/first-time-setup", response_class=HTMLResponse)
-@router.get(f"{LEGACY_MIRROR_PREFIX}/first-time-setup", response_class=HTMLResponse, include_in_schema=False)
-async def setup_wizard(request: Request):
-    """First-time setup wizard. Redirects to login once the instance is initialized."""
-    try:
-        if instance_initialized():
-            return RedirectResponse(url="/login", status_code=302)
-    except Exception:
-        logger.exception("first-time setup: user count failed, serving the wizard")
-    return templates.TemplateResponse(request, "setup.html", _build_context(request))
-
-
-@router.get(f"{LEGACY_MIRROR_PREFIX}/privacy", response_class=HTMLResponse, include_in_schema=False)
-@router.get("/privacy", response_class=HTMLResponse)
-async def privacy_page(request: Request):
-    """What this instance does with data — deliberately UNAUTHENTICATED.
-
-    Every connector directory asks for a privacy policy URL and fetches it
-    without credentials; an unreachable one is an automatic rejection. The
-    same content already existed as ``/how-it-works#privacy``, but that route
-    requires a signed-in session, so handing out that anchor produced a
-    login redirect rather than a policy.
-
-    Two shapes, one URL. When the operator has published their own policy
-    (``instance.privacy_policy_url``) this redirects there, because on a
-    self-hosted deployment *they* are the data controller and their document
-    is the authoritative one. Otherwise it renders the built-in page, which
-    states that plainly and describes only what the software itself does —
-    the honest limit of what a vendor can say about someone else's instance.
-
-    No auth, no DB read: it must answer for a reviewer, a crawler, and a
-    logged-out user on an instance whose database is down.
-    """
-    policy_url = get_privacy_policy_url()
-    if policy_url:
-        return RedirectResponse(url=policy_url, status_code=302)
-    return templates.TemplateResponse(request, "privacy.html", _build_context(request))
-
-
-@router.get(f"{LEGACY_MIRROR_PREFIX}/login", response_class=HTMLResponse, include_in_schema=False)
-@router.get("/login", response_class=HTMLResponse)
-async def login_page(request: Request):
-    from app.auth.dependencies import _get_local_dev_user, is_local_dev_mode
-
-    if is_local_dev_mode():
-        # Only short-circuit to the home route if the dev user is actually
-        # seeded. Otherwise a 401 there would bounce back to /login and loop.
-        from src.db import get_system_db
-        from src.repositories import use_pg
-
-        # _get_local_dev_user is factory-routed and ignores conn; on Postgres
-        # pass None so the system DuckDB is never opened (forbidden invariant).
-        conn = None if use_pg() else get_system_db()
-        try:
-            dev_user = _get_local_dev_user(conn)
-            if dev_user:
-                from app.auth._common import resolve_post_login_redirect
-
-                return RedirectResponse(url=resolve_post_login_redirect(dev_user["id"]), status_code=302)
-        finally:
-            if conn is not None:
-                conn.close()
-        # Fall through to the normal login form so the missing-seed error is visible.
-
-    from app.auth._common import safe_next_path
-
-    next_path = safe_next_path(request.query_params.get("next", ""), default="")
-
-    from app.auth.provider_registry import provider_allowed
-
-    providers = []
-    try:
-        from app.auth.providers.google import is_available as google_available
-
-        if google_available() and provider_allowed("google"):
-            providers.append({"name": "google", "display_name": "Google", "icon": "google"})
-    except Exception:
-        pass
-    if provider_allowed("password"):
-        providers.append({"name": "password", "display_name": "Email & Password", "icon": "key"})
-    try:
-        from app.auth.providers.email import is_available as email_available
-
-        if email_available() and provider_allowed("email"):
-            providers.append({"name": "email", "display_name": "Email Link", "icon": "mail"})
-    except Exception:
-        pass
-    try:
-        from app.auth.providers.keboola import is_available as keboola_available
-
-        if keboola_available() and provider_allowed("keboola"):
-            providers.append({"name": "keboola", "display_name": "Keboola", "icon": "keboola"})
-    except Exception:
-        pass
-    try:
-        from app.auth.providers.microsoft import is_available as microsoft_available
-
-        if microsoft_available() and provider_allowed("microsoft"):
-            providers.append({"name": "microsoft", "display_name": "Microsoft", "icon": "microsoft"})
-    except Exception:
-        pass
-    try:
-        from app.auth.providers.sso import login_offering as sso_login_offering
-
-        # One DB read answers availability AND the admin-configured button
-        # label; the allowlist check runs first so an excluded provider
-        # never costs the read.
-        if provider_allowed("sso"):
-            _sso_label = sso_login_offering()
-            if _sso_label:
-                providers.append({"name": "sso", "display_name": _sso_label, "icon": "sso"})
-    except Exception:
-        pass
-
-    # Convert to login_buttons format expected by template
-    login_buttons = []
-    for p in providers:
-        if p["name"] == "google":
-            _url = "/auth/google/login"
-            if next_path:
-                _url += f"?next={quote(next_path, safe='')}"
-            login_buttons.append(
-                {"url": _url, "text": "Sign in with Google", "css_class": "btn-primary", "icon_html": ""}
-            )
-        elif p["name"] == "password":
-            _url = "/login/password"
-            if next_path:
-                _url += f"?next={quote(next_path, safe='')}"
-            login_buttons.append(
-                {"url": _url, "text": "Sign in with Email & Password", "css_class": "btn-secondary", "icon_html": ""}
-            )
-        elif p["name"] == "email":
-            _url = "/login/email"
-            if next_path:
-                _url += f"?next={quote(next_path, safe='')}"
-            login_buttons.append(
-                {"url": _url, "text": "Sign in with Email Link", "css_class": "btn-secondary", "icon_html": ""}
-            )
-        elif p["name"] == "keboola":
-            _url = "/auth/keboola/login"
-            if next_path:
-                _url += f"?next={quote(next_path, safe='')}"
-            login_buttons.append(
-                {"url": _url, "text": "Sign in with Keboola", "css_class": "btn-primary", "icon_html": ""}
-            )
-        elif p["name"] == "microsoft":
-            _url = "/auth/microsoft/login"
-            if next_path:
-                _url += f"?next={quote(next_path, safe='')}"
-            login_buttons.append(
-                {"url": _url, "text": "Sign in with Microsoft", "css_class": "btn-primary", "icon_html": ""}
-            )
-        elif p["name"] == "sso":
-            _url = "/auth/sso/login"
-            if next_path:
-                _url += f"?next={quote(next_path, safe='')}"
-            # display_name is admin-entered; Jinja autoescape on the template
-            # side renders it inert.
-            login_buttons.append(
-                {
-                    "url": _url,
-                    "text": f"Sign in with {p['display_name']}",
-                    "css_class": "btn-primary",
-                    "icon_html": "",
-                }
-            )
-
-    keboola_expected_project = ""
-    if request.query_params.get("error") == "keboola_project_mismatch":
-        try:
-            from app.auth.providers import keboola_verify as _kv
-
-            keboola_expected_project = _kv.configured_project_id() or ""
-        except Exception:
-            pass
-
-    ctx = _build_context(
-        request,
-        providers=providers,
-        login_buttons=login_buttons,
-        next_path=next_path,
-        keboola_expected_project=keboola_expected_project,
-    )
-    return templates.TemplateResponse(request, "login.html", ctx)
-
-
-@router.get(f"{LEGACY_MIRROR_PREFIX}/login/password", response_class=HTMLResponse, include_in_schema=False)
-@router.get("/login/password", response_class=HTMLResponse)
-async def login_password_page(request: Request):
-    """Password login form (email + password)."""
-    from app.auth.provider_registry import provider_allowed
-
-    if not provider_allowed("password"):
-        raise HTTPException(status_code=404, detail="Not Found")
-    from app.auth._common import safe_next_path
-
-    next_path = safe_next_path(request.query_params.get("next", ""), default="")
-    google_ok = False
-    try:
-        from app.auth.providers.google import is_available as google_available
-
-        google_ok = google_available() and provider_allowed("google")
-    except Exception:
-        pass
-    ctx = _build_context(request, google_available=google_ok, next_path=next_path)
-    return templates.TemplateResponse(request, "login_email.html", ctx)
-
-
-@router.get(f"{LEGACY_MIRROR_PREFIX}/login/email", response_class=HTMLResponse, include_in_schema=False)
-@router.get("/login/email", response_class=HTMLResponse)
-async def login_email_page(request: Request):
-    """Email magic link login form.
-
-    Renders `login_magic_link.html` — the actual magic-link form, whose
-    "Send Sign-In Link" button posts to `/auth/email/send-link/web`. This
-    route used to render `login_email.html` (the password form, which posts
-    to `/auth/password/*`) by mistake: with `auth.providers: [email]`, the
-    entire `/auth/password` router 404s, so the wrong template locked out
-    the web UI end to end.
-    """
-    from app.auth.provider_registry import provider_allowed
-
-    if not provider_allowed("email"):
-        raise HTTPException(status_code=404, detail="Not Found")
-    # Don't render a "send me a link" form when no mail transport is configured
-    # — it would take the email and claim a link was sent that can never arrive.
-    # is_available() is True in local-dev (the link is logged), so dev still works.
-    from app.auth.providers.email import is_available as email_available
-
-    if not email_available():
-        return RedirectResponse(url="/login?error=email_not_configured", status_code=302)
-    from app.auth._common import safe_next_path
-
-    next_path = safe_next_path(request.query_params.get("next", ""), default="")
-    google_ok = False
-    try:
-        from app.auth.providers.google import is_available as google_available
-
-        google_ok = google_available() and provider_allowed("google")
-    except Exception:
-        pass
-    from app.instance_config import get_allowed_domains
-
-    ctx = _build_context(
-        request,
-        google_available=google_ok,
-        next_path=next_path,
-        allowed_domains=get_allowed_domains(),
-    )
-    return templates.TemplateResponse(request, "login_magic_link.html", ctx)
-
-
 def _compute_data_stats() -> dict:
     """Headline data-estate stats shared by /dashboard and /stack.
 
@@ -1877,86 +1613,6 @@ def _time_of_day_greeting(hour: int | None = None) -> str:
     if 12 <= h < 18:
         return "Good afternoon"
     return "Good evening"
-
-
-@router.get(f"{LEGACY_MIRROR_PREFIX}/home", response_class=HTMLResponse, include_in_schema=False)
-@router.get("/home", response_class=HTMLResponse)
-def home_page(
-    request: Request,
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """State-aware /home — full inline install for not-onboarded users,
-    clean nav hub once onboarded. The boolean drives template selection;
-    no auto-transition (manual reload picks up the flip after
-    ``agnes init`` POSTs ``/api/me/onboarded``).
-
-    See origin: docs/brainstorms/home-page-requirements.md.
-    """
-    # Read onboarded through the backend-aware repo factory, NOT the raw
-    # `conn` (which is always DuckDB via `_get_db`). On a Postgres-backed
-    # instance the source of truth is Postgres: POST /api/me/onboarded
-    # writes there via `users_repo()`, but a raw DuckDB read here returns the
-    # stale pre-migration value — so the "Mark me as onboarded" button (and
-    # `agnes init`) would flip the flag in Postgres yet /home keeps rendering
-    # the setup view forever. Routing the read through `users_repo()` keeps
-    # write and read on the same backend.
-    urow = users_repo().get_by_id(user["id"])
-    onboarded = bool(urow.get("onboarded")) if urow else False
-
-    # Pull the latest published news intro for the bottom-of-page section.
-    # Template renders the section only when intro is non-empty, so an
-    # instance that has never published news shows nothing extra — and with
-    # the news surface hidden (features.news_enabled, off by default since the
-    # admin cleanup) we skip the read entirely rather than render a strip whose
-    # "Read more" link redirects home.
-    if get_news_enabled():
-        news = news_template_repo().get_current_published()
-        news_intro = news["intro"] if (news and news.get("intro")) else ""
-    else:
-        news_intro = ""
-
-    # Homepage status frame (Last sync, Sessions, Prompts, Tokens, Projects).
-    # Gated on (a) operator flag instance.home.show_status_frame /
-    # AGNES_HOME_SHOW_STATUS_FRAME (default on), AND (b) the user being
-    # onboarded — first-day users see a clean install-hero before zero-value
-    # stat cards. When either gate is closed we skip the DB read entirely.
-    from app.api.me import compute_home_stats
-    from app.instance_config import get_home_status_frame_visibility
-
-    status_frame_enabled = get_home_status_frame_visibility()
-    home_stats = compute_home_stats(user, "24h") if (status_frame_enabled and onboarded) else None
-
-    # Universal setup prompt ("which agent are you using?") — the agent
-    # tile registry plus RBAC-filtered "try it out" example prompts, built
-    # from the same helpers GET /api/welcome renders its tables/metrics
-    # context from (src/claude_md.py), so an example never names something
-    # this caller can't actually query.
-    from app.web.agent_registry import AGENTS, build_example_prompts
-
-    agent_example_prompts = build_example_prompts(conn, user, get_instance_brand_short())
-
-    # Single template renders both states. The post-onboarding view does
-    # NOT keep the install hero: `{% if not onboarded %}` hides the whole
-    # thing, steps and token included (this comment used to claim the
-    # opposite — #2328 called out the contradiction). The second-machine
-    # case that justified keeping it is served by /how-it-works#connect,
-    # which carries the same login-token step and never branches on
-    # `onboarded`; the offboard strip below points there. Hero copy + the
-    # self-mark control branch on the boolean.
-    ctx = _build_context(
-        request,
-        user=user,
-        conn=conn,
-        onboarded=onboarded,
-        is_admin=is_user_admin(user["id"], conn),
-        news_intro=news_intro,
-        home_stats=home_stats,
-        status_frame_enabled=status_frame_enabled,
-        agent_setup_agents=list(AGENTS),
-        agent_example_prompts=agent_example_prompts,
-    )
-    return templates.TemplateResponse(request, "home_not_onboarded.html", ctx)
 
 
 @router.get("/how-it-works", response_class=HTMLResponse)
@@ -2121,55 +1777,6 @@ async def me_mcp_redirect(request: Request):
     return RedirectResponse("/me/ai-connector", status_code=302)
 
 
-@router.get(f"{LEGACY_MIRROR_PREFIX}/me/activity", response_class=HTMLResponse, include_in_schema=False)
-@router.get("/me/activity", response_class=HTMLResponse)
-async def me_activity_page(
-    request: Request,
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """Unified personal-activity page — consolidated replacement for
-    the old ``/me/stats`` + ``/profile/sessions`` split.  Four tabs
-    (Sessions / Token usage / Data access / Sync activity) backed by
-    ``/api/me/stats/*`` endpoints.  The Sessions tab merges usage
-    metrics with verification-pipeline status and download links.
-
-    ``last_session_upload_at`` is the only server-rendered datum: the Token
-    usage tab's empty state needs to distinguish "this account has never
-    pushed a session HERE" (usually a workspace pointed at another instance)
-    from "pushed, not processed yet", and the tokens API cannot see the audit
-    trail. Best-effort — a failing audit read must not take the page down.
-    """
-    stamp = last_session_upload_at(user["id"])
-    last_upload_label = None
-    if stamp is not None:
-        last_upload_label = stamp.strftime("%Y-%m-%d %H:%M UTC") if hasattr(stamp, "strftime") else str(stamp)
-
-    period_days = resolve_period_days(request.query_params.get("days"))
-    activity_strip = build_activity_strip(
-        user["id"], period_days, username=(user.get("email") or "").split("@")[0] or None
-    )
-    activity_leaderboard = build_activity_leaderboard(user["id"], period_days)
-    record_leaderboard_view(user["id"], period_days, activity_leaderboard)
-
-    ctx = _build_context(
-        request,
-        user=user,
-        conn=conn,
-        is_admin=is_user_admin(user["id"], conn),
-        last_session_upload_at=last_upload_label,
-        activity_strip=activity_strip,
-        activity_leaderboard=activity_leaderboard,
-        period_days=period_days,
-        period_days_choices=PERIOD_DAYS_CHOICES,
-        # Which detail view opens — `?view=` (or the older `?tab=`), validated
-        # against the closed set so what reaches the template is never caller text.
-        activity_view=resolve_activity_view(request.query_params.get("view") or request.query_params.get("tab")),
-        activity_views=ACTIVITY_VIEWS,
-    )
-    return templates.TemplateResponse(request, "me_activity.html", ctx)
-
-
 @router.get("/me/stats", response_class=HTMLResponse)
 async def me_stats_redirect(request: Request):
     """Legacy redirect — ``/me/stats`` → ``/me/activity``."""
@@ -2199,70 +1806,6 @@ async def activity_alias(request: Request):
     precisely to avoid touching that one.
     """
     return RedirectResponse(url="/me/activity", status_code=302)
-
-
-@router.get(f"{LEGACY_MIRROR_PREFIX}/news", response_class=HTMLResponse, include_in_schema=False)
-@router.get("/news", response_class=HTMLResponse)
-async def news_page(
-    request: Request,
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """Permalink page for the latest published news. Renders empty-state
-    copy when no version is published. Authed-only (same as /home).
-    """
-    # Hidden with the rest of the news surface (features.news_enabled, off by
-    # default since the admin cleanup). Redirect rather than 404: this page's
-    # entry points are a rail item and a palette row, and a bookmarked link
-    # from before the flip should land somewhere useful. Same shape as the
-    # /me/ai-connector gate above.
-    if not get_news_enabled():
-        return RedirectResponse("/", status_code=302)
-
-    news = news_template_repo().get_current_published()
-    ctx = _build_context(
-        request,
-        user=user,
-        conn=conn,
-        is_admin=is_user_admin(user["id"], conn),
-        news=news,
-    )
-    return templates.TemplateResponse(request, "news.html", ctx)
-
-
-@router.get(f"{LEGACY_MIRROR_PREFIX}/whats-new", response_class=HTMLResponse, include_in_schema=False)
-@router.get("/whats-new", response_class=HTMLResponse)
-def whats_new_page(
-    request: Request,
-    page: int = 1,
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """Product changelog of the running build, read from the bundled
-    ``CHANGELOG.md`` (``app/whats_new.py``). Any authenticated user. When the
-    admin-authored news surface is on, its published version is pinned on top
-    so there is one "what's new" destination, not two."""
-    from app import whats_new
-
-    versions, total_pages = whats_new.page(page)
-    running = os.environ.get("AGNES_VERSION", "dev")
-    news = news_template_repo().get_current_published() if get_news_enabled() and page <= 1 else None
-    ctx = _build_context(
-        request,
-        user=user,
-        conn=conn,
-        is_admin=is_user_admin(user["id"], conn),
-        versions=versions,
-        page_no=min(max(1, page), total_pages),
-        total_pages=total_pages,
-        news=news,
-        running_version=whats_new.base_version(running),
-        running_build=running.partition("+")[2],
-        has_build=bool(versions) and versions[0].is_build,
-        preview=whats_new.PREVIEW_ENTRIES,
-        pager_path=request.url.path,
-    )
-    return templates.TemplateResponse(request, "whats_new.html", ctx)
 
 
 @router.get(f"{LEGACY_MIRROR_PREFIX}/admin/news", response_class=HTMLResponse, include_in_schema=False)
@@ -2718,24 +2261,6 @@ def _library_redirect_when_named(request: Request) -> RedirectResponse | None:
 
             return RedirectResponse(url=f"{dest.href}?{urlencode({'new': new_id})}", status_code=302)
     return None
-
-
-@router.get(f"{LEGACY_MIRROR_PREFIX}/library", response_class=HTMLResponse, include_in_schema=False)
-@router.get("/library", response_class=HTMLResponse)
-async def library_page(
-    request: Request,
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """`/library` itself — see `_render_library` for the shared renderer
-    every named destination (`/marketplace`, `/data-packages`, `/memory`)
-    also calls. `destination=None` here is what keeps this route's own
-    behavior EXACTLY what it was before named destinations existed when the
-    `named_browse_destinations` switch is off — `_render_library` only
-    substitutes the narrowed on-state Library destination, or 302s away,
-    when that switch is on (see its own docstring)."""
-
-    return await run_in_threadpool(_render_library, request, user, conn, destination=None)
 
 
 def _received_memory_items(user: dict) -> int | None:
@@ -3277,9 +2802,6 @@ def _is_default_agent(agent_id: str) -> bool:
 # Both links are guarded by `tests/test_web_nav_agents.py`; don't drop them.
 # Kept as a comment rather than a docstring: FastAPI copies docstrings into the
 # OpenAPI description, and internal nav notes don't belong in the public schema.
-@router.get(f"{LEGACY_MIRROR_PREFIX}/agents", response_class=HTMLResponse, include_in_schema=False)
-@router.get("/agents", response_class=HTMLResponse)
-@router.get(f"{LEGACY_MIRROR_PREFIX}/agents", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/agents/build", response_class=HTMLResponse)
 async def agents_page(
     request: Request,
@@ -3357,8 +2879,15 @@ async def agents_page(
         ),
         report_actions_enabled=_report_actions_enabled(),
         standing_instructions_enabled=_standing_instructions_enabled(),
+        agent_artifact_reach=_agent_artifact_reach_enabled(),
     )
     return templates.TemplateResponse(request, "agents.html", ctx)
+
+
+def _agent_artifact_reach_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("agent_artifact_reach"))
 
 
 def _standing_instructions_enabled() -> bool:
@@ -3783,61 +3312,6 @@ def _readable_model_by_slug(slug: str, user: dict, conn) -> dict | None:
         return None
     candidates.sort(key=lambda r: str(r.get("updated_at") or ""), reverse=True)
     return candidates[0]
-
-
-@router.get(f"{LEGACY_MIRROR_PREFIX}/semantic-layer", response_class=HTMLResponse, include_in_schema=False)
-@router.get("/semantic-layer", response_class=HTMLResponse)
-async def semantic_layer_list(
-    request: Request,
-    tab: str = Query("models"),
-    source_ref: str | None = Query(None),
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    if tab == "all_metrics" and get_metric_governance_enabled():
-        carried: list[tuple[str, str]] = []
-        for key, value in request.query_params.multi_items():
-            if not value or key not in ("q", "model", "no_model", "domain", "source", "from_chat"):
-                continue
-            carried.append(("no_model", "true") if key == "model" and value == "direct" else (key, value))
-        return RedirectResponse(url="/metric-catalog" + ("?" + urlencode(carried) if carried else ""), status_code=307)
-    ctx = _build_context(
-        request,
-        user=user,
-        **build_semantic_layer_context(user, conn, tab=tab, source_ref=source_ref),
-    )
-    return templates.TemplateResponse(request, "semantic_layer_list.html", ctx)
-
-
-#: Registered BEFORE ``/semantic-layer/{slug}`` so the static ``new`` segment
-#: is not swallowed by the model-detail route — the same ordering
-#: ``/admin/studio/suggestions`` needs above, and
-#: ``tests/test_web_semantic_model_builder.py`` is what notices a reorder.
-@router.get(f"{LEGACY_MIRROR_PREFIX}/semantic-layer/new", response_class=HTMLResponse, include_in_schema=False)
-@router.get("/semantic-layer/new", response_class=HTMLResponse)
-def semantic_model_builder_page(
-    request: Request,
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """Author one Ossie document — the Definitions page's **+ New model** card.
-
-    Not admin-only, because ``POST /api/semantic-models/apply`` is not: an
-    admin's document is published, anyone else's is queued for moderation.
-    What *is* conditional is whether authoring can succeed at all — see
-    :func:`_can_author_semantic_model` — and a caller for whom it cannot gets
-    this page explaining why rather than a 404 (the feature exists) or a
-    redirect home (which loses the reason). Same posture as ``/admin/ontology``
-    with the ``facts`` flag off.
-    """
-    ctx = _build_context(
-        request,
-        user=user,
-        conn=conn,
-        can_author_model=_can_author_semantic_model(user, conn),
-        is_admin=is_user_admin(user["id"], conn),
-    )
-    return templates.TemplateResponse(request, "semantic_model_builder.html", ctx)
 
 
 def _refuse_restricted_principal(user: Any, detail: str) -> None:
@@ -5017,191 +4491,6 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
     }
 
 
-# ---------------------------------------------------------------------------
-# Hosted data apps — /apps web UI (Task 12)
-# ---------------------------------------------------------------------------
-#
-# A DEDICATED router, not routes on the main ``router`` above. The ingress
-# proxy (``app/api/data_apps_proxy.py``) registers
-# ``GET /apps/{slug}`` (redirect to trailing slash) and
-# ``GET/POST/... /apps/{slug}/{path:path}`` (the actual proxy), and
-# ``app/main.py`` includes ``data_apps_proxy_router`` BEFORE the main
-# ``web_router``. Starlette matches routes in registration-list order, not
-# by specificity, so a literal ``/apps/detail/{slug}`` living on the main
-# ``router`` would never be reached: the proxy's ``{path:path}`` catch-all
-# matches ``/apps/detail/<slug>`` first (slug="detail", path="<slug>").
-# ``apps_web_router`` is included in ``app/main.py`` BEFORE
-# ``data_apps_proxy_router`` specifically so these two literal routes win
-# that match race; the bare ``GET /apps`` (list page) route doesn't
-# actually collide with anything (both proxy routes require at least one
-# path segment after ``apps``), but it lives here too for locality.
-apps_web_router = APIRouter(tags=["web-data-apps"])
-
-# State -> `.badge--*` accent modifier (design-system vocabulary, see
-# style-custom.css's "Badges — accent vocabulary" block). `created` and
-# `stopped` get the neutral base `.badge` (no modifier) — nothing to
-# highlight, they're just "not currently running".
-_STATE_BADGE_CLASS = {
-    "running": "badge--success",
-    "deploying": "badge--info",
-    "sleeping": "badge--warn",
-    "error": "badge--danger",
-}
-
-
-def _size_current(serialized: dict) -> dict:
-    from src.data_apps import sizes
-
-    name = serialized.get("size") or sizes.DEFAULT_SIZE
-    return {"name": name, "label": sizes.label_for(name, serialized.get("resources"))}
-
-
-def _state_badge_class(state: str) -> str:
-    return _STATE_BADGE_CLASS.get(state, "")
-
-
-@apps_web_router.get(
-    f"{LEGACY_MIRROR_PREFIX}/apps",
-    response_class=HTMLResponse,
-    include_in_schema=False,
-)
-@apps_web_router.get("/apps", response_class=HTMLResponse)
-async def data_apps_list_page(
-    request: Request,
-    user: dict = Depends(get_current_user),
-):
-    """List the hosted data apps the caller may view.
-
-    Reuses ``app.api.data_apps``'s own serializer/visibility helpers (no
-    parallel RBAC/shape logic) — server-rendered, matching the other
-    inventory-style pages (``studio_index``, ``admin_marketplaces``) rather
-    than a client-side ``fetch('/api/data-apps')``.
-
-    When the feature is disabled, renders an empty-state note instead of
-    404ing — the nav item is already hidden via ``data_apps_enabled()``, so
-    a direct hit here (bookmark, typed URL) should explain why nothing is
-    here rather than look like a broken link.
-    """
-    from app.api.data_apps import _can_view, _serialize
-    from src.repositories import data_apps_repo, users_repo
-
-    enabled = feature_enabled("data_apps", "enabled", env_var="AGNES_DATA_APPS_ENABLED", default=False)
-    cfg = get_data_apps_config()
-    apps: list[dict] = []
-    if enabled:
-        u_repo = users_repo()
-        # `linked_hidden` = a linked app that disappeared upstream (row +
-        # grants kept for lossless re-link). The API list/detail/PATCH
-        # surfaces already exclude it — mirror that here so a granted user
-        # doesn't keep seeing an "Open ↗" onto a dead external URL.
-        rows = [
-            r
-            for r in data_apps_repo().list(include_drafts=False)
-            if r.get("state") != "linked_hidden" and _can_view(user, r)
-        ]
-        for row in rows:
-            serialized = _serialize(row, cfg)
-            owner = u_repo.get_by_id(row["owner_user_id"])
-            serialized["owner_email"] = (owner or {}).get("email") or row["owner_user_id"]
-            serialized["badge_class"] = _state_badge_class(row["state"])
-            apps.append(serialized)
-
-    return templates.TemplateResponse(
-        request,
-        "data_apps.html",
-        {**_chrome_ctx(request, user), "apps": apps, "data_apps_feature_enabled": enabled},
-    )
-
-
-@apps_web_router.get(
-    f"{LEGACY_MIRROR_PREFIX}/apps/detail/{{slug}}",
-    response_class=HTMLResponse,
-    include_in_schema=False,
-)
-@apps_web_router.get("/apps/detail/{slug}", response_class=HTMLResponse)
-async def data_app_detail_page(
-    slug: str,
-    request: Request,
-    user: dict = Depends(get_current_user),
-):
-    """Detail page for a single hosted data app.
-
-    Metadata + state render server-side; the logs `<pre>` and the
-    Deploy/Stop buttons are client-side ``fetch`` calls against the existing
-    control-plane API (``app/api/data_apps.py``) — this route only decides
-    what to SHOW (``can_manage`` gates the mutating controls + the logs
-    section, since ``GET .../logs`` is owner/Admin-only server-side too;
-    hiding it for a viewer avoids a page-load fetch that would 403).
-    """
-    from app.api.data_apps import _can_view, _serialize
-    from app.resource_types import ResourceType
-    from app.services.library_sharing import visibility_for
-    from src.repositories import data_apps_repo, users_repo
-
-    row = data_apps_repo().get_by_slug(slug)
-    # Same hidden-state 404 as the API's _get_row_or_404: a soft-deleted
-    # linked row (gone upstream) must not render a detail page with a live
-    # link onto a dead external URL.
-    if not row or row.get("state") == "linked_hidden":
-        raise HTTPException(status_code=404, detail="data_app_not_found")
-    if not _can_view(user, row):
-        raise HTTPException(status_code=403, detail=f"not_shared:data app:{row.get('name') or slug}")
-
-    is_admin = is_user_admin(user["id"])
-    is_owner = user["id"] == row["owner_user_id"]
-    can_manage = is_owner or is_admin
-    # A linked app's owner_user_id is a synthetic `system` row that never
-    # matches a real visitor, so only Admin (never a "linked app owner")
-    # gets the sharing control there — the same predicate `can_manage`
-    # already encodes.
-    can_share = can_manage
-
-    owner = users_repo().get_by_id(row["owner_user_id"])
-    from app.api.data_apps import _IDLE_TIMEOUT_MAX, _IDLE_TIMEOUT_MIN, _effective_config
-    from src.data_apps import runtime_settings, sizes
-    from src.data_apps.files import FileLimits
-
-    serialized = _serialize(row, include_env=can_manage)
-    serialized["owner_email"] = (owner or {}).get("email") or row["owner_user_id"]
-    serialized["badge_class"] = _state_badge_class(row["state"])
-    env_vars = runtime_settings.stored_env(row.get("env")) if can_manage else {}
-    serialized["env"] = None
-
-    delete_path = f"/api/data-apps/{slug}"
-    if row.get("is_draft") and row.get("parent_app_id"):
-        parent = data_apps_repo().get(row["parent_app_id"])
-        if parent:
-            delete_path = f"/api/data-apps/{parent['slug']}/drafts/{slug}"
-
-    file_limits = FileLimits.from_config(_effective_config())
-
-    return templates.TemplateResponse(
-        request,
-        "data_app_detail.html",
-        {
-            **_chrome_ctx(request, user),
-            "app": serialized,
-            "env_vars": env_vars,
-            "delete_path": delete_path,
-            "idle_timeout_min": _IDLE_TIMEOUT_MIN,
-            "idle_timeout_max": _IDLE_TIMEOUT_MAX,
-            "file_limits": {
-                "max_file_bytes": file_limits.max_file_bytes,
-                "max_files_per_app": file_limits.max_files_per_app,
-                "max_total_bytes_per_app": file_limits.max_total_bytes_per_app,
-            },
-            "sleep_modes": list(runtime_settings.SLEEP_MODES),
-            "size_options": sizes.catalogue(),
-            "size_current": _size_current(serialized),
-            "is_owner": is_owner,
-            "is_admin": is_admin,
-            "can_manage": can_manage,
-            "can_share": can_share,
-            "visibility": visibility_for(ResourceType.DATA_APP.value, slug),
-        },
-    )
-
-
 @router.get("/me/artifact-watches", response_class=HTMLResponse)
 async def me_artifact_watches_page(
     request: Request,
@@ -5291,51 +4580,6 @@ async def admin_activity(
     return templates.TemplateResponse(request, "activity_center.html", ctx)
 
 
-@router.get("/setup", response_class=HTMLResponse)
-@router.get(f"{LEGACY_MIRROR_PREFIX}/setup", response_class=HTMLResponse, include_in_schema=False)
-async def setup_page(
-    request: Request,
-    user: dict | None = Depends(get_optional_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """Setup instructions for the local agent (CLI + Claude Code).
-
-    Single unified flow for everyone — admin-vs-analyst is no longer a
-    layout branch. The marketplace + plugins block appears iff the
-    caller has plugin grants in `resource_grants` (resolved inside
-    `compute_default_agent_prompt`).
-
-    When an admin override is saved, the override replaces the
-    auto-generated setup_instructions output everywhere (both the
-    /setup page display and the dashboard clipboard CTA). When no
-    override is set, the live default from
-    setup_instructions.resolve_lines() is used.
-    """
-    from app.api.setup_install import resolve_setup_script
-    from cli.profile import profile_name_from_server
-
-    base_url = str(request.base_url).rstrip("/")
-    setup_script_text = resolve_setup_script(conn, user, base_url)
-
-    # Split for the legacy setup_instructions_lines list variable that the
-    # Jinja2 partial (_claude_setup_instructions.jinja) uses.
-    setup_instructions_lines = setup_script_text.split("\n")
-
-    ctx = _build_context(
-        request,
-        user=user,
-        conn=conn,
-        server_url=base_url,
-        agnes_version=os.environ.get("AGNES_VERSION", "dev"),
-        banner_html="",  # no separate banner — the script IS the content
-        # Override both variables so the partial and the JS array stay in sync.
-        setup_instructions_lines=setup_instructions_lines,
-        setup_script_text=setup_script_text,
-        cli_profile_name=profile_name_from_server(base_url) or "<name>",
-    )
-    return templates.TemplateResponse(request, "install.html", ctx)
-
-
 _WEB_CSRF_COOKIE = "web_csrf"
 
 
@@ -5392,34 +4636,6 @@ def _web_csrf_ok(request: Request, supplied: str) -> bool:
     )
 
 
-@router.get(f"{LEGACY_MIRROR_PREFIX}/auth/logout", response_class=HTMLResponse, include_in_schema=False)
-@router.get("/auth/logout", response_class=HTMLResponse)
-async def logout_page(request: Request, user: dict | None = Depends(get_optional_user)):
-    """Logout CONFIRMATION page (no state change) — issue #1675.
-
-    The Logout menu item used to be a plain ``GET`` link to ``/login``,
-    which neither cleared the ``access_token`` cookie nor ended the session
-    — it just LOOKED like sign-out (the app happily reopened on the next
-    visit). Ending a session is a mutation, so it cannot happen on a GET
-    (security playbook #10, F2); this route only renders a confirm form
-    with a double-submit CSRF token. The actual cookie-clear + server-side
-    revocation is :func:`logout_submit` (POST) — same GET-confirms /
-    POST-mutates shape this codebase already uses for :func:`slack_bind` /
-    :func:`slack_bind_confirm`.
-
-    An already-signed-out visitor has nothing to confirm — straight to
-    ``/login``.
-    """
-    if user is None:
-        return RedirectResponse(url="/login", status_code=302)
-
-    csrf_token = _get_or_mint_web_csrf(request)
-    ctx = _build_context(request, user=user, csrf_token=csrf_token)
-    response = templates.TemplateResponse(request, "logout.html", ctx)
-    _set_web_csrf_cookie(response, request, csrf_token)
-    return response
-
-
 @router.post("/auth/logout", response_class=HTMLResponse)
 async def logout_submit(
     request: Request,
@@ -5472,115 +4688,6 @@ async def logout_submit(
         samesite="lax",
     )
     return response
-
-
-_SLACK_BIND_CSRF_COOKIE = "slack_bind_csrf"
-
-
-@router.get(f"{LEGACY_MIRROR_PREFIX}/slack/bind", response_class=HTMLResponse, include_in_schema=False)
-@router.get("/slack/bind", response_class=HTMLResponse)
-async def slack_bind(
-    request: Request,
-    code: str = "",
-    user: dict | None = Depends(get_optional_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """Render the Slack-identity binding CONFIRMATION page (no state change).
-
-    Security audit F2: the actual bind used to happen on this GET, gated only by
-    a ``SameSite=Lax`` auth cookie — a classic CSRF sink. An attacker who owns a
-    Slack identity could DM the bot for a code, then send a logged-in victim
-    ``/slack/bind?code=<attacker_code>``; the top-level GET rode the victim's
-    cookie and bound the ATTACKER's Slack to the VICTIM's Agnes account
-    (cross-user impersonation). This GET now only shows a confirm button that
-    POSTs back with a per-request double-submit CSRF token; the redeem lives in
-    :func:`slack_bind_confirm`.
-
-    An unauthenticated visitor is bounced to sign-in and lands back here (``next=``).
-    """
-    if user is None:
-        nxt = quote(f"/slack/bind?code={code}" if code else "/slack/bind", safe="")
-        return RedirectResponse(url=f"/login?next={nxt}", status_code=302)
-
-    if not code:
-        ctx = _build_context(request, user=user, conn=conn, bind_status="missing")
-        return templates.TemplateResponse(request, "slack_bind.html", ctx)
-
-    # Mint a double-submit CSRF token: same value in a cookie and the form. A
-    # cross-site attacker cannot read the cookie, so cannot forge a matching
-    # form field. The cookie is short-lived + SameSite=Strict.
-    csrf_token = secrets.token_urlsafe(32)
-    ctx = _build_context(
-        request,
-        user=user,
-        conn=conn,
-        bind_status="confirm",
-        bind_code=code.strip(),
-        csrf_token=csrf_token,
-    )
-    response = templates.TemplateResponse(request, "slack_bind.html", ctx)
-    response.set_cookie(
-        _SLACK_BIND_CSRF_COOKIE,
-        csrf_token,
-        max_age=600,
-        httponly=True,
-        secure=request.url.scheme == "https",
-        samesite="strict",
-        path="/slack/bind",
-    )
-    return response
-
-
-@router.post("/slack/bind", response_class=HTMLResponse)
-async def slack_bind_confirm(
-    request: Request,
-    code: str = Form(""),
-    csrf_token: str = Form(""),
-    user: dict | None = Depends(get_optional_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """Redeem a Slack binding code — the only state-changing bind path (F2).
-
-    Requires a valid double-submit CSRF token (form field must equal the
-    ``slack_bind_csrf`` cookie set by the GET confirmation page). Auth-gated so
-    the bind completes only for the signed-in Agnes account.
-    """
-    if user is None:
-        return RedirectResponse(url="/login", status_code=302)
-
-    cookie_token = request.cookies.get(_SLACK_BIND_CSRF_COOKIE, "")
-    if (
-        not code
-        or not csrf_token
-        or not cookie_token
-        # UTF-8 bytes: the str overload of compare_digest raises TypeError on
-        # non-ASCII input, and the form field is caller-controlled.
-        or not secrets.compare_digest(csrf_token.encode("utf-8"), cookie_token.encode("utf-8"))
-    ):
-        ctx = _build_context(request, user=user, conn=conn, bind_status="csrf")
-        resp = templates.TemplateResponse(request, "slack_bind.html", ctx, status_code=400)
-        resp.delete_cookie(_SLACK_BIND_CSRF_COOKIE, path="/slack/bind")
-        return resp
-
-    from services.slack_bot.binding import (
-        BindingThrottled,
-        redeem_verification_code,
-    )
-
-    status = "missing"
-    try:
-        ok = redeem_verification_code(conn, user_email=user["email"], code=code.strip())
-        status = "ok" if ok else "invalid"
-    except BindingThrottled:
-        status = "throttled"
-    except Exception:
-        logger.exception("slack bind redeem failed")
-        status = "error"
-
-    ctx = _build_context(request, user=user, conn=conn, bind_status=status)
-    resp = templates.TemplateResponse(request, "slack_bind.html", ctx)
-    resp.delete_cookie(_SLACK_BIND_CSRF_COOKIE, path="/slack/bind")
-    return resp
 
 
 # ---------------------------------------------------------------------------
@@ -5884,35 +4991,6 @@ def _guardrail_thresholds() -> dict[str, int]:
         "min_distinct_words": get_guardrails_min_distinct_words(),
         "min_body_chars": get_guardrails_min_body_chars(),
     }
-
-
-@router.get(f"{LEGACY_MIRROR_PREFIX}/store/new", response_class=HTMLResponse, include_in_schema=False)
-async def store_new(
-    request: Request,
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    from src.store_categories import STORE_CATEGORIES
-    from src.store_naming import TITLE_ACRONYMS, sanitize_username
-
-    try:
-        owner_username = sanitize_username(user.get("email") or "")
-    except ValueError:
-        owner_username = ""
-    from app.instance_config import get_guardrails_enabled, get_guardrails_llm_provider_ready
-
-    _guardrails_enabled = get_guardrails_enabled()
-    ctx = _build_context(
-        request,
-        user=user,
-        categories=list(STORE_CATEGORIES),
-        guardrail=_guardrail_thresholds(),
-        title_acronyms=TITLE_ACRONYMS,
-        owner_username=owner_username,
-        guardrails_enabled=_guardrails_enabled,
-        guardrails_llm_ready=_guardrails_enabled and get_guardrails_llm_provider_ready(),
-    )
-    return templates.TemplateResponse(request, "store_upload.html", ctx)
 
 
 @router.get("/marketplace/flea/{entity_id}/edit", response_class=HTMLResponse)
@@ -6398,46 +5476,6 @@ async def marketplace_flea_agent_detail(
     return templates.TemplateResponse(
         request,
         "marketplace_item_detail.html",
-        ctx,
-    )
-
-
-@router.get(f"{LEGACY_MIRROR_PREFIX}/documentation/api", response_class=HTMLResponse, include_in_schema=False)
-@router.get("/documentation/api", response_class=HTMLResponse)
-async def documentation_api(
-    request: Request,
-    user: dict = Depends(get_current_user),
-):
-    """Render docs/api-reference.md as a logged-in HTML page.
-
-    The Markdown source lives in docs/ so it's readable on the GitHub mirror;
-    the web rendering is the in-product entry point (Admin menu →
-    Documentation). Auth is ``get_current_user`` only — the audience is
-    "anyone scripting against the API", which is broader than admins.
-    Freshness is enforced by tests/test_api_docs_coverage.py, which fails
-    CI when a public /api/* route is missing from the document.
-    """
-    from pathlib import Path
-
-    from markdown_it import MarkdownIt
-
-    from app.version import APP_VERSION
-
-    md_path = Path(__file__).resolve().parent.parent.parent / "docs" / "api-reference.md"
-    try:
-        md_text = md_path.read_text(encoding="utf-8")
-    except OSError:
-        md_text = "# API reference unavailable\n\nThe source markdown file is missing from this deployment."
-    rendered = MarkdownIt("commonmark", {"breaks": False}).enable("table").render(md_text)
-    ctx = _build_context(
-        request,
-        user=user,
-        rendered_html=rendered,
-        app_version=APP_VERSION,
-    )
-    return templates.TemplateResponse(
-        request,
-        "documentation_api.html",
         ctx,
     )
 
@@ -7168,7 +6206,7 @@ _DERIVED_SOURCES: dict[str, dict] = {
 #: `remote` rows answer server-side WITHOUT a package.
 _PACKAGEABLE_QUERY_MODES = ("", "local", "materialized")
 
-_SIMULATE_LENS_HREF = "/admin/access?lens=simulate"
+_SIMULATE_LENS_HREF = "/admin/users"
 
 
 def _source_next_step(source_type: str, tables: dict, feeds: dict) -> dict | None:
@@ -8774,6 +7812,50 @@ async def admin_group_detail_redirect(
     return RedirectResponse(url=f"/admin/access?group={quote(group_id, safe='')}", status_code=308)
 
 
+_RESOURCE_VIEW_FACET_WORDS = {
+    "reach": {"everyone": "Everyone", "group": "Groups", "nobody": "Nobody"},
+    "tier": {"required": "Automatic", "available": "Optional"},
+    "origin": {"admin": "Granted here", "owner": "Shared by an owner", "managed": "Managed elsewhere"},
+}
+
+
+def resource_view_target(params: Mapping[str, str]) -> str | None:
+    by = params.get("by")
+    resource = params.get("resource") or ""
+    if by not in ("resource", "bundle") and not resource.startswith("table:"):
+        return None
+    carried: dict[str, str] = {}
+    for key in ("q", "resource", "kind"):
+        if params.get(key):
+            carried[key] = params[key]
+    for key, words in _RESOURCE_VIEW_FACET_WORDS.items():
+        values = [words[v] for v in (params.get(key) or "").split(",") if v in words]
+        if values:
+            carried[key] = ",".join(values)
+    query = urlencode(carried)
+    return "/admin/access/resources" + (f"?{query}" if query else "")
+
+
+def access_view_target(request: Request, _user: dict | None = None) -> str | None:
+    params = request.query_params
+    target = resource_view_target(params)
+    if target:
+        return target
+    if params.get("lens") == "simulate" or params.get("by") == "person" or params.get("user"):
+        user_id = params.get("user")
+        return f"/admin/users/{quote(user_id, safe='')}" if user_id else "/admin/users"
+    if params.get("group") and not params.get("open"):
+        carried = [("open", params["group"]), *((k, v) for k, v in params.multi_items() if k != "group")]
+        return f"/admin/access?{urlencode(carried)}"
+    return None
+
+
+def _resource_view_redirect(request: Request) -> RedirectResponse | None:
+    target = resource_view_target(request.query_params)
+    return RedirectResponse(url=target, status_code=308) if target else None
+
+
+@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/access", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/admin/access", response_class=HTMLResponse)
 async def admin_access_page(request: Request, user: dict = Depends(require_admin)):
     """The Access surface — the third leg of People → Data → Access, and
@@ -8811,9 +7893,12 @@ async def admin_access_page(request: Request, user: dict = Depends(require_admin
     this one.
 
     ``?group=<id>`` selects that group — the shape ``/admin/groups/{id}``
-    now redirects to. ``?resource=<type>:<id>`` pre-filters the grant tree,
-    which is how /admin/tables' "Manage access" arrives.
+    now redirects to. ``?by=resource`` and ``?resource=table:<id>`` (how
+    /admin/tables' "Manage access" arrives) 308 to /admin/access/resources.
     """
+    redirect = _resource_view_redirect(request)
+    if redirect is not None:
+        return redirect
     ctx = _build_context(request, user=user)
     # Inviting from a group's People search completes an address rather than
     # asking for one. The instance's configured sign-in domains are the only
@@ -9683,53 +8768,7 @@ def _is_debug() -> bool:
     return os.environ.get("DEBUG", "").lower() in ("1", "true", "yes")
 
 
-@router.get(f"{LEGACY_MIRROR_PREFIX}/chats", response_class=HTMLResponse, include_in_schema=False)
-@router.get("/chats", response_class=HTMLResponse)
-async def chats_page(
-    request: Request,
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """Chats — the caller's conversations, in one manageable list.
-
-    The rail carries New chat, the pinned shelf and a handful of recent
-    conversations; past that a 240px column cannot answer "where is the analysis
-    I ran three weeks ago" or "clear out everything I started and abandoned".
-    This page is that surface, and it deliberately reuses the Library's
-    structure — prominent search in the header, one filter/sort dock, scannable
-    rows — so the two inventories read as the same product.
-
-    Same gate as /chat: chat has to be enabled AND the caller must hold the chat
-    grant; both failures bounce home rather than 403, matching the chat page (the
-    rail hides the link for them too, so this guards a direct URL hit).
-
-    Rendering is server-side; search, the Show controls (a lifecycle state —
-    Active / Archived / All, resting on Active — plus independent "Pinned only"
-    and "Shared only" toggles), the Agent + Source facets, sort, the row actions
-    and the bulk bar are all client-side over those rows
-    (static/js/chats_page.js).
-    """
-    chat_config = getattr(request.app.state, "chat_config", None)
-    if chat_config is None or not chat_config.enabled:
-        return RedirectResponse("/")
-    from app.auth.access import can_access
-    from app.resource_types import ResourceType
-
-    if not can_access(user["id"], ResourceType.CHAT.value, "chat", conn):
-        return RedirectResponse("/")
-
-    from app.services.chats_list import build_chats_context
-
-    ctx = _build_context(
-        request,
-        user=user,
-        conn=conn,
-        current_user=user,
-        **build_chats_context(request.app, user),
-    )
-    return templates.TemplateResponse(request, "chats.html", ctx)
-
-
+@router.get(f"{LEGACY_MIRROR_PREFIX}/chat", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/chat", response_class=HTMLResponse)
 async def chat_page(
     request: Request,
@@ -9768,7 +8807,8 @@ def _chat_page_response(request: Request, user: dict, conn: duckdb.DuckDBPyConne
 def _chat_page_render(request: Request, user: dict, conn: duckdb.DuckDBPyConnection | None):
     from app.api.agents_admin import _lap
 
-    if not request.app.state.chat_config.enabled:
+    chat_config = getattr(request.app.state, "chat_config", None)
+    if chat_config is None or not chat_config.enabled:
         return RedirectResponse("/")
     # Cloud chat is an RBAC resource (default-deny). Non-granted users (and
     # everyone but admins until a grant exists) are bounced to home — the nav
@@ -11840,13 +10880,13 @@ def _chat_capability_snapshot(conn: duckdb.DuckDBPyConnection, user: dict) -> di
     fetch races. JSON gets embedded by the template via ``| tojson``.
     """
     from app.api.marketplace import _curated_stack_sets
+    from app.services.chat_reach import accessible_tables
     from src.marketplace_filter import resolve_allowed_plugins
-    from src.rbac import get_accessible_tables
 
     by_source: dict[str, int] = {}
     try:
-        all_tables = table_registry_repo().list_all()
-        accessible_ids = get_accessible_tables(user, conn)  # None => admin/all
+        all_tables = memoized(("table_registry_list_all",), lambda: table_registry_repo().list_all())
+        accessible_ids = accessible_tables(user, conn)  # None => admin/all
         allowed = None if accessible_ids is None else set(accessible_ids)
         for t in all_tables:
             if allowed is not None and t["id"] not in allowed:
@@ -12804,7 +11844,7 @@ def _agent_conversation_redirect(request: Request, user: dict) -> str | None:
 def _upgrade_discuss_to_bound(request: Request, user: dict) -> str | None:
     params = request.query_params
     ref = params.get("artifact")
-    if not ref or "ask" in params or "session" in params:
+    if not ref or "ask" in params or "session" in params or "action_preview" in params:
         return None
     try:
         from app.artifacts.access import agent_read_level, at_least, resolve_agent_artifact

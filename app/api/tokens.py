@@ -302,7 +302,7 @@ async def get_token(
     return _row_to_item(row)
 
 
-def _disable_push_devices(token_id: str, reason: str) -> None:
+def disable_push_devices(token_id: str, reason: str) -> None:
     from src.repositories import RequiresPostgresBackend, push_devices_repo
 
     try:
@@ -324,7 +324,7 @@ async def revoke_token(
     if not row or row["user_id"] != user["id"]:
         raise HTTPException(status_code=404, detail="Token not found")
     repo.revoke(token_id)
-    _disable_push_devices(token_id, "token_revoked")
+    disable_push_devices(token_id, "token_revoked")
     _audit(conn, user["id"], "token.revoke", token_id)
 
 
@@ -354,5 +354,5 @@ async def admin_revoke_token(
     if not row:
         raise HTTPException(status_code=404, detail="Token not found")
     repo.revoke(token_id)
-    _disable_push_devices(token_id, "token_revoked_by_admin")
+    disable_push_devices(token_id, "token_revoked_by_admin")
     _audit(conn, user["id"], "token.admin_revoke", token_id, {"owner_id": row["user_id"]})

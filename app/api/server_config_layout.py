@@ -1205,6 +1205,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "While more than this share of analysed conversations still waits for an embedding, naming waits. 0.0 to 1.0.",
     },
+    "session_analysis.hierarchy.enabled": {
+        "label": "Show the Conversation Taxonomy on the page",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Shows every Theme, Category and Topic with its health on Session "
+        "analysis, with what changed, renaming, moving, merging and retiring, and "
+        "Theme, Topic and text search on Conversations. Off by default.",
+    },
     "session_analysis.failure_issues.enabled": {
         "label": "File recurring tool failures as issue reports",
         "area": "knowledge",
@@ -1929,6 +1938,15 @@ FIELDS: dict[str, _Field] = {
         "header. Off by default because addresses leak into logs and "
         "browser history.",
     },
+    "mcp.passthrough_max_chars": {
+        "label": "Largest MCP tool result",
+        "area": "integrations",
+        "group": "MCP access",
+        "tier": "advanced",
+        "help": "Largest tool result, in characters, that a registered MCP source may hand "
+        "to the chat model when the cap above is on. A bigger result is cut to this size and "
+        "says so. Default 100,000, minimum 1,000.",
+    },
     "mcp.session_pool": {
         "label": "Keep MCP servers warm",
         "area": "server",
@@ -2080,6 +2098,29 @@ FIELDS: dict[str, _Field] = {
         "group": "Optional pages",
         "tier": "advanced",
         "help": "A top-10 list of the most active people, visible to everyone.",
+        "control": "toggle",
+    },
+    "instance.activity_leaderboard_teams": {
+        "label": "Where the leaderboard's teams come from",
+        "area": "privacy",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "The team labels and the Teams panel of the leaderboard. Groups are the "
+        "instance's own groups; the directory is each person's unit from the import "
+        "an admin made with agnes admin directory import, and people it does not "
+        "know are shown as Not in the directory.",
+        "option_labels": {
+            "groups": ["Groups", "The instance's groups"],
+            "directory": ["Directory", "Each person's unit from the imported directory"],
+        },
+    },
+    "features.directory": {
+        "label": "Directory",
+        "area": "privacy",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "Lets admins import where people sit in the company, and lets everyone read one "
+        "person's card or one unit from the CLI and MCP. Off, the leaderboard takes its teams from groups.",
         "control": "toggle",
     },
     "features.telemetry_session_download": {
@@ -3033,6 +3074,33 @@ FIELDS: dict[str, _Field] = {
         "help": "Lets chat sandboxes use Agnes's built-in tools; turn off to cut "
         "that access, including for chats already running.",
     },
+    "features.knowledge_search_relevance_floor": {
+        "label": "Hide weak search results",
+        "area": "knowledge",
+        "group": "Knowledge & memory",
+        "tier": "advanced",
+        "help": "Search returns only results that match the query, and shows each result's own score "
+        "instead of a 0 to 1 rescale per source.",
+        "control": "toggle",
+    },
+    "features.mcp_passthrough_cap": {
+        "label": "Shorten oversized MCP tool results",
+        "area": "integrations",
+        "group": "MCP access",
+        "tier": "advanced",
+        "help": "A tool result from a connected MCP source that is larger than the size below is "
+        "shortened, with a note saying so, before the chat model sees it.",
+        "control": "toggle",
+    },
+    "features.agent_artifact_reach": {
+        "label": "Agents reach their owner's artifacts",
+        "area": "ai",
+        "group": "Agents",
+        "tier": "advanced",
+        "help": "An agent profile can read and comment on every artifact its owner can open, not only the ones it "
+        "published. A shared agent only reaches what both people can open.",
+        "control": "toggle",
+    },
     "features.chat_data_overview": {
         "label": "Start chats with a data overview",
         "area": "chat",
@@ -3243,6 +3311,24 @@ FIELDS: dict[str, _Field] = {
         "group": "AI",
         "tier": "advanced",
         "help": "Queues every agent run, including quick ones, so a restart or crash can't lose it.",
+    },
+    "knowledge.retrieval.min_lexical": {
+        "label": "Search: words a result must match",
+        "area": "knowledge",
+        "group": "Knowledge & memory",
+        "tier": "advanced",
+        "control": "number",
+        "help": "From 0 to 1. Lower it if people miss documents they expect; raise it if unrelated results show up. "
+        "Only used while Hide weak search results is on.",
+    },
+    "knowledge.retrieval.min_cosine": {
+        "label": "Search: meaning a result must match",
+        "area": "knowledge",
+        "group": "Knowledge & memory",
+        "tier": "advanced",
+        "control": "number",
+        "help": "From 0 to 1. Lower it if people miss documents they expect; raise it if unrelated results show up. "
+        "Only used while Hide weak search results is on.",
     },
     "knowledge.packaging.max_chunks": {
         "label": "Largest collection to package",
@@ -3532,6 +3618,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Extra folders (ending in /) and files a new repository never accepts, on top of the machine "
         "plumbing that is always kept out. Empty by default. Each person can add their own afterwards.",
+    },
+    "knowledge_repository.lease_ttl_minutes": {
+        "label": "Writer lease length",
+        "area": "knowledge",
+        "group": "Personal Knowledge Repositories",
+        "tier": "advanced",
+        "unit": "minutes",
+        "help": "How long the writer lease of a repository lasts unless its holder renews it. After that, another "
+        "place, a laptop or a run in Agnes, may take it over.",
     },
     "personal_agent.include_groups": {
         "label": "Personal agent for these groups",
@@ -3852,7 +3947,9 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
         ("push.apns.", "push.max_devices_per_user", "push.registrations_per_hour"),
         {"key": "push.apns.enabled", "values": [True]},
     ),
+    (("knowledge.retrieval.",), {"key": "features.knowledge_search_relevance_floor", "values": [True]}),
     (("wallet.",), {"key": "wallet.enabled", "values": [True]}),
+    (("instance.activity_leaderboard_teams",), {"key": "instance.activity_leaderboard", "values": [True]}),
     (("session_analysis.",), {"key": "session_analysis.enabled", "values": [True]}),
     (
         ("chat.durable_turn_lease_seconds", "chat.durable_turn_retention_days"),

@@ -3,7 +3,7 @@
 `app/api/store.py` rejects a duplicate name with a *bare string* detail
 (``HTTPException(status_code=409, detail="conflict_owner_name")``) — a pinned
 contract, see ``tests/test_store_api.py``. The sibling authoring surfaces
-(`store_upload.html`, `store_edit.html`) map those machine codes to sentences;
+(`store_edit.html`) map those machine codes to sentences;
 `skills.html` was the one template that did not, so the builder showed the raw
 `conflict_owner_name` token to the user.
 
@@ -88,13 +88,3 @@ class TestSkillsBuilderZipRouting:
     def test_skill_upload_panel_links_the_zip_upload_page(self, seeded_app):
         text = _skills_page(seeded_app)
         assert 'href="/store/new?type=skill"' in text
-
-
-class TestUploadWizardMissingPluginJson:
-    def test_message_names_the_skill_type_for_a_skill_folder(self, seeded_app):
-        resp = seeded_app["client"].get("/_legacy/store/new", headers=_auth(seeded_app["analyst_token"]))
-        assert resp.status_code == 200, resp.text
-        table = resp.text.split("const ERROR_MESSAGES = {", 1)[1].split("};", 1)[0]
-        message = table.split("zip_missing_claude_plugin_json:", 1)[1].split("zip_multiple_plugins:", 1)[0]
-        assert "SKILL.md" in message
-        assert "Skill" in message

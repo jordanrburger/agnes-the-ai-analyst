@@ -7,18 +7,26 @@ export interface TimestampProps {
   dateOnly?: boolean
   now?: Date
   empty?: string
+  label?: string
 }
 
-export function Timestamp({ value, mode = 'auto', dateOnly, now, empty = '—' }: TimestampProps) {
+export function Timestamp({
+  value,
+  mode = 'auto',
+  dateOnly,
+  now,
+  empty = '—',
+  label,
+}: TimestampProps) {
   const date = parseTimestamp(value)
   if (!date) return <span className="timestamp timestamp--empty">{empty}</span>
-  const label = formatTimestamp(value, { mode, dateOnly, now })
+  const text = label ?? formatTimestamp(value, { mode, dateOnly, now })
   const exact = formatExact(value, { dateOnly })
   return (
     <TooltipProvider>
       <Tooltip tooltip={exact} placement="top">
         <time className="timestamp" dateTime={date.toISOString()} tabIndex={0}>
-          {label}
+          {text}
         </time>
       </Tooltip>
     </TooltipProvider>

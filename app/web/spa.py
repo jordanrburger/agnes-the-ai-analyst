@@ -24,8 +24,6 @@ Design constraints:
 
 from __future__ import annotations
 
-from src.corporate_memory.scope import MemoryReader
-
 import ipaddress
 import json
 import logging
@@ -42,7 +40,7 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from markupsafe import Markup, escape
-from starlette.routing import compile_path
+from starlette.routing import Match, compile_path
 
 from app.auth.access import require_admin, wallet_page_visible, wallet_settings_visible
 from app.auth.dependencies import (
@@ -57,6 +55,7 @@ from app.auth.provider_registry import provider_allowed
 from app.branding import brand_spa_tokens_css, bundled_spa_theme, get_brand, is_operator_brand, spa_theme_tokens_css
 from app.chat.agent_conversations import conversations_enabled
 from app.instance_config import (
+    feature_enabled_with_legacy,
     get_agent_profiles_enabled,
     get_agnes_features_enabled,
     get_contribute_skill_enabled,
@@ -89,9 +88,11 @@ from app.web.router import (
     _personal_agent_conversation_agent_id,
     _set_web_csrf_cookie,
     _static_url,
+    access_view_target,
     instance_initialized,
     templates,
 )
+from src.corporate_memory.scope import MemoryReader
 
 log = logging.getLogger(__name__)
 
@@ -272,6 +273,20 @@ def _library_named_redirect(request: Request, _user: dict[str, Any] | None) -> s
     return redirect.headers["location"] if redirect is not None else None
 
 
+_METRIC_CATALOG_CARRIED: Final = ("q", "model", "no_model", "domain", "source", "from_chat")
+
+
+def _semantic_layer_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
+    if request.query_params.get("tab") != "all_metrics" or not get_metric_governance_enabled():
+        return None
+    carried: list[tuple[str, str]] = []
+    for key, value in request.query_params.multi_items():
+        if not value or key not in _METRIC_CATALOG_CARRIED:
+            continue
+        carried.append(("no_model", "true") if key == "model" and value == "direct" else (key, value))
+    return "/metric-catalog" + (f"?{urlencode(carried)}" if carried else "")
+
+
 def _local_dev_login_redirect(_request: Request, _user: dict[str, Any] | None) -> str | None:
     if not is_local_dev_mode():
         return None
@@ -282,11 +297,14 @@ def _local_dev_login_redirect(_request: Request, _user: dict[str, Any] | None) -
     return resolve_post_login_redirect(dev_user["id"]) if dev_user else None
 
 
-def _email_login_redirect(_request: Request, _user: dict[str, Any] | None) -> str | None:
+def _email_login_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
+    from app.auth._common import safe_next_path
     from app.auth.providers.email import is_available
 
     if provider_allowed("email") and not is_available():
-        return "/login?error=email_not_configured"
+        next_path = safe_next_path(request.query_params.get("next", ""), default="")
+        next_suffix = f"&next={quote(next_path, safe='')}" if next_path else ""
+        return f"/login?error=email_not_configured{next_suffix}"
     return None
 
 
@@ -319,6 +337,7 @@ def _instance_initialized_redirect(_request: Request, _user: dict[str, Any] | No
 
 REDIRECTS: dict[str, Callable[[Request, dict[str, Any] | None], str | None]] = {
     "privacy_policy": lambda _request, _user: get_privacy_policy_url(),
+    "access_view": access_view_target,
     "login_page": _local_dev_login_redirect,
     "email_login": _email_login_redirect,
     "signed_out_login": lambda _request, user: "/login" if user is None else None,
@@ -327,6 +346,7 @@ REDIRECTS: dict[str, Callable[[Request, dict[str, Any] | None], str | None]] = {
     "instance_initialized": _instance_initialized_redirect,
     "agents_builder": _agents_builder_redirect,
     "library_named": _library_named_redirect,
+    "semantic_layer_tabs": _semantic_layer_redirect,
 }
 _SHELL_TEMPLATES: Final = {
     "admin": "spa_shell_admin.html",
@@ -1305,6 +1325,10 @@ def build_bootstrap(
         bootstrap["agent_conversations"] = True
     if route.path == "/me/personal-agent" and _standing_instructions_enabled():
         bootstrap["standing_instructions"] = True
+    if get_news_enabled():
+        bootstrap["news"] = True
+    if _graph_enabled():
+        bootstrap["graph"] = True
     if route.path.startswith("/admin/improvement") and uid is not None:
         bootstrap["memory_review"] = _memory_review_roles(user)
     if route.guard == "password_change" and uid is not None:
@@ -1316,6 +1340,10 @@ def _memory_review_roles(user: dict[str, Any]) -> dict[str, bool]:
     from src.corporate_memory.curation import memory_reviewer_visible, metric_owner_scope
 
     return {"curator": memory_reviewer_visible(user), "metric_owner": bool(metric_owner_scope(user))}
+
+
+def _graph_enabled() -> bool:
+    return feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False)
 
 
 def _standing_instructions_enabled() -> bool:
@@ -1527,7 +1555,20 @@ def anchor_param_routes(app: FastAPI) -> None:
             (i for i, r in enumerate(routes) if getattr(r, "name", None) == "_catch_all_404"),
             len(routes),
         )
-        routes.insert(catch_all if twin is None else min(twin, catch_all), route)
+        at = catch_all if twin is None else min(twin, catch_all)
+        if twin is None:
+            sample = {"type": "http", "method": "GET", "path": re.sub(r"\{[^}]+\}", "x", route.path)}
+            shadow = next(
+                (
+                    i
+                    for i, r in enumerate(routes[:at])
+                    if not _is_spa_route(r) and hasattr(r, "matches") and r.matches(sample)[0] == Match.FULL
+                ),
+                None,
+            )
+            if shadow is not None:
+                at = shadow
+        routes.insert(at, route)
 
 
 def _path_shape(route: Any) -> str | None:
