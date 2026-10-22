@@ -1,4 +1,4 @@
-import { Badge, Button } from '@keboola/design'
+import { Button } from '@keboola/design'
 import { useMutation } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { useCallback, useMemo, useState } from 'react'
@@ -9,6 +9,7 @@ import type { WalletOverview } from '../api/overview'
 import { errorText } from '../format'
 import { reasonText } from '../reconciliation/text'
 import { ControlResultDialog, walletControlState } from '../shell/ControlResultDialog'
+import { WalletStatus } from '../shell/StatusBadge'
 import { useWalletApi } from '../shell/useWalletOverview'
 import { freshnessText } from '../shell/WalletStatusLine'
 import { useInvalidateWallet, useWalletExposure } from '../shell/WalletHeaderActions'
@@ -21,12 +22,6 @@ const STATUS_TEXT: Record<Status, string> = {
   current: 'Current',
   delayed: 'Delayed',
   halted: 'Halted',
-}
-
-const STATUS_COLOR: Record<Status, 'green-inverse' | 'amber-inverse' | 'red'> = {
-  current: 'green-inverse',
-  delayed: 'amber-inverse',
-  halted: 'red',
 }
 
 const EXPLANATION =
@@ -118,9 +113,10 @@ export function ReconciliationSettings({ overview }: { overview: WalletOverview 
             {
               label: 'Status',
               value: (
-                <Badge color={STATUS_COLOR[reconciliation.status]}>
-                  {STATUS_TEXT[reconciliation.status]}
-                </Badge>
+                <WalletStatus
+                  value={reconciliation.status}
+                  label={STATUS_TEXT[reconciliation.status]}
+                />
               ),
             },
             {

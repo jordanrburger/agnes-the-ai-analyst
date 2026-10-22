@@ -1,4 +1,5 @@
 import {
+  Badge,
   Button,
   Checkbox,
   ChipEditor,
@@ -18,6 +19,7 @@ import { useRouter } from '@tanstack/react-router'
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { ConfirmAction } from './ConfirmAction'
 import { DialogShell } from './DialogShell'
+import { StatusMark } from './StatusMark'
 import { formatSize } from './fileSize'
 import { QUICK_FILTER_THRESHOLD, matchesAllTerms } from './quickFilter'
 import { SectionCard } from './SectionCard'
@@ -439,9 +441,13 @@ function SecretControl({ item, id, entry, disabled, onChange }: ControlProps) {
   return (
     <div className="settings__control-stack">
       <div className="settings__secret-state">
-        <Tag tone={entry?.reset ? 'warn' : item.secretSet ? 'ok' : 'danger'}>
-          {entry?.reset ? 'Will be removed' : item.secretSet ? 'Stored' : 'Not set'}
-        </Tag>
+        {entry?.reset ? (
+          <StatusMark tone="needs-you" label="Will be removed" />
+        ) : item.secretSet ? (
+          <StatusMark tone="ready" label="Stored" />
+        ) : (
+          <StatusMark tone="draft" label="Not set" />
+        )}
         {item.secretSet && !entry?.reset && (
           <span className="settings__hint">Never shown again</span>
         )}
@@ -864,16 +870,22 @@ export function SettingRow({
             {item.label}
           </label>
         )}
-        {unsaved && <Tag tone="warn">Unsaved</Tag>}
-        {pending && !unsaved && <Tag tone="warn">Saved · waiting for a restart</Tag>}
+        {unsaved && <StatusMark tone="needs-you" label="Unsaved" />}
+        {pending && !unsaved && (
+          <StatusMark tone="needs-you" label="Saved · waiting for a restart" />
+        )}
         {!pending && editable && item.effect !== 'live' && (
           <span title="Agnes keeps using the old value until it restarts.">
-            <Tag tone="muted">
+            <Badge variant="pill" color="gray-inverse">
               {item.effect === 'deploy' ? 'Needs a redeploy' : 'Needs a restart'}
-            </Tag>
+            </Badge>
           </span>
         )}
-        {item.lockedReason && <Tag tone="muted">Set by the server</Tag>}
+        {item.lockedReason && (
+          <Badge variant="pill" color="gray-inverse">
+            Set by the server
+          </Badge>
+        )}
       </div>
       <div className="settings__row-control">
         {stated ? (

@@ -12,7 +12,7 @@ import {
   SHARING_PENDING,
   SidePanelSection,
   StateView,
-  StatusLabel,
+  StatusMark,
   TagChip,
   type Fact,
   type IndexAside,
@@ -95,7 +95,7 @@ export function drawerFacts(
     [
       'Status',
       inReview(entry) ? SHARING_PENDING : '',
-      <StatusLabel status="warning" label={SHARING_PENDING} size="large" />,
+      <StatusMark tone="draft" label={SHARING_PENDING} />,
     ],
     [SHARING_FIELD, accessLabel(entry), <AccessCell {...access} size="panel" />],
     [
@@ -206,6 +206,8 @@ function factList(
           },
     ]
   })
+}
+
 const FIRST_SENTENCE = /^(.+?[.!?])(\s|$)/
 
 const firstSentence = (text: string | null | undefined) => {

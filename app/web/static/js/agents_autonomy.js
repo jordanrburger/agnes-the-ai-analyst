@@ -561,8 +561,29 @@
     if (sum) sum.textContent = summaryOf(key);
   }
 
+  var MARK_TONE = { ok: 'ready', bad: 'failed', warn: 'needs-you', info: 'running', muted: 'stopped', pending: 'draft' };
+
+  function sentence(text) {
+    var word = String(text || '').replace(/_/g, ' ').trim();
+    return word.charAt(0).toUpperCase() + word.slice(1);
+  }
+
+  function statusMark(tone, word, title) {
+    if (typeof window !== 'undefined' && window.runStatus) {
+      return window.runStatus.mark(tone, word, { klass: 'ag-sch-status', title: title });
+    }
+    return '<span class="ag-sch-status"' + (title ? ' title="' + esc(title) + '"' : '') + '>' + esc(word) + '</span>';
+  }
+
   function statusChip(text, tone, title) {
-    return '<span class="ag-sch-status aa-tone--' + tone + '"' + (title ? ' title="' + esc(title) + '"' : '') + '>' + esc(text) + '</span>';
+    return statusMark(MARK_TONE[tone] || 'stopped', sentence(text), title);
+  }
+
+  function runMark(r) {
+    var o = (typeof window !== 'undefined' && window.runStatus)
+      ? window.runStatus.outcome(r.status, r.report_kind)
+      : { tone: 'stopped', label: String(r.status || '') };
+    return statusMark(o.tone, o.label);
   }
 
   /* ── Triggers ── */
@@ -777,7 +798,7 @@
     var focus = S.appr.focusKey === item.key;
     return '<div class="ag-row' + (focus ? ' aa-appr--focus' : '') + '">' +
       '<div class="ag-row-body"><div class="ag-row-name">' + esc(item.label) +
-        (item.mutating ? ' <span class="ag-sch-status aa-tone--warn" title="Can change state">mutating</span>' : '') +
+        (item.mutating ? ' <span class="badge badge--warn" title="Can change state">Mutating</span>' : '') +
       '</div></div>' +
       '<button type="button" class="ag-tglbtn' + (on || covered ? ' on' : '') + '" data-aa-appr="' + esc(item.key) + '"' +
         (covered ? ' disabled title="Covered by the source-wide approval"' : '') +
@@ -822,7 +843,7 @@
         return '<div class="ag-row">' +
           '<div class="ag-row-body"><div class="ag-row-name">' + esc(it.r.label) +
             (it.r.source ? ' <span class="ag-row-meta">' + esc(it.r.source) + '</span>' : '') +
-            (it.r.mutating ? ' <span class="ag-sch-status aa-tone--warn" title="Can change state">mutating</span>' : '') +
+            (it.r.mutating ? ' <span class="badge badge--warn" title="Can change state">Mutating</span>' : '') +
           '</div></div>' +
           '<button type="button" class="ag-tglbtn on" data-aa-appr="' + esc(it.key) + '" aria-pressed="true" ' +
             'aria-label="Stop running ' + esc(it.r.label) + ' without asking">✓ Without asking</button>' +
@@ -1097,8 +1118,6 @@
   }
 
   /* ── Runs ── */
-  var RUN_TONE = { succeeded: 'ok', failed: 'bad', needs_input: 'warn', needs_attention: 'warn', running: 'info', queued: 'info', cancelled: 'muted', expired: 'muted' };
-
   function runsBody() {
     var r = S.runs;
     if (r.err) return loadErrHtml(r.err, 'Runs');
@@ -1128,16 +1147,16 @@
        badge does not count sends the reader hunting for a number that is not
        there. The same rule gives the Dismiss below. */
     var attn = r.asks_owner && runLabel(r.status) !== 'Needs you'
-      ? ' ' + statusChip('needs you', 'warn', r.attention_reason || 'Needs your attention') : '';
+      ? ' ' + statusChip('Needs you', 'warn', r.attention_reason || 'Needs your attention') : '';
     var stop = r.cancel_status === 'stopped' && r.status !== 'cancelled' ? ' ' + statusChip('stopped', 'muted', 'A stop was requested and confirmed.')
-      : r.cancel_status === 'requested' ? ' ' + statusChip('stop requested', 'warn', CANCEL_PENDING_NOTE) : '';
+      : r.cancel_status === 'requested' ? ' ' + statusChip('stop requested', 'pending', CANCEL_PENDING_NOTE) : '';
     var cancel = S.runs.cancel[r.id] || {};
     var cleared = !r.asks_owner && r.cleared_by === 'later_success'
       ? '<span class="aa-muted" title="A later run of this schedule succeeded, so this one stopped asking for attention.">Cleared by a later run</span>' : '';
     return '<div class="ag-row aa-row-col">' +
       '<div class="aa-row-top">' +
         '<div class="ag-row-body">' +
-          '<div class="ag-row-name">' + statusChip(runLabel(r.status), RUN_TONE[r.status] || 'muted') + attn + stop + '</div>' +
+          '<div class="ag-row-name">' + runMark(r) + attn + stop + '</div>' +
           (r.summary ? '<div class="ag-row-desc" title="' + esc(r.summary) + '">' + esc(r.summary) + '</div>' : '') +
           (r.error_message ? '<div class="ag-row-desc aa-err-text">' + esc(r.error_code ? r.error_code + ': ' : '') + esc(r.error_message) + '</div>' : '') +
           (!r.summary && !r.error_message && r.attention_reason ? '<div class="ag-row-desc">' + esc(r.attention_reason) + '</div>' : '') +
@@ -1251,7 +1270,7 @@
     var out = (d.outcome && d.outcome.external_outcome) || null;
     var outcome = out
       ? '<div class="aa-kv"><span>Outcome</span><span>' +
-          statusChip(out.kind + ' · ' + out.result, out.result === 'success' ? 'ok' : 'bad') +
+          statusMark(out.result === 'success' ? 'ready' : 'failed', out.kind + ' · ' + out.result) +
           (isHttpUrl(out.url) ? ' <a href="' + esc(out.url) + '" target="_blank" rel="noopener noreferrer">' + esc(out.url) + '</a>' : '') +
           (out.recorded_at ? ' <span class="aa-muted">recorded ' + esc(fmtTs(out.recorded_at)) + '</span>' : '') +
         '</span></div>'

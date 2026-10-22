@@ -1,5 +1,5 @@
-import { Badge } from '@keboola/design'
 import { Check, CircleHelp } from '@keboola/design/icons'
+import { StatusMark } from '../../patterns/StatusMark'
 import { shownLabel } from './QuestionPanel'
 
 export type RecordItem = { header?: string; question: string; answer?: string }
@@ -31,9 +31,7 @@ export function QuestionRecord({ title, items, status }: Props) {
       ))}
       {status && (
         <div className="question-record__status">
-          <Badge variant="pill" color="gray-inverse">
-            {status}
-          </Badge>
+          <StatusMark tone="stopped" label={status} />
         </div>
       )}
     </section>

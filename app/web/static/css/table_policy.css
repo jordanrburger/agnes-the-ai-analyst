@@ -76,27 +76,9 @@
 }
 
 .tpol__state {
-  flex: 0 0 auto;
-  padding: 1px 8px;
-  border-radius: var(--ds-radius-pill);
-  font-size: 11px;
-  white-space: nowrap;
-}
-.tpol__state--ok {
-  background: var(--ds-accent-success-bg);
-  color: var(--ds-accent-success-ink);
-}
-.tpol__state--info {
-  background: var(--ds-accent-info-bg);
-  color: var(--ds-accent-info-ink);
-}
-.tpol__state--warn {
-  background: var(--ds-accent-warn-bg);
-  color: var(--ds-accent-warn-ink);
-}
-.tpol__state--no {
-  background: var(--ds-accent-danger-bg);
-  color: var(--ds-accent-danger-ink);
+  flex: 0 1 auto;
+  font-size: var(--fs-11, 11px);
+  font-weight: var(--fw-600, 600);
 }
 
 /* The one verdict that repeats, glossed once under the rows instead of

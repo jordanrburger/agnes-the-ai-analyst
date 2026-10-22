@@ -1,7 +1,13 @@
 import { Badge, Truncated } from '@keboola/design'
 import { GitForkIcon, PackageIcon } from '@keboola/design/icons'
-import { RowActions, Timestamp, formatTimestamp, type Column, type RowAction } from '../../patterns'
-import { STATUS_INK } from '../../theme/status-ink'
+import {
+  RowActions,
+  StatusMark,
+  Timestamp,
+  formatTimestamp,
+  type Column,
+  type RowAction,
+} from '../../patterns'
 import { safeHttpUrl, shortRef, shortSha, urlParts } from './format'
 import type { Marketplace } from './types'
 
@@ -17,9 +23,9 @@ function LastSync({ m }: { m: Marketplace }) {
   }
   if (m.last_error) {
     return (
-      <Badge variant="pill" color="red" title={m.last_error}>
-        failed <Timestamp value={m.last_synced_at} />
-      </Badge>
+      <span title={m.last_error}>
+        <StatusMark tone="failed" label="Failed" /> <Timestamp value={m.last_synced_at} />
+      </span>
     )
   }
   if (m.last_synced_at) {
@@ -144,10 +150,7 @@ function TokenCell({ m }: { m: Marketplace }) {
   const alert = m.token_expiry_status === 'expired' || m.token_expiry_status === 'expiring'
   return (
     <>
-      <span
-        title={title}
-        style={STATUS_INK[m.has_token ? (alert ? 'warning' : 'success') : 'neutral']}
-      >
+      <span title={title} className={m.has_token ? undefined : 'tw:text-muted-foreground'}>
         {m.has_token ? 'Set' : 'None'}
       </span>
       {m.has_token && m.token_set_by && (
@@ -156,13 +159,12 @@ function TokenCell({ m }: { m: Marketplace }) {
         </small>
       )}
       {alert && expiry && (
-        <Badge
-          variant="pill"
-          color={m.token_expiry_status === 'expired' ? 'red' : 'amber-inverse'}
-          title="Rotate the token in Edit and record the new expiry; the nightly sync fails once the host rejects the old one"
-        >
-          token {expiry}
-        </Badge>
+        <span title="Rotate the token in Edit and record the new expiry; the nightly sync fails once the host rejects the old one">
+          <StatusMark
+            tone={m.token_expiry_status === 'expired' ? 'failed' : 'needs-you'}
+            label={`Token ${expiry}`}
+          />
+        </span>
       )}
       {m.has_token && m.token_expiry_status === 'ok' && expiry && <small>{expiry}</small>}
     </>
@@ -182,14 +184,7 @@ export const MARKETPLACE_COLUMNS: Column<Marketplace>[] = [
     id: 'plugins',
     header: 'Plugins',
     headTitle: 'Plugins discovered in .claude-plugin/marketplace.json on last sync',
-    cell: (m) =>
-      m.plugin_count > 0 ? (
-        <Badge variant="pill" color="green-inverse">
-          {m.plugin_count}
-        </Badge>
-      ) : (
-        <span>0</span>
-      ),
+    cell: (m) => <span>{m.plugin_count}</span>,
   },
   {
     id: 'last_sync',

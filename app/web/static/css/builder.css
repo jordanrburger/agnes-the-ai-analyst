@@ -30,10 +30,7 @@
  * file instead.
  * ===================================================================== */
 
-/* Status pill — draft vs ready. */
-.ag-status { font-size: 12px; font-weight: 600; border-radius: var(--ds-radius-pill); padding: 2px 10px; flex-shrink: 0; white-space: nowrap; }
-.ag-status--draft { color: var(--ds-text-secondary); background: var(--ds-surface-sunken); border: 1px solid var(--ds-border); }
-.ag-status--ready { color: var(--ds-accent-success-ink); background: var(--ds-accent-success-bg); border: 1px solid var(--ds-accent-success-line); }
+.ag-status { font-size: var(--fs-12, 12px); font-weight: var(--fw-600, 600); flex-shrink: 0; }
 
 /* ── Builder ── */
 .ag-back { border: none; background: none; color: var(--ds-text-secondary); font: inherit; font-size: var(--fs-13-5, 13.5px); font-weight: var(--fw-600, 600); cursor: pointer; padding: 4px 8px 4px 0; flex-shrink: 0; }
@@ -375,11 +372,8 @@ a.ag-addrow { display: block; box-sizing: border-box; text-align: center; text-d
    vocabulary; `backlogged` wears the WARN treatment deliberately — it means
    the previous run is still sitting queued because no worker is claiming
    agent_response jobs, which an owner must notice, not skim past. */
-.ag-sch-cadence { font-family: var(--ds-font-mono); font-size: 12px; color: var(--ds-text-secondary); background: var(--ds-surface-sunken); border: 1px solid var(--ds-border); border-radius: 6px; padding: 1px 7px; white-space: nowrap; }
-.ag-sch-status { font-size: 11px; font-weight: 700; letter-spacing: 0.02em; border-radius: var(--ds-radius-pill); padding: 1px 8px; white-space: nowrap; }
-.ag-sch-status--enqueued { color: var(--ds-accent-success-ink); background: var(--ds-accent-success-bg); border: 1px solid var(--ds-accent-success-line); }
-.ag-sch-status--failed { color: var(--ds-accent-danger-ink); background: var(--ds-accent-danger-bg); border: 1px solid var(--ds-accent-danger-line); }
-.ag-sch-status--backlogged { color: var(--ds-accent-warn-ink); background: var(--ds-accent-warn-bg); border: 1px solid var(--ds-accent-warn-line); }
+.ag-sch-cadence { font-family: var(--ds-font-mono); font-size: var(--fs-12, 12px); color: var(--ds-text-secondary); background: var(--ds-surface-sunken); border: 1px solid var(--ds-border); border-radius: 6px; padding: 1px 7px; white-space: nowrap; }
+.ag-sch-status { font-size: var(--fs-12, 12px); font-weight: var(--fw-600, 600); }
 .ag-row--sch-off .ag-row-name, .ag-row--sch-off .ag-row-desc, .ag-row--sch-off .ag-sch-last { opacity: 0.55; }
 .ag-sch-last { font-size: var(--fs-12, 12px); color: var(--ds-text-muted); margin-top: 3px; }
 .ag-sch-acts { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }

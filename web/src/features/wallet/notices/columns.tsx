@@ -12,7 +12,7 @@ import { MessageText } from './MessageText'
 import { NoticeActions, NoticeStatus } from './NoticeWorkflow'
 
 const SEVERITY_COLOR = {
-  urgent: 'red',
+  urgent: 'orange-inverse',
   warning: 'amber-inverse',
   info: 'gray-inverse',
 } as const

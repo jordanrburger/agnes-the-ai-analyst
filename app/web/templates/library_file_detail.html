@@ -295,7 +295,7 @@
   {{ detail.side_rows([
        {'key': 'Format', 'val': _type or 'Unknown'},
        {'key': 'Size', 'val': file_size_display},
-       {'key': 'Indexing', 'html': True, 'val': detail.status(_status_label, _status_tone)|trim},
+       {'key': 'Indexing', 'html': True, 'val': detail.status(_status_label, _status_tone, mark={'indexed': 'ready', 'rejected': 'failed', 'needs_review': 'needs-you'}.get(_status, 'running'))|trim},
        {'key': 'Added', 'html': True,
         'val': ('<time datetime="' ~ file.created_at.isoformat() ~ '">' ~ file.created_at.isoformat()[:10] ~ '</time>') if file.created_at else ''},
      ]) }}

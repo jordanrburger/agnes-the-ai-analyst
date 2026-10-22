@@ -2048,50 +2048,7 @@ tr.is-expired,
 
 .sev {
   display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 10px 3px 8px;
-  border-radius: 999px;
-  font-size: 12.5px;
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.sev[data-inline] {
-  padding: 0;
-  background: none;
-  vertical-align: baseline;
-}
-
-.sev i {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: currentColor;
-}
-
-.sev[data-sev='high'] {
-  color: var(--ds-accent-danger-ink);
-  background: var(--ds-accent-danger-bg);
-}
-
-.sev[data-sev='review'] {
-  color: var(--ds-warn-ink);
-  background: var(--ds-warn-bg);
-}
-
-.sev[data-sev='low'] {
-  color: var(--ds-accent-success-ink);
-  background: var(--ds-accent-success-bg);
-}
-
-.sev[data-sev='blocked'] {
-  color: var(--ds-text-secondary);
-  background: var(--ds-surface-sunken);
-}
-
-.sev[data-inline][data-sev] {
-  background: none;
+  vertical-align: middle;
 }
 
 .rd-ifa {
@@ -3058,7 +3015,7 @@ html[data-ui-layout='rail'] .container .sidenav-page {
   padding-left: 12px;
   box-shadow: inset 3px 0 0 var(--ds-accent-warn-line);
 }
-.settings__attention li:has([data-tone='info']) {
+.settings__attention li[data-setup] {
   box-shadow: inset 3px 0 0 var(--ds-border);
 }
 .settings__attention li[data-tone='bad'] {

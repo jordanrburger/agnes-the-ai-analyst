@@ -27,12 +27,11 @@ const BQ_SAVE_ERRORS: Record<string, string> = {
 }
 
 const SOURCE_BADGE: Record<
-  Source,
-  { label: string; color: 'green-inverse' | 'blue-inverse' | 'gray-inverse' }
+  Exclude<Source, 'unset'>,
+  { label: string; color: 'green-inverse' | 'blue-inverse' }
 > = {
   env: { label: 'env', color: 'blue-inverse' },
   vault: { label: 'vault', color: 'green-inverse' },
-  unset: { label: 'unset', color: 'gray-inverse' },
 }
 
 export interface SectionDeps {
@@ -59,6 +58,12 @@ function secretState(source: Source): SecretState {
 }
 
 function SourceBadge({ source }: { source: Source }) {
+  if (source === 'unset')
+    return (
+      <span className="tw:text-muted-foreground" data-source={source}>
+        unset
+      </span>
+    )
   const { label, color } = SOURCE_BADGE[source]
   return (
     <Badge variant="pill" color={color} data-source={source}>

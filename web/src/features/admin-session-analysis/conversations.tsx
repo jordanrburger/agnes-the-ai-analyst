@@ -25,7 +25,9 @@ import {
   type TaxonomyLevel,
   type TaxonomyTree,
 } from './api'
-import { fmtN, humanize, placementLabel } from './format'
+import { fmtN, placementLabel } from './format'
+import { StatusMark } from '../../patterns/StatusMark'
+import { sentenceWord } from '../../patterns/statusWords'
 import {
   conversationQuery,
   filterKey,
@@ -211,17 +213,9 @@ export function FilterControl({
   )
 }
 
-function Chip({ children, tone }: { children: ReactNode; tone?: 'ok' | 'bad' | 'warn' }) {
-  const color =
-    tone === 'ok'
-      ? 'green-inverse'
-      : tone === 'bad'
-        ? 'red'
-        : tone === 'warn'
-          ? 'orange-inverse'
-          : 'gray-inverse'
+function Chip({ children, warn }: { children: ReactNode; warn?: boolean }) {
   return (
-    <Badge variant="pill" color={color}>
+    <Badge variant="pill" color={warn ? 'orange-inverse' : 'gray-inverse'}>
       {children}
     </Badge>
   )
@@ -229,37 +223,37 @@ function Chip({ children, tone }: { children: ReactNode; tone?: 'ok' | 'bad' | '
 
 export function OutcomeChip({ succeeded }: { succeeded: boolean | null | undefined }) {
   if (succeeded == null) return <>—</>
-  return succeeded ? <Chip tone="ok">success</Chip> : <Chip tone="bad">fail</Chip>
+  return succeeded ? <StatusMark tone="found" label="Succeeded" /> : <StatusMark tone="failed" />
 }
 
 function signalChips(row: FacetRow): ReactNode[] {
   const chips: ReactNode[] = [<OutcomeChip key="outcome" succeeded={row.task_succeeded} />]
   if (row.is_technical_failure)
     chips.push(
-      <Chip key="technical" tone="bad">
-        technical
+      <Chip key="technical" warn>
+        Technical
       </Chip>,
     )
-  chips.push(<Chip key="completed">{row.conversation_completed ? 'completed' : 'partial'}</Chip>)
+  chips.push(<Chip key="completed">{row.conversation_completed ? 'Completed' : 'Partial'}</Chip>)
   if (row.user_sentiment) {
     const bad = row.user_sentiment === 'frustrated' || row.user_sentiment === 'negative'
     chips.push(
-      <Chip key="sentiment" tone={bad ? 'warn' : undefined}>
-        {row.user_sentiment}
+      <Chip key="sentiment" warn={bad}>
+        {sentenceWord(row.user_sentiment)}
       </Chip>,
     )
   }
   if (row.estimated_satisfaction != null)
-    chips.push(<Chip key="sat">{`sat ${row.estimated_satisfaction}/5`}</Chip>)
+    chips.push(<Chip key="sat">{`Sat ${row.estimated_satisfaction}/5`}</Chip>)
   if (row.tool_error_count)
     chips.push(
-      <Chip key="errors" tone="warn">
+      <Chip key="errors" warn>
         {`${row.tool_error_count} tool err`}
       </Chip>,
     )
-  if (row.contains_code) chips.push(<Chip key="code">code</Chip>)
+  if (row.contains_code) chips.push(<Chip key="code">Code</Chip>)
   if (row.success_signal_source)
-    chips.push(<Chip key="signal">{humanize(row.success_signal_source)}</Chip>)
+    chips.push(<Chip key="signal">{sentenceWord(row.success_signal_source)}</Chip>)
   return chips
 }
 

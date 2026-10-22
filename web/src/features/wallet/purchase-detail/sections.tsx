@@ -2,7 +2,7 @@ import { FactList, type DetailSection, type Fact, type PageHeaderStatus } from '
 import { shortHash } from '../format'
 import { SpaLink } from '../purchases/SpaLink'
 import { networkLabel, txExplorerUrl } from '../shell/network'
-import { STATE_COLOR } from '../shell/StatusBadge'
+import { walletStatus } from '../shell/StatusBadge'
 import {
   AgentName,
   CopyButton,
@@ -48,10 +48,7 @@ export function purchaseTitle(purchase: PurchaseDetail): string {
 }
 
 export function purchaseStatus(p: PurchaseDetail): PageHeaderStatus {
-  return {
-    label: stateText(PAYMENT_STATE_TEXT, p.payment_state),
-    color: STATE_COLOR[p.payment_state] ?? 'gray-inverse',
-  }
+  return walletStatus(p.payment_state, stateText(PAYMENT_STATE_TEXT, p.payment_state))
 }
 
 export function purchaseSubtitle(p: PurchaseDetail): string {

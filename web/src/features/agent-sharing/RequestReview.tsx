@@ -2,7 +2,7 @@ import { Button, ButtonInline, Collapsible, TooltipProvider } from '@keboola/des
 import { Check, ChevronRight, History as HistoryIcon, UserX } from '@keboola/design/icons'
 import type { UseQueryResult } from '@tanstack/react-query'
 import { useState, type ReactNode } from 'react'
-import { SidePanel, StateView, Timestamp } from '../../patterns'
+import { SidePanel, StateView, StatusMark, Timestamp } from '../../patterns'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { History, ShareLine } from '../admin-agents/AgentPanel'
 import type { adminAgentsApi } from '../admin-agents/api'
@@ -15,7 +15,6 @@ import type {
 } from '../admin-agents/types'
 import { useAgentInstructions } from './api'
 import { ApprovalLines, ApprovalScope } from './ApprovalLines'
-import { STALE_CLASS } from './RequestList'
 import { ItemRow } from './ReviewItems'
 import { SeverityPill } from './SeverityPill'
 import {
@@ -359,9 +358,16 @@ export function RequestReview({
                             .filter(Boolean)
                             .join(' · ')}
                         </span>
-                        <small className={isStale(ms) ? STALE_CLASS : 'rd-muted'}>
-                          asked {askedText(o.request, now)}
-                        </small>
+                        {isStale(ms) ? (
+                          <small>
+                            <StatusMark
+                              tone="needs-you"
+                              label={`asked ${askedText(o.request, now)}`}
+                            />
+                          </small>
+                        ) : (
+                          <small className="rd-muted">asked {askedText(o.request, now)}</small>
+                        )}
                       </Button>
                     </li>
                   )

@@ -18,7 +18,7 @@ const NOTE_MAX = 1000
 const MUTED = { color: 'var(--ds-text-secondary)' }
 
 const SEVERITY_COLOR = {
-  urgent: 'red',
+  urgent: 'orange-inverse',
   warning: 'amber-inverse',
   info: 'gray-inverse',
 } as const

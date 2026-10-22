@@ -2,6 +2,7 @@ import { Badge } from '@keboola/design'
 import type { WalletOverview } from '../api/overview'
 import { scanFailureText } from '../reconciliation/text'
 import { networkLabel } from './network'
+import { WalletStatus } from './StatusBadge'
 
 type Reconciliation = WalletOverview['reconciliation']
 
@@ -49,17 +50,13 @@ export function WalletStatusLine({ overview }: { overview: WalletOverview }) {
         {overview.funds === 'real' ? 'Real funds' : 'Test funds'}
       </Badge>
       <span>{networkLabel(overview.network)}</span>
-      <Badge color={overview.status === 'frozen' ? 'blue-inverse' : 'green-inverse'}>
-        {status}
-      </Badge>
-      <span
-        title={reconciliation.checked_at ?? undefined}
-        style={{
-          color:
-            reconciliation.status === 'current' ? 'var(--ds-text-secondary)' : 'var(--ds-warn-ink)',
-        }}
-      >
-        {freshnessText(reconciliation)}
+      <WalletStatus value={overview.status} label={status} />
+      <span title={reconciliation.checked_at ?? undefined}>
+        {reconciliation.status === 'current' ? (
+          <span style={{ color: 'var(--ds-text-secondary)' }}>{freshnessText(reconciliation)}</span>
+        ) : (
+          <WalletStatus value={reconciliation.status} label={freshnessText(reconciliation)} />
+        )}
       </span>
       {reconciliation.failure_detail ? (
         <span style={{ color: 'var(--ds-text-secondary)' }}>{reconciliation.failure_detail}</span>

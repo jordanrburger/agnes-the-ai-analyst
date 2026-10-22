@@ -1,11 +1,9 @@
-import { Badge } from '@keboola/design'
 import { ArrowRightIcon } from '@keboola/design/icons'
 import type { CSSProperties, ReactNode } from 'react'
 import { AppLink, ExpandableImage } from '../../patterns'
-import type { CapabilityStatus } from '../../patterns/ProseBlocks'
+import { CapabilityChip, type CapabilityStatus } from '../../patterns/ProseBlocks'
 import { plainText } from './blocks'
 import { iconForHref, trustIcon, type FeatureIcon } from './icons'
-import { TONE_COLOR } from './parts'
 import type { FeatureCard, FeatureNewsEntry, FeaturePage } from './types'
 
 const SCROLL_MARGIN: CSSProperties = {
@@ -37,11 +35,7 @@ export function iconTile(Icon: FeatureIcon) {
 }
 
 export function StatusChip({ chip }: { chip: CapabilityStatus }) {
-  return (
-    <Badge variant="pill" color={TONE_COLOR[chip.tone]}>
-      {chip.label}
-    </Badge>
-  )
+  return <CapabilityChip chip={chip} />
 }
 
 export function Hero({

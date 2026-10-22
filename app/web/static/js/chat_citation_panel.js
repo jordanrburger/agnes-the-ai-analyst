@@ -404,7 +404,6 @@ function _verdictLine(claim) {
   const verdict = claim ? claim.verified : null;
   if (verdict === true) {
     const ok = el("p", "cloud-chat-cite-verdict is-ok");
-    ok.appendChild(iconEl("circle-check"));
     ok.appendChild(el("span", null, "A tool call in this answer used this."));
     return ok;
   }

@@ -165,7 +165,7 @@ describe('DataAppDetailPage', () => {
     mount()
     await screen.findByText('My App')
     expect(screen.getByText('boom').closest('.note')).toHaveClass('note--warn')
-    expect(screen.getByText('Failed')).toBeInTheDocument()
+    expect(screen.getByText('Failed', { selector: '.status-mark__label' })).toBeInTheDocument()
   })
 
   it('does not show a note when there is no error', async () => {

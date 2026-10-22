@@ -1,4 +1,4 @@
-import { Badge, ButtonInline } from '@keboola/design'
+import { ButtonInline } from '@keboola/design'
 import type { UseQueryResult } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import {
@@ -8,6 +8,7 @@ import {
   ResourceChip,
   ResourceGroup,
   SidePanel,
+  StatusMark,
   StateView,
   Timestamp,
   type ResourceKind,
@@ -238,9 +239,7 @@ function HistoryItem({ event, ownerName }: { event: AgentShareEvent; ownerName: 
         {event.pending && (
           <>
             {' '}
-            <Badge variant="pill" color="orange-inverse">
-              {SHARING_PENDING}
-            </Badge>
+            <StatusMark tone="needs-you" label={SHARING_PENDING} />
           </>
         )}
       </span>

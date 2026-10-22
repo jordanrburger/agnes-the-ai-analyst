@@ -9,7 +9,7 @@ export function EntryTag({
   breaking: boolean
   removed: boolean
 }) {
-  if (breaking) return <Badge color="red">Breaking</Badge>
+  if (breaking) return <Badge color="orange-inverse">Breaking</Badge>
   if (removed) return <Badge color="amber-inverse">{section}</Badge>
   return null
 }

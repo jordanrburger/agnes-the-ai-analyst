@@ -211,17 +211,6 @@
   margin: 0;
 }
 
-.approval-panel__line svg {
-  flex: none;
-  width: 1rem;
-  height: 1rem;
-  margin-top: 0.125rem;
-}
-
-.approval-panel__line--warning {
-  color: var(--ds-accent-warn-ink);
-}
-
 .approval-panel__line--danger {
   color: var(--ds-accent-danger-ink);
 }
@@ -348,15 +337,8 @@
   font-size: var(--fs-14, 0.875rem);
 }
 
-.approval-record__icon {
+.approval-record .status-mark {
   flex: none;
-  width: 1rem;
-  height: 1rem;
-  margin-top: 0.125rem;
-}
-
-.approval-record--allowed .approval-record__icon {
-  color: var(--ds-accent-success-ink);
 }
 
 @media (max-width: 640px) {

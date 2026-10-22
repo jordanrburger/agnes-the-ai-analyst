@@ -22,7 +22,7 @@ import {
   proposalChange,
   SIGNAL_LABELS,
   STATUS_LABELS,
-  statusColor,
+  statusTone,
   WAITING_STATUSES,
   whyText,
 } from './format'
@@ -101,7 +101,7 @@ export function proposalHeader(
     title: proposal.semantic?.address || proposal.title,
     subtitle: proposalChange(proposal, true),
     back: proposalBack(proposal, handlers.isAdmin, reviewHref),
-    status: { label: label(STATUS_LABELS, proposal.status), color: statusColor(proposal.status) },
+    status: { label: label(STATUS_LABELS, proposal.status), tone: statusTone(proposal.status) },
     facts: [
       { label: 'Why', value: whyText(proposal) },
       { label: 'Created', value: <Timestamp value={proposal.created_at} /> },

@@ -14,7 +14,7 @@ import { limitRows } from '../mandates/LimitsPopover'
 import { RevokeMandate } from '../mandates/MandatesPanel'
 import { PAYMENT_WINDOW_EXPLAINED, paymentWindowText } from '../mandates/PaymentWindow'
 import { validId } from '../purchases/search'
-import { MUTED } from '../shell/StatusBadge'
+import { MUTED, walletStatus } from '../shell/StatusBadge'
 import { useWalletApi } from '../shell/useWalletOverview'
 import { AgentName, CopyButton, PersonName, agentLabel, money, personLabel, utcText } from '../ui'
 import { mandateDetailApi, mandateDetailKeys } from './api'
@@ -23,12 +23,6 @@ import { RecordPurchases } from './RecordPurchases'
 export const MANDATE_NOT_FOUND = 'This Spending Mandate does not exist'
 
 const NOT_FOUND = new ApiError(MANDATE_NOT_FOUND, 404)
-
-const STATUS_COLOR = {
-  active: 'green-inverse',
-  revoked: 'red',
-  expired: 'gray-inverse',
-} as const
 
 export function useMandateRecord(mandateId: string): QueryLike<FinanceMandate> {
   const api = useWalletApi()
@@ -130,7 +124,7 @@ function RevocationFact({ mandate }: { mandate: FinanceMandate }) {
 }
 
 export function mandateStatus(mandate: FinanceMandate): PageHeaderStatus {
-  return { label: MANDATE_STATUS_TEXT[mandate.status], color: STATUS_COLOR[mandate.status] }
+  return walletStatus(mandate.status, MANDATE_STATUS_TEXT[mandate.status])
 }
 
 export function useMandateControls(mandate: FinanceMandate | undefined, canControl: boolean) {

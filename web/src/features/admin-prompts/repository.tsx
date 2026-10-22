@@ -1,4 +1,5 @@
-import { Badge, Button, Combobox, FormGroup, Label } from '@keboola/design'
+import { StatusMark } from '../../patterns/StatusMark'
+import { Button, Combobox, FormGroup, Label } from '@keboola/design'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { ApiError } from '../../api/errors'
@@ -59,16 +60,8 @@ const AGENT_COLUMNS: Column<AgentBinding>[] = [
       a.git_path ? (
         <span className="tw:flex tw:items-center tw:gap-2">
           <code>{a.git_path}</code>
-          {a.drifted && (
-            <Badge variant="pill" color="amber-inverse">
-              Drifted
-            </Badge>
-          )}
-          {!a.resolvable && (
-            <Badge variant="pill" color="red">
-              Missing
-            </Badge>
-          )}
+          {a.drifted && <StatusMark tone="needs-you" label="Drifted" />}
+          {!a.resolvable && <StatusMark tone="failed" label="Missing" />}
         </span>
       ) : (
         'Not bound'

@@ -28,6 +28,7 @@
    at least a v1 entry.
 #}
 
+{% import '_components.html' as _fv_ds %}
 {% if (is_owner or is_admin) and entity and entity.version_history and entity.version_history|length >= 1 %}
 {% if not is_paper() %}
 <style>
@@ -67,14 +68,7 @@
   }
   .versions-card button.restore:hover { background: var(--surface-muted, #f9fafb); }
   .versions-card button.restore:disabled { opacity: 0.5; cursor: not-allowed; }
-  .versions-card .status-pill {
-    display: inline-block; padding: 1px 7px; border-radius: 999px;
-    font-size: 10px; font-weight: 600; text-transform: uppercase;
-    letter-spacing: 0.3px; vertical-align: middle;
-  }
-  .versions-card .status-pill.blocked { background: #fee2e2; color: #991b1b; }
-  .versions-card .status-pill.errored { background: #fef3c7; color: #92400e; }
-  .versions-card .status-pill.pending { background: #e0e7ff; color: #3730a3; }
+  .versions-card .status-pill { font-size: var(--fs-12, 12px); font-weight: var(--fw-600, 600); }
 </style>
 
 <div class="versions-card">
@@ -127,20 +121,11 @@
               Restore
             </button>
             {% elif _sub_status in ['blocked_inline', 'blocked_llm'] %}
-            <span class="status-pill blocked"
-                  title="This version was blocked by guardrails — restore disabled.">
-              blocked
-            </span>
+            {{ _fv_ds.status_mark('failed', 'Blocked', klass='status-pill blocked', attrs='title="This version was blocked by guardrails — restore disabled."') }}
             {% elif _sub_status == 'review_error' %}
-            <span class="status-pill errored"
-                  title="The security reviewer errored on this version — restore disabled.">
-              errored
-            </span>
+            {{ _fv_ds.status_mark('failed', 'Review errored', klass='status-pill errored', attrs='title="The security reviewer errored on this version — restore disabled."') }}
             {% elif _sub_status in ['pending_inline', 'pending_llm'] %}
-            <span class="status-pill pending"
-                  title="This version is still under review.">
-              pending
-            </span>
+            {{ _fv_ds.status_mark('draft', 'In review', klass='status-pill pending', attrs='title="This version is still under review."') }}
             {% endif %}
           {% endif %}
         </td>

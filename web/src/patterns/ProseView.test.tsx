@@ -341,7 +341,7 @@ describe('ProseView — typed blocks', () => {
           title: 'Query',
           text: 'Ask questions.',
           requires: 'Requires a data source',
-          status: { label: 'Available', tone: 'success' },
+          status: { label: 'Available', tone: 'ready' },
         },
       ],
     },

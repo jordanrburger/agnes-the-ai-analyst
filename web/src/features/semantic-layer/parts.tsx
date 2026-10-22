@@ -4,6 +4,7 @@ import { FactList, IndexCardLink, StateView, type Column, type Fact } from '../.
 import { ProseBlock } from '../../patterns/ProseView'
 import { metricName } from './filter'
 import type { LayerMetric, LayerModel, LayerSort, LayerTab, LayerTerm } from './types'
+import { StatusMark } from '../../patterns/StatusMark'
 
 const SORT_ITEMS: SelectItem[] = [
   { value: 'name_asc', label: 'A → Z' },
@@ -67,11 +68,7 @@ function ModelBadges({ model }: { model: LayerModel }) {
             Imported from {model.source_label}
           </Badge>
         )}
-        {invalid && (
-          <Badge variant="pill" color="red">
-            Invalid
-          </Badge>
-        )}
+        {invalid && <StatusMark tone="failed" label="Invalid" />}
       </span>
       {invalid && model.validation_errors.length > 0 && (
         <span className="tw:flex tw:flex-col">

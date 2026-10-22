@@ -138,8 +138,8 @@ describe('AdminSyncPage', () => {
   it('renders one row per table with the legacy columns', async () => {
     mount()
     await screen.findByText('orders')
-    expect(screen.getByText('ok')).toBeInTheDocument()
-    expect(screen.getByText('error')).toBeInTheDocument()
+    expect(within(rowOf('orders')).getByText('Synced')).toBeInTheDocument()
+    expect(screen.getByText('Failed', { selector: '.status-mark__label' })).toBeInTheDocument()
     expect(screen.getByText('permission denied')).toBeInTheDocument()
     expect(within(rowOf('orders')).getByRole('button', { name: 'Download now' })).toBeEnabled()
     expect(within(rowOf('kpis_remote')).getAllByText('—').length).toBeGreaterThan(0)
@@ -149,11 +149,11 @@ describe('AdminSyncPage', () => {
     mount()
     await screen.findByText('orders')
     expect(screen.getByText('Total tables').nextElementSibling).toHaveTextContent('2')
-    expect(screen.getByText('Synced').nextElementSibling).toHaveTextContent('1')
+    expect(screen.getByText('Synced', { selector: 'dt' }).nextElementSibling).toHaveTextContent('1')
     expect(screen.getByText('Never synced').nextElementSibling).toHaveTextContent('1')
     expect(screen.getByText('Errors').nextElementSibling).toHaveTextContent('1')
     for (const label of ['Total tables', 'Synced', 'Never synced', 'Errors']) {
-      const term = screen.getByText(label)
+      const term = screen.getByText(label, { selector: 'dt' })
       expect(term.tagName).toBe('DT')
       expect(term.nextElementSibling?.tagName).toBe('DD')
       expect(term.closest('dl')).not.toBeNull()
@@ -340,7 +340,9 @@ describe('AdminSyncPage', () => {
     await screen.findByText('orders')
     await userEvent.click(screen.getByRole('button', { name: 'Trigger sync' }))
     await waitFor(() => expect(registryCalls).toBe(2))
-    await waitFor(() => expect(screen.getAllByText('error')).toHaveLength(2))
+    await waitFor(() =>
+      expect(screen.getAllByText('Failed', { selector: '.status-mark__label' })).toHaveLength(2),
+    )
   })
 
   it('clears the previous failure banner when a new job succeeds', async () => {

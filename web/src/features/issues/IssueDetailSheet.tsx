@@ -15,6 +15,7 @@ import {
   ExpandableImage,
   FactList,
   StateView,
+  StatusMark,
   Timestamp,
   formatTimestamp,
   type Fact,
@@ -392,7 +393,7 @@ export function IssueDetailSheetBody({
         <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
           {detail.external_category && <Badge variant="tag">{detail.external_category}</Badge>}
           {statusBadge(detail, viewer)}
-          {detail.external_replies_closed && <span className="badge">Replies closed</span>}
+          {detail.external_replies_closed && <StatusMark tone="stopped" label="Replies closed" />}
         </div>
 
         {reply && (

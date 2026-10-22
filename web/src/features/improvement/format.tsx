@@ -1,10 +1,8 @@
-import { Badge } from '@keboola/design'
-import type { ComponentProps } from 'react'
 import { AppLink, dayAndClock, InfoTip } from '../../patterns'
+import { StatusMark } from '../../patterns/StatusMark'
+import type { StatusTone } from '../../patterns/statusWords'
 import { useCanOpenAccess } from './access'
 import type { Domain, ProposalSummary } from './types'
-
-type BadgeColor = ComponentProps<typeof Badge>['color']
 
 export const WAITING_STATUSES: readonly string[] = [
   'drafted',
@@ -74,11 +72,11 @@ const EVIDENCE_VERBS: Record<string, string> = {
 
 const REVIEWER_KIND = 'reviewer'
 
-export function statusColor(status: string): BadgeColor {
-  if (status === 'applied') return 'green-inverse'
-  if (status === 'rejected') return 'gray-inverse'
-  if (status === 'verified') return 'blue-inverse'
-  return 'orange-inverse'
+export function statusTone(status: string): StatusTone {
+  if (status === 'applied' || status === 'verified') return 'ready'
+  if (status === 'rejected') return 'stopped'
+  if (status === 'drafted' || status === 'evaluating') return 'running'
+  return 'needs-you'
 }
 
 export function label(map: Record<string, string>, value: string | null | undefined): string {
@@ -165,7 +163,7 @@ export function accessPath(domainId: string): string {
 export interface CheckState {
   label: string
   reason?: string
-  color: BadgeColor
+  tone: StatusTone
   detail?: string
   failed: boolean
   retriable: boolean
@@ -224,11 +222,11 @@ export function checkState(
   const evaluation = proposal.evaluation
   const idle = { failed: false, retriable: false, passed: false }
   if (proposal.status === 'evaluating' || evaluation?.status === 'running')
-    return { label: 'Checking', color: 'blue-inverse', ...idle }
+    return { label: 'Checking', tone: 'running', ...idle }
   if (!evaluation || proposal.status === 'drafted')
     return {
       label: 'Not checked yet',
-      color: 'gray-inverse',
+      tone: 'scheduled',
       detail: proposal.check_wait
         ? checkWaitText(proposal.check_wait)
         : proposal.status === 'drafted'
@@ -239,7 +237,7 @@ export function checkState(
   if (evaluation.status === 'verified')
     return {
       label: 'Passed',
-      color: 'green-inverse',
+      tone: 'ready',
       detail: ratesText(evaluation),
       ...idle,
       passed: true,
@@ -247,7 +245,7 @@ export function checkState(
   if (evaluation.status === 'abandoned')
     return {
       label: 'Stopped',
-      color: 'gray-inverse',
+      tone: 'stopped',
       detail: 'Decided while the checks were running',
       ...idle,
     }
@@ -256,7 +254,7 @@ export function checkState(
     return {
       label: 'Failed',
       reason: 'no better with it',
-      color: 'red',
+      tone: 'failed',
       detail: ratesText(evaluation),
       failed: true,
       retriable: false,
@@ -266,7 +264,7 @@ export function checkState(
     return {
       label: 'Failed',
       reason: 'made a neighbouring item worse',
-      color: 'red',
+      tone: 'failed',
       detail: ratesText(evaluation),
       failed: true,
       retriable: false,
@@ -275,7 +273,7 @@ export function checkState(
   return {
     label: "Couldn't check",
     reason: COULD_NOT_CHECK[reason] ?? (reason || undefined),
-    color: 'orange-inverse',
+    tone: 'needs-you',
     detail: proposal.check_wait ? checkWaitText(proposal.check_wait) : undefined,
     failed: false,
     retriable: RETRIABLE_REASONS.has(reason),
@@ -296,9 +294,7 @@ export function CheckBadge({
   return (
     <span className="tw:flex tw:flex-col tw:gap-1">
       <span className="tw:inline-flex tw:items-center tw:gap-1">
-        <Badge variant="pill" color={state.color}>
-          {state.label}
-        </Badge>
+        <StatusMark tone={state.tone} label={state.label} />
         {state.detail && <InfoTip label={`${state.label} check details`}>{state.detail}</InfoTip>}
       </span>
       {state.reason && <span className="tw:text-xs tw:opacity-70">{state.reason}</span>}

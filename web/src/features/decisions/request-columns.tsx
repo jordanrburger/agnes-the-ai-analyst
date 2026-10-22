@@ -1,6 +1,5 @@
-import { Badge } from '@keboola/design'
 import type { MouseEvent } from 'react'
-import { AppLink, Timestamp, type Column } from '../../patterns'
+import { AppLink, StatusMark, Timestamp, type Column } from '../../patterns'
 import { requestPath, requestStatusBadge, type DecisionRequest } from './requests'
 
 function isPlainClick(event: MouseEvent<HTMLAnchorElement>): boolean {
@@ -10,13 +9,12 @@ function isPlainClick(event: MouseEvent<HTMLAnchorElement>): boolean {
 export function RequestStatusBadge({
   row,
 }: {
-  row: Pick<DecisionRequest, 'status' | 'pending_decision_id'>
+  row: Pick<DecisionRequest, 'status' | 'pending_decision_id' | 'can_confirm'>
 }) {
-  const { label, color } = requestStatusBadge(row)
   return (
-    <Badge variant="pill" color={color} data-status={row.status}>
-      {label}
-    </Badge>
+    <span data-status={row.status}>
+      <StatusMark {...requestStatusBadge(row)} />
+    </span>
   )
 }
 

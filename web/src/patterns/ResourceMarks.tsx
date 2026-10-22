@@ -1,33 +1,6 @@
 import { Badge, Tooltip } from '@keboola/design'
 import { BadgeCheck } from '@keboola/design/icons'
 import type { ReactNode } from 'react'
-import { STATUS_INK, type StatusTone } from '../theme/status-ink'
-
-export type MarkStatus = StatusTone
-
-export interface StatusLabelProps {
-  status: MarkStatus
-  label?: string
-  size?: 'default' | 'large'
-}
-
-export function StatusLabel({ status, label, size = 'default' }: StatusLabelProps) {
-  const large = size === 'large'
-  if (label === undefined) return null
-  return (
-    <span
-      className={
-        large
-          ? 'tw:flex tw:items-center tw:gap-2 tw:whitespace-nowrap tw:text-sm'
-          : 'tw:inline-flex tw:items-center tw:gap-1.5'
-      }
-      style={STATUS_INK[status]}
-    >
-      {label}
-    </span>
-  )
-}
-
 export interface TagChipProps {
   children: ReactNode
   active?: boolean

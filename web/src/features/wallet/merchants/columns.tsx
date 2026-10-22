@@ -1,21 +1,11 @@
-import { Badge } from '@keboola/design'
 import { ExternalLink } from '@keboola/design/icons'
-import type { ComponentProps } from 'react'
 import type { Column } from '../../../patterns'
 import type { Merchant } from '../api/merchants'
-import { MUTED } from '../shell/StatusBadge'
+import { MUTED, WalletStatus } from '../shell/StatusBadge'
 import { AgentName, PersonName, money, utcText } from '../ui'
 import { merchantHref } from '../detail/hrefs'
 import { SpaLink } from '../purchases/SpaLink'
 import { ceilingText, merchantName, merchantStatus, safeOriginHref, statusText } from './status'
-
-type BadgeColor = ComponentProps<typeof Badge>['color']
-
-const STATUS_COLOR: Record<string, BadgeColor> = {
-  observed: 'gray-inverse',
-  promoted: 'green-inverse',
-  blocked: 'red',
-}
 
 function MerchantCell({ m }: { m: Merchant }) {
   const name = merchantName(m)
@@ -50,7 +40,7 @@ function Limits({ m }: { m: Merchant }) {
   const status = merchantStatus(m)
   return (
     <div className="tw:flex tw:flex-col tw:items-start tw:gap-1">
-      <Badge color={STATUS_COLOR[m.status] ?? 'gray-inverse'}>{statusText(m)}</Badge>
+      <WalletStatus value={m.status} label={statusText(m)} />
       {status === 'promoted' && <span>{ceilingText(m)}</span>}
       {status === 'blocked' && m.status_reason && <span>{m.status_reason}</span>}
       {status !== 'observed' && m.status_changed_by && (

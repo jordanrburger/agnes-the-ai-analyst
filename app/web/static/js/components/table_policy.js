@@ -30,6 +30,17 @@
       .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
   }
 
+  var MARK_TONE = { ok: "ready", info: "draft", warn: "needs-you", no: "failed" };
+  var MARK_SHAPE = { "needs-you": "triangle-alert", failed: "octagon-alert" };
+  var MARK_COLOUR = { "needs-you": "warning", failed: "destructive", ready: "success" };
+
+  function statusMark(tone, label, klass) {
+    var shape = MARK_SHAPE[tone];
+    return '<span class="status-mark ' + klass + '" data-tone="' + tone + '" data-colour="' + (MARK_COLOUR[tone] || "neutral") + '">' +
+      (shape ? '<svg class="ds-icon status-mark__shape" aria-hidden="true"><use href="#' + shape + '"/></svg>' : "") +
+      '<span class="status-mark__label">' + esc(label) + "</span></span>";
+  }
+
   /* How many rows are drawn before the list stops. The overflow line says
      how many it hid and what they were, rather than stopping silently. A
      silent cut on THIS list would be the same bug the list is here to fix:
@@ -218,7 +229,7 @@
         : "";
       return '<li class="tpol__row"><span class="tpol__what">' +
         '<code class="tpol__id">' + esc(e.table_id) + "</code>" + why + "</span>" +
-        '<span class="tpol__state tpol__state--' + v.tone + '">' + esc(v.label) + "</span></li>";
+        statusMark(e && e.readable === false ? "unavailable" : MARK_TONE[v.tone] || "draft", v.label, "tpol__state tpol__state--" + v.tone) + "</li>";
     }).join("");
     /* The one reason that repeats — said once, under the rows it explains,
        rather than once per row. It used to guess ONE sentence for every

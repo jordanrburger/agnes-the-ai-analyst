@@ -116,7 +116,7 @@ export function overviewRows(
           severity: (
             <Badge
               variant="pill"
-              color={c.severity.toLowerCase() === 'error' ? 'red' : 'amber-inverse'}
+              color={c.severity.toLowerCase() === 'error' ? 'orange-inverse' : 'amber-inverse'}
               data-severity={c.severity}
             >
               {c.severity}

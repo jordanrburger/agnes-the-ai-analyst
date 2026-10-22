@@ -1,4 +1,4 @@
-import { Badge } from '@keboola/design'
+import { StatusMark } from '../../patterns/StatusMark'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
@@ -230,12 +230,7 @@ const RAW_COLUMNS: Column<EventRow>[] = [
   {
     id: 'error',
     header: 'Err?',
-    cell: (row) =>
-      row.is_error ? (
-        <Badge variant="pill" color="amber-inverse">
-          Error
-        </Badge>
-      ) : null,
+    cell: (row) => (row.is_error ? <StatusMark tone="failed" label="Error" /> : null),
   },
 ]
 
@@ -330,9 +325,9 @@ const QUERY_COLUMNS: Column<QueryTableRow>[] = [
       <span className="tw:flex tw:items-center tw:gap-2">
         {row.table_id ?? '—'}
         {row.registered === false && (
-          <Badge variant="pill" color="amber-inverse" title="Not in the table registry">
-            unregistered
-          </Badge>
+          <span title="Not in the table registry">
+            <StatusMark tone="draft" label="Unregistered" />
+          </span>
         )}
       </span>
     ),

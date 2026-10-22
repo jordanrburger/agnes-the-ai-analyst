@@ -174,6 +174,37 @@
     error: "Failed",
   };
 
+  const INDICATOR_TONE = { running: "running", attention: "needs-you", done: "found", error: "failed" };
+  const INDICATOR_COLOUR = { running: "info", attention: "warning", done: "neutral", error: "destructive" };
+  const INDICATOR_SHAPE = { running: "loader-circle", attention: "triangle-alert", error: "octagon-alert" };
+
+  function indicatorMark(indicator) {
+    const mark = document.createElement("span");
+    mark.className = "status-mark status-mark--compact";
+    mark.setAttribute("data-tone", INDICATOR_TONE[indicator]);
+    mark.setAttribute("data-colour", INDICATOR_COLOUR[indicator]);
+    mark.setAttribute("aria-hidden", "true");
+    const box = document.createElement("span");
+    box.className = "status-mark__box";
+    const shape = INDICATOR_SHAPE[indicator];
+    if (shape) {
+      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      svg.setAttribute("class", "ds-icon status-mark__shape" + (indicator === "running" ? " status-mark__spin" : ""));
+      svg.setAttribute("aria-hidden", "true");
+      const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+      use.setAttribute("href", "#" + shape);
+      svg.appendChild(use);
+      box.appendChild(svg);
+    } else {
+      const dot = document.createElement("span");
+      dot.className = "status-mark__dot";
+      dot.setAttribute("aria-hidden", "true");
+      box.appendChild(dot);
+    }
+    mark.appendChild(box);
+    return mark;
+  }
+
   const statusByChat = new Map();
   const lastNotified = new Map();
   let seen = loadSeen();
@@ -279,7 +310,12 @@
       if (label) label.after(dot);
       else li.appendChild(dot);
     }
-    dot.dataset.state = indicator;
+    if (dot.dataset.state !== indicator) {
+      dot.dataset.state = indicator;
+      const previous = dot.querySelector(".status-mark");
+      if (previous) previous.remove();
+      dot.appendChild(indicatorMark(indicator));
+    }
     dot.classList.toggle("is-on-avatar", !!mark);
     dot.setAttribute("aria-label", INDICATOR_LABEL[indicator] || "");
     dot.title = INDICATOR_LABEL[indicator] || "";

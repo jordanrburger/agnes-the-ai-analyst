@@ -408,7 +408,9 @@ describe('AdminIssuesPage', () => {
     })
     await screen.findByText('Export button does nothing')
     expect(screen.getByText('Waiting on reporter')).toBeInTheDocument()
-    expect(screen.getByText('Parked')).toHaveAttribute('title', 'tracker rejected')
+    expect(
+      screen.getByText('Parked', { selector: '.status-mark__label' }).closest('[title]'),
+    ).toHaveAttribute('title', 'tracker rejected')
   })
 
   it('shows the empty-tab message for a status with no rows', async () => {

@@ -1,7 +1,8 @@
 import { Button, PasswordInput, Textarea, TextInput } from '@keboola/design'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { ConfirmAction } from './ConfirmAction'
-import { Tag } from './settingsParts'
+import { StatusMark } from './StatusMark'
+import type { StatusTone } from './statusWords'
 import './patterns.css'
 
 export type ConnectionTone = 'ok' | 'warn' | 'bad' | 'off'
@@ -56,11 +57,11 @@ export interface ConnectionCardProps {
   defaultOpen?: boolean
 }
 
-const TONE: Record<ConnectionTone, 'ok' | 'warn' | 'danger' | 'muted'> = {
-  ok: 'ok',
-  warn: 'warn',
-  bad: 'danger',
-  off: 'muted',
+const TONE: Record<ConnectionTone, StatusTone> = {
+  ok: 'ready',
+  warn: 'needs-you',
+  bad: 'failed',
+  off: 'paused',
 }
 
 type Result = { ok: boolean; text: string }
@@ -231,7 +232,7 @@ export function ConnectionCard({
         <div className="connection__head">
           <div className="connection__title">
             <strong>{title}</strong>
-            <Tag tone="muted">{notAvailableText}</Tag>
+            <StatusMark tone="unavailable" label={notAvailableText} />
           </div>
         </div>
         <p className="connection__about">{about}</p>
@@ -248,7 +249,7 @@ export function ConnectionCard({
       <div className="connection__head">
         <div className="connection__title">
           <strong>{title}</strong>
-          <Tag tone={TONE[shown.tone]}>{shown.text}</Tag>
+          <StatusMark tone={TONE[shown.tone]} label={shown.text} />
           {tested ? (
             <span className="settings__hint">just now</span>
           ) : (
@@ -314,9 +315,10 @@ export function ConnectionCard({
                 <label className="settings__label" htmlFor={inputId}>
                   {key.label}
                 </label>
-                <Tag tone={key.stored ? 'ok' : 'muted'}>
-                  {key.statusText ?? (key.stored ? 'Saved' : 'Not set')}
-                </Tag>
+                <StatusMark
+                  tone={key.stored ? 'ready' : 'draft'}
+                  label={key.statusText ?? (key.stored ? 'Saved' : 'Not set')}
+                />
               </div>
               {key.lockedReason ? (
                 <p className="settings__hint">{key.lockedReason}</p>

@@ -396,7 +396,7 @@ describe('Inbox', () => {
     )
     await userEvent.click(await screenFindRow('Petr wanted access'))
     const region = await screen.findByRole('region', { name: 'Petr wanted access' })
-    expect(within(region).getByText('Handled: Approved by Petr')).toBeInTheDocument()
+    expect(within(region).getByText('Approved by Petr')).toBeInTheDocument()
     expect(within(region).queryByText(/no page to open/)).toBeNull()
     expect(within(region).queryByRole('link')).toBeNull()
     await waitFor(() => expect(posts()).toContain('/api/notifications/m1/read'))
@@ -811,7 +811,7 @@ describe('Inbox', () => {
       expect(mark.textContent).toBe('On hold')
     })
 
-    it('marks handled, blocked and expiring rows, and nothing else', async () => {
+    it('marks handled, waiting and expiring rows, and nothing else', async () => {
       mount(
         [
           queue('q1', 'Pack A was blocked', { read_at: null }),
@@ -836,7 +836,7 @@ describe('Inbox', () => {
       await screen.findByText('Lucie wants access')
       const status = (title: string) =>
         row(title).querySelector('[data-status]')?.getAttribute('data-status') ?? null
-      expect(status('Pack A was blocked')).toBe('blocked')
+      expect(status('Pack A was blocked')).toBe('review')
       expect(status('Your artifact expires soon')).toBe('expiring')
       expect(status('Lucie wants access')).toBeNull()
       await userEvent.click(tab(/Updates/))
@@ -1224,7 +1224,7 @@ describe('Inbox status marks', () => {
     )
     await screen.findByText('Q3 plan')
     const label = (id: string) => wrap(id).querySelector('[data-status]')?.textContent
-    expect(label('q1')).toBe('Blocked')
+    expect(label('q1')).toBe('Waiting for admin')
     expect(label('e1')).toBe('Expires soon')
     await userEvent.click(tab(/Updates/))
     await screen.findByText('Petr wanted access')

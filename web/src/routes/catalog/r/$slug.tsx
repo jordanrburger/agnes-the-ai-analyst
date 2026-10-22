@@ -2,17 +2,17 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect } from 'react'
 import { detailBackFor } from '../../../bootstrap'
-import { DetailPage } from '../../../patterns'
+import { DetailPage, type PageHeaderStatus } from '../../../patterns'
 import { StateView } from '../../../patterns/StateView'
 import { headerActions } from '../../../features/catalog-recipe-detail/HeaderActions'
 import { recipeDetailApi } from '../../../features/catalog-recipe-detail/api'
 import { mainSections, recipeFacts } from '../../../features/catalog-recipe-detail/sections'
 import type { RecipeDetail } from '../../../features/catalog-recipe-detail/types'
 
-const RECIPE_STATUS: Record<string, { label: string } | undefined> = {
-  draft: { label: 'Draft' },
-  poc: { label: 'Proof of concept' },
-  'coming-soon': { label: 'Coming soon' },
+const RECIPE_STATUS: Record<string, PageHeaderStatus | undefined> = {
+  draft: { label: 'Draft', tone: 'draft' },
+  poc: { label: 'Proof of concept', tone: 'draft' },
+  'coming-soon': { label: 'Coming soon', tone: 'unavailable' },
 }
 
 const FALLBACK_BACK = { href: '/library?section=recipe', label: 'All recipes' }

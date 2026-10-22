@@ -1,7 +1,6 @@
-import { Badge } from '@keboola/design'
 import type { Column } from '../../../patterns'
 import type { Allowance } from '../api/allowances'
-import { MUTED } from '../shell/StatusBadge'
+import { MUTED, WalletStatus } from '../shell/StatusBadge'
 import { money, PersonName, SortHeader, utcText } from '../ui'
 import { nextOrder, type AllowanceSort, type AllowanceSortKey } from './sort'
 import { headroom, utilisation, type Level } from './usage'
@@ -96,7 +95,7 @@ function Frozen({ allowance }: { allowance: Allowance }) {
   return (
     <div className={STACK}>
       <span>
-        <Badge color="blue-inverse">Frozen</Badge>
+        <WalletStatus value="frozen" />
       </span>
       <span className="tw:inline-flex tw:gap-1">
         <span className={MUTED}>by</span>

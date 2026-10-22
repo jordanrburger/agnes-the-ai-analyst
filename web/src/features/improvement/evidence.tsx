@@ -2,6 +2,7 @@ import { Badge } from '@keboola/design'
 import { useMemo } from 'react'
 import { IndexBody, ReadMore, Timestamp, type Column } from '../../patterns'
 import { ProseInline } from '../../patterns/ProseView'
+import { StatusMark } from '../../patterns/StatusMark'
 import { ConversationLink } from './ConversationLink'
 import { label, SIGNAL_LABELS } from './format'
 import { PersonName } from './PersonName'
@@ -28,15 +29,11 @@ function evidenceColumns(isAdmin: boolean): Column<Evidence>[] {
               Learned in agent {row.agent_name}
             </Badge>
           )}
-          {row.confirmed_by_user === false && (
-            <Badge variant="pill" color="gray-inverse">
-              Not confirmed
-            </Badge>
-          )}
+          {row.confirmed_by_user === false && <StatusMark tone="draft" label="Not confirmed" />}
           {row.withdrawn_at && (
-            <Badge variant="pill" color="gray-inverse">
-              Withdrawn <Timestamp value={row.withdrawn_at} />
-            </Badge>
+            <span>
+              <StatusMark tone="stopped" label="Withdrawn" /> <Timestamp value={row.withdrawn_at} />
+            </span>
           )}
         </>
       ),

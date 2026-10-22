@@ -12,7 +12,8 @@ import {
   SHARING_PENDING,
   SIGN_IN_WORDS,
   SignInStatus,
-  StatusLabel,
+  STATUS_WORDS,
+  StatusMark,
   type CardContext,
   type Column,
   type DisplayField,
@@ -283,7 +284,7 @@ function withReview(entry: Entry, text: ReactNode): ReactNode {
   return (
     <>
       <span className="tw:inline-flex tw:items-center tw:whitespace-nowrap">
-        <StatusLabel status="warning" label={SHARING_PENDING} />
+        <StatusMark tone="draft" label={SHARING_PENDING} />
       </span>
       {text && <> · {text}</>}
     </>
@@ -375,10 +376,9 @@ const FIELD_COLUMNS: Record<FieldId, FieldColumn> = {
       if (signIn) return <SignInStatus state={signIn} quiet />
       const text = statusText(entry)
       return text ? (
-        <StatusLabel
-          status={entry.page.status_label ? 'warning' : isConnected(entry) ? 'success' : 'neutral'}
+        <StatusMark
+          tone={entry.page.status_label ? 'needs-you' : isConnected(entry) ? 'ready' : 'draft'}
           label={text}
-          size="large"
         />
       ) : null
     },
@@ -483,7 +483,6 @@ export const TABLE_CLASS = 'tw:table-fixed library-table'
 export const ACTIONS_COLUMN = { col: { width: '56px' } }
 
 const MAX_CARD_TAGS = 2
-const ICON = { size: 16, 'aria-hidden': true, style: { color: 'var(--ds-text-muted)' } } as const
 
 export function cardKind(entry: Entry): string {
   const { page } = entry
@@ -518,12 +517,6 @@ export function cardAttention(entry: Entry): string {
   if (inReview(entry)) return SHARING_PENDING
   const signIn = signInState(entry)
   return signIn && signIn !== 'connected' ? SIGN_IN_WORDS[signIn] : ''
-}
-
-function WhoMark({ who }: { who: string }) {
-  if (who === 'You') return <User {...ICON} />
-  if (who === ORGANIZATION_OWNER) return <Building2 {...ICON} />
-  return <Avatar user={{ name: who, email: undefined }} size={20} />
 }
 
 function trustLevel(entry: Entry, showUnverified: boolean): 'verified' | 'community' | null {

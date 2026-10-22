@@ -20,12 +20,22 @@ import {
   facetDisplay,
   facetOptions,
   type ExclusiveFacet,
+  type ExclusiveFacetOptionTone,
   type Facet,
   type FacetMatch,
   type FacetSelection,
 } from './facets'
 import { QUICK_FILTER_THRESHOLD, matchesAllTerms } from './quickFilter'
+import { StatusMark } from './StatusMark'
+import type { StatusTone } from './statusWords'
 import { Segmented } from './Segmented'
+
+const OPTION_TONE: Record<ExclusiveFacetOptionTone, StatusTone> = {
+  success: 'ready',
+  warn: 'needs-you',
+  danger: 'failed',
+  muted: 'stopped',
+}
 
 export interface FacetMenu {
   open: boolean
@@ -768,12 +778,7 @@ export function ExclusiveFacetFilter({
           >
             <span className="fbar-exclusive-cards__text">
               <span className="fbar-exclusive-cards__head">
-                {o.tone && (
-                  <span
-                    className={`fbar-exclusive-cards__dot fbar-exclusive-cards__dot--${o.tone}`}
-                    aria-hidden="true"
-                  />
-                )}
+                {o.tone && <StatusMark tone={OPTION_TONE[o.tone]} bare />}
                 <span className="fbar-exclusive-cards__value">{o.count}</span>
               </span>{' '}
               <span className="fbar-exclusive-cards__label">{o.label}</span>

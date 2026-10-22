@@ -1,6 +1,7 @@
 import type { ApiClient } from '../../api/client'
 import { unwrap } from '../../api/errors'
 import type { components } from '../../api/schema'
+import { sentenceWord, type StatusTone } from '../../patterns/statusWords'
 
 export type ScheduleProposal = components['schemas']['ScheduleProposalOut']
 export type ConfirmedProposal = components['schemas']['ConfirmScheduleProposalOut']
@@ -33,14 +34,13 @@ export function agentSchedulesPath(proposal: Pick<ScheduleProposal, 'agent_id' |
   return `/agents?${query.toString()}`
 }
 
-const STATUS: Record<string, { label: string; color: 'green' | 'amber-inverse' | 'gray-inverse' }> =
-  {
-    pending: { label: 'Needs you', color: 'amber-inverse' },
-    created: { label: 'Created', color: 'green' },
-    declined: { label: 'Declined', color: 'gray-inverse' },
-    expired: { label: 'Expired', color: 'gray-inverse' },
-  }
+const STATUS: Record<string, { label: string; tone: StatusTone }> = {
+  pending: { label: 'Needs you', tone: 'needs-you' },
+  created: { label: 'Created', tone: 'ready' },
+  declined: { label: 'Declined', tone: 'stopped' },
+  expired: { label: 'Expired', tone: 'stopped' },
+}
 
-export function proposalStatusBadge(status: string) {
-  return STATUS[status] ?? { label: status, color: 'gray-inverse' as const }
+export function proposalStatusBadge(status: string): { label: string; tone: StatusTone } {
+  return STATUS[status] ?? { label: sentenceWord(status), tone: 'draft' }
 }

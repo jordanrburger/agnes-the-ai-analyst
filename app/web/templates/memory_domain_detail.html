@@ -115,7 +115,7 @@
     {{ detail.side_panel_close() }}
   {% else %}
     {{ detail.side_panel_open('warn') }}
-      {{ detail.status('Not downloaded', 'warn') }}
+      {{ detail.status('Not downloaded', 'warn', mark='draft') }}
       <p class="detail-side__note">
         You already have access to this domain. Keep a local copy so `agnes pull` downloads it too.
       </p>

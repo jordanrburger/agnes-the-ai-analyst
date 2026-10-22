@@ -143,7 +143,7 @@ describe('SemanticSourcesPage', () => {
 
   it('shows never-synced and unknown-model states', async () => {
     mount()
-    await screen.findByText('never synced')
+    await screen.findByText('Never synced')
     expect(screen.getByText('0 models')).toBeInTheDocument()
   })
 

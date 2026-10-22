@@ -1,6 +1,7 @@
 import { LoaderCircleIcon, OctagonAlertIcon, TriangleAlertIcon } from '@keboola/design/icons'
 import type { ReactNode } from 'react'
 import { SETTLED_TONES, STATUS_COLOUR, STATUS_WORDS, type StatusTone } from './statusWords'
+import './StatusMark.css'
 
 function markFor(tone: StatusTone, px: number): ReactNode {
   switch (tone) {

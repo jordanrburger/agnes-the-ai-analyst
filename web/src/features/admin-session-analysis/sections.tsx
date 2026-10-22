@@ -137,7 +137,7 @@ export function sessionAnalysisHeader(ctx: PageContext): DetailHeader {
     status: status
       ? {
           label: status.enabled ? 'On' : 'Off',
-          color: status.enabled ? 'green-inverse' : 'gray-inverse',
+          tone: status.enabled ? 'ready' : 'stopped',
           hint: scheduleHint(status),
         }
       : undefined,

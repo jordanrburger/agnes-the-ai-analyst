@@ -28,7 +28,7 @@ const STATUS_ORDER: {
 }[] = [
   { value: 'active', label: 'Active', tone: 'success' },
   { value: 'expiring', label: 'Expiring soon', tone: 'warn' },
-  { value: 'expired', label: 'Expired', tone: 'danger' },
+  { value: 'expired', label: 'Expired', tone: 'muted' },
   { value: 'revoked', label: 'Revoked', tone: 'muted' },
 ]
 

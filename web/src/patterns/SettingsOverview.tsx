@@ -1,4 +1,4 @@
-import { Button, Select } from '@keboola/design'
+import { Badge, Button, Select } from '@keboola/design'
 import { useState, type ReactNode } from 'react'
 import type { QueryLike } from './IndexPage'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
@@ -214,12 +214,12 @@ function OverviewBody<T>({
           ) : todo.length ? (
             <ul className="settings__attention">
               {todo.map((a) => (
-                <li key={a.id} data-tone={a.tone}>
+                <li key={a.id} data-tone={a.tone} data-setup={a.setup ? '' : undefined}>
                   <span>
                     {a.setup && (
-                      <span className="settings__tag" data-tone="info">
+                      <Badge variant="pill" color="blue-inverse">
                         Setup
-                      </span>
+                      </Badge>
                     )}{' '}
                     {a.text}
                   </span>

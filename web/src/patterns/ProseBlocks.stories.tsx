@@ -1,5 +1,11 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
-import { CapabilityGrid, DiagramFigure, DividerBand, ScreenshotFigure } from './ProseBlocks'
+import {
+  CapabilityChip,
+  CapabilityGrid,
+  DiagramFigure,
+  DividerBand,
+  ScreenshotFigure,
+} from './ProseBlocks'
 
 const meta = {
   title: 'Patterns/ProseBlocks',
@@ -10,12 +16,12 @@ const meta = {
         title: 'Ask questions',
         text: 'Query governed data in plain language.',
         requires: 'Requires a connected data source',
-        status: { label: 'Available', tone: 'success' },
+        status: { label: 'Available', tone: 'ready' },
       },
       {
         title: 'Payments',
         text: 'Let agents pay for tools.',
-        status: { label: 'Needs setup', tone: 'warn' },
+        status: { label: 'Needs setup', tone: 'needs-you' },
       },
     ],
   },
@@ -25,6 +31,24 @@ export default meta
 type Story = StoryObj<typeof meta>
 
 export const Capabilities: Story = {}
+
+export const Chips: Story = {
+  render: () => (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <CapabilityChip chip={{ tone: 'ready', label: 'On here' }} />
+      <CapabilityChip chip={{ tone: 'paused', label: 'Off — your admin can turn it on' }} />
+      <CapabilityChip chip={{ tone: 'unavailable', label: 'Not available here' }} />
+      <CapabilityChip
+        chip={{
+          tone: 'ready',
+          label: 'On here',
+          kind: { label: 'Experimental', color: 'amber-inverse' },
+        }}
+      />
+      <CapabilityChip chip={{ kind: { label: 'Admin turns on', color: 'gray-inverse' } }} />
+    </div>
+  ),
+}
 
 export const Screenshot: Story = {
   render: () => (

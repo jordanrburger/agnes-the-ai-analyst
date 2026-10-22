@@ -237,7 +237,7 @@ function AuthSection({
 }
 
 function toolBadge(tool: BuilderTool) {
-  if (tool.readOnly === false) return <Badge color="amber">writes</Badge>
+  if (tool.readOnly === false) return <Badge color="amber-inverse">writes</Badge>
   if (tool.readOnly == null) return <Badge color="gray-inverse">unmarked</Badge>
   return null
 }

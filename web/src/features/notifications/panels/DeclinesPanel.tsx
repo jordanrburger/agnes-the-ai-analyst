@@ -1,9 +1,9 @@
-import { Badge, Button } from '@keboola/design'
+import { Button } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo } from 'react'
 import type { ApiClient } from '../../../api/client'
 import { ApiError, unwrap } from '../../../api/errors'
-import { OutcomeView, StateView, Timestamp } from '../../../patterns'
+import { OutcomeView, StateView, StatusMark, Timestamp } from '../../../patterns'
 import { AgentAvatar } from '../../../patterns/AgentAvatar'
 import type { NotificationItem } from '../api'
 import { activityAt } from '../format'
@@ -90,9 +90,12 @@ export function DeclinesPanel({
           {item.body ? (
             <p className="tw:m-0 tw:text-center tw:text-sm tw:text-muted-foreground">{item.body}</p>
           ) : null}
-          <Badge variant="pill" color="green-inverse">
-            {item.resolution ? `Handled: ${item.resolution}` : 'Handled'}
-          </Badge>
+          <span className="tw:inline-flex tw:flex-wrap tw:items-center tw:justify-center tw:gap-x-2">
+            <StatusMark tone="ready" label="Handled" />
+            {item.resolution ? (
+              <span className="tw:text-sm tw:text-muted-foreground">{item.resolution}</span>
+            ) : null}
+          </span>
         </div>
       </OutcomeView>
     )

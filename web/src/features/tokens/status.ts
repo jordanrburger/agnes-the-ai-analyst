@@ -1,7 +1,6 @@
 import type { TokenStatus } from './types'
 
 const SEVEN_DAYS_MS = 7 * 86_400_000
-export { SEVEN_DAYS_MS }
 
 export function parseDate(s: string | null | undefined): Date | null {
   if (!s) return null

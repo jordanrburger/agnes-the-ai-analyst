@@ -2,7 +2,8 @@ import { Button } from '@keboola/design'
 import { Timestamp, type DetailHeader } from '../../patterns'
 import type { OverflowMenuItem } from '../../patterns/OverflowMenu'
 import type { PageHeaderStatus } from '../../patterns/PageHeader'
-import { fmtSize, storeDisplayName } from '../store-submissions/columns'
+import { sentenceWord } from '../../patterns/statusWords'
+import { fmtSize, storeDisplayName, submissionStatus } from '../store-submissions/columns'
 import type { StoreSubmissionAdminItem, StoreSubmissionDetailResponse } from './types'
 
 export type ConfirmTarget = 'rescan' | 'retry' | 'delete'
@@ -52,14 +53,11 @@ const VERDICT_LABELS: Record<string, string> = {
 
 function verdictStatus(d: StoreSubmissionDetailResponse): PageHeaderStatus {
   const status = d.sub.status
-  const label = isHeld(d) ? 'Waiting for admin' : (VERDICT_LABELS[status] ?? status)
-  if (status === 'approved') return { label, color: 'green-inverse' }
-  if (status === 'overridden') return { label, color: 'blue-inverse' }
-  if (['blocked_inline', 'blocked_llm', 'review_error'].includes(status))
-    return { label, color: 'red' }
-  if (status === 'pending_inline' || status === 'pending_llm')
-    return { label, color: 'orange-inverse' }
-  return { label, color: 'gray-inverse' }
+  if (isHeld(d)) return { label: 'Waiting for admin', tone: 'needs-you' }
+  return {
+    label: VERDICT_LABELS[status] ?? sentenceWord(status),
+    tone: submissionStatus(status).tone,
+  }
 }
 
 const CHECK_NAMES: [string, string][] = [

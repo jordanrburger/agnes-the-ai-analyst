@@ -1,20 +1,20 @@
-import { Badge } from '@keboola/design'
 import type { MouseEvent } from 'react'
 import { AppLink, Timestamp, type Column } from '../../patterns'
-import { approverLabel, attentionLabel, stateBadge } from './state'
+import { approvalStatus, approverLabel, attentionLabel } from './state'
 import type { MetricRow } from './types'
 import { metricPath } from './url'
+import { StatusMark } from '../../patterns/StatusMark'
 
 export function metricTitle(row: MetricRow): string {
   return row.display_name || row.name || row.id
 }
 
 export function StateBadge({ state }: { state: string }) {
-  const { label, color } = stateBadge(state)
+  const { label, tone } = approvalStatus(state)
   return (
-    <Badge variant="pill" color={color} data-state={state}>
-      {label}
-    </Badge>
+    <span data-state={state}>
+      <StatusMark tone={tone} label={label} />
+    </span>
   )
 }
 
@@ -72,9 +72,9 @@ export function metricColumns(
             cell: (row: MetricRow) => (
               <span className="tw:flex tw:flex-wrap tw:gap-1">
                 {(row.attention_reasons ?? []).map((code) => (
-                  <Badge key={code} variant="pill" color="amber-inverse" data-reason={code}>
-                    {attentionLabel(code)}
-                  </Badge>
+                  <span key={code} data-reason={code}>
+                    <StatusMark tone="needs-you" label={attentionLabel(code)} />
+                  </span>
                 ))}
               </span>
             ),

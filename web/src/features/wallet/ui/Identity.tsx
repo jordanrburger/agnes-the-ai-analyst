@@ -1,4 +1,4 @@
-import { Badge } from '@keboola/design'
+import { StatusMark } from '../../../patterns/StatusMark'
 import { personHref } from '../detail/hrefs'
 import { CopyIdButton } from './CopyButton'
 import type { AgentRef, PersonRef } from './types'
@@ -30,7 +30,7 @@ export function PersonName({ person, automatic = false, detail = false }: Person
   const row = (
     <span className={ROW} data-person-id={person.id}>
       {person.deleted ? (
-        <Badge color="gray-inverse">{personLabel(person)}</Badge>
+        <StatusMark tone="unavailable" label={personLabel(person)} />
       ) : (
         <a href={personHref(person.id)} title={person.email ?? undefined}>
           {personLabel(person)}
@@ -57,7 +57,7 @@ export function AgentName({ agent }: AgentNameProps) {
   return (
     <span className={ROW} data-agent-id={agent.id}>
       {agent.deleted ? (
-        <Badge color="gray-inverse">{agentLabel(agent)}</Badge>
+        <StatusMark tone="unavailable" label={agentLabel(agent)} />
       ) : (
         <span>{agentLabel(agent)}</span>
       )}
