@@ -44,6 +44,26 @@ const FIT_PADDING = 24
 const FOCUS_PADDING = 90
 const ROTATE_SPEED = 0.45
 
+const GRAVITY = 0.035
+
+function gravityForce() {
+  let nodes: Node3D[] = []
+  return Object.assign(
+    (alpha: number) => {
+      for (const node of nodes) {
+        node.vx = (node.vx ?? 0) - (node.x ?? 0) * GRAVITY * alpha
+        node.vy = (node.vy ?? 0) - (node.y ?? 0) * GRAVITY * alpha
+        node.vz = (node.vz ?? 0) - (node.z ?? 0) * GRAVITY * alpha
+      }
+    },
+    {
+      initialize: (next: Node3D[]) => {
+        nodes = next
+      },
+    },
+  )
+}
+
 const endId = (end: unknown): string =>
   typeof end === 'object' && end !== null ? String((end as { id?: unknown }).id) : String(end)
 
@@ -87,6 +107,8 @@ export default function KnowledgeMapSpace({
     ready.current = true
     const bloom = new UnrealBloomPass(new Vector2(width, height), 0.42, 0.4, 0.28)
     methods.postProcessingComposer().addPass(bloom)
+    methods.d3Force('gravity', gravityForce() as never)
+    methods.d3ReheatSimulation()
     const controls = orbit()
     if (controls) {
       controls.autoRotate = true
