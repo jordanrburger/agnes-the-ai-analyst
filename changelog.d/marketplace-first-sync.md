@@ -6,3 +6,5 @@
   or count them as new again. History starts on the first successful sync
   after tracking is enabled, without historical backfill. Explicit marketplace
   deletion clears its history, so a reused registration does not inherit it.
+  Shown in the Activity center's Skills section, so behind the rollout switch
+  `activity_skills` (off by default).

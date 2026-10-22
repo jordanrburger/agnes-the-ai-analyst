@@ -53,11 +53,16 @@ def test_first_sync_is_set_once_and_later_plugins_and_version_changes_land_after
 
 @pytest.fixture
 def history_repos(pg_engine_with_schema, monkeypatch):
+    from app import switches
     from src import db_pg
     from src.repositories import marketplace_contributions_repo, marketplace_plugins_repo, marketplace_registry_repo
 
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_with_schema.url))
     monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "true")
+    real_switch_value = switches.switch_value
+    monkeypatch.setattr(
+        switches, "switch_value", lambda name: True if name == "activity_skills" else real_switch_value(name)
+    )
     db_pg.dispose()
     registry = marketplace_registry_repo()
     registry.register(id="history", name="Team Market", url="https://example.invalid/history.git")
