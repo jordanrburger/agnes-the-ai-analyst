@@ -74,8 +74,9 @@ revoke the connection under **OAuth sessions** in your Stripe user settings.
 ### Intercom
 
 Your administrator must have the connection's callback URL approved by
-Intercom before you can sign in. EU workspaces require Intercom's EU server;
-the server does not support AU workspaces.
+Intercom before you can sign in. Choose **Intercom (US)** for a US workspace
+or **Intercom (EU)** for an EU workspace. These catalog choices connect to
+the corresponding regional server. AU workspaces are not supported.
 
 Choose **Connect** and check that the consent page names the application you
 expect and returns to your {{ brand }} instance. Intercom then asks you to
