@@ -430,3 +430,7 @@ def test_a_hot_scope_runs_its_close_tests_and_one_sampled_test_per_area_only_in_
     assert sampled.hot == {"src/hub.py::hub": {"covering": len(tests), "close": 2}}
     again = Selector(Repo(repo_dir, base, head), coverage_map, sample_hot_scopes=True).run()
     assert again.tests == sampled.tests
+    _git(repo_dir, "rm", "-q", "src/hub.py")
+    _git(repo_dir, "commit", "-q", "-m", "delete")
+    deleted = Selector(Repo(repo_dir, base, _git(repo_dir, "rev-parse", "HEAD")), coverage_map, True).run()
+    assert deleted.tests == set(tests)

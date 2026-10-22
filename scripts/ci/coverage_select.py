@@ -284,9 +284,9 @@ class Selector:
                 self.sel.files.update(routes)
                 self.sel.note(change.path, f"route URLs called by {len(routes)} test files")
 
-    def add_scope(self, path: str, scope: str) -> None:
+    def add_scope(self, path: str, scope: str, sample: bool = True) -> None:
         ids = self.map_files[path].get(scope, ())
-        if self.sample_hot_scopes and self.hot(path, scope, ids):
+        if sample and self.sample_hot_scopes and self.hot(path, scope, ids):
             self._hot[(path, scope)] = list(ids)
             return
         self.sel.tests.update(self.map_tests[i] for i in ids)
@@ -361,7 +361,7 @@ class Selector:
 
     def add_whole_file(self, path: str, rule: str) -> None:
         for scope in self.map_files.get(path, {}):
-            self.add_scope(path, scope)
+            self.add_scope(path, scope, sample=False)
         self.sel.note(path, rule)
 
     def named_tests(self, path: str, extra_tokens: tuple[str, ...] = ()) -> set[str]:
