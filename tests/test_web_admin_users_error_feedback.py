@@ -139,10 +139,17 @@ def test_static_modal_copy_no_longer_depends_on_source_wrapping(web_client, admi
 
 
 def _extract_error_text() -> str:
-    """Lift `errorText`'s source out of the page's inline script."""
+    """Lift `errorText`, the `detailText` it calls and its `REFUSALS` out of the page's inline script."""
+    return "\n".join(
+        _extract_function(declaration)
+        for declaration in (r"^const REFUSALS = \{", r"^function detailText\(", r"^async function errorText\(r\) \{")
+    )
+
+
+def _extract_function(declaration: str) -> str:
     src = _TEMPLATE.read_text(encoding="utf-8")
-    m = re.search(r"^async function errorText\(r\) \{", src, re.M)
-    assert m, "errorText declaration not found"
+    m = re.search(declaration, src, re.M)
+    assert m, "declaration not found: " + declaration
     depth, j, started = 0, m.start(), False
     while j < len(src):
         if src[j] == "{":
