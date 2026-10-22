@@ -25,7 +25,7 @@ function itemHref(kind: string, item: LibraryPreviewItem, userId: string): strin
 
 function deliverySub(kind: string, item: LibraryPreviewItem): string | undefined {
   if (!item.materialized) return undefined
-  if (kind === 'data_package') return 'Downloads on their next pull'
+  if (kind === 'data_package' || kind === 'memory_domain') return 'Downloads on their next pull'
   if (kind === 'marketplace_plugin') return 'Arrives with their next agnes update'
   return undefined
 }
@@ -40,8 +40,8 @@ function stateWord(
     return { label: `${TIER_LABEL.required}, set by an admin`, sub }
   if (kind === 'marketplace_plugin')
     return item.in_stack
-      ? { label: 'Installed', sub }
-      : { label: `${TIER_LABEL.available}, not installed yet` }
+      ? { label: 'Added for them', sub }
+      : { label: `${TIER_LABEL.available}, not added yet` }
   if (item.in_stack) return { label: 'In their Library', sub }
   if (mode === 'classic') return { label: 'Not in their Library until they add it' }
   return { label: `${TIER_LABEL.available}, no local copy yet` }
