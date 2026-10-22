@@ -112,7 +112,7 @@ PATH_VALUES = {
 }
 
 ROOT = {"id": "root1", "email": "root@test.com"}
-ROOT_ONLY_BODY: dict = {}
+EMPTY_BODY: dict = {}
 
 
 def _auth(user_id: str, email: str) -> dict:
@@ -159,7 +159,7 @@ def test_config_writes_are_super_admin_only(seeded_app, super_admin_on, method, 
     overlay_before = _state_files()
     _refused(client.request(method, _url(path), json={"sections": {"instance": {"name": "x"}}}, headers=ADMIN))
     assert _state_files() == overlay_before
-    assert client.request(method, _url(path), json=ROOT_ONLY_BODY, headers=_root()).status_code != 403
+    assert client.request(method, _url(path), json=EMPTY_BODY, headers=_root()).status_code != 403
 
 
 @pytest.mark.parametrize(("method", "path"), SUPER_ADMIN_SECRET_ROUTES)
@@ -170,14 +170,14 @@ def test_system_secret_writes_are_super_admin_only(seeded_app, super_admin_on, m
     attempt = {"value": "s3cret-value", "anthropic_api_key": "sk-test", "url": "https://example.com"}
     _refused(client.request(method, _url(path), json=attempt, headers=ADMIN))
     assert _vault_names() == stored_before
-    assert client.request(method, _url(path), json=ROOT_ONLY_BODY, headers=_root()).status_code != 403
+    assert client.request(method, _url(path), json=EMPTY_BODY, headers=_root()).status_code != 403
 
 
 @pytest.mark.parametrize(("method", "path"), ADMIN_CONNECTION_SECRET_ROUTES)
 def test_connection_secrets_stay_with_admins(seeded_app, super_admin_on, method, path):
     client = seeded_app["client"]
     super_admin_on([ROOT["email"]])
-    assert client.request(method, _url(path), json=ROOT_ONLY_BODY, headers=ADMIN).status_code != 403
+    assert client.request(method, _url(path), json=EMPTY_BODY, headers=ADMIN).status_code != 403
 
 
 @pytest.mark.parametrize("path", ADMIN_READ_ROUTES)
@@ -192,7 +192,7 @@ def test_config_reads_stay_with_admins(seeded_app, super_admin_on, path):
     ("method", "path"), [*SUPER_ADMIN_CONFIG_ROUTES, *SUPER_ADMIN_SECRET_ROUTES, *SUPER_ADMIN_TOKEN_FIELD_ROUTES]
 )
 def test_admin_keeps_every_write_while_the_mode_is_off(seeded_app, method, path):
-    response = seeded_app["client"].request(method, _url(path), json=ROOT_ONLY_BODY, headers=ADMIN)
+    response = seeded_app["client"].request(method, _url(path), json=EMPTY_BODY, headers=ADMIN)
     assert response.status_code != 403, response.text
 
 
