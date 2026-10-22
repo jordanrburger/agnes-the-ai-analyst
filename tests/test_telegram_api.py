@@ -141,6 +141,13 @@ class TestTelegramPairing:
 
         assert len(replies) == 4
         assert all("reply_markup" not in r for r in replies)
+        from src.db import get_system_db
+
+        conn = get_system_db()
+        try:
+            assert conn.execute("SELECT count(*) FROM pending_codes WHERE chat_id = -100").fetchone()[0] == 0
+        finally:
+            conn.close()
         assert get_chat_id("analyst", "test.com") is None
         assert get_username_by_chat_id(-100, "test.com") is None
 
