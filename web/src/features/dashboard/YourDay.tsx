@@ -1,12 +1,5 @@
 import { Button, Skeleton } from '@keboola/design'
-import {
-  CalendarCheck,
-  ChevronRight,
-  Circle,
-  CircleDot,
-  Coffee,
-  ListChecks,
-} from '@keboola/design/icons'
+import { ChevronRight, Circle, CircleDot } from '@keboola/design/icons'
 import type { ReactNode } from 'react'
 import {
   AppLink,
@@ -16,7 +9,6 @@ import {
   LandingList,
   LandingRunRow,
   ListRow,
-  SectionEmpty,
   StatusMark,
   clock,
   toDate,
@@ -46,7 +38,6 @@ import {
   TODAY_NOTHING_ON,
   dueLabel,
   upcomingItems,
-  type EmptyCopy,
   type DayGroup,
   type DayItem,
   type DaySource,
@@ -210,14 +201,6 @@ function LoadingRows() {
   )
 }
 
-function Empty({ icon, copy }: { icon: ReactNode; copy: EmptyCopy }) {
-  return (
-    <SectionEmpty icon={icon} title={copy.title}>
-      {copy.line}
-    </SectionEmpty>
-  )
-}
-
 function GroupBody({ group, now, onRetry }: { group: DayGroup; now: Date; onRetry?: () => void }) {
   if (
     group.state === 'not-offered' ||
@@ -295,8 +278,14 @@ export function NeedsYouCard({
   const count = group.state === 'ready' ? (total ?? group.items.length) : 0
   const shown = group.state === 'ready' ? group.items : []
   const more = group.counts ? needsYouMore(group.counts, shown) : []
+  const calm = group.state === 'ready' && shown.length === 0 && !group.agentsFailed
   return (
-    <LandingCard id={NEEDS_ID} title="Needs you" count={count || undefined}>
+    <LandingCard
+      id={NEEDS_ID}
+      title="Needs you"
+      count={count || undefined}
+      empty={calm ? NEEDS_EMPTY.title : undefined}
+    >
       {group.agentsFailed && (
         <div className="tw:flex tw:items-center tw:gap-3">
           <Calm>Your agents could not be loaded.</Calm>
@@ -307,10 +296,7 @@ export function NeedsYouCard({
           )}
         </div>
       )}
-      {group.state === 'ready' && shown.length === 0 && group.agentsFailed ? null : group.state ===
-          'ready' && shown.length === 0 ? (
-        <Empty icon={<Coffee />} copy={NEEDS_EMPTY} />
-      ) : group.state === 'ready' ? (
+      {group.state === 'ready' && shown.length === 0 ? null : group.state === 'ready' ? (
         <>
           <LandingList label="Needs you">
             {shown.map((item) => (
@@ -358,14 +344,13 @@ export function TodayCard({
     <LandingCard
       id={TODAY_ID}
       title="Today"
-      link={showRuns ? { label: 'All reports', href: '/agents?view=scheduled' } : undefined}
+      empty={
+        empty
+          ? (!showRuns && groups.length === 0 ? TODAY_NOTHING_ON : TODAY_EMPTY).title
+          : undefined
+      }
     >
-      {empty ? (
-        <Empty
-          icon={<CalendarCheck />}
-          copy={!showRuns && groups.length === 0 ? TODAY_NOTHING_ON : TODAY_EMPTY}
-        />
-      ) : (
+      {!empty && (
         <div className="landing-day">
           {runsShown && (
             <LandingGroup title="Agent runs">
@@ -413,12 +398,9 @@ export function TasksCard({ group, now = new Date() }: { group: DayGroup; now?: 
       id={TASKS_ID}
       title="Tasks"
       count={ready ? group.items.length || undefined : undefined}
+      empty={ready && group.items.length === 0 ? TASKS_EMPTY.title : undefined}
     >
-      {ready && group.items.length === 0 ? (
-        <Empty icon={<ListChecks />} copy={TASKS_EMPTY} />
-      ) : (
-        <GroupBody group={group} now={now} />
-      )}
+      {!(ready && group.items.length === 0) && <GroupBody group={group} now={now} />}
     </LandingCard>
   )
 }

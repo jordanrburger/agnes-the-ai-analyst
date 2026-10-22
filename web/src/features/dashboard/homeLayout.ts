@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react'
 import type { ConnectionSource } from '../my-connections/api'
-import type { LandingToggleGroup } from '../../patterns'
+import type { LandingToggle } from '../../patterns'
 
 export type HomeSection = 'numbers' | 'needs' | 'today' | 'tasks' | 'new' | 'pickup'
 
@@ -59,14 +59,6 @@ export function sectionOrder(layout: HomeLayout): HomeSection[] {
     order.splice(at + 1, 0, key)
   })
   return order
-}
-
-export function moved(layout: HomeLayout, key: string, to: number): HomeLayout {
-  const section = key.slice('section:'.length) as HomeSection
-  const order = sectionOrder(layout).filter((k) => k !== section)
-  const at = Math.max(0, Math.min(to, order.length))
-  order.splice(at, 0, section)
-  return { ...layout, order }
 }
 
 export const sectionWidth = (layout: HomeLayout, key: HomeSection): SectionWidth =>
@@ -155,14 +147,21 @@ export function toggled(layout: HomeLayout, key: string, on: boolean): HomeLayou
   return { ...layout, today: { ...layout.today, [key]: on } }
 }
 
-export function useHomeLayout(userId: string) {
-  const [layout, setLayout] = useState(() => readLayout(userId))
+export interface HomeLayoutStore {
+  read: (userId: string) => HomeLayout
+  write: (userId: string, layout: HomeLayout) => void
+}
+
+export const localLayoutStore: HomeLayoutStore = { read: readLayout, write: writeLayout }
+
+export function useHomeLayout(userId: string, store: HomeLayoutStore = localLayoutStore) {
+  const [layout, setLayout] = useState(() => store.read(userId))
   const update = useCallback(
     (next: HomeLayout) => {
       setLayout(next)
-      writeLayout(userId, next)
+      store.write(userId, next)
     },
-    [userId],
+    [userId, store],
   )
   return { layout, update }
 }
@@ -178,38 +177,23 @@ export function comingSources(connections: ConnectionSource[] | null | undefined
   })
 }
 
-export function customizeGroups(
+export function todaySources(
   layout: HomeLayout,
   connections: ConnectionSource[] | null | undefined,
-): LandingToggleGroup[] {
+): LandingToggle[] {
   return [
+    { key: 'runs', label: 'Agent runs', checked: todayOn(layout, 'runs') },
     {
-      title: 'Sections',
-      description: 'Drag to change the order.',
-      orderable: true,
-      items: sectionOrder(layout).map((key) => ({
-        key: `section:${key}`,
-        label: sectionLabel(key),
-        checked: sectionOn(layout, key),
-      })),
+      key: 'meeting',
+      label: 'Meetings · Google Calendar',
+      checked: todayOn(layout, 'meeting'),
     },
-    {
-      title: 'Show in Today',
-      items: [
-        { key: 'runs', label: 'Agent runs', checked: todayOn(layout, 'runs') },
-        {
-          key: 'meeting',
-          label: 'Meetings · Google Calendar',
-          checked: todayOn(layout, 'meeting'),
-        },
-        ...comingSources(connections).map((source) => ({
-          key: source.key,
-          label: source.label,
-          description: `Coming with ${source.name}`,
-          checked: false,
-          disabled: true,
-        })),
-      ],
-    },
+    ...comingSources(connections).map((source) => ({
+      key: source.key,
+      label: source.label,
+      description: `Coming with ${source.name}`,
+      checked: false,
+      disabled: true,
+    })),
   ]
 }

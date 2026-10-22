@@ -2,11 +2,10 @@ import { afterEach, describe, expect, it } from 'vitest'
 import type { ConnectionSource } from '../my-connections/api'
 import {
   DEFAULT_LAYOUT,
-  customizeGroups,
   layoutKey,
-  moved,
   readLayout,
   sectionWidth,
+  todaySources,
   reordered,
   sectionChosen,
   sectionOn,
@@ -51,26 +50,18 @@ describe('home layout', () => {
     expect(localStorage.getItem(layoutKey('dana'))).toBeNull()
   })
 
-  it('offers the person’s other sources as coming, once each', () => {
-    const groups = customizeGroups(DEFAULT_LAYOUT, [
+  it('offers the person’s other sources in Today as coming, once each', () => {
+    const items = todaySources(DEFAULT_LAYOUT, [
       source({ id: 's1', catalog_slug: 'slack', display_name: 'Slack' }),
       source({ id: 's2', catalog_slug: 'slack', display_name: 'Slack' }),
       source({ id: 'k', catalog_slug: 'keboola' }),
     ])
-    expect(groups[0]?.items.map((i) => i.label)).toEqual([
-      'Your numbers',
-      'Needs you',
-      'Today',
-      'Tasks',
-      'New for you',
-      'Recent artifacts',
-    ])
-    expect(groups[1]?.items.map((i) => [i.label, i.checked, !!i.disabled])).toEqual([
+    expect(items.map((i) => [i.label, i.checked, !!i.disabled])).toEqual([
       ['Agent runs', true, false],
       ['Meetings · Google Calendar', true, false],
       ['Messages · Slack', false, true],
     ])
-    expect(groups[1]?.items[2]?.description).toBe('Coming with Slack')
+    expect(items[2]?.description).toBe('Coming with Slack')
   })
 
   it('moves a section and keeps the order across visits', () => {
@@ -82,8 +73,8 @@ describe('home layout', () => {
       'new',
       'pickup',
     ])
-    const next = moved(DEFAULT_LAYOUT, 'section:pickup', 0)
-    const order = ['pickup', 'numbers', 'needs', 'today', 'tasks', 'new']
+    const order = ['pickup', 'numbers', 'needs', 'today', 'tasks', 'new'] as const
+    const next = reordered(DEFAULT_LAYOUT, [...order])
     expect(sectionOrder(next)).toEqual(order)
     writeLayout('u1', next)
     expect(sectionOrder(readLayout('u1'))).toEqual(order)
@@ -101,12 +92,14 @@ describe('home layout', () => {
     ])
   })
 
-  it('pairs neighbouring half-width sections and gives a lone one the full row', () => {
+  it('pairs neighbouring half-width sections and marks a lone one, which fills its row', () => {
     const widths = (layout: typeof DEFAULT_LAYOUT, keys = sectionOrder(layout)) =>
       keys.map((key) => sectionWidth(layout, key))
-    const order = sectionOrder(moved(DEFAULT_LAYOUT, 'section:new', 1))
+    const order = sectionOrder(
+      reordered(DEFAULT_LAYOUT, ['numbers', 'new', 'needs', 'today', 'tasks', 'pickup']),
+    )
     expect(order).toEqual(['numbers', 'new', 'needs', 'today', 'tasks', 'pickup'])
-    expect(arrangeSpans(widths(DEFAULT_LAYOUT, order), false)).toEqual([
+    expect(arrangeSpans(widths(DEFAULT_LAYOUT, order))).toEqual([
       'full',
       'half',
       'half',
@@ -114,12 +107,7 @@ describe('home layout', () => {
       'half',
       'full',
     ])
-    expect(arrangeSpans(widths(DEFAULT_LAYOUT, ['numbers', 'needs', 'pickup']), false)).toEqual([
-      'full',
-      'full',
-      'full',
-    ])
-    expect(arrangeSpans(widths(DEFAULT_LAYOUT, ['numbers', 'needs', 'pickup']), true)).toEqual([
+    expect(arrangeSpans(widths(DEFAULT_LAYOUT, ['numbers', 'needs', 'pickup']))).toEqual([
       'full',
       'alone',
       'full',

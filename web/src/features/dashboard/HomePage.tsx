@@ -1,5 +1,4 @@
 import { Button } from '@keboola/design'
-import { FileText, Inbox } from '@keboola/design/icons'
 import type { ReactNode } from 'react'
 import { useQuery, type UseQueryResult } from '@tanstack/react-query'
 import {
@@ -10,8 +9,6 @@ import {
   LandingEmpty,
   LandingSection,
   ListRow,
-  SectionEmpty,
-  StateView,
   Timestamp,
 } from '../../patterns'
 import { PINS_KEY, type HomeSummary, type homeDashboardApi } from './api'
@@ -24,7 +21,7 @@ import { useNeedsYou } from './needsYouSource'
 import type { ApiClient } from '../../api/client'
 import { agentResults, newForYou, recentArtifacts, seesNoData, todayRuns } from './model'
 import { InboxMark } from '../notifications/InboxMark'
-import { CustomizeLink } from './HomeCustomize'
+import { CustomizeLink, TodaySources } from './HomeCustomize'
 import { Tiles } from './Tiles'
 import {
   reordered,
@@ -34,6 +31,7 @@ import {
   sectionOrder,
   sectionWidth,
   todayOn,
+  toggled,
   widened,
   type HomeLayout,
   type HomeSection,
@@ -85,53 +83,44 @@ export function useNoData(client: Client, summary: HomeSummary): boolean {
   return seesNoData({ summary, pins: pins.data?.pins, tables: tables.data })
 }
 
+const RECENT_ARTIFACTS_KEY = ['home-dashboard', 'recent-artifacts'] as const
+const UPDATES_KEY = ['home-dashboard', 'updates'] as const
+
 function PickUp({ client }: { client: Client }) {
-  const artifacts = useQuery({
-    queryKey: ['home-dashboard', 'recent-artifacts'],
-    queryFn: client.recentArtifacts,
-  })
+  const artifacts = useQuery({ queryKey: RECENT_ARTIFACTS_KEY, queryFn: client.recentArtifacts })
   const items = recentArtifacts(artifacts.data ?? [])
+  const link = { label: 'All artifacts', href: '/artifacts' }
+  if (items.length === 0 && !artifacts.isPending)
+    return <LandingCard title="Recent artifacts" link={link} empty="No artifacts yet" />
   return (
     <LandingSection
       title="Recent artifacts"
       aside={
-        <AppLink href="/artifacts" className="landing-card__link">
-          All artifacts
+        <AppLink href={link.href} className="landing-card__link">
+          {link.label}
         </AppLink>
       }
     >
-      {items.length === 0 ? (
-        artifacts.isPending ? (
-          <StateView state="loading" size="inline" message="Loading recent artifacts" />
-        ) : (
-          <SectionEmpty icon={<FileText />} title="No artifacts yet">
-            Reports and apps you make or open show up here.
-          </SectionEmpty>
-        )
-      ) : (
-        <LandingArtifacts label="Artifacts you worked on recently" items={items} />
-      )}
+      <LandingArtifacts
+        label="Artifacts you worked on recently"
+        items={items}
+        loading={artifacts.isPending}
+      />
     </LandingSection>
   )
 }
 
 function NewForYou({ client, unread }: { client: Client; unread?: number }) {
-  const updates = useQuery({ queryKey: ['home-dashboard', 'updates'], queryFn: client.updates })
+  const updates = useQuery({ queryKey: UPDATES_KEY, queryFn: client.updates })
   const { shown, more, total } = newForYou(updates.data ?? [], unread)
   return (
     <LandingCard
       title="New for you"
       count={total || undefined}
       link={{ label: 'Inbox', href: '/inbox?tab=updates' }}
+      loading={updates.isPending}
+      empty={shown.length === 0 ? 'You’re caught up' : undefined}
     >
-      {shown.length === 0 &&
-        (updates.isPending ? (
-          <StateView state="loading" size="inline" message="Loading updates" />
-        ) : (
-          <SectionEmpty icon={<Inbox />} title="You’re caught up">
-            Updates on artifacts, agents and shares you follow show up here.
-          </SectionEmpty>
-        ))}
       {shown.map((row) => (
         <ListRow
           key={row.key}
@@ -197,6 +186,9 @@ export function HomeBlocks({
   const now = new Date()
   const { summary } = home
   const noData = useNoData(client, summary)
+  const pins = useQuery({ queryKey: PINS_KEY, queryFn: client.pins })
+  const updates = useQuery({ queryKey: UPDATES_KEY, queryFn: client.updates })
+  const artifacts = useQuery({ queryKey: RECENT_ARTIFACTS_KEY, queryFn: client.recentArtifacts })
   if (noData && !isAdmin) return <NoDataYet askHref={askHref} />
   const runs =
     summary.schedules === undefined || summary.schedules === null
@@ -227,6 +219,7 @@ export function HomeBlocks({
       <Tiles
         client={client}
         isAdmin={isAdmin}
+        editing={editing}
         results={summary.schedules ? agentResults(summary.schedules, now) : []}
       />
     ) : null,
@@ -238,11 +231,35 @@ export function HomeBlocks({
     ) : null,
     pickup: sectionOn(layout, 'pickup') ? <PickUp client={client} /> : null,
   }
+  const loading: Partial<Record<HomeSection, boolean>> = {
+    numbers: pins.isPending,
+    needs: home.needs.group.state === 'loading',
+    today: todayOn(layout, 'runs') && runs === undefined,
+    tasks: tasks.state === 'loading',
+    new: updates.isPending,
+    pickup: artifacts.isPending,
+  }
   const items = sectionOrder(layout).flatMap((key) => {
     const node = blocks[key]
-    return node ? [{ key, label: sectionLabel(key), width: sectionWidth(layout, key), node }] : []
+    if (!node) return []
+    return [
+      {
+        key,
+        label: sectionLabel(key),
+        width: sectionWidth(layout, key),
+        node,
+        loading: loading[key],
+        tools:
+          key === 'today' && onLayout ? (
+            <TodaySources layout={layout} onChange={onLayout} connections={summary.connections} />
+          ) : undefined,
+      },
+    ]
   })
-  if (items.length === 0)
+  const hidden = sectionOrder(layout)
+    .filter((key) => !blocks[key])
+    .map((key) => ({ key, label: sectionLabel(key) }))
+  if (items.length === 0 && !editing)
     return (
       <p className="landing-quiet">
         Your Home is empty · <CustomizeLink onClick={onCustomize} />
@@ -253,12 +270,16 @@ export function HomeBlocks({
       label="Home sections"
       items={items}
       editing={editing}
+      memory="home"
+      hidden={hidden}
       onReorder={
         onLayout ? (keys) => onLayout(reordered(layout, keys as HomeSection[])) : undefined
       }
       onWidth={
         onLayout ? (key, width) => onLayout(widened(layout, key as HomeSection, width)) : undefined
       }
+      onHide={onLayout ? (key) => onLayout(toggled(layout, `section:${key}`, false)) : undefined}
+      onShow={onLayout ? (key) => onLayout(toggled(layout, `section:${key}`, true)) : undefined}
     />
   )
 }

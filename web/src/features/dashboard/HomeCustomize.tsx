@@ -1,67 +1,66 @@
-import { Button } from '@keboola/design'
-import { LandingArrangeBar, LandingCustomize } from '../../patterns'
+import { Button, Popover } from '@keboola/design'
+import { Check, LayoutDashboard, RotateCcw, SlidersHorizontal } from '@keboola/design/icons'
+import { LandingArrangeBar, LandingToggles } from '../../patterns'
+import { usePointerOpen } from '../../patterns/triggerFocus'
 import type { ConnectionSource } from '../my-connections/api'
-import { DEFAULT_LAYOUT, customizeGroups, moved, toggled, type HomeLayout } from './homeLayout'
-
-export function HomeCustomize({
-  open,
-  onOpenChange,
-  layout,
-  onChange,
-  connections,
-}: {
-  open: boolean
-  onOpenChange: (open: boolean) => void
-  layout: HomeLayout
-  onChange: (layout: HomeLayout) => void
-  connections: ConnectionSource[] | null | undefined
-}) {
-  return (
-    <LandingCustomize
-      open={open}
-      onOpenChange={onOpenChange}
-      title="Customize Home"
-      groups={customizeGroups(layout, connections)}
-      onToggle={(key, on) => onChange(toggled(layout, key, on))}
-      onMove={(key, to) => onChange(moved(layout, key, to))}
-      footer={
-        <Button variant="secondary" onClick={() => onChange(DEFAULT_LAYOUT)}>
-          Reset to default
-        </Button>
-      }
-    />
-  )
-}
+import { todaySources, toggled, type HomeLayout } from './homeLayout'
 
 export function CustomizeLink({ onClick }: { onClick: () => void }) {
   return (
     <Button variant="invisible" size="small" onClick={onClick}>
+      <LayoutDashboard size={16} aria-hidden />
       Customize
     </Button>
   )
 }
 
-export function HomeArrangeBar({
-  onSections,
-  onReset,
-  onDone,
+export function TodaySources({
+  layout,
+  onChange,
+  connections,
 }: {
-  onSections: () => void
-  onReset: () => void
-  onDone: () => void
+  layout: HomeLayout
+  onChange: (layout: HomeLayout) => void
+  connections: ConnectionSource[] | null | undefined
 }) {
+  const focus = usePointerOpen()
+  return (
+    <Popover>
+      <Popover.Trigger asChild>
+        <Button variant="invisible" size="small" {...focus.triggerProps}>
+          <SlidersHorizontal size={14} aria-hidden />
+          Sources
+        </Button>
+      </Popover.Trigger>
+      <Popover.Content
+        align="end"
+        collisionPadding={16}
+        className="tw:w-80 tw:p-4"
+        onCloseAutoFocus={focus.onCloseAutoFocus}
+      >
+        <p className="tw:m-0 tw:mb-1 tw:text-sm tw:font-medium">Show in Today</p>
+        <LandingToggles
+          label="Show in Today"
+          items={todaySources(layout, connections)}
+          onToggle={(key, on) => onChange(toggled(layout, key, on))}
+        />
+      </Popover.Content>
+    </Popover>
+  )
+}
+
+export function HomeArrangeBar({ onReset, onDone }: { onReset: () => void; onDone: () => void }) {
   return (
     <LandingArrangeBar
       title="Arranging Home"
-      hint="Drag a section by its handle, or make it half or full width"
+      hint="Drag sections and numbers by their handles, hide what you don’t need"
     >
-      <Button variant="invisible" size="small" onClick={onReset}>
-        Reset
-      </Button>
-      <Button variant="secondary" size="small" onClick={onSections}>
-        Show or hide
+      <Button variant="invisible" size="small" aria-label="Reset layout" onClick={onReset}>
+        <RotateCcw size={14} aria-hidden />
+        <span className="landing-arrange-bar__label">Reset</span>
       </Button>
       <Button variant="primary" size="small" onClick={onDone}>
+        <Check size={14} aria-hidden />
         Done
       </Button>
     </LandingArrangeBar>

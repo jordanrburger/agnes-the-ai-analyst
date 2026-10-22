@@ -1,12 +1,13 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { homeDashboardApi } from '../features/dashboard/api'
 import { Composer } from '../features/dashboard/HomeAsk'
-import { CustomizeLink, HomeArrangeBar, HomeCustomize } from '../features/dashboard/HomeCustomize'
+import { CustomizeLink, HomeArrangeBar } from '../features/dashboard/HomeCustomize'
 import { HomeBlocks, useHomeSummary } from '../features/dashboard/HomePage'
-import { DEFAULT_LAYOUT, useHomeLayout } from '../features/dashboard/homeLayout'
+import { DEFAULT_LAYOUT, useHomeLayout, type HomeLayout } from '../features/dashboard/homeLayout'
 import { firstName, greeting } from '../features/dashboard/model'
 import { LandingPage } from '../patterns'
+import { toast } from '../patterns/toast'
 
 export const Route = createFileRoute('/dashboard')({
   component: DashboardRoute,
@@ -17,8 +18,19 @@ function DashboardRoute() {
   const client = useMemo(() => homeDashboardApi(api), [api])
   const home = useHomeSummary(api, client, !!bootstrap.user.is_admin)
   const { layout, update } = useHomeLayout(bootstrap.user.id ?? '')
-  const [customizing, setCustomizing] = useState(false)
   const [arranging, setArranging] = useState(false)
+  const change = useCallback(
+    (next: HomeLayout) => {
+      const before = layout
+      if (JSON.stringify(before) === JSON.stringify(next)) return
+      update(next)
+      toast('Layout changed', '', {
+        id: 'home-layout',
+        action: { label: 'Undo', onClick: () => update(before) },
+      })
+    },
+    [layout, update],
+  )
   const brand = bootstrap.instance.brand_short || bootstrap.instance.brand || 'Agnes'
   const now = new Date()
   const first = firstName(bootstrap.user.name)
@@ -29,14 +41,17 @@ function DashboardRoute() {
   }, [bootstrap.instance.name])
 
   useEffect(() => {
-    if (!arranging || customizing) return
+    if (!arranging) return
     const leave = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !document.documentElement.hasAttribute('data-arranging'))
-        setArranging(false)
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      if (document.documentElement.hasAttribute('data-arranging')) return
+      const target = event.target instanceof Element ? event.target : null
+      if (target?.closest('[role="dialog"], [data-radix-popper-content-wrapper]')) return
+      setArranging(false)
     }
     window.addEventListener('keydown', leave)
     return () => window.removeEventListener('keydown', leave)
-  }, [arranging, customizing])
+  }, [arranging])
 
   return (
     <LandingPage
@@ -53,25 +68,14 @@ function DashboardRoute() {
         home={home}
         isAdmin={!!bootstrap.user.is_admin}
         layout={layout}
-        onCustomize={() => setCustomizing(true)}
+        onCustomize={() => setArranging(true)}
         askHref={askHref}
         editing={arranging}
-        onLayout={update}
+        onLayout={change}
       />
       {arranging && (
-        <HomeArrangeBar
-          onSections={() => setCustomizing(true)}
-          onReset={() => update(DEFAULT_LAYOUT)}
-          onDone={() => setArranging(false)}
-        />
+        <HomeArrangeBar onReset={() => change(DEFAULT_LAYOUT)} onDone={() => setArranging(false)} />
       )}
-      <HomeCustomize
-        open={customizing}
-        onOpenChange={setCustomizing}
-        layout={layout}
-        onChange={update}
-        connections={home.summary.connections}
-      />
     </LandingPage>
   )
 }
