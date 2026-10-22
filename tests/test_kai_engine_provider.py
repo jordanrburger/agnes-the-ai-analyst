@@ -4557,6 +4557,7 @@ def test_a_dropped_continuation_does_not_misattribute_a_later_real_turns_done():
         handle = await _spawn(provider)
         await _send(handle, {"type": "user_msg", "text": "first", "turn_id": "turn-a"})
         await asyncio.wait_for(handle.stdout.readline(), 5.0)
+        await _until(lambda: len(engine.chat_requests) == 1)
 
         await _send(handle, {"type": "user_msg", "text": "second", "turn_id": "turn-b"})
         await _send(handle, {"type": "user_msg", "text": kep._CONTINUE_DELIVERY_TEXT, "turn_id": "turn-c"})
@@ -4623,6 +4624,7 @@ def test_a_stop_of_an_unrelated_later_turn_still_drops_a_continuation_requested_
 
         await _send(handle, {"type": "user_msg", "text": "something else", "turn_id": "turn-b"})
         await asyncio.wait_for(handle.stdout.readline(), 5.0)
+        await _until(lambda: len(engine.chat_requests) == 2)
         await _send(handle, {"type": "cancel", "turn_id": "turn-b"})
         await _until(lambda: handle._continuation_requested_epoch != handle._interrupt_epoch)
         gate.set()

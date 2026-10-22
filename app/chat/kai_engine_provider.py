@@ -1652,6 +1652,9 @@ class KaiEngineHandle:
             attachments, text = plan.parts, plan.text
             await self._forget_stale_budget_refusal()
             spent = await self._spent_budget()
+            if self._stop_requested:
+                self._finish_turn(state, completion=COMPLETION_NOT_SUBMITTED)
+                return
             if spent is not None:
                 self._emit_turn_failure(
                     state, _BUDGET_REFUSAL_MESSAGES[spent], kind=spent, completion=COMPLETION_NOT_SUBMITTED

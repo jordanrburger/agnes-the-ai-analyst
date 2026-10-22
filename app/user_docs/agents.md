@@ -262,10 +262,11 @@ next run, and the agent's run history, which you can filter by schedule.
 A run that reaches its run budget stops there: the conversation says the
 run budget was reached, and the run is recorded as failed for that reason, so
 it is never filed as a generic engine error. Raising the budget is the fix.
-An agent that has used up its monthly token cap is refused the same way: a
-new run fails at once, before the AI is asked anything, and says the monthly
-token budget is used up; raising the cap or waiting for the next month is
-the fix.
+On the Kai engine, an agent that has used up its monthly token cap is
+refused the same way: a new run fails at once, before the AI is asked
+anything, and says the monthly token budget is used up; raising the cap or
+waiting for the next month is the fix. On the built-in Docker runner such a
+run also fails quickly, but as a general error.
 
 A later successful run clears a schedule's earlier failures on its own, and
 its card then reads "fixed by the next run". The failed runs stay in the

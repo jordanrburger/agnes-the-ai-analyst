@@ -459,10 +459,6 @@ def consume_budget_refusal(session_id: str) -> Optional[str]:
 
 
 def session_budget_refusal(session_id: str, ttl_s: int) -> Optional[str]:
-    """The refusal the broker would give the session's next completion for a
-    spent budget — ``"budget_exhausted"`` (the agent's monthly token budget)
-    or ``"run_budget_exhausted"`` (this session's run budget) — else ``None``,
-    including for a session with no bound agent."""
     from src.repositories import agents_repo, chat_session_repo
 
     session = chat_session_repo().get_session(session_id)
