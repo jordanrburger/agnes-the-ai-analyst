@@ -1,8 +1,15 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
+import { READ_ONLY_REASON } from '../access'
 import type { ServerConfigApi } from '../api'
-import { ConnectionTestsProvider, fingerprint, TrackedConnectionCard } from './shared'
+import {
+  ConnectionTestsProvider,
+  EditProvider,
+  fingerprint,
+  TrackedConnectionCard,
+  WriteControls,
+} from './shared'
 
 const RECORDED_AT = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString()
 
@@ -72,5 +79,65 @@ describe('TrackedConnectionCard', () => {
     )
     expect(await screen.findByText('Not tested')).toBeInTheDocument()
     expect(screen.queryByText('Working')).toBeNull()
+  })
+})
+
+describe('read-only server configuration', () => {
+  const key = { label: 'Client secret', stored: true, onSave: vi.fn(), onRemove: vi.fn() }
+  const switchOff = (
+    <WriteControls>
+      <button type="button">Switch sign-in off</button>
+    </WriteControls>
+  )
+
+  function renderCard(
+    canEdit: boolean,
+    card: Partial<Parameters<typeof TrackedConnectionCard>[0]>,
+  ) {
+    const client = {
+      connectionTests: vi.fn().mockResolvedValue({ results: {} }),
+      recordConnectionTest: vi.fn().mockResolvedValue(undefined),
+    } as unknown as ServerConfigApi
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <EditProvider value={canEdit}>
+          <ConnectionTestsProvider client={client}>
+            <TrackedConnectionCard
+              {...base}
+              status={{ tone: 'ok', text: 'Working' }}
+              defaultOpen
+              {...card}
+            />
+          </ConnectionTestsProvider>
+        </EditProvider>
+      </QueryClientProvider>,
+    )
+  }
+
+  it('shows the address as a fact and offers no way to change it or the key', async () => {
+    renderCard(false, { keyField: key })
+    expect(await screen.findByText('https://a.example.com')).toBeInTheDocument()
+    expect(screen.queryByRole('textbox')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /key/i })).toBeNull()
+    expect(screen.getByText(READ_ONLY_REASON)).toBeInTheDocument()
+  })
+
+  it('leaves a key that admins keep editable', async () => {
+    renderCard(false, { keyField: key, adminKeys: true })
+    expect(await screen.findByRole('button', { name: 'Replace key' })).toBeInTheDocument()
+    expect(screen.queryByText(READ_ONLY_REASON)).toBeNull()
+  })
+
+  it('disables the controls it wraps and says why', async () => {
+    renderCard(false, { note: switchOff })
+    expect(await screen.findByRole('button', { name: 'Switch sign-in off' })).toBeDisabled()
+    expect(screen.getByText(READ_ONLY_REASON)).toBeInTheDocument()
+  })
+
+  it('leaves the controls alone when the viewer can edit', async () => {
+    renderCard(true, { note: switchOff })
+    expect(await screen.findByRole('button', { name: 'Switch sign-in off' })).toBeEnabled()
+    expect(screen.queryByText(READ_ONLY_REASON)).toBeNull()
   })
 })

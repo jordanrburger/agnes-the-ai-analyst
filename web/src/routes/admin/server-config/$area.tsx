@@ -35,7 +35,7 @@ export const Route = createFileRoute('/admin/server-config/$area')({
 function ServerConfigAreaRoute() {
   const { area } = Route.useParams()
   const { api, bootstrap } = Route.useRouteContext()
-  const { client, settings, overview, save, importValues, restart } = useServerConfig(api)
+  const { client, settings, overview, canEdit, save, importValues, restart } = useServerConfig(api)
   const models = useQuery({
     queryKey: ['server-config', 'ai-models'],
     queryFn: () => client.aiModels('ai'),
@@ -96,7 +96,9 @@ function ServerConfigAreaRoute() {
           : undefined
       }
       notices={() => areaNotices(overview.data, area)}
-      connections={(data) => <AreaConnections data={data} area={area} client={client} api={api} />}
+      connections={(data) => (
+        <AreaConnections data={data} area={area} client={client} api={api} canEdit={canEdit} />
+      )}
       restart={restart}
       historyHref={`${HISTORY_HREF}?area=${area}`}
       search={{ index: searchIndex, synonyms: SYNONYMS, answers }}
@@ -108,6 +110,7 @@ function ServerConfigAreaRoute() {
           <TransferActions
             items={items}
             instanceName={bootstrap.instance.name ?? ''}
+            canImport={canEdit}
             onImport={importValues}
           />
         ) : undefined
