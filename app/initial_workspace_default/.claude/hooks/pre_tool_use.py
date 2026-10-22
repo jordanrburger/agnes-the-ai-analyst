@@ -147,8 +147,6 @@ DATA_APP_PROMPT_PREFIXES = (
     "agnes app stop",
 )
 
-# Artifact writes (comments, versions, sharing, settings). Parity with the chat
-# approval gate: the same writes are one Bash call away through the CLI.
 ARTIFACT_WRITE_PROMPT_PREFIXES = (
     "agnes artifact create",
     "agnes artifact starter",
