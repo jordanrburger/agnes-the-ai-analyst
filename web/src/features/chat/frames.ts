@@ -36,6 +36,16 @@ const REPLAYABLE_FRAME_TYPES: ReadonlySet<string> = new Set([
   'question_resolved',
 ])
 
+const CONTROL_FRAME_TYPES: ReadonlySet<string> = new Set([
+  'ready',
+  'runner_ready',
+  'full_refresh',
+  'pong',
+  'user_message_ack',
+  'user_message_nack',
+  'cancel_result',
+])
+
 const isServerFrame = (value: unknown): value is ServerFrame =>
   typeof value === 'object' &&
   value !== null &&
@@ -58,6 +68,7 @@ export const frameSeq = (frame: ServerFrame): number | null =>
   'seq' in frame && typeof frame.seq === 'number' ? frame.seq : null
 
 export const isReplayDuplicate = (frame: ServerFrame, lastSeq: number | undefined): boolean => {
+  if (CONTROL_FRAME_TYPES.has(frame.type)) return false
   const seq = frameSeq(frame)
   if (seq === null || lastSeq === undefined || seq > lastSeq) return false
   return !REPLAYABLE_FRAME_TYPES.has(frame.type)

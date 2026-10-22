@@ -78,7 +78,10 @@ export const ChatPage = ({ api, chatId, brand, viewer, onCreated }: ChatPageProp
             state={session.state}
             identity={{ seed: agent.seed, isDefault: agent.isDefault }}
             viewer={viewer}
-            onRetry={session.resend}
+            onRetry={(clientMsgId) => {
+              const text = session.resend(clientMsgId)
+              if (text && draft.value.trim() === text.trim()) draft.setValue('')
+            }}
             onDiscard={session.discard}
             onContinue={session.state.readOnly ? null : () => session.send('continue')}
           />

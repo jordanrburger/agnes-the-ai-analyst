@@ -160,6 +160,21 @@ describe('chat stream: replay by seq', () => {
     expect(t.frames.some((f) => f.type === 'approval_request')).toBe(true)
   })
 
+  it('takes ready and full_refresh from a restarted server whose seq starts over', async () => {
+    const t = await connected()
+    t.serve({ type: 'token', text: 'a', seq: 14 })
+    t.drop(1006)
+    await vi.advanceTimersByTimeAsync(1000)
+    const sent = t.stream.send('m1', 'after restart')
+    t.last().open = true
+    t.serve({ type: 'full_refresh', seq: 1 })
+    t.serve({ type: 'ready', seq: 2 })
+    expect(await sent).toBe(true)
+    expect(t.deps.onFullRefresh).toHaveBeenCalledTimes(1)
+    t.serve({ type: 'token', text: 'b', seq: 3 })
+    expect(t.frames.filter((f) => f.type === 'token')).toHaveLength(2)
+  })
+
   it('falls back to a history reload on full_refresh and forgets the watermark', async () => {
     const t = await connected()
     t.serve({ type: 'token', text: 'a', seq: 5 })

@@ -21,7 +21,7 @@ export interface ChatSession {
   loading: boolean
   loadError: string | null
   send: (text: string) => void
-  resend: (clientMsgId: string) => void
+  resend: (clientMsgId: string) => string
   discard: (clientMsgId: string) => void
   stop: () => void
 }
@@ -164,9 +164,10 @@ export const useChatSession = ({
   const resend = useCallback(
     (clientMsgId: string) => {
       const text = messageText(live.current.state, clientMsgId)
-      if (!text) return
+      if (!text) return ''
       dispatch({ type: 'resend', clientMsgId })
       deliver(clientMsgId, text).catch(() => {})
+      return text
     },
     [deliver],
   )
