@@ -187,6 +187,12 @@ def moved_server_message(status_code: int, location: str, configured: str) -> st
     )
 
 
+def redirect_target(location: str, configured: str) -> str:
+    """The moved-to base URL, or ``""`` when this is not a cross-host move."""
+    _, new_base = _parse_target(location, configured)
+    return new_base
+
+
 def redirect_body(response: "httpx.Response", configured: str) -> dict:
     """A typed error body for a redirect, for clients that raise rather than exit.
 
