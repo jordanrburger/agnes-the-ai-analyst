@@ -19,6 +19,9 @@ import {
 } from './userNotes'
 
 const MAX_NOTE = 2000
+
+const flagKindsOfRow = (row: MemoryRow) =>
+  row.flags.map((f) => (typeof f.kind === 'string' ? f.kind : 'directive'))
 const SAVE_FAILED = "Couldn't save this note. Try again."
 
 export const UserNoteLine = ({ note, client }: { note: UserNote; client: ChatApi }) => {
@@ -58,7 +61,7 @@ export const UserNoteLine = ({ note, client }: { note: UserNote; client: ChatApi
           ...n,
           content: row.content,
           reason: row.reason ?? n.reason,
-          flagKinds: row.flags.map((f) => (typeof f.kind === 'string' ? f.kind : 'directive')),
+          flagKinds: flagKindsOfRow(row),
         }))
     }
   }
@@ -114,7 +117,7 @@ export const UserNoteLine = ({ note, client }: { note: UserNote; client: ChatApi
           setState('gone')
           return
         }
-        setCurrent((n) => ({ ...n, content: row.content }))
+        setCurrent((n) => ({ ...n, content: row.content, flagKinds: flagKindsOfRow(row) }))
         setState('saved')
       },
       SAVE_FAILED,
@@ -152,7 +155,7 @@ export const UserNoteLine = ({ note, client }: { note: UserNote; client: ChatApi
           setState('gone')
           return
         }
-        setCurrent((n) => ({ ...n, content: row.content }))
+        setCurrent((n) => ({ ...n, content: row.content, flagKinds: flagKindsOfRow(row) }))
         setEditingActive(false)
         setState('remembered')
       },
@@ -167,6 +170,8 @@ export const UserNoteLine = ({ note, client }: { note: UserNote; client: ChatApi
     scheduleDelete(current.id, (keepalive) => {
       setDeleteSent(true)
       client.deleteMemory(current.agentId, current.id, keepalive).catch((failed: unknown) => {
+        deletedNotes.delete(current.id)
+        setDeleteSent(false)
         if (errorStatus(failed) === 403) setState('locked')
         else {
           setState('proposal')

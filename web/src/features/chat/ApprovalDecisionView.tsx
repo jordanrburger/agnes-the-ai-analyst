@@ -56,7 +56,7 @@ export const ApprovalDecisionView = ({
       approveLabel={view.allowLabel}
       rejectLabel={view.denyLabel}
       approveVariant={view.danger ? 'danger' : 'primary'}
-      pendingAction={card.sending ? 'approve' : null}
+      pendingAction={card.sending ? (card.submitted === 'deny' ? 'reject' : 'approve') : null}
       onApprove={() => onDecide('allow')}
       onReject={() => onDecide('deny')}
     >

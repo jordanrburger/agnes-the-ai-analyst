@@ -97,15 +97,23 @@ const storedEvents = (message: ChatMessage): StandingEvent[] =>
 
 export const standingByMessage = (
   items: readonly TranscriptItem[],
+  live: readonly StandingEvent[],
 ): ReadonlyMap<string, StandingEvent[]> => {
   const byMessage = new Map<string, StandingEvent[]>()
   const seen = new Set<string>()
   const latest = new Map<string, string>()
-  for (const item of items) {
-    if (item.kind !== 'message') continue
-    const events =
-      item.message.role === 'user' ? storedEvents(item.message) : liveEvents(item.message)
-    for (const event of events) {
+  const all = [
+    ...items.flatMap((item) =>
+      item.kind !== 'message'
+        ? []
+        : item.message.role === 'user'
+          ? storedEvents(item.message)
+          : liveEvents(item.message),
+    ),
+    ...live,
+  ]
+  {
+    for (const event of all) {
       if (seen.has(event.revisionId)) continue
       seen.add(event.revisionId)
       latest.set(event.instructionId, event.revisionId)

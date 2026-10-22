@@ -5,6 +5,10 @@ export type HistoryMessage = components['schemas']['ChatMessage']
 export type ReissuedTicket = components['schemas']['ReissuedTicket']
 export type CreatedSession = components['schemas']['CreatedSession']
 export type AgentQuestion = components['schemas']['AgentQuestionCard']
+export interface LiveStanding extends StoredStanding {
+  messageId: string
+}
+
 export interface StoredStanding {
   instructionId: string
   revisionId: string
@@ -70,6 +74,7 @@ export interface ApprovalCard {
   toolUseId?: string
   decision: ApprovalDecision | null
   sending: boolean
+  submitted?: 'allow' | 'deny'
 }
 
 export interface QuestionCard {
@@ -126,6 +131,7 @@ export interface TranscriptState {
   title: string | null
   readOnly: boolean
   decisions: Readonly<Record<string, DecisionCard>>
+  liveStanding: readonly LiveStanding[]
 }
 
 export const emptyTranscript: TranscriptState = {
@@ -135,4 +141,5 @@ export const emptyTranscript: TranscriptState = {
   title: null,
   readOnly: false,
   decisions: {},
+  liveStanding: [],
 }

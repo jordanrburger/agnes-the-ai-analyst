@@ -47,7 +47,7 @@ export type TranscriptAction =
   | { type: 'prepend'; messages: readonly HistoryMessage[]; brand: string }
   | { type: 'restoreUnsent'; submits: readonly { clientMsgId: string; text: string }[] }
   | { type: 'dropNotice'; id: string }
-  | { type: 'decisionSending'; requestId: string; sending: boolean }
+  | { type: 'decisionSending'; requestId: string; sending: boolean; submitted?: 'allow' | 'deny' }
 
 type HistoryPart = NonNullable<HistoryMessage['parts']>[number]
 type FramePart = NonNullable<AssistantMessageFrame['parts']>[number]
@@ -652,6 +652,33 @@ const onFrame = (
             }
           : card,
       )
+    case 'standing_instruction':
+      return {
+        ...state,
+        liveStanding: [
+          ...state.liveStanding,
+          ...frame.changes.flatMap((c) => {
+            const action = standingAction(c.action)
+            return c.status === 'applied' &&
+              action &&
+              c.instruction_id &&
+              c.revision_id &&
+              c.message_id
+              ? [
+                  {
+                    instructionId: c.instruction_id,
+                    revisionId: c.revision_id,
+                    messageId: c.message_id,
+                    action,
+                    text: c.text ?? '',
+                    undone: false,
+                    undoable: true,
+                  },
+                ]
+              : []
+          }),
+        ],
+      }
     case 'question_answer_refused': {
       const reopened = settleDecision(state, frame.request_id, (card) => ({
         ...card,
@@ -767,6 +794,44 @@ const keepOlder = (items: readonly TranscriptItem[], loaded: readonly ChatMessag
         )
 }
 
+const standingAction = (value: string): 'add' | 'update' | 'remove' | null =>
+  value === 'add' || value === 'update' || value === 'remove' ? value : null
+
+const keepDecisionParts = (
+  previous: readonly TranscriptItem[],
+  rows: readonly TranscriptItem[],
+): TranscriptItem[] => {
+  const before = new Map(
+    previous.flatMap<[string, readonly MessagePart[]]>((i) =>
+      i.kind === 'message' && i.message.parts.some((p) => p.type === 'decision')
+        ? [[i.message.id, i.message.parts]]
+        : [],
+    ),
+  )
+  if (before.size === 0) return [...rows]
+  const placed = new Set<string>()
+  const merged = rows.map((item) => {
+    if (item.kind !== 'message') return item
+    const parts = before.get(item.message.id)
+    if (!parts) return item
+    placed.add(item.message.id)
+    return messageItem({ ...item.message, parts: keepDecisions(item.message.parts, parts) })
+  })
+  const orphans = [...before]
+    .filter(([id]) => !placed.has(id))
+    .flatMap(([, parts]) => parts.filter((p) => p.type === 'decision'))
+  if (orphans.length === 0) return merged
+  const last = lastAnswerIndex(merged)
+  const host = merged[last]
+  return host?.kind === 'message'
+    ? merged.map((item, i) =>
+        i === last
+          ? messageItem({ ...host.message, parts: [...host.message.parts, ...orphans] })
+          : item,
+      )
+    : merged
+}
+
 const keepKeys = (
   previous: readonly TranscriptItem[],
   rows: readonly TranscriptItem[],
@@ -805,12 +870,13 @@ export const transcriptReducer = (
         state.items,
         action.messages.flatMap((row) => historyItems(row, action.brand)),
       )
-      const loaded = rows.flatMap((i) => (i.kind === 'message' ? [i.message] : []))
+      const withDecisions = keepDecisionParts(state.items, rows)
+      const loaded = withDecisions.flatMap((i) => (i.kind === 'message' ? [i.message] : []))
       return {
         ...state,
         items: [
           ...keepOlder(state.items, loaded),
-          ...rows,
+          ...withDecisions,
           ...keepUnsent(state.items, loaded),
           ...keepLiveAnswer(state.items, loaded),
         ],

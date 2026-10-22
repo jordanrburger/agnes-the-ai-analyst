@@ -74,7 +74,10 @@ export const Transcript = ({
   decisionHandlers,
   notes,
 }: TranscriptProps) => {
-  const standing = useMemo(() => standingByMessage(state.items), [state.items])
+  const standing = useMemo(
+    () => standingByMessage(state.items, state.liveStanding),
+    [state.items, state.liveStanding],
+  )
   const sent = state.items.filter((i) => i.kind === 'message' && i.message.role === 'user').length
   const { ref, atBottom, onScroll, jump } = useStickToBottom(state, sent)
   const { hidden, flush } = useProgressive(state.items.length, chatKey)

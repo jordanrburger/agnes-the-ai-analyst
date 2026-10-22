@@ -287,4 +287,50 @@ describe('transcript reducer', () => {
     expect(messages(paged).map((m) => m.persistedId)).toEqual(['r1', 'r3', 'r4', 'r5'])
     expect(notices(paged).map((n) => n.id)).toEqual(['interrupted-r2'])
   })
+
+  it('keeps a waiting approval card when history is reloaded mid-turn', () => {
+    const waiting = run([
+      { type: 'send', clientMsgId: 'm1', text: 'clean up', at: 'now' },
+      frame({ type: 'tool_call', tool: 'Bash', tool_use_id: 'c1', args: {}, turn_id: 't1' }),
+      frame({
+        type: 'approval_request',
+        request_id: 'r1',
+        tool: 'Bash',
+        command: '{}',
+        reason: '',
+        timeout_seconds: 60,
+        tool_use_id: 'c1',
+        turn_id: 't1',
+      }),
+    ])
+    const reloaded = run(
+      [
+        {
+          type: 'history',
+          brand: 'Agnes',
+          messages: [
+            { id: 'u1', role: 'user', content: 'clean up', client_msg_id: 'm1' },
+            {
+              id: 'a1',
+              role: 'assistant',
+              content: '',
+              turn_id: 't1',
+              parts: [
+                {
+                  type: 'tool',
+                  tool: 'Bash',
+                  tool_use_id: 'c1',
+                  state: 'input-available',
+                  args: {},
+                },
+              ],
+            },
+          ],
+        },
+      ],
+      waiting,
+    )
+    const answer = messages(reloaded).find((m) => m.role === 'assistant')
+    expect(answer?.parts.some((p) => p.type === 'decision' && p.requestId === 'r1')).toBe(true)
+  })
 })

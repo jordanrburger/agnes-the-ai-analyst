@@ -802,7 +802,13 @@ export const useChatSession = ({
         setLine({ text: offline, tone: 'warn' })
         return
       }
-      dispatch({ type: 'decisionSending', requestId, sending: true })
+      dispatch({
+        type: 'decisionSending',
+        requestId,
+        sending: true,
+        submitted:
+          frame.type === 'approval_decision' && frame.decision === 'deny' ? 'deny' : 'allow',
+      })
     },
     [stream],
   )
