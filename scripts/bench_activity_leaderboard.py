@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import os
 import subprocess
 import sys
 import tempfile
@@ -134,18 +135,29 @@ def _run(size: str, baseline_ref: str) -> bool:
     from alembic import command
     from alembic.config import Config
 
-    from src.repositories.usage_pg import UsagePgRepository
-    from src.repositories.usage_turns_pg import UsageTurnsPgRepository
+    from src import db_pg
+    from src.db_state_machine import reset_backend_state_cache
+    from src.repositories import usage_repo, usage_turns_repo
 
-    server = pixeltable_pgserver.get_server(Path(tempfile.mkdtemp(prefix=f"bench-leaderboard-{size}-")))
-    engine = sa.create_engine(server.get_uri().replace("postgresql://", "postgresql+psycopg://", 1))
+    scratch = Path(tempfile.mkdtemp(prefix=f"bench-leaderboard-{size}-"))
+    server = pixeltable_pgserver.get_server(scratch / "pgdata")
+    url = server.get_uri().replace("postgresql://", "postgresql+psycopg://", 1)
+    engine = sa.create_engine(url)
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
     cfg.attributes["sqlalchemy.url"] = engine.url.render_as_string(hide_password=False)
     command.upgrade(cfg, "head")
 
+    os.environ["DATA_DIR"] = str(scratch / "data")
+    os.environ["DATABASE_URL"] = engine.url.render_as_string(hide_password=False)
+    os.environ.pop("AGNES_DB_URL", None)
+    reset_backend_state_cache()
+    db_pg.dispose()
+    if db_pg.get_engine().url.render_as_string(hide_password=False) != os.environ["DATABASE_URL"]:
+        raise SystemExit("the repository factories do not resolve to the benchmark database; refusing to seed")
+
     seed_ms, _ = _timed(lambda: _seed(engine, SIZES[size]))
-    rollup_ms, files = _timed(lambda: UsageTurnsPgRepository(engine).rebuild_turn_days(batch_size=5000))
+    rollup_ms, files = _timed(lambda: usage_turns_repo().rebuild_turn_days(batch_size=5000))
     with engine.begin() as conn:
         conn.execute(sa.text("ANALYZE usage_turn_days"))
     with engine.connect() as conn:
@@ -158,10 +170,11 @@ def _run(size: str, baseline_ref: str) -> bool:
         f"seed {seed_ms / 1000:.0f}s, rollup {rollup_ms / 1000:.1f}s"
     )
 
-    usage = UsagePgRepository(engine)
+    usage = usage_repo()
     baseline = sa.text(_baseline_sql(baseline_ref))
     results = [_compare(size, engine, usage, baseline, days) for days in PERIODS]
     engine.dispose()
+    db_pg.dispose()
     return all(results)
 
 
