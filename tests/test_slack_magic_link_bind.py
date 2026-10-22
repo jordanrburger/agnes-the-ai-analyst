@@ -1,21 +1,19 @@
 """Magic-link Slack identity binding.
 
-Covers the `bind_prompt`/`bind_link` helpers (the one-click link Agnes DMs)
-and the `/slack/bind` route. Security audit F2: the code is redeemed only on
-POST with a matching double-submit CSRF token; the GET renders a confirmation
-page and never changes state (defeats the cross-user impersonation CSRF).
+Covers `POST /slack/bind`. Security audit F2: the code is redeemed only on
+POST with a matching double-submit CSRF token (defeats the cross-user
+impersonation CSRF).
 """
-
-import re
 
 import pytest
 from fastapi.testclient import TestClient
 
 
-def _extract_csrf(html: str) -> str:
-    m = re.search(r'name="csrf_token" value="([^"]+)"', html)
-    assert m, "confirm page must embed a csrf_token"
-    return m.group(1)
+CSRF = "double-submit-token"
+
+
+def _arm_csrf(client) -> None:
+    client.cookies.set("slack_bind_csrf", CSRF, path="/slack/bind")
 
 
 @pytest.fixture
@@ -54,33 +52,6 @@ def authed_cookie(web_client):
     return {"access_token": resp.json()["access_token"]}
 
 
-def test_slack_bind_unauthed_redirects_to_login(web_client):
-    resp = web_client.get("/_legacy/slack/bind?code=123456", follow_redirects=False)
-    assert resp.status_code == 302
-    loc = resp.headers["location"]
-    assert "/login" in loc and "next=" in loc
-
-
-def test_slack_bind_get_does_not_redeem(web_client, authed_cookie):
-    """F2: the GET must only render a confirm page — never bind."""
-    from services.slack_bot.binding import issue_verification_code
-    from src.db import get_system_db
-
-    conn = get_system_db()
-    code = issue_verification_code(conn, slack_user_id="U_NOREDEEM")
-    conn.close()
-
-    resp = web_client.get(f"/_legacy/slack/bind?code={code}", cookies=authed_cookie)
-    assert resp.status_code == 200
-    assert "Link my Slack" in resp.text  # confirm button, not a success message
-    assert "Slack connected" not in resp.text
-
-    conn = get_system_db()
-    row = conn.execute("SELECT slack_user_id FROM users WHERE email = ?", ["user@test.com"]).fetchone()
-    conn.close()
-    assert row[0] is None, "GET must not have redeemed the code"
-
-
 def test_slack_bind_post_with_csrf_binds_the_signed_in_account(web_client, authed_cookie):
     from services.slack_bot.binding import issue_verification_code
     from src.db import get_system_db
@@ -90,10 +61,9 @@ def test_slack_bind_post_with_csrf_binds_the_signed_in_account(web_client, authe
     conn.close()
 
     web_client.cookies.set("access_token", authed_cookie["access_token"])
-    get_resp = web_client.get(f"/_legacy/slack/bind?code={code}")
-    csrf = _extract_csrf(get_resp.text)
+    _arm_csrf(web_client)
 
-    resp = web_client.post("/slack/bind", data={"code": code, "csrf_token": csrf})
+    resp = web_client.post("/slack/bind", data={"code": code, "csrf_token": CSRF})
     assert resp.status_code == 200
     assert "Slack connected" in resp.text
 
@@ -113,7 +83,7 @@ def test_slack_bind_post_without_valid_csrf_is_rejected(web_client, authed_cooki
     conn.close()
 
     web_client.cookies.set("access_token", authed_cookie["access_token"])
-    web_client.get(f"/_legacy/slack/bind?code={code}")
+    _arm_csrf(web_client)
 
     resp = web_client.post("/slack/bind", data={"code": code, "csrf_token": "forged-token"})
     assert resp.status_code == 400
@@ -126,9 +96,7 @@ def test_slack_bind_post_without_valid_csrf_is_rejected(web_client, authed_cooki
 
 def test_slack_bind_post_bad_code_shows_invalid(web_client, authed_cookie):
     web_client.cookies.set("access_token", authed_cookie["access_token"])
-    # Prime a csrf cookie via a GET with any code, then POST a bad code with it.
-    get_resp = web_client.get("/_legacy/slack/bind?code=000000")
-    csrf = _extract_csrf(get_resp.text)
-    resp = web_client.post("/slack/bind", data={"code": "000000", "csrf_token": csrf})
+    _arm_csrf(web_client)
+    resp = web_client.post("/slack/bind", data={"code": "000000", "csrf_token": CSRF})
     assert resp.status_code == 200
     assert "expired or invalid" in resp.text

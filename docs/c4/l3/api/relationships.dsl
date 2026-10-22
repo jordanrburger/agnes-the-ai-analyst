@@ -506,7 +506,6 @@ apiWeb -> cliSharedContracts "Client capability table" "in-process"
 apiWeb -> appState "Page data" "SQL"
 apiWeb -> apiMarketplaceApi "Store page visibility gate, covers and owner display" "in-process"
 apiWeb -> apiArtifactsService "Artifact list, detail and content-system pages" "in-process"
-apiWeb -> googleFonts "Pages link the Inter font stylesheet the browser loads on the default theme" "HTTPS"
 apiWeb -> cdnjs "/admin/prompts links the CodeMirror editor the browser loads" "HTTPS"
 
 apiChatClient -> gwChatApi "Chat WebSocket with last_seq; chat REST; per-user status stream" "WebSocket, HTTPS"

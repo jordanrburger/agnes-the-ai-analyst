@@ -10,22 +10,8 @@
     "admin": false,
     "public": true,
     "redirect": "email_login",
-    "guard": "email_login"
-  },
-  "mirror": {
-    "legacy_route": "/_legacy/login/email",
-    "flipped": "2026-10-15",
-    "heads": {
-      "jinja": [
-        "app/web/templates/login_magic_link.html",
-        "app/web/templates/_login_made_by.html"
-      ],
-      "react": [
-        "web/src/routes/login/email.tsx",
-        "web/src/features/login/"
-      ]
-    },
-    "shared": []
+    "guard": "email_login",
+    "legacy": false
   },
   "gate": {
     "maxDiffRatio": 0.001,

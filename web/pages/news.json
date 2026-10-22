@@ -8,28 +8,11 @@
     "title": "News",
     "chrome": "app",
     "guard": "news",
-    "admin": false
-  },
-  "mirror": {
-    "legacy_route": "/_legacy/news",
-    "flipped": "2026-10-13",
-    "heads": {
-      "jinja": [
-        "app/web/templates/news.html"
-      ],
-      "react": [
-        "web/src/routes/news.tsx",
-        "web/src/features/news/"
-      ]
-    },
-    "shared": []
+    "admin": false,
+    "legacy": false
   },
   "gate": {
     "maxDiffRatio": 0.001,
-    "masks": [
-      ".news-empty",
-      "[data-state-kind=\"empty\"]"
-    ],
-    "reason": "With no published news the twin renders a heading and a paragraph; React renders one StateView whose title and description form a single record."
+    "masks": []
   }
 }

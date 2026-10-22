@@ -3413,6 +3413,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/directory/sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Directory Sources
+         * @description The sources the directory was imported from, one row each: when the source produced its rows, when they were imported, how many people it holds now and how many of them have an account today (counted at read time, so a person who signed in after the import counts as visible). While the directory is switched off on the instance it answers `409 directory_disabled`.
+         */
+        get: operations["list_directory_sources_api_admin_directory_sources_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/directory/sources/{source}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Replace Directory Source
+         * @description Replace what `source` knows about people with `rows`: each person's unit, the path of units above it (whose last entry must be the unit itself, else `422 directory_rows_inconsistent` names the rows), their manager's email and their title. Every row is stored, keyed by email, whether or not that person has an account yet; `unmatched_emails` lists the ones without an account today, so you can tell how much of the import is visible. A person appears once across all sources: the latest import that names them wins. Which unit the Activity center groups people by is decided by the `instance.activity_leaderboard_teams` setting, not by whether an import exists. While the directory is switched off on the instance it answers `409 directory_disabled`.
+         */
+        put: operations["replace_directory_source_api_admin_directory_sources__source__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/discover-and-register": {
         parameters: {
             query?: never;
@@ -19292,6 +19332,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/directory/person": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Directory Person
+         * @description Where one person sits in the company, as the imported directory has it: their unit and the units above it, their manager, their title, and the people who report to them. Without `email` it is your own card. Someone with an account but no directory row answers with `in_directory: false` and empty fields; an email nobody has answers 404. Use it to tell whom to escalate to or who is in the same unit; it says nothing about what anyone may access. While the directory is switched off on the instance it answers `409 directory_disabled`.
+         */
+        get: operations["get_directory_person_api_directory_person_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/directory/unit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Directory Unit
+         * @description One unit of the company: its place in the tree, the units directly below it, how many people sit in it or below it, and the people whose own unit it is. `name` is the unit's name, or its path from the top with ` / ` between the levels (`Engineering / Operations`) when the same name exists in more than one branch; a bare name that matches several branches answers `409 directory_unit_ambiguous` with the paths to choose from. A name that itself contains ` / ` is tried as a literal unit name first. People imported with the unit but no path are listed under the name's only branch; a path lookup lists only the people whose path matches. A name no imported row carries answers 404. It describes the organization; it grants nothing. While the directory is switched off on the instance it answers `409 directory_disabled`.
+         */
+        get: operations["get_directory_unit_api_directory_unit_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/documentation": {
         parameters: {
             query?: never;
@@ -28898,7 +28978,7 @@ export interface paths {
         put?: never;
         /**
          * Create Channel
-         * @description Create a channel with one shared agent and a fixed data scope. The caller becomes its owner. The agent must be runnable by the caller and its owner must allow channels (`403 agent_not_allowed_in_channels`). The scope (data packages, tables, collections) is expanded once into concrete items; every item must be reachable by the caller and the agent, and none may carry a row-level policy or per-document access (`422 scope_item_restricted`).
+         * @description Create a channel with one shared agent and a fixed data scope. The caller becomes its owner. The agent must be runnable by the caller and its owner must allow channels (`403 agent_not_allowed_in_channels`). The scope (data packages, tables, collections) is expanded once into concrete items; every item must be reachable by the caller and the agent, and none may carry a row-level policy or per-document access (`422 scope_item_restricted`). An empty scope is allowed: the agent then uses no table or collection in the channel.
          */
         post: operations["create_channel_api_v1_chat_channels_post"];
         delete?: never;
@@ -31799,24 +31879,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Logout Page
-         * @description Logout CONFIRMATION page (no state change) — issue #1675.
-         *
-         *     The Logout menu item used to be a plain ``GET`` link to ``/login``,
-         *     which neither cleared the ``access_token`` cookie nor ended the session
-         *     — it just LOOKED like sign-out (the app happily reopened on the next
-         *     visit). Ending a session is a mutation, so it cannot happen on a GET
-         *     (security playbook #10, F2); this route only renders a confirm form
-         *     with a double-submit CSRF token. The actual cookie-clear + server-side
-         *     revocation is :func:`logout_submit` (POST) — same GET-confirms /
-         *     POST-mutates shape this codebase already uses for :func:`slack_bind` /
-         *     :func:`slack_bind_confirm`.
-         *
-         *     An already-signed-out visitor has nothing to confirm — straight to
-         *     ``/login``.
-         */
-        get: operations["logout_page_auth_logout_get"];
+        get?: never;
         put?: never;
         /**
          * Logout Submit
@@ -31893,15 +31956,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Password Change Page
-         * @description Self-serve change-password page, linked from the account menu.
-         *
-         *     A forced-to-SSO account renders the same single-sign-on state a
-         *     hash-less account gets, even when it still holds a hash — the password
-         *     door is shut for it, so offering the change form would be a lie.
-         */
-        get: operations["password_change_page_auth_password_change_get"];
+        get?: never;
         put?: never;
         /**
          * Password Change
@@ -31992,26 +32047,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Reset Page
-         * @description Render the reset flow's GET page.
-         *
-         *     With ``email`` + ``token`` (arriving via an emailed reset link) this is
-         *     the 'set new password' form. Without a token it renders the 'enter your
-         *     email' request form — the standalone forgot-password page the login page
-         *     links to. (It used to redirect back to the login page instead, leaving
-         *     the hidden-email POST from the login form as the only way to request a
-         *     reset — which silently submitted an empty address when the user clicked
-         *     Forgot Password before typing their email.)
-         *
-         *     ``reason=must_change`` marks the forced-rotation arrival (see
-         *     ``password_login_web``): the credentials were correct, but the password
-         *     was set by someone else and has to be replaced before a session is
-         *     issued. Without it the page is indistinguishable from "you forgot your
-         *     password", and first-time users reasonably conclude their password was
-         *     rejected.
-         */
-        get: operations["reset_page_auth_password_reset_get"];
+        get?: never;
         put?: never;
         /**
          * Reset Request
@@ -32061,15 +32097,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Setup Page
-         * @description Render the initial 'set password + name' form when arriving via invite link.
-         *
-         *     Note: we render the form based on URL params only, without a DB lookup, so
-         *     the response is identical for valid and invalid email/token combinations
-         *     (anti-enumeration). Token validity is checked at POST /setup/confirm.
-         */
-        get: operations["setup_page_auth_password_setup_get"];
+        get?: never;
         put?: never;
         /**
          * Password Setup
@@ -32739,33 +32767,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/documentation/api": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Documentation Api
-         * @description Render docs/api-reference.md as a logged-in HTML page.
-         *
-         *     The Markdown source lives in docs/ so it's readable on the GitHub mirror;
-         *     the web rendering is the in-product entry point (Admin menu →
-         *     Documentation). Auth is ``get_current_user`` only — the audience is
-         *     "anyone scripting against the API", which is broader than admins.
-         *     Freshness is enforced by tests/test_api_docs_coverage.py, which fails
-         *     CI when a public /api/* route is missing from the document.
-         */
-        get: operations["documentation_api_documentation_api_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/first-time-setup": {
         parameters: {
             query?: never;
@@ -33169,70 +33170,6 @@ export interface paths {
          *     document itself carries no credential, only instructions.
          */
         get: operations["llms_txt_llms_txt_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/login": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Login Page */
-        get: operations["login_page_login_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/login/email": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Login Email Page
-         * @description Email magic link login form.
-         *
-         *     Renders `login_magic_link.html` — the actual magic-link form, whose
-         *     "Send Sign-In Link" button posts to `/auth/email/send-link/web`. This
-         *     route used to render `login_email.html` (the password form, which posts
-         *     to `/auth/password/*`) by mistake: with `auth.providers: [email]`, the
-         *     entire `/auth/password` router 404s, so the wrong template locked out
-         *     the web UI end to end.
-         */
-        get: operations["login_email_page_login_email_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/login/password": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Login Password Page
-         * @description Password login form (email + password).
-         */
-        get: operations["login_password_page_login_password_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -33759,27 +33696,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/news": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * News Page
-         * @description Permalink page for the latest published news. Renders empty-state
-         *     copy when no version is published. Authed-only (same as /home).
-         */
-        get: operations["news_page_news_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/notifications": {
         parameters: {
             query?: never;
@@ -33792,42 +33708,6 @@ export interface paths {
          * @description Redirect the Notifications page's old address to the Inbox, keeping its query.
          */
         get: operations["notifications_redirect_notifications_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/privacy": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Privacy Page
-         * @description What this instance does with data — deliberately UNAUTHENTICATED.
-         *
-         *     Every connector directory asks for a privacy policy URL and fetches it
-         *     without credentials; an unreachable one is an automatic rejection. The
-         *     same content already existed as ``/how-it-works#privacy``, but that route
-         *     requires a signed-in session, so handing out that anchor produced a
-         *     login redirect rather than a policy.
-         *
-         *     Two shapes, one URL. When the operator has published their own policy
-         *     (``instance.privacy_policy_url``) this redirects there, because on a
-         *     self-hosted deployment *they* are the data controller and their document
-         *     is the authoritative one. Otherwise it renders the built-in page, which
-         *     states that plainly and describes only what the software itself does —
-         *     the honest limit of what a vendor can say about someone else's instance.
-         *
-         *     No auth, no DB read: it must answer for a reviewer, a crawler, and a
-         *     logged-out user on an instance whose database is down.
-         */
-        get: operations["privacy_page_privacy_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -33947,37 +33827,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/setup": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Setup Page
-         * @description Setup instructions for the local agent (CLI + Claude Code).
-         *
-         *     Single unified flow for everyone — admin-vs-analyst is no longer a
-         *     layout branch. The marketplace + plugins block appears iff the
-         *     caller has plugin grants in `resource_grants` (resolved inside
-         *     `compute_default_agent_prompt`).
-         *
-         *     When an admin override is saved, the override replaces the
-         *     auto-generated setup_instructions output everywhere (both the
-         *     /setup page display and the dashboard clipboard CTA). When no
-         *     override is set, the live default from
-         *     setup_instructions.resolve_lines() is used.
-         */
-        get: operations["setup_page_setup_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/skills": {
         parameters: {
             query?: never;
@@ -34021,22 +33870,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Slack Bind
-         * @description Render the Slack-identity binding CONFIRMATION page (no state change).
-         *
-         *     Security audit F2: the actual bind used to happen on this GET, gated only by
-         *     a ``SameSite=Lax`` auth cookie — a classic CSRF sink. An attacker who owns a
-         *     Slack identity could DM the bot for a code, then send a logged-in victim
-         *     ``/slack/bind?code=<attacker_code>``; the top-level GET rode the victim's
-         *     cookie and bound the ATTACKER's Slack to the VICTIM's Agnes account
-         *     (cross-user impersonation). This GET now only shows a confirm button that
-         *     POSTs back with a per-request double-submit CSRF token; the redeem lives in
-         *     :func:`slack_bind_confirm`.
-         *
-         *     An unauthenticated visitor is bounced to sign-in and lands back here (``next=``).
-         */
-        get: operations["slack_bind_slack_bind_get"];
+        get?: never;
         put?: never;
         /**
          * Slack Bind Confirm
@@ -34118,29 +33952,6 @@ export interface paths {
          * @description Health check for Jira webhook endpoint. Admin-only: exposes secret presence.
          */
         get: operations["jira_webhook_health_webhooks_jira_health_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/whats-new": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Whats New Page
-         * @description Product changelog of the running build, read from the bundled
-         *     ``CHANGELOG.md`` (``app/whats_new.py``). Any authenticated user. When the
-         *     admin-authored news surface is on, its published version is pinned on top
-         *     so there is one "what's new" destination, not two.
-         */
-        get: operations["whats_new_page_whats_new_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -40422,7 +40233,7 @@ export interface components {
             /** Name */
             name: string;
             /** Scope */
-            scope: components["schemas"]["ChatChannelScopeItemIn"][];
+            scope?: components["schemas"]["ChatChannelScopeItemIn"][];
         };
         /** ChatChannelCreateThreadBody */
         ChatChannelCreateThreadBody: {
@@ -45402,6 +45213,175 @@ export interface components {
             unavailable_count: number;
         };
         /**
+         * DirectoryImport
+         * @description Every person one source knows. It replaces what an earlier import from the same source stored.
+         */
+        DirectoryImport: {
+            /**
+             * Generated At
+             * Format: date-time
+             * @description When the source produced the rows.
+             */
+            generated_at: string;
+            /** Rows */
+            rows: components["schemas"]["DirectoryRowIn"][];
+        };
+        /** DirectoryImportResult */
+        DirectoryImportResult: {
+            /**
+             * Generated At
+             * Format: date-time
+             */
+            generated_at: string;
+            /**
+             * Imported At
+             * Format: date-time
+             */
+            imported_at: string;
+            /** Imported By */
+            imported_by: string | null;
+            /** Matched Count */
+            matched_count: number;
+            /** Row Count */
+            row_count: number;
+            /** Source */
+            source: string;
+            /** Unmatched Count */
+            unmatched_count: number;
+            /** Unmatched Emails */
+            unmatched_emails: string[];
+        };
+        /** DirectoryPerson */
+        DirectoryPerson: {
+            /** Email */
+            email: string;
+            /**
+             * In Directory
+             * @description Whether an imported source knows this person.
+             */
+            in_directory: boolean;
+            manager?: components["schemas"]["DirectoryPersonCard"] | null;
+            /** Manager Email */
+            manager_email?: string | null;
+            /** Name */
+            name?: string | null;
+            /**
+             * Reports
+             * @description The people whose manager this person is.
+             */
+            reports?: components["schemas"]["DirectoryPersonCard"][];
+            /** Source */
+            source?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Unit */
+            unit?: string | null;
+            /**
+             * Unit Path
+             * @description The units from the top of the company down to the person's own.
+             */
+            unit_path?: string[] | null;
+            /** Updated At */
+            updated_at?: string | null;
+            /** User Id */
+            user_id?: string | null;
+        };
+        /** DirectoryPersonCard */
+        DirectoryPersonCard: {
+            /** Email */
+            email: string;
+            /**
+             * In Directory
+             * @description Whether an imported source knows this person.
+             */
+            in_directory: boolean;
+            /** Manager Email */
+            manager_email?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Source */
+            source?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Unit */
+            unit?: string | null;
+            /**
+             * Unit Path
+             * @description The units from the top of the company down to the person's own.
+             */
+            unit_path?: string[] | null;
+            /** Updated At */
+            updated_at?: string | null;
+            /** User Id */
+            user_id?: string | null;
+        };
+        /**
+         * DirectoryRowIn
+         * @description One person as the directory has them. `unit_path` lists the units from the top of the company down to the person's own unit; `unit` alone names just that unit.
+         */
+        DirectoryRowIn: {
+            /** Email */
+            email: string;
+            /** Manager Email */
+            manager_email?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Unit */
+            unit?: string | null;
+            /** Unit Path */
+            unit_path?: string[] | null;
+        };
+        /** DirectorySource */
+        DirectorySource: {
+            /**
+             * Generated At
+             * Format: date-time
+             */
+            generated_at: string;
+            /**
+             * Imported At
+             * Format: date-time
+             */
+            imported_at: string;
+            /** Imported By */
+            imported_by: string | null;
+            /** Matched Count */
+            matched_count: number;
+            /** Row Count */
+            row_count: number;
+            /** Source */
+            source: string;
+            /** Unmatched Count */
+            unmatched_count: number;
+        };
+        /** DirectorySources */
+        DirectorySources: {
+            /** Sources */
+            sources: components["schemas"]["DirectorySource"][];
+        };
+        /** DirectoryUnit */
+        DirectoryUnit: {
+            /**
+             * Member Count
+             * @description Everyone in this unit or below it.
+             */
+            member_count: number;
+            /**
+             * Members
+             * @description The people whose own unit this is.
+             */
+            members: components["schemas"]["DirectoryPersonCard"][];
+            /**
+             * Sub Units
+             * @description The units directly below this one, from the paths of its members.
+             */
+            sub_units: string[];
+            /** Unit */
+            unit: string;
+            /** Unit Path */
+            unit_path: string[];
+        };
+        /**
          * DisablePluginRequest
          * @description Optional body of the disable endpoint.
          *
@@ -49625,8 +49605,6 @@ export interface components {
         LeaderboardTeam: {
             /** Active Members */
             active_members: number;
-            /** Avg Active Days */
-            avg_active_days: number;
             /** Display Name */
             display_name: string;
             /** Initials */
@@ -49637,6 +49615,8 @@ export interface components {
             name: string;
             /** Participation Pct */
             participation_pct: number;
+            /** Tokens */
+            tokens: number;
         };
         /**
          * LeaseGrant
@@ -57398,6 +57378,21 @@ export interface components {
             /** Ws Url */
             ws_url: string;
         };
+        /** RejectionDoc */
+        RejectionDoc: {
+            /** Collection */
+            collection?: string | null;
+            /** Name */
+            name?: string | null;
+        };
+        /** RejectionRow */
+        RejectionRow: {
+            doc?: components["schemas"]["RejectionDoc"] | null;
+            /** Doc Id */
+            doc_id?: string | null;
+            /** Reason */
+            reason?: string | null;
+        };
         /** RelatedAdd */
         RelatedAdd: {
             /**
@@ -61402,6 +61397,33 @@ export interface components {
              */
             title: string;
         };
+        /** SourceCertificate */
+        SourceCertificate: {
+            /** Auth Method */
+            auth_method?: string | null;
+            /** Env Name */
+            env_name?: string | null;
+            /** Error */
+            error?: string | null;
+            /** Expires In Days */
+            expires_in_days?: number | null;
+            /** Metadata Reason */
+            metadata_reason?: string | null;
+            /** Not After */
+            not_after?: string | null;
+            /** Origin */
+            origin?: string | null;
+            /** Set At */
+            set_at?: string | null;
+            /** Status */
+            status?: string | null;
+            /** Subject */
+            subject?: string | null;
+            /** Thumbprint Sha1 Hex */
+            thumbprint_sha1_hex?: string | null;
+            /** Thumbprint X5T */
+            thumbprint_x5t?: string | null;
+        };
         /**
          * SourceClaim
          * @description One line of an answer's ``sources`` block, checked against the turn's tool activity.
@@ -61561,6 +61583,7 @@ export interface components {
          * @description SharePoint status inputs; the full cell stays on ``/source-pipelines``.
          */
         SourceFileCell: {
+            certificate?: components["schemas"]["SourceCertificate"] | null;
             /** Certificate Status */
             certificate_status: string | null;
             /** Collections No Group */
@@ -61601,6 +61624,7 @@ export interface components {
              * @default 0
              */
             groups_matched: number;
+            last_run?: components["schemas"]["SourceLastRun"] | null;
             /** Next Run At */
             next_run_at?: string | null;
         };
@@ -61618,6 +61642,33 @@ export interface components {
              * @enum {string}
              */
             to: "metric_owner" | "admins";
+        };
+        /** SourceLastRun */
+        SourceLastRun: {
+            /** Created At */
+            created_at?: string | null;
+            /**
+             * Deferred
+             * @default []
+             */
+            deferred: components["schemas"]["RejectionRow"][];
+            /** Id */
+            id?: string | null;
+            /**
+             * Protocol Errors
+             * @default []
+             */
+            protocol_errors: components["schemas"]["RejectionRow"][];
+            /**
+             * Rejected Quotes
+             * @default []
+             */
+            rejected_quotes: components["schemas"]["RejectionRow"][];
+            /**
+             * Source Urls Rejected
+             * @default []
+             */
+            source_urls_rejected: components["schemas"]["RejectionRow"][];
         };
         /**
          * SourceNextStep
@@ -72781,6 +72832,103 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ImportExamplesResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_directory_sources_api_admin_directory_sources_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectorySources"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    replace_directory_source_api_admin_directory_sources__source__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                /** @description Name of the directory the rows come from, such as `hr` or `workspace`. */
+                source: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DirectoryImport"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectoryImportResult"];
                 };
             };
             /** @description Not authenticated */
@@ -105106,6 +105254,102 @@ export interface operations {
             };
         };
     };
+    get_directory_person_api_directory_person_get: {
+        parameters: {
+            query?: {
+                /** @description Whose card; your own when left out. */
+                email?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectoryPerson"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_directory_unit_api_directory_unit_get: {
+        parameters: {
+            query: {
+                /** @description The unit's name as the directory spells it, or its path with ` / ` between the levels. */
+                name: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectoryUnit"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_documentation_api_documentation_get: {
         parameters: {
             query?: {
@@ -132060,37 +132304,6 @@ export interface operations {
             };
         };
     };
-    logout_page_auth_logout_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     logout_submit_auth_logout_post: {
         parameters: {
             query?: never;
@@ -132162,37 +132375,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
-                };
-            };
-        };
-    };
-    password_change_page_auth_password_change_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -132298,39 +132480,6 @@ export interface operations {
             };
         };
     };
-    reset_page_auth_password_reset_get: {
-        parameters: {
-            query?: {
-                email?: string;
-                token?: string;
-                reason?: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     reset_request_auth_password_reset_post: {
         parameters: {
             query?: never;
@@ -132384,38 +132533,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    setup_page_auth_password_setup_get: {
-        parameters: {
-            query?: {
-                email?: string;
-                token?: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
                 };
             };
             /** @description Validation Error */
@@ -133322,37 +133439,6 @@ export interface operations {
             };
         };
     };
-    documentation_api_documentation_api_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     setup_wizard_first_time_setup_get: {
         parameters: {
             query?: never;
@@ -133834,66 +133920,6 @@ export interface operations {
                 };
                 content: {
                     "text/plain": string;
-                };
-            };
-        };
-    };
-    login_page_login_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-        };
-    };
-    login_email_page_login_email_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-        };
-    };
-    login_password_page_login_password_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
                 };
             };
         };
@@ -134594,37 +134620,6 @@ export interface operations {
             };
         };
     };
-    news_page_news_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     notifications_redirect_notifications_get: {
         parameters: {
             query?: never;
@@ -134652,26 +134647,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    privacy_page_privacy_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
                 };
             };
         };
@@ -134814,73 +134789,9 @@ export interface operations {
             };
         };
     };
-    setup_page_setup_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     skills_page_skills_get: {
         parameters: {
             query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    slack_bind_slack_bind_get: {
-        parameters: {
-            query?: {
-                code?: string;
-            };
             header?: {
                 authorization?: string | null;
             };
@@ -135015,39 +134926,6 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    whats_new_page_whats_new_get: {
-        parameters: {
-            query?: {
-                page?: number;
-            };
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
                 };
             };
             /** @description Validation Error */
