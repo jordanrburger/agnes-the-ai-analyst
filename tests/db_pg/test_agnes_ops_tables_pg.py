@@ -100,11 +100,31 @@ def _call(*, user_id: str, purpose: str = "chat_turn", status: str = "ok", error
     return record.to_row()
 
 
-def _maintainer_token() -> str:
-    users_repo().create_service_account(id="ops-bot", email="ops-bot@service.local", name="Ops bot")
+def _maintainer(app, kind: str = "service") -> tuple[str, str]:
     group = user_groups_repo().get_by_name(MAINTAINER_GROUP)
+    if kind == "human":
+        user_group_members_repo().add_member("analyst1", group["id"], source="admin", added_by="test")
+        return app["analyst_token"], "analyst1"
+    users_repo().create_service_account(id="ops-bot", email="ops-bot@service.local", name="Ops bot")
     user_group_members_repo().add_member("ops-bot", group["id"], source="admin", added_by="test")
-    return mint_pat("ops-bot", "ops-bot@service.local", CreateTokenRequest(name="ops")).token
+    return mint_pat("ops-bot", "ops-bot@service.local", CreateTokenRequest(name="ops")).token, "ops-bot"
+
+
+def _maintainer_token(app=None, kind: str = "service") -> str:
+    return _maintainer(app, kind)[0]
+
+
+def _grant_usage_package_to(user_id: str) -> None:
+    group = user_groups_repo().create(name="usage-readers", description="test", created_by="test")
+    user_group_members_repo().add_member(user_id, group["id"], source="admin", added_by="test")
+    usage = data_packages_repo().get_by_slug(USAGE_PACKAGE_SLUG)
+    resource_grants_repo().create(
+        group_id=group["id"],
+        resource_type="data_package",
+        resource_id=usage["id"],
+        assigned_by="test",
+        requirement="required",
+    )
 
 
 def test_maintainer_service_account_reads_aggregates_only(seeded_app_both, switch_on):
@@ -119,7 +139,7 @@ def test_maintainer_service_account_reads_aggregates_only(seeded_app_both, switc
             *[_call(user_id="analyst1", purpose=p) for p in personal_purposes],
         ]
     )
-    token = _maintainer_token()
+    token = _maintainer_token(seeded_app_both)
 
     resp = _query(
         seeded_app_both,
@@ -148,10 +168,11 @@ def test_maintainer_service_account_reads_aggregates_only(seeded_app_both, switc
     assert summary["rows"][0][0] > summary["rows"][0][1]
 
 
-def test_maintainer_cannot_read_per_user_tables(seeded_app_both, switch_on):
+@pytest.mark.parametrize("kind", ["service", "human"])
+def test_maintainer_cannot_read_per_user_tables(seeded_app_both, switch_on, kind):
     _boot()
     llm_calls_repo().insert_batch([_call(user_id="analyst1")])
-    token = _maintainer_token()
+    token = _maintainer_token(seeded_app_both, kind)
 
     resp = _query(seeded_app_both, token, "SELECT COUNT(*) FROM agnes_llm_calls")
 
@@ -159,13 +180,32 @@ def test_maintainer_cannot_read_per_user_tables(seeded_app_both, switch_on):
     assert USAGE_PACKAGE_SLUG in resp.json()["detail"]
 
 
-def test_non_member_is_refused_and_told_how_to_get_access(seeded_app_both, switch_on):
+@pytest.mark.parametrize("kind", ["service", "human"])
+def test_maintainer_with_the_usage_package_still_sees_only_own_rows(seeded_app_both, switch_on, kind):
     _boot()
+    llm_calls_repo().insert_batch([_call(user_id="analyst1"), _call(user_id="admin1"), _call(user_id="admin1")])
+    token, user_id = _maintainer(seeded_app_both, kind)
+    _grant_usage_package_to(user_id)
 
-    resp = _query(seeded_app_both, seeded_app_both["analyst_token"], f"SELECT COUNT(*) FROM {LLM_DAILY}")
+    resp = _query(seeded_app_both, token, "SELECT COUNT(*) FROM agnes_llm_calls")
 
-    assert resp.status_code == 403, resp.text
-    assert MAINTAINER_GROUP in resp.json()["detail"]
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["rows"] == [[1 if kind == "human" else 0]]
+
+
+@pytest.mark.parametrize("kind", ["service", "human"])
+def test_non_member_is_refused_and_told_how_to_get_access(seeded_app_both, switch_on, kind):
+    _boot()
+    if kind == "service":
+        users_repo().create_service_account(id="other-bot", email="other-bot@service.local", name="Other bot")
+        token = mint_pat("other-bot", "other-bot@service.local", CreateTokenRequest(name="other")).token
+    else:
+        token = seeded_app_both["analyst_token"]
+
+    for table in (t for t in INTERNAL_TABLES if is_aggregate_table(t.registry_id)):
+        resp = _query(seeded_app_both, token, f"SELECT COUNT(*) FROM {table.registry_id}")
+        assert resp.status_code == 403, (table.registry_id, resp.text)
+        assert MAINTAINER_GROUP in resp.json()["detail"]
 
 
 def test_no_ops_view_has_a_per_user_or_text_column(seeded_app_both, switch_on):
@@ -187,9 +227,10 @@ def test_no_ops_view_has_a_per_user_or_text_column(seeded_app_both, switch_on):
             assert not columns & FORBIDDEN_COLUMNS, table.registry_id
 
 
-def test_maintainer_service_account_reads_every_ops_table(seeded_app_both, switch_on):
+@pytest.mark.parametrize("kind", ["service", "human"])
+def test_maintainer_reads_every_ops_table(seeded_app_both, switch_on, kind):
     _boot()
-    token = _maintainer_token()
+    token = _maintainer_token(seeded_app_both, kind)
 
     for table in (t for t in INTERNAL_TABLES if is_aggregate_table(t.registry_id)):
         resp = _query(seeded_app_both, token, f"SELECT * FROM {table.registry_id}")
@@ -216,7 +257,7 @@ def test_per_row_views_never_carry_free_text_or_personal_calls(seeded_app_both, 
                 "('a2', now(), 'analyst1', 'table.read', 'table:orders', 'denied', 'corr-2')"
             )
         )
-    token = _maintainer_token()
+    token = _maintainer_token(seeded_app_both)
 
     errors = _query(seeded_app_both, token, "SELECT error_type FROM agnes_ops_llm_errors_recent ORDER BY 1").json()
     calls = _query(seeded_app_both, token, "SELECT purpose FROM agnes_ops_llm_calls_recent").json()
@@ -262,7 +303,7 @@ def test_memory_views_show_organisation_memory_only(seeded_app_both, switch_on):
                 "('rev-own', 'item-own', 1, 'mine', 'mine', 'user:analyst1', 'prop-own')"
             )
         )
-    token = _maintainer_token()
+    token = _maintainer_token(seeded_app_both)
 
     signals = _query(seeded_app_both, token, "SELECT id FROM agnes_ops_signals_recent").json()
     counts = _query(seeded_app_both, token, "SELECT SUM(n) FROM agnes_ops_signal_counts").json()
