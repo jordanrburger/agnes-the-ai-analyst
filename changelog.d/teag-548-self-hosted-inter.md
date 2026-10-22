@@ -8,3 +8,7 @@
   pages and documents Gravatar as an external browser dependency: which pages
   request avatars from `secure.gravatar.com`, that each request carries a hash
   of the person's email, and what blocking the host changes. (TEAG-548)
+- **"See people" on a group share request works on the Access page.** On
+  `/admin/access` the review panel crashed when an admin expanded the group's
+  members, because the members list read the SPA router, which that page does
+  not have; it now gets its API client from the panel. (TEAG-548)
