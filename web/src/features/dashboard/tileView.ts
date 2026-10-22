@@ -1,0 +1,246 @@
+import type { components } from '../../api/schema'
+import type { MetricChange, MetricTileState } from '../../patterns'
+
+export type QueryResult = components['schemas']['ArtifactQueryResult']
+
+type Row = Record<string, unknown>
+
+const CURRENCIES = new Set([
+  'EUR',
+  'USD',
+  'GBP',
+  'CZK',
+  'CHF',
+  'PLN',
+  'SEK',
+  'NOK',
+  'DKK',
+  'JPY',
+  'CAD',
+  'AUD',
+])
+const STALE_AFTER_SECONDS = 48 * 60 * 60
+const TITLE_MAX = 40
+
+const columnName = (column: unknown): string =>
+  typeof column === 'string'
+    ? column
+    : column && typeof column === 'object' && 'name' in column
+      ? String((column as { name: unknown }).name)
+      : String(column)
+
+export function rowsOf(result: Pick<QueryResult, 'columns' | 'rows'>): Row[] {
+  const names = result.columns.map(columnName)
+  return result.rows.map((row) => {
+    if (Array.isArray(row)) return Object.fromEntries(names.map((name, i) => [name, row[i]]))
+    return row && typeof row === 'object' ? (row as Row) : {}
+  })
+}
+
+const asNumber = (value: unknown): number | null => {
+  if (typeof value === 'number' && Number.isFinite(value)) return value
+  if (typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value)))
+    return Number(value)
+  return null
+}
+
+const asText = (value: unknown): string | null =>
+  typeof value === 'string' && value.trim() ? value.trim() : null
+
+function valueOf(row: Row): number | null {
+  const named = asNumber(row.value)
+  if (named !== null) return named
+  for (const [key, cell] of Object.entries(row)) {
+    if (['previous', 'target', 'period'].includes(key)) continue
+    const n = asNumber(cell)
+    if (n !== null) return n
+  }
+  return null
+}
+
+export function formatValue(value: number, unit: string | null): string {
+  const upper = unit?.toUpperCase() ?? ''
+  if (CURRENCIES.has(upper))
+    return new Intl.NumberFormat('en', {
+      style: 'currency',
+      currency: upper,
+      notation: Math.abs(value) >= 10_000 ? 'compact' : 'standard',
+      maximumFractionDigits: Math.abs(value) >= 10_000 ? 2 : 0,
+    }).format(value)
+  if (unit === '%') return `${value.toFixed(Math.abs(value) < 10 ? 1 : 0)}%`
+  return new Intl.NumberFormat('en', {
+    notation: Math.abs(value) >= 100_000 ? 'compact' : 'standard',
+    maximumFractionDigits: Math.abs(value) >= 100_000 ? 2 : Number.isInteger(value) ? 0 : 1,
+  }).format(value)
+}
+
+function percent(value: number, base: number): string {
+  const pct = Math.abs(((value - base) / Math.abs(base)) * 100)
+  return `${pct.toFixed(pct < 10 ? 1 : 0)}%`
+}
+
+export function changeOf(
+  value: number,
+  compare: {
+    previous: number | null
+    target: number | null
+    good: string | null
+    unit: string | null
+    series: boolean
+  },
+): MetricChange | undefined {
+  const base = compare.target ?? compare.previous
+  if (base === null) return undefined
+  const movement = value > base ? 'up' : value < base ? 'down' : 'flat'
+  const tone =
+    movement === 'flat' || (compare.good !== 'up' && compare.good !== 'down')
+      ? 'neutral'
+      : movement === compare.good
+        ? 'good'
+        : 'bad'
+  if (compare.target !== null) {
+    if (base === 0) return { movement, tone, text: 'Target is zero' }
+    const word = movement === 'up' ? 'over' : movement === 'down' ? 'under' : 'on'
+    return {
+      movement,
+      tone,
+      text: movement === 'flat' ? 'On target' : `${percent(value, base)} ${word} target`,
+    }
+  }
+  const against = compare.series ? 'vs previous period' : 'vs previous'
+  if (base === 0) {
+    const diff = value - base
+    return {
+      movement,
+      tone,
+      text: `${diff > 0 ? '+' : ''}${formatValue(diff, compare.unit)} ${against}`,
+    }
+  }
+  return {
+    movement,
+    tone,
+    text: movement === 'flat' ? `No change ${against}` : `${percent(value, base)} ${against}`,
+  }
+}
+
+export interface TileView {
+  state: MetricTileState
+  stale: boolean
+}
+
+export function tileView(result: QueryResult): TileView {
+  const stale = (result.stale_seconds ?? 0) > STALE_AFTER_SECONDS
+  if (result.error)
+    return {
+      stale,
+      state: {
+        kind: 'unavailable',
+        title: 'This number couldn’t be loaded',
+        message: result.error,
+      },
+    }
+  const rows = rowsOf(result)
+  const series = rows.length > 1 && rows.every((row) => 'period' in row)
+  const current = series ? rows[rows.length - 1] : rows[0]
+  const value = current ? valueOf(current) : null
+  if (!current || value === null)
+    return {
+      stale,
+      state: {
+        kind: 'unavailable',
+        title: 'No number to show',
+        message: 'The query returned no numeric value.',
+      },
+    }
+  const unit = asText(current.unit)
+  const previous = series ? valueOf(rows[rows.length - 2]!) : asNumber(current.previous)
+  const change = changeOf(value, {
+    previous,
+    target: series ? null : asNumber(current.target),
+    good: asText(current.good),
+    unit,
+    series,
+  })
+  const spark = series ? rows.map(valueOf).filter((v): v is number => v !== null) : undefined
+  return {
+    stale,
+    state: {
+      kind: 'ready',
+      value: formatValue(value, unit),
+      count: {
+        to: value,
+        format: (n: number) => formatValue(Number.isInteger(value) ? Math.round(n) : n, unit),
+      },
+      change,
+      spark,
+      note: asText(current.note) ?? undefined,
+    },
+  }
+}
+
+export function tileLabel(queryName: string, description: string | null | undefined): string {
+  const short = description?.trim()
+  if (short && short.length <= TITLE_MAX) return short
+  const words = queryName.replace(/_/g, ' ').trim()
+  return words.charAt(0).toUpperCase() + words.slice(1)
+}
+
+export interface TileBlocked {
+  title: string
+  message: string
+}
+
+const BLOCKED: Record<string, TileBlocked> = {
+  code_review_needs_admin: {
+    title: 'Waiting for an admin to approve this artifact',
+    message: 'Its numbers show once an admin approves the latest version.',
+  },
+  code_review_pending: {
+    title: 'Waiting for the security check',
+    message: 'Its numbers show once the automatic check of the latest version passes.',
+  },
+  code_review_error: {
+    title: 'Waiting for the security check',
+    message: 'The check could not finish. The artifact’s owner can run it again.',
+  },
+  code_review_flagged: {
+    title: 'Held by the security check',
+    message: 'The check flagged the latest version, and the artifact’s owner has been told why.',
+  },
+  audience_exceeded: {
+    title: 'Not available to you yet',
+    message:
+      'The account that fetches this artifact’s data is not allowed to show it to you. Its owner or an admin can fix that.',
+  },
+}
+
+const COULD_NOT_LOAD: TileBlocked = {
+  title: 'This number couldn’t be loaded',
+  message: 'Open the artifact to see what went wrong.',
+}
+
+export function tileBlocked(code: string | undefined): TileBlocked {
+  return (code && BLOCKED[code]) || COULD_NOT_LOAD
+}
+
+const APPROVAL_CODES = new Set([
+  'code_review_needs_admin',
+  'code_review_pending',
+  'code_review_flagged',
+  'code_review_error',
+])
+
+export function waitsForApproval(code: string | undefined): boolean {
+  return !!code && APPROVAL_CODES.has(code)
+}
+
+export function waitingTitle(count: number): string {
+  return count === 1
+    ? '1 number is waiting for approval'
+    : `${count} numbers are waiting for approval`
+}
+
+export function reviewHref(artifactIds: string[]): string {
+  const unique = [...new Set(artifactIds)]
+  return unique.length === 1 ? `/artifacts/${encodeURIComponent(unique[0]!)}` : '/artifacts'
+}

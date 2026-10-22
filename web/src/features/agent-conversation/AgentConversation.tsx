@@ -6,6 +6,7 @@ import { agentSchedulesApi } from '../agent-schedules/api'
 import { agentsListApi } from '../agents-list/api'
 import { copyMadeWords } from '../agents-list/model'
 import { SaveTemplateDialog, saveTemplateProblem } from '../agents-list/SaveTemplateDialog'
+import { useAgentLook } from '../agents-list/AgentLookDialog'
 import { ConfirmAction } from '../../patterns'
 import { flashToast, toast } from '../../patterns/toast'
 import { ShareDialog } from '../share-dialog/ShareDialog'
@@ -18,12 +19,14 @@ import {
   CONVERSATION_EVENT,
   DELETE_MESSAGE,
   DUPLICATE_MESSAGE,
+  HEADER_SHOWN_MESSAGE,
   LIST_SHOWN_MESSAGE,
   PANEL_FOCUS_MESSAGE,
   PANEL_MESSAGE,
   PANEL_READY_MESSAGE,
   PANEL_STATE_MESSAGE,
   SAVE_TEMPLATE_MESSAGE,
+  LOOK_MESSAGE,
   SESSION_MESSAGE,
   SHARE_MESSAGE,
   tellParent,
@@ -63,6 +66,7 @@ export function AgentConversation({ api, brand = 'Agnes' }: { api: ApiClient; br
   const [contextOverdue, setContextOverdue] = useState(false)
   const client = useMemo(() => agentsListApi(api), [api])
   const scheduleClient = useMemo(() => agentSchedulesApi(api), [api])
+  const { openLook, lookDialog } = useAgentLook(client, brand)
 
   useEffect(() => {
     const onEvent = (e: Event) => setDetail(asConversationDetail((e as CustomEvent).detail))
@@ -177,6 +181,10 @@ export function AgentConversation({ api, brand = 'Agnes' }: { api: ApiClient; br
   useEffect(() => {
     window.dispatchEvent(new CustomEvent('agnes:agent-conversation-ready'))
   }, [])
+  const shownAgent = headerSlot && agent ? agent.id : null
+  useEffect(() => {
+    if (shownAgent) tellParent({ type: HEADER_SHOWN_MESSAGE, agentId: shownAgent })
+  }, [shownAgent])
   if (!detail || !agent) return null
   const schedules =
     forwarded?.schedules ?? (schedulesQuery.data?.data ?? []).filter((s) => s.agent_id === agent.id)
@@ -221,6 +229,13 @@ export function AgentConversation({ api, brand = 'Agnes' }: { api: ApiClient; br
               onTogglePanel={
                 !embedded ? undefined : () => tellParent({ type: PANEL_MESSAGE, open: 'toggle' })
               }
+              onChangeLook={() => {
+                if (embedded) {
+                  if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+                  window.parent.focus()
+                  tellParent({ type: LOOK_MESSAGE, agentId: agent.id })
+                } else openLook(agent)
+              }}
             />,
             headerSlot,
           )
@@ -238,6 +253,7 @@ export function AgentConversation({ api, brand = 'Agnes' }: { api: ApiClient; br
           onConfirm={() => remove.mutate({ id: agent.id, name: agent.name })}
         />
       ) : null}
+      {!embedded ? lookDialog : null}
       {!embedded ? (
         <SaveTemplateDialog
           open={templating}

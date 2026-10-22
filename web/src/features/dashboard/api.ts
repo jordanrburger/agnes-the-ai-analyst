@@ -1,0 +1,99 @@
+import type { ApiClient } from '../../api/client'
+import { unwrap } from '../../api/errors'
+import type { components } from '../../api/schema'
+import type { ScheduleRow } from '../agent-schedules/types'
+import type { AgentIndexRow } from '../agents-list/model'
+import type { ConnectionSource } from '../my-connections/api'
+
+export type Suggestion = components['schemas']['Suggestion']
+export type HomePin = components['schemas']['HomePin']
+export type HomePinList = components['schemas']['HomePinList']
+export type TileCandidate = components['schemas']['TileCandidate']
+export type TileData = components['schemas']['ArtifactQueryResult']
+export type ScheduleRun = components['schemas']['ScheduleRunOut']
+export type InboxItem = components['schemas']['NotificationItem']
+export type AdminSignal = components['schemas']['DashboardSignal']
+
+export type CatalogTable = components['schemas']['CatalogTablesResponse']['tables'][number]
+export type ArtifactRow = components['schemas']['ArtifactListItem']
+
+export const PINS_KEY = ['home-dashboard', 'pins'] as const
+const RECENT_ARTIFACTS = 4
+export const UPDATES_FETCH = 50
+
+export interface AgentResult {
+  run: ScheduleRun
+  schedule: ScheduleRow
+}
+
+export type Loaded<T> = T | null | undefined
+
+export interface HomeSummary {
+  agents: Loaded<AgentIndexRow[]>
+  schedules: Loaded<ScheduleRow[]>
+  connections: Loaded<ConnectionSource[]>
+  inbox?: Loaded<InboxItem[]>
+  signals?: Loaded<AdminSignal[]>
+}
+
+const retryOnce = <T>(request: () => Promise<T>): Promise<T> => request().catch(() => request())
+
+export function homeDashboardApi(api: ApiClient) {
+  return {
+    agents: async (): Promise<AgentIndexRow[]> =>
+      (await retryOnce(() => unwrap(api.GET('/api/v1/agents/index')))).agents,
+    schedules: async (): Promise<ScheduleRow[]> =>
+      (
+        await retryOnce(() =>
+          unwrap(
+            api.GET('/api/v1/agent-schedules', {
+              params: { query: { include_last_success: true } },
+            }),
+          ),
+        )
+      ).data,
+    connections: async (): Promise<ConnectionSource[]> =>
+      (await retryOnce(() => unwrap(api.GET('/api/me/connections', { params: { query: {} } }))))
+        .sources,
+    updates: async (): Promise<InboxItem[]> =>
+      (
+        await unwrap(
+          api.GET('/api/notifications', {
+            params: { query: { section: 'updates', unread: true, limit: UPDATES_FETCH } },
+          }),
+        )
+      ).items,
+    signals: async (): Promise<AdminSignal[]> =>
+      (await unwrap(api.GET('/api/admin/dashboard/signals'))).signals,
+    pins: (): Promise<HomePinList> =>
+      unwrap(api.GET('/api/me/home/pins', { params: { query: { with_values: true } } })),
+    pin: (artifactId: string, queryName: string): Promise<HomePin> =>
+      unwrap(
+        api.POST('/api/me/home/pins', { body: { artifact_id: artifactId, query_name: queryName } }),
+      ),
+    unpin: (pinId: string) =>
+      unwrap(api.DELETE('/api/me/home/pins/{pin_id}', { params: { path: { pin_id: pinId } } })),
+    reorder: (ids: string[]): Promise<HomePinList> =>
+      unwrap(api.PUT('/api/me/home/pins/order', { body: { ids } })),
+    candidates: async (): Promise<TileCandidate[]> =>
+      (await unwrap(api.GET('/api/me/home/tile-candidates'))).candidates,
+    tileData: (artifactId: string, name: string): Promise<TileData> =>
+      unwrap(
+        api.GET('/api/artifacts/{artifact_id}/data/{name}', {
+          params: { path: { artifact_id: artifactId, name } },
+        }),
+      ),
+    suggestions: async (): Promise<Suggestion[]> =>
+      (await unwrap(api.GET('/api/chat/suggestions'))).items,
+    tables: async (): Promise<CatalogTable[]> =>
+      (await unwrap(api.GET('/api/catalog/tables'))).tables,
+    recentArtifacts: async (): Promise<ArtifactRow[]> =>
+      (
+        await unwrap(
+          api.GET('/api/artifacts', {
+            params: { query: { view: 'mine', sort: 'updated', limit: RECENT_ARTIFACTS } },
+          }),
+        )
+      ).data,
+  }
+}

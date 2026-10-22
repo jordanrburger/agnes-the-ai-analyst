@@ -1,10 +1,14 @@
 import { Badge, Button, FormGroup, Label, Tooltip } from '@keboola/design'
 import { ExternalLink, X } from '@keboola/design/icons'
 import { useEffect, useState, type MouseEvent } from 'react'
-import { IndexBody, matchesAllTerms, SidePanel, StateView } from '../../patterns'
+import { IndexBody, matchesAllTerms, SidePanel, StateView, StatusMark } from '../../patterns'
 import { AgentPrompt } from './AgentPrompt'
 import { T } from './styles'
 import { dateText } from './columns'
+import { readableName } from '../library/ask'
+
+const ownerOf = (row: Pick<DesignSystemRow, 'owner_name' | 'owner_email'>) =>
+  row.owner_name || (row.owner_email ? readableName(row.owner_email) : '')
 
 export interface DesignSystemRow {
   id: string
@@ -12,6 +16,7 @@ export interface DesignSystemRow {
   name?: string | null
   description?: string | null
   owner_email?: string | null
+  owner_name?: string | null
   guide_url?: string | null
   head_version?: number | null
   forked_from?: Record<string, unknown> | null
@@ -143,7 +148,7 @@ function VersionCell({ row }: { row: DesignSystemRow }) {
       {row.head_version ? (
         <Badge color="gray-inverse">v{row.head_version}</Badge>
       ) : (
-        <Badge color="amber-inverse">No version yet</Badge>
+        <StatusMark tone="draft" label="No version yet" />
       )}
       {row.forked_from && <Badge color="gray-inverse">Forked</Badge>}
     </span>
@@ -245,7 +250,7 @@ export function DesignSystemCard({
       )}
       <span className="tw:mt-auto tw:truncate tw:text-xs" style={{ color: T.textMuted }}>
         <span title={title}>Updated {label}</span>
-        {row.owner_email && ` · ${row.owner_email}`}
+        {ownerOf(row) && ` · ${ownerOf(row)}`}
       </span>
     </div>
   )
@@ -410,11 +415,15 @@ export function DesignSystemDetails({
         <dd className="tw:font-mono" style={{ color: T.text, margin: 0 }}>
           {row.slug}
         </dd>
-        {row.owner_email && (
+        {ownerOf(row) && (
           <>
             <dt style={{ color: T.textMuted }}>Owner</dt>
-            <dd className="tw:truncate" style={{ color: T.text, margin: 0 }}>
-              {row.owner_email}
+            <dd
+              className="tw:truncate"
+              style={{ color: T.text, margin: 0 }}
+              title={row.owner_email ?? undefined}
+            >
+              {ownerOf(row)}
             </dd>
           </>
         )}

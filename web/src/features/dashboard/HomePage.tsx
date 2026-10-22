@@ -1,0 +1,223 @@
+import { Button } from '@keboola/design'
+import { Fragment, type ReactNode } from 'react'
+import { useQuery, type UseQueryResult } from '@tanstack/react-query'
+import {
+  AppLink,
+  LandingBoard,
+  LandingCard,
+  LandingEmpty,
+  LandingPickup,
+  LandingSection,
+  ListRow,
+  StateView,
+  Timestamp,
+} from '../../patterns'
+import { PINS_KEY, UPDATES_FETCH, type HomeSummary, type homeDashboardApi } from './api'
+import { authorizeHref } from '../my-connections/ConnectionCard'
+import type { ConnectionSource } from '../my-connections/api'
+import { toolHref } from '../my-connections/toolCard'
+import { NeedsYouCard, TodayCard } from './YourDay'
+import { connectionGroup, type DayGroup } from './dayModel'
+import { useNeedsYou } from './needsYouSource'
+import type { ApiClient } from '../../api/client'
+import { agentResults, newForYou, pickupItems, seesNoData, todayRuns } from './model'
+import { InboxMark } from '../notifications/InboxMark'
+import { CustomizeLink } from './HomeCustomize'
+import { Tiles } from './Tiles'
+import {
+  rowsOf,
+  sectionOn,
+  sectionOrder,
+  todayOn,
+  type HomeLayout,
+  type HomeSection,
+} from './homeLayout'
+
+type Client = ReturnType<typeof homeDashboardApi>
+
+const loaded = <T,>(query: UseQueryResult<T>): T | null | undefined =>
+  query.isError ? null : query.data
+
+export function useHomeSummary(api: ApiClient, client: Client, isAdmin = false) {
+  const needs = useNeedsYou(api, isAdmin)
+  const connections = useQuery({
+    queryKey: ['home-dashboard', 'connections'],
+    queryFn: client.connections,
+  })
+  const summary: HomeSummary = { ...needs.summary, connections: loaded(connections) }
+  return {
+    summary,
+    needs: { group: needs.group, total: needs.total },
+    updatesUnread: needs.counts.data?.updates_unread,
+    retryAgents: needs.retryAgents,
+    retrySchedules: needs.retrySchedules,
+  }
+}
+
+const connectHref = (source: ConnectionSource) =>
+  source.auth_kind === 'oauth' && source.can_act
+    ? authorizeHref(source.id, 'home')
+    : toolHref(`source:${source.id}`)
+
+export function dayGroups(summary: HomeSummary, layout: HomeLayout): DayGroup[] {
+  return (['meeting', 'task'] as const)
+    .filter((kind) => todayOn(layout, kind))
+    .map((kind) => connectionGroup(kind, summary.connections, connectHref))
+}
+
+export function useNoData(client: Client, summary: HomeSummary): boolean {
+  const pins = useQuery({ queryKey: PINS_KEY, queryFn: client.pins })
+  const tables = useQuery({
+    queryKey: ['home-dashboard', 'tables'],
+    queryFn: client.tables,
+    staleTime: 5 * 60_000,
+  })
+  return seesNoData({ summary, pins: pins.data?.pins, tables: tables.data })
+}
+
+function PickUp({ client }: { client: Client }) {
+  const artifacts = useQuery({
+    queryKey: ['home-dashboard', 'recent-artifacts'],
+    queryFn: client.recentArtifacts,
+  })
+  const items = pickupItems(artifacts.data ?? [])
+  return (
+    <LandingSection title="Recent artifacts">
+      {items.length === 0 ? (
+        artifacts.isPending ? (
+          <StateView state="loading" size="inline" message="Loading recent artifacts" />
+        ) : (
+          <p className="landing-quiet">Artifacts you open or make show up here.</p>
+        )
+      ) : (
+        <LandingPickup label="Artifacts you worked on recently" items={items} />
+      )}
+    </LandingSection>
+  )
+}
+
+function NewForYou({ client, unread }: { client: Client; unread?: number }) {
+  const updates = useQuery({ queryKey: ['home-dashboard', 'updates'], queryFn: client.updates })
+  const { shown, more, total } = newForYou(updates.data ?? [], unread)
+  const capped = unread === undefined && (updates.data?.length ?? 0) >= UPDATES_FETCH
+  return (
+    <LandingCard
+      title="New for you"
+      count={total || undefined}
+      link={{ label: 'Inbox', href: '/inbox?tab=updates' }}
+    >
+      {shown.length === 0 &&
+        (updates.isPending ? (
+          <StateView state="loading" size="inline" message="Loading updates" />
+        ) : (
+          <p className="landing-quiet">Nothing new since you last looked.</p>
+        ))}
+      {shown.map((row) => (
+        <ListRow
+          key={row.key}
+          size="large"
+          href={row.href}
+          mark={<InboxMark kind={row.item.kind} targetType={row.item.target_type} size={40} />}
+          title={row.title}
+          sub={row.sub}
+          clamp={1}
+          trailing={<Timestamp value={row.at} mode="relative" focusable={false} />}
+        />
+      ))}
+      {more > 0 && (
+        <AppLink href="/inbox?tab=updates" className="landing-card__more">
+          {capped ? 'More in Inbox' : `${more} more in Inbox`}
+        </AppLink>
+      )}
+    </LandingCard>
+  )
+}
+
+export function NoDataYet({ askHref }: { askHref: string }) {
+  return (
+    <LandingEmpty
+      title="You don’t have access to any data yet"
+      action={
+        <Button asChild variant="secondary">
+          <AppLink href={askHref}>Ask an admin for access</AppLink>
+        </Button>
+      }
+    >
+      Your admin decides which data each team can use. Ask for access and your numbers will appear
+      here as soon as it’s granted.
+    </LandingEmpty>
+  )
+}
+
+export function HomeBlocks({
+  client,
+  home,
+  isAdmin,
+  layout,
+  onCustomize,
+  askHref = '/library',
+}: {
+  client: Client
+  home: ReturnType<typeof useHomeSummary>
+  isAdmin: boolean
+  layout: HomeLayout
+  onCustomize: () => void
+  askHref?: string
+}) {
+  const now = new Date()
+  const { summary } = home
+  const noData = useNoData(client, summary)
+  if (noData && !isAdmin) return <NoDataYet askHref={askHref} />
+  const runs =
+    summary.schedules === undefined || summary.schedules === null
+      ? summary.schedules
+      : todayRuns(summary.schedules, now)
+  const needs = sectionOn(layout, 'needs') ? (
+    <NeedsYouCard
+      group={home.needs.group}
+      total={home.needs.total}
+      now={now}
+      onRetry={home.retryAgents}
+    />
+  ) : null
+  const today = sectionOn(layout, 'today') ? (
+    <TodayCard
+      runs={runs}
+      showRuns={todayOn(layout, 'runs')}
+      groups={dayGroups(summary, layout)}
+      now={now}
+      onRetry={home.retrySchedules}
+    />
+  ) : null
+  const blocks: Partial<Record<HomeSection, ReactNode>> = {
+    numbers: sectionOn(layout, 'numbers') ? (
+      <Tiles
+        client={client}
+        isAdmin={isAdmin}
+        results={summary.schedules ? agentResults(summary.schedules, now) : []}
+      />
+    ) : null,
+    needs,
+    today,
+    new: sectionOn(layout, 'new') ? <NewForYou client={client} unread={home.updatesUnread} /> : null,
+    pickup: sectionOn(layout, 'pickup') ? <PickUp client={client} /> : null,
+  }
+  const rows = rowsOf(sectionOrder(layout), blocks)
+  if (rows.length === 0)
+    return (
+      <p className="landing-quiet">
+        Your Home is empty · <CustomizeLink onClick={onCustomize} />
+      </p>
+    )
+  return (
+    <>
+      {rows.map((row) =>
+        row.kind === 'pair' ? (
+          <LandingBoard key={row.keys.join('+')} even main={row.blocks[0]} side={row.blocks[1]} />
+        ) : (
+          <Fragment key={row.key}>{row.block}</Fragment>
+        ),
+      )}
+    </>
+  )
+}

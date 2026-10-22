@@ -520,19 +520,6 @@ html[data-ui-layout="rail"] .rail-i-count {
     text-align: center;
 }
 
-html[data-ui-layout="rail"] .rail-setup .rail-i-count,
-html[data-ui-layout="rail"] .rail-getstarted-btn .rail-i-count {
-    /* Slightly stronger ink than the neutral default: here the number is the
-       row's payload rather than a decoration on someone else's row. */
-    color: var(--ds-text);
-}
-
-/* On the active row the count has to stay legible against the accent tint. */
-html[data-ui-layout="rail"] .rail-i.on .rail-i-count {
-    background: var(--ds-surface);
-    color: var(--ds-primary-dark);
-}
-
 /* A row that reports a STATE rather than offering a destination of the same
    rank — today only "Admin paused" (elevation is off for this browser, so the
    Admin row is correctly gone and this says why). Quieter than a live
@@ -1260,16 +1247,7 @@ html[data-ui-layout="rail"] .rail-history .cloud-chat-list-label {
 html[data-ui-layout="rail"] .rail-history .cloud-chat-list-status {
     display: inline-flex;
     flex-shrink: 0;
-    width: 8px;
-    height: 8px;
-    border-radius: var(--ds-radius-pill);
-    background: var(--ds-text-muted);
     pointer-events: none;
-}
-
-html[data-ui-layout="rail"] .rail-history .cloud-chat-list-status[data-state="running"] {
-    background: var(--ds-primary);
-    animation: cloud-chat-status-pulse 1.4s ease-in-out infinite;
 }
 
 html[data-ui-layout="rail"] .rail.rail-icon-mode #nav-chats[data-attention]::after {
@@ -1282,33 +1260,6 @@ html[data-ui-layout="rail"] .rail.rail-icon-mode #nav-chats[data-attention]::aft
     border-radius: var(--ds-radius-pill);
     background: var(--ds-primary);
     box-shadow: 0 0 0 2px var(--ds-surface);
-}
-
-html[data-ui-layout="rail"] .rail-history .cloud-chat-list-status[data-state="attention"] {
-    background: var(--ds-accent-warn-icon);
-    box-shadow: 0 0 0 2px var(--ds-accent-warn-bg);
-    animation: cloud-chat-status-pulse 2s ease-in-out infinite;
-}
-
-html[data-ui-layout="rail"] .rail-history .cloud-chat-list-status[data-state="done"] {
-    background: var(--ds-accent-success-ink);
-}
-
-html[data-ui-layout="rail"] .rail-history .cloud-chat-list-status[data-state="error"] {
-    background: var(--ds-accent-danger-ink);
-}
-
-@keyframes cloud-chat-status-pulse {
-    0%, 100% { opacity: 1; }
-    50% { opacity: 0.35; }
-}
-
-/* A dot that breathes in the corner of the eye is exactly the motion this
-   preference is about. The colours still say everything the animation did. */
-@media (prefers-reduced-motion: reduce) {
-    html[data-ui-layout="rail"] .rail-history .cloud-chat-list-status {
-        animation: none;
-    }
 }
 
 /* Origin pill (Slack) — small, non-interactive. */
@@ -3184,11 +3135,6 @@ html[data-ui-layout="rail"] .rail-i-attn {
     font-variant-numeric: tabular-nums;
 }
 
-html[data-ui-layout="rail"] .rail-i-attn.is-quiet {
-    background: var(--ds-surface-sunken);
-    color: var(--ds-text-secondary);
-}
-
 html[data-ui-layout="rail"] .rail-i-dot {
     flex: 0 0 auto;
     width: 8px;
@@ -4115,11 +4061,8 @@ html[data-ui-layout="rail"] .rail-collapse-toggle-close {
         width: 8px;
         height: 8px;
         border-radius: var(--ds-radius-pill, 999px);
-        background: var(--ds-accent-danger-ink);
-        box-shadow: 0 0 0 2px var(--ds-surface);
-    }
-    html[data-ui-layout="rail"] .rail-collapse-toggle.has-unread.is-quiet::after {
         background: var(--ds-primary);
+        box-shadow: 0 0 0 2px var(--ds-surface);
     }
     html[data-ui-layout="rail"] .rail-collapse-toggle.has-unread[aria-expanded="true"]::after {
         display: none;

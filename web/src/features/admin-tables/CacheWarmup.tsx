@@ -1,13 +1,14 @@
 import { Button } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
 import { AppLink } from '../../patterns/AppLink'
 import { DialogShell } from '../../patterns/DialogShell'
 import { ListRow } from '../../patterns/ListRow'
 import { ListSearch } from '../../patterns/LongList'
 import { matchesAllTerms } from '../../patterns/quickFilter'
-import { Note } from '../../patterns/Note'
+import type { NoteItem } from '../../patterns/Note'
+import type { OverflowMenuItem } from '../../patterns/OverflowMenu'
 import { StateView } from '../../patterns/StateView'
 import { StatusMark } from '../../patterns/StatusMark'
 import type { StatusTone } from '../../patterns/statusWords'
@@ -67,7 +68,11 @@ function LogRows({ rows }: { rows: WarmupRow[] }) {
   )
 }
 
-export function CacheWarmup({ api }: { api: ApiClient }) {
+export function useCacheWarmup(api: ApiClient): {
+  item: NoteItem | null
+  menuItem: OverflowMenuItem
+  dialog: ReactNode
+} {
   const client = useMemo(() => cacheApi(api), [api])
   const queryClient = useQueryClient()
   const [logOpen, setLogOpen] = useState(false)
@@ -86,50 +91,55 @@ export function CacheWarmup({ api }: { api: ApiClient }) {
   const rows =
     status.data && status.data.state === undefined ? Object.values(status.data.rows ?? {}) : []
 
-  if (status.isPending) return null
-  if (status.isError)
-    return (
-      <Note tone="warn" actions={[{ label: 'Try again', onClick: () => void status.refetch() }]}>
-        Could not load the cache freshness. Try again.
-      </Note>
-    )
-  return (
-    <>
-      <Note
-        tone={failed && !running ? 'warn' : 'neutral'}
-        heading="Cache freshness"
-        actions={[
-          ...(running ? [] : [{ label: 'Re-warm all', onClick: () => run.mutate() }]),
-          { label: 'Show log', onClick: () => setLogOpen(true) },
-        ]}
-      >
-        {warmupSummary(status.data)}
-      </Note>
-      <DialogShell
-        open={logOpen}
-        size="large"
-        title="Cache warmup log"
-        body={warmupSummary(status.data)}
-        onDismiss={() => setLogOpen(false)}
-        actions={
-          <>
-            {!running && (
-              <Button variant="secondary" onClick={() => run.mutate()}>
-                Re-warm all
-              </Button>
-            )}
-            <Button variant="invisible" onClick={() => setLogOpen(false)}>
-              Close
+  let item: NoteItem | null = null
+  if (status.isError) {
+    item = {
+      id: 'cache-error',
+      tone: 'warn',
+      title: 'Could not load the cache freshness.',
+      action: { label: 'Try again', onClick: () => void status.refetch() },
+    }
+  } else if (failed && !running && status.data && status.data.state === undefined) {
+    item = {
+      id: 'cache-failed',
+      tone: 'warn',
+      title: `The cache warmup failed for ${plural(status.data.failed, 'table', 'tables')}.`,
+      detail: 'Queries on those tables read straight from the source until the next warmup.',
+      action: { label: 'Show log', onClick: () => setLogOpen(true) },
+    }
+  }
+
+  const dialog = (
+    <DialogShell
+      open={logOpen}
+      size="large"
+      title="Cache freshness"
+      body={warmupSummary(status.data)}
+      onDismiss={() => setLogOpen(false)}
+      actions={
+        <>
+          {!running && (
+            <Button variant="secondary" onClick={() => run.mutate()}>
+              Re-warm all
             </Button>
-          </>
-        }
-      >
-        <LogRows rows={rows} />
-        <p>
-          Only the latest run is kept. Earlier runs are in the{' '}
-          <AppLink href="/admin/activity">activity log</AppLink>.
-        </p>
-      </DialogShell>
-    </>
+          )}
+          <Button variant="invisible" onClick={() => setLogOpen(false)}>
+            Close
+          </Button>
+        </>
+      }
+    >
+      <LogRows rows={rows} />
+      <p>
+        Only the latest run is kept. Earlier runs are in the{' '}
+        <AppLink href="/admin/activity">activity log</AppLink>.
+      </p>
+    </DialogShell>
   )
+
+  return {
+    item,
+    menuItem: { label: 'Cache freshness…', onSelect: () => setLogOpen(true) },
+    dialog,
+  }
 }

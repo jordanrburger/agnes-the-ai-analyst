@@ -313,7 +313,6 @@
     {# Both halves of the Agents surface light the same row — /agents/schedules
        is its second tab, not a different destination. #}
     {% set _on_agents = _path == '/agents' or _path.startswith('/agents/') %}
-    {% set _on_artifacts = _path.startswith('/artifacts') %}
     {% set _on_apps = _path == '/apps' or _path.startswith('/apps/') %}
     {% set _on_artifacts = _path.startswith('/artifacts') or (can_artifacts and _on_apps) %}
     {% set _on_decisions = _path == '/decisions' or _path.startswith('/decisions/') %}
@@ -465,7 +464,6 @@
             <kbd class="rail-i-kbd rail-i-kbd--hover" aria-hidden="true" data-shortcut-key="new-chat">⇧⌘O</kbd>
         </a>
         {% endif %}
-        {{ _inbox_row }}
         {{ _search_row }}
         {% if home_dashboard_enabled() %}
         <a class="rail-i {% if _path == '/dashboard' %}on{% endif %}" id="nav-home" href="/dashboard"{% if _path == '/dashboard' %} aria-current="page"{% endif %}>
@@ -497,7 +495,6 @@
             <span class="rail-i-label">Decisions</span>
         </a>
         {% endif %}
-        {% if can_agent_profiles and not named_browse_destinations %}{{ _agents_row }}{% endif %}
         {% if named_browse_destinations %}
         <a class="rail-i {% if _on_marketplace %}on{% endif %}" href="/marketplace" id="nav-marketplace"{% if _on_marketplace %} aria-current="page"{% endif %}>
             {{ agnes.icon('marketplace') }}

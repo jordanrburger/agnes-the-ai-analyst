@@ -8,17 +8,34 @@ const TYPING =
   'input, textarea, select, [contenteditable="true"], [role="textbox"], [role="combobox"], [role="listbox"]'
 const OVERLAY = '[role="dialog"], [role="alertdialog"], [role="menu"]'
 
+export interface InboxLeadRow {
+  id: string
+  href: string
+}
+
 export interface InboxKeys {
   order: NotificationItem[]
+  lead?: InboxLeadRow[]
+  follow?: (href: string) => void
   openId: string | undefined
-  rows: Map<string, HTMLAnchorElement>
+  rows: Map<string, HTMLElement>
   open: (item: NotificationItem, replace?: boolean) => void
   close: () => void
   paused: boolean
   actions: RowActions
 }
 
-export function useInboxKeys({ order, openId, rows, open, close, paused, actions }: InboxKeys) {
+export function useInboxKeys({
+  order,
+  lead = [],
+  follow,
+  openId,
+  rows,
+  open,
+  close,
+  paused,
+  actions,
+}: InboxKeys) {
   const zone = useRef<'list' | 'pane' | null>(null)
   useEffect(() => {
     const track = (event: Event) => {
@@ -79,22 +96,35 @@ export function useInboxKeys({ order, openId, rows, open, close, paused, actions
         pane.focus()
         return
       }
+      const ids = [...lead.map((entry) => entry.id), ...order.map((item) => item.id)]
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-        if (order.length === 0) return
+        if (ids.length === 0) return
         event.preventDefault()
         const from = row?.dataset.inboxRow ?? cursor.current
-        const at = order.findIndex((item) => item.id === from)
+        const at = ids.indexOf(from ?? '')
         const step = event.key === 'ArrowDown' ? 1 : -1
-        const next = at < 0 ? order[step > 0 ? 0 : order.length - 1] : order[at + step]
-        if (!next) return
-        cursor.current = next.id
-        rows.get(next.id)?.focus()
-        rows.get(next.id)?.scrollIntoView?.({ block: 'nearest' })
-        if (openId) open(next, true)
+        const nextId = at < 0 ? ids[step > 0 ? 0 : ids.length - 1] : ids[at + step]
+        if (!nextId) return
+        cursor.current = nextId
+        rows.get(nextId)?.focus()
+        rows.get(nextId)?.scrollIntoView?.({ block: 'nearest' })
+        const next = order.find((item) => item.id === nextId)
+        if (openId && next) open(next, true)
         return
       }
-      if (event.key === 'Enter' && idle) {
-        const item = order.find((candidate) => candidate.id === cursor.current) ?? order[0]
+      const onLead = row !== null && row === target && row.dataset.inboxLead !== undefined
+      if (event.key === 'Enter' && (idle || onLead)) {
+        const id = onLead ? row.dataset.inboxRow : (cursor.current ?? ids[0])
+        const entry = lead.find((candidate) => candidate.id === id)
+        if (entry) {
+          if (!follow) return
+          event.preventDefault()
+          cursor.current = entry.id
+          follow(entry.href)
+          return
+        }
+        if (!idle) return
+        const item = order.find((candidate) => candidate.id === id) ?? order[0]
         if (!item) return
         event.preventDefault()
         cursor.current = item.id
@@ -103,7 +133,7 @@ export function useInboxKeys({ order, openId, rows, open, close, paused, actions
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [order, openId, rows, open, close, paused, actions])
+  }, [order, lead, follow, openId, rows, open, close, paused, actions])
 }
 
 type Shortcut = 'toggle' | 'open' | 'remove' | 'copy'

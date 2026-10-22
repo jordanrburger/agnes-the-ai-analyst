@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { inView, ORDERINGS, viewCounts } from './filter'
+import { chatGroups, inView, ORDERINGS, viewCounts } from './filter'
 import type { ChatRow } from './types'
 
 function row(over: Partial<ChatRow>): ChatRow {
@@ -49,5 +49,25 @@ describe('chats list', () => {
     const counts = viewCounts([archived, row({})])
     expect(counts.archived).toBe(1)
     expect(counts.active).toBe(1)
+  })
+
+  it('lists pinned chats first, then the rest by day, and drops days when sorted by name', () => {
+    const now = new Date(2026, 9, 15, 14, 0)
+    const iso = (days: number) => new Date(2026, 9, 15 + days, 9).toISOString()
+    const rows = [
+      row({ id: 'pin', pinned: true, updated_iso: iso(-40) }),
+      row({ id: 'today', updated_iso: iso(0) }),
+      row({ id: 'yesterday', updated_iso: iso(-1) }),
+      row({ id: 'month', updated_iso: iso(-9) }),
+    ]
+    const shape = (ordering: string) =>
+      chatGroups(rows, ordering, 'active', now).map((g) => [g.label, g.rows.map((r) => r.id)])
+    expect(shape('recent')).toEqual([
+      ['Pinned', ['pin']],
+      ['Today', ['today']],
+      ['Yesterday', ['yesterday']],
+      ['Earlier this month', ['month']],
+    ])
+    expect(shape('name')).toEqual([[undefined, ['pin', 'today', 'yesterday', 'month']]])
   })
 })

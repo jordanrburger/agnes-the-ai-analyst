@@ -1,0 +1,571 @@
+import { daysFrom, relativeAgo, toDate } from '../../patterns'
+import { needsAttention } from '../agent-schedules/attention'
+import type { ScheduleRow } from '../agent-schedules/types'
+import { agentStatusLabel, needsYou, type AgentIndexRow } from '../agents-list/model'
+import type { AgentResult, HomePin, HomeSummary, InboxItem } from './api'
+import { changeOf, tileLabel, tileView } from './tileView'
+import type { MetricChange } from '../../patterns'
+
+export const DAY_ROWS_SHOWN = 4
+export const AGENT_RESULTS_SHOWN = 4
+const RESULT_WINDOW_MS = 7 * 24 * 60 * 60 * 1000
+
+export function greeting(hour: number): string {
+  if (hour >= 5 && hour < 12) return 'Good morning'
+  if (hour >= 12 && hour < 18) return 'Good afternoon'
+  return 'Good evening'
+}
+
+export function firstName(name: string | null | undefined): string | null {
+  const first = (name ?? '').trim().split(/\s+/)[0]
+  return first || null
+}
+
+const latest = (values: (string | null | undefined)[]) =>
+  values.filter((v): v is string => !!v).sort((a, b) => Date.parse(b) - Date.parse(a))[0] ?? ''
+
+export interface DayAction {
+  label: string
+  href: string
+}
+
+export interface AgentDayRow {
+  key: string
+  at: string
+  agent: AgentIndexRow
+  title: string
+  sub: string
+  action: DayAction
+}
+
+type Fix = NonNullable<NonNullable<ScheduleRow['attention_summary']>['fix']>
+
+const SHORT_ACTIONS: Record<string, string> = {
+  'Answer it': 'Answer',
+  'Allow the tool it needed': 'Allow tool',
+  'Open the conversation': 'Open',
+  'Open the agent': 'Open',
+  'Raise the run budget': 'Raise budget',
+}
+
+export function shortAction(fix: Pick<Fix, 'kind' | 'label'> | null | undefined): string {
+  if (!fix) return 'Open'
+  if (SHORT_ACTIONS[fix.label]) return SHORT_ACTIONS[fix.label]!
+  if (/^reconnect/i.test(fix.label)) return 'Reconnect'
+  if (/^connect/i.test(fix.label)) return 'Connect'
+  if (fix.kind === 'retry') return 'Retry'
+  return 'Open'
+}
+
+const TECHNICAL = /^([^:]{2,60}):\s*\d{3}\s[^.]*\.?\s*/
+
+const sourceName = (raw: string) =>
+  raw === raw.toLowerCase() ? raw[0]!.toUpperCase() + raw.slice(1) : raw
+
+const consequence = (text: string) => {
+  const match = /,?\s*so\s+(.+?)\.?$/i.exec(text)
+  return match ? `, so ${match[1]}` : ''
+}
+
+export function humanRunMessage(code: string | null | undefined, message: string): string {
+  const text = message.trim()
+  const technical = TECHNICAL.exec(text)
+  if (!technical) return text
+  const source = sourceName(technical[1]!.trim())
+  const rest = text.slice(technical[0].length)
+  if (code === 'mcp_auth_failed' || /\b40[13]\b/.test(technical[0]))
+    return `${source} sign-in expired${consequence(rest)}.`
+  if (code === 'source_timeout' || /\b50[234]\b/.test(technical[0]))
+    return `${source} didn’t answer in time${consequence(rest)}.`
+  return rest ? rest[0]!.toUpperCase() + rest.slice(1) : text
+}
+
+function agentDayRow(agent: AgentIndexRow, schedules: ScheduleRow[]): AgentDayRow {
+  const own = schedules.filter((s) => s.agent_id === agent.id && needsAttention(s))
+  const withFix = own.find((s) => s.attention_summary?.fix?.href)
+  const fix = withFix?.attention_summary?.fix
+  const agentHref = `/agents?open=${encodeURIComponent(agent.id)}`
+  const summary = (withFix ?? own[0])?.attention_summary
+  const reconnect =
+    summary?.last_error_code === 'mcp_auth_failed'
+      ? own.flatMap((s) => s.connection_issues ?? [])[0]
+      : undefined
+  const message = summary?.last_message
+    ? humanRunMessage(summary.last_error_code, summary.last_message)
+    : undefined
+  return {
+    key: `agent:${agent.id}`,
+    at: latest([...own.map((s) => s.attention_summary?.last_at), agent.updated_at]),
+    agent,
+    title: agent.name,
+    sub: message?.trim() || agentStatusLabel(agent),
+    action: reconnect
+      ? { label: 'Reconnect', href: reconnect.href }
+      : {
+          label: fix?.href
+            ? shortAction(fix)
+            : agent.failed
+              ? 'See why'
+              : agent.stuck
+                ? 'Check'
+                : 'Open',
+          href: own.length === 1 && fix?.href ? fix.href : agentHref,
+        },
+  }
+}
+
+export function agentDayRows(summary: HomeSummary): AgentDayRow[] {
+  return (summary.agents ?? [])
+    .filter(needsYou)
+    .map((a) => agentDayRow(a, summary.schedules ?? []))
+    .sort((a, b) => Date.parse(b.at || '0') - Date.parse(a.at || '0'))
+}
+
+export const CALENDAR_SLUG = 'google-calendar'
+export const LINEAR_SLUG = 'linear'
+
+export function agentResults(
+  schedules: ScheduleRow[] | null | undefined,
+  now: Date = new Date(),
+): AgentResult[] {
+  return (schedules ?? [])
+    .flatMap((schedule) =>
+      schedule.last_success?.finished_at ? [{ run: schedule.last_success, schedule }] : [],
+    )
+    .filter((r) => now.getTime() - Date.parse(r.run.finished_at!) < RESULT_WINDOW_MS)
+    .sort((a, b) => Date.parse(b.run.finished_at!) - Date.parse(a.run.finished_at!))
+}
+
+export function reportHeadline(summary: string | null | undefined): string | null {
+  const text = (summary ?? '').trim()
+  if (!text) return null
+  const match = /^.+?[.!?](?=\s+[A-Z0-9]|$)/s.exec(text)
+  return (match ? match[0] : text).trim()
+}
+
+const MONEY_OR_PERCENT =
+  /(?:[-−+]?[€$£]\s?\d[\d,.]*\s?[kKmM]?|[-−+]?\d[\d,.]*\s?(?:EUR|USD|GBP|CZK|%|[kKmM]\b))/
+const ANY_NUMBER = /[-−+]?\d[\d,.]*/
+
+export function keyFigure(headline: string | null): string | null {
+  if (!headline) return null
+  const figure = MONEY_OR_PERCENT.exec(headline) ?? ANY_NUMBER.exec(headline)
+  return figure ? figure[0].trim().replace(/[.,]$/, '') : null
+}
+
+export type SuggestionTone = 'good' | 'info' | 'violet' | 'bad' | 'neutral'
+
+export interface PersonalSuggestion {
+  id: string
+  label: string
+  href?: string
+  reason: string
+  tone: SuggestionTone
+  kind: 'number' | 'report' | 'chat'
+}
+
+export interface LastChat {
+  id: string
+  title?: string | null
+  message_count?: number | null
+  agent_thread?: string | null
+  last_message_at?: string | null
+  started_at?: string | null
+  answered?: boolean | null
+  status?: { state?: string | null; outcome?: string | null } | null
+}
+
+const unquote = (text: string) => text.replace(/[.!?]+$/, '').trim()
+
+export function isResumableChat(chat: LastChat): boolean {
+  return !!chat.title?.trim() && chat.message_count !== 0 && !chat.agent_thread
+}
+
+const WAITING_ON_USER = new Set(['awaiting_answer', 'awaiting_approval'])
+const FAILED_OUTCOMES = new Set(['error', 'budget'])
+
+export function canPickUp(chat: LastChat): boolean {
+  const state = chat.status?.state ?? null
+  if (state && WAITING_ON_USER.has(state)) return true
+  if (state === 'running') return false
+  if (chat.status?.outcome && FAILED_OUTCOMES.has(chat.status.outcome)) return false
+  return chat.answered === true
+}
+
+const questionKey = (text: string) =>
+  text
+    .toLowerCase()
+    .replace(/[“”"'‘’…().,!?:]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+
+const PICKUP_MIN_WORDS = 3
+
+const wordCount = (text: string) => text.trim().split(/\s+/).filter(Boolean).length
+
+export function sameQuestion(a: string, b: string): boolean {
+  const x = questionKey(a)
+  const y = questionKey(b)
+  if (!x || !y) return false
+  return x === y || (Math.min(x.length, y.length) >= 24 && (x.startsWith(y) || y.startsWith(x)))
+}
+
+export function personalSuggestions({
+  pins,
+  results,
+  chats = [],
+  now = new Date(),
+}: {
+  pins: HomePin[]
+  results: AgentResult[]
+  chats?: LastChat[]
+  now?: Date
+}): PersonalSuggestion[] {
+  const out: PersonalSuggestion[] = []
+  const recent = chats.filter(isResumableChat)
+  const asked = (label: string) => recent.some((chat) => sameQuestion(chat.title!, label))
+  const resumable = recent.find((chat) => canPickUp(chat) && wordCount(chat.title!) >= PICKUP_MIN_WORDS) ?? null
+  const report = results[0]
+  if (report) {
+    const headline = reportHeadline(report.run.summary)
+    const name = report.schedule.name
+    const finding = headline ? unquote(withoutFigure(headline, keyFigure(headline))) : null
+    const label = finding
+      ? `What’s behind “${finding}” in the ${name} report?`
+      : `What did the latest ${name} report find?`
+    if (!asked(label))
+      out.push({
+        id: `report:${report.run.id}`,
+        kind: 'report',
+        label,
+        reason: `From ${name}`,
+        tone: 'good',
+      })
+  }
+  for (const pin of pins) {
+    if (!pin.available || !pin.last_value) continue
+    const { state } = tileView(pin.last_value)
+    const movement = state.kind === 'ready' ? state.change?.movement : undefined
+    if (movement !== 'up' && movement !== 'down') continue
+    const label = tileLabel(pin.query_name, pin.query_description)
+    const verb = movement === 'down' ? 'drop' : 'rise'
+    if (asked(`Why did ${label} ${verb}`)) break
+    out.push({
+      id: `number:${pin.id}`,
+      kind: 'number',
+      label: `Why did ${label} ${verb}? (from your pinned number)`,
+      reason: `Your number · ${label}`,
+      tone: 'violet',
+    })
+    break
+  }
+  if (resumable) {
+    const when = relativeAgo(resumable.last_message_at ?? resumable.started_at, now)
+    out.push({
+      id: `chat:${resumable.id}`,
+      kind: 'chat',
+      label: `Pick up: ${resumable.title!.trim()}`,
+      href: `/chat?session=${encodeURIComponent(resumable.id)}`,
+      reason: when ? `Your chat · ${when}` : 'Your chat',
+      tone: 'info',
+    })
+  }
+  return out
+}
+
+export const NEEDS_ID = 'home-needs-you'
+export const TODAY_ID = 'home-today'
+export const NUMBERS_ID = 'home-numbers'
+export type TodayState = 'done' | 'failed' | 'running' | 'next' | 'needs-you'
+
+export interface TodayRun {
+  key: string
+  at: string
+  title: string
+  sub: string
+  state: TodayState
+  href: string
+}
+
+const since = (value: string | null | undefined, now: Date) =>
+  relativeAgo(value, now).replace(/\s+ago$/, '')
+
+const sameDay = (value: string | null | undefined, now: Date) => {
+  const at = toDate(value)
+  return !!at && daysFrom(at, now) === 0
+}
+
+const FAILED_RUN = new Set(['failed', 'error', 'timeout', 'cancelled'])
+const WAITING_RUN = new Set(['needs_input', 'needs_attention'])
+
+function todayRun(schedule: ScheduleRow, now: Date): TodayRun | null {
+  const run = schedule.last_run
+  const href = run
+    ? `/agents?open=${encodeURIComponent(schedule.agent_id)}&run=${encodeURIComponent(run.id)}`
+    : `/agents?open=${encodeURIComponent(schedule.agent_id)}`
+  const base = { key: `run:${schedule.id}`, title: schedule.name, href }
+  if (run && (run.status === 'running' || run.status === 'queued') && sameDay(run.started_at, now))
+    return { ...base, at: run.started_at!, state: 'running', sub: 'Working on it now' }
+  if (run?.finished_at && sameDay(run.finished_at, now)) {
+    if (FAILED_RUN.has(run.status))
+      return {
+        ...base,
+        at: run.finished_at,
+        state: 'failed',
+        sub: run.error_message
+          ? humanRunMessage(run.error_code, run.error_message)
+          : 'The run didn’t finish',
+      }
+    if (WAITING_RUN.has(run.status))
+      return {
+        ...base,
+        at: run.finished_at,
+        state: 'needs-you',
+        sub: schedule.attention_summary?.last_message ?? reportHeadline(run.summary) ?? '',
+      }
+    return {
+      ...base,
+      at: run.finished_at,
+      state: 'done',
+      sub: reportHeadline(run.summary) ?? 'Finished',
+    }
+  }
+  if (
+    schedule.enabled !== false &&
+    sameDay(schedule.next_run_at, now) &&
+    Date.parse(schedule.next_run_at!) >= now.getTime()
+  )
+    return {
+      ...base,
+      href: `/agents?open=${encodeURIComponent(schedule.agent_id)}`,
+      at: schedule.next_run_at!,
+      state: 'next',
+      sub: schedule.schedule_label ?? '',
+    }
+  return null
+}
+
+export function todayRuns(
+  schedules: ScheduleRow[] | null | undefined,
+  now: Date = new Date(),
+): TodayRun[] {
+  return (schedules ?? [])
+    .map((s) => todayRun(s, now))
+    .filter((r): r is TodayRun => r !== null)
+    .sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
+}
+
+export interface SuggestedNumber {
+  key: string
+  label: string
+  value: string
+  href: string
+  at: string
+  change?: MetricChange
+  stale: boolean
+}
+
+const SCALE: Record<string, number> = { k: 1e3, m: 1e6 }
+
+export function figureAmount(figure: string | null): { amount: number; unit: string } | null {
+  if (!figure) return null
+  const text = figure.replace(/−/g, '-')
+  const match = /([-+]?)[€$£]?\s?(\d[\d,]*(?:\.\d+)?)\s?([kKmM](?![A-Za-z]))?/.exec(text)
+  if (!match) return null
+  const sign = match[1] === '-' ? -1 : 1
+  const amount =
+    sign * Number(match[2]!.replace(/,/g, '')) * (SCALE[match[3]?.toLowerCase() ?? ''] ?? 1)
+  if (!Number.isFinite(amount)) return null
+  const unit = text.includes('%') ? '%' : (/[€$£]|EUR|USD|GBP|CZK/.exec(text)?.[0] ?? '')
+  return { amount, unit }
+}
+
+const nounAfter = (headline: string | null, figure: string | null) => {
+  if (!headline || !figure) return ''
+  const at = headline.indexOf(figure)
+  if (at < 0) return ''
+  return /^\s*([A-Za-z]+)/.exec(headline.slice(at + figure.length))?.[1]?.toLowerCase() ?? ''
+}
+
+export function figureChange(
+  current: { headline: string | null; figure: string | null },
+  previous: { headline: string | null; figure: string | null },
+): MetricChange | undefined {
+  const now = figureAmount(current.figure)
+  const before = figureAmount(previous.figure)
+  if (!now || !before || now.unit !== before.unit) return undefined
+  if (
+    !now.unit &&
+    nounAfter(current.headline, current.figure) !== nounAfter(previous.headline, previous.figure)
+  )
+    return undefined
+  if (now.amount === before.amount) return undefined
+  const movement = now.amount > before.amount ? 'up' : 'down'
+  if (now.unit === '%') {
+    const points = now.amount - before.amount
+    return {
+      movement,
+      tone: 'neutral',
+      text: `${points > 0 ? '+' : '−'}${Math.abs(points).toFixed(1)} pt vs last report`,
+    }
+  }
+  const change = changeOf(now.amount, {
+    previous: before.amount,
+    target: null,
+    good: null,
+    unit: null,
+    series: false,
+  })
+  return change && { ...change, text: change.text.replace('vs previous', 'vs last report') }
+}
+
+const SETTLED = new Set(['succeeded'])
+const STILL_GOING = new Set(['running', 'queued'])
+const RUN_GRACE_MS = 3 * 60 * 60 * 1000
+
+export function staleSince(
+  schedule: ScheduleRow,
+  success: string,
+  now: Date = new Date(),
+): boolean {
+  const run = schedule.last_run
+  if (!run || run.id === schedule.last_success?.id) return false
+  const at = run.finished_at ?? run.started_at
+  if (!at || Date.parse(at) <= Date.parse(success)) return false
+  if (SETTLED.has(run.status)) return false
+  if (STILL_GOING.has(run.status))
+    return now.getTime() - Date.parse(run.started_at ?? at) > RUN_GRACE_MS
+  return true
+}
+
+const WORK_DONE = /^\s*(checked|scanned|processed|reviewed|looked at|went through|analy[sz]ed)\b/i
+
+export function withoutFigure(headline: string, figure: string | null): string {
+  if (!figure) return headline
+  const escaped = figure.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return headline
+    .replace(new RegExp(`\\s*\\(${escaped}\\)`), '')
+    .replace(/\s+([.,!?])/g, '$1')
+    .trim()
+}
+
+export function suggestedNumbers(
+  results: AgentResult[],
+  room: number,
+  now: Date = new Date(),
+): SuggestedNumber[] {
+  if (room <= 0) return []
+  const out: SuggestedNumber[] = []
+  for (const { run, schedule } of results) {
+    const headline = reportHeadline(run.summary)
+    const value = keyFigure(headline)
+    if (!headline || !value || WORK_DONE.test(headline)) continue
+    const before = reportHeadline(schedule.previous_success?.summary)
+    out.push({
+      key: `report:${schedule.id}`,
+      label: schedule.name,
+      value,
+      href: `/agents?open=${encodeURIComponent(schedule.agent_id)}&run=${encodeURIComponent(run.id)}`,
+      at: run.finished_at!,
+      change: figureChange(
+        { headline, figure: value },
+        { headline: before, figure: keyFigure(before) },
+      ),
+      stale: staleSince(schedule, run.finished_at!, now),
+    })
+    if (out.length >= room) break
+  }
+  return out
+}
+
+export interface RecentArtifact {
+  id: string
+  title?: string | null
+  updated_at?: string | null
+}
+
+export interface PickupItem {
+  key: string
+  kind: 'artifact'
+  label: string
+  meta: string
+  href: string
+}
+
+export const PICKUP_SHOWN = 4
+
+export function pickupItems(artifacts: RecentArtifact[], now: Date = new Date()): PickupItem[] {
+  const items = [
+    ...artifacts
+      .filter((a) => a.title?.trim())
+      .map((a) => ({
+        at: a.updated_at ?? '',
+        item: {
+          key: `artifact:${a.id}`,
+          kind: 'artifact' as const,
+          label: a.title!.trim(),
+          meta: `Artifact · ${since(a.updated_at, now)}`,
+          href: `/artifacts/${encodeURIComponent(a.id)}`,
+        },
+      })),
+  ]
+  const seen = new Set<string>()
+  return items
+    .sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0))
+    .map(({ item }) => item)
+    .filter((item) => {
+      const name = `${item.kind}:${item.label.toLowerCase()}`
+      if (seen.has(name)) return false
+      seen.add(name)
+      return true
+    })
+    .slice(0, PICKUP_SHOWN)
+}
+
+export function seesNoData({
+  summary,
+  pins,
+  tables,
+}: {
+  summary: HomeSummary
+  pins: HomePin[] | undefined
+  tables: { source_type?: string | null }[] | undefined
+}): boolean {
+  if (!pins || !tables || !summary.schedules || !summary.agents) return false
+  if (pins.length > 0) return false
+  if (agentResults(summary.schedules).length > 0) return false
+  if (agentDayRows(summary).length > 0) return false
+  return tables.every((t) => t.source_type === 'internal')
+}
+
+export const NEW_SHOWN = 5
+
+export interface NewItem {
+  key: string
+  item: InboxItem
+  title: string
+  sub: string
+  at: string
+  href: string
+}
+
+export function newForYou(
+  updates: InboxItem[],
+  unreadTotal?: number,
+): { shown: NewItem[]; more: number; total: number } {
+  const unread = updates
+    .filter((item) => !item.read_at && !item.needs_you)
+    .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))
+  return {
+    shown: unread.slice(0, NEW_SHOWN).map((item) => ({
+      key: item.id,
+      item,
+      title: item.title,
+      sub: item.body?.trim() || item.reason,
+      at: item.created_at,
+      href: `/inbox?tab=updates&item=${encodeURIComponent(item.id)}`,
+    })),
+    more: Math.max(0, (unreadTotal ?? unread.length) - Math.min(unread.length, NEW_SHOWN)),
+    total: Math.max(unreadTotal ?? 0, unread.length),
+  }
+}

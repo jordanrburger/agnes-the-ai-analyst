@@ -6483,10 +6483,31 @@ function _takeArtifactIdFromUrl() {
     url.searchParams.delete("artifact");
     window.history.replaceState({}, "", url.toString());
     return id;
+  } catch (_) {
+    return null;
+  }
+}
+
+const HOME_ASK_KEY = "agnes.home.ask";
+const HOME_ASK_MAX_AGE_MS = 60_000;
+
 let _homeAskFiles = 0;
 
+function _takeHomeAsk() {
+  try {
+    const raw = sessionStorage.getItem(HOME_ASK_KEY);
+    if (raw === null) return "";
+    sessionStorage.removeItem(HOME_ASK_KEY);
     const { text, files, at } = JSON.parse(raw);
+    if (typeof text !== "string" || typeof at !== "number") return "";
+    if (Date.now() - at > HOME_ASK_MAX_AGE_MS) return "";
     _homeAskFiles = Number.isInteger(files) && files > 0 ? files : 0;
+    return text.trim();
+  } catch (_) {
+    return "";
+  }
+}
+
 function _takeHomeFiles() {
   return new Promise((resolve) => {
     try {
@@ -10357,6 +10378,8 @@ let _historyRetryFor = null;
 
 function _clearHistoryRetryWait() {
   if ($("chat-status")?.textContent === HISTORY_RETRY_WAIT) setStatus("");
+}
+
 function _clearConnectionNote() {
   if (_historyFailureNote) _historyFailureNote.remove();
   _historyFailureNote = null;
@@ -20026,7 +20049,6 @@ const ChatAttachments = (() => {
         else msg = await requestErrorCopy(res, msg);
         item.status = "error";
         item.error = msg;
-        showToast(`${item.uploadName}: ${msg}`, requestErrorTone(res.status, msg), { durationMs: 6000 });
       }
     } catch (err) {
       item.status = "error";
@@ -20582,11 +20604,6 @@ if (_recoveredDraftAttachments.length) {
 // ---------------------------------------------------------------------------
 // §6 "+" upload menu and file-upload dialogs
 // ---------------------------------------------------------------------------
-// Three upload paths:
-//   data   → POST /api/chat/uploads  kind=data   (+ optional register_as_table)
-//   store  → POST /api/store/entities             (mirrors store_upload.html)
-//   media  → POST /api/chat/uploads  kind=image|document
-//
 // Menu is a popover anchored inside the composer form (position: relative).
 // Dialogs are full-screen overlays (position: fixed, z-index: 50).
 
@@ -20845,142 +20862,6 @@ if (_recoveredDraftAttachments.length) {
     }
   }
 
-  // ── Dialog 1: Data file ───────────────────────────────────────────────────
-
-  const DATA_OVERLAY = "chat-upload-data-overlay";
-  wireCloseButtons(DATA_OVERLAY);
-
-  const dataDropEl      = $("chat-data-drop");
-  const dataFileInput   = $("chat-data-file");
-  const dataFilenameEl  = $("chat-data-drop-filename");
-  const dataRegisterCb  = $("chat-data-register");
-  const dataTableNameRow = $("chat-data-table-name-row");
-  const dataTableNameIn = $("chat-data-table-name");
-  const dataErrorEl     = $("chat-data-error");
-  const dataSubmitBtn   = $("chat-data-submit");
-
-  let _dataFile = null;
-
-  // Show/hide table-name field when checkbox changes.
-  if (dataRegisterCb) {
-    dataRegisterCb.addEventListener("change", () => {
-      if (dataTableNameRow) dataTableNameRow.hidden = !dataRegisterCb.checked;
-    });
-  }
-
-  function resetDataDialog() {
-    _dataFile = null;
-    if (dataDropEl) clearDropFile(dataDropEl, dataFilenameEl);
-    if (dataFileInput) dataFileInput.value = "";
-    if (dataRegisterCb) dataRegisterCb.checked = false;
-    if (dataTableNameRow) dataTableNameRow.hidden = true;
-    if (dataTableNameIn) dataTableNameIn.value = "";
-    if (dataErrorEl) clearDialogError(dataErrorEl);
-    if (dataSubmitBtn) { dataSubmitBtn.disabled = true; dataSubmitBtn.textContent = "Upload"; }
-  }
-
-  wireDropZone(dataDropEl, dataFileInput, (file) => {
-    const MAX = 20 * 1024 * 1024;
-    if (file.size > MAX) {
-      showDialogError(dataErrorEl, "File is too large — max 20 MB per upload.", "warn");
-      return;
-    }
-    clearDialogError(dataErrorEl);
-    _dataFile = file;
-    showDropFile(dataDropEl, dataFilenameEl, file);
-    if (dataSubmitBtn) dataSubmitBtn.disabled = false;
-    // Auto-fill table name from filename stem.
-    if (dataTableNameIn) {
-      const stem = file.name.replace(/\.[^.]+$/, "").replace(/[^A-Za-z0-9_]/g, "_").replace(/_+/g, "_").replace(/^_|_$/g, "") || "upload";
-      dataTableNameIn.value = stem;
-    }
-  });
-
-  if (dataSubmitBtn) {
-    dataSubmitBtn.addEventListener("click", async () => {
-      if (!_dataFile) return;
-      // A co-drive sandbox never mounts the personal workspace this endpoint
-      // writes to — the same refusal the paste/drop path already shows.
-      if (ChatAttachments.refuseIfCoDrive()) return;
-      // Checked BEFORE uploading, not just at addUploaded() time: past this
-      // point the file is already saved server-side and the dialog closes on
-      // its own success toast, so a cap hit after the fact reads as "it
-      // worked" while the chip silently never lands.
-      if (ChatAttachments.refuseIfFull()) return;
-      clearDialogError(dataErrorEl);
-      setSubmitBusy(dataSubmitBtn, true, "Uploading…");
-
-      try {
-        // May run before any session exists (fresh landing page) — create
-        // one now so the upload's chat_id matches the one the user actually
-        // ends up in, rather than an empty id the real session (created on
-        // send) could never match (TEAG-212, #2869).
-        const chatId = await _ensureUploadChatId();
-        const uploadName = ChatAttachments.uploadName(_dataFile);
-        const fd = new FormData();
-        // Third argument = the filename the server sees. Without it the OS's
-        // own name goes up and a space in it is a 400 (#2184).
-        fd.append("file", _dataFile, uploadName);
-        fd.append("kind", "data");
-        // `chat_id` is required server-side (TEAG-212) — `_ensureUploadChatId`
-        // above already creates one when none exists yet.
-        fd.append("chat_id", chatId || "");
-        if (dataRegisterCb && dataRegisterCb.checked) {
-          fd.append("register_as_table", "true");
-          const tname = (dataTableNameIn && dataTableNameIn.value.trim()) || "";
-          if (tname) fd.append("table_name", tname);
-        }
-
-        const res = await fetch("/api/chat/uploads", {
-          method: "POST", body: fd, credentials: "same-origin",
-        });
-
-        if (res.ok) {
-          const data = await res.json();
-          const tableRequested = !!(dataRegisterCb && dataRegisterCb.checked);
-          closeOverlay(DATA_OVERLAY);
-          resetDataDialog();
-          if (tableRequested && !data.table_name) {
-            showToast(data.hint || "File uploaded, but it could not be registered as a table.", "warn", { durationMs: 9000 });
-          } else {
-            showToast(data.hint || "File uploaded to your workspace.", "ok", { durationMs: 5000 });
-          }
-          // Same sentence the composer chip shows: on an engine-backed instance
-          // a file over the per-turn ceiling cannot reach a conversation that is
-          // already running. The green toast alone read as "delivered".
-          if (data.delivery_warning) {
-            showToast(data.delivery_warning, "warn", { durationMs: 9000 });
-          }
-          // Without this the upload succeeded but the conversation never
-          // learned about it: no chip, no attachment on the next message —
-          // just a toast that flashed and disappeared (TEAG-211).
-          ChatAttachments.addUploaded({
-            uploadName,
-            path: data.workspace_path || `uploads/${uploadName}`,
-            kind: "data",
-            deliveryWarning: data.delivery_warning || null,
-            uploadChatId: chatId,
-            uploadId: data.upload_id || null,
-          });
-        } else {
-          let msg = "Upload failed.";
-          if (res.status === 413) {
-            msg = "File too large — max 20 MB per chat upload.";
-          } else if (res.status === 415) {
-            msg = "File type not allowed for data uploads. Use CSV, Parquet, or Excel.";
-          } else {
-            msg = await requestErrorCopy(res.clone(), msg);
-          }
-          showDialogError(dataErrorEl, msg, await _responseTone(res));
-        }
-      } catch (err) {
-        showDialogError(dataErrorEl, "Upload failed: " + String(err));
-      } finally {
-        setSubmitBusy(dataSubmitBtn, false, "Upload");
-      }
-    });
-  }
-
   // ── Dialog 2: Store submission ────────────────────────────────────────────
 
   const STORE_OVERLAY = "chat-upload-store-overlay";
@@ -21187,127 +21068,6 @@ if (_recoveredDraftAttachments.length) {
         showDialogError(storeErrorEl, "Upload failed: " + String(err));
       } finally {
         setSubmitBusy(storeSubmitBtn, false, storeSubmitLabel());
-      }
-    });
-  }
-
-  // ── Dialog 3: Image / Document ────────────────────────────────────────────
-
-  const MEDIA_OVERLAY = "chat-upload-media-overlay";
-  wireCloseButtons(MEDIA_OVERLAY);
-
-  const mediaDropEl     = $("chat-media-drop");
-  const mediaFileInput  = $("chat-media-file");
-  const mediaFilenameEl = $("chat-media-drop-filename");
-  const mediaErrorEl    = $("chat-media-error");
-  const mediaSubmitBtn  = $("chat-media-submit");
-
-  let _mediaFile = null;
-
-  // Derive kind from mime / extension.
-  function _mediaKind(file) {
-    const ct = (file.type || "").toLowerCase();
-    if (ct.startsWith("image/")) return "image";
-    if (ct === "application/pdf") return "document";
-    const ext = (file.name || "").toLowerCase().match(/\.[^.]+$/);
-    if (ext && [".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"].includes(ext[0])) return "image";
-    return "document";  // txt, md, pdf → document
-  }
-
-  function resetMediaDialog() {
-    _mediaFile = null;
-    if (mediaDropEl) clearDropFile(mediaDropEl, mediaFilenameEl);
-    if (mediaFileInput) mediaFileInput.value = "";
-    if (mediaErrorEl) clearDialogError(mediaErrorEl);
-    if (mediaSubmitBtn) { mediaSubmitBtn.disabled = true; mediaSubmitBtn.textContent = "Upload"; }
-  }
-
-  wireDropZone(mediaDropEl, mediaFileInput, (file) => {
-    const MAX = 20 * 1024 * 1024;
-    if (file.size > MAX) {
-      showDialogError(mediaErrorEl, "File too large — max 20 MB per chat upload.", "warn");
-      return;
-    }
-    clearDialogError(mediaErrorEl);
-    _mediaFile = file;
-    showDropFile(mediaDropEl, mediaFilenameEl, file);
-    if (mediaSubmitBtn) mediaSubmitBtn.disabled = false;
-  });
-
-  if (mediaSubmitBtn) {
-    mediaSubmitBtn.addEventListener("click", async () => {
-      if (!_mediaFile) return;
-      // A co-drive sandbox never mounts the personal workspace this endpoint
-      // writes to — the same refusal the paste/drop path already shows.
-      if (ChatAttachments.refuseIfCoDrive()) return;
-      // Checked BEFORE uploading, not just at addUploaded() time: past this
-      // point the file is already saved server-side and the dialog closes on
-      // its own success toast, so a cap hit after the fact reads as "it
-      // worked" while the chip silently never lands.
-      if (ChatAttachments.refuseIfFull()) return;
-      clearDialogError(mediaErrorEl);
-      setSubmitBusy(mediaSubmitBtn, true, "Uploading…");
-
-      try {
-        // May run before any session exists (fresh landing page) — create
-        // one now so the upload's chat_id matches the one the user actually
-        // ends up in, rather than an empty id the real session (created on
-        // send) could never match (TEAG-212, #2869).
-        const chatId = await _ensureUploadChatId();
-        const kind = _mediaKind(_mediaFile);
-        const uploadName = ChatAttachments.uploadName(_mediaFile);
-        const fd = new FormData();
-        // Third argument = the filename the server sees. Without it the OS's
-        // own name goes up and a space in it is a 400 (#2184).
-        fd.append("file", _mediaFile, uploadName);
-        fd.append("kind", kind);
-        // `chat_id` is required server-side (TEAG-212) — `_ensureUploadChatId`
-        // above already creates one when none exists yet.
-        fd.append("chat_id", chatId || "");
-
-        const res = await fetch("/api/chat/uploads", {
-          method: "POST", body: fd, credentials: "same-origin",
-        });
-
-        if (res.ok) {
-          const data = await res.json();
-          closeOverlay(MEDIA_OVERLAY);
-          resetMediaDialog();
-          showToast(data.hint || "File uploaded to your workspace.", "ok", { durationMs: 5000 });
-          // Same sentence the composer chip shows: on an engine-backed instance
-          // a file over the per-turn ceiling cannot reach a conversation that is
-          // already running. The green toast alone read as "delivered".
-          if (data.delivery_warning) {
-            showToast(data.delivery_warning, "warn", { durationMs: 9000 });
-          }
-          // Without this the upload succeeded but the conversation never
-          // learned about it: no chip, no attachment on the next message —
-          // just a toast that flashed and disappeared (TEAG-211).
-          ChatAttachments.addUploaded({
-            uploadName,
-            path: data.workspace_path || `uploads/${uploadName}`,
-            kind,
-            deliveryWarning: data.delivery_warning || null,
-            uploadChatId: chatId,
-            uploadId: data.upload_id || null,
-          });
-        } else {
-          let msg = "Upload failed.";
-          if (res.status === 413) {
-            msg = "File too large — max 20 MB per chat upload.";
-          } else {
-            // 415 used to be a fixed list here that had already gone stale
-            // (it never mentioned Word, and would have needed a manual edit
-            // for every future addition like pptx/rtf — #2492). The server's
-            // detail names the rejected type and the real accepted list.
-            msg = await requestErrorCopy(res.clone(), msg);
-          }
-          showDialogError(mediaErrorEl, msg, await _responseTone(res));
-        }
-      } catch (err) {
-        showDialogError(mediaErrorEl, "Upload failed: " + String(err));
-      } finally {
-        setSubmitBusy(mediaSubmitBtn, false, "Upload");
       }
     });
   }
@@ -21704,9 +21464,6 @@ if (_recoveredDraftAttachments.length) {
         } else if (action === "store") {
           resetStoreDialog();
           openOverlay(STORE_OVERLAY);
-        } else if (action === "media") {
-          resetMediaDialog();
-          openOverlay(MEDIA_OVERLAY);
         } else if (action === "artifact") {
           openOverlay(ARTIFACT_OVERLAY);
           _openArtifactPicker();
@@ -21719,6 +21476,9 @@ if (_recoveredDraftAttachments.length) {
       item.addEventListener("keydown", (e) => {
         if (e.key === "Enter" || e.key === " ") { e.preventDefault(); handler(); }
       });
+    });
+  }
+
   for (const id of ["chat-pick-data", "chat-pick-media"]) {
     const picker = $(id);
     if (!picker) continue;
@@ -22936,6 +22696,7 @@ if (_recoveredDraftAttachments.length) {
     _withoutQ.searchParams.delete("q");
     window.history.replaceState(window.history.state, "", _withoutQ.pathname + _withoutQ.search + _withoutQ.hash);
   }
+  const _homeAsk = _seededQ || !_composer ? "" : _takeHomeAsk();
   const _homeAutoSend = !!_composer && !_composer.value && !_initialSessionId;
   if (_homeAskFiles) {
     const expected = _homeAskFiles;
@@ -22944,11 +22705,23 @@ if (_recoveredDraftAttachments.length) {
       const now = new Date();
       const added = files.filter((file) => ChatAttachments.add(file, now)).length;
       if (added < expected)
+        showToast(
+          added === 0
+            ? "The files from Home did not arrive. Attach them again here."
+            : "Some files from Home could not be attached. Attach the rest here.",
+          "warn",
+          { durationMs: 6000 },
+        );
       if (!_homeAutoSend) return;
       if (_homeAsk) fillComposer(_homeAsk);
       if (added || _homeAsk) $("chat-form")?.requestSubmit();
     });
   } else if (_homeAsk && _homeAutoSend) {
+    fillComposer(_homeAsk);
+    queueMicrotask(() => $("chat-form")?.requestSubmit());
+  } else if (_homeAsk) {
+    fillComposer(_withLinkedQuestion(_homeAsk, _composer.value));
+  }
   const _homeTool = _seededQ || !_composer || _initialSessionId ? null : _takeHomeTool();
   if (_homeTool) {
     if (_homeTool.draft && !_composer.value) fillComposer(_homeTool.draft);
