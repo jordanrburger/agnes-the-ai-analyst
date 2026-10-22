@@ -855,7 +855,7 @@ def quiet(as_json: bool = typer.Option(False, "--json", help="Emit raw JSON inst
         f"{len(data['members'])}"
     )
     for member in data["members"]:
-        active = max(at for at in (member["last_cli_use_at"], member["last_upload_at"]) if at)
+        active = max((at for at in (member["last_cli_use_at"], member["last_upload_at"]) if at), default="unknown")
         typer.echo(
             f"! {member['email']:<40} last received {member['last_received_at'] or 'never'}  last active {active}"
         )
