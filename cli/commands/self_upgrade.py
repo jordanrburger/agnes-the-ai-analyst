@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import ntpath
 import os
 import re
 import shutil
@@ -21,6 +20,7 @@ import typer
 
 from cli.config import _config_dir, get_server_url
 from cli.lib.hooks import maybe_refresh_claude_hooks
+from cli.lib.windows_install import agnes_uv_env, path_is_within, unredirected_path, user_profile
 from cli.update_check import UpdateInfo, check, format_outdated_notice
 from cli.upgrade_status import record_outcome, stage_pending_hint
 from cli.win_app_control import block_reason, is_app_control_block
@@ -267,6 +267,7 @@ def _uv_tool_bin_path() -> Optional[Path]:
             capture_output=True,
             text=True,
             timeout=5,
+            env=_uv_env(),
         )
         if out.returncode == 0:
             bin_dir = Path(out.stdout.strip())
@@ -365,6 +366,8 @@ def _python_is_uv_tool_install() -> bool:
     """
     if not shutil.which("uv"):
         return False
+    if _in_agnes_uv_tool_dir():
+        return True
     try:
         out = subprocess.run(
             ["uv", "tool", "dir"],
@@ -381,40 +384,28 @@ def _python_is_uv_tool_install() -> bool:
         return True
     if sys.platform != "win32":
         return False
-    if _windows_path_is_within(sys.prefix, str(uv_tool_root)):
+    if path_is_within(sys.prefix, str(uv_tool_root)):
         return True
-    unredirected = _msix_unredirected_path(
+    unredirected = unredirected_path(
         sys.prefix,
         local_appdata=os.environ.get("LOCALAPPDATA", ""),
         appdata=os.environ.get("APPDATA", ""),
     )
-    return unredirected is not None and _windows_path_is_within(unredirected, str(uv_tool_root))
+    return unredirected is not None and path_is_within(unredirected, str(uv_tool_root))
 
 
-def _windows_path_is_within(child: str, parent: str) -> bool:
-    c = ntpath.normcase(ntpath.normpath(child))
-    p = ntpath.normcase(ntpath.normpath(parent))
-    try:
-        return ntpath.commonpath([c, p]) == p
-    except ValueError:
-        return False
+def _agnes_uv_dirs() -> dict[str, str]:
+    return agnes_uv_env(user_profile())
 
 
-def _msix_unredirected_path(path: str, *, local_appdata: str, appdata: str) -> Optional[str]:
-    if not local_appdata or not appdata:
+def _in_agnes_uv_tool_dir() -> bool:
+    return sys.platform == "win32" and path_is_within(sys.prefix, _agnes_uv_dirs()["UV_TOOL_DIR"])
+
+
+def _uv_env() -> dict[str, str] | None:
+    if not _in_agnes_uv_tool_dir():
         return None
-    packages = ntpath.join(local_appdata, "Packages")
-    if not _windows_path_is_within(path, packages):
-        return None
-    rel = ntpath.relpath(ntpath.normpath(path), ntpath.normpath(packages))
-    parts = [part for part in rel.split("\\") if part]
-    if len(parts) < 3 or parts[1].lower() != "localcache":
-        return None
-    redirected_roots = {"roaming": appdata, "local": local_appdata}
-    target_root = redirected_roots.get(parts[2].lower())
-    if target_root is None:
-        return None
-    return ntpath.join(target_root, *parts[3:])
+    return {**os.environ, **_agnes_uv_dirs()}
 
 
 def _is_editable_install() -> bool:
@@ -502,7 +493,7 @@ def _uv_tool_install(target: str) -> list[str]:
 
 def _install_with_uv(download_url: str, *, quiet: bool) -> int:
     out = subprocess.DEVNULL if quiet else None
-    return subprocess.run(_uv_tool_install(download_url), stdout=out).returncode
+    return subprocess.run(_uv_tool_install(download_url), stdout=out, env=_uv_env()).returncode
 
 
 def _install_with_pip(download_url: str, *, quiet: bool, user: bool = False) -> int:
@@ -547,7 +538,7 @@ def _install_local_wheel(wheel: Path, *, method: str, quiet: bool, user: bool) -
     artifact, so a rollback works even after the server has rotated its wheel."""
     out = subprocess.DEVNULL if quiet else None
     if method == "uv":
-        return subprocess.run(_uv_tool_install(str(wheel)), stdout=out).returncode
+        return subprocess.run(_uv_tool_install(str(wheel)), stdout=out, env=_uv_env()).returncode
     cmd = [sys.executable, "-m", "pip", "install", "--force-reinstall"]
     if user:
         cmd.append("--user")
@@ -647,6 +638,7 @@ def _spawn_windows_deferred_update(info: UpdateInfo, prior_meta: dict, *, quiet:
         subprocess.Popen(
             argv,
             creationflags=creationflags,
+            env=_uv_env(),
             close_fds=True,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,

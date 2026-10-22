@@ -48,6 +48,16 @@ There is no one-line installer for Windows. Install `uv` first
 (`winget install --id=astral-sh.uv`), then use step 2 of the guided setup.
 If `agnes` isn't found in a new terminal, add `~/.local/bin` to your `PATH`.
 
+On Windows the CLI and the Python it runs on are kept in `.agnes\uv` in your
+user folder, not in AppData. Packaged Windows apps (MSIX, which includes apps
+from the Microsoft Store), the Claude desktop app among them, keep everything
+written to AppData from inside them in a private folder no other program can
+see, so a CLI installed there works only inside that app. The guided setup
+installs to `.agnes\uv` even when it runs inside the desktop app.
+If you set up the CLI inside the Claude desktop app before this change and
+`agnes` fails in a normal terminal, see
+[Troubleshooting](/documentation/troubleshooting#on-windows-agnes-works-only-inside-the-claude-desktop-app).
+
 To sign in and set up a workspace by hand:
 
 ```bash

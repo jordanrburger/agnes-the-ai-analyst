@@ -163,6 +163,13 @@ fi
 
 # 2. Install via pip (prefer uv tool install if available)
 if command -v uv >/dev/null 2>&1; then
+    case "$(uname -s)" in
+        MINGW*|MSYS*|CYGWIN*)
+            export UV_TOOL_DIR="$USERPROFILE\\.agnes\\uv\\tools"
+            export UV_TOOL_BIN_DIR="$USERPROFILE\\.local\\bin"
+            export UV_PYTHON_INSTALL_DIR="$USERPROFILE\\.agnes\\uv\\python"
+            ;;
+    esac
     uv tool install --force "$WHEEL"
 else
     python3 -m pip install --user --force-reinstall "$WHEEL"

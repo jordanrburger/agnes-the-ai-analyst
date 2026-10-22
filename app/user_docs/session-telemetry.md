@@ -26,7 +26,12 @@ configures each client it finds:
 
 - **Claude Code**: telemetry settings go into your `~/.claude/settings.json`,
   and the token is fetched by a helper command (`agnes telemetry headers`), so
-  it is not written into the file.
+  it is not written into the file. If Claude Code's `/status` says the
+  `otelHeadersHelper` failed with `uv trampoline failed to canonicalize script
+  path`, nothing is sent; on Windows that means the CLI was installed inside the
+  Claude desktop app, and
+  [Troubleshooting](/documentation/troubleshooting#on-windows-agnes-works-only-inside-the-claude-desktop-app)
+  has the fix.
 - **Codex**: an exporter section goes into `$CODEX_HOME/config.toml`
   (`~/.codex/config.toml` by default). Codex keeps the token in that file, which
   is made readable by you only.

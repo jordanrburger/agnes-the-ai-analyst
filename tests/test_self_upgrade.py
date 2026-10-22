@@ -428,6 +428,8 @@ def test_python_is_uv_tool_install_uv_tool_dir_nonzero_exit(monkeypatch):
 _WIN_PROFILE = "C:\\Users\\analyst\\AppData"
 _WIN_UV_TOOL_ROOT = _WIN_PROFILE + "\\Roaming\\uv\\tools"
 _WIN_PACKAGED_ROAMING = _WIN_PROFILE + "\\Local\\Packages\\Claude_1a2b3c4d5e6f7\\LocalCache\\Roaming"
+_WIN_USER = "C:\\Users\\analyst"
+_WIN_AGNES_TOOL_VENV = _WIN_USER + "\\.agnes\\uv\\tools\\agnes-the-ai-analyst"
 
 
 def _as_windows_with_uv_tool_root(monkeypatch, prefix: str) -> None:
@@ -464,6 +466,28 @@ def test_windows_literal_uv_tool_prefix_is_uv_tool_when_realpath_follows_the_red
     redirected = {literal: _WIN_PACKAGED_ROAMING + "\\uv\\tools\\agnes-the-ai-analyst"}
     monkeypatch.setattr("cli.commands.self_upgrade.os.path.realpath", lambda p: redirected.get(p, p))
     assert su._classify_install_method() == ("uv-tool", {})
+
+
+@pytest.mark.no_routing_override
+@pytest.mark.parametrize(
+    ("prefix", "uv_tool_dir"),
+    [
+        (_WIN_AGNES_TOOL_VENV, _WIN_USER + "\\.agnes\\uv\\tools"),
+        (_WIN_UV_TOOL_ROOT + "\\agnes-the-ai-analyst", None),
+        (_WIN_PACKAGED_ROAMING + "\\uv\\tools\\agnes-the-ai-analyst", None),
+    ],
+)
+def test_windows_uv_tool_install_keeps_the_dirs_it_was_installed_with(monkeypatch, prefix, uv_tool_dir):
+    from cli.commands import self_upgrade as su
+
+    _as_windows_with_uv_tool_root(monkeypatch, prefix)
+    monkeypatch.setenv("USERPROFILE", _WIN_USER)
+    assert su._classify_install_method() == ("uv-tool", {})
+    env = su._uv_env()
+    assert (env or {}).get("UV_TOOL_DIR") == uv_tool_dir
+    if uv_tool_dir:
+        assert env["UV_TOOL_BIN_DIR"] == _WIN_USER + "\\.local\\bin"
+        assert env["UV_PYTHON_INSTALL_DIR"] == _WIN_USER + "\\.agnes\\uv\\python"
 
 
 @pytest.mark.no_routing_override
@@ -970,10 +994,17 @@ def test_windows_deferred_staging_failure_is_failsafe(monkeypatch):
 
 
 @pytest.mark.no_routing_override
-def test_spawn_windows_deferred_update_builds_detached_popen(monkeypatch, tmp_path):
+@pytest.mark.parametrize(
+    ("prefix", "uv_tool_dir"),
+    [(None, None), (_WIN_AGNES_TOOL_VENV, _WIN_USER + "\\.agnes\\uv\\tools")],
+)
+def test_spawn_windows_deferred_update_builds_detached_popen(monkeypatch, tmp_path, prefix, uv_tool_dir):
     from cli.commands import self_upgrade as su
 
     monkeypatch.setattr("cli.commands.self_upgrade.sys.platform", "win32")
+    monkeypatch.setenv("USERPROFILE", _WIN_USER)
+    if prefix:
+        monkeypatch.setattr("cli.commands.self_upgrade.sys.prefix", prefix)
     monkeypatch.setattr("cli.commands.self_upgrade.shutil.which", lambda n: "uv.exe")
     monkeypatch.setattr(su, "_helper_interpreter", lambda: r"C:\base\python.exe")
     monkeypatch.setattr(su, "_wheel_cache_dir", lambda: tmp_path / "wheels")
@@ -1009,6 +1040,7 @@ def test_spawn_windows_deferred_update_builds_detached_popen(monkeypatch, tmp_pa
 
     assert argv[7] == str(install_state_dir())
     assert captured["kw"]["creationflags"] & 0x00000008  # DETACHED_PROCESS
+    assert (captured["kw"]["env"] or {}).get("UV_TOOL_DIR") == uv_tool_dir
     # Staged under the real PEP 427 wheel filename (NOT a bare "<version>.whl",
     # which `uv tool install` rejects with "Must have a version" — that was the bug).
     assert (tmp_path / "wheels" / "agnes_the_ai_analyst-0.72.2-py3-none-any.whl").exists()

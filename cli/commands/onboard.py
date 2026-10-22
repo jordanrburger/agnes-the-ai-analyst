@@ -57,6 +57,7 @@ import typer
 
 from cli.config import get_token, resolve_server_url
 from cli.lib.loopback import DEFAULT_LOGIN_TIMEOUT, MAX_LOGIN_TIMEOUT, MIN_LOGIN_TIMEOUT
+from cli.lib.windows_install import install_problem
 from cli.v2_client import V2ClientError, api_get_json
 
 onboard_app = typer.Typer(
@@ -706,6 +707,7 @@ def _step_telemetry(*, quiet: bool, required: bool = False) -> list[dict]:
             f"{row['stage']}: {row['detail']}" if row["detail"] else str(row["stage"]),
         )
         for row in report
+        if row["stage"] != "cli-install"
     ]
     if not ok and not any(r["status"] == "failed" for r in rows):
         reasons = "; ".join(f"{r['detail'] or r['step']} ({r['status']})" for r in rows)
@@ -1275,6 +1277,9 @@ def onboard(
         raise typer.Exit(EXIT_INIT_FAILED) from exc
 
     # --- Steps 2-5: reported, never fatal ---------------------------------
+    cli_install_problem = install_problem(resolved_server)
+    if cli_install_problem:
+        rows.append(_row("install", "warning", cli_install_problem))
     required = False if telemetry else _telemetry_required(quiet=quiet)
     if telemetry or required:
         rows.extend(_step_telemetry(quiet=quiet, required=required))
