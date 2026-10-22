@@ -627,9 +627,9 @@ def test_iwt_files_requires_admin(monkeypatch, tmp_path):
 
 def test_admin_prompts_page_renders(admin_client):
     client, token = admin_client
-    r = client.get("/_legacy/admin/prompts", headers=_hdr(token), follow_redirects=False)
+    r = client.get("/admin/prompts", headers=_hdr(token), follow_redirects=False)
     assert r.status_code == 200, r.text
-    assert "Workspace prompt" in r.text and "Install prompt" in r.text
+    assert 'id="agnes-spa"' in r.text
 
 
 def test_legacy_prompt_pages_redirect(admin_client):

@@ -125,7 +125,7 @@ class TestResourceView:
                 "/admin/access/resources?q=sales&reach=Nobody%2CGroups&tier=Automatic",
             ),
             ("/admin/access?resource=table:orders", "/admin/access/resources?resource=table%3Aorders"),
-            ("/admin/access?lens=simulate&user=u1", "/_legacy/admin/access?lens=simulate&user=u1"),
+            ("/admin/access?lens=simulate&user=u1", "/admin/users/u1"),
             ("/admin/access?group=g1&q=fin", "/admin/access?open=g1&q=fin"),
         ],
     )

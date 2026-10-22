@@ -9,26 +9,11 @@
     "chrome": "bare",
     "admin": false,
     "public": true,
-    "redirect": "login_page"
-  },
-  "mirror": {
-    "legacy_route": "/_legacy/login",
-    "flipped": "2026-10-15",
-    "heads": {
-      "jinja": [
-        "app/web/templates/login.html",
-        "app/web/templates/base_login.html",
-        "app/web/templates/_login_made_by.html"
-      ],
-      "react": [
-        "web/src/routes/login/index.tsx",
-        "web/src/features/login/"
-      ]
-    },
-    "shared": []
+    "redirect": "login_page",
+    "legacy": false
   },
   "gate": {
-    "skip": "Never renders under the gate: the gate server signs every request in as an admin, and `/login` sends a signed-in caller straight on (app/web/router.py::login_page). The sign-in variants are compared on /login/email and /login/password, which render signed in too.",
+    "skip": "Never renders under the gate: the gate server signs every request in as an admin, and `/login` sends a signed-in caller straight on (app/web/spa.py::_local_dev_login_redirect).",
     "maxDiffRatio": 0.001,
     "masks": []
   }

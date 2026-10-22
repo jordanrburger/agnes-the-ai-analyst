@@ -22,6 +22,7 @@ from src.repositories import (
     user_groups_repo,
     users_repo,
 )
+from src.service_accounts import ProtectedIdentityError, is_protected_identity
 from src.session_purge import PurgeReport, purge_chat_sessions, purge_user
 from src.user_identity import normalize_email
 
@@ -707,6 +708,8 @@ async def delete_user(
         raise HTTPException(status_code=404, detail="User not found")
     if target["id"] == user["id"]:
         raise HTTPException(status_code=409, detail="Cannot delete yourself")
+    if is_protected_identity(target):
+        raise ProtectedIdentityError(target["id"], "delete")
     _reject_if_sso(target["id"], conn)
     if is_user_admin(target["id"], conn) and repo.count_admins(active_only=True) <= 1:
         raise HTTPException(status_code=409, detail="Cannot delete the last active admin")

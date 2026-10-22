@@ -429,43 +429,6 @@
 {%- endmacro %}
 
 
-{# ─────────────────────────────────────────────────────────────────────
-   Segmented strip — dark-surface segment switcher.
-
-   Used today by `.os-tabs` (OS-platform selector on the install page) and
-   `.mode-tabs` (permission-level switch on home_not_onboarded.html).
-   Closes #419 macro-gap "Dark-surface segmented strips".
-
-   Variants:
-     'os'   → `.os-tabs`
-     'mode' → `.mode-tabs`
-
-   Item dict:
-     label    button label (required)
-     value    `data-value` attribute (JS hook)
-     active   bool — adds is-active
-
-   TODO follow-up sweep adopters:
-     - home_not_onboarded.html (`.mode-tabs`)
-     - install.html            (`.os-tabs`)
-   ───────────────────────────────────────────────────────────────────── #}
-{% macro segmented_strip(items=[], variant='os', aria_label='Choose mode', klass='') -%}
-  {%- set root = ('os-tabs' if variant == 'os' else 'mode-tabs') -%}
-  {%- set classes = [root] -%}
-  {%- if klass %}{%- set _ = classes.append(klass) -%}{%- endif -%}
-  {%- set class_str = classes | join(' ') -%}
-<div class="{{ class_str }}" role="tablist" aria-label="{{ aria_label }}">
-  {%- for item in items %}
-  <button type="button" role="tab"
-          class="{% if item.active %}is-active{% endif %}"
-          data-value="{{ item.value }}"
-          aria-selected="{{ 'true' if item.active else 'false' }}">
-    {{ item.label }}
-  </button>
-  {%- endfor %}
-</div>
-{%- endmacro %}
-
 
 {# ─────────────────────────────────────────────────────────────────────
    Pill chip — pill-shaped filter chip. Closes #419 macro-gap
@@ -494,46 +457,6 @@
   {%- else -%}
 <button type="button" class="{{ class_str }}"
         {%- if value %} data-filter="{{ value }}"{% endif %}>{{ label }}</button>
-  {%- endif -%}
-{%- endmacro %}
-
-
-{# ─────────────────────────────────────────────────────────────────────
-   KPI card — clickable observability KPI tile. Closes #419 macro-gap
-   "Clickable KPI cards" (`.obs-kpi`).
-
-   Renders as <button> so it has native keyboard nav + screen-reader
-   semantics. Pages that need an <a> instead can pass `href` (then
-   renders <a> with role=button).
-
-   Args:
-     label    KPI title (required)
-     value    Big-number value (string; pre-formatted)
-     href     optional — renders <a> instead of <button>
-     delta    optional — small delta line below the value
-     klass    additional class tokens
-
-   TODO follow-up sweep adopters:
-     - activity_center.html, admin_sessions.html, admin_usage.html
-   ───────────────────────────────────────────────────────────────────── #}
-{% macro kpi_card(label='', value='', href=None, delta=None, klass='', attrs='') -%}
-  {%- set classes = ['obs-kpi'] -%}
-  {%- if klass %}{%- set _ = classes.append(klass) -%}{%- endif -%}
-  {%- set class_str = classes | join(' ') -%}
-  {%- if href -%}
-<a class="{{ class_str }}" href="{{ href }}" role="button"
-   {%- if attrs %} {{ attrs | safe }}{% endif %}>
-    <span class="obs-kpi-label">{{ label }}</span>
-    <span class="obs-kpi-value">{{ value }}</span>
-    {%- if delta %}<span class="obs-kpi-sub">{{ delta }}</span>{% endif %}
-</a>
-  {%- else -%}
-<button type="button" class="{{ class_str }}"
-        {%- if attrs %} {{ attrs | safe }}{% endif %}>
-    <span class="obs-kpi-label">{{ label }}</span>
-    <span class="obs-kpi-value">{{ value }}</span>
-    {%- if delta %}<span class="obs-kpi-sub">{{ delta }}</span>{% endif %}
-</button>
   {%- endif -%}
 {%- endmacro %}
 

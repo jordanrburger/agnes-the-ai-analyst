@@ -241,6 +241,28 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="knowledge_search_relevance_floor",
+        purpose="rollout",
+        issue=5272,
+        introduced="2026-10-22",
+        config_keys=("features", "knowledge_search_relevance_floor"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Knowledge and collection search return only results that match the query: a "
+            "document chunk needs a content-word match of at least knowledge.retrieval.min_lexical "
+            "(default 0.3) or a cosine of at least knowledge.retrieval.min_cosine (default 0.58), "
+            "question words such as what, is, the do not count as a match for chunks, tables, "
+            "metrics and plugins, and the combined search shows each hit's own score instead of "
+            "a 0 to 1 rescale per source. Off: every candidate is returned, the weakest of each "
+            "source reads 0.0 and the strongest 1.0."
+        ),
+    ),
+    Switch(
         name="mcp_passthrough_cap",
         purpose="rollout",
         issue=4458,
@@ -365,6 +387,30 @@ SWITCHES: tuple[Switch, ...] = (
             "flight are lost, nothing is replayed) instead of pausing them. Needs a "
             "Postgres-backed instance; on DuckDB the switch does nothing. Off: today's "
             "behaviour. Takes effect for conversations started after the save."
+        ),
+    ),
+    Switch(
+        name="maintainer_ops",
+        purpose="config",
+        config_keys=("features", "maintainer_ops"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="restart",
+        category="product",
+        editable=True,
+        description=(
+            "Operating numbers for the people who run the instance, readable without Admin: tables named agnes_ops_* "
+            "(LLM spend and errors, session outcomes, tool and action counts, extraction runs, issue counts, people "
+            "counts, analysed-conversation outcomes, the memory loop) in a seeded agnes-ops data package, granted to a "
+            "seeded Maintainer group that starts with no members. Mostly totals per day, plus lists of the most "
+            "recent calls, sessions and failures with opaque ids: no account id, e-mail, prompt, message, title, "
+            "body or query-text column. On an instance with one active person a day's numbers "
+            "are that person's numbers, and text labels pass a short identifier-like filter, some of them reported by "
+            "clients. Turning it off blocks queries at once, admins included; the tables are unregistered only after "
+            "the next restart. Turning it on needs a restart, because the package, group and grant are seeded at "
+            "startup. Requires a Postgres-backed instance; on DuckDB the switch does nothing. The package and group "
+            "a previous run seeded stay and grant nothing while it is off."
         ),
     ),
     Switch(
@@ -2016,6 +2062,26 @@ SWITCHES: tuple[Switch, ...] = (
             "`knowledge_repository.include_groups` may create one; the list is empty, so nobody, until set. "
             "Off: the git route and /api/me/knowledge-repository answer 404; repositories already created "
             "stay on disk and the admin count and erase keep working. Postgres only. Read on every request."
+        ),
+    ),
+    Switch(
+        name="agent_artifact_reach",
+        purpose="rollout",
+        issue=5263,
+        introduced="2026-10-22",
+        config_keys=("features", "agent_artifact_reach"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "An agent profile reads and comments on every artifact its owner can reach: owned by them, shared "
+            "with them or one of their groups through the artifact's own sharing, or visible to everyone on the "
+            "instance. A shared agent run by someone else only reaches what both people can open; "
+            "Slack and team channels reach no artifacts. It never edits, publishes or manages an artifact it did not publish itself. "
+            "Off: an agent sees only the artifacts it published and those named in its owner's artifact grants."
         ),
     ),
 )

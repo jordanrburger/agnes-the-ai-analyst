@@ -1,0 +1,7 @@
+{
+  "apply": [
+    "0376_org_snapshot",
+    "0377_directory_attributes"
+  ],
+  "stamp": "0378_users_managed_by"
+}

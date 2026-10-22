@@ -303,7 +303,6 @@ class TestEveryConnectionSaveSurfaceIsWired:
 
     SURFACES = [
         "app/web/templates/admin_data_sources.html",  # Snowflake + Databricks wizards
-        "app/web/templates/setup.html",  # first-boot / re-run setup
     ]
 
     @staticmethod
