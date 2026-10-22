@@ -26,6 +26,7 @@ def env(pg_engine, tmp_path, monkeypatch):
     migrate_to_head(cfg)
 
     app, repo = _make_app(tmp_path, monkeypatch)
+    import app.api.agent_runtime  # noqa: F401
     from app.auth.dependencies import get_current_user
     from src import repositories
     from src.repositories import agent_schedules_repo, agents_repo, users_repo
