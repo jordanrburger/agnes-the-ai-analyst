@@ -46,7 +46,7 @@ export const Transcript = ({
         aria-live="polite"
         aria-label="Messages"
       >
-        <div className="tw:mx-auto tw:flex tw:max-w-3xl tw:flex-col tw:gap-6">
+        <div className="tw:mx-auto tw:flex tw:max-w-4xl tw:flex-col tw:gap-6">
           {state.items.map((item) => {
             if (item.kind === 'notice') {
               return <NoticeRow key={item.notice.id} notice={item.notice} onContinue={onContinue} />
@@ -72,7 +72,7 @@ export const Transcript = ({
         working={state.turnInFlight}
         onClick={jump}
         label="Latest"
-        className="tw:absolute tw:bottom-3 tw:left-1/2 tw:-translate-x-1/2"
+        className="tw:absolute tw:bottom-2 tw:left-1/2 tw:-translate-x-1/2"
       />
     </div>
   )

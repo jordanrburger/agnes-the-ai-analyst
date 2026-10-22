@@ -21,7 +21,7 @@ export const Composer = ({
   readOnly,
   history,
 }: ComposerProps) => (
-  <div className="tw:mx-auto tw:w-full tw:max-w-3xl tw:px-4 tw:pb-4">
+  <div className="tw:mx-auto tw:w-full tw:max-w-4xl tw:px-4 tw:pb-4">
     <PromptInput
       value={value}
       onValueChange={onValueChange}

@@ -83,7 +83,7 @@ export const ChatPage = ({ api, chatId, brand, viewer, onCreated }: ChatPageProp
             onContinue={session.state.readOnly ? null : () => session.send('continue')}
           />
           {showStatus && (
-            <div className="tw:mx-auto tw:w-full tw:max-w-3xl tw:px-4 tw:pb-2">
+            <div className="tw:mx-auto tw:w-full tw:max-w-4xl tw:px-4 tw:pb-2">
               <ChatNotice tone={statusTone(status)}>{status.message}</ChatNotice>
             </div>
           )}
