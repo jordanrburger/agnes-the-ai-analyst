@@ -85,6 +85,7 @@ import { ApiError } from '../../api/errors'
 import { ShareDialog } from '../../features/share-dialog/ShareDialog'
 import { Note } from '../../patterns/Note'
 import { SplitView } from '../../patterns/SplitView'
+import { AgentsToday, useRecentRuns } from '../../features/agent-fixes/AgentsToday'
 import { StateView } from '../../patterns/StateView'
 import { PickAgent, PickTemplate } from '../../features/agents-list/paneStates'
 import {
@@ -847,9 +848,20 @@ function AgentsRoute() {
         : 'Web chat is off on this instance, so agents can be built but not chatted with here.'
       : null
   const adminHint = Boolean(index.data?.is_admin) && !adminHintHidden && (agents ?? []).length > 0
+  const recentRuns = useRecentRuns(api, paintGate && view !== 'templates')
+  const today =
+    view !== 'templates' && (recentRuns.data?.data.length ?? 0) > 0 ? (
+      <AgentsToday
+        api={api}
+        agents={index.data?.agents}
+        schedules={ownerSchedules.data?.data}
+        link={(href, children) => <AppLink href={href}>{children}</AppLink>}
+      />
+    ) : null
   const notices =
-    adminHint || chatNotice ? (
+    adminHint || chatNotice || today ? (
       <>
+        {today}
         {adminHint ? (
           <Note
             tone="neutral"
