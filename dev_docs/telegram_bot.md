@@ -115,6 +115,9 @@ Script commands and the socket send API identify a user by OS username. The
 bot maps it to the linked account's email with `telegram.domain_suffix`
 (`alice` <-> `alice@<suffix>`); without a suffix the username is the full
 email, which `runner.py` refuses, so set the suffix where scripts are used.
+The bot reads it once at start from the static `instance.yaml` it can see
+(`$CONFIG_DIR/instance.yaml` or `./config/instance.yaml`), not from the
+admin-saved overlay, so put it there and restart the bot.
 
 Bot service logs go to stdout (captured by Docker / journald). Tail with
 `docker compose logs -f telegram-bot` (or `journalctl -u notify-bot -f` on

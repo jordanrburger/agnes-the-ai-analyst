@@ -73,7 +73,7 @@ def _audit_user_id(username: str) -> str:
     try:
         from src.repositories import users_repo
 
-        row = users_repo().get_by_email(email)
+        row = users_repo().get_by_email_ci(email)
         return row["id"] if row else email
     except Exception:
         return email

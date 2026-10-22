@@ -13,5 +13,5 @@
   `telegram_users.json` sends `/start` again. The bot's script commands
   (`/status`, run buttons, the notify socket's `user` field) now find the OS
   user from the linked account's email through `telegram.domain_suffix`
-  (`alice@<suffix>` is OS user `alice`); instances that use them set it before
-  users relink.
+  (`alice@<suffix>` is OS user `alice`); instances that use them set it in the
+  bot's static `instance.yaml` and restart the bot before users relink.
