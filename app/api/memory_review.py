@@ -14,6 +14,7 @@ from app.api.semantic_annotations import SemanticAnnotationAdminOut
 from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import require_person_credential
 from app.auth.elevation import elevation_paused
+from app.auth.super_admin import can_read_transcripts
 from app.services.admin_queue_notify import refreshes_admin_queue, request_refresh
 from app.services.memory_queue_counts import invalidate_counts
 from src.audit_helpers import log_safe
@@ -818,7 +819,7 @@ def _conversation_url(row: dict[str, Any], reviewer: _Reviewer, chats: Mapping[s
     return conversation_url(
         row,
         viewer_email=str(reviewer.user.get("email") or ""),
-        viewer_is_admin=reviewer.curated is None,
+        viewer_reads_transcripts=reviewer.curated is None and can_read_transcripts(reviewer.id),
         chats=chats,
     )
 

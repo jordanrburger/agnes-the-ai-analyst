@@ -7,6 +7,7 @@ from pydantic import BaseModel
 
 from app.auth.access import require_admin
 from app.auth.pat_resolver import TELEMETRY_SCOPE, pat_is_expired
+from app.auth.super_admin import require_transcript_access
 from app.worker.kinds_client_session_projection import enqueue_projections
 from src.audit_helpers import log_safe
 from src.repositories import (
@@ -182,7 +183,12 @@ def _assignable_user(ref: str) -> dict:
 
 
 @router.put("/identities/{identity_id}", response_model=AssignedIdentityResponse)
-def assign_identity(identity_id: str, payload: AssignIdentityRequest, admin: dict = Depends(require_admin)) -> dict:
+def assign_identity(
+    identity_id: str,
+    payload: AssignIdentityRequest,
+    admin: dict = Depends(require_admin),
+    _transcripts: dict = Depends(require_transcript_access),
+) -> dict:
     """Assign a client identity to an account; its unassigned and admin-assigned sessions move to that account."""
     repo = client_sessions_repo()
     user = _assignable_user(payload.user)

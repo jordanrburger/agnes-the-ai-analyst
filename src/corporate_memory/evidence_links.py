@@ -44,7 +44,7 @@ def conversation_url(
     row: dict[str, Any],
     *,
     viewer_email: str,
-    viewer_is_admin: bool,
+    viewer_reads_transcripts: bool,
     chats: Mapping[str, ChatAccess],
 ) -> str | None:
     if not _is_linkable_chat(row):
@@ -55,6 +55,6 @@ def conversation_url(
         return None
     if _same_email(access.owner_email, viewer_email):
         return owner_url(chat_id)
-    if viewer_is_admin and access.transcript_available and access.owner_id:
+    if viewer_reads_transcripts and access.transcript_available and access.owner_id:
         return admin_transcript_url(access.owner_id, chat_id)
     return None

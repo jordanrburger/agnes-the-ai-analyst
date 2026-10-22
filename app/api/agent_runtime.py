@@ -2046,7 +2046,7 @@ async def get_agent_run_transcript(
     run = _load_own_run(principal.agent, run_id)
     user = principal.user
     provenance = run_provenance(run, principal.agent)
-    basis = transcript_basis(provenance, user["id"], is_user_admin(user["id"], conn))
+    basis = transcript_basis(provenance, user["id"], conn)
     audit_params = {"agent_id": principal.agent["id"], "run_id": run_id, "session_id": run.get("session_id")}
     if basis is None or session_audience.hidden_under_view_as(provenance.session, user):
         log_safe(

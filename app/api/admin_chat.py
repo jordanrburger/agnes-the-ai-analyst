@@ -12,6 +12,7 @@ from pydantic import BaseModel
 
 from app.auth.access import require_admin
 from app.auth.dependencies import _get_db
+from app.auth.super_admin import can_read_transcripts, require_transcript_access, super_admin_mode
 from app.chat.readiness import (
     ENV_ANTHROPIC,
     get_llm_runtime_diagnostic,
@@ -329,7 +330,7 @@ async def admin_kill(chat_id: str, request: Request, _admin: dict = Depends(requ
 async def admin_debug(
     chat_id: str,
     request: Request,
-    _admin: dict = Depends(require_admin),
+    _admin: dict = Depends(require_transcript_access),
 ) -> dict:
     """Admin-only introspection of per-session in-process counters.
 
@@ -375,7 +376,7 @@ async def admin_debug(
 async def tail_ticket(
     chat_id: str,
     request: Request,
-    admin: dict = Depends(require_admin),
+    admin: dict = Depends(require_transcript_access),
 ) -> AdminChatTailTicket:
     """Issue a short-TTL one-shot ticket for the tail WebSocket.
 
@@ -426,6 +427,17 @@ async def admin_tail(ws: WebSocket, chat_id: str, ticket: str = ""):
             client_kind="web",
         )
         await ws.close(code=4401, reason="invalid_or_expired_ticket")
+        return
+    if super_admin_mode() and not await asyncio.to_thread(can_read_transcripts, user_id):
+        log_safe(
+            user_id=user_id,
+            action="chat.session.tail_rejected",
+            resource=f"chat_session:{chat_id}",
+            params={"reason": "transcript_access_required"},
+            result="denied",
+            client_kind="web",
+        )
+        await ws.close(code=4403, reason="transcript_access_required")
         return
     repo = getattr(ws.app.state, "chat_repo", None)
     if repo is None:
