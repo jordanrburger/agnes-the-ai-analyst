@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from typing import Any
 
 from src.artifacts import ids
@@ -45,11 +46,20 @@ def mode_of(markdown: str) -> str:
 
 
 class WorkingCopies:
-    def __init__(self, repo: Any, artifacts: ArtifactsService, artifact_repo: Any, config: dict) -> None:
+    def __init__(
+        self, repo: Any, artifacts_factory: Callable[[], ArtifactsService], artifact_repo: Any, config: dict
+    ) -> None:
         self.repo = repo
-        self.artifacts = artifacts
+        self._artifacts_factory = artifacts_factory
+        self._artifacts: ArtifactsService | None = None
         self.artifact_repo = artifact_repo
         self.config = config
+
+    @property
+    def artifacts(self) -> ArtifactsService:
+        if self._artifacts is None:
+            self._artifacts = self._artifacts_factory()
+        return self._artifacts
 
     @staticmethod
     def require_enabled() -> None:
@@ -161,9 +171,10 @@ class WorkingCopies:
                 "this artifact is not written in Markdown, so it cannot be opened in the editor",
                 hint="edit it with Agnes instead",
             )
-        source = self.artifacts._source_markdown(version)
-        if source is None:
+        stored = self.artifacts.read_source(artifact_id, int(version["number"]))
+        if stored is None:
             raise NotMarkdownSource("the Markdown source of this version is missing")
+        source = stored[1]
         self._check_size(source)
         row = self.repo.create(
             working_copy_id=ids.new_id(),
@@ -309,7 +320,8 @@ class WorkingCopies:
         base = self.artifact_repo.get_version(artifact["id"], int(base_number)) if base_number is not None else None
         if base is None:
             raise NotFound("the version this working copy was taken from no longer exists")
-        was_slides = slides_mode(self.artifacts._source_markdown(base) or "")
+        stored_base = self.artifacts.read_source(artifact["id"], int(base_number))
+        was_slides = slides_mode(stored_base[1] if stored_base else "")
         use_summary = base.get("summary") if summary is OMITTED else summary
         use_keywords = base.get("keywords") if keywords is OMITTED else keywords
         title = row["title"].strip()
@@ -355,7 +367,7 @@ def working_copies() -> WorkingCopies:
     from src.artifacts.service import service
     from src.repositories import artifact_working_copies_repo, artifacts_repo
 
-    return WorkingCopies(artifact_working_copies_repo(), service(), artifacts_repo(), artifacts_config())
+    return WorkingCopies(artifact_working_copies_repo(), service, artifacts_repo(), artifacts_config())
 
 
 __all__ = ["OMITTED", "WorkingCopies", "mode_of", "publish_token", "switch_on", "working_copies"]

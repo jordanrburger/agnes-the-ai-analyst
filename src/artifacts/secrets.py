@@ -93,6 +93,7 @@ _HANDOFF_KEY_PREFIX = "artifacts:handoff:"
 #: Coordination-backend key prefix for a pending one-time embed code (the
 #: compare modal's side-by-side preview; ``POST /api/artifacts/{id}/embed-codes``).
 _EMBED_KEY_PREFIX = "artifacts:embed:"
+_PREVIEW_KEY_PREFIX = "artifacts:wc-preview:"
 
 #: One hasher for the process. ``PasswordHasher`` holds only parameters and
 #: is safe to share; constructing one per call would be pure overhead.
@@ -328,6 +329,15 @@ def embed_code_key(code: str) -> str:
     code can never be redeemed as a handoff code or the other way round.
     """
     return _EMBED_KEY_PREFIX + hashlib.sha256(code.encode("utf-8")).hexdigest()
+
+
+def preview_code_key(code: str) -> str:
+    """The coordination-backend key a working-copy preview code is stored under.
+
+    Its own prefix, so a preview code can never be redeemed as an embed or
+    handoff code or the other way round.
+    """
+    return _PREVIEW_KEY_PREFIX + hashlib.sha256(code.encode("utf-8")).hexdigest()
 
 
 def nonce_hash(nonce: str) -> str:

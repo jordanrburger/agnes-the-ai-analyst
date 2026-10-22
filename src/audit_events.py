@@ -3318,6 +3318,26 @@ CATALOG: dict[str, AuditEvent] = {
         "auth",
         "One-time read-only embed codes were minted for an artifact's side-by-side version preview.",
     ),
+    "artifact.working_copy.create": AuditEvent(
+        "artifact.working_copy.create",
+        "mutation",
+        "A person started a private working copy in the web editor, new or taken from an artifact's Markdown source.",
+    ),
+    "artifact.working_copy.delete": AuditEvent(
+        "artifact.working_copy.delete",
+        "mutation",
+        "A person deleted their private working copy in the web editor, with its unpublished text.",
+    ),
+    "artifact.working_copy.publish": AuditEvent(
+        "artifact.working_copy.publish",
+        "mutation",
+        "A working copy revision was published as an artifact version (or a retry returned the version it already made).",
+    ),
+    "artifact.working_copy.preview_code": AuditEvent(
+        "artifact.working_copy.preview_code",
+        "auth",
+        "A single-use code was minted that lets the reader host render one saved revision of a working copy.",
+    ),
     "artifact.data.refresh": AuditEvent(
         "artifact.data.refresh",
         "mutation",
