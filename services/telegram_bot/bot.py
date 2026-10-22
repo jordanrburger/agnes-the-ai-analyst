@@ -80,7 +80,7 @@ def _audit_user_id(username: str) -> str:
 
 
 async def _cmd_start(chat_id: int) -> None:
-    username = get_username_by_chat_id(chat_id, _bot_domain_suffix)
+    username = await asyncio.to_thread(get_username_by_chat_id, chat_id, _bot_domain_suffix)
     if username:
         await send_message(
             chat_id,
@@ -88,7 +88,7 @@ async def _cmd_start(chat_id: int) -> None:
         )
         return
 
-    code = create_verification_code(chat_id)
+    code = await asyncio.to_thread(create_verification_code, chat_id)
     await send_message(
         chat_id,
         f"Welcome to {_bot_instance_name} Notifications!\n\n"
@@ -100,7 +100,7 @@ async def _cmd_start(chat_id: int) -> None:
 
 
 async def _cmd_whoami(chat_id: int) -> None:
-    username = get_username_by_chat_id(chat_id, _bot_domain_suffix)
+    username = await asyncio.to_thread(get_username_by_chat_id, chat_id, _bot_domain_suffix)
     if username:
         email = _telegram_email(username)
         await send_message(
@@ -116,7 +116,7 @@ async def _cmd_whoami(chat_id: int) -> None:
 
 
 async def _cmd_status(chat_id: int) -> None:
-    username = get_username_by_chat_id(chat_id, _bot_domain_suffix)
+    username = await asyncio.to_thread(get_username_by_chat_id, chat_id, _bot_domain_suffix)
     if not username:
         await send_message(
             chat_id,
@@ -134,7 +134,7 @@ async def _cmd_status(chat_id: int) -> None:
 
 
 async def _cmd_test(chat_id: int) -> None:
-    username = get_username_by_chat_id(chat_id, _bot_domain_suffix)
+    username = await asyncio.to_thread(get_username_by_chat_id, chat_id, _bot_domain_suffix)
     if not username:
         await send_message(
             chat_id,
@@ -202,7 +202,7 @@ async def handle_message(message: dict) -> None:
     # F2d (audit-full-coverage plan, Task 6): a read event — the bot received
     # and processed a message. Only for a linked account (nothing to attribute
     # otherwise); the command name only, never any free-text the user typed.
-    linked_username = get_username_by_chat_id(chat_id, _bot_domain_suffix)
+    linked_username = await asyncio.to_thread(get_username_by_chat_id, chat_id, _bot_domain_suffix)
     if linked_username:
         log_safe(
             user_id=_audit_user_id(linked_username),
@@ -241,7 +241,7 @@ async def handle_callback_query(callback_query: dict) -> None:
         return
 
     script_name = data[4:]  # strip "run:"
-    username = get_username_by_chat_id(chat_id, _bot_domain_suffix)
+    username = await asyncio.to_thread(get_username_by_chat_id, chat_id, _bot_domain_suffix)
     if not username:
         await answer_callback_query(callback_id, "Account not linked")
         return
@@ -402,7 +402,7 @@ async def handle_send(request: web.Request) -> web.Response:
     if not username or not text:
         return web.json_response({"error": "Missing required fields: user, text"}, status=400)
 
-    chat_id = get_chat_id(username, _bot_domain_suffix)
+    chat_id = await asyncio.to_thread(get_chat_id, username, _bot_domain_suffix)
     if not chat_id:
         return web.json_response({"error": f"User '{username}' has no linked Telegram"}, status=404)
 
@@ -447,7 +447,7 @@ async def handle_send_photo(request: web.Request) -> web.Response:
         return web.json_response({"error": f"Photo file not found: {photo_path}"}, status=400)
     photo_path = resolved
 
-    chat_id = get_chat_id(username, _bot_domain_suffix)
+    chat_id = await asyncio.to_thread(get_chat_id, username, _bot_domain_suffix)
     if not chat_id:
         return web.json_response({"error": f"User '{username}' has no linked Telegram"}, status=404)
 
