@@ -162,8 +162,7 @@ def _principal_level(principal: Any, artifact: dict) -> str | None:
     only an agent has: it OWNS what it published itself for this person
     (``created_by_agent_id``), which is how an agent updates its own
     artifact. No ownership, group levels, instance-wide visibility or Admin
-    of the human behind it, except what ``agent_artifact_reach`` adds to the
-    intersection (review #4)."""
+    of the human behind it (review #4)."""
     from app.auth.session_principal import AgentPrincipal
 
     if (

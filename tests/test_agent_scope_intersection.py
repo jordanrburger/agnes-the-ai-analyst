@@ -594,13 +594,16 @@ def test_artifact_reach_on_includes_a_direct_user_grant(monkeypatch):
     captured = {}
 
     class _Repo:
-        def reachable_ids_for_user(self, user_id, group_ids):
-            captured["args"] = (user_id, group_ids)
+        def reachable_ids_for_user(self, user_id, group_ids, include_everyone=True):
+            captured["args"] = (user_id, group_ids, include_everyone)
             return ["direct_grant_artifact"]
 
     monkeypatch.setattr(mod, "_artifact_reach_enabled", lambda: True)
     monkeypatch.setattr(mod, "_allowed_ids_for_user", _rt_aware({}))
     monkeypatch.setattr("app.auth.access._user_group_ids", lambda uid, conn=None: {"g2", "g1"})
+    monkeypatch.setattr("app.auth.access._reaches_everyone_scope", lambda uid, conn=None: uid != "svc")
     monkeypatch.setattr("src.repositories.artifacts_repo", lambda: _Repo())
     assert mod._owner_ids_for_type("u1", "artifact") == frozenset({"direct_grant_artifact"})
-    assert captured["args"] == ("u1", ["g1", "g2"])
+    assert captured["args"] == ("u1", ["g1", "g2"], True)
+    mod._owner_ids_for_type("svc", "artifact")
+    assert captured["args"] == ("svc", ["g1", "g2"], False)

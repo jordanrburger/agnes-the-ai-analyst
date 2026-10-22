@@ -323,11 +323,12 @@ def _person_artifact_ids(user_id: str) -> frozenset[str]:
     if not user_id:
         return frozenset()
     try:
-        from app.auth.access import _user_group_ids
+        from app.auth.access import _reaches_everyone_scope, _user_group_ids
         from src.repositories import artifacts_repo
 
         groups = sorted(_user_group_ids(user_id))
-        return frozenset(artifacts_repo().reachable_ids_for_user(user_id, groups))
+        everyone = bool(_reaches_everyone_scope(user_id))
+        return frozenset(artifacts_repo().reachable_ids_for_user(user_id, groups, everyone))
     except Exception:
         logger.warning("artifact reach lookup failed; counting none", exc_info=True)
         return frozenset()
