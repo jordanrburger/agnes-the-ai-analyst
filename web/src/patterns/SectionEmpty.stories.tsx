@@ -2,7 +2,7 @@ import { Button } from '@keboola/design'
 import { CalendarCheck, ChartLine, Coffee, Inbox } from '@keboola/design/icons'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { LandingCard } from './LandingPage'
-import { SectionEmpty } from './SectionEmpty'
+import { SectionEmpty, SectionFailed } from './SectionEmpty'
 
 const meta = {
   title: 'Patterns/SectionEmpty',
@@ -45,6 +45,17 @@ export const InCards: Story = {
           Today’s meetings and scheduled agent runs show up here.
         </SectionEmpty>
       </LandingCard>
+    </div>
+  ),
+}
+
+export const Failed: Story = {
+  render: () => (
+    <div style={{ display: 'grid', gap: 16, maxWidth: 900 }}>
+      <LandingCard title="New for you">
+        <SectionFailed title="Your updates didn’t load" onRetry={() => undefined} />
+      </LandingCard>
+      <SectionFailed title="Your numbers didn’t load" onRetry={() => undefined} />
     </div>
   ),
 }

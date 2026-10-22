@@ -419,7 +419,13 @@ export {
   type SideNavProps,
 } from './SideNavPage'
 export { OutcomeView, type OutcomeViewProps } from './OutcomeView'
-export { SectionEmpty, type SectionEmptyProps } from './SectionEmpty'
+export {
+  SectionEmpty,
+  SectionFailed,
+  type SectionEmptyProps,
+  type SectionFailedProps,
+} from './SectionEmpty'
+export { StartHere, type StartHereProps } from './StartHere'
 export {
   KeyHints,
   listKeyHints,
