@@ -98,6 +98,12 @@ def repo(tmp_path: Path) -> Repo:
         ),
         "app/api/ungated_data.py": 'router = APIRouter(prefix="/api/ungated")\n\n@router.get("/data")\ndef data():\n    return []\n',
         "app/auth/session.py": 'router = APIRouter(prefix="/api/session")\n\n@router.get("/me")\ndef me():\n    return {}\n',
+        "app/branding.py": 'def favicon():\n    return "agnes-orb" + ".png"\n',
+        "app/web/static/img/agnes-orb.png": "png\n",
+        "app/api/git_routes.py": (
+            'router = APIRouter(prefix="/api/git")\n\n\ndef pull():\n    return []\n\n\n'
+            'router.add_api_route("/pull", pull, methods=["GET"])\n'
+        ),
         "src/engine.py": "def run():\n    return 1\n",
         "app/api/models.py": "class Group(BaseModel):\n    name: str\n",
         "app/services/mailer.py": 'def body():\n    return render("digest.html")\n',
@@ -164,6 +170,8 @@ def repo(tmp_path: Path) -> Repo:
         ),
         pytest.param(["app/api/ungated_data.py"], "none", set(), id="router-only-ungated-pages-call-runs-nothing"),
         pytest.param(["app/web/helpers.py"], "all", set(), id="app-web-python-runs-everything"),
+        pytest.param(["app/branding.py"], "all", set(), id="python-naming-a-static-image-runs-everything"),
+        pytest.param(["app/api/git_routes.py"], "all", set(), id="router-registering-routes-by-call-runs-everything"),
         pytest.param(["app/services/mailer.py"], "all", set(), id="python-naming-a-template-runs-everything"),
         pytest.param(["src/schema.sql"], "all", set(), id="unmapped-input-runs-everything"),
         pytest.param(

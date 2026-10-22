@@ -162,6 +162,24 @@ def router_prefixes(tree: ast.Module) -> dict[str, str | None]:
     return prefixes
 
 
+def route_calls(tree: ast.Module) -> list[ast.Call]:
+    routers = set(router_prefixes(tree))
+    decorators = {
+        id(decorator)
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        for decorator in node.decorator_list
+    }
+    return [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr in ROUTE_VERBS
+        and (id(node) in decorators or isinstance(node.func.value, ast.Name) and node.func.value.id in routers)
+    ]
+
+
 class Repo:
     def __init__(self, root: Path, config: dict, base_text: Callable[[str], str | None]) -> None:
         self.root = root
@@ -582,6 +600,14 @@ class Repo:
         prefixes = router_prefixes(tree)
         if None in prefixes.values():
             raise Everything(f"{rel} builds a router prefix at runtime")
+        decorated = {
+            id(decorator)
+            for node in ast.walk(tree)
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            for decorator in node.decorator_list
+        }
+        if any(id(call) not in decorated for call in route_calls(tree)):
+            raise Everything(f"{rel} registers a route outside a decorator")
         paths = []
         for node in ast.walk(tree):
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -607,8 +633,8 @@ class Repo:
 
     @cached_property
     def static_names(self) -> set[str]:
-        static = self.config["jinja_tree"] + "/static/"
-        return {rel.rsplit("/", 1)[-1] for rel in self.jinja_files if rel.startswith(static)}
+        static = self.root / self.config["jinja_tree"] / "static"
+        return {path.name for path in static.rglob("*") if path.is_file()}
 
     def sides(self, rel: str) -> list[ast.Module]:
         texts = [text for text in (self.head_text(rel), self.base_text(rel)) if text is not None]
@@ -620,32 +646,49 @@ class Repo:
             raise Everything(f"{rel} does not parse") from exc
 
     def names_page_assets(self, rel: str) -> bool:
+        suffixes = tuple(self.config["page_asset_suffixes"])
+        markers = self.config["page_asset_markers"]
+        prefixes = tuple(self.config["page_asset_prefixes"])
         for tree in self.sides(rel):
-            if computed_template_prefixes(tree):
+            if computed_template_prefixes(tree) or self.identifiers(tree) & set(self.config["page_rendering"]):
                 return True
             docstrings = {id(node.value) for node in ast.walk(tree) if isinstance(node, ast.Expr)}
             for node in ast.walk(tree):
                 if not (isinstance(node, ast.Constant) and isinstance(node.value, str)) or id(node) in docstrings:
                     continue
-                if node.value.endswith(TEMPLATE_SUFFIXES) or any(name in node.value for name in self.static_names):
+                text = node.value
+                if (
+                    text.lower().endswith(suffixes)
+                    or text.startswith(prefixes)
+                    or any(marker in text for marker in markers)
+                    or any(name in text for name in self.static_names)
+                ):
                     return True
         return False
 
+    @staticmethod
+    def identifiers(tree: ast.AST) -> set[str]:
+        found: set[str] = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Name):
+                found.add(node.id)
+            elif isinstance(node, ast.Attribute):
+                found.add(node.attr)
+            elif isinstance(node, ast.alias):
+                found.add((node.asname or node.name).rsplit(".", 1)[-1])
+        return found
+
+    def wires_routes(self, rel: str) -> bool:
+        return any(self.identifiers(tree) & set(self.config["route_wiring"]) for tree in self.sides(rel))
+
     def declares_routes(self, rel: str) -> bool:
-        return any(
-            isinstance(decorator, ast.Call)
-            and isinstance(decorator.func, ast.Attribute)
-            and decorator.func.attr in ROUTE_VERBS
-            for tree in self.sides(rel)
-            for node in ast.walk(tree)
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-            for decorator in node.decorator_list
-        )
+        return any(route_calls(tree) for tree in self.sides(rel))
 
     def backend_only(self, rel: str) -> bool:
         return (
             matches_any(rel, self.config["backend_python"])
             and not self.names_page_assets(rel)
+            and not self.wires_routes(rel)
             and not self.declares_routes(rel)
         )
 
@@ -749,12 +792,16 @@ def page_selection(rel: str, repo: Repo) -> set[str] | None:
         if glob_pattern(glob).match(rel):
             return {page for path in api_paths for page in repo.pages_for_api(path)}
     if matches_any(rel, [config["api_routers"], *config["backend_python"]]) and repo.declares_routes(rel):
+        if repo.wires_routes(rel):
+            raise Everything(f"{rel} registers routes or app wiring this scan does not read")
         required = repo.names_page_assets(rel)
         paths = repo.router_paths(rel)
         served = repo.gated(set(paths))
         return served | {page for path in paths for page in repo.pages_for_api(path, required=required)} or None
     if repo.backend_only(rel):
         return None
+    if matches_any(rel, config["backend_python"]):
+        raise Everything(f"{rel} names a page asset or wires routes, templates or middleware")
     raise Everything(f"{rel} is a gate input no rule maps to pages")
 
 
