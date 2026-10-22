@@ -228,7 +228,10 @@ Open the agent and each scheduled run shows up as a card in its conversation,
 with one next step:
 
 - **Run again** for a problem that is usually temporary (the model was busy,
-  a restart). The card says what went wrong.
+  a restart). The card says what went wrong. A run that a server restart cut
+  short says "Interrupted by a server restart before it finished. Run it
+  again." Agnes cannot tell how far such a run got, so if it was buying
+  something or sending messages, check those before you run it again.
 - **Answer** opens a run that asked you something, with its question and the
   conversation it had.
 - A run that asked a contact, not you, is not counted: it finished with a
@@ -838,7 +841,8 @@ and downloads a small one itself. For a larger file it hands you a link: open
 it in your browser within the validity period, or ask Claude for a fresh one.
 Whoever holds a link can open that file until it expires, so do not paste it
 where others should not read it. A link stops working when the person who made
-it is deactivated or loses access to chat. The list in `agent_ask`'s result
+it is deactivated or loses access to chat, and a link made with a personal
+access token stops working once that token is revoked or expires. The list in `agent_ask`'s result
 leaves out uploaded files and helper scripts, and `agnes agent ask` leaves out
 uploaded files; `agent_session_files` and `agnes agent files` list everything.
 

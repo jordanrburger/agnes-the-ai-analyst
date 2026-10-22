@@ -29,6 +29,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
 from app.auth.access import require_admin
+from src.audit_helpers import log_safe
 from src.repositories import (
     audit_repo,
     sync_state_repo,
@@ -62,6 +63,13 @@ def _should_audit(actor_id: str, filter_payload: dict) -> bool:
         return False
     _RECENT_AUDITS[key] = now
     return True
+
+
+def audit_filtered_read(user: dict, action: str, filters: dict, *, text_filter: str | None = None) -> None:
+    actor_id = (user or {}).get("id") or "anonymous"
+    if not _should_audit(actor_id, {"endpoint": action, "text_filter": text_filter, **filters}):
+        return
+    log_safe(user_id=actor_id, action=action, params={**filters, "text_filter": bool(text_filter)})
 
 
 def _audit_read(user: dict, endpoint: str, filter_payload: dict) -> None:

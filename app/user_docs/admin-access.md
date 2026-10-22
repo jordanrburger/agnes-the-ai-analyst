@@ -77,8 +77,10 @@ back in.
 
 A grant gives one group one resource. Resources include data packages,
 Library collections, knowledge (memory) domains, marketplace plugins, MCP
-tools and more. On [Access](/admin/access), pick a group to see who it
-reaches and what it can use, and add or remove grants there. To start from
+tools and more. On [Access](/admin/access), groups are listed beside the
+open group: pick one to see its members and what it can use, add people (or
+invite someone who has no account yet), change a grant's tier, revoke it, or
+use **Grant access** to give the group more. To start from
 the resource instead, open [Access by resource](/admin/access/resources): it
 lists everything that can be granted with the groups that hold it. Open one to
 change a group's tier, revoke a grant or share it with more groups.
@@ -123,7 +125,9 @@ To go one step further, **View a page as them** opens {{ brand }} with that
 person's access, read-only, behind a banner with an exit button. Admin
 powers are switched off while you view, and every change is refused. It
 shows their Library, catalog and empty states exactly as they see them.
-Starting and stopping the view is recorded in the [Audit log](/admin/activity).
+Starting and stopping the view is recorded in the [Audit log](/admin/activity),
+and so is each of the person's own records you open while viewing (their
+conversations, uploads, profile and the like), under your name.
 
 ## Row and column access policies
 

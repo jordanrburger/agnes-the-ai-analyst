@@ -18,7 +18,11 @@ Most knobs resolve in this order — **first non-empty wins**:
    `SLACK_TRANSPORT`) — set in `.env` / by Terraform. **Overrides everything.**
 2. **`instance.yaml`** — the static base at `config/instance.yaml` deep-merged
    with the admin overlay written to `${DATA_DIR}/state/instance.yaml` by
-   `/admin/server-config`. The overlay wins per-leaf.
+   `/admin/server-config`. The overlay wins per-leaf. The one exception is
+   the `chat:` section: the chat runtime reads it from the overlay alone and
+   never from the static base, so a `chat:` block in `config/instance.yaml`
+   has no effect (see `docs/cloud-chat.md` → *Docker provider* →
+   *Configuration*).
    A `${VAR}` reference resolves wherever it appears in the static base. In
    the overlay it resolves only in a credential field (`api_key`,
    `client_secret`, `password`, …) outside `connectors`, and only for an env

@@ -9,6 +9,7 @@ import re
 import secrets
 import threading
 import time
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
@@ -1797,11 +1798,12 @@ async def login_email_page(request: Request):
     # is_available() is True in local-dev (the link is logged), so dev still works.
     from app.auth.providers.email import is_available as email_available
 
-    if not email_available():
-        return RedirectResponse(url="/login?error=email_not_configured", status_code=302)
     from app.auth._common import safe_next_path
 
     next_path = safe_next_path(request.query_params.get("next", ""), default="")
+    if not email_available():
+        next_suffix = f"&next={quote(next_path, safe='')}" if next_path else ""
+        return RedirectResponse(url=f"/login?error=email_not_configured{next_suffix}", status_code=302)
     google_ok = False
     try:
         from app.auth.providers.google import is_available as google_available
@@ -8811,8 +8813,7 @@ _RESOURCE_VIEW_FACET_WORDS = {
 }
 
 
-def _resource_view_redirect(request: Request) -> RedirectResponse | None:
-    params = request.query_params
+def resource_view_target(params: Mapping[str, str]) -> str | None:
     by = params.get("by")
     resource = params.get("resource") or ""
     if by not in ("resource", "bundle") and not resource.startswith("table:"):
@@ -8826,9 +8827,28 @@ def _resource_view_redirect(request: Request) -> RedirectResponse | None:
         if values:
             carried[key] = ",".join(values)
     query = urlencode(carried)
-    return RedirectResponse(url="/admin/access/resources" + (f"?{query}" if query else ""), status_code=308)
+    return "/admin/access/resources" + (f"?{query}" if query else "")
 
 
+def access_view_target(request: Request, _user: dict | None = None) -> str | None:
+    params = request.query_params
+    target = resource_view_target(params)
+    if target:
+        return target
+    if params.get("lens") == "simulate" or params.get("by") == "person" or params.get("user"):
+        return f"{LEGACY_MIRROR_PREFIX}/admin/access?{request.url.query}"
+    if params.get("group") and not params.get("open"):
+        carried = [("open", params["group"]), *((k, v) for k, v in params.multi_items() if k != "group")]
+        return f"/admin/access?{urlencode(carried)}"
+    return None
+
+
+def _resource_view_redirect(request: Request) -> RedirectResponse | None:
+    target = resource_view_target(request.query_params)
+    return RedirectResponse(url=target, status_code=308) if target else None
+
+
+@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/access", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/admin/access", response_class=HTMLResponse)
 async def admin_access_page(request: Request, user: dict = Depends(require_admin)):
     """The Access surface — the third leg of People → Data → Access, and

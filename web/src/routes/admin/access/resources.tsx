@@ -67,7 +67,7 @@ function AccessResourcesRoute() {
   const overview = useQuery({ queryKey: OVERVIEW_KEY, queryFn: client.overview })
   const people = useQuery({
     queryKey: ['admin-access-people'],
-    queryFn: client.people,
+    queryFn: client.peopleNames,
     staleTime: 5 * 60_000,
   })
   const navigate = Route.useNavigate()

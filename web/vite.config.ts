@@ -2,6 +2,7 @@ import { defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
 import { tanstackRouter } from '@tanstack/router-plugin/vite'
 import { pageSkeletonHtml } from './src/build-plugins/page-skeleton'
+import { dropRemoteFontFacesPostcss } from './src/build-plugins/drop-remote-font-faces'
 import { scopeDesignTokensPostcss } from './src/build-plugins/scope-design-tokens'
 
 // `base` matches SPA_PUBLIC_BASE in app/web/spa.py. It applies in dev too, so the
@@ -25,7 +26,7 @@ export default defineConfig({
     pageSkeletonHtml(),
   ],
   base: '/static/spa/',
-  css: { postcss: { plugins: [scopeDesignTokensPostcss()] } },
+  css: { postcss: { plugins: [scopeDesignTokensPostcss(), dropRemoteFontFacesPostcss()] } },
   build: {
     manifest: true,
     outDir: '../app/web/static/spa',

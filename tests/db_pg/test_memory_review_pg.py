@@ -161,8 +161,7 @@ def test_two_concurrent_approvals_apply_once(store):
     assert items.count(reader=MemoryReader.organisation()) == 1
 
 
-@pytest.mark.parametrize("target", ["mem_1", "mem_never"])
-@pytest.mark.parametrize("action", ["update", "retire"])
+@pytest.mark.parametrize(("action", "target"), [("update", "mem_1"), ("update", "mem_never"), ("retire", "mem_never")])
 def test_a_missing_or_retired_target_leaves_the_proposal_open(store, action, target):
     from src.corporate_memory.review import ReviewError, decide
 
@@ -176,6 +175,19 @@ def test_a_missing_or_retired_target_leaves_the_proposal_open(store, action, tar
     assert proposals.get(proposal["id"], reader=MemoryReader.organisation())["status"] == "drafted"
     assert len(items.list_revisions(target, reader=MemoryReader.organisation())) == (1 if target == "mem_1" else 0)
     assert items.count(reader=MemoryReader.organisation()) == 1
+
+
+def test_a_retire_proposal_whose_item_is_already_retired_closes_as_applied(store):
+    from src.corporate_memory.review import decide
+
+    proposals, items = store
+    _item(items)
+    items.retire("mem_1")
+    proposal = proposals.create(action="retire", subject="bench", target_id="mem_1", payload=_payload())
+    result = decide(proposal["id"], decision="approve", actor_id="admin1")
+    assert result["proposal"]["status"] == "applied"
+    assert result["item"]["status"] == "retired"
+    assert len(items.list_revisions("mem_1", reader=MemoryReader.organisation())) == 1
 
 
 def test_resolve_conflict_with_a_dead_target_writes_nothing(store):
@@ -197,6 +209,11 @@ def test_resolve_conflict_with_a_dead_target_writes_nothing(store):
     assert items.get("mem_2", reader=MemoryReader.organisation())["status"] == "active"
     assert len(items.list_revisions("mem_1", reader=MemoryReader.organisation())) == 1
     assert proposals.get(proposal["id"], reader=MemoryReader.organisation())["status"] == "drafted"
+    added = decide(proposal["id"], decision="approve", actor_id="admin1", as_new_item=True)["item"]
+    assert added["id"] not in ("mem_1", "mem_2")
+    assert (added["status"], added["statement"]) == ("active", _payload()["statement"])
+    assert items.get("mem_2", reader=MemoryReader.organisation())["status"] == "retired"
+    assert items.get("mem_1", reader=MemoryReader.organisation())["status"] == "retired"
 
 
 def test_resolve_conflict_with_a_nonexistent_loser_is_refused(store):

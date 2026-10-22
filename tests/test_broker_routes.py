@@ -313,6 +313,45 @@ def test_admin_read_route_replayed_for_admin(broker_app, e2e_env):
     assert r2.status_code == 200, r2.text
 
 
+def test_admin_read_replay_is_attributed_to_the_admin_and_marked_as_brokered(broker_app, e2e_env):
+    import json
+
+    from src.repositories import audit_repo
+
+    tok = _seed_admin_session("broker_admin_audit@test.com", "broker_admin_audit1")
+    session_id = ticket_repo().resolve(tok)["session_id"]
+
+    r = _replay_via_broker(broker_app, tok, "GET", "/api/admin/telemetry/query")
+    assert r.status_code == 200, r.text
+
+    def _params(row):
+        value = row["params"]
+        return json.loads(value) if isinstance(value, str) else (value or {})
+
+    replayed, _ = audit_repo().query(action="broker_admin_read_replayed", limit=50)
+    mine = [row for row in replayed if _params(row).get("session_id") == session_id]
+    assert len(mine) == 1, replayed
+    assert mine[0]["user_id"] == "broker_admin_audit1"
+
+    downstream, _ = audit_repo().query(action="usage.events_query", limit=50)
+    mine = [row for row in downstream if _params(row).get("broker_session_id") == session_id]
+    assert len(mine) == 1, downstream
+    assert mine[0]["user_id"] == "broker_admin_audit1"
+    assert mine[0]["client_kind"] == "broker"
+
+
+def test_brokered_rows_are_broker_whatever_kind_the_route_claims():
+    from src.audit_context import apply_broker_replay_attribution, broker_replay
+
+    with broker_replay("sess-kind"):
+        assert apply_broker_replay_attribution("cli", None) == (
+            "broker",
+            {"broker_session_id": "sess-kind", "replayed_client_kind": "cli"},
+        )
+        assert apply_broker_replay_attribution(None, {"a": 1}) == ("broker", {"a": 1, "broker_session_id": "sess-kind"})
+    assert apply_broker_replay_attribution("cli", None) == ("cli", None)
+
+
 def test_admin_identity_replays_with_admin_closed_outside_admin_reads(broker_app, e2e_env):
     tok = _seed_admin_session("broker_admin_closed@test.com", "broker_admin_closed1")
 
