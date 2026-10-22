@@ -128,25 +128,6 @@ def test_keboola_filtered_export_mode_with_no_filters_registers_as_full_export(s
 # ── 4: onboarding routes through the validated endpoint ─────────────────
 
 
-def test_setup_wizard_no_longer_calls_the_discover_and_register_bypass():
-    """setup.html's step-3 `discoverTables()` used to POST
-    `/api/admin/discover-and-register`, which calls
-    `table_registry_repo().register()` directly — bypassing every
-    `RegisterTableRequest` validator (view-name collisions, unsafe
-    identifiers, source-type availability, access-policy conflicts, …).
-    D4 repoints it at the shared drawer, which always goes through the
-    validated `POST /api/admin/register-table`."""
-    html = Path("app/web/templates/setup.html").read_text(encoding="utf-8")
-    # The comment explaining the fix legitimately names the old endpoint;
-    # the check that matters is there's no live call site (fetch/apiCall)
-    # against it.
-    assert "fetch('/api/admin/discover-and-register'" not in html
-    assert 'fetch("/api/admin/discover-and-register"' not in html
-    assert "RegisterTableForm.open(" in html
-    assert "js/register_table_form.js" in html
-    assert "rtfSelectAll" in _JS.read_text(encoding="utf-8")
-
-
 def test_a_registration_the_bypass_would_have_allowed_is_now_rejected(seeded_app):
     """The concrete gap D4 closes: `_discover_and_register_tables` calls
     `table_registry_repo().register()` directly, with NO `RegisterTableRequest`

@@ -796,7 +796,7 @@ class CorpusChunksPgRepository:
         if not terms:
             return []
         readable_files = scope.readable_files("cf")
-        readable_chunks = scope.readable_chunks("cc")
+        readable_chunks = scope.chunks_in_readable_collections("cc")
         params: dict[str, Any] = {**readable_files.params, **readable_chunks.params, "limit": limit}
         clauses = []
         for i, term in enumerate(terms):

@@ -21,6 +21,7 @@ from src.repositories import (
     users_repo,
 )
 from src.service_accounts import (
+    ProtectedIdentityError,
     ServiceAccountAdminGroupForbidden,
     ServiceAccountInteractiveLoginError,
 )
@@ -905,7 +906,6 @@ from app.auth.router import router as auth_router
 from app.instance_config import get_slack_transport
 from app.marketplace_server.git_router import router as marketplace_git_router
 from app.marketplace_server.router import router as marketplace_server_router
-from app.web.router import apps_web_router as data_apps_web_router
 from app.web.router import router as web_router
 from app.web.spa import anchor_literal_routes, anchor_param_routes, spa_router
 from services.slack_bot.socket_mode_client import (
@@ -4059,15 +4059,6 @@ def create_app() -> FastAPI:
     app.include_router(data_apps_deployments_router)
     app.include_router(data_apps_usage_router)
 
-    # Web UI for hosted data apps: GET /apps (list) + GET /apps/detail/{slug}
-    # (detail) — see app/web/router.py's `apps_web_router`. MUST be
-    # registered BEFORE data_apps_proxy_router below: Starlette matches
-    # routes in registration-list order (not by specificity), and the
-    # proxy's catch-all `/apps/{slug}/{path:path}` would otherwise swallow
-    # `/apps/detail/<slug>` as slug="detail", path="<slug>" before these
-    # literal routes ever got a look.
-    app.include_router(data_apps_web_router)
-
     # Ingress proxy for hosted data apps: /apps/{slug}/... (+ the matching
     # websocket bridge) — auth-gated stream proxy, wake-on-request, and the
     # holding page. See app/api/data_apps_proxy.py.
@@ -4541,6 +4532,30 @@ def create_app() -> FastAPI:
             content={
                 "detail": str(exc),
                 "error": "service_account_admin_forbidden",
+            },
+        )
+
+    @app.exception_handler(ProtectedIdentityError)
+    async def _protected_identity_handler(request, exc: ProtectedIdentityError):
+        from src import audit_helpers
+
+        actor_id, _email = audit_helpers.identity_for_audit(getattr(request.state, "user", None))
+        route = request.scope.get("route")
+        audit_helpers.log_safe(
+            user_id=actor_id,
+            action="identity.protected_refused",
+            resource=f"user:{exc.user_id}",
+            params={
+                "attempted": exc.action,
+                "route": f"{request.method} {getattr(route, 'path', None) or request.url.path}",
+            },
+        )
+        return JSONResponse(
+            status_code=409,
+            content={
+                "detail": "This account is a protected identity managed by the instance operator; "
+                "the change was refused. Contact your operator.",
+                "error": "protected_identity",
             },
         )
 

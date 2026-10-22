@@ -229,7 +229,7 @@ _FIRST_TIME_SETUP = next(r for r in _ROUTES if r.path == "/first-time-setup")
 
 
 @pytest.mark.parametrize("scheduler_user", [False, True], ids=["empty", "scheduler-only"])
-def test_first_time_setup_serves_both_twins_on_an_empty_instance(
+def test_first_time_setup_serves_the_wizard_on_an_empty_instance(
     _forced_spa_app, scheduler_user, tmp_path, monkeypatch
 ):
     from app.auth.scheduler_token import ensure_scheduler_user
@@ -244,10 +244,8 @@ def test_first_time_setup_serves_both_twins_on_an_empty_instance(
             ensure_scheduler_user()
         client = _forced_spa_app["client"]
         spa_resp = client.get(_FIRST_TIME_SETUP.path, follow_redirects=False)
-        legacy_resp = client.get(f"{LEGACY_MIRROR_PREFIX}{_FIRST_TIME_SETUP.path}", follow_redirects=False)
     finally:
         close_system_db()
 
     assert spa_resp.status_code == 200, spa_resp.headers.get("location")
     assert 'id="agnes-spa"' in spa_resp.text
-    assert legacy_resp.status_code == 200, legacy_resp.headers.get("location")

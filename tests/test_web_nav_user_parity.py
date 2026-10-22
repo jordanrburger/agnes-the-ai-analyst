@@ -104,8 +104,9 @@ def _user_facing_page_routes() -> set[str]:
     Scoped the same way `test_web_admin_nav.py` scopes its own sweep, with the
     boundaries that matter:
 
-    * the body window stops at the NEXT ``@router.`` decorator, so a redirect
-      handler cannot inherit the following route's ``TemplateResponse``;
+    * the body window stops at the next top-level definition or decorator, so a
+      redirect handler cannot inherit a following route's or helper's
+      ``TemplateResponse``;
     * ``get_current_user`` is required, which drops the pre-auth pages
       (``/login/*``, ``/``, ``/first-time-setup``) — those are reached before
       any chrome exists;
@@ -125,7 +126,12 @@ def _user_facing_page_routes() -> set[str]:
         m = _ROUTE_RE.search(lines[i])
         if not m:
             continue
-        stop = decorator_idx[n + 1] if n + 1 < len(decorator_idx) else len(lines)
+        next_decorator = decorator_idx[n + 1] if n + 1 < len(decorator_idx) else len(lines)
+        def_idx = next((k for k in range(i, next_decorator) if re.match(r"(async )?def ", lines[k])), next_decorator)
+        stop = next(
+            (k for k in range(def_idx + 1, next_decorator) if re.match(r"(@|def |async def |class )", lines[k])),
+            next_decorator,
+        )
         body = "\n".join(lines[i:stop])
         if "require_admin" in body:
             continue  # test_web_admin_nav.py owns these
@@ -137,7 +143,7 @@ def _user_facing_page_routes() -> set[str]:
         # Matching only the literal `templates.TemplateResponse(` let those
         # three ship invisible to this sweep: real pages with no door would
         # have passed as "just redirects".
-        if "templates.TemplateResponse(" not in body and not re.search(r"\b_render_library\s*[(,]", body):
+        if "templates.TemplateResponse(" not in body and not re.search(r"\b(_render_library|_chat_page_response)\s*[(,]", body):
             continue  # a bare redirect is not a page
         path = m.group(1).rstrip("/") or "/"
         if path.startswith("/_debug/") and "_is_debug()" in body:
