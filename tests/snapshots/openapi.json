@@ -17044,22 +17044,6 @@
         "title": "Body_setup_request_auth_password_setup_request_post",
         "type": "object"
       },
-      "Body_slack_bind_confirm_slack_bind_post": {
-        "properties": {
-          "code": {
-            "default": "",
-            "title": "Code",
-            "type": "string"
-          },
-          "csrf_token": {
-            "default": "",
-            "title": "Csrf Token",
-            "type": "string"
-          }
-        },
-        "title": "Body_slack_bind_confirm_slack_bind_post",
-        "type": "object"
-      },
       "Body_update_entity_api_store_entities__entity_id__put": {
         "properties": {
           "access": {
@@ -21815,6 +21799,20 @@
                 "type": "null"
               }
             ]
+          },
+          "standing_instruction_events": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/StandingInstructionEvent"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Standing Instruction Events"
           },
           "tool_calls": {
             "anyOf": [
@@ -55529,6 +55527,18 @@
             "title": "Target Kind",
             "type": "string"
           },
+          "target_scope": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The current scope of the item an update or conflict resolution revises. When the proposal's `scope` would reach more people than this, approving it widens the item, which only an admin may do (`403 widening_needs_admin`); anyone else may approve it with `scope` kept at this value.",
+            "title": "Target Scope"
+          },
           "title": {
             "title": "Title",
             "type": "string"
@@ -55855,6 +55865,18 @@
           "target_kind": {
             "title": "Target Kind",
             "type": "string"
+          },
+          "target_scope": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The current scope of the item an update or conflict resolution revises. When the proposal's `scope` would reach more people than this, approving it widens the item, which only an admin may do (`403 widening_needs_admin`); anyone else may approve it with `scope` kept at this value.",
+            "title": "Target Scope"
           },
           "title": {
             "title": "Title",
@@ -69260,6 +69282,72 @@
         "title": "ReissuedTicket",
         "type": "object"
       },
+      "RejectionDoc": {
+        "properties": {
+          "collection": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "title": "RejectionDoc",
+        "type": "object"
+      },
+      "RejectionRow": {
+        "properties": {
+          "doc": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RejectionDoc"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "doc_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Doc Id"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "title": "RejectionRow",
+        "type": "object"
+      },
       "RelatedAdd": {
         "properties": {
           "target": {
@@ -81894,6 +81982,16 @@
             "title": "Groups Matched",
             "type": "integer"
           },
+          "last_run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SourceLastRun"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "next_run_at": {
             "anyOf": [
               {
@@ -81963,6 +82061,66 @@
           "to"
         ],
         "title": "SourceGapRouteOut",
+        "type": "object"
+      },
+      "SourceLastRun": {
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "deferred": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/RejectionRow"
+            },
+            "title": "Deferred",
+            "type": "array"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "protocol_errors": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/RejectionRow"
+            },
+            "title": "Protocol Errors",
+            "type": "array"
+          },
+          "rejected_quotes": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/RejectionRow"
+            },
+            "title": "Rejected Quotes",
+            "type": "array"
+          },
+          "source_urls_rejected": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/RejectionRow"
+            },
+            "title": "Source Urls Rejected",
+            "type": "array"
+          }
+        },
+        "title": "SourceLastRun",
         "type": "object"
       },
       "SourceNextStep": {
@@ -83335,6 +83493,50 @@
           "current_prompt_version"
         ],
         "title": "StaleExtraction",
+        "type": "object"
+      },
+      "StandingInstructionEvent": {
+        "description": "A standing instruction this user message added, changed or removed.",
+        "properties": {
+          "action": {
+            "enum": [
+              "add",
+              "update",
+              "remove"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "instruction_id": {
+            "title": "Instruction Id",
+            "type": "string"
+          },
+          "revision_id": {
+            "title": "Revision Id",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "undoable": {
+            "title": "Undoable",
+            "type": "boolean"
+          },
+          "undone": {
+            "title": "Undone",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "instruction_id",
+          "revision_id",
+          "action",
+          "text",
+          "undone",
+          "undoable"
+        ],
+        "title": "StandingInstructionEvent",
         "type": "object"
       },
       "StatsRebuildRequest": {
@@ -97889,56 +98091,6 @@
         ]
       }
     },
-    "/admin": {
-      "get": {
-        "description": "Admin dashboard \u2014 what needs the admin's attention, on landing.\n\nThis page used to be a card grid of every /admin/* surface. Once the\ngrouped sidebar shipped (`admin_nav.py`) the grid became a second copy of\nthe navigation rendered beside the first, answering \"where do I go\" for a\nquestion the column already answered better. The sidebar is now the only\nadmin navigation (the three API-doc links the grid carried moved into it\nas `ADMIN_NAV_DOCS`), and this page answers \"what needs me?\" instead.\n\nOnly the \"Needs you\" zone \u2014 approval queues, all COUNT-shaped \u2014 resolves\nhere. \"Needs fixing\" reads the unbounded audit/history tables and is\nfetched after first paint from /api/admin/dashboard/signals, so an\ninstance with a large audit log doesn't pay for it on every render. Row\ninventory: `app/web/admin_signals.py`.",
-        "operationId": "admin_hub_admin_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Hub",
-        "tags": [
-          "web"
-        ]
-      }
-    },
     "/admin/access": {
       "get": {
         "description": "The Access surface \u2014 the third leg of People \u2192 Data \u2192 Access, and\nthe ONE place a group is edited.\n\nThis URL has had four lives. It was a standalone grant matrix; it was\nretired into the group detail page's Access tab (``resource_grants``\nkeys on ``group_id``, so the group's own page looked like where the\neditor belonged); it came back as a two-pane workspace beside that tab;\nand it is now the only one of the three left standing.\n\nThe consolidation is the point. A group is one object with two sides \u2014\nan audience, and a bundle of what that audience can use \u2014 and the\nproduct had grown FOUR editors over that one object: this page, the\ngroup list, the group detail page, and the create drawer's own copies\nof both panes. Four surfaces, one pair of tables\n(``user_group_members``, ``resource_grants``), and every one of them\nfree to drift from the others.\n\nSo this page absorbed what the other three uniquely had, rather than\ndropping it:\n\n  * the list's origin pill and member/grant counts \u2192 the selector rows;\n    its description, created date, rename and delete \u2192 the pane header\n  * the detail page's full roster, with each member's origin and the\n    rule that only admin-added membership can be removed here \u2192 the\n    audience block's \"Show all N\"; its resource filter and its\n    ``#table:`` deep link \u2192 the pane's filter and ``?resource=``\n  * the drawer keeps the one job nothing else does (naming a group)\n    and lost its duplicate people/access steps\n\nWhat stays elsewhere is only the TRANSPOSE \u2014 a resource's Share panel\n(which groups get this package) and a person's memberships on their own\npage. Those answer different questions; they are not second copies of\nthis one.\n\n``?group=<id>`` selects that group \u2014 the shape ``/admin/groups/{id}``\nnow redirects to. ``?by=resource`` and ``?resource=table:<id>`` (how\n/admin/tables' \"Manage access\" arrives) 308 to /admin/access/resources.",
@@ -97989,165 +98141,6 @@
         ]
       }
     },
-    "/admin/activity": {
-      "get": {
-        "description": "Unified observability page \u2014 KPI cards, faceted filter bar, full\naudit_log table with sort/search/saved-views. All data loads\nclient-side from /api/admin/observability/* + /api/admin/activity.",
-        "operationId": "admin_activity_admin_activity_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Activity",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/admin/adoption": {
-      "get": {
-        "description": "Adoption dashboard \u2014 system-wide KPI cards (24h/7d/30d), 30-day\ndaily trend charts, top skills, and a users-by-activity list. A shell;\ndata loads client-side from /api/admin/adoption/*.",
-        "operationId": "admin_adoption_page_admin_adoption_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Adoption Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/admin/adoption/users/{user_id}": {
-      "get": {
-        "description": "Per-user adoption drill-down. Resolves the target user (404 if\nunknown) and renders a shell; data loads from\n/api/admin/adoption/users/{id}/*.",
-        "operationId": "admin_adoption_user_page_admin_adoption_users__user_id__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "user_id",
-            "required": true,
-            "schema": {
-              "title": "User Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Adoption User Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
     "/admin/agent-prompt": {
       "get": {
         "description": "Superseded by /admin/prompts (#622). 308 keeps bookmarks alive.",
@@ -98165,56 +98158,6 @@
           }
         },
         "summary": "Admin Agent Prompt Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/admin/agents": {
-      "get": {
-        "description": "Every agent on the instance, whoever owns it \u2014 Content \u2192 Agents\n(TCRD-282 / TCRD-283 item 5).\n\n`/agents` lists the CALLER's agents; `agent` has long been a grantable\n`ResourceType`, so an admin could grant what they could not list, and a\nleaver's agents \u2014 with the agent PATs minted for them \u2014 were invisible.\nServer-rendered from one batched projection\n(`app.services.admin_agents_inventory.build_inventory`); the two admin\nactions the rows offer live in `app/api/admin_agents.py`.\n\nReading other people's agents is new admin reach, so the route declares\na real audit action (`admin.agents_browse`) rather than an exemption.\nNot gated on the agent-profiles toggle: a disabled instance still holds\nseeded default agents and their tokens, and governance must reach them.\n\nPlain ``def``, not ``async def`` \u2014 the inventory is a stack of synchronous\nrepository reads with zero ``await``s, so FastAPI offloads it to the worker\npool instead of blocking the event loop (Tier-1 convention,\n`tests/test_event_loop_offload_guard.py`).",
-        "operationId": "admin_agents_page_admin_agents_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Agents Page",
         "tags": [
           "web"
         ]
@@ -98859,56 +98802,6 @@
         ]
       }
     },
-    "/admin/extraction": {
-      "get": {
-        "description": "The SharePoint extraction fleet dashboard (2026-09-02): one screen for\nan operator running several connections' crawl + facts passes at once \u2014\nis it on pace, is anything stuck, what is it costing.\n\nOff-nav (see ``ADMIN_NAV_OFFNAV`` in ``app/web/admin_nav.py``), reached\nfrom a source card's extraction status on ``/admin/data-sources`` \u2014 the\nsame posture ``/admin/sync`` and ``/admin/semantic-layer`` already take.\nShell-only: the table is fetched client-side from\n``GET /api/admin/sharepoint/extraction/runs`` (PG-only \u2014 a DuckDB-backed\ninstance gets the typed ``501`` explained inline rather than a page that\nsilently renders empty, the same posture ``/admin/semantic-layer`` takes\nfor its own PG-only report).",
-        "operationId": "admin_extraction_fleet_page_admin_extraction_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Extraction Fleet Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
     "/admin/grants": {
       "get": {
         "description": "Backward-compat redirect for the page's oldest URL.\n\nCarries ``?group=`` through, which the Access page reads to preselect a\ngroup. Keeps the admin gate the destination has, so a non-admin gets 403\nhere rather than a 308 naming an internal URL.",
@@ -99118,72 +99011,6 @@
         ]
       }
     },
-    "/admin/linked-apps": {
-      "get": {
-        "description": "Publish apps from a tool server that is already connected.\n\nThe other half of the MCP builder's apps section, and a different errand:\nthere you are connecting a server and its apps are the obvious next move;\nhere the server was connected weeks ago and today's job starts from the\napp list. Routing that through the connection form would ask an admin to\nre-answer questions they answered once.\n\nIt is the same panel in both places (``linked_apps_panel.js``), so \"what\ndoes reading the list write\" cannot have two answers. What the retired\nwizard did wrong is not repeated: the source is CHOSEN from a list rather\nthan detected by elimination, and the empty state hands off to the builder\ninstead of saying \"register one first, then come back\".\n\n``?source=`` preselects a server \u2014 how the builder's \"publish these\nelsewhere\" link and a return trip from connecting one land on the right\nrow instead of an empty picker.",
-        "operationId": "admin_linked_apps_page_admin_linked_apps_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "source",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Source"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Linked Apps Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
     "/admin/linked-apps/new": {
       "get": {
         "description": "The old \"new linked app\" path. There is no separate create step any\nmore \u2014 publishing apps is picking a connected server and reading its list\n\u2014 so this lands on the page that does it.",
@@ -99227,65 +99054,6 @@
           }
         },
         "summary": "Admin Linked Apps Builder",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/admin/mcp-sources/{source_id}": {
-      "get": {
-        "description": "Detail page for a single MCP source \u2014 config, introspect, curation.",
-        "operationId": "admin_mcp_source_detail_page_admin_mcp_sources__source_id__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "source_id",
-            "required": true,
-            "schema": {
-              "title": "Source Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Mcp Source Detail Page",
         "tags": [
           "web"
         ]
@@ -99345,156 +99113,6 @@
           }
         },
         "summary": "Admin Mcp Builder Edit",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/admin/news": {
-      "get": {
-        "description": "Admin authoring surface \u2014 current published banner, draft editor,\nversions table. JS hits the /api/admin/news/* endpoints for the\nwrite paths.",
-        "operationId": "admin_news_editor_admin_news_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin News Editor",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/admin/ontology": {
-      "get": {
-        "description": "Ontology builder (fact-graph-over-Collections \u00a713.2) \u2014 a semantic\nmodel authored through the shared builder shell: Create | Preview left,\nnumbered sections right, the right panel the source of truth, Save the\nonly write. Zero new navigation (spec \u00a713.2) \u2014 the only entry point is\nthe link on ``/admin/semantic-layer``; this route carries no admin-nav\nentry of its own.\n\nWhen the ``facts`` flag is off, or the active backend is DuckDB (drafts\nare PG-only, A3 ratchet \u2014 the builder cannot persist a draft without\nPostgres), renders an explanatory empty state instead of 404ing, same\nposture as ``/apps`` when ``data_apps`` is disabled.",
-        "operationId": "admin_ontology_page_admin_ontology_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Ontology Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/admin/prompts": {
-      "get": {
-        "description": "Unified admin page for managed prompts (#622): two cards (install +\nworkspace), each with a Git\u21c4Editor source toggle, a CodeMirror editor for\neditor mode, and a repo-path bind field for git mode. All dynamic state is\nfetched client-side from /api/admin/prompts/{kind}; the route only needs to\nknow whether an IWT repo is registered so the git toggle can be disabled\nwhen there's nothing to bind to.\n\n``tab`` picks which of the two panes renders \u2014 the prompt cards, or the\nInitial Workspace Template repo that used to be /admin/initial-workspace.\nResolved here rather than in the browser so each tab is a real URL and\nonly the active pane's markup and script reach the page (see the template's\n`block page` comment). Anything other than ``repo`` is the prompt cards,\nso a stale or hand-typed ``?tab=`` lands on the default rather than an\nempty page.",
-        "operationId": "admin_prompts_page_admin_prompts_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Prompts Page",
         "tags": [
           "web"
         ]
@@ -100435,56 +100053,6 @@
           }
         },
         "summary": "Admin Workspace Prompt Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/agents": {
-      "get": {
-        "description": "Agents \u2014 build a focused assistant out of the caller's own stack.\n\nTwo panes: a conversation that fills the configuration in\n(``POST /api/agents/{id}/builder/turn``) and the configuration itself,\nhand-editable throughout. Agents persist server-side in the ``agents``\nregistry behind ``/api/agents``.\n\nThe builder's ingredient lists are REAL and RBAC-scoped:\n``knowledge_sources_for`` resolves the caller's own data packages, memory\ndomains and artifact collections \u2014 the same list the builder assistant is\ngiven as its candidate set, so it can never offer access the picker does\nnot \u2014 and capabilities hydrate client-side from\n``/api/marketplace/items?tab=my`` (the caller's subscribed plugins).",
-        "operationId": "agents_page_agents_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Agents Page",
         "tags": [
           "web"
         ]
@@ -193759,115 +193327,6 @@
         ]
       }
     },
-    "/apps": {
-      "get": {
-        "description": "List the hosted data apps the caller may view.\n\nReuses ``app.api.data_apps``'s own serializer/visibility helpers (no\nparallel RBAC/shape logic) \u2014 server-rendered, matching the other\ninventory-style pages (``studio_index``, ``admin_marketplaces``) rather\nthan a client-side ``fetch('/api/data-apps')``.\n\nWhen the feature is disabled, renders an empty-state note instead of\n404ing \u2014 the nav item is already hidden via ``data_apps_enabled()``, so\na direct hit here (bookmark, typed URL) should explain why nothing is\nhere rather than look like a broken link.",
-        "operationId": "data_apps_list_page_apps_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Data Apps List Page",
-        "tags": [
-          "web-data-apps"
-        ]
-      }
-    },
-    "/apps/detail/{slug}": {
-      "get": {
-        "description": "Detail page for a single hosted data app.\n\nMetadata + state render server-side; the logs `<pre>` and the\nDeploy/Stop buttons are client-side ``fetch`` calls against the existing\ncontrol-plane API (``app/api/data_apps.py``) \u2014 this route only decides\nwhat to SHOW (``can_manage`` gates the mutating controls + the logs\nsection, since ``GET .../logs`` is owner/Admin-only server-side too;\nhiding it for a viewer avoids a page-load fetch that would 403).",
-        "operationId": "data_app_detail_page_apps_detail__slug__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "slug",
-            "required": true,
-            "schema": {
-              "title": "Slug",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Data App Detail Page",
-        "tags": [
-          "web-data-apps"
-        ]
-      }
-    },
     "/apps/{slug}": {
       "get": {
         "operationId": "proxy_redirect_trailing_slash_apps__slug__get",
@@ -194680,54 +194139,6 @@
       }
     },
     "/auth/logout": {
-      "get": {
-        "description": "Logout CONFIRMATION page (no state change) \u2014 issue #1675.\n\nThe Logout menu item used to be a plain ``GET`` link to ``/login``,\nwhich neither cleared the ``access_token`` cookie nor ended the session\n\u2014 it just LOOKED like sign-out (the app happily reopened on the next\nvisit). Ending a session is a mutation, so it cannot happen on a GET\n(security playbook #10, F2); this route only renders a confirm form\nwith a double-submit CSRF token. The actual cookie-clear + server-side\nrevocation is :func:`logout_submit` (POST) \u2014 same GET-confirms /\nPOST-mutates shape this codebase already uses for :func:`slack_bind` /\n:func:`slack_bind_confirm`.\n\nAn already-signed-out visitor has nothing to confirm \u2014 straight to\n``/login``.",
-        "operationId": "logout_page_auth_logout_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Logout Page",
-        "tags": [
-          "web"
-        ]
-      },
       "post": {
         "description": "End the session \u2014 clear the cookie AND revoke it server-side.\n\nIssue #1675 (clear the browser's ``access_token`` cookie) and #1676\n(revoke the token so a copy captured before logout \u2014 a synced browser\nprofile, host malware, a shared machine \u2014 stops working too, not only\nthe browser that clicked Logout) land together: a client-side-only fix\nleaves every other copy of the token valid for the rest of its 30-day\n``exp``.\n\nRequires the double-submit ``web_csrf`` token minted by the GET\nconfirmation above (F2) \u2014 a state-changing action reachable from a menu\nitem on every page must not fire on ambient cookie auth alone, the same\nreasoning the F2 security review applied to :func:`slack_bind_confirm`.",
         "operationId": "logout_submit_auth_logout_post",
@@ -194827,54 +194238,6 @@
       }
     },
     "/auth/password/change": {
-      "get": {
-        "description": "Self-serve change-password page, linked from the account menu.\n\nA forced-to-SSO account renders the same single-sign-on state a\nhash-less account gets, even when it still holds a hash \u2014 the password\ndoor is shut for it, so offering the change form would be a lie.",
-        "operationId": "password_change_page_auth_password_change_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Password Change Page",
-        "tags": [
-          "auth"
-        ]
-      },
       "post": {
         "description": "Change the caller's own password. Session token only (PAT rejected by\n`require_session_token`, matching `/auth/tokens` and every other door\nthat mints or rotates a credential).\n\nDouble-submit CSRF (F2) is checked FIRST, before anything else runs \u2014\nincluding the no-password-hash lookup below. A cookie-authenticated JSON\nPOST is not automatically CSRF-safe (the cookie fallback in\n`get_current_user` means an ordinary cross-site fetch would still carry\nthe session), so the caller must echo the `web_csrf` cookie value in the\n`X-CSRF-Token` header (same mechanism as `me_profile_refetch_groups`).\nChecking it first \u2014 rather than after the account-state read \u2014 closes a\nresponse-shape leak (Devin Review on PR #1548): a caller with no CSRF\ntoken would otherwise get a different status for an SSO-only account\n(400) than a password account (403 from the CSRF check), letting a\nsame-site page without the token distinguish the two account types.\nNothing here is safe to do before proving the caller sent this request\non purpose. The GET page mints the `web_csrf` cookie unconditionally \u2014\neven for an SSO-only account with no form to submit \u2014 so this ordering\nnever blocks a legitimate caller who visited it first.\n\nIssue #1676 remainder: a successful change now bumps the same\n`session_revoked_before` floor `POST /auth/logout` does, so any OTHER\ncopy of the caller's session token (a second device, a synced browser\nprofile, host malware) stops working. The CALLER's own request must not\nbe the collateral damage of its own success, though \u2014 this handler sets\nthe floor FIRST and then mints and sets a fresh `access_token` cookie in\nthis same response (mirroring how every login provider mints one), so\nthe browser that just changed its password keeps working without\nneeding to sign in again. PATs are untouched either way \u2014 they run\ntheir own `personal_access_tokens.revoked_at` chain, revoked separately\nvia `DELETE /auth/tokens/{id}`, same as every other password door in\nthis module (reset, setup, admin reset).",
         "operationId": "password_change_auth_password_change_post",
@@ -195013,68 +194376,6 @@
       }
     },
     "/auth/password/reset": {
-      "get": {
-        "description": "Render the reset flow's GET page.\n\nWith ``email`` + ``token`` (arriving via an emailed reset link) this is\nthe 'set new password' form. Without a token it renders the 'enter your\nemail' request form \u2014 the standalone forgot-password page the login page\nlinks to. (It used to redirect back to the login page instead, leaving\nthe hidden-email POST from the login form as the only way to request a\nreset \u2014 which silently submitted an empty address when the user clicked\nForgot Password before typing their email.)\n\n``reason=must_change`` marks the forced-rotation arrival (see\n``password_login_web``): the credentials were correct, but the password\nwas set by someone else and has to be replaced before a session is\nissued. Without it the page is indistinguishable from \"you forgot your\npassword\", and first-time users reasonably conclude their password was\nrejected.",
-        "operationId": "reset_page_auth_password_reset_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "email",
-            "required": false,
-            "schema": {
-              "default": "",
-              "title": "Email",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "default": "",
-              "title": "Token",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "reason",
-            "required": false,
-            "schema": {
-              "default": "",
-              "title": "Reason",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Reset Page",
-        "tags": [
-          "auth"
-        ]
-      },
       "post": {
         "description": "Request a password-reset link. Anti-enumeration: same response regardless.\n\nRate limited at the same 5/min as ``/auth/email/send-link`` \u2014 the\nattack surface is identical (single IP rotates random recipient\naddresses, anti-enumeration response shape masks which addresses\nlanded, attacker burns SMTP relay quota + spams real users).",
         "operationId": "reset_request_auth_password_reset_post",
@@ -195154,58 +194455,6 @@
       }
     },
     "/auth/password/setup": {
-      "get": {
-        "description": "Render the initial 'set password + name' form when arriving via invite link.\n\nNote: we render the form based on URL params only, without a DB lookup, so\nthe response is identical for valid and invalid email/token combinations\n(anti-enumeration). Token validity is checked at POST /setup/confirm.",
-        "operationId": "setup_page_auth_password_setup_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "email",
-            "required": false,
-            "schema": {
-              "default": "",
-              "title": "Email",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "default": "",
-              "title": "Token",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Setup Page",
-        "tags": [
-          "auth"
-        ]
-      },
       "post": {
         "description": "Set initial password using setup token (JSON API).\n\nRate limited 10/min per IP \u2014 same throttle as the form sibling\n``/setup/confirm``. Without this, the new web-form throttle is\nbypassable: an attacker brute-forcing the ``setup_token`` just\nswitches to this JSON path and resumes at unbounded RPS.",
         "operationId": "password_setup_auth_password_setup_post",
@@ -195938,56 +195187,6 @@
         ]
       }
     },
-    "/chats": {
-      "get": {
-        "description": "Chats \u2014 the caller's conversations, in one manageable list.\n\nThe rail carries New chat, the pinned shelf and a handful of recent\nconversations; past that a 240px column cannot answer \"where is the analysis\nI ran three weeks ago\" or \"clear out everything I started and abandoned\".\nThis page is that surface, and it deliberately reuses the Library's\nstructure \u2014 prominent search in the header, one filter/sort dock, scannable\nrows \u2014 so the two inventories read as the same product.\n\nSame gate as /chat: chat has to be enabled AND the caller must hold the chat\ngrant; both failures bounce home rather than 403, matching the chat page (the\nrail hides the link for them too, so this guards a direct URL hit).\n\nRendering is server-side; search, the Show controls (a lifecycle state \u2014\nActive / Archived / All, resting on Active \u2014 plus independent \"Pinned only\"\nand \"Shared only\" toggles), the Agent + Source facets, sort, the row actions\nand the bulk bar are all client-side over those rows\n(static/js/chats_page.js).",
-        "operationId": "chats_page_chats_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Chats Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
     "/cli/auth/exchange": {
       "post": {
         "description": "Trade a single-use code for a real Personal Access Token.\n\nNo session required \u2014 the code itself is the bearer of authority, and it\nwas minted only after an authenticated browser confirmation. A browser\nlogin code is redeemable only together with the PKCE ``code_verifier``\nwhose S256 challenge it was minted for; a setup code is redeemable only\nwithout one.",
@@ -196542,78 +195741,6 @@
         ]
       }
     },
-    "/documentation/api": {
-      "get": {
-        "description": "Render docs/api-reference.md as a logged-in HTML page.\n\nThe Markdown source lives in docs/ so it's readable on the GitHub mirror;\nthe web rendering is the in-product entry point (Admin menu \u2192\nDocumentation). Auth is ``get_current_user`` only \u2014 the audience is\n\"anyone scripting against the API\", which is broader than admins.\nFreshness is enforced by tests/test_api_docs_coverage.py, which fails\nCI when a public /api/* route is missing from the document.",
-        "operationId": "documentation_api_documentation_api_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Documentation Api",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/first-time-setup": {
-      "get": {
-        "description": "First-time setup wizard. Redirects to login once the instance is initialized.",
-        "operationId": "setup_wizard_first_time_setup_get",
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Setup Wizard",
-        "tags": [
-          "web"
-        ]
-      }
-    },
     "/healthz": {
       "get": {
         "operationId": "healthz_healthz_get",
@@ -196634,56 +195761,6 @@
         "summary": "Healthz",
         "tags": [
           "probes"
-        ]
-      }
-    },
-    "/home": {
-      "get": {
-        "description": "State-aware /home \u2014 full inline install for not-onboarded users,\nclean nav hub once onboarded. The boolean drives template selection;\nno auto-transition (manual reload picks up the flip after\n``agnes init`` POSTs ``/api/me/onboarded``).\n\nSee origin: docs/brainstorms/home-page-requirements.md.",
-        "operationId": "home_page_home_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Home Page",
-        "tags": [
-          "web"
         ]
       }
     },
@@ -196829,56 +195906,6 @@
           }
         },
         "summary": " Knowledge Repository Git"
-      }
-    },
-    "/library": {
-      "get": {
-        "description": "`/library` itself \u2014 see `_render_library` for the shared renderer\nevery named destination (`/marketplace`, `/data-packages`, `/memory`)\nalso calls. `destination=None` here is what keeps this route's own\nbehavior EXACTLY what it was before named destinations existed when the\n`named_browse_destinations` switch is off \u2014 `_render_library` only\nsubstitutes the narrowed on-state Library destination, or 302s away,\nwhen that switch is on (see its own docstring).",
-        "operationId": "library_page_library_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Library Page",
-        "tags": [
-          "web"
-        ]
       }
     },
     "/library/facets/{facet}": {
@@ -197462,71 +196489,6 @@
         "summary": "Llms Txt",
         "tags": [
           "llms-txt"
-        ]
-      }
-    },
-    "/login": {
-      "get": {
-        "operationId": "login_page_login_get",
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Login Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/login/email": {
-      "get": {
-        "description": "Email magic link login form.\n\nRenders `login_magic_link.html` \u2014 the actual magic-link form, whose\n\"Send Sign-In Link\" button posts to `/auth/email/send-link/web`. This\nroute used to render `login_email.html` (the password form, which posts\nto `/auth/password/*`) by mistake: with `auth.providers: [email]`, the\nentire `/auth/password` router 404s, so the wrong template locked out\nthe web UI end to end.",
-        "operationId": "login_email_page_login_email_get",
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Login Email Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/login/password": {
-      "get": {
-        "description": "Password login form (email + password).",
-        "operationId": "login_password_page_login_password_get",
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Login Password Page",
-        "tags": [
-          "web"
         ]
       }
     },
@@ -198293,56 +197255,6 @@
         ]
       }
     },
-    "/me/activity": {
-      "get": {
-        "description": "Unified personal-activity page \u2014 consolidated replacement for\nthe old ``/me/stats`` + ``/profile/sessions`` split.  Four tabs\n(Sessions / Token usage / Data access / Sync activity) backed by\n``/api/me/stats/*`` endpoints.  The Sessions tab merges usage\nmetrics with verification-pipeline status and download links.\n\n``last_session_upload_at`` is the only server-rendered datum: the Token\nusage tab's empty state needs to distinguish \"this account has never\npushed a session HERE\" (usually a workspace pointed at another instance)\nfrom \"pushed, not processed yet\", and the tokens API cannot see the audit\ntrail. Best-effort \u2014 a failing audit read must not take the page down.",
-        "operationId": "me_activity_page_me_activity_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Me Activity Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
     "/me/ai-connector": {
       "get": {
         "description": "AI Connector \u2014 consolidated into /how-it-works#connect.\n\nRedirects there unconditionally (302, not 301: a permanent redirect is\ncached by the browser forever, so it would be very hard to walk back if\nthe consolidation is revisited).\n\nChecked first (#1024): with the MCP connector UI hidden\n(``mcp.connector_ui_enabled: false`` \u2014 a VPN/intranet-only instance whose\ncloud-side MCP clients can never reach the endpoint), this whole page IS\nthe surface being hidden, so it bounces home instead.",
@@ -198685,56 +197597,6 @@
         ]
       }
     },
-    "/news": {
-      "get": {
-        "description": "Permalink page for the latest published news. Renders empty-state\ncopy when no version is published. Authed-only (same as /home).",
-        "operationId": "news_page_news_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "News Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
     "/notifications": {
       "get": {
         "description": "Redirect the Notifications page's old address to the Inbox, keeping its query.",
@@ -198780,28 +197642,6 @@
           }
         },
         "summary": "Notifications Redirect",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/privacy": {
-      "get": {
-        "description": "What this instance does with data \u2014 deliberately UNAUTHENTICATED.\n\nEvery connector directory asks for a privacy policy URL and fetches it\nwithout credentials; an unreachable one is an automatic rejection. The\nsame content already existed as ``/how-it-works#privacy``, but that route\nrequires a signed-in session, so handing out that anchor produced a\nlogin redirect rather than a policy.\n\nTwo shapes, one URL. When the operator has published their own policy\n(``instance.privacy_policy_url``) this redirects there, because on a\nself-hosted deployment *they* are the data controller and their document\nis the authoritative one. Otherwise it renders the built-in page, which\nstates that plainly and describes only what the software itself does \u2014\nthe honest limit of what a vendor can say about someone else's instance.\n\nNo auth, no DB read: it must answer for a reviewer, a crawler, and a\nlogged-out user on an instance whose database is down.",
-        "operationId": "privacy_page_privacy_get",
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Privacy Page",
         "tags": [
           "web"
         ]
@@ -198905,181 +197745,6 @@
         ]
       }
     },
-    "/semantic-layer": {
-      "get": {
-        "operationId": "semantic_layer_list_semantic_layer_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "tab",
-            "required": false,
-            "schema": {
-              "default": "models",
-              "title": "Tab",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "source_ref",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Source Ref"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Semantic Layer List",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/semantic-layer/new": {
-      "get": {
-        "description": "Author one Ossie document \u2014 the Definitions page's **+ New model** card.\n\nNot admin-only, because ``POST /api/semantic-models/apply`` is not: an\nadmin's document is published, anyone else's is queued for moderation.\nWhat *is* conditional is whether authoring can succeed at all \u2014 see\n:func:`_can_author_semantic_model` \u2014 and a caller for whom it cannot gets\nthis page explaining why rather than a 404 (the feature exists) or a\nredirect home (which loses the reason). Same posture as ``/admin/ontology``\nwith the ``facts`` flag off.",
-        "operationId": "semantic_model_builder_page_semantic_layer_new_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Semantic Model Builder Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/setup": {
-      "get": {
-        "description": "Setup instructions for the local agent (CLI + Claude Code).\n\nSingle unified flow for everyone \u2014 admin-vs-analyst is no longer a\nlayout branch. The marketplace + plugins block appears iff the\ncaller has plugin grants in `resource_grants` (resolved inside\n`compute_default_agent_prompt`).\n\nWhen an admin override is saved, the override replaces the\nauto-generated setup_instructions output everywhere (both the\n/setup page display and the dashboard clipboard CTA). When no\noverride is set, the live default from\nsetup_instructions.resolve_lines() is used.",
-        "operationId": "setup_page_setup_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Setup Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
     "/skills": {
       "get": {
         "description": "Builder \u2014 one authoring surface for skills, plugins and agent templates.\n\nFormerly the single-type Skill Builder. Two in-page steps: a TYPE PICKER,\nthen a type-adapted BUILDER that keeps one shell (identity, access,\nnumbered sections, live preview, advisory check) and swaps only the\ncontent section and its validation.\n\nMarkdown types (skill, agent) publish to\n``POST /api/store/entities/from-markdown``; plugins are real ZIP bundles\nand publish to the multipart ``POST /api/store/entities``. Both honour the\nbuilder's private/everyone ``access`` choice, and both run the same quota,\nguardrail and review pipeline. Category options come from the shared store\ntaxonomy.\n\nThe route keeps its ``/skills`` path: it is the target of the Marketplace\n\"submit\" CTA, the ``?from=skills`` detail back-link and the tour anchors.\n``?type=skill|plugin|agent`` deep-links past the picker.",
@@ -199125,123 +197790,6 @@
           }
         },
         "summary": "Skills Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/slack/bind": {
-      "get": {
-        "description": "Render the Slack-identity binding CONFIRMATION page (no state change).\n\nSecurity audit F2: the actual bind used to happen on this GET, gated only by\na ``SameSite=Lax`` auth cookie \u2014 a classic CSRF sink. An attacker who owns a\nSlack identity could DM the bot for a code, then send a logged-in victim\n``/slack/bind?code=<attacker_code>``; the top-level GET rode the victim's\ncookie and bound the ATTACKER's Slack to the VICTIM's Agnes account\n(cross-user impersonation). This GET now only shows a confirm button that\nPOSTs back with a per-request double-submit CSRF token; the redeem lives in\n:func:`slack_bind_confirm`.\n\nAn unauthenticated visitor is bounced to sign-in and lands back here (``next=``).",
-        "operationId": "slack_bind_slack_bind_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "code",
-            "required": false,
-            "schema": {
-              "default": "",
-              "title": "Code",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Slack Bind",
-        "tags": [
-          "web"
-        ]
-      },
-      "post": {
-        "description": "Redeem a Slack binding code \u2014 the only state-changing bind path (F2).\n\nRequires a valid double-submit CSRF token (form field must equal the\n``slack_bind_csrf`` cookie set by the GET confirmation page). Auth-gated so\nthe bind completes only for the signed-in Agnes account.",
-        "operationId": "slack_bind_confirm_slack_bind_post",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/x-www-form-urlencoded": {
-              "schema": {
-                "$ref": "#/components/schemas/Body_slack_bind_confirm_slack_bind_post"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Slack Bind Confirm",
         "tags": [
           "web"
         ]
@@ -199366,66 +197914,6 @@
         "summary": "Jira Webhook Health",
         "tags": [
           "jira-webhooks"
-        ]
-      }
-    },
-    "/whats-new": {
-      "get": {
-        "description": "Product changelog of the running build, read from the bundled\n``CHANGELOG.md`` (``app/whats_new.py``). Any authenticated user. When the\nadmin-authored news surface is on, its published version is pinned on top\nso there is one \"what's new\" destination, not two.",
-        "operationId": "whats_new_page_whats_new_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "page",
-            "required": false,
-            "schema": {
-              "default": 1,
-              "title": "Page",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Whats New Page",
-        "tags": [
-          "web"
         ]
       }
     }

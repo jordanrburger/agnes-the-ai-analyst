@@ -38,11 +38,6 @@ def named_destinations_on(monkeypatch):
     monkeypatch.setattr(web_router, "get_named_browse_destinations_enabled", lambda: True, raising=False)
 
 
-def test_library_page_builds_model_off_the_event_loop(seeded_app, loop_probe):
-    r = seeded_app["client"].get("/_legacy/library", headers={"Authorization": f"Bearer {seeded_app['admin_token']}"})
-
-    assert r.status_code == 200, r.text
-    assert loop_probe == [False]
 
 
 @pytest.mark.parametrize("path", ["/marketplace", "/data-packages", "/memory"])

@@ -661,9 +661,7 @@ def test_exit_falls_back_to_the_person_deep_link_when_no_origin_was_recorded(va)
 
     assert r.status_code == 303
     location = r.headers["location"]
-    assert location.startswith("/admin/access?")
-    assert "lens=simulate" in location
-    assert f"user={ANALYST}" in location
+    assert location == f"/admin/users/{ANALYST}#library"
 
 
 def test_exit_takes_no_destination_from_the_caller(va):
@@ -850,7 +848,7 @@ class TestTheOfferIsWithheldWhereItCannotSucceed:
 
         assert r.status_code == 400
         assert "There is no view of yourself to open" in r.text
-        assert "/admin/access?lens=simulate" in r.text
+        assert "/admin/users" in r.text
         assert not client.cookies.get(VIEW_AS_COOKIE)
 
 
@@ -913,7 +911,7 @@ def test_a_hostile_origin_at_entry_is_refused_not_signed(va):
         r = _exit(client)
         assert r.status_code == 303
         location = r.headers["location"]
-        assert location.startswith("/admin/access?"), (hostile, location)
+        assert location.startswith("/admin/users/"), (hostile, location)
         assert "evil.example.com" not in location, (hostile, location)
 
 

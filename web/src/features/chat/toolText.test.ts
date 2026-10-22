@@ -1,0 +1,74 @@
+import { describe, expect, it } from 'vitest'
+import { MASKED } from './secretMask'
+import { argsText, errorLine, isFailedResult, notConnectedTarget, resultView } from './toolText'
+import type { ToolPart } from './model'
+import { runLabel } from './steps'
+import { stripTrailerFences } from './trailerFences'
+
+describe('tool step text', () => {
+  it('masks credentials in arguments, header maps and curl headers', () => {
+    const args = argsText({
+      headers: { Authorization: 'Bearer abc', Accept: 'json' },
+      command: "curl -H 'X-Api-Key: s3cret' https://x",
+    })
+    expect(args).not.toContain('abc')
+    expect(args).not.toContain('s3cret')
+    expect(args).toContain(MASKED)
+    expect(args).toContain('json')
+  })
+
+  it('previews row-shaped results as tables and box-drawn text as console output', () => {
+    expect(resultView({ columns: ['week', 'n'], rows: [['W1', 3]] })).toEqual({
+      kind: 'table',
+      columns: ['week', 'n'],
+      rows: [{ week: 'W1', n: 3 }],
+    })
+    expect(resultView({ data: [{ a: 1 }] }).kind).toBe('table')
+    expect(resultView('┌─┐\n│1│\n└─┘').kind).toBe('console')
+    const secret = resultView({ columns: ['line'], rows: [['Authorization: Bearer x']] })
+    expect(JSON.stringify(secret)).not.toContain('Bearer x')
+    expect(resultView('Error: boom', true)).toEqual({ kind: 'error', text: 'Error: boom' })
+  })
+
+  it('rewrites a tool error into plain language and spots a missing connection', () => {
+    expect(
+      errorLine('Error executing tool query: 400 Bad Request — Query error: column x not found'),
+    ).toBe('Column x not found')
+    const missing =
+      "You are not connected to 'Salesforce'. Connect it at /me/connections?source=sf.prod"
+    expect(notConnectedTarget(missing)).toEqual({
+      label: 'Salesforce',
+      href: '/library?view=connections&sel=mcp_source%3Asf.prod',
+    })
+    expect(isFailedResult(null, missing)).toBe(true)
+    expect(isFailedResult(undefined, 'Traceback (most recent call last)')).toBe(true)
+    expect(isFailedResult(false, 'Error-free run')).toBe(false)
+  })
+
+  it('counts a retry against one failure only', () => {
+    const fail = (id: string): ToolPart => ({
+      type: 'tool',
+      tool: 'query',
+      tool_use_id: id,
+      state: 'output-error',
+      args: {},
+    })
+    const ok: ToolPart = {
+      type: 'tool',
+      tool: 'query',
+      tool_use_id: 'c',
+      state: 'output-available',
+      args: {},
+    }
+    expect(runLabel([fail('a'), fail('b'), ok], false, 0, true)).toBe(
+      '3 steps · 1 retried · 1 failed',
+    )
+  })
+
+  it('takes trailer fences out of the visible answer', () => {
+    const stripped = stripTrailerFences('Answer.\n\n```next_actions\n- More\n```\n')
+    expect(stripped).toContain('Answer.')
+    expect(stripped).not.toContain('next_actions')
+    expect(stripTrailerFences('Keep ```sources\nopen')).toBe('Keep ```sources\nopen')
+  })
+})

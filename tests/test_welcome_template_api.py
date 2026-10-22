@@ -170,25 +170,23 @@ def test_setup_page_uses_override_when_set(seeded_app):
     assert r.status_code == 200
 
     # /setup should now contain the override content
-    r = c.get("/_legacy/setup")
+    r = c.get("/api/setup/install", headers=admin)
     assert r.status_code == 200
-    assert "Custom setup script" in r.text
-    assert "echo hello" in r.text
+    assert "Custom setup script" in r.json()["script"]
+    assert "echo hello" in r.json()["script"]
 
     # Reset to default
     r = c.delete("/api/admin/welcome-template", headers=admin)
     assert r.status_code == 204
 
     # /setup back to default — should NOT contain the custom override
-    r = c.get("/_legacy/setup")
+    r = c.get("/api/setup/install", headers=admin)
     assert r.status_code == 200
-    assert "Custom setup script" not in r.text
-    # Default `/setup` is the thin prompt, which delegates the whole
-    # bootstrap to `agnes onboard`.
-    assert "agnes onboard" in r.text
-    # No legacy verb anywhere in the rendered default
-    assert "da analyst setup" not in r.text
-    assert "da sync" not in r.text
+    script = r.json()["script"]
+    assert "Custom setup script" not in script
+    assert "agnes onboard" in script
+    assert "da analyst setup" not in script
+    assert "da sync" not in script
 
 
 def test_get_template_default_field_has_server_url_placeholder(seeded_app):
@@ -265,9 +263,9 @@ def test_clipboard_cta_uses_override_when_set(seeded_app):
     assert r.status_code == 200
 
     # Fetch as the admin user (cookie-style auth via access_token).
-    r = c.get("/_legacy/setup", cookies={"access_token": seeded_app["admin_token"]})
+    r = c.get("/api/setup/install", headers=admin)
     assert r.status_code == 200
-    body = r.text
+    body = r.json()["script"]
 
     # The override lines must appear in the embedded JS template array.
     assert "CUSTOM_OVERRIDE_MARKER" in body
@@ -277,6 +275,6 @@ def test_clipboard_cta_uses_override_when_set(seeded_app):
     assert r.status_code == 204
 
     # After reset, the override must no longer appear on the page.
-    r = c.get("/_legacy/setup", cookies={"access_token": seeded_app["admin_token"]})
+    r = c.get("/api/setup/install", headers=admin)
     assert r.status_code == 200
-    assert "CUSTOM_OVERRIDE_MARKER" not in r.text
+    assert "CUSTOM_OVERRIDE_MARKER" not in r.json()["script"]

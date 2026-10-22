@@ -15,12 +15,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SKILLS = ROOT / "app" / "web" / "templates" / "skills.html"
 MCP_JS = ROOT / "app" / "web" / "static" / "js" / "components" / "mcp_builder.js"
-APPS_PAGE = ROOT / "app" / "web" / "static" / "js" / "components" / "linked_apps_page.js"
 ROUTER = ROOT / "app" / "web" / "router.py"
-# `_SECTION_TAB` moved from `library_page`'s body into app/library_model.py
-# as a module-level constant (so router.py's own query-param handling can
-# import it) — see that module's docstring.
-LIBRARY_MODEL = ROOT / "app" / "library_model.py"
 
 
 def test_a_published_item_does_not_become_an_unfinished_draft():
@@ -128,18 +123,4 @@ def test_a_partial_grant_is_shown_rather_than_reported_as_nobody():
     assert body and "partialRows()" in body.group(1), "the Access section does not render them"
     assert "editing && editing.partialGroups.length" in body.group(1), (
         "the categorical 'Nobody yet' can print over a live partial grant again"
-    )
-
-
-def test_publishing_apps_lands_on_a_parameter_the_library_reads():
-    """`?kind=` was read by nothing — the Library validates `?section=` against
-    its own keys. The sole confirmation for publishing was a page identical to
-    not having done it."""
-    js = APPS_PAGE.read_text(encoding="utf-8")
-    assert "/library?section=data_app" in js
-    assert "kind=data_app" not in js
-    library_model = LIBRARY_MODEL.read_text(encoding="utf-8")
-    section_map = re.search(r"_SECTION_TAB = \{(.*?)\n\}", library_model, re.DOTALL)
-    assert section_map and '"data_app"' in section_map.group(1), (
-        "data_app is no longer a section key the Library accepts"
     )

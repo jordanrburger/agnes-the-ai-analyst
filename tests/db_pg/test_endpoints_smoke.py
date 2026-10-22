@@ -2528,9 +2528,9 @@ class TestMcpBuilderSmoke:
         assert r.status_code == 404, r.text
 
     def test_builder_page_renders_for_an_admin(self, seeded_app_both):
-        r = seeded_app_both["client"].get("/_legacy/admin/mcp-sources/new", headers=_admin_headers(seeded_app_both))
+        r = seeded_app_both["client"].get("/admin/mcp-sources/new", headers=_admin_headers(seeded_app_both))
         assert r.status_code == 200, r.text
-        assert "mcp-builder-view" in r.text
+        assert 'id="agnes-spa"' in r.text
 
     def test_the_old_new_linked_app_path_redirects(self, seeded_app_both):
         """There is no separate create step for a linked app any more:
@@ -3265,9 +3265,6 @@ class TestPrivacyPageSmoke:
     def test_answers_without_credentials(self, seeded_app_both):
         r = seeded_app_both["client"].get("/privacy", follow_redirects=False)
         assert r.status_code == 200
-        r = seeded_app_both["client"].get("/_legacy/privacy", follow_redirects=False)
-        assert r.status_code == 200
-        assert "Where your data goes" in r.text
 
 
 class TestUpgradeFreezeSmoke:
