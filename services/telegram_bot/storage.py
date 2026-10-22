@@ -85,6 +85,7 @@ def create_verification_code(chat_id: int) -> str:
 
 
 def link_account(user_id: str, code: str) -> int | None:
+    from app.coordination.base import CoordinationUnavailable
     from app.coordination.factory import coordination
     from src.repositories import notifications_telegram_repo
 
@@ -97,6 +98,9 @@ def link_account(user_id: str, code: str) -> int | None:
         raise ChatLinkedElsewhere(user_id)
     if status != "linked":
         return None
-    coord.kv_delete(attempts_key)
+    try:
+        coord.kv_delete(attempts_key)
+    except CoordinationUnavailable:
+        logger.warning("Could not clear the Telegram pairing attempt counter after a successful link")
     logger.info(f"Linked chat_id {chat_id}")
     return chat_id
