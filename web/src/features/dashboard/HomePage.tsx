@@ -20,6 +20,7 @@ import { NeedsYouCard, TasksCard, TodayCard } from './YourDay'
 import { connectionGroup, type DayGroup } from './dayModel'
 import { useNeedsYou } from './needsYouSource'
 import { dayLine } from './dayLine'
+import { useLivePins } from './livePins'
 import type { ApiClient } from '../../api/client'
 import {
   agentResults,
@@ -121,14 +122,14 @@ export function TodayLine({
   home: ReturnType<typeof useHomeSummary>
   layout: HomeLayout
 }) {
-  const pins = useQuery({ queryKey: PINS_KEY, queryFn: client.pins })
-  if (home.needs.total === undefined || pins.isPending) return null
+  const live = useLivePins(client)
+  if (home.needs.total === undefined || !live.settled) return null
   const meeting = sectionOn(layout, 'today') ? dayGroups(home.summary, layout)[0] : undefined
   const tasks = sectionOn(layout, 'tasks') ? tasksGroup(home.summary) : undefined
   const facts = dayLine({
     needs: sectionOn(layout, 'needs') ? home.needs.total : undefined,
     meetings: meeting?.state === 'ready' ? meeting.items : undefined,
-    pins: sectionOn(layout, 'numbers') ? pins.data?.pins : undefined,
+    pins: sectionOn(layout, 'numbers') ? live.pins : undefined,
     tasks: tasks?.state === 'ready' ? tasks.items : undefined,
   })
   return <FactLine facts={facts} label="Today in one line" />

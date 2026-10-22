@@ -38,6 +38,7 @@ import {
   type homeDashboardApi,
 } from './api'
 import { askInChat } from './HomeAsk'
+import { tileQuery } from './livePins'
 import { NUMBERS_ID, suggestedNumbers } from './model'
 import {
   reviewHref,
@@ -401,15 +402,7 @@ export function Tiles({
     onError: () => toast.error('Could not pin this number. Try again.'),
   })
   const tiles = useQueries({
-    queries: list.map((pin) => ({
-      queryKey: ['home-dashboard', 'tile', pin.artifact_id, pin.query_name],
-      queryFn: () => client.tileData(pin.artifact_id, pin.query_name),
-      enabled: pin.available,
-      initialData: pin.last_value ?? undefined,
-      initialDataUpdatedAt: 0,
-      staleTime: 60_000,
-      retry: false,
-    })),
+    queries: list.map((pin) => tileQuery(client, pin)),
   })
   const waiting = list.filter(
     (pin, i) => pin.available && !tiles[i]?.data && waitsForApproval(apiErrorCode(tiles[i]?.error)),

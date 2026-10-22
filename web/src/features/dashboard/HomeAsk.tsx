@@ -6,7 +6,8 @@ import { askInChat, openChatTool, type ChatTool } from '../../patterns/askHandof
 import { toast } from '../../patterns/toast'
 
 export { askInChat }
-import { PINS_KEY, type HomeSummary, type homeDashboardApi } from './api'
+import { type HomeSummary, type homeDashboardApi } from './api'
+import { useLivePins } from './livePins'
 import {
   agentResults,
   dayOrder,
@@ -137,10 +138,10 @@ export function Composer({
     queryFn: client.suggestions,
     staleTime: 5 * 60_000,
   })
-  const pins = useQuery({ queryKey: PINS_KEY, queryFn: client.pins })
+  const pins = useLivePins(client)
   const chats = useQuery({ queryKey: RECENT_CHATS_KEY, queryFn: recentChats })
   const personal: AskSuggestion[] = personalSuggestions({
-    pins: pins.data?.pins ?? [],
+    pins: pins.pins,
     results: agentResults(summary.schedules),
     chats: chats.data ?? [],
     day,
@@ -161,7 +162,7 @@ export function Composer({
       asking={asking}
       suggestions={[...personal, ...fallback].slice(0, PROMPTS_SHOWN)}
       suggestionsLoading={
-        pins.isPending || chats.isPending || (generic.isPending && personal.length < PROMPTS_SHOWN)
+        !pins.settled || chats.isPending || (generic.isPending && personal.length < PROMPTS_SHOWN)
           ? PROMPTS_SHOWN
           : 0
       }

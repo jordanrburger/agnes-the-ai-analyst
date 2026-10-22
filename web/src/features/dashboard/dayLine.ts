@@ -81,7 +81,13 @@ function overdueFact(tasks: DayItem[], now: Date): LineFact | null {
   }
 }
 
-export function dayLine({ needs, meetings, pins, tasks, now = new Date() }: DayLineInput): LineFact[] {
+export function dayLine({
+  needs,
+  meetings,
+  pins,
+  tasks,
+  now = new Date(),
+}: DayLineInput): LineFact[] {
   const facts: (LineFact | null)[] = [
     needs && needs > 0
       ? {

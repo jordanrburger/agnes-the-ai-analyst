@@ -290,9 +290,7 @@ function meetingQuestion(meetings: DayMeeting[], now: Date): PersonalSuggestion 
   const next = meetings
     .filter((m) => {
       const start = toDate(m.start)?.getTime()
-      if (start === undefined) return false
-      const end = toDate(m.end)?.getTime() ?? start + 30 * 60 * 1000
-      return end > at && start - at <= SOON_MS
+      return start !== undefined && start > at && start - at <= SOON_MS
     })
     .sort((a, b) => Date.parse(a.start) - Date.parse(b.start))[0]
   if (!next) return null
