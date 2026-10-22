@@ -22,14 +22,24 @@ export function adminAppsApi(api: ApiClient) {
           body: { to, confirm_owner_data_access: confirmOwnerDataAccess },
         }),
       ),
-    collect: (idleDays: number, dryRun: boolean, slugs?: string[]) =>
+    collect: (idleDays: number, dryRun: boolean, slugs?: string[], deleteTables = false) =>
       unwrap(
         api.POST('/api/admin/data-apps/gc', {
-          body: { idle_days: idleDays, dry_run: dryRun, confirm: !dryRun, slugs: slugs ?? null },
+          body: {
+            idle_days: idleDays,
+            dry_run: dryRun,
+            confirm: !dryRun,
+            slugs: slugs ?? null,
+            delete_tables: deleteTables,
+          },
         }),
       ),
-    remove: (slug: string) =>
-      unwrap(api.DELETE('/api/data-apps/{slug}', { params: { path: { slug } } })),
+    remove: (slug: string, deleteTables: boolean) =>
+      unwrap(
+        api.DELETE('/api/data-apps/{slug}', {
+          params: { path: { slug }, query: { delete_tables: deleteTables } },
+        }),
+      ),
   }
 }
 

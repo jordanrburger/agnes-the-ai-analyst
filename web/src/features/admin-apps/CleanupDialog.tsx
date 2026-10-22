@@ -1,4 +1,4 @@
-import { Button, FormGroup, Label, TextInput } from '@keboola/design'
+import { Button, Checkbox, FormGroup, Label, TextInput } from '@keboola/design'
 import { useMutation } from '@tanstack/react-query'
 import { useState } from 'react'
 import { DialogShell } from '../../patterns'
@@ -12,12 +12,18 @@ export function CleanupDialog({
   onClose,
   onDeleted,
 }: {
-  collect: (idleDays: number, dryRun: boolean, slugs?: string[]) => Promise<GcResult>
+  collect: (
+    idleDays: number,
+    dryRun: boolean,
+    slugs?: string[],
+    deleteTables?: boolean,
+  ) => Promise<GcResult>
   onClose: () => void
   onDeleted: (result: GcResult) => void
 }) {
   const [days, setDays] = useState('90')
   const [preview, setPreview] = useState<GcResult | null>(null)
+  const [deleteTables, setDeleteTables] = useState(false)
   const idleDays = Number(days)
   const valid = Number.isInteger(idleDays) && idleDays >= MIN_DAYS && idleDays <= MAX_DAYS
 
@@ -33,11 +39,13 @@ export function CleanupDialog({
         preview?.idle_days ?? idleDays,
         false,
         preview?.candidates.map((app) => app.slug),
+        deleteTables,
       ),
     onSuccess: onDeleted,
   })
 
   const count = preview?.candidates.length ?? 0
+  const tableCount = preview?.candidates.reduce((sum, app) => sum + app.tables, 0) ?? 0
   const error = previewRun.isError
     ? readableError(previewRun.error)
     : deleteRun.isError
@@ -104,6 +112,12 @@ export function CleanupDialog({
           Showing the first {count}. {preview.remaining} more match; run this again after they are
           removed.
         </p>
+      )}
+      {preview && tableCount > 0 && (
+        <Checkbox checked={deleteTables} onCheckedChange={(on) => setDeleteTables(on === true)}>
+          Also delete the {tableCount} {tableCount === 1 ? 'table' : 'tables'} these apps collected.
+          Left unchecked, the tables stay in the catalog.
+        </Checkbox>
       )}
       {preview && count > 0 && (
         <ul className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-1 tw:p-0">

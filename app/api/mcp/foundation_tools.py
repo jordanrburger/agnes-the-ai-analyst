@@ -9284,10 +9284,11 @@ def register_foundation_tools(
             query: Optional words to find in an app's name, slug, description
                   or owner (case and accent insensitive, every word must
                   match); empty lists all.
-            view: ``"all"`` (default: apps you own, collaborate on, or were
-                  granted), ``"mine"`` (you own or collaborate on),
+            view: ``"all"`` (default: everything you can see; for an admin
+                  every app, with ``visible_as_admin`` on the ones only
+                  an admin sees), ``"mine"`` (you own or collaborate on),
                   ``"shared"`` (reachable through a grant only) or
-                  ``"instance"`` (every app on the instance, admins only).
+                  ``"instance"`` (every app, admins only; same as ``all`` for an admin).
 
         Mirrors ``GET /api/data-apps[?kind=&q=&view=]`` and ``agnes app list [SEARCH] [--linked] [--view]``.
         This tool is registered even when ``data_apps.enabled`` is off (the
@@ -10437,27 +10438,33 @@ def register_foundation_tools(
             return r.json()
 
     @tool(read_only=False, destructive=True)
-    async def data_app_delete(slug: str, confirm_slug: str) -> dict:
+    async def data_app_delete(slug: str, confirm_slug: str, keep_tables: bool = False) -> dict:
         """Permanently delete a hosted app - IRREVERSIBLE - owner/Admin only.
 
         Stops the container, revokes its credentials, deletes its drafts, files
         and secrets and removes the registry row. Its git repository stays on
-        disk and its app-owned tables stay in the catalog. There is no undo, so
+        disk; its app-owned tables are deleted unless ``keep_tables`` is true,
+        and then stay in the catalog for an admin. There is no undo, so
         ``confirm_slug`` must repeat ``slug`` exactly; ask the user before
         calling.
 
         Args:
             slug:         The app's slug.
             confirm_slug: The same slug again, as an explicit confirmation.
+            keep_tables:  Keep the tables the app collected (default false).
 
         Returns ``{"status": "deleted"}``. Mirrors
-        ``DELETE /api/data-apps/{slug}`` and ``agnes app delete``.
+        ``DELETE /api/data-apps/{slug}[?delete_tables=]`` and ``agnes app delete [--keep-tables]``.
         """
         if confirm_slug != slug:
             raise ValueError("data_app_delete refused: confirm_slug must equal slug exactly")
         async with httpx.AsyncClient() as c:
             r = await c.request(
-                "DELETE", f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}", headers=headers_fn(), timeout=120
+                "DELETE",
+                f"{base_url}/api/data-apps/{_app_segment(slug, 'slug')}",
+                params={"delete_tables": "false"} if keep_tables else None,
+                headers=headers_fn(),
+                timeout=120,
             )
             _raise_for_status_with_detail(r)
             return {"status": "deleted"}

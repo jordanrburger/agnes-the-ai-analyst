@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
 import { ApiError } from '../../api/errors'
+import { DeleteAppDialog } from '../../features/admin-apps/DeleteAppDialog'
 import { CleanupDialog } from '../../features/admin-apps/CleanupDialog'
 import { TransferDialog } from '../../features/admin-apps/TransferDialog'
 import {
@@ -13,7 +14,7 @@ import {
   type TransferResult,
 } from '../../features/admin-apps/api'
 import { COLUMNS, ORDERINGS, searchText, stateWord } from '../../features/admin-apps/model'
-import { ConfirmAction, IndexPage, ResultDialog, type FacetSelection } from '../../patterns'
+import { IndexPage, ResultDialog, type FacetSelection } from '../../patterns'
 import { toast } from '../../patterns/toast'
 
 interface AppsSearch {
@@ -72,8 +73,9 @@ function AdminAppsRoute() {
     })
 
   const remove = useMutation({
-    mutationFn: (app: AdminAppRow) => client.remove(app.slug),
-    onSuccess: (_result, app) => {
+    mutationFn: ({ app, deleteTables }: { app: AdminAppRow; deleteTables: boolean }) =>
+      client.remove(app.slug, deleteTables),
+    onSuccess: (_result, { app }) => {
       toast.success(`Deleted ${app.name}`)
       setDeleting(null)
       return refresh()
@@ -139,7 +141,11 @@ function AdminAppsRoute() {
               disabled: row.kind === 'linked',
               onSelect: () => setTransferring(row),
             },
-            { label: 'Delete…', danger: true, onSelect: () => setDeleting(row) },
+            {
+              label: 'Delete…',
+              danger: true,
+              onSelect: () => setDeleting(row),
+            },
           ],
         },
         messages: {
@@ -215,20 +221,14 @@ function AdminAppsRoute() {
           )}
         </ResultDialog>
       )}
-      <ConfirmAction
-        open={deleting !== null}
-        title="Delete app?"
-        body={
-          deleting &&
-          `${deleting.name} (${deleting.slug}) owned by ${deleting.owner_email} is stopped, its service token revoked and its registry entry deleted. This cannot be undone.`
-        }
-        confirmLabel="Delete app"
-        busyLabel="Deleting…"
-        tone="danger"
-        busy={remove.isPending}
-        onCancel={() => setDeleting(null)}
-        onConfirm={() => deleting && remove.mutate(deleting)}
-      />
+      {deleting && (
+        <DeleteAppDialog
+          app={deleting}
+          busy={remove.isPending}
+          onClose={() => setDeleting(null)}
+          onConfirm={(deleteTables) => remove.mutate({ app: deleting, deleteTables })}
+        />
+      )}
     </IndexPage>
   )
 }

@@ -1076,6 +1076,7 @@ def stop_app(
 def delete_app(
     slug: str = typer.Argument(..., help="App slug"),
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation"),
+    keep_tables: bool = typer.Option(False, "--keep-tables", help="Keep the tables the app collected"),
 ):
     """Delete a data app (runner stop + service-token revoke + registry row delete)."""
     if not yes:
@@ -1083,7 +1084,7 @@ def delete_app(
         if not confirmed:
             raise typer.Abort()
 
-    resp = api_delete(f"/api/data-apps/{slug}")
+    resp = api_delete(f"/api/data-apps/{slug}", params={"delete_tables": "false"} if keep_tables else None)
     if resp.status_code == 404:
         _not_found(slug)
     if resp.status_code != 204:

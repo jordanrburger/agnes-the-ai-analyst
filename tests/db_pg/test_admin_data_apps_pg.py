@@ -51,6 +51,16 @@ def test_admin_sees_every_app_and_a_person_does_not(env):
     assert client.get("/api/data-apps?view=instance", headers=_auth(tokens["viewer1"])).status_code == 403
 
 
+def test_the_admin_list_shows_every_app_and_marks_the_ones_only_an_admin_sees(env):
+    client, tokens = env["client"], env["tokens"]
+    listed = client.get("/api/data-apps", headers=_auth(tokens["admin"]))
+    assert listed.status_code == 200, listed.text
+    assert {a["slug"]: a["visible_as_admin"] for a in listed.json()} == {"board": True, "relic": True}
+    owner = client.get("/api/data-apps", headers=_auth(tokens["owner1"])).json()
+    assert {a["slug"]: a["visible_as_admin"] for a in owner} == {"board": False, "relic": False}
+    assert client.get("/api/data-apps?view=mine", headers=_auth(tokens["admin"])).json() == []
+
+
 def test_transfer_moves_the_app_after_the_owner_data_access_is_confirmed(env):
     client, tokens = env["client"], env["tokens"]
     url = "/api/admin/data-apps/board/transfer-ownership"
@@ -64,6 +74,12 @@ def test_transfer_moves_the_app_after_the_owner_data_access_is_confirmed(env):
     assert done.json()["new_owner_email"] == "heir1@test.local" and done.json()["redeploy_required"] is True
     mine = client.get("/api/data-apps?view=mine", headers=_auth(tokens["heir1"])).json()
     assert [a["slug"] for a in mine] == ["board"]
+    from src.repositories import notifications_inbox_repo
+
+    inbox = notifications_inbox_repo()
+    assert [n["kind"] for n in inbox.list_for_user("owner1")] == ["data_app_transferred_away"]
+    assert [n["kind"] for n in inbox.list_for_user("heir1")] == ["data_app_transferred"]
+    assert client.get("/api/data-apps/board", headers=_auth(tokens["heir1"])).json()["state"] == "stopped"
     again = client.post(
         url, json={"to": "heir1@test.local", "confirm_owner_data_access": True}, headers=_auth(tokens["admin"])
     )

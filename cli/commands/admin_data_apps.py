@@ -89,6 +89,9 @@ def gc(
     unused_days: int = typer.Option(90, "--unused-days", min=7, help="Apps not used for at least this many days"),
     delete: bool = typer.Option(False, "--delete", help="Delete the matching apps (default is a preview)"),
     yes: bool = typer.Option(False, "--yes", help="Skip the confirmation prompt"),
+    delete_tables: bool = typer.Option(
+        False, "--delete-tables", help="Also delete the tables the apps collected (kept by default)"
+    ),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ):
     """Preview, or with --delete remove, apps nobody has used for a while."""
@@ -118,9 +121,13 @@ def gc(
         typer.echo(f"No app has gone unused for {unused_days} days or more.")
         return
     if not yes:
-        typer.confirm(f"Delete {len(candidates)} apps, their tables and files? This cannot be undone.", abort=True)
+        kept = sum(c.get("tables", 0) for c in candidates)
+        tables_note = (
+            "and delete their tables" if delete_tables else f"and keep their {kept} collected tables" if kept else "and files"
+        )
+        typer.confirm(f"Delete {len(candidates)} apps {tables_note}? This cannot be undone.", abort=True)
     slugs = [c["slug"] for c in candidates]
-    resp = api_post(f"{_API}/gc", json={"idle_days": unused_days, "dry_run": False, "confirm": True, "slugs": slugs})
+    resp = api_post(f"{_API}/gc", json={"idle_days": unused_days, "dry_run": False, "confirm": True, "slugs": slugs, "delete_tables": delete_tables})
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()

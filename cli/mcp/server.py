@@ -2084,25 +2084,29 @@ def data_app_stop(slug: str) -> dict:
 
 
 @tool(read_only=False, destructive=True)
-def data_app_delete(slug: str, confirm_slug: str) -> dict:
+def data_app_delete(slug: str, confirm_slug: str, keep_tables: bool = False) -> dict:
     """Permanently delete a hosted app - IRREVERSIBLE - owner/Admin only.
 
     Stops the container, revokes its credentials, deletes its drafts, files and
-    secrets and removes the registry row. Its git repository stays on disk and
-    its app-owned tables stay in the catalog. There is no undo, so ``confirm_slug``
-    must repeat ``slug`` exactly; ask the user before calling.
+    secrets and removes the registry row. Its git repository stays on disk; its
+    app-owned tables are deleted unless ``keep_tables`` is true, and then stay in
+    the catalog for an admin. There is no undo, so ``confirm_slug`` must repeat
+    ``slug`` exactly; ask the user before calling.
 
     Args:
         slug:         The app's slug.
         confirm_slug: The same slug again, as an explicit confirmation.
+        keep_tables:  Keep the tables the app collected (default false).
 
-    Returns ``{"status": "deleted"}``. Mirrors ``DELETE /api/data-apps/{slug}``
-    and ``agnes app delete``.
+    Returns ``{"status": "deleted"}``. Mirrors ``DELETE /api/data-apps/{slug}[?delete_tables=]``
+    and ``agnes app delete [--keep-tables]``.
     """
     if confirm_slug != slug:
         raise ValueError("data_app_delete refused: confirm_slug must equal slug exactly")
     try:
-        api_delete(f"/api/data-apps/{_app_segment(slug, 'slug')}")
+        api_delete(
+            f"/api/data-apps/{_app_segment(slug, 'slug')}", params={"delete_tables": "false"} if keep_tables else None
+        )
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"data_app_delete({slug})", exc)) from exc
     return {"status": "deleted"}

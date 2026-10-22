@@ -27,6 +27,7 @@ from src.data_apps.runner_client import RunnerError, RunnerUnavailable
 from src.repositories import (
     RequiresPostgresBackend,
     data_app_collaborators_repo,
+    data_app_tables_repo,
     data_app_usage_repo,
     data_apps_repo,
     users_repo,
@@ -56,6 +57,7 @@ class AdminAppRow(BaseModel):
     usage_tracking: bool = False
     opens_total: int | None = None
     opens_unique: int | None = None
+    tables: int = 0
 
 
 class AdminUsageResponse(BaseModel):
@@ -86,6 +88,7 @@ class GcRequest(BaseModel):
     dry_run: bool = True
     confirm: bool = False
     slugs: list[str] | None = Field(default=None, max_length=MAX_GC_PER_RUN)
+    delete_tables: bool = False
 
 
 class GcCandidate(BaseModel):
@@ -94,6 +97,7 @@ class GcCandidate(BaseModel):
     owner_email: str
     state: str
     idle_days: int
+    tables: int = 0
 
 
 class GcResponse(BaseModel):
@@ -125,6 +129,52 @@ def _idle_days(row: dict, now: datetime) -> int | None:
     return max(0, (now - basis).days)
 
 
+def _table_counts() -> dict[str, int]:
+    try:
+        declared = data_app_tables_repo().list_all()
+    except RequiresPostgresBackend:
+        return {}
+    counts: dict[str, int] = {}
+    for row in declared:
+        counts[row["app_id"]] = counts.get(row["app_id"], 0) + 1
+    return counts
+
+
+def _notify_transfer(app: dict, previous_id: str, new_id: str, admin: dict) -> None:
+    try:
+        from app.notifications import publish_notification
+        from src.notification_wording import person_name, row_body
+
+        stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%f")
+        by = person_name(admin, "An admin")
+        name = " ".join((app.get("name") or "An app").split())
+        publish_notification(
+            new_id,
+            {
+                "kind": "data_app_transferred",
+                "title": name,
+                "body": row_body("Now yours, redeploy it to start it", by),
+                "url": f"/apps/detail/{app['slug']}",
+                "event_key": f"data_app_transferred:{app['id']}:{new_id}:{stamp}",
+                "target_type": "data_app",
+                "target_id": app["id"],
+            },
+        )
+        publish_notification(
+            previous_id,
+            {
+                "kind": "data_app_transferred_away",
+                "title": name,
+                "body": row_body("Ownership moved to someone else, you no longer have access", by),
+                "event_key": f"data_app_transferred_away:{app['id']}:{previous_id}:{stamp}",
+                "target_type": "data_app",
+                "target_id": app["id"],
+            },
+        )
+    except Exception:
+        logger.warning("transfer: notices failed for %s", app.get("slug"), exc_info=True)
+
+
 def _list_apps() -> list[dict]:
     return [r for r in data_apps_repo().list(include_drafts=False, limit=100000) if r.get("state") != "linked_hidden"]
 
@@ -139,6 +189,7 @@ def admin_data_apps_usage(_admin: dict = Depends(require_admin)) -> AdminUsageRe
         totals = data_app_usage_repo().totals(tracked)
     except RequiresPostgresBackend:
         totals = {}
+    table_counts = _table_counts()
     now = datetime.now(UTC)
     apps = []
     for r in rows:
@@ -158,6 +209,7 @@ def admin_data_apps_usage(_admin: dict = Depends(require_admin)) -> AdminUsageRe
                 usage_tracking=bool(r.get("usage_tracking")),
                 opens_total=found["opens"] if found else None,
                 opens_unique=found["unique"] if found else None,
+                tables=table_counts.get(r["id"], 0),
             )
         )
     apps.sort(key=lambda a: (a.idle_days is None, -(a.idle_days or 0)))
@@ -214,7 +266,7 @@ def transfer_data_app_ownership(
         except RequiresPostgresBackend:
             pass
         _revoke_service_token(row)
-        data_apps_repo().update(row["id"], service_token_id=None)
+        data_apps_repo().update(row["id"], service_token_id="")
         try:
             _runner().stop(slug, "recreate")
         except (RunnerUnavailable, RunnerError):
@@ -222,6 +274,7 @@ def transfer_data_app_ownership(
         data_apps_repo().set_state(row["id"], "stopped", "Ownership transferred; redeploy to start it again.")
     finally:
         release_op_lease(slug, holder)
+    _notify_transfer(row, row["owner_user_id"], new_id, admin)
     can_deploy = bool(can_access(new_id, "data_app_authoring", "data_app_authoring"))
     notice = f"{previous} no longer has access to this app."
     if moved > 1:
@@ -270,9 +323,15 @@ async def collect_idle_data_apps(
         basis = _aware(r.get("last_request_at")) or _aware(r.get("last_deploy_at")) or _aware(r.get("created_at"))
         if basis is not None and now - basis >= cutoff:
             stale.append((r, (now - basis).days))
+    table_counts = _table_counts()
     candidates = [
         GcCandidate(
-            slug=r["slug"], name=r["name"], owner_email=emails[r["owner_user_id"]], state=r["state"], idle_days=days
+            slug=r["slug"],
+            name=r["name"],
+            owner_email=emails[r["owner_user_id"]],
+            state=r["state"],
+            idle_days=days,
+            tables=table_counts.get(r["id"], 0),
         )
         for r, days in sorted(stale, key=lambda item: -item[1])
     ]
@@ -288,7 +347,7 @@ async def collect_idle_data_apps(
         remaining = max(0, len(candidates) - len(to_delete))
         for candidate in to_delete:
             try:
-                await delete_data_app(candidate.slug, admin, conn)
+                await delete_data_app(candidate.slug, admin, conn, delete_tables=payload.delete_tables)
                 deleted.append(candidate.slug)
             except HTTPException as exc:
                 failed.append({"slug": candidate.slug, "error": str(exc.detail)})
@@ -306,6 +365,7 @@ async def collect_idle_data_apps(
             "deleted": deleted,
             "failed": [f["slug"] for f in failed],
             "skipped": skipped,
+            "delete_tables": payload.delete_tables,
         },
     )
     return GcResponse(

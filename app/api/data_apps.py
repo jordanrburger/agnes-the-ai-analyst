@@ -2161,6 +2161,7 @@ class DataAppOut(DataAppSerialized):
 
     owner_email: str
     cover_url: str | None = None
+    visible_as_admin: bool = False
     opens_total: int | None = None
     opens_unique: int | None = None
     my_role: Literal["owner", "admin", "collaborator", "viewer"]
@@ -2288,8 +2289,9 @@ async def list_data_apps(
         raise HTTPException(status_code=400, detail="invalid_kind")
     if view not in (None, "", "mine", "shared", "all", "instance"):
         raise HTTPException(status_code=400, detail="invalid_view")
+    caller_is_admin = is_user_admin(user["id"])
     instance_view = view == "instance"
-    if instance_view and not is_user_admin(user["id"]):
+    if instance_view and not caller_is_admin:
         raise HTTPException(
             status_code=403,
             detail={"error": "admin_required", "message": "the instance-wide view is for admins"},
@@ -2302,10 +2304,9 @@ async def list_data_apps(
     # the `state='linked_hidden'` filter below only when filtering to linked;
     # the default list already omits them since callers key off visible state.
     repo = data_apps_repo()
-    caller_is_admin = is_user_admin(user["id"])
     collaborating_ids = _collaborating_app_ids(user)
-    personal_scope = caller_is_admin and not instance_view
-    granted_slugs = _granted_data_app_slugs(user["id"]) if personal_scope else set()
+    personal_scope = caller_is_admin and view in ("mine", "shared")
+    granted_slugs = _granted_data_app_slugs(user["id"]) if caller_is_admin else set()
     if kind == "linked":
         # Filter in SQL, not post-fetch: linked rows are created per upstream
         # app by the ingest reconciler, so their count is data-driven and can
@@ -2341,6 +2342,7 @@ async def list_data_apps(
             continue
         serialized["my_role"] = _role_from_parts(user["id"], r, caller_is_admin, collaborates)
         serialized["can_edit"] = serialized["my_role"] != "viewer"
+        serialized["visible_as_admin"] = caller_is_admin and not (mine or r["slug"] in granted_slugs)
         visible.append((serialized, r["owner_user_id"]))
     owner_emails = users_repo().get_by_ids(list({owner_id for _, owner_id in visible}))
     for serialized, owner_id in visible:
@@ -3612,6 +3614,7 @@ async def delete_data_app(
     slug: str,
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+    delete_tables: bool = True,
 ):
     """Runner stop + service-token revoke + registry row delete.
 
@@ -3641,6 +3644,10 @@ async def delete_data_app(
     on the PARENT's repo; going through here would silently orphan it.
     ``DELETE /{slug}/drafts/{draft_slug}`` is the only path that tears a
     draft down correctly.
+
+    ``delete_tables=false`` keeps the app-owned tables: their data and
+    declarations stay in the catalog as orphans an admin can still read and
+    purge, so deleting the app does not delete what it collected.
     """
     _feature_gate()
     # allow_hidden: a retired linked row (and its lingering grants) is exactly
@@ -3686,7 +3693,7 @@ async def delete_data_app(
             logger.warning("delete_data_app: runner stop failed for %s (continuing)", slug)
 
         _revoke_service_token(row)
-        tables_deleted = await run_in_threadpool(_purge_app_tables, row, user["id"])
+        tables_deleted = await run_in_threadpool(_purge_app_tables, row, user["id"]) if delete_tables else []
         repo.delete(row["id"])
 
         _rmtree_config_dir(slug)

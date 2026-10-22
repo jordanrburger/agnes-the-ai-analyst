@@ -167,10 +167,10 @@ store your admin has not set up, says so instead of showing an error. Someone th
 app is only shared with sees the app's details but none of these tabs, and a
 linked app (below) has no tabs because nothing runs here.
 
-Admins can list every app on the instance, with owner and state, using
-`agnes app list --view instance`. Without it an admin's list shows the apps they
-own, collaborate on or were given access to, like everyone else's; `--view mine`
-and `--view shared` narrow it.
+An admin's list shows every app on the instance, with owner and state; the ones
+the admin sees only because they are an admin carry a "Visible as admin" mark.
+`agnes app list --view mine` and `--view shared` narrow it to the apps the admin
+owns, collaborates on or was given access to.
 
 ## Collecting data: app-owned tables
 

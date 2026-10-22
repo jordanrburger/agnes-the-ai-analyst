@@ -47,7 +47,12 @@ export const dataAppColumns: Column<DataAppRow>[] = [
   {
     id: 'name',
     header: 'Name',
-    cell: (r) => <a href={`/apps/detail/${r.slug}`}>{r.name}</a>,
+    cell: (r) => (
+      <>
+        <a href={`/apps/detail/${r.slug}`}>{r.name}</a>
+        {r.visible_as_admin && <Muted> · Visible as admin</Muted>}
+      </>
+    ),
   },
   { id: 'slug', header: 'Slug', cell: (r) => <code>{r.slug}</code> },
   { id: 'kind', header: 'Kind', cell: kindBadge },
@@ -106,6 +111,7 @@ export function dataAppCard(
   const opens = opensOf(row)
   const meta: ReactNode[] = [
     row.kind === 'linked' ? 'Keboola' : row.owner_email,
+    ...(row.visible_as_admin ? ['Visible as admin'] : []),
     ...(deployed ? [<Timestamp key="deployed" value={deployed} />] : []),
     ...(opens ? [`${opens.total} ${opens.total === 1 ? 'open' : 'opens'}`] : []),
   ]

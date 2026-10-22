@@ -68,6 +68,8 @@ _REASONS: dict[str, str] = {
     "agent_share_declined": "You asked to share this agent",
     "agent_share_changed": "You own this agent",
     "agent_transferred": "An admin made you this agent's owner",
+    "data_app_transferred": "An admin made you this app's owner",
+    "data_app_transferred_away": "You owned this app",
     "agent_shared_with_you": "You're in a group it was shared with",
     "template_share_decision": "You asked to share this template",
     "template_share_declined": "You asked to share this template",

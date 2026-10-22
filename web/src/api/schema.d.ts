@@ -18174,6 +18174,10 @@ export interface paths {
          *     on the PARENT's repo; going through here would silently orphan it.
          *     ``DELETE /{slug}/drafts/{draft_slug}`` is the only path that tears a
          *     draft down correctly.
+         *
+         *     ``delete_tables=false`` keeps the app-owned tables: their data and
+         *     declarations stay in the catalog as orphans an admin can still read and
+         *     purge, so deleting the app does not delete what it collected.
          */
         delete: operations["delete_data_app_api_data_apps__slug__delete"];
         options?: never;
@@ -35419,6 +35423,11 @@ export interface components {
             /** State */
             state: string;
             /**
+             * Tables
+             * @default 0
+             */
+            tables: number;
+            /**
              * Usage Tracking
              * @default false
              */
@@ -43946,6 +43955,11 @@ export interface components {
              * @enum {string}
              */
             visibility: "private" | "shared" | "workspace";
+            /**
+             * Visible As Admin
+             * @default false
+             */
+            visible_as_admin: boolean;
         };
         /**
          * DataAppDraftOut
@@ -44168,6 +44182,11 @@ export interface components {
              * @default false
              */
             usage_tracking: boolean;
+            /**
+             * Visible As Admin
+             * @default false
+             */
+            visible_as_admin: boolean;
         };
         /**
          * DataAppPatchOut
@@ -47798,6 +47817,11 @@ export interface components {
             slug: string;
             /** State */
             state: string;
+            /**
+             * Tables
+             * @default 0
+             */
+            tables: number;
         };
         /** GcRequest */
         GcRequest: {
@@ -47806,6 +47830,11 @@ export interface components {
              * @default false
              */
             confirm: boolean;
+            /**
+             * Delete Tables
+             * @default false
+             */
+            delete_tables: boolean;
             /**
              * Dry Run
              * @default true
@@ -102068,7 +102097,9 @@ export interface operations {
     };
     delete_data_app_api_data_apps__slug__delete: {
         parameters: {
-            query?: never;
+            query?: {
+                delete_tables?: boolean;
+            };
             header?: {
                 authorization?: string | null;
             };

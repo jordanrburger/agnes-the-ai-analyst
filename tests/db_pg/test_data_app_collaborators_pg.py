@@ -258,3 +258,36 @@ def test_a_collaborator_cannot_change_data_packages_in_owner_mode(env):
         client.patch("/api/data-apps/ext", json={"data_package_ids": []}, headers=_auth(tokens["collab1"])).status_code
         == 200
     )
+
+
+def test_a_collaborator_cannot_change_data_packages_through_a_draft_deploy(env, monkeypatch):
+    import json
+
+    from app.api.data_apps import _collaborator_blocked_from_data_packages
+    from src.data_apps import tables_service
+    from src.data_apps.packages import declared_package_ids_of
+    from src.repositories import data_apps_repo
+
+    repo = data_apps_repo()
+    parent = repo.get_by_slug("cms")
+    repo.create_draft(parent_app_id=parent["id"], slug="cms-d1", branch="draft-1", owner_user_id="owner1")
+    repo.set_data_identity("cms-d1", "owner")
+    draft = repo.get_by_slug("cms-d1")
+    blocked = _collaborator_blocked_from_data_packages({"id": "collab1"}, draft)
+    assert blocked
+    assert not _collaborator_blocked_from_data_packages({"id": "owner1"}, draft)
+
+    declared = json.dumps({"tables": {}, "data_packages": ["pkg_forbidden"]})
+    monkeypatch.setattr(tables_service, "blob_size", lambda slug, ref, path: len(declared.encode()))
+    monkeypatch.setattr(tables_service, "read_blob", lambda slug, ref, path, *, max_bytes: declared)
+    result = tables_service.apply_tables_file(
+        draft,
+        "cms",
+        "draft-1",
+        "collab1",
+        limits=tables_service.TableLimits.from_config({}),
+        may_change_data_packages=not blocked,
+    )
+    assert result.get("data_packages_refused") == "collaborator_cannot_change_data_packages", result
+    assert declared_package_ids_of(repo.get_by_slug("cms-d1")) == []
+    assert declared_package_ids_of(repo.get_by_slug("cms")) == []
