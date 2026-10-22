@@ -626,6 +626,7 @@ class KaiEngineHandle:
         #: GC-collected mid-flight, silently dropping a stop or a deny) and
         #: cancelled at teardown before the shared client closes.
         self._side_tasks: set[asyncio.Task] = set()
+        self._turn_submitted = False
         #: True between a cancel frame and the turn's end — the engine answers
         #: a stop by erroring the stream, but that outcome is what the user
         #: asked for, so it must not surface as an error card (the runner eats
@@ -862,7 +863,8 @@ class KaiEngineHandle:
                 self._pending_msgs = [
                     m for m in self._pending_msgs if not (m[0] == _CONTINUE_DELIVERY_TEXT and m[1] is None)
                 ]
-                self._spawn_side_task(self._post_stop())
+                if self._turn_submitted:
+                    self._spawn_side_task(self._post_stop())
         elif kind == "approval_decision":
             request_id = str(frame.get("request_id", ""))
             decision = str(frame.get("decision", ""))
@@ -1248,6 +1250,7 @@ class KaiEngineHandle:
         if text == _CONTINUE_DELIVERY_TEXT:
             self._continuation_requested_epoch = None
         self._stop_requested = False
+        self._turn_submitted = False
         self._running_turn_id = turn_id
         self._current_turn_is_continuation = text == _CONTINUE_DELIVERY_TEXT
         self._turn_task = asyncio.create_task(self._run_turn(text))
@@ -1665,6 +1668,7 @@ class KaiEngineHandle:
                 if self._stop_requested:
                     self._finish_turn(state, completion=COMPLETION_NOT_SUBMITTED)
                     return
+                self._turn_submitted = True
                 body = {
                     "id": self._engine_key,
                     "message": {

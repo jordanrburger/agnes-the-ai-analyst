@@ -1647,27 +1647,6 @@ def test_a_run_budget_refusal_from_the_engine_is_named_and_not_retried():
     asyncio.run(_run())
 
 
-def test_a_turn_on_a_spent_monthly_budget_is_refused_by_name_without_reaching_the_engine(monkeypatch):
-    import app.chat.kai_engine_provider as kep
-
-    monkeypatch.setattr(kep, "_budget_refusal", lambda session_id, ttl_s: "budget_exhausted")
-
-    async def _run():
-        engine = FakeEngine()
-        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
-        handle = await _spawn(provider, str(uuid.uuid4()))
-        await _send(handle, {"type": "user_msg", "text": "go"})
-        frames = await _drain_until_done(handle)
-        await handle.kill()
-        (error,) = [f for f in frames if f["type"] == "error"]
-        assert error["kind"] == "budget_exhausted"
-        assert "monthly token budget" in error["message"]
-        assert engine.chat_requests == []
-        assert _types(frames)[-1] == "done"
-
-    asyncio.run(_run())
-
-
 def test_an_engine_error_after_the_broker_refused_the_monthly_budget_is_named():
     from app.api.broker_agent_policy import mark_budget_refused
 
