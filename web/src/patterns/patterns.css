@@ -6958,6 +6958,34 @@ button.resource-chip:active {
   }
 }
 
+.inbox-list {
+  container: inbox-list / inline-size;
+}
+
+@container inbox-list (max-width: 559px) {
+  .inbox-list .list-row[data-size='large'] .list-row__title {
+    -webkit-line-clamp: 2;
+  }
+
+  .inbox-list .list-row[data-size='large'][data-action]:not([data-action-reveal]) {
+    flex-wrap: wrap;
+  }
+
+  .inbox-list .list-row[data-size='large'][data-action]:not([data-action-reveal]) .list-row__main {
+    flex-basis: 100%;
+    padding-bottom: 2px;
+  }
+
+  .inbox-list .list-row[data-size='large'][data-action]:not([data-action-reveal]) .list-row__action {
+    display: flex;
+    flex-basis: 100%;
+    align-items: center;
+    gap: 4px;
+    box-sizing: border-box;
+    padding: 0 var(--list-row-inset) 10px calc(var(--list-row-inset) + 44px);
+  }
+}
+
 .activity-feed__period-head {
   position: sticky;
   top: 0;

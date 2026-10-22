@@ -878,6 +878,7 @@ export function InboxPage({
         </div>
       )}
       <div
+        className="inbox-list"
         style={
           phone ? { ...LIST_SCROLL_STYLE, paddingBottom: PHONE_SCROLL_PADDING } : LIST_SCROLL_STYLE
         }
