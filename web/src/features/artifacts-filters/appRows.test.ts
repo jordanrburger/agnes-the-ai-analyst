@@ -52,9 +52,17 @@ describe('appToRow', () => {
 
   it('links a published app to itself and an unpublished one nowhere', () => {
     expect(appToRow(app()).url).toBe('https://ceo-scorecard.apps.example.com/')
-    const draft = appToRow(app({ state: 'created' }))
+    const draft = appToRow(app({ state: 'created', reachable: false }))
     expect(draft.url).toBeNull()
     expect(draft.head_summary).toBe('Not published yet')
+  })
+
+  it('offers Open only when the server says the app answers', () => {
+    expect(appToRow(app({ state: 'running', reachable: false })).url).toBeNull()
+    expect(appToRow(app({ state: 'stopped', reachable: true })).url).toBe(
+      'https://ceo-scorecard.apps.example.com/',
+    )
+    expect(appToRow(app({ kind: 'linked', state: 'linked', url: '' })).url).toBeNull()
   })
 
   it('credits a linked app to the person who added it', () => {

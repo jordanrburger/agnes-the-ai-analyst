@@ -14,7 +14,6 @@ export const KIND_HINTS = {
 
 const APP_PREFIX = 'app:'
 const ACCESS = { private: 'only_owner', shared: 'selected', workspace: 'everyone' } as const
-const OPENABLE = new Set(['running', 'sleeping', 'deploying', 'linked'])
 
 export function kindOf(row: ArtifactRowData): typeof PAGE | typeof APP {
   return row.app ? APP : PAGE
@@ -26,8 +25,8 @@ export function appDetailsHref(app: DataAppRow): string {
 
 type AppLike = Pick<DataAppRow, 'kind' | 'state'>
 
-export function canOpenApp(app: AppLike): boolean {
-  return OPENABLE.has(app.state)
+export function canOpenApp(app: Pick<DataAppRow, 'reachable' | 'url'>): boolean {
+  return app.reachable === true && Boolean(app.url)
 }
 
 export function isUnpublished(app: AppLike): boolean {

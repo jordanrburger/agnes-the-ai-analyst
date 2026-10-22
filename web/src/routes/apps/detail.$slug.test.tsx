@@ -125,6 +125,37 @@ describe('DataAppDetailPage', () => {
     expect(aside).toHaveTextContent('Private')
   })
 
+  it('offers Open only when the server says the app answers', async () => {
+    handlers.set(`GET /api/data-apps/${SLUG}`, () => json({ ...HOSTED_APP, reachable: false }))
+    const { unmount } = mount()
+    await screen.findByText('My App')
+    expect(screen.queryByRole('link', { name: /Open/ })).not.toBeInTheDocument()
+    unmount()
+    handlers.set(`GET /api/data-apps/${SLUG}`, () => json(HOSTED_APP))
+    mount()
+    expect(await screen.findByRole('link', { name: /Open/ })).toHaveAttribute(
+      'href',
+      'https://my-app.example.com',
+    )
+  })
+
+  it('follows a deploy until the app is up and then shows it as running', async () => {
+    let calls = 0
+    handlers.set(`GET /api/data-apps/${SLUG}`, () => {
+      calls += 1
+      return json({ ...HOSTED_APP, state: calls === 1 ? 'deploying' : 'running' })
+    })
+    handlers.set(`GET /api/data-apps/${SLUG}/readiness`, () =>
+      json({ state: 'running', ready: true }),
+    )
+    mount()
+    await screen.findByText('My App')
+    await waitFor(() => expect(calls).toBeGreaterThan(1))
+    await waitFor(() =>
+      expect(document.querySelector('.page-header')).not.toHaveTextContent('Deploying'),
+    )
+  })
+
   it('offers the owner a way to add a missing description and to edit an existing one', async () => {
     handlers.set(`GET /api/data-apps/${SLUG}`, () =>
       json({ ...HOSTED_APP, effective_description: '' }),
