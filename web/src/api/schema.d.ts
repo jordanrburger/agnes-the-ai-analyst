@@ -31718,24 +31718,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Logout Page
-         * @description Logout CONFIRMATION page (no state change) — issue #1675.
-         *
-         *     The Logout menu item used to be a plain ``GET`` link to ``/login``,
-         *     which neither cleared the ``access_token`` cookie nor ended the session
-         *     — it just LOOKED like sign-out (the app happily reopened on the next
-         *     visit). Ending a session is a mutation, so it cannot happen on a GET
-         *     (security playbook #10, F2); this route only renders a confirm form
-         *     with a double-submit CSRF token. The actual cookie-clear + server-side
-         *     revocation is :func:`logout_submit` (POST) — same GET-confirms /
-         *     POST-mutates shape this codebase already uses for :func:`slack_bind` /
-         *     :func:`slack_bind_confirm`.
-         *
-         *     An already-signed-out visitor has nothing to confirm — straight to
-         *     ``/login``.
-         */
-        get: operations["logout_page_auth_logout_get"];
+        get?: never;
         put?: never;
         /**
          * Logout Submit
@@ -31812,15 +31795,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Password Change Page
-         * @description Self-serve change-password page, linked from the account menu.
-         *
-         *     A forced-to-SSO account renders the same single-sign-on state a
-         *     hash-less account gets, even when it still holds a hash — the password
-         *     door is shut for it, so offering the change form would be a lie.
-         */
-        get: operations["password_change_page_auth_password_change_get"];
+        get?: never;
         put?: never;
         /**
          * Password Change
@@ -31911,26 +31886,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Reset Page
-         * @description Render the reset flow's GET page.
-         *
-         *     With ``email`` + ``token`` (arriving via an emailed reset link) this is
-         *     the 'set new password' form. Without a token it renders the 'enter your
-         *     email' request form — the standalone forgot-password page the login page
-         *     links to. (It used to redirect back to the login page instead, leaving
-         *     the hidden-email POST from the login form as the only way to request a
-         *     reset — which silently submitted an empty address when the user clicked
-         *     Forgot Password before typing their email.)
-         *
-         *     ``reason=must_change`` marks the forced-rotation arrival (see
-         *     ``password_login_web``): the credentials were correct, but the password
-         *     was set by someone else and has to be replaced before a session is
-         *     issued. Without it the page is indistinguishable from "you forgot your
-         *     password", and first-time users reasonably conclude their password was
-         *     rejected.
-         */
-        get: operations["reset_page_auth_password_reset_get"];
+        get?: never;
         put?: never;
         /**
          * Reset Request
@@ -31980,15 +31936,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Setup Page
-         * @description Render the initial 'set password + name' form when arriving via invite link.
-         *
-         *     Note: we render the form based on URL params only, without a DB lookup, so
-         *     the response is identical for valid and invalid email/token combinations
-         *     (anti-enumeration). Token validity is checked at POST /setup/confirm.
-         */
-        get: operations["setup_page_auth_password_setup_get"];
+        get?: never;
         put?: never;
         /**
          * Password Setup
@@ -32658,33 +32606,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/documentation/api": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Documentation Api
-         * @description Render docs/api-reference.md as a logged-in HTML page.
-         *
-         *     The Markdown source lives in docs/ so it's readable on the GitHub mirror;
-         *     the web rendering is the in-product entry point (Admin menu →
-         *     Documentation). Auth is ``get_current_user`` only — the audience is
-         *     "anyone scripting against the API", which is broader than admins.
-         *     Freshness is enforced by tests/test_api_docs_coverage.py, which fails
-         *     CI when a public /api/* route is missing from the document.
-         */
-        get: operations["documentation_api_documentation_api_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/first-time-setup": {
         parameters: {
             query?: never;
@@ -33088,70 +33009,6 @@ export interface paths {
          *     document itself carries no credential, only instructions.
          */
         get: operations["llms_txt_llms_txt_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/login": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Login Page */
-        get: operations["login_page_login_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/login/email": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Login Email Page
-         * @description Email magic link login form.
-         *
-         *     Renders `login_magic_link.html` — the actual magic-link form, whose
-         *     "Send Sign-In Link" button posts to `/auth/email/send-link/web`. This
-         *     route used to render `login_email.html` (the password form, which posts
-         *     to `/auth/password/*`) by mistake: with `auth.providers: [email]`, the
-         *     entire `/auth/password` router 404s, so the wrong template locked out
-         *     the web UI end to end.
-         */
-        get: operations["login_email_page_login_email_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/login/password": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Login Password Page
-         * @description Password login form (email + password).
-         */
-        get: operations["login_password_page_login_password_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -33678,27 +33535,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/news": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * News Page
-         * @description Permalink page for the latest published news. Renders empty-state
-         *     copy when no version is published. Authed-only (same as /home).
-         */
-        get: operations["news_page_news_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/notifications": {
         parameters: {
             query?: never;
@@ -33711,42 +33547,6 @@ export interface paths {
          * @description Redirect the Notifications page's old address to the Inbox, keeping its query.
          */
         get: operations["notifications_redirect_notifications_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/privacy": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Privacy Page
-         * @description What this instance does with data — deliberately UNAUTHENTICATED.
-         *
-         *     Every connector directory asks for a privacy policy URL and fetches it
-         *     without credentials; an unreachable one is an automatic rejection. The
-         *     same content already existed as ``/how-it-works#privacy``, but that route
-         *     requires a signed-in session, so handing out that anchor produced a
-         *     login redirect rather than a policy.
-         *
-         *     Two shapes, one URL. When the operator has published their own policy
-         *     (``instance.privacy_policy_url``) this redirects there, because on a
-         *     self-hosted deployment *they* are the data controller and their document
-         *     is the authoritative one. Otherwise it renders the built-in page, which
-         *     states that plainly and describes only what the software itself does —
-         *     the honest limit of what a vendor can say about someone else's instance.
-         *
-         *     No auth, no DB read: it must answer for a reviewer, a crawler, and a
-         *     logged-out user on an instance whose database is down.
-         */
-        get: operations["privacy_page_privacy_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -33866,37 +33666,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/setup": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Setup Page
-         * @description Setup instructions for the local agent (CLI + Claude Code).
-         *
-         *     Single unified flow for everyone — admin-vs-analyst is no longer a
-         *     layout branch. The marketplace + plugins block appears iff the
-         *     caller has plugin grants in `resource_grants` (resolved inside
-         *     `compute_default_agent_prompt`).
-         *
-         *     When an admin override is saved, the override replaces the
-         *     auto-generated setup_instructions output everywhere (both the
-         *     /setup page display and the dashboard clipboard CTA). When no
-         *     override is set, the live default from
-         *     setup_instructions.resolve_lines() is used.
-         */
-        get: operations["setup_page_setup_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/skills": {
         parameters: {
             query?: never;
@@ -33940,22 +33709,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Slack Bind
-         * @description Render the Slack-identity binding CONFIRMATION page (no state change).
-         *
-         *     Security audit F2: the actual bind used to happen on this GET, gated only by
-         *     a ``SameSite=Lax`` auth cookie — a classic CSRF sink. An attacker who owns a
-         *     Slack identity could DM the bot for a code, then send a logged-in victim
-         *     ``/slack/bind?code=<attacker_code>``; the top-level GET rode the victim's
-         *     cookie and bound the ATTACKER's Slack to the VICTIM's Agnes account
-         *     (cross-user impersonation). This GET now only shows a confirm button that
-         *     POSTs back with a per-request double-submit CSRF token; the redeem lives in
-         *     :func:`slack_bind_confirm`.
-         *
-         *     An unauthenticated visitor is bounced to sign-in and lands back here (``next=``).
-         */
-        get: operations["slack_bind_slack_bind_get"];
+        get?: never;
         put?: never;
         /**
          * Slack Bind Confirm
@@ -34037,29 +33791,6 @@ export interface paths {
          * @description Health check for Jira webhook endpoint. Admin-only: exposes secret presence.
          */
         get: operations["jira_webhook_health_webhooks_jira_health_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/whats-new": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Whats New Page
-         * @description Product changelog of the running build, read from the bundled
-         *     ``CHANGELOG.md`` (``app/whats_new.py``). Any authenticated user. When the
-         *     admin-authored news surface is on, its published version is pinned on top
-         *     so there is one "what's new" destination, not two.
-         */
-        get: operations["whats_new_page_whats_new_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -131773,37 +131504,6 @@ export interface operations {
             };
         };
     };
-    logout_page_auth_logout_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     logout_submit_auth_logout_post: {
         parameters: {
             query?: never;
@@ -131875,37 +131575,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
-                };
-            };
-        };
-    };
-    password_change_page_auth_password_change_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -132011,39 +131680,6 @@ export interface operations {
             };
         };
     };
-    reset_page_auth_password_reset_get: {
-        parameters: {
-            query?: {
-                email?: string;
-                token?: string;
-                reason?: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     reset_request_auth_password_reset_post: {
         parameters: {
             query?: never;
@@ -132097,38 +131733,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    setup_page_auth_password_setup_get: {
-        parameters: {
-            query?: {
-                email?: string;
-                token?: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
                 };
             };
             /** @description Validation Error */
@@ -133035,37 +132639,6 @@ export interface operations {
             };
         };
     };
-    documentation_api_documentation_api_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     setup_wizard_first_time_setup_get: {
         parameters: {
             query?: never;
@@ -133547,66 +133120,6 @@ export interface operations {
                 };
                 content: {
                     "text/plain": string;
-                };
-            };
-        };
-    };
-    login_page_login_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-        };
-    };
-    login_email_page_login_email_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-        };
-    };
-    login_password_page_login_password_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
                 };
             };
         };
@@ -134307,37 +133820,6 @@ export interface operations {
             };
         };
     };
-    news_page_news_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     notifications_redirect_notifications_get: {
         parameters: {
             query?: never;
@@ -134365,26 +133847,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    privacy_page_privacy_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
                 };
             };
         };
@@ -134527,73 +133989,9 @@ export interface operations {
             };
         };
     };
-    setup_page_setup_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     skills_page_skills_get: {
         parameters: {
             query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    slack_bind_slack_bind_get: {
-        parameters: {
-            query?: {
-                code?: string;
-            };
             header?: {
                 authorization?: string | null;
             };
@@ -134728,39 +134126,6 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    whats_new_page_whats_new_get: {
-        parameters: {
-            query?: {
-                page?: number;
-            };
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
                 };
             };
             /** @description Validation Error */

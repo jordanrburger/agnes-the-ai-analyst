@@ -34,83 +34,40 @@ def client(tmp_path, monkeypatch, shared_app):
     close_system_db()
 
 
-def test_setup_page_renders_unified_layout(client):
-    """Bare `/setup` (no query param) renders the thin flow:
+def _script(client) -> str:
+    from app.auth.dependencies import get_optional_user
 
-    - `agnes onboard` is the one orchestration call (it subsumes the old
-      init / catalog / preflight / marketplace / diagnose steps, which in
-      turn subsumed the admin-only `agnes auth import-token` +
-      `agnes auth whoami` pair).
-    - Four steps, so Confirm = step 4 for every caller.
-    """
-    resp = client.get("/_legacy/setup", follow_redirects=True)
+    async def _admin_user():
+        return {"id": "admin-1", "email": "admin@example.com", "is_admin": True, "name": "Admin", "groups": ["Admin"]}
+
+    client.app.dependency_overrides[get_optional_user] = _admin_user
+    try:
+        resp = client.get("/api/setup/install")
+    finally:
+        client.app.dependency_overrides.pop(get_optional_user, None)
     assert resp.status_code == 200
-    text = resp.text
-    # Unified flow markers.
+    return resp.json()["script"]
+
+
+def test_setup_script_is_the_unified_layout(client):
+    text = _script(client)
     assert "agnes onboard" in text
-    # Superseded login/bootstrap verbs are gone from the rendered prompt.
     assert "agnes init" not in text
     assert "agnes auth import-token" not in text
     assert "4) Confirm:" in text
 
 
-def test_setup_page_ignores_role_query_param(client):
-    """`?role=...` is no longer accepted by the route signature. FastAPI
-    ignores unknown query params silently — `/setup?role=admin` still
-    serves the unified layout. No 422, no redirect, no behavior delta
-    vs. bare `/setup`."""
-    bare = client.get("/_legacy/setup", follow_redirects=True)
-    with_role = client.get("/_legacy/setup?role=admin", follow_redirects=True)
-    assert bare.status_code == 200
-    assert with_role.status_code == 200
-    # Both responses contain the unified-flow marker.
-    assert "agnes onboard" in bare.text
-    assert "agnes onboard" in with_role.text
-    # Superseded login/bootstrap verbs are gone from both.
-    assert "agnes init" not in bare.text
-    assert "agnes init" not in with_role.text
-    assert "agnes auth import-token" not in bare.text
-    assert "agnes auth import-token" not in with_role.text
-
-
-def test_setup_page_renders_marketplace_for_user_with_grants(client, monkeypatch):
-    """A caller with a non-empty served stack gets the SAME prompt as
-    everyone else: the thin prompt has no plugin-grant branch left, because
-    `agnes onboard` installs from the LIVE marketplace manifest at run time
-    — strictly fresher than a render-time snapshot, and one less way for
-    the page to leak who has which grant.
-
-    Stub `marketplace_filter.resolve_user_marketplace` to return a
-    plugin so we don't have to seed the full marketplace plumbing in
-    this test — we're verifying the layout, not the RBAC resolver
-    itself (covered by `test_marketplace_filter`)."""
-    from app.web.router import get_optional_user
-    from fastapi import Request
+def test_setup_script_ignores_plugin_grants(client, monkeypatch):
     from src import marketplace_filter
-
-    async def _admin_user(request: Request):  # type: ignore[no-redef]
-        return {"id": "admin-1", "email": "admin@example.com", "is_admin": True, "name": "Admin", "groups": ["Admin"]}
 
     monkeypatch.setattr(
         marketplace_filter,
         "resolve_user_marketplace",
         lambda conn, user: [{"manifest_name": "demo-plugin"}],
     )
-
-    client.app.dependency_overrides[get_optional_user] = _admin_user
-    try:
-        resp = client.get("/_legacy/setup", follow_redirects=True)
-    finally:
-        client.app.dependency_overrides.pop(get_optional_user, None)
-
-    assert resp.status_code == 200
-    text = resp.text
-    # Same four steps as for a caller with no grants at all.
+    text = _script(client)
     assert "agnes onboard" in text
     assert "4) Confirm:" in text
-    # None of the orchestration the CLI owns leaks back into the page —
-    # not the marketplace bootstrap, not the git/claude preflight, not the
-    # connector wizards (incl. the Atlassian MCP registration).
     assert "agnes refresh-marketplace" not in text
     assert "Register the Agnes Claude Code marketplace" not in text
     assert "Needs git and claude on PATH" not in text

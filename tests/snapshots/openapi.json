@@ -193899,54 +193899,6 @@
       }
     },
     "/auth/logout": {
-      "get": {
-        "description": "Logout CONFIRMATION page (no state change) \u2014 issue #1675.\n\nThe Logout menu item used to be a plain ``GET`` link to ``/login``,\nwhich neither cleared the ``access_token`` cookie nor ended the session\n\u2014 it just LOOKED like sign-out (the app happily reopened on the next\nvisit). Ending a session is a mutation, so it cannot happen on a GET\n(security playbook #10, F2); this route only renders a confirm form\nwith a double-submit CSRF token. The actual cookie-clear + server-side\nrevocation is :func:`logout_submit` (POST) \u2014 same GET-confirms /\nPOST-mutates shape this codebase already uses for :func:`slack_bind` /\n:func:`slack_bind_confirm`.\n\nAn already-signed-out visitor has nothing to confirm \u2014 straight to\n``/login``.",
-        "operationId": "logout_page_auth_logout_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Logout Page",
-        "tags": [
-          "web"
-        ]
-      },
       "post": {
         "description": "End the session \u2014 clear the cookie AND revoke it server-side.\n\nIssue #1675 (clear the browser's ``access_token`` cookie) and #1676\n(revoke the token so a copy captured before logout \u2014 a synced browser\nprofile, host malware, a shared machine \u2014 stops working too, not only\nthe browser that clicked Logout) land together: a client-side-only fix\nleaves every other copy of the token valid for the rest of its 30-day\n``exp``.\n\nRequires the double-submit ``web_csrf`` token minted by the GET\nconfirmation above (F2) \u2014 a state-changing action reachable from a menu\nitem on every page must not fire on ambient cookie auth alone, the same\nreasoning the F2 security review applied to :func:`slack_bind_confirm`.",
         "operationId": "logout_submit_auth_logout_post",
@@ -194046,54 +193998,6 @@
       }
     },
     "/auth/password/change": {
-      "get": {
-        "description": "Self-serve change-password page, linked from the account menu.\n\nA forced-to-SSO account renders the same single-sign-on state a\nhash-less account gets, even when it still holds a hash \u2014 the password\ndoor is shut for it, so offering the change form would be a lie.",
-        "operationId": "password_change_page_auth_password_change_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Password Change Page",
-        "tags": [
-          "auth"
-        ]
-      },
       "post": {
         "description": "Change the caller's own password. Session token only (PAT rejected by\n`require_session_token`, matching `/auth/tokens` and every other door\nthat mints or rotates a credential).\n\nDouble-submit CSRF (F2) is checked FIRST, before anything else runs \u2014\nincluding the no-password-hash lookup below. A cookie-authenticated JSON\nPOST is not automatically CSRF-safe (the cookie fallback in\n`get_current_user` means an ordinary cross-site fetch would still carry\nthe session), so the caller must echo the `web_csrf` cookie value in the\n`X-CSRF-Token` header (same mechanism as `me_profile_refetch_groups`).\nChecking it first \u2014 rather than after the account-state read \u2014 closes a\nresponse-shape leak (Devin Review on PR #1548): a caller with no CSRF\ntoken would otherwise get a different status for an SSO-only account\n(400) than a password account (403 from the CSRF check), letting a\nsame-site page without the token distinguish the two account types.\nNothing here is safe to do before proving the caller sent this request\non purpose. The GET page mints the `web_csrf` cookie unconditionally \u2014\neven for an SSO-only account with no form to submit \u2014 so this ordering\nnever blocks a legitimate caller who visited it first.\n\nIssue #1676 remainder: a successful change now bumps the same\n`session_revoked_before` floor `POST /auth/logout` does, so any OTHER\ncopy of the caller's session token (a second device, a synced browser\nprofile, host malware) stops working. The CALLER's own request must not\nbe the collateral damage of its own success, though \u2014 this handler sets\nthe floor FIRST and then mints and sets a fresh `access_token` cookie in\nthis same response (mirroring how every login provider mints one), so\nthe browser that just changed its password keeps working without\nneeding to sign in again. PATs are untouched either way \u2014 they run\ntheir own `personal_access_tokens.revoked_at` chain, revoked separately\nvia `DELETE /auth/tokens/{id}`, same as every other password door in\nthis module (reset, setup, admin reset).",
         "operationId": "password_change_auth_password_change_post",
@@ -194232,68 +194136,6 @@
       }
     },
     "/auth/password/reset": {
-      "get": {
-        "description": "Render the reset flow's GET page.\n\nWith ``email`` + ``token`` (arriving via an emailed reset link) this is\nthe 'set new password' form. Without a token it renders the 'enter your\nemail' request form \u2014 the standalone forgot-password page the login page\nlinks to. (It used to redirect back to the login page instead, leaving\nthe hidden-email POST from the login form as the only way to request a\nreset \u2014 which silently submitted an empty address when the user clicked\nForgot Password before typing their email.)\n\n``reason=must_change`` marks the forced-rotation arrival (see\n``password_login_web``): the credentials were correct, but the password\nwas set by someone else and has to be replaced before a session is\nissued. Without it the page is indistinguishable from \"you forgot your\npassword\", and first-time users reasonably conclude their password was\nrejected.",
-        "operationId": "reset_page_auth_password_reset_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "email",
-            "required": false,
-            "schema": {
-              "default": "",
-              "title": "Email",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "default": "",
-              "title": "Token",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "reason",
-            "required": false,
-            "schema": {
-              "default": "",
-              "title": "Reason",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Reset Page",
-        "tags": [
-          "auth"
-        ]
-      },
       "post": {
         "description": "Request a password-reset link. Anti-enumeration: same response regardless.\n\nRate limited at the same 5/min as ``/auth/email/send-link`` \u2014 the\nattack surface is identical (single IP rotates random recipient\naddresses, anti-enumeration response shape masks which addresses\nlanded, attacker burns SMTP relay quota + spams real users).",
         "operationId": "reset_request_auth_password_reset_post",
@@ -194373,58 +194215,6 @@
       }
     },
     "/auth/password/setup": {
-      "get": {
-        "description": "Render the initial 'set password + name' form when arriving via invite link.\n\nNote: we render the form based on URL params only, without a DB lookup, so\nthe response is identical for valid and invalid email/token combinations\n(anti-enumeration). Token validity is checked at POST /setup/confirm.",
-        "operationId": "setup_page_auth_password_setup_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "email",
-            "required": false,
-            "schema": {
-              "default": "",
-              "title": "Email",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "token",
-            "required": false,
-            "schema": {
-              "default": "",
-              "title": "Token",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Setup Page",
-        "tags": [
-          "auth"
-        ]
-      },
       "post": {
         "description": "Set initial password using setup token (JSON API).\n\nRate limited 10/min per IP \u2014 same throttle as the form sibling\n``/setup/confirm``. Without this, the new web-form throttle is\nbypassable: an attacker brute-forcing the ``setup_token`` just\nswitches to this JSON path and resumes at unbounded RPS.",
         "operationId": "password_setup_auth_password_setup_post",
@@ -195761,56 +195551,6 @@
         ]
       }
     },
-    "/documentation/api": {
-      "get": {
-        "description": "Render docs/api-reference.md as a logged-in HTML page.\n\nThe Markdown source lives in docs/ so it's readable on the GitHub mirror;\nthe web rendering is the in-product entry point (Admin menu \u2192\nDocumentation). Auth is ``get_current_user`` only \u2014 the audience is\n\"anyone scripting against the API\", which is broader than admins.\nFreshness is enforced by tests/test_api_docs_coverage.py, which fails\nCI when a public /api/* route is missing from the document.",
-        "operationId": "documentation_api_documentation_api_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Documentation Api",
-        "tags": [
-          "web"
-        ]
-      }
-    },
     "/first-time-setup": {
       "get": {
         "description": "First-time setup wizard. Redirects to login once the instance is initialized.",
@@ -196681,71 +196421,6 @@
         "summary": "Llms Txt",
         "tags": [
           "llms-txt"
-        ]
-      }
-    },
-    "/login": {
-      "get": {
-        "operationId": "login_page_login_get",
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Login Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/login/email": {
-      "get": {
-        "description": "Email magic link login form.\n\nRenders `login_magic_link.html` \u2014 the actual magic-link form, whose\n\"Send Sign-In Link\" button posts to `/auth/email/send-link/web`. This\nroute used to render `login_email.html` (the password form, which posts\nto `/auth/password/*`) by mistake: with `auth.providers: [email]`, the\nentire `/auth/password` router 404s, so the wrong template locked out\nthe web UI end to end.",
-        "operationId": "login_email_page_login_email_get",
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Login Email Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/login/password": {
-      "get": {
-        "description": "Password login form (email + password).",
-        "operationId": "login_password_page_login_password_get",
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Login Password Page",
-        "tags": [
-          "web"
         ]
       }
     },
@@ -197904,56 +197579,6 @@
         ]
       }
     },
-    "/news": {
-      "get": {
-        "description": "Permalink page for the latest published news. Renders empty-state\ncopy when no version is published. Authed-only (same as /home).",
-        "operationId": "news_page_news_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "News Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
     "/notifications": {
       "get": {
         "description": "Redirect the Notifications page's old address to the Inbox, keeping its query.",
@@ -197999,28 +197624,6 @@
           }
         },
         "summary": "Notifications Redirect",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/privacy": {
-      "get": {
-        "description": "What this instance does with data \u2014 deliberately UNAUTHENTICATED.\n\nEvery connector directory asks for a privacy policy URL and fetches it\nwithout credentials; an unreachable one is an automatic rejection. The\nsame content already existed as ``/how-it-works#privacy``, but that route\nrequires a signed-in session, so handing out that anchor produced a\nlogin redirect rather than a policy.\n\nTwo shapes, one URL. When the operator has published their own policy\n(``instance.privacy_policy_url``) this redirects there, because on a\nself-hosted deployment *they* are the data controller and their document\nis the authoritative one. Otherwise it renders the built-in page, which\nstates that plainly and describes only what the software itself does \u2014\nthe honest limit of what a vendor can say about someone else's instance.\n\nNo auth, no DB read: it must answer for a reviewer, a crawler, and a\nlogged-out user on an instance whose database is down.",
-        "operationId": "privacy_page_privacy_get",
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Privacy Page",
         "tags": [
           "web"
         ]
@@ -198249,56 +197852,6 @@
         ]
       }
     },
-    "/setup": {
-      "get": {
-        "description": "Setup instructions for the local agent (CLI + Claude Code).\n\nSingle unified flow for everyone \u2014 admin-vs-analyst is no longer a\nlayout branch. The marketplace + plugins block appears iff the\ncaller has plugin grants in `resource_grants` (resolved inside\n`compute_default_agent_prompt`).\n\nWhen an admin override is saved, the override replaces the\nauto-generated setup_instructions output everywhere (both the\n/setup page display and the dashboard clipboard CTA). When no\noverride is set, the live default from\nsetup_instructions.resolve_lines() is used.",
-        "operationId": "setup_page_setup_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Setup Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
     "/skills": {
       "get": {
         "description": "Builder \u2014 one authoring surface for skills, plugins and agent templates.\n\nFormerly the single-type Skill Builder. Two in-page steps: a TYPE PICKER,\nthen a type-adapted BUILDER that keeps one shell (identity, access,\nnumbered sections, live preview, advisory check) and swaps only the\ncontent section and its validation.\n\nMarkdown types (skill, agent) publish to\n``POST /api/store/entities/from-markdown``; plugins are real ZIP bundles\nand publish to the multipart ``POST /api/store/entities``. Both honour the\nbuilder's private/everyone ``access`` choice, and both run the same quota,\nguardrail and review pipeline. Category options come from the shared store\ntaxonomy.\n\nThe route keeps its ``/skills`` path: it is the target of the Marketplace\n\"submit\" CTA, the ``?from=skills`` detail back-link and the tour anchors.\n``?type=skill|plugin|agent`` deep-links past the picker.",
@@ -198350,64 +197903,6 @@
       }
     },
     "/slack/bind": {
-      "get": {
-        "description": "Render the Slack-identity binding CONFIRMATION page (no state change).\n\nSecurity audit F2: the actual bind used to happen on this GET, gated only by\na ``SameSite=Lax`` auth cookie \u2014 a classic CSRF sink. An attacker who owns a\nSlack identity could DM the bot for a code, then send a logged-in victim\n``/slack/bind?code=<attacker_code>``; the top-level GET rode the victim's\ncookie and bound the ATTACKER's Slack to the VICTIM's Agnes account\n(cross-user impersonation). This GET now only shows a confirm button that\nPOSTs back with a per-request double-submit CSRF token; the redeem lives in\n:func:`slack_bind_confirm`.\n\nAn unauthenticated visitor is bounced to sign-in and lands back here (``next=``).",
-        "operationId": "slack_bind_slack_bind_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "code",
-            "required": false,
-            "schema": {
-              "default": "",
-              "title": "Code",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Slack Bind",
-        "tags": [
-          "web"
-        ]
-      },
       "post": {
         "description": "Redeem a Slack binding code \u2014 the only state-changing bind path (F2).\n\nRequires a valid double-submit CSRF token (form field must equal the\n``slack_bind_csrf`` cookie set by the GET confirmation page). Auth-gated so\nthe bind completes only for the signed-in Agnes account.",
         "operationId": "slack_bind_confirm_slack_bind_post",
@@ -198585,66 +198080,6 @@
         "summary": "Jira Webhook Health",
         "tags": [
           "jira-webhooks"
-        ]
-      }
-    },
-    "/whats-new": {
-      "get": {
-        "description": "Product changelog of the running build, read from the bundled\n``CHANGELOG.md`` (``app/whats_new.py``). Any authenticated user. When the\nadmin-authored news surface is on, its published version is pinned on top\nso there is one \"what's new\" destination, not two.",
-        "operationId": "whats_new_page_whats_new_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "page",
-            "required": false,
-            "schema": {
-              "default": 1,
-              "title": "Page",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Whats New Page",
-        "tags": [
-          "web"
         ]
       }
     }
