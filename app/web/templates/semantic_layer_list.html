@@ -1427,7 +1427,7 @@
     if (document.fonts && slTabs) {
         let userMovedStrip = false;
         const markUserMove = () => { userMovedStrip = true; };
-        ['pointerdown', 'touchstart', 'wheel', 'keydown'].forEach(type =>
+        ['pointerdown', 'touchstart', 'wheel', 'keydown', 'focusin'].forEach(type =>
             slTabs.addEventListener(type, markUserMove, { once: true, passive: true }));
         document.fonts.ready.then(() => {
             if (userMovedStrip) return;
