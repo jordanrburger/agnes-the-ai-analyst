@@ -20,7 +20,7 @@ def env(state_backend, seeded_app_both):
 
     state_dir = seeded_app_both["data_dir"] / "state"
     state_dir.mkdir(parents=True, exist_ok=True)
-    (state_dir / "instance.yaml").write_text(yaml.dump({"data_apps": {"enabled": True}}))
+    (state_dir / "instance.yaml").write_text(yaml.dump({"data_apps": {"enabled": True}, "features": {"data_apps_admin_tools": True}}))
     instance_config._instance_config = None
 
     from src.repositories import data_apps_repo, users_repo

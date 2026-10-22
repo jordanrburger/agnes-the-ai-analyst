@@ -241,6 +241,43 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="data_apps_admin_tools",
+        purpose="rollout",
+        issue=5013,
+        introduced="2026-10-22",
+        config_keys=("features", "data_apps_admin_tools"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The admin Apps page (/admin/apps), /api/admin/data-apps/*, `agnes admin apps`, "
+            "the three admin app MCP tools and the instance-wide `view=instance` list: usage, "
+            "ownership transfer and cleanup of unused apps. Off by default; requires "
+            "data_apps.enabled."
+        ),
+    ),
+    Switch(
+        name="data_apps_query_cache",
+        purpose="rollout",
+        issue=5013,
+        introduced="2026-10-22",
+        config_keys=("features", "data_apps_query_cache"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Reuse identical read-only queries that a hosted app sends to /api/query for "
+            "data_apps.query_cache_seconds (default 60). Off by default: every query runs "
+            "against the data as before."
+        ),
+    ),
+    Switch(
         name="mcp_passthrough_cap",
         purpose="rollout",
         issue=4458,
