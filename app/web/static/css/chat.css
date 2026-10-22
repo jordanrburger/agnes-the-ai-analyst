@@ -1962,7 +1962,7 @@ html[data-look="next"] .msg-thinking-orb { display: inline-grid; margin-right: 4
 html[data-look="next"] .msg-thinking-dot { display: none; }
 
 /* The beam wraps the form; the composer inside it is the surface, so the
-   ring follows the composer's own corners (D54). */
+   ring follows the composer's own corners (D61). */
 .cloud-chat-beam.ai-beam { --ai-beam-radius: var(--radius-xl); }
 html[data-ui-layout="rail"] .cloud-chat-beam.ai-beam { --ai-beam-radius: 26px; }
 html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden])) .cloud-chat-beam.ai-beam {

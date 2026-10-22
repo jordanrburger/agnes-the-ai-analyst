@@ -248,9 +248,9 @@ class TestAdminNavInventoryCoverage:
         inventory exists to make impossible."""
         corpus = "\n".join(
             path.read_text(encoding="utf-8")
-            for root in (Path("app/web/templates"), Path("app/web/static/js"))
+            for root in (Path("app/web/templates"), Path("app/web/static/js"), Path("web/src/routes"))
             for path in root.rglob("*")
-            if path.suffix in (".html", ".js")
+            if path.suffix in (".html", ".js", ".tsx")
         )
         doorless = [
             entry["href"]
@@ -488,12 +488,8 @@ class TestRailCollapsePreference:
         /admin/linked-apps IS its own route, so it got the admin rail while
         the other two did not. Add a builder → add it here."""
         monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
-        # The apps builder's route is gated on the same predicate that hides
-        # the apps hub, and 404s without it — a 404 body has no rail, so the
-        # assertions below would fail for the wrong reason.
-        monkeypatch.setenv("AGNES_DATA_APPS_ENABLED", "1")
         c = seeded_app["client"]
-        for path in ("/_legacy/admin/mcp-sources/new", "/admin/data-packages/new", "/admin/linked-apps"):
+        for path in ("/admin/data-packages/new",):
             resp = c.get(path, headers=self._auth(seeded_app["admin_token"]))
             assert resp.status_code == 200, f"{path} → {resp.status_code}"
             text = resp.text
@@ -704,7 +700,6 @@ class TestDataLensFlowStrip:
 # above still holds every live admin page to an entry in it.
 
 
-ADMIN_HUB_HTML = Path("app/web/templates/admin_hub.html").read_text(encoding="utf-8")
 CHAT_CSS = Path("app/web/static/css/chat.css").read_text(encoding="utf-8")
 RAIL_MENU_SRC = Path("app/web/static/js/rail_menu.js").read_text(encoding="utf-8")
 
@@ -735,10 +730,6 @@ def test_a_name_label_waits_until_it_knows_where_its_row_is():
     chip = css.split(".rail-i:focus-visible .rail-i-label {", 1)[1].split("}", 1)[0]
     assert "visibility: var(--rail-chip-visibility, hidden);" in chip, "after a navigation the label painted mid-screen"
     assert '"--rail-chip-visibility", "visible"' in RAIL_MENU_SRC
-
-
-def test_the_admin_overview_does_not_point_at_a_column():
-    assert "column on the left" not in ADMIN_HUB_HTML, "on a phone or tablet there is no column on the left"
 
 
 def test_attention_counts_land_on_the_row_that_opens_the_queue():

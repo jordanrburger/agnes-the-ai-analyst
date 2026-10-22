@@ -32,6 +32,15 @@ def test_allowlisted_host_allowed():
     assert _decide("curl https://api.github.com/repos/x/y") == "allow"
 
 
+def test_svg_namespace_uris_are_not_an_egress_attempt():
+    script = """python3 - <<'EOF'
+s = open('chart.svg').read()
+s = s.replace('<svg ', '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" ', 1)
+EOF"""
+    assert _decide(script) == "allow"
+    assert _decide("curl https://www.w3.org.evil.example/x") == "deny"
+
+
 def test_env_dump_denied():
     for c in ("env", "printenv", "cat /proc/self/environ"):
         assert _decide(c) == "deny"

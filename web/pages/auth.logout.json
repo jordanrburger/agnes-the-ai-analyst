@@ -9,21 +9,8 @@
     "chrome": "bare",
     "admin": false,
     "public": true,
-    "redirect": "signed_out_login"
-  },
-  "mirror": {
-    "legacy_route": "/_legacy/auth/logout",
-    "flipped": "2026-10-15",
-    "heads": {
-      "jinja": [
-        "app/web/templates/logout.html"
-      ],
-      "react": [
-        "web/src/routes/auth/logout.tsx",
-        "web/src/features/login/LogoutPage.tsx"
-      ]
-    },
-    "shared": []
+    "redirect": "signed_out_login",
+    "legacy": false
   },
   "gate": {
     "maxDiffRatio": 0.001,

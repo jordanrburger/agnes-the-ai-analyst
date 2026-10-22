@@ -117,6 +117,19 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "required `target` query parameter is validated, so DuckDB answers 501 where Postgres "
         "answers 422 for the sweep's parameter-less call"
     ),
+    "GET /api/admin/directory/sources": (
+        "directory_repo() is PG-only (0377_directory_attributes, A3 ratchet); the gate dependency answers the "
+        "typed 501 on DuckDB, see app/api/admin_directory.py"
+    ),
+    "GET /api/directory/person": (
+        "directory_repo() is PG-only (0377_directory_attributes, A3 ratchet); the gate dependency answers the "
+        "typed 501 on DuckDB before the caller's own card is resolved, see app/api/directory.py"
+    ),
+    "GET /api/directory/unit": (
+        "directory_repo() is PG-only (0377_directory_attributes, A3 ratchet); the gate dependency answers the "
+        "typed 501 on DuckDB, and 409 directory_disabled on Postgres while the `directory` switch is at its "
+        "default (off), both before the required `name` query parameter is validated; see app/api/directory.py"
+    ),
     "GET /api/admin/telemetry/web-journeys": (
         "web_journeys_repo() is PG-only (0172_web_journey_samples, #2951, A3 ratchet) -- DuckDB "
         "has no implementation to resolve; see src/repositories/web_journeys_pg.py. A DuckDB "
@@ -438,10 +451,6 @@ _HARNESS_SERVER_ERRORS: dict[str, tuple[int, str]] = {
         "reads app.state.chat_config, which only the ASGI lifespan sets; the docker smoke run covers it",
     ),
     "GET /chats": (
-        -1,
-        "reads app.state.chat_config, which only the ASGI lifespan sets; the docker smoke run covers it",
-    ),
-    "GET /_legacy/chats": (
         -1,
         "reads app.state.chat_config, which only the ASGI lifespan sets; the docker smoke run covers it",
     ),

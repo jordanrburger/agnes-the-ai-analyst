@@ -9,27 +9,8 @@
     "chrome": "bare",
     "admin": false,
     "public": true,
-    "redirect": "instance_initialized"
-  },
-  "mirror": {
-    "legacy_route": "/_legacy/first-time-setup",
-    "flipped": "2026-10-20",
-    "heads": {
-      "jinja": [
-        "app/web/templates/setup.html",
-        "app/web/templates/_register_table_form.html",
-        "app/web/static/css/drawer.css",
-        "app/web/static/css/ds_dropdown.css",
-        "app/web/static/js/components/ds_dropdown.js",
-        "app/web/static/js/register_table_form.js",
-        "app/web/static/js/where-filters-builder.js"
-      ],
-      "react": [
-        "web/src/routes/first-time-setup.tsx",
-        "web/src/features/first-time-setup/"
-      ]
-    },
-    "shared": []
+    "redirect": "instance_initialized",
+    "legacy": false
   },
   "gate": {
     "maxDiffRatio": 0.001,

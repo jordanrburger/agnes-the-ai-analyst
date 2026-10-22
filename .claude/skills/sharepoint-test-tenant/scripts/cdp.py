@@ -35,9 +35,13 @@ def socket_owners(sockets: set[str]) -> dict[str, set[str]]:
 
 def started_with(pid: str, flag: bytes) -> bool:
     try:
-        return flag in Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+        raw = Path(f"/proc/{pid}/cmdline").read_bytes()
     except OSError:
         return False
+    if flag in raw.split(b"\0"):
+        return True
+    joined = b" " + raw.replace(b"\0", b" ").strip() + b" "
+    return b" " + flag + b" --" in joined or joined.endswith(b" " + flag + b" ")
 
 
 def require_isolated_profile(port: str, profile: str) -> None:

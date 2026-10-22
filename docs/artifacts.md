@@ -3684,7 +3684,8 @@ disclosure. The title and link
 are resolved by the SERVER for the session's **effective** identity — the
 same `content_principal` the delivered content and the broker's tool calls
 resolve for, so a co-session or a scoped agent sees its intersection, never
-the owner's whole authority — through `resolve_agent_artifact` and the write
+the owner's whole authority (with `agent_artifact_reach` on, that intersection
+includes the artifacts its owner can reach, at `read`) — through `resolve_agent_artifact` and the write
 route's own predicate, `effective_level` (what `require_artifact_level("read")`
 applies to `POST …/comments` and `POST …/versions`; NOT `agent_read_level`,
 which opens a public artifact by its share id for reading and would preview a

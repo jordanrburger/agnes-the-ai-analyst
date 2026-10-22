@@ -7175,6 +7175,7 @@ button.resource-chip:active {
 .source-card__kind {
   color: var(--ds-text-muted);
   font-size: var(--fs-12, 12px);
+  overflow-wrap: anywhere;
 }
 
 .source-card .fact-strip {

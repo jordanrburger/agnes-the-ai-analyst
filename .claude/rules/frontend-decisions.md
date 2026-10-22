@@ -291,7 +291,7 @@ files (#3944).
 
 ### D28: How does a page show a date or time?
 
-**Answer:** Through the `Timestamp` pattern, or `formatTimestamp` / `formatAbsolute` / `formatExact` from the patterns barrel where a string is needed. Relative under 7 days, otherwise the browser locale's medium date and short time in the viewer's zone, with local and UTC on hover. A page never calls `toLocaleString` or `Intl.DateTimeFormat` on a date and never writes its own "N days ago". Principle: `docs/ux-principles/dates.md`.
+**Answer:** Through the `Timestamp` pattern, or `formatTimestamp` / `formatAbsolute` / `formatExact` from the patterns barrel where a string is needed. Relative under 7 days, otherwise the browser locale's medium date and short time in the viewer's zone, with the local time and its zone name on hover, then UTC in brackets unless the viewer's offset from UTC is zero at that moment. A page never calls `toLocaleString` or `Intl.DateTimeFormat` on a date and never writes its own "N days ago". Principle: `docs/ux-principles/dates.md`.
 **Why:** Pages formatted the same moment five different ways, and a server time in UTC could not be told from a local one.
 **Source:** keboola/agnes-the-ai-analyst#4125
 
@@ -430,26 +430,68 @@ A question is always answerable: Answer starts a new chat with the agent that qu
 **Why:** The legacy Access page changed a tier in place with an immediate save, and a table of grants is not a draft; a per-page select with its own saving, disabled and revert code would be written again for every such column.
 **Source:** keboola/agnes-the-ai-analyst#3132 (the `/admin/access` design, its D42), `web/src/patterns/IndexBody.tsx`
 
-### D51: Which colour does a Badge get, and when is a label a status instead?
+### D51: How is the web app served once every page is React?
+
+**Answer:** One FastAPI catch-all `GET` serves the same SPA shell for every path no server route claims; the client router resolves the page. Server routes stay for `/api`, `/static`, OAuth and magic-link callbacks, form `POST`s, downloads, `/artifacts/handoff` and any page still on Jinja until it is ported. The shell is served by the Agnes image itself, never a CDN or a separate static host.
+**Why:** One handler per page keeps a per-route server router alive for every new page, and the same image must serve the app on a customer's own infrastructure (CLAUDE.md rule 1).
+**Source:** TEAG-493, TEAG-494, keboola/agnes-the-ai-analyst#3132
+
+### D52: Where are guards, access checks and missing-entity 404s enforced?
+
+**Answer:** The API is the authority: every endpoint a page calls keeps its own `require_admin` / `require_resource_access` gate. The client mirrors it: a route's loader asks the API, a 401 goes to `/login?next=`, a 403 shows the forbidden state and a 404 the not-found state, both inside the shell. Feature-flag guards read the flags from the bootstrap. The shell itself checks one thing, whether the path needs a signed-in user, because it builds the bootstrap from that user.
+**Why:** With client-side navigation the server shell is not asked again between pages, so a check only it runs is skipped on every navigation after the first.
+**Source:** TEAG-493, TEAG-497
+
+### D53: Who draws the app rail, the admin navigation and the page chrome?
+
+**Answer:** React. The rail, the admin navigation, the section tabs and the footer are components of the SPA, fed by the bootstrap; the shell template carries no per-page or per-section markup.
+**Why:** A server-rendered rail is the reason moving between sections reloads the document today (`ServerGate` hands off whenever the section changes).
+**Source:** TEAG-493, TEAG-498
+
+### D54: How are the public and auth pages served?
+
+**Answer:** As SPA routes on the bare chrome, like every other page. Their form `POST`s, the OAuth and magic-link callbacks and logout's cookie clearing stay server routes; a server redirect that decides where a signed-in user lands (`instance_initialized`, `login_page`) stays a server redirect on that path.
+**Why:** They are already React; only the twins and the server-side redirects made them look special.
+**Source:** TEAG-493, TEAG-494
+
+### D55: What is in the bootstrap?
+
+**Answer:** The same shape on every path: the user, the CSRF token, instance branding and support, the feature flags the client mirrors, and the route list. Data one page needs (settings flags, memory-review state, password policy, chat return) moves to an API call that page makes.
+**Why:** A per-route bootstrap is stale the moment the client navigates to a different route without asking the server.
+**Source:** TEAG-493, TEAG-498
+
+### D56: How does the switch to client-side navigation reach instances?
+
+**Answer:** Behind the rollout switch `spa_client_navigation` (default off). On: the React rail and navigation across sections without a document reload. Off: today's per-route shell. The per-route server checks stay as a second line until the switch is retired; retiring it deletes them, the per-route handlers and the Jinja chrome together (TEAG-499).
+**Why:** CLAUDE.md rule 19, and a navigation change touches every page at once, so it needs an off switch while it proves itself.
+**Source:** TEAG-493, TEAG-498
+
+### D57: When is a flipped page's Jinja twin deleted?
+
+**Answer:** Now, for every flipped page, following *Deleting a Jinja twin* in `docs/frontend-spa.md`. The hold "no template deletion while agnes#4061 is open" is lifted; that restyle now applies to the Jinja pages that remain.
+**Why:** Each twin is a second head every change has to keep in step and every gate has to compare, and the switch to one SPA (D51) cannot happen while `/_legacy` routes exist.
+**Source:** TEAG-493, TEAG-496 (frontend lead call, 2026-10-21)
+
+### D58: Which colour does a Badge get, and when is a label a status instead?
 
 **Answer:** A `Badge` names a kind or a category and always uses a soft colour (the `-inverse` colours: gray, blue, green, amber, orange, purple, cyan, teal). Solid fills are not used; the design system has no soft red, so a warning-class kind ("Breaking", "Removed", "Urgent") is `orange-inverse`. Anything that says what state a record is in is a `StatusMark` (D32): the tone picks the shape and colour, and a domain may pass its own word (`label`: "Invalid", "Certified", "Account gone") as long as one of the existing tones fits. `PageHeader`'s `status` renders a `StatusMark` from a required `tone`; a colour never decides a status, so a feature maps its states with its own `{ tone, label }` resolver and an unknown state falls back to a grey word, never Ready. A connection's sign-in passes `{ signIn: state }` and renders the amber sign-in pill. "Expired" is a grey stopped word unless the expiry breaks something now (a marketplace token that fails the nightly sync). Pages still served from Jinja use `ds.status_mark(tone, label)` with the same tones and words. A count or a metric is not a status: "3 errors" is a failed mark with the count as its word, a rate is plain text. A setup checklist's "Do this next" is guidance, not a status.
 **Why:** The 2026-10-21 audit found 79 badges drawing a status in four colour vocabularies and 16 kinds in solid fills; next to StatusMark they read as two systems and the solid fills were the loudest thing on most screens.
 **Source:** `web/src/patterns/badge-colour-guard.test.ts` (no solid colour on a `Badge`, baseline only shrinks), `web/src/patterns/status-glyph-guard.test.ts`, `web/src/patterns/statusWords.ts` (`sentenceWord`), `app/web/templates/_components.html` (`ds.status_mark`)
 
-### D52: How many notices does a page show, and what is a notice?
+### D59: How many notices does a page show, and what is a notice?
 
 **Answer:** One. A page has one notice slot (IndexPage's `notice`, or the top of a form section), and it holds only things the reader can act on. When there is more than one, they are items of one `Note` list (`<Note items>`), ordered by `byUrgency`: danger, then warning, then neutral. A neutral item is a suggestion or a mode the page is in ("Adding tables to Finance"), with its action and, where it can be put off, a dismiss ("Not now"). Four things that looked like notices are not: the state of a background process (cache warmup, source sync) lives in the header's ⋯ menu or facts and becomes a list item only when it failed or never ran; an explanation of how the page works goes in the subtitle or the header's help; a consequence of another notice is an empty state where it applies ("Topics appear once session analysis has run"), not a second box; and a hint that belongs to one field or one section stays there, once per page rather than once per section.
 **Why:** The 2026-10-21 crawl of every page found Admin → Tables opening with four grey boxes (process state, an explanation, a warning and a suggestion), and the same pattern on Semantic layer, Session analysis, Admin overview and Prompts, where one notice repeated in every section. Every box looked the same, so the one warning that mattered had to compete with three that did not.
 **Source:** `web/src/patterns/Note.tsx` (`items`, neutral items, `byUrgency`), Admin → Tables, Semantic layer, Session analysis, Admin overview, Prompts
 
-### D53: What does a page show when there is nothing in it?
+### D60: What does a page show when there is nothing in it?
 
 **Answer:** It depends on how much of the screen is empty. A whole page or a whole list with nothing in it yet uses `StateView size="page"`: the design system's full `EmptyState` with a title that says what is missing in plain words ("No conversations yet", "Nothing needs you right now"), one sentence on what will appear here and how it gets here, an optional icon, and the page's primary action, which `IndexPage` attaches by itself. A search or filter with no matches stays the compact strip with "Clear search and filters", because the page is not empty, the query is. A list/detail pane with nothing selected is page-sized too, with a short title ("Pick an agent") and, when the list has keys, a `KeyHints` row of only the keys it supports; a section, card, dialog or table row with nothing in it stays compact. Jinja pages use `state.panel(…, page=True)`, which draws the same layout. An empty page never repeats the reason in two places, never hand-builds its layout with inline styles, and never ends in a bare link where a button belongs. "All clear" states (an empty inbox) are good news and say so calmly; they carry no action.
 **Why:** Every empty state rendered as the same one-line grey strip, whether it was a whole page (Inbox: a 450px column with two thirds of the screen blank) or one row; Inbox, Chats and Apps each hand-built their own layout around it.
 **Why (2026-10-21 revision):** Inbox showed two looks in one pane: "Needs you" empty was page-sized, nothing selected was a hand-built lighter icon with smaller text and its own key chips.
 **Source:** `web/src/patterns/StateView.tsx` (`size`, `title`, `icon`, `hint`, `KeyHints`), `web/src/patterns/indexSingle.tsx`, `app/web/templates/macros/_state.html` (`page`), `web/src/patterns/README.md` (Empty states), Inbox, Agents, Chats, Apps
 
-### D54: When does Agnes move, and how?
+### D61: When does Agnes move, and how?
 
 **Answer:** Through the motion kit in `web/src/patterns/motion`, never a motion library directly (lint-blocked). Each effect has one meaning: `AiBeam` is "Agnes is working on this" (its still `ready` ring is "you are writing to Agnes"), `Iridescence` is the living surface of a landing hero and takes the instance accent, never a logo (instances carry their own brand), `ThinkingOrb` is "Agnes is thinking", `VoiceGlow` is "a voice is being heard", `useAvatarLife` is an agent reacting to its own run, and the branch line under an open admin rail group is "you are here" inside a real hierarchy (flat lists such as the settings column get no line). A screen shows at most one beam (the kit enforces it) plus one ambient animation. Colours come from the `--ds-ai-*` tokens. Every effect is new look only (`data-look="next"`), static under reduced motion, paused in a hidden tab, and its library loads only when the effect is first shown. No goo or morph effects: a suggestion chip flowing into the ask bar was built and rejected by the product owner as slow and not good UX, so a chip fills the input at once and stays marked as picked; the liquid library was removed with it.
 **Why:** Effects that mean one thing teach people to read them; the same beam on everything turns into decoration and then into noise. One kit keeps tokens, accessibility and the today's-look fallback in one place instead of in every feature.

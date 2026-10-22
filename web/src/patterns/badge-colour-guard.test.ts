@@ -60,7 +60,7 @@ const offenders = sourceFiles(SRC)
   .map((file) => relative(SRC, file).split('\\').join('/'))
 
 const RULES =
-  'A Badge names a kind or a category in a soft colour (the -inverse colours). A status is a StatusMark, never a Badge. See D32 and D51.'
+  'A Badge names a kind or a category in a soft colour (the -inverse colours). A status is a StatusMark, never a Badge. See D32 and D58.'
 
 describe('soft badges only: badge colour guard', () => {
   it('spots a solid colour on a Badge, and nothing else', () => {

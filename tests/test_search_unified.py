@@ -510,3 +510,54 @@ def test_chunk_hits_empty_list_means_no_chunk_results_not_default_fetch():
             k=10,
         )
     assert not [h for h in hits if h["type"] == "chunk"]
+
+
+def test_relevance_floor_keeps_each_hits_own_score_and_ignores_question_words(monkeypatch):
+    from src.ingest import retrieval
+    from src.search import unified
+
+    monkeypatch.setattr(retrieval, "relevance_floor_enabled", lambda: True)
+    assert unified._table_scores("what is the capital", TABLES) == []
+    scored = unified._table_scores("orders revenue", TABLES)
+    assert [h["score"] for h in scored] == [1.0]
+
+    monkeypatch.setattr(unified, "_chunk_search", lambda scope, query, k=10: [])
+    one = unified.unified_search(
+        "web analytics", scope=collection_scope([]), tables=TABLES, glossary_visible=lambda _row: False
+    )
+    table_hits = [h for h in one if h["type"] == "table"]
+    assert table_hits and table_hits[0]["score"] == 1.0
+    two = unified.unified_search(
+        "web sessions orders", scope=collection_scope([]), tables=TABLES, glossary_visible=lambda _row: False
+    )
+    scores = {h["name"]: h["score"] for h in two if h["type"] == "table"}
+    assert 0.0 < scores["orders"] < scores["web_sessions"]
+
+
+def test_relevance_floor_scores_a_glossary_hit_by_term_overlap(monkeypatch):
+    from src.ingest import retrieval
+    from src.search import unified
+
+    monkeypatch.setattr(retrieval, "relevance_floor_enabled", lambda: True)
+    monkeypatch.setattr(unified, "_chunk_search", lambda scope, query, k=10: [])
+    monkeypatch.setattr(unified, "_glossary_search", _fake_glossary)
+    partial = unified.unified_search("recurring churn", scope=collection_scope([]), tables=[])
+    assert [h["score"] for h in partial if h["type"] == "glossary"] == [0.5]
+    none = unified.unified_search("sourdough bread", scope=collection_scope([]), tables=[])
+    assert not [h for h in none if h["type"] == "glossary"]
+
+
+def test_relevance_floor_looks_past_glossary_rows_that_only_stem_match(monkeypatch):
+    from src.ingest import retrieval
+    from src.search import unified
+
+    rows = [
+        {"id": "g1", "term": "Running costs", "definition": "Spend on operations."},
+        {"id": "g2", "term": "Runtime", "definition": "Time a job takes."},
+        {"id": "g3", "term": "Run", "definition": "One execution."},
+    ]
+    monkeypatch.setattr(retrieval, "relevance_floor_enabled", lambda: True)
+    monkeypatch.setattr(unified, "_chunk_search", lambda scope, query, k=10: [])
+    monkeypatch.setattr(unified, "_glossary_search", lambda query, limit=10: rows)
+    hits = unified.unified_search("run", scope=collection_scope([]), tables=[])
+    assert [h["id"] for h in hits if h["type"] == "glossary"] == ["g3"]

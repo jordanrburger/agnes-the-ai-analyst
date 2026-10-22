@@ -56,7 +56,7 @@ def fetch_admin_data_sources_page(seeded_app) -> str:
     ``StaticFiles`` transforms file content in flight. The included partial
     is NOT appended: the response already carries it rendered."""
     resp = seeded_app["client"].get(
-        "/admin/data-sources",
+        "/_legacy/admin/data-sources",
         headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
     )
     static_js = "\n".join(p.read_text(encoding="utf-8") for p in _ds_page_source._LOADED if p.exists())
