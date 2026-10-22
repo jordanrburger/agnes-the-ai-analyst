@@ -3,6 +3,7 @@ import { unwrap } from '../../api/errors'
 import type { AdminUser } from '../admin-users/types'
 import type {
   EffectiveAccess,
+  LibraryPreview,
   Membership,
   UserActivity,
   UserSessions,
@@ -36,6 +37,22 @@ export function adminUserDetailApi(api: ApiClient) {
       ),
     effectiveAccess: (user_id: string): Promise<EffectiveAccess> =>
       unwrap(api.GET('/api/admin/users/{user_id}/effective-access', path(user_id))),
+    libraryPreview: (user_id: string): Promise<LibraryPreview> =>
+      unwrap(api.GET('/api/admin/users/{user_id}/library-preview', path(user_id))),
+    allPackages: async (): Promise<{ id: string; name: string }[]> => {
+      const overview = await unwrap(api.GET('/api/admin/access-overview'))
+      const packages = overview.resources.find((r) => r.type_key === 'data_package')
+      return (packages?.blocks ?? []).flatMap((block) =>
+        (Array.isArray(block.items) ? (block.items as Record<string, unknown>[]) : []).map(
+          (item) => ({
+            id: String(item.resource_id ?? ''),
+            name: String(item.name ?? item.resource_id ?? ''),
+          }),
+        ),
+      )
+    },
+    viewAs: (user_id: string, return_to: string): Promise<{ redirect: string }> =>
+      unwrap(api.POST('/api/admin/view-as', { body: { user_id, next: '/library', return_to } })),
     shares: (user_id: string): Promise<UserShares> =>
       unwrap(api.GET('/api/admin/users/{user_id}/shares', path(user_id))),
     tokens: async (user_id: string): Promise<UserToken[]> => {

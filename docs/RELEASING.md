@@ -960,6 +960,22 @@ stay on the previous image and keep serving. See
 including the `agnes-db-backup.sh` `pg_dump` + restore-canary coverage for
 the on-VM Postgres side-car.
 
+**Where the jobs run.** With the repository variable `AGNES_CI_SELF_HOSTED`
+set to `true`, the Linux jobs of `release.yml` run on the self-hosted ARC scale
+sets on GKE that `ci.yml` uses, and on `ubuntu-latest` otherwise: `decide` and
+`identity` on `agnes-ci-4gb-1cpu`; `build-and-push`, `smoke-test` and
+`e2e-bind-mount` on `agnes-ci-4gb-1cpu-docker`, the only scale set with a
+Docker daemon (a Docker-in-Docker sidecar that shares the pod's network, so
+`localhost:8000` reaches the compose stack, and its `/tmp`, so the bind-mount
+test's `/tmp/agnes-data` is the same directory for `sudo` and for Docker).
+Both Docker jobs pull their Docker Hub images (the Dockerfile's base images,
+the Postgres side-car) while logged in with `DOCKERHUB_USER`/`DOCKERHUB_TOKEN`,
+as `ci.yml`'s `docker-build` does, because the runner nodes share public IPs
+and anonymous pulls are rate-limited per IP. `macos-app` stays on `macos-15`,
+and `rollback.yml` stays on `ubuntu-latest` so the path that restores
+`:stable` does not depend on the runner cluster being up. Unsetting the
+variable moves every job back to GitHub-hosted runners.
+
 **Auto-rollback on smoke failure.** On `main` pushes, after `:stable` is
 published, the `smoke-test` job pulls the just-built image and runs
 `scripts/smoke-test.sh` against a docker-compose stack. If

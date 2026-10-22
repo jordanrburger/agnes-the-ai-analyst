@@ -115,10 +115,10 @@ If any of a person's grants is Automatic, Automatic wins.
 
 ## Check before you tell someone: Simulate a person
 
-Open [Access in simulate mode](/admin/access?lens=simulate) and pick a
-person. {{ brand }} walks their groups, the grants those groups hold and
-each tier. It shows exactly what they get and names what is **not** shared
-with them. This is the fastest way to answer "why can't Maria see the
+Open [People](/admin/users) and pick the person. Their page walks their
+groups, the grants those groups hold and each tier (**Effective access** and
+**What their Library shows**). It shows exactly what they get and names what
+is **not** shared with them. This is the fastest way to answer "why can't Maria see the
 revenue package?"
 
 To go one step further, **View a page as them** opens {{ brand }} with that
@@ -225,7 +225,7 @@ only through the grants of your other groups.
   An admin can pause their own admin mode from their
   [Access settings](/settings/access#admin-mode) to avoid using admin powers by accident.
 - **Simulate before you promise.** Run [Simulate a
-  person](/admin/access?lens=simulate) before you tell anyone they have
+  person](/admin/users) before you tell anyone they have
   access, and again when they report that something is missing.
 - **Give policied tables their own package.** Share it only with the groups
   the policy is written for. Then someone outside those groups is refused

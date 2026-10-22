@@ -24,6 +24,7 @@ a1499d95abd8447558c535fe5554adcc3c9b988a0a39264a6283d430effe1e94  .claude/skills
 a1499d95abd8447558c535fe5554adcc3c9b988a0a39264a6283d430effe1e94  .claude/skills/agnes-wayfinder/agents/openai.yaml
 a1499d95abd8447558c535fe5554adcc3c9b988a0a39264a6283d430effe1e94  .claude/skills/macos-desktop-parity/agents/openai.yaml
 a1499d95abd8447558c535fe5554adcc3c9b988a0a39264a6283d430effe1e94  .claude/skills/maintain-verify-agnes-app/agents/openai.yaml
+a1499d95abd8447558c535fe5554adcc3c9b988a0a39264a6283d430effe1e94  .claude/skills/powerbi-test-tenant/agents/openai.yaml
 a1499d95abd8447558c535fe5554adcc3c9b988a0a39264a6283d430effe1e94  .claude/skills/sharepoint-test-tenant/agents/openai.yaml
 4452c7c87a7caa4831469b5235a07bd3175bb9dae4c41c49a6f208dc828b5a5a  .codex/agents/agnes-builder.toml
 1430f86609c61b408402ad5def5f72c19e9fb40857ded87248337c302921dfed  .codex/agents/agnes-decomposer.toml

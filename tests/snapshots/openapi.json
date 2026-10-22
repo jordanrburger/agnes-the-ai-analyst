@@ -68699,6 +68699,72 @@
         "title": "ReissuedTicket",
         "type": "object"
       },
+      "RejectionDoc": {
+        "properties": {
+          "collection": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "title": "RejectionDoc",
+        "type": "object"
+      },
+      "RejectionRow": {
+        "properties": {
+          "doc": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RejectionDoc"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "doc_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Doc Id"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "title": "RejectionRow",
+        "type": "object"
+      },
       "RelatedAdd": {
         "properties": {
           "target": {
@@ -81254,6 +81320,16 @@
             "title": "Groups Matched",
             "type": "integer"
           },
+          "last_run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SourceLastRun"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "next_run_at": {
             "anyOf": [
               {
@@ -81323,6 +81399,66 @@
           "to"
         ],
         "title": "SourceGapRouteOut",
+        "type": "object"
+      },
+      "SourceLastRun": {
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "deferred": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/RejectionRow"
+            },
+            "title": "Deferred",
+            "type": "array"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "protocol_errors": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/RejectionRow"
+            },
+            "title": "Protocol Errors",
+            "type": "array"
+          },
+          "rejected_quotes": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/RejectionRow"
+            },
+            "title": "Rejected Quotes",
+            "type": "array"
+          },
+          "source_urls_rejected": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/RejectionRow"
+            },
+            "title": "Source Urls Rejected",
+            "type": "array"
+          }
+        },
+        "title": "SourceLastRun",
         "type": "object"
       },
       "SourceNextStep": {
