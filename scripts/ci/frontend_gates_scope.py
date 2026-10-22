@@ -359,7 +359,7 @@ class Repo:
                 continue
             importers = self.importers.get(current, set())
             if not importers:
-                island = self.pages_for_island(current)
+                island = self.pages_for_island(current, required=not gated_only)
                 if island:
                     pages |= island
                 else:
@@ -482,7 +482,7 @@ class Repo:
     def referencing(self, needle: str, rel: str) -> list[str]:
         return [other for other, text in self.jinja_files.items() if other != rel and needle in text]
 
-    def pages_for_jinja_file(self, rel: str, seen: set[str] | None = None) -> set[str]:
+    def pages_for_jinja_file(self, rel: str, seen: set[str] | None = None, required: bool = True) -> set[str]:
         seen = set() if seen is None else seen
         if rel in seen:
             return set()
@@ -500,7 +500,7 @@ class Repo:
             pages = self.gated(served)
             for path in served:
                 if not self.gated({path}):
-                    pages |= self.pages_for_api(path, seen)
+                    pages |= self.pages_for_api(path, seen, required)
             quoted = re.compile("[" + re.escape(QUOTES) + "]" + re.escape(name) + "[" + re.escape(QUOTES) + "]")
             includers = [
                 other
@@ -513,7 +513,7 @@ class Repo:
                 raise Everything(f"{rel} is rendered by no route this scan can see")
             for includer in [*includers, *self.dynamic_includers]:
                 if includer != rel:
-                    pages |= self.pages_for_jinja_file(includer, seen)
+                    pages |= self.pages_for_jinja_file(includer, seen, required)
             return pages
         if rel.startswith(static):
             name = rel.rsplit("/", 1)[-1]
@@ -528,7 +528,7 @@ class Repo:
             if not users and not pages:
                 raise Everything(f"{rel} is referenced by nothing this scan can see")
             for user in users:
-                pages |= self.pages_for_jinja_file(user, seen)
+                pages |= self.pages_for_jinja_file(user, seen, required)
             return pages & self.universe
         raise Everything(f"{rel} is a server-rendered file this scan cannot map")
 
@@ -541,12 +541,12 @@ class Repo:
             and any(not LITERAL_JINJA_ARGS.match(args.strip()) for args in JINJA_LOAD.findall(text) if args.strip())
         ]
 
-    def pages_for_island(self, rel: str) -> set[str] | None:
+    def pages_for_island(self, rel: str, required: bool = True) -> set[str] | None:
         entry = rel.removeprefix("web/")
         users = self.referencing(entry, rel)
         if not users:
             return None
-        return {page for user in users for page in self.pages_for_jinja_file(user)}
+        return {page for user in users for page in self.pages_for_jinja_file(user, required=required)}
 
     def pages_for_api(self, api_path: str, seen: set[str] | None = None, required: bool = True) -> set[str]:
         seen = set() if seen is None else seen
@@ -563,7 +563,7 @@ class Repo:
         for rel, text in self.jinja_files.items():
             if pattern.search(text):
                 callers += 1
-                pages |= self.pages_for_jinja_file(rel, seen)
+                pages |= self.pages_for_jinja_file(rel, seen, required)
         if not callers and required:
             raise Everything(f"{api_path} has no caller this scan can find by its literal path")
         return pages
