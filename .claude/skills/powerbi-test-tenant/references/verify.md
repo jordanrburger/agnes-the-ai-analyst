@@ -9,8 +9,8 @@
 | Check | Expected |
 |---|---|
 | Viewer, own token, `executeQueries` | HTTP 404 "You cannot query the dataset" (no Build) |
-| Contributor and owner, own token | all 10 Sales rows, 12 OrderLines, 3 Products |
-| `pbi-owner` impersonating acme / globex / initech | Sales only that customer (3 / 3 / 2), OrderLines 4 / 4 / 2, Products 3 |
+| Contributor and owner, own token | Sales grouped by customer: Acme Corp 3, Globex 3, Initech 2, Umbrella 2 (10 orders); OrderLines 12; Products 3 |
+| `pbi-owner` impersonating acme / globex / initech | Sales one row, only that customer, with 3 / 3 / 2 orders; OrderLines 4 / 4 / 2; Products 3 |
 | impersonating norole | HTTP 401 `RLSNotAuthorizedForModel` |
 | impersonating the Contributor | everything |
 | service principal `GET /admin/groups?$expand=users` | 200; the workspace with its users, the service principal not among them |

@@ -45,18 +45,17 @@ def ensure_members(c, ws: str) -> None:
     wanted = [(f"{p}@{pbi.DOMAIN}", right) for p, right in MEMBERS]
     if os.environ.get("PBI_ADMIN_UPN"):
         wanted.append((os.environ["PBI_ADMIN_UPN"], "Admin"))
-    have = {
-        u["identifier"].lower(): u["groupUserAccessRight"]
-        for u in c.get(f"{pbi.PBI_API}/groups/{ws}/users").json()["value"]
-    }
+    users = f"{pbi.PBI_API}/groups/{ws}/users"
+    have = {u["identifier"].lower(): u["groupUserAccessRight"] for u in c.get(users).json()["value"]}
     for upn, right in wanted:
-        if have.get(upn.lower()) == right:
+        current = have.get(upn.lower())
+        if current == right:
             continue
-        r = c.post(
-            f"{pbi.PBI_API}/groups/{ws}/users",
-            json={"emailAddress": upn, "groupUserAccessRight": right, "principalType": "User"},
-        )
-        print(f"{upn} {right}: HTTP {r.status_code}")
+        body = {"emailAddress": upn, "groupUserAccessRight": right, "principalType": "User"}
+        r = c.put(users, json=body) if current else c.post(users, json=body)
+        if r.status_code != 200:
+            sys.exit(f"{upn} {right}: HTTP {r.status_code} {r.text[:300]}")
+        print(f"{upn} {right}: {'updated' if current else 'added'}")
 
 
 def ensure_model(c, ws: str) -> str:
@@ -89,15 +88,17 @@ def ensure_model(c, ws: str) -> str:
 
 
 def refresh(c, ws: str, ds: str) -> None:
-    c.post(
-        f"{pbi.PBI_API}/groups/{ws}/datasets/{ds}/refreshes", json={"notifyOption": "NoNotification"}
-    ).raise_for_status()
+    history = f"{pbi.PBI_API}/groups/{ws}/datasets/{ds}/refreshes"
+    c.post(history, json={"notifyOption": "NoNotification"}).raise_for_status()
     for _ in range(40):
         time.sleep(6)
-        h = c.get(f"{pbi.PBI_API}/groups/{ws}/datasets/{ds}/refreshes", params={"$top": 1}).json()["value"]
-        if h and h[0]["status"] != "Unknown":
-            print(f"refresh: {h[0]['status']} {h[0].get('serviceExceptionJson', '')}")
-            return
+        h = c.get(history, params={"$top": 1}).json()["value"]
+        if not h or h[0]["status"] == "Unknown":
+            continue
+        if h[0]["status"] != "Completed":
+            sys.exit(f"refresh {h[0]['status']}: {h[0].get('serviceExceptionJson', '')}")
+        print("refresh: Completed")
+        return
     sys.exit("refresh did not finish in 4 minutes")
 
 
