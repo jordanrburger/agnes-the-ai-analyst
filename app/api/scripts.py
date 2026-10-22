@@ -14,6 +14,7 @@ import duckdb
 
 from app.auth.access import require_admin
 from app.auth.dependencies import _get_db
+from app.auth.super_admin import require_super_admin
 from src.audit_helpers import log_safe
 from src.scheduler import is_valid_schedule, is_table_due
 
@@ -75,7 +76,7 @@ async def list_scripts(
 @router.post("/deploy", status_code=201)
 async def deploy_script(
     request: DeployScriptRequest,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_super_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Deploy a Python script to be run on the server (optionally on schedule). Admin-only.
@@ -113,7 +114,7 @@ async def deploy_script(
 @router.post("/{script_id}/run")
 async def run_deployed_script(
     script_id: str,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_super_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Run a deployed script by ID. Admin-only."""
@@ -135,7 +136,7 @@ async def run_deployed_script(
 @router.post("/run")
 async def run_adhoc_script(
     request: RunScriptRequest,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_super_admin),
 ):
     """Run an ad-hoc Python script (not deployed). Admin-only."""
     if not request.source:
