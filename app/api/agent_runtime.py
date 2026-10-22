@@ -1738,6 +1738,7 @@ class AgentRunEndDetailOut(BaseModel):
     context_exhausted: bool = False
     background_tasks_pending: int | None = None
     compactions_complete: bool = False
+    sandbox_restarts: int | None = None
 
 
 class AgentRunOut(BaseModel):
