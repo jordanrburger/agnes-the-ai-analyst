@@ -47,11 +47,12 @@ export const answersFrom = (
 ): Record<string, string> =>
   Object.fromEntries(
     specs.flatMap((spec, index) => {
-      const labels = (answers.selections[index] ?? []).flatMap((id) => {
+      const step = index + 1
+      const labels = (answers.selections[step] ?? []).flatMap((id) => {
         const label = spec.options[Number(id)]?.label
         return label ? [label] : []
       })
-      const typed = (answers.customAnswers[index] ?? '').trim()
+      const typed = (answers.customAnswers[step] ?? '').trim()
       const answer = (typed ? [...labels, typed] : labels).join(', ')
       return answer ? [[spec.question, answer]] : []
     }),

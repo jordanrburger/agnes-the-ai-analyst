@@ -45,7 +45,7 @@ const unwrap = (result: JsonValue | undefined): JsonValue | undefined => {
   if (typeof result === 'string') {
     try {
       const parsed: JsonValue = JSON.parse(result)
-      return parsed
+      return isRecord(parsed) && Array.isArray(parsed.content) ? unwrap(parsed) : parsed
     } catch {
       return result
     }

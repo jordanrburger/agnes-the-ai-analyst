@@ -26,7 +26,7 @@ export const DecisionView = ({
     if (waiting) ref.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
   }, [waiting])
   return (
-    <div ref={ref} data-decision-id={card.requestId}>
+    <div ref={ref} data-decision-id={card.requestId} className="tailwindcss-preflight">
       {card.kind === 'approval' ? (
         <ApprovalDecisionView
           card={card}

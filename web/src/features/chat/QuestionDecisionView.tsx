@@ -33,7 +33,7 @@ export const QuestionDecisionView = ({
   const title = questionTitle(brand, card.questions.length, card.decision !== null)
   if (card.decision || !first) {
     return (
-      <section aria-label={title} className="tw:flex tw:flex-col tw:gap-1">
+      <section aria-label={title} className="tailwindcss-preflight tw:flex tw:flex-col tw:gap-1">
         <p className="tw:m-0 tw:text-sm tw:font-medium">{title}</p>
         <AnswerSummary
           variant={VARIANT[card.decision ?? 'cancelled']}
@@ -52,20 +52,24 @@ export const QuestionDecisionView = ({
     )
   }
   return (
-    <section aria-label={`${title}: ${first.question}`} className="tw:flex tw:flex-col tw:gap-1">
+    <section
+      aria-label={`${title}: ${first.question}`}
+      className="tailwindcss-preflight tw:flex tw:flex-col tw:gap-1"
+    >
       <p className="tw:m-0 tw:text-sm tw:font-medium">{title}</p>
-      {!card.sending && (
-        <QuestionBlock
-          steps={[first, ...rest]}
-          showSkip
-          onSubmit={(answers) => {
-            const picked = answersFrom(card.questions, answers)
-            if (Object.keys(picked).length === 0) onDismiss()
-            else onAnswer(picked)
-          }}
-          onClose={onDismiss}
-        />
-      )}
+      <QuestionBlock
+        steps={[first, ...rest]}
+        showSkip
+        onSubmit={(answers) => {
+          if (card.sending) return
+          const picked = answersFrom(card.questions, answers)
+          if (Object.keys(picked).length === 0) onDismiss()
+          else onAnswer(picked)
+        }}
+        onClose={() => {
+          if (!card.sending) onDismiss()
+        }}
+      />
     </section>
   )
 }
