@@ -1,0 +1,460 @@
+# /chat feature parity: Jinja → React
+
+This checklist is the source of truth for flipping `/chat` to React. It applies decision D10
+(`.claude/rules/frontend-decisions.md`: a migration drops no control the Jinja page has) and is
+tracked in keboola/agnes-the-ai-analyst#3132. The flip is gated on every row being ticked. Each
+row names a user-visible control, state or message and where the Jinja head implements it
+(`chat.html` id, or a function in `app/web/static/js/chat.js` or one of its modules). Tick `[x]`
+when the React head covers the row. Tick a deliberate difference too, and add "(decided: …)" with
+the reason. Islands (`web/src/islands/*`) already in React still count: the React head has to
+mount or absorb them.
+
+## Slice 1 — shell, transcript, stream, send
+
+### Page shell and header
+
+- [ ] Browser title "Chat — {instance}" — `chat.html` `block title`
+- [ ] Full-width app surface; the transcript owns the scroll and the page itself never scrolls — `.cloud-chat-shell`, `container--full`, `.chat-page-body`
+- [ ] Thread header shown inside a conversation, hidden on the empty state — `#chat-thread-header`, `setThreadTitle`
+- [ ] Thread title, falling back to "Untitled chat" — `#chat-thread-title`, `setThreadTitle`
+- [ ] Agent badge naming who answers (default agent: neutral glyph and instance name; own agent: accent and monogram) — `#chat-thread-agent`, `_syncAgentIdentity`
+- [ ] Artifact-bound conversation badge "About this artifact", tooltip "This conversation answers from the artifact's own instructions" — `_syncAgentIdentity`, `ARTIFACT_BOUND_AGENT_LABEL`
+- [ ] Shared-agent meta line (owner, "via" groups, "About" link); hidden for own agents — `#chat-thread-agent-meta`, `_paintSharedAgentLine`
+- [ ] Narrow-width "More actions" menu holding the header actions (Session files, Copy transcript, Rename topic, Mark done, Open as a separate chat, Agent settings, Agent panel) — `_ensureThreadMoreMenu`, `_syncThreadMoreVisibility`
+- [ ] Toast region (polite live region, auto-dismiss, kinds ok/info/warn/error) — `#chat-toasts`, `showToast`
+- [ ] Status line, empty while connected (no "Connected" pill) — `#chat-status`, `setStatus`
+- [ ] Web journey timings (chat_load, chat_new, chat_open, chat_first_token) posted to `/api/telemetry/web-journeys` when enabled — `_journeyStart`, `_journeyFlush`, `data-web-journey-metrics`
+
+### Deep link and restore
+
+- [ ] `/chat?session=<id>` opens that conversation once on boot — `_restoreInitialSessionEarly`, `_maybeOpenInitialSession`, `data-initial-session`
+- [ ] URL follows the open conversation (`?session=`), cleared on a new chat — `_syncSessionUrl`
+- [ ] Forbidden deep link: toast "You do not have access to that conversation." and status "You do not have access to chat — ask an administrator to grant it." — `_renderAccessDeniedRestore`
+- [ ] Embedded fallback toast "That conversation isn't available to you, so this is your conversation with the agent instead." — `_renderRestoreFailure`
+- [ ] Status "Conversation could not be opened." and toast "That conversation could not be opened." — `_renderRestoreFailure`
+- [ ] Status "Could not resume chat: …" — `_renderResumeFailure`
+
+### History load
+
+- [ ] History from `GET /api/chat/sessions/{id}/messages` on open — `loadAndRenderHistory`
+- [ ] Loading skeleton while history loads — `_paintHistoryLoading`, `_clearHistoryLoading`
+- [ ] Newest page first; older pages load on scroll-up — `_armOlderHistory`, `_loadOlderHistory`, `_prependRenderedMessages`
+- [ ] Note "Could not load earlier messages" with Retry — `_showOlderHistoryFailure`
+- [ ] Toast "Still couldn't load the earlier messages." after a failed retry — `_retryHistoryLoad`
+- [ ] History failure note with Retry; while a turn runs, "Earlier messages will load when this answer finishes." — `_renderHistoryLoadFailure`, `HISTORY_RETRY_WAIT`
+- [ ] Status "Could not load history: …" — `loadAndRenderHistory`
+- [ ] Long histories render progressively; Cmd/Ctrl+F renders the rest first — `_scheduleProgressive`, `_flushProgressiveRender`
+- [ ] Recently opened conversation repaints instantly from a snapshot and revalidates in the background — `_snapshots`, `_markRevalidating`, `_paintProvisional`
+- [ ] Idle prefetch of recent conversations and agents — `_startIdlePrefetch`, `_prefetchAgent`
+- [ ] History reconciled after the REST-fetch-to-socket-attach gap — `reconcileHistory`, `_historyRecheckPending`
+- [ ] A row delivered twice (REST and replay) is drawn once — `renderMessage` (id guard)
+- [ ] Opens scrolled to the latest message — `scrollToLatestMessage`
+
+### Message rendering
+
+- [ ] User and assistant bubbles with avatars (user initial, agent avatar) — `createMessageShell`, `_paintMessageAvatars`
+- [ ] Segments of one answer after a tool call carry no second avatar — `renderMessage`
+- [ ] Timestamp on each message — `formatTime`, `createMessageShell`
+- [ ] Assistant text as sanitized Markdown — `renderMarkdownSafe`, `renderAnswerMarkdown`, `components/markdown_safe.js`
+- [ ] Code blocks highlighted, "Copy code" button, toasts "Code copied" / "Couldn't copy code" — `enhanceCodeBlocks`
+- [ ] Tables: sortable headers (click, Enter, Space; `aria-sort`), horizontal scroll cue — `enhanceTables`, `_sortTableByColumn`
+- [ ] Mermaid fences drawn as diagrams, re-drawn on theme change — `renderMermaidBlocks`, `rerenderMermaidForTheme`
+- [ ] Diagram toolbar: Expand (lightbox, Close, Escape), Copy source ("Copied"), SVG download — `_buildMermaidFigure`, `openMermaidLightbox`, `downloadMermaidSvg`
+- [ ] Undrawable diagram: "This diagram could not be drawn; its source is below." — `renderMermaidBlocks`
+- [ ] ` ```svg ` fence holding one SVG document renders as the chart — `svgFenceDocument`
+- [ ] Inline SVG charts sized responsively — `makeResponsiveSvg`
+- [ ] Flint fences: Jinja has no renderer and shows them as code — none
+- [ ] `sources`, `next_actions` and `run_report` fences removed from the visible text — `stripSourcesFence`, `stripNextActionsFence`, `stripRunReportFence`
+- [ ] Long message collapses with "Show more" / "Show less" — `maybeMakeCollapsible`
+- [ ] Copy message button, toasts "Message copied" / "Couldn't copy to clipboard" — `attachMessageActions`
+- [ ] "Ask the same question again" on the latest answer — `attachMessageActions`, `_markLatestAssistant`
+- [ ] Feedback "Good answer" / "Bad answer"; bad opens "What was wrong? (optional)" sent on Enter — `buildFeedbackControls`
+- [ ] Feedback errors "Couldn't send feedback." / "Feedback needs the Postgres app-state backend." — `submitFeedback`
+- [ ] Interrupted answer rows show the outcome ("This answer was interrupted — ask again if you still need it", "Not answered — send again", "Stopped") — `_isInterruptedRow`, `_interruptedReason`, `TURN_OUTCOME_COPY`
+- [ ] Rewritten user message offers "Show original text" — `_originalTextDisclosure`
+
+### Tool steps
+
+- [ ] One step per tool call with a human label, running state and elapsed seconds when slow — `renderToolCallStart`, `renderToolCallEnd`, `_toolLabel`
+- [ ] Consecutive steps grouped under one summary line ("Steps: …", "Working: …") — `_buildToolGroup`, `_updateToolGroupSummary`, island `transcript-items/RunGroup.tsx`
+- [ ] Group failure line "Some of these steps didn't work…" / "These steps didn't work…" — `RunGroup.tsx`
+- [ ] Finished steps collapse to their header at turn end — `_collapseFinishedToolCalls`
+- [ ] Expanded step shows arguments (JSON or code), secrets and auth headers masked — `_argsPanels`, `_maskSecretHeaders`
+- [ ] Long argument "Show all (N chars)" — `_jsonPanel`
+- [ ] Result preview as table or console table, "Show full result", "Raw JSON (all N rows)", "Show less" — `_renderToolResultPreview`, `_coerceToTablePreview`, `_renderConsoleTableResult`
+- [ ] Failed step shows the error on its header, raw payload behind the expander — `_buildToolCard`, `_plainStepError`, `_looksLikeToolError`
+- [ ] Semantic validation notice on a query result — `_appendSemanticValidationNotice`
+- [ ] "Connect {source}" action on a not-connected tool error — `_addConnectAction`, `_notConnectedTarget`
+- [ ] Definition lookup step links "Open your organization's definitions" — `_buildToolCard`, `_definitionLookupLabel`
+- [ ] Steps from history replay with their persisted outcome — `renderMessage`, `_groupConsecutiveToolCards`
+- [ ] Cancelled/interrupted markers in history render no empty step — `renderMessage`
+
+### Streaming and activity
+
+- [ ] Streaming tokens rendered as safe partial Markdown (open table head held back) — `appendToken`, `_streamingSafeText`, `_withholdOpenTableHead`
+- [ ] Finished blocks sealed and rendered once (`data-stream-block-sealing`) — `_sealStreamingSegment`, `_streamSealingEnabled`
+- [ ] Text after a tool call starts below the step — `_sealStreamingSegment`
+- [ ] Answer finalized on `assistant_message` — `finalizeAssistantMessage`
+- [ ] Thinking indicator: "Getting the agent ready…", "Thinking…", "{tool}…", "Compacting the conversation…" — `showThinkingPlaceholder`, `_ACTIVITY_LABELS`, `noteActivityHint`
+- [ ] Indicator lasts the whole turn, derived from one turn-in-flight state — `setTurnInFlight`, `syncActivityIndicator`
+- [ ] `attachment_progress` frame shows a warning note — `handleFrame`
+- [ ] Auto-scroll follows the stream at the bottom and stops when the reader scrolls up — `maybeScrollToBottom`, `onMessagesScroll`, `stopFollowingStream`
+- [ ] "Jump to latest" button — `#chat-jump-latest`, `syncJumpToLatest`
+- [ ] A card waiting on the reader is scrolled into view — `revealWaitingCard`
+
+### WebSocket
+
+- [ ] Ticket from `POST /api/chat/sessions/{id}/ticket`, then connect — `openSession`
+- [ ] Composer focus prewarms the session — `prewarmSession`
+- [ ] Heartbeat ping every 20 s; stalled socket dropped after 45 s (90 s unconfirmed); idle pongs during a turn drop it — `_armWsHeartbeat`
+- [ ] Replay by `seq` with duplicate frames dropped; approval and question frames exempt — `handleFrame`, `lastSeenSeqByChat`, `REPLAYABLE_FRAME_TYPES`
+- [ ] `full_refresh` reloads history and redraws unsent messages — `handleFrame`
+- [ ] Silent background reconnect, exponential backoff, 3 attempts, then "Could not get back to this conversation. Send your message again, or reload the page." — `_scheduleWsReconnect`, `WS_RECONNECT_FAILED_COPY`
+- [ ] Close 4404 / 4409: no retry, same failure copy — `wsCloseAction`, `WS_CLOSE_REJECTED`
+- [ ] Close 4512: no retry, undelivered messages restored — `WS_CLOSE_SHUTTING_DOWN`
+- [ ] Close 1013 quiesce: "Finishing the interrupted answer…" / "Reconnecting to the server that runs this conversation…", retried, then given up — `_scheduleQuiesceRetry`, `_giveUpOnQuiesce`, `QUIESCE_COPY`
+- [ ] Close 1000: no reconnect — `wsCloseAction`
+- [ ] `ready` / `runner_ready` clear the status and correct the guessed turn state — `handleFrame`
+- [ ] `session_plugins_changed`: read-only conversation, composer paused, warning, no reconnect — `_markSessionReadOnly`, `_requireResumableSession`
+- [ ] `agent_access` error: "You no longer have access to this agent, so it cannot answer here.", no reconnect — `handleFrame`, `_agentAccessRevoked`
+- [ ] 401: "Your session expired — taking you to sign in…", then `/login?next=` — `handleExpiredSession`
+- [ ] 403: view-as read-only copy, "This agent is paused.", "This agent is paused: its owner's account is deactivated.", no chat access — `handleExpiredSession`
+- [ ] Turn status watcher: "This answer may still be running" / "Cannot confirm whether this answer is still running" — `createTurnStatusWatcher`, `_applyWatchedTurnState`, `TURN_COPY`
+- [ ] Watcher resumes when the tab becomes visible — `_turnWatcher.visibilityChanged`
+- [ ] Send-time failures: "Runner did not become ready: …", "WebSocket dropped before runner became ready.", "WebSocket dropped before the message could be sent." — `submitUserMessage`
+
+### Send
+
+- [ ] Enter sends, Shift+Enter adds a line — `#chat-input` keydown
+- [ ] Composer grows with its text — `autosizeComposer`
+- [ ] Placeholder "Ask a question…" (admin setup: "Ask how to get {brand} set up…") — `#chat-input`
+- [ ] `user_msg` carries `client_msg_id`; message echoed immediately — `submitUserMessage`, `_newSubmitId`
+- [ ] First send on the empty state creates the conversation — `newChat`, `ensureWsReady`
+- [ ] Session-create errors in readable copy — `chatErrorCopy`, `startNewChatFromGesture`
+- [ ] `user_message_ack` settles the message — `_stampSubmittedMessage`, `_settlePendingSubmit`
+- [ ] `user_message_nack` handled — `_handleUserMessageNack`
+- [ ] Undelivered message marked "Not sent" with Resend and Discard — `_markUnsent`, `_resendUnsentSubmit`, `_discardUnsentSubmit`
+- [ ] Notices "Your last message did not reach Agnes…" / "Your message was saved, but {brand} did not receive it…" — `SAY.undeliveredSubmit`, `SAY.undeliveredSubmitPersisted`
+- [ ] Undelivered text restored into the composer — `_restoreUndeliveredSubmits`
+- [ ] Pending messages survive a reload and are reconciled with the rows — `_persistPendingSubmits`, `_reconcilePendingSubmitsAfterReload`, `_redrawUnsentSubmits`
+- [ ] Failed submit: "Your question is back in the box." — `_submitFailureNotice`
+- [ ] Refused artifact or selection submit returns text and chips to the composer — `_takeBackRefusedArtifacts`, `_restoreRefusedSubmit`
+- [ ] Draft and attachments kept across a sign-in redirect — `_stashDraftForSignIn`
+- [ ] Paused agent blocks sending, placeholder "This agent is paused" — `_paintPausedComposer`, `_agentPaused`
+- [ ] Up/Down recall this chat's sent messages (Up at caret start or while browsing; Down back to the draft) — `#chat-input` keydown, `_promptHistory`
+- [ ] Composer draft saved per conversation and moved to a new conversation — `_saveComposerDraft`, `_moveComposerDraft`, `_switchComposerDraft`, `_claimComposerDraft`
+- [ ] Escape blurs the composer; then N starts a new chat and / focuses the composer — `_shortcutContextAllows`, document keydown
+
+### Stop
+
+- [ ] Send button turns into Stop while a turn runs — `#cancel-btn`, `setTurnInFlight`
+- [ ] Stop over the socket (`cancel`) or `POST …/turns/cancel` for a durable turn, with fallback — `requestStop`, `chooseStopTransport`, `_sendSocketCancel`, `_stopRunningTurnOverHttp`
+- [ ] Stop progress: "Stop requested — waiting for confirmation", "Stopped", "Stopped — the answer had already finished", "Stop not confirmed — the answer may still be running", "Stop sent — reload to see where the answer ended", "Nothing is running to stop" — `createStopLine`, `STOP_COPY`
+- [ ] Stop confirmation polled — `_pollStopConfirmation`
+- [ ] "Could not send Stop — try again" — `requestStop`
+- [ ] `cancelled` frame: "This answer was stopped." — `handleFrame`
+
+### Notes, errors, banners
+
+- [ ] System notes with tone (info, warn, error), optional action button and "Technical details" — `renderSystemNote`, island `transcript-items/Notice.tsx`
+- [ ] Error copy by kind: conversation cap, monthly budget, sender throttle, model busy, workspace restarting, run budget, rate limited (with retry-after), turn paused, no access, view-as read-only, server fault — `chatErrorCopy`, `chatErrorTone`, `chatErrorDetail`, `SAY`
+- [ ] Continue button on a resumable `human_input_timeout` / `turn_paused` stop — `handleFrame` (`canResume`)
+- [ ] An earlier "pick up" action is retired once a new message lands — `_retireNoteAction`
+- [ ] `confirmation_required`: "Stopped early: this turn hit its tool-call budget (N). Send a message to continue where it left off." and status "Tool budget reached." — `handleFrame`
+- [ ] `done`: conversation added to the history list if missing; files drawer told the turn ended — `handleFrame` (`agnes:turn-end`)
+- [ ] `session_renamed` updates the header title and the history row live — `applySessionRename`
+- [ ] Passthrough tools warning "Passthrough tools, checked at run start", dismissible, remembered per conversation — `#chat-tools-note`, `_renderToolsNote`, `_rememberToolsNoteDismissed`
+
+## Slice 2 — composer extras
+
+No @mentions or mode chips exist on the Jinja page.
+
+### Slash menu
+
+- [ ] "/" in an empty composer opens the skills and commands menu (`/api/chat/skills`) — `openSlashMenu`, `_fetchSlashItems`
+- [ ] Rows show `/name`, description and source — `_renderSlashMenuResults`
+- [ ] Filters as you type; empty states "No skill or command matches "/x"" / "No skills or commands available." — `_renderSlashMenuResults`
+- [ ] Up/Down move, Enter/Tab pick, Escape closes — `#chat-input` keydown
+- [ ] Menu closes when the text is no longer a command — `_onSlashInputChanged`, `_trackSlashSession`
+- [ ] "add/enable/install {package}" handled as a command — `chat_onboarding.js` `maybeHandleAddCommand`
+
+### "+" menu and upload dialogs
+
+- [ ] "+" button "Upload a file" opens the menu — `#chat-plus-btn`, `#chat-plus-menu`
+- [ ] Menu items with hints: Data file, Skill / Agent / Plugin, Image / Document, Artifact (when artifacts are on), Previous upload — `#chat-plus-menu`
+- [ ] Menu keyboard: Up/Down, Enter/Space, Escape — plus-menu keydown
+- [ ] Dialogs close on ✕, Cancel/Close and Escape — generic dialog helpers, `data-close-upload`
+- [ ] Data file dialog: description, "only available in this conversation" note, drop zone (click, Enter, drop), CSV/Parquet/Excel, 20 MB, chosen file name — `#chat-upload-data-overlay`
+- [ ] Data file: "Save as queryable table" and optional "Table name"; Upload disabled until a file is chosen; error line — `#chat-data-register`, `#chat-data-table-name`, `#chat-data-submit`
+- [ ] Store dialog: type tiles Skill / Agent / Plugin, ZIP or `.skill` drop zone, 50 MB, link to the full upload page — `#chat-upload-store-overlay`
+- [ ] Store options: "Save to my Library" (locked on), "Add to my agents", "Share with everyone in the organization"; "Save to Library" button; error line — `#chat-store-library`, `#chat-store-stack`, `#chat-store-share`, `#chat-store-submit`
+- [ ] Image / document dialog with instance accept list and hint, 20 MB — `#chat-upload-media-overlay`
+- [ ] Previous uploads dialog: "Loading…", empty copy, rows "Use here" / "Already here" / "Attaching…", error — `#chat-upload-existing-overlay`
+- [ ] Artifact picker: search by title or owner or paste a link, "Loading…", empty copy, rows Attach / Attached, "Attach the pasted link", Enter attaches a pasted link — `#chat-artifact-overlay`, `chat_artifact_picker.js`
+- [ ] Artifact picker limits: "That artifact is already attached.", "At most 5 artifacts per message — remove one first." — chat.js dialog 5
+
+### Attachments
+
+- [ ] Paste files or screenshots into the composer (screenshots named with a timestamp) — `ChatAttachments` `_onPaste`
+- [ ] Drag and drop a file onto the page — `ChatAttachments` `_onDrop`
+- [ ] Attachment chips with upload progress and "Remove {name}" — `#chat-attachments`, `ChatAttachments`
+- [ ] Limits: "Up to N attachments per message.", "{file} is over the 20 MB attachment limit.", "Too large — max 20 MB per attachment." — `ChatAttachments`
+- [ ] Upload failure toast "{file}: …" / "{file}: upload failed." — `ChatAttachments`
+- [ ] PDF conversion badge: Converting to PDF, Converted to PDF, PDF conversion failed, Not converted to PDF, PDF conversion unavailable — `chat_conversion_badge.js`
+- [ ] Attachments carried into a newly created conversation; "Attachments from the previous conversation were left behind." — `_carryUploadsToChat`, `_uploadIdsToCarry`
+- [ ] Sent user message shows its upload chips — `_uploadChipsNode`
+- [ ] Attached artifact chips (title · vN) in the composer and on the sent message — `#chat-artifact-chips`, `_artifactChipsNode`, `_decorateArtifactChips`
+
+### Context chips
+
+- [ ] Selection from the docked artifact: label Selected / Picked / Region, text, "Show all" / "Show less", "Remove the selection", chart images — `#chat-artifact-selection`, `artifact_selection_panel.js`
+- [ ] Sent message shows the selection as a quote above the question — `_decorateSelectionQuote`, `grounded_selection.js`
+- [ ] Run reference chip "About: {headline}" with "Remove the reference to this run" — `#chat-run-reply`, `_createRunCards`
+- [ ] Sent message about a scheduled run shows its run context — `grounded_selection.js` `splitRunContext`
+- [ ] Composer reach line under the hero — `#chat-composer-reach`, `_renderAgentHero`
+
+### Memory
+
+- [ ] "Chat without memory" toggle for a new chat (pressed state, title "This chat won't use memory — click to use it") — `#chat-memory-toggle`, `_syncMemoryControl`
+- [ ] "Memory off" chip in the composer — `#chat-memory-chip`
+- [ ] Hint "This chat won't use your saved notes or suggest new ones." / "Using your N saved notes." — `#chat-memory-hint`
+- [ ] "Memory off" label in the thread header — `#chat-thread-memory`
+- [ ] Reopened conversation adopts its stored memory choice — `_adoptSessionMemoryChoice`, `_settleMemoryChoice`
+
+### Suggested actions and agent picker
+
+- [ ] "Suggested actions" under an answer; a click fills the composer, held while the answer streams — `renderNextActions`, `_holdComposer`, `_releaseComposer`
+- [ ] Accepting a suggestion is recorded on send — `_recordNextActionAccept`
+- [ ] Agent picker: the hero identity is a button opening a listbox — `#chat-agent-select-btn`, `_renderAgentSelectMenu`
+- [ ] "Filter agents" input — `#chat-agent-select-filter`
+- [ ] Groups "Your agents" / "Shared with you", ranked by recent use; "No agent matches that." — `_rankByRecency`, `_rankedSharedAgents`
+- [ ] Picker keyboard: Up/Down, Home/End, Tab, type-ahead, Escape — `_onAgentListKey`
+- [ ] "Manage agents" link — `chat-agent-select-menu`
+- [ ] Picking an agent changes who answers the next new chat — `_selectedAgent`, `_pendingPickChangesAgent`
+- [ ] "Agent unavailable or you lack access." — `#chat-agent-refusal`, `_setAgentRefusal`
+- [ ] Agent start errors in readable copy — `_agentStartMessage`
+
+## Slice 3 — approvals and questions
+
+### Approvals
+
+- [ ] Approval card in the decision panel: "Run this command?", "Allow {brand} to use “{tool}”?", "Allow {brand} to continue?" — `renderApprovalRequest`, `_askApprovalViaDecisionIsland`, island `decision-panel/ApprovalPanel.tsx`
+- [ ] Plan approval "Start working from this plan?" with the plan rendered — `renderApprovalRequest`, `_approvalObject`
+- [ ] Allow / Deny buttons; publish kind uses "Don't publish" and "This can't be undone." — `_approvalButtons`, `ApprovalPanel.tsx`
+- [ ] Artifact write preview: "Post a comment", "Reply to a comment", "Publish a new version", page preview, live-data and design-system facts — `components/approval_preview.js`, `_approvalPagePreview`
+- [ ] Facts list and "Details" with the command text — `_approvalFacts`, `_approvalDetails`, `_approvalArgFacts`
+- [ ] Deck shown inside the approval — `ApprovalPanel.tsx`
+- [ ] The step waiting on the approval is marked waiting — `_markIslandStepWaiting`
+- [ ] Resolved card collapses to a record: You allowed, You declined, Timed out, Unattended, Stopped — `resolveApprovalCard`, `_collapseApprovalCard`, `ApprovalRecord.tsx`
+- [ ] Step header keeps the decision: "approved by you", "denied by you", "approval timed out", "denied — nobody could answer" — `_stampToolCardApproval`, `_TOOL_APPROVAL_LABELS`
+- [ ] Answer while offline: "Not connected — reconnecting. Try the approval again in a moment." — `renderApprovalRequest`, `_settleApprovalViaDecisionIsland`
+- [ ] Re-sent request after reconnect redraws the card once, keyed by `request_id` — `REPLAYABLE_FRAME_TYPES`, `renderApprovalRequest`
+
+### Questions
+
+- [ ] AskUserQuestion card in the decision panel; no separate tool step for it — `renderQuestionRequest`, `_askViaQuestionIsland`, `QuestionPanel.tsx`
+- [ ] Single and multiple choice ("Select all that apply"), "Other" with "Type your own answer…" — `QuestionPanel.tsx`
+- [ ] Several questions in one card, "Show questions" / "Hide questions" — `QuestionPanel.tsx`
+- [ ] Submit and Dismiss — `QuestionPanel.tsx`, `_settleViaQuestionIsland`
+- [ ] Resolved record: Answered, Dismissed, No answer in time, Closed, Nobody could answer — `resolveQuestionCard`, `QuestionRecord.tsx`
+- [ ] Refused answer reopens the card — `reopenQuestionCard`
+- [ ] Answer while offline: "Not connected — reconnecting. Try answering again in a moment." — `renderQuestionRequest`
+- [ ] Panel cleared on new chat or switch — `_clearQuestionIsland`
+- [ ] Agent question in the transcript: "Waiting for your answer…" states, "Your answer", "Send answer", expired, withdrawn, answered — `_pushQuestionCard`, `_renderQuestionCard`, `_questionStatusText`
+- [ ] Agent question errors: "Write your answer first.", "That answer is too long. Shorten it.", "That question is no longer available." — `_questionSubmit`
+
+### Standing instructions
+
+- [ ] Change made by the agent shown inline with Edit and Undo — `_showStandingChanges`, `_renderStandingEvent`
+- [ ] Edit with "Instruction text", Save, Cancel — `_standingEdit`, `_standingSaveEdit`, `_standingCancelEdit`
+- [ ] Outcomes and errors: "Saved.", "Undone", "Standing instructions are switched off.", "That instruction no longer exists.", "That change was already undone.", "Write the instruction first.", length limits — `_standingUndo`, `_standingFailure`
+
+### Memory notes
+
+- [ ] "Saved automatically" notice — `_showAutoNoted`
+- [ ] Note line under the answer: Remembered, Edit, Dismiss, Undo, "See all notes" — `_renderUserNote`, `_userNoteControls`
+- [ ] Choices "Save for me", "Remember for next time", "Remember for everyone", "Suggest for everyone", "Replace", "Update what I remember" — `_userNoteChoiceButtons`, `_userNoteSave`, `_userNoteSuggest`
+- [ ] Edit with "Note text", Save, Cancel — `_userNoteEdit`, `_userNoteSaveEdit`, `_userNoteCancel`
+- [ ] Warnings: note contains an email or phone number; note reads like an instruction — `_appendUserNoteFlags`
+- [ ] Outcomes: "Saved. Applies from your next conversation.", "Updated…", "Suggested for everyone…", "Dismissed.", "Undone. Your earlier note applies again." — `_settleUserNote`
+- [ ] Errors: "Couldn't save this note…", "Couldn't dismiss…", "Couldn't undo…", "Only the note's owner can change it.", "Checking this note…" — `_failUserNote`, `_userNoteWrite`
+- [ ] Notes reload with the conversation — `_renderReloadedUserNotes`
+- [ ] Pending dismissals flushed when the page hides — `_userNoteBeaconDismissals`
+
+## Slice 4 — side panels
+
+### Artifact dock and Discuss conversation
+
+- [ ] "Discussing: {title} vN" line with comment label — `#chat-subject`, `_syncSubjectLine`
+- [ ] "Show beside chat" opens the artifact dock — `#chat-subject-dock`, `_showBesideChat`, `_showBesideChatButton`
+- [ ] Dock: title, "Hide the artifact", sandboxed frame — `#chat-artifact-dock`, `artifact_dock.js`
+- [ ] Dock select mode Off / Text / Pick / Region — `#chat-artifact-dock-mode`
+- [ ] Dock status copy: turned off, version gone, not on this instance, signed-in session only, no access, password-protected, no reader host, "Opening the document…", open failure — `artifact_dock.js`
+- [ ] Toast "This artifact cannot be shown beside the chat." — `_showBesideChat`
+- [ ] Dock follows a newly published version — `_adoptPublishedVersion`
+- [ ] "New conversation" for an artifact-bound chat — `#chat-subject-new`, `_startNewBoundArtifactConversation`
+- [ ] "Task proposed by the report author: …" — `#chat-action-note`, `_syncActionNote`
+- [ ] "Continue in a new chat" for a legacy companion conversation — `#chat-subject-legacy`, `_continueLegacyCompanionInNewChat`
+- [ ] Starter question chips for an empty Discuss conversation — `#chat-artifact-questions`, `_syncArtifactStarterChips`, `suggested_questions.js`
+- [ ] Prefill "Summarize this artifact and its key numbers." — `_prefillArtifactStarter`
+- [ ] Comment deep link prefills "Incorporate comment … into a new version…" (never sends) — `chat_fold_comment.js`, `_setFoldCommentNote`
+- [ ] Deep links `?artifact=`, `?ask=`, `?v=`, `?comment=`, `?action_preview=` / `?action=` — `_takeArtifactIdFromUrl`, `_takeArtifactAskFromUrl`, `_takeArtifactVersionFromUrl`, `_takeFoldCommentIdFromUrl`, `_takeActionPreviewFromUrl`
+- [ ] Companion closed: note with "Start a new conversation" — `_renderArtifactChatClosed`
+- [ ] Artifact and action start errors — `_artifactStartMessage`, `_actionStartMessage`
+
+### Artifacts strip and result cards
+
+- [ ] "Artifacts in this conversation:" strip with what happened to each, more toggle — `#chat-artifacts`, `_syncArtifactsStrip`, `_artifactRow`
+- [ ] Artifact result card: title, audience, version, lazy preview frame, open link — `_buildArtifactResultCard`, `_loadArtifactResultFrame`, island `transcript-items/ArtifactResult.tsx`
+- [ ] Undo (move to trash) and Restore, "Versions" link, "No longer available", "Moved to the trash" — `_undoArtifactCreate`, `_markArtifactResultGone`
+- [ ] Trash and restore errors — `_undoArtifactCreate`
+
+### Session files
+
+- [ ] "Files" header button with count badge (hidden at zero) — `#chat-session-files`, `#chat-files-count`
+- [ ] Drawer "Session files" with description, Refresh, Close, Escape — `#chat-files-drawer`
+- [ ] "Open a conversation first" toast — files drawer open
+- [ ] Rows deliverables first; name opens preview; Download; "⋮" with Preview, Download, Open in Library, "Publish as artifact…" — files drawer row
+- [ ] Save to Library with "Saving to Library…" / "Saved to Library" pill, toast "Saved to your Library" — files drawer row
+- [ ] Empty "No files here yet — …", "Showing the most recent files only.", load error, engine sandbox note — `#chat-files-status`, `#chat-files-error`
+- [ ] Publish dialog: Title, Design system, Visibility, Cancel / Publish; "Published to your Artifacts"; errors — files drawer publish dialog
+- [ ] Drawer opens by itself when a turn writes a deliverable — files drawer `agnes:turn-end`
+- [ ] File preview modal with "Open file page" — `file_preview.js`
+- [ ] File chips under the answer: Download, Save to Library ("Saving…", "In Library ↗"), Preview — `__agnesAttachFileChipsToBubble`
+
+### Deck preview
+
+- [ ] Deck chip opens the deck pane — files drawer deck chip, island `deck-preview`
+- [ ] Pane: slides, Previous / Next (← / →), Enlarge, Download, "Rendering slides…", errors with "Try again" — `DeckPreviewPane.tsx`
+
+### Sources and citations
+
+- [ ] "Sources" chips under the answer; chips nothing ran on flagged with a tooltip — `renderSourcesChips`
+- [ ] "Assumptions" chips with origin (from your question, definitions, data, the answer's own choice) — `_renderAssumptionChip`
+- [ ] "Answered from N documents in M collections you can access." — `renderFactsScopeLine`
+- [ ] Artifact names in the answer linked — `_linkArtifactIds`
+- [ ] Chip click opens the citation panel beside the answer; modified click navigates — `chat_citation_panel.js` `openCitationPanel`
+- [ ] Citation panel states: "Loading…", "You cannot open this", "Could not load this" + "Try again", not found / more than one match, columns, "Open the full page", "Open in source", file preview — `chat_citation_panel.js`
+- [ ] Fact evidence preview: "Corrected by an admin…", "No readable evidence for this fact.", "Open in source" — `_renderFactClaimsPreview`
+
+### Data-app preview
+
+- [ ] "App preview" split pane with frame and "Close preview" — `_ensurePreviewPane`, `renderDataAppPreview`
+- [ ] Refresh and close driven by the agent — `refreshDataAppPreview`, `closeDataAppPreview`
+- [ ] "Preview unavailable." errors in the pane or inline — `_previewPaneError`, `_renderPreviewToolError`
+- [ ] Credentials block with "Password:" — `renderDataAppCredentials`
+
+### Copy transcript
+
+- [ ] "Copy transcript" copies the whole conversation, tool calls included, as Markdown — `#chat-copy-transcript`, `wireCopyTranscript`, `fetchTranscriptMarkdown`
+- [ ] Toasts "Transcript copied" / "Couldn't read this conversation" — `wireCopyTranscript`
+
+### Agent panel, agent conversation, runs
+
+- [ ] "Agent panel" header button — `#chat-agent-panel-open`, `_syncAgentPanelButton`
+- [ ] Title and agent badge open the panel — `_syncTitleOpener`, `_paintAgentPanelOpener`
+- [ ] Docked agent panel: sections, "Close agent panel", "Loading the agent…", errors, "Open in the agent builder" — island `agent-panel`
+- [ ] Agent conversation header and runs — `#agent-conv-header`, island `agent-conversation`
+- [ ] Run cards: Running, Run finished, "Stop run" with "Stop this run?", "Run again", "Ask about this", "Run details", "Show the runs" / "Hide the runs", "Files from this run" — `_createRunCards`, island `run-cards`
+- [ ] Run errors: "Could not start the run…", "Could not stop the run…", "Stopping runs is turned off on this instance…", "It already finished." — `_createRunCards`
+- [ ] `agnes:show-run` (event or parent frame message) opens that run — `_showRun`
+- [ ] Earlier conversation bar "Earlier conversation · read only" with "Back to current" — `#chat-readonly-bar`, `_publishAgentConversation`
+- [ ] Side panes (deck, agent panel, preview) share the layout track — `_syncAgentPanelTrack`, `_syncDeckPaneTrack`
+
+## Slice 5 — co-presence and voice
+
+### Co-presence
+
+- [ ] Participant roster from `session_participants` — `renderParticipants`, `renderCoPresence`
+- [ ] "Co-drive" pill — `renderCoPresence`
+- [ ] Sender email on messages from another participant — `renderMessage` (`msg-sender-attr`)
+- [ ] Attachments off in co-drive: "Attachments aren't available in a co-drive session — the shared sandbox can't reach your workspace." — `ChatAttachments.setCoDrive`
+- [ ] A co-driver's frames never settle this tab's pending message — `handleFrame`
+
+### Voice
+
+- [ ] "Call {agent}" button when the agent takes calls — `#chat-call-btn`, `_syncCallButton`, `_callableAgent`
+- [ ] Call states: Calling…, On a call, Phone call connecting…, On a phone call, Call ended — `voice_call.js`
+- [ ] Controls: Hang up, Mute / Unmute, Open transcript, Close — `voice_call.js`
+- [ ] Ringback tone while connecting — `voice_call.js`
+- [ ] Error copy: line busy, no access to instructions, not configured, agent does not take calls, paused, owner deactivated, instructions unavailable or too long, Postgres needed, no chat access, agent gone, microphone blocked or missing, browser cannot call, gateway unavailable, ticket expired, refused, connection lost — `voice_call.js` `MESSAGES`
+- [ ] End reasons: time ran out, agent did not pick up, call dropped — `voice_call.js`
+- [ ] Ongoing call restored after a reload — `AgnesVoiceCall.restore()`
+- [ ] Transcript refreshed after a call, live notes kept — `chat_voice_refresh.js`
+
+## Slice 6 — empty state and onboarding
+
+### Hero
+
+- [ ] Greeting "Good morning/afternoon/evening, {first name}" with sun/moon from the browser clock — `#rdb-greeting-tod`, `chat_dashboard.js` `fixGreeting`
+- [ ] Orb, brand mark or brand monogram — `#chat-hero`
+- [ ] Agent avatar in the hero (follows the cursor) — `#chat-hero-avatar`, `_paintHeroAvatar`
+- [ ] Agent name as the page heading and picker — `#chat-agent-select`
+- [ ] Agent description, fallback "{brand} answers from your company's own data…" — `#chat-agent-desc`, `_paintTopicDescription`
+- [ ] Reach line: "Everything you can reach", "Nothing connected yet", "Nothing shared with you yet", "Narrowed to specific tables.", connection issues; links Choose data, Check access, See its data, Check the source — `#chat-agent-reach`, `_paintReach`, `_paintConnectionIssues`
+- [ ] "Skills" line — `#chat-agent-skills`, `_paintSkills`
+- [ ] Shared-agent trust line ("Answers with your access…", "Paused because {owner} left…") — `#chat-trust`, `_paintTrustLine`
+- [ ] First-visit lede "Ask in plain language…" — `#chat-lede`
+- [ ] Admin setup state: "Set up {brand} for your team", lede, primary connect button — `admin_notice`
+- [ ] No-reach state lede "Nothing has been connected for you yet…" — `home_no_reach`
+- [ ] Embedded view with `?agent=` hides the hero — `#chat-capabilities`, `embedded_view`
+
+### Suggestions
+
+- [ ] "Starter questions" list, "Loading suggestions…" — `#rdb-actions`, `updateDashboardSuggestions`
+- [ ] Suggestion with blanks fills the composer; complete one sends — `_runAction`, `resolvePlaceholders`
+- [ ] Unavailable suggestion "Not available on this instance" — `_renderActionCard`
+- [ ] Admin zero-instance suggestions ("How do I connect our data?" …) — `zeroInstanceActions`
+- [ ] Agent starters — `updateDashboardSuggestions`
+- [ ] Failure with "Try again"; "No suggested questions for this data." — `showSuggestionFailure`, `_renderSuggestionNote`
+- [ ] Suggestion errors "That suggestion is missing its question…", "The composer isn't ready yet…", "The chat isn't ready yet…" — `_runAction`
+- [ ] Offer "Use this same knowledge in Claude Code, Cursor or your terminal" — `#chat-empty-extras`
+- [ ] Footer under the empty state — `_footer.html`
+- [ ] Hero and suggestions hide once a conversation starts and return on New chat — `hideCapabilities`, `showCapabilities`, `_markConversationStarted`
+
+### New chat and history list
+
+- [ ] Rail "New chat" and the N shortcut start a fresh conversation — `#new-chat`, `startNewChatFromGesture`, `newChat`
+- [ ] Leaving an empty conversation releases it — `_releaseEmptyCurrentSession`
+- [ ] `?agent=` opens a conversation with that agent — `_takeAgentSlugFromUrl`, `openAgentConversation`
+- [ ] History list grouped Pinned, Today, Yesterday, Earlier this week, Earlier this month, Older — `loadSidebar`, `_groupSessionsByDate`
+- [ ] Row: agent mark, title, "Slack" / "Automated" / "paused" badges, active highlight — `_makeSidebarItem`, `components/agent_mark.js`, `markActiveSidebar`
+- [ ] Background runs kept out of the list — `_showsInRail`, `_isBackgroundRun`
+- [ ] Row "⋮" menu: Pin / Unpin, Rename, Archive, Delete, Restore — `components/chat_row_menu.js`
+- [ ] Rename dialog "Rename conversation"; archive confirm "Archive conversation?"; toast "Conversation archived" — `renameSessionPrompt`, `archiveSession`
+- [ ] Errors "Could not pin/unpin: …", "Could not rename: …", "Could not archive: …" — `setSessionPinned`, `renameSessionPrompt`, `archiveSession`
+
+### Onboarding
+
+- [ ] One-time greeting "Hi, I'm {brand}…", note when no machine is connected — `chat_onboarding.js` `greetOnce`
+- [ ] Coach-mark tour on the first visit (not for an admin mid-setup), taken down by the first send; "Replay the tour" — `maybeAutoLaunchTour`, `dismissTourIfShowing`, `replayTour`
+- [ ] "Set up {brand}" checklist: five steps, progress, collapse, close, "Skip onboarding", "Start over", "Complete ✓", "Onboarding hidden — bring it back from the Help menu" — `renderJourneyPanel`, `restartJourney`, `dismissJourney`
+- [ ] Gap resolver: recommends packages for a question, "Adding…", "Done — added N packages…", failure copy, then answers the question — `maybeShowGapResolver`
+- [ ] Long-run notify offer: Telegram code ("Verify", "Verifying…", wrong code), browser notifications, "Not now" — `showNotifyNudge`, `scheduleNudge`
+
+### Team topics
+
+- [ ] Topic conversation: banner "This topic is done" with Reopen; placeholder "This topic is done" — `#chat-topic-banner`, `_paintTopicBanner`, `_syncTopicChrome`
+- [ ] Rename topic dialog, Mark done, Open as a separate chat — `renameOpenTopic`, `closeOpenTopic`, `_ensureThreadMoreMenu`
+- [ ] Topic errors — `_topicErrorMessage`
+- [ ] Opening a topic marks it read — `_markTopicRead`
+
+### Channels (`can_chat_channels`)
+
+- [ ] Channel view: agent eyebrow, title, Settings — `#channel-view`, `chat_channels.js`
+- [ ] Members popover: filter people, list ("Only you so far", "You (…)"), "Add people" — `#cc-members`, `#cc-members-pop`
+- [ ] Status banner (archived, paused, restricted, removed) — `#cc-status`
+- [ ] Team topics list, "New team topic" + Start, "Done team topics" toggle, "No done team topics." — `#cc-new-thread`, `#cc-thread-list`, `#cc-closed-toggle`
+- [ ] Topic head: title, Rename (Save / Cancel), "Mark done" / "Reopen" — `#cc-thread-head`, `#cc-rename`
+- [ ] Messages with "Load earlier messages (N unread above)", "New since …" divider, Agent / Person labels — `#cc-messages`, `#cc-earlier`
+- [ ] Working line with Stop — `#cc-working`, `#cc-stop`
+- [ ] Composer with slash menu, Send, help line — `#cc-composer`, `#cc-menu`, `#cc-ask-help`
+- [ ] Channel error copy (not a member, archived, agent unavailable, too many open topics, message too long, "Write a message first." …) — `chat_channels.js`
+
+## Not ported (decided)
+
+- [ ] "Allow for session" approval button (decided: removed in #4196; history still labels old `allow_session` decisions)
+- [ ] Approval expiry countdown (decided: deferred)
+- [ ] Separate Stop button (decided: replaced by the design system's single send/stop button)
+- [ ] IME Enter guard (decided: dropped)
+- [ ] Up/Down jumping to follow-up suggestions (decided: Up/Down is prompt history only)

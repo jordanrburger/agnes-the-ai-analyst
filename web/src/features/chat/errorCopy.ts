@@ -1,0 +1,153 @@
+import type { NoticeTone } from './model'
+
+const say = (brand: string) => ({
+  conversationCap:
+    'You already have the maximum number of conversations running. ' +
+    'Wait for one to finish, or delete it, then try again.',
+  monthlyBudget: 'This workspace has used its AI budget for the month. An admin can raise it.',
+  senderThrottle:
+    "You're sending messages faster than this workspace allows. Wait a few minutes and try again.",
+  upstreamRateLimit:
+    'The AI model is busy right now. Nothing is wrong on your side, so try again in a moment.',
+  instanceUnavailable:
+    'This workspace is restarting or temporarily unavailable — try again in a minute.',
+  runBudget:
+    'This run reached its run budget, so the agent was stopped. ' +
+    "The agent's owner can raise the run budget in the agent's execution settings.",
+  rateLimited: "You're sending messages too quickly. Wait a moment and try again.",
+  turnPaused:
+    'This answer was paused to prevent runaway spend: it was using an unusually large amount of AI in one go. ' +
+    'Any background tasks it had started were stopped. ' +
+    'Send "continue" to pick up where it left off.',
+  turnPausedWithAction:
+    'This answer was paused to prevent runaway spend: it was using an unusually large amount of AI in one go. ' +
+    'Any background tasks it had started were stopped. Continue picks up where it left off.',
+  undeliveredSubmit: `Your last message did not reach ${brand}. It is marked as not sent — use Resend to try again, or Discard it.`,
+  undeliveredSubmitPersisted: `Your message was saved, but ${brand} did not receive it. Send it again if you still want an answer.`,
+  noAnswerStopWithAction: `No answer provided, so ${brand} stopped here. Reply with your answer, or pick up from this point.`,
+})
+
+export const SESSION_READ_ONLY_COPY =
+  "This conversation's plugins have changed. Its history and saved files remain readable; start a new conversation to keep working."
+
+export const RECONNECT_FAILED_COPY =
+  'Could not get back to this conversation. Send your message again, or reload the page.'
+
+export const QUIESCE_COPY: Readonly<Record<string, string>> = {
+  chat_turn_quiescing: 'Finishing the interrupted answer…',
+  chat_owned_elsewhere: 'Reconnecting to the server that runs this conversation…',
+}
+
+export interface ErrorCopyOptions {
+  canResume?: boolean
+  persisted?: boolean
+  retryAfterSeconds?: number | null
+}
+
+const TRANSIENT =
+  /(^|\D)(429|529)(\D|$)|overloaded|turn_paused|rate.?limit|resource_exhausted|quota|concurrency_cap|job_session_busy|budget|server_restarting|restarting|timeout|timed out|max_session_tokens|cannot reach|econnrefused|connection refused|operation was aborted|enotfound|getaddrinfo|network is unreachable|socket hang up|delivery_failed/i
+const ACTIONABLE =
+  /(^|\D)(40[0-9]|41[0-9]|42[0-9])(\D|$)|too large|too big|not allowed|unsupported|access_denied|forbidden|csrf|validation_failed|invalid|no header|\blimit\b|\bmaximum\b|\bup to\b|\baccepted\b|not_configured|no_provider|provider_unavailable|not configured|unknown command/i
+const FAULT = /(^|\D)5\d\d(\D|$)|subprocess_crashed|signal \d|crashed|internal/i
+
+export const isReadOnlyKind = (kind: string | null | undefined) =>
+  kind === 'session_plugins_changed'
+
+export const canResumeError = (kind: string, resumable: boolean | null | undefined) =>
+  /human_input_timeout|turn_paused/i.test(kind) && resumable === true
+
+export const chatErrorTone = (raw: string, kind: string): NoticeTone => {
+  if (/human_input_timeout|turn_paused/i.test(kind)) return 'info'
+  const text = `${kind} ${raw}`
+  if (TRANSIENT.test(text)) return 'warn'
+  if (FAULT.test(text)) return 'error'
+  if (ACTIONABLE.test(text)) return 'warn'
+  return 'error'
+}
+
+export const chatErrorDetail = (raw: string, kind: string) =>
+  kind && raw ? `${kind}: ${raw}` : kind || raw
+
+const rateLimitedCopy = (
+  retryAfterSeconds: number | null | undefined,
+  sentence: string,
+  fallback: string,
+) => {
+  if (typeof retryAfterSeconds === 'number' && retryAfterSeconds >= 1) {
+    const seconds = Math.ceil(retryAfterSeconds)
+    return `You're sending messages too quickly. Wait ${seconds} ${seconds === 1 ? 'second' : 'seconds'} and try again.`
+  }
+  return sentence || fallback
+}
+
+export const chatErrorCopy = (
+  brand: string,
+  rawMessage: string,
+  rawKind: string,
+  opts: ErrorCopyOptions = {},
+): string => {
+  const msg = rawMessage.trim()
+  const k = rawKind.trim()
+  const both = `${k} ${msg}`
+  const words = say(brand)
+  if (isReadOnlyKind(k)) return msg || SESSION_READ_ONLY_COPY
+  const unknownCmd = /unknown command:\s*(\/?[\w:.-]+)/i.exec(both)
+  if (unknownCmd) {
+    return (
+      `There is no ${unknownCmd[1]} command in this chat. Check the spelling, and that the skill is in your Library and added to your stack — ` +
+      'a chat already open will not see one saved since it started, so start a new chat after adding it.'
+    )
+  }
+  if (/^turn_paused$/i.test(k))
+    return opts.canResume ? words.turnPausedWithAction : msg || words.turnPaused
+  if (/human_input_timeout/i.test(k)) {
+    if (opts.canResume) return words.noAnswerStopWithAction
+    return (
+      msg ||
+      `No answer provided, so ${brand} stopped here. Reply and it will pick up from this point.`
+    )
+  }
+  if (/delivery_failed/i.test(k)) {
+    return opts.persisted ? words.undeliveredSubmitPersisted : words.undeliveredSubmit
+  }
+  if (/^artifact/i.test(k) && msg) return msg
+  if (/^job_session_busy$/i.test(k) && msg) return msg
+  if (/^rate_limited$/i.test(k))
+    return rateLimitedCopy(opts.retryAfterSeconds, msg, words.rateLimited)
+  if (/^run_budget_exhausted$/i.test(k)) return words.runBudget
+  if (/not_configured|no_provider|provider_unavailable|integration/i.test(both)) {
+    return `${brand} needs a chat engine to answer, and none is configured on this instance yet. An admin sets that up — your message was not lost.`
+  }
+  if (/concurrency_cap/i.test(both)) return words.conversationCap
+  if (/max_session_tokens/i.test(both)) {
+    return (
+      "This conversation has reached its token budget, so it can't take another turn. " +
+      'Start a new conversation to keep going. An admin can raise the per-conversation budget.'
+    )
+  }
+  if (/daily_budget/i.test(both)) {
+    return "You've reached your daily spend cap on this instance. Try again tomorrow, or ask an admin to raise it."
+  }
+  if (/rate_limit/i.test(k)) return words.senderThrottle
+  if (/budget_exhausted/i.test(both) || /budget/i.test(k)) return words.monthlyBudget
+  if (/(^|\D)(429|529)(\D|$)|rate.?limit|resource_exhausted|quota|overloaded/i.test(both)) {
+    return words.upstreamRateLimit
+  }
+  if (/runner_not_ready|did not become ready/i.test(both)) {
+    return (
+      'The chat engine did not start in time. The first conversation after a restart is the slow one, so trying again usually works — ' +
+      'if it keeps failing, ask an admin to check the chat engine.'
+    )
+  }
+  if (
+    /cannot reach|econnrefused|connection refused|operation was aborted|enotfound|getaddrinfo|network is unreachable|socket hang up|\b50[23]\b/i.test(
+      both,
+    )
+  ) {
+    return words.instanceUnavailable
+  }
+  if (/timeout|timed out/i.test(both)) {
+    return 'That took too long and was stopped. Try a narrower question, or ask again.'
+  }
+  return `${brand} could not finish that answer. Try again, and if it keeps happening, ask an admin to check the chat engine.`
+}

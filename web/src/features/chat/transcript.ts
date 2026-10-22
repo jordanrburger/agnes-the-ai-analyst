@@ -1,0 +1,465 @@
+import type {
+  AssistantMessageFrame,
+  ErrorFrame,
+  JsonValue,
+  ServerFrame,
+  StoredToolCall,
+  ToolCallFrame,
+  ToolResultFrame,
+} from '../../api/chatFrames'
+import {
+  canResumeError,
+  chatErrorCopy,
+  chatErrorDetail,
+  chatErrorTone,
+  isReadOnlyKind,
+} from './errorCopy'
+import type {
+  ChatMessage,
+  ChatNotice,
+  HistoryMessage,
+  MessagePart,
+  ToolPart,
+  ToolState,
+  TranscriptItem,
+  TranscriptState,
+} from './model'
+
+export type TranscriptAction =
+  | { type: 'history'; messages: readonly HistoryMessage[] }
+  | { type: 'send'; clientMsgId: string; text: string; at: string }
+  | { type: 'resend'; clientMsgId: string }
+  | { type: 'discard'; clientMsgId: string }
+  | { type: 'undelivered'; clientMsgIds: readonly string[] }
+  | { type: 'frame'; frame: ServerFrame; now: number; brand: string }
+  | { type: 'notice'; notice: ChatNotice }
+  | { type: 'turn'; inFlight: boolean }
+  | { type: 'readOnly'; text: string }
+
+type HistoryPart = NonNullable<HistoryMessage['parts']>[number]
+type FramePart = NonNullable<AssistantMessageFrame['parts']>[number]
+
+const isRecord = (value: JsonValue | undefined): value is Record<string, JsonValue> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+const toolState = (state: string, isError: boolean | null | undefined): ToolState =>
+  isError || state === 'output-error'
+    ? 'output-error'
+    : state === 'output-available'
+      ? 'output-available'
+      : 'input-available'
+
+const fromStoredPart = (part: HistoryPart | FramePart): MessagePart =>
+  part.type === 'text'
+    ? { type: 'text', text: part.text }
+    : {
+        type: 'tool',
+        tool: part.tool,
+        tool_use_id: part.tool_use_id,
+        state: toolState(part.state, part.is_error),
+        args: part.args ?? {},
+        result: part.result,
+      }
+
+const fromStoredCall = (call: StoredToolCall, key: string): ToolPart => ({
+  type: 'tool',
+  tool: call.tool ?? 'tool',
+  tool_use_id: key,
+  state: call.interrupted ? 'output-error' : 'output-available',
+  args: isRecord(call.args) ? call.args : {},
+})
+
+export const historyToMessage = (row: HistoryMessage): ChatMessage | null => {
+  if (row.role !== 'user' && row.role !== 'assistant') return null
+  const stored = row.parts?.map(fromStoredPart) ?? []
+  const calls =
+    stored.length === 0
+      ? (row.tool_calls ?? []).map((c, i) => fromStoredCall(c, `${row.id}-${i}`))
+      : []
+  const text: MessagePart[] =
+    stored.length === 0 && row.content ? [{ type: 'text', text: row.content }] : []
+  return {
+    id: row.id,
+    role: row.role,
+    parts: [...calls, ...text, ...stored],
+    createdAt: row.created_at ?? undefined,
+    senderEmail: row.sender_email ?? undefined,
+    clientMsgId: row.client_msg_id ?? undefined,
+    turnId: row.turn_id ?? undefined,
+  }
+}
+
+const messageItem = (message: ChatMessage): TranscriptItem => ({ kind: 'message', message })
+
+const openAssistantIndex = (items: readonly TranscriptItem[]): number => {
+  const last = items.length - 1
+  const item = items[last]
+  return item?.kind === 'message' && item.message.role === 'assistant' && item.message.streaming
+    ? last
+    : -1
+}
+
+const withOpenAssistant = (
+  state: TranscriptState,
+  seed: { id: string; turnId?: string; createdAt: string },
+  change: (message: ChatMessage) => ChatMessage,
+): TranscriptItem[] => {
+  const index = openAssistantIndex(state.items)
+  if (index === -1) {
+    const fresh: ChatMessage = {
+      id: seed.id,
+      role: 'assistant',
+      parts: [],
+      streaming: true,
+      turnId: seed.turnId,
+      createdAt: seed.createdAt,
+    }
+    return [...state.items, messageItem(change(fresh))]
+  }
+  return state.items.map((item, i) =>
+    i === index && item.kind === 'message' ? messageItem(change(item.message)) : item,
+  )
+}
+
+const mapMessages = (
+  items: readonly TranscriptItem[],
+  match: (message: ChatMessage) => boolean,
+  change: (message: ChatMessage) => ChatMessage | null,
+): TranscriptItem[] =>
+  items.flatMap((item) => {
+    if (item.kind !== 'message' || !match(item.message)) return [item]
+    const next = change(item.message)
+    return next ? [messageItem(next)] : []
+  })
+
+const closeOpenAssistant = (items: readonly TranscriptItem[]): TranscriptItem[] =>
+  mapMessages(
+    items,
+    (m) => m.role === 'assistant' && m.streaming === true,
+    (m) => ({ ...m, streaming: false }),
+  )
+
+const appendText = (parts: readonly MessagePart[], text: string): MessagePart[] => {
+  const last = parts[parts.length - 1]
+  if (last?.type === 'text')
+    return [...parts.slice(0, -1), { type: 'text', text: last.text + text }]
+  return [...parts, { type: 'text', text }]
+}
+
+const liveId = (state: TranscriptState, frame: { id?: string | null; turn_id?: string | null }) =>
+  `live-${frame.turn_id ?? frame.id ?? state.items.length}`
+
+const seedFor = (
+  state: TranscriptState,
+  frame: { id?: string | null; turn_id?: string | null },
+  now: number,
+) => ({
+  id: liveId(state, frame),
+  turnId: frame.turn_id ?? undefined,
+  createdAt: new Date(now).toISOString(),
+})
+
+const onToolCall = (state: TranscriptState, frame: ToolCallFrame, now: number) => {
+  const id = frame.tool_use_id ?? `${frame.tool}-${frame.seq ?? now}`
+  return withOpenAssistant(state, seedFor(state, frame, now), (message) =>
+    message.parts.some((p) => p.type === 'tool' && p.tool_use_id === id)
+      ? message
+      : {
+          ...message,
+          parts: [
+            ...message.parts,
+            {
+              type: 'tool',
+              tool: frame.tool,
+              tool_use_id: id,
+              state: 'input-available',
+              args: frame.args,
+              startedAt: now,
+            },
+          ],
+        },
+  )
+}
+
+const settleTool = (part: ToolPart, frame: ToolResultFrame, now: number): ToolPart => ({
+  ...part,
+  state: frame.is_error ? 'output-error' : 'output-available',
+  result: frame.result,
+  endedAt: now,
+})
+
+const onToolResult = (state: TranscriptState, frame: ToolResultFrame, now: number) => {
+  const id = frame.tool_use_id
+  return withOpenAssistant(state, seedFor(state, frame, now), (message) => {
+    const known = id ? message.parts.some((p) => p.type === 'tool' && p.tool_use_id === id) : false
+    if (known) {
+      return {
+        ...message,
+        parts: message.parts.map((p) =>
+          p.type === 'tool' && p.tool_use_id === id ? settleTool(p, frame, now) : p,
+        ),
+      }
+    }
+    const orphan: ToolPart = {
+      type: 'tool',
+      tool: frame.tool ?? 'tool',
+      tool_use_id: id ?? `result-${frame.seq ?? now}`,
+      state: 'input-available',
+      args: {},
+    }
+    return { ...message, parts: [...message.parts, settleTool(orphan, frame, now)] }
+  })
+}
+
+const keepTiming = (fresh: MessagePart, live: readonly MessagePart[]): MessagePart => {
+  if (fresh.type !== 'tool') return fresh
+  const match = live.find((p) => p.type === 'tool' && p.tool_use_id === fresh.tool_use_id)
+  return match?.type === 'tool'
+    ? { ...fresh, startedAt: match.startedAt, endedAt: match.endedAt }
+    : fresh
+}
+
+const onAssistantMessage = (state: TranscriptState, frame: AssistantMessageFrame, now: number) =>
+  withOpenAssistant(state, seedFor(state, frame, now), (message) => {
+    const stored = frame.parts?.map(fromStoredPart) ?? []
+    const hasText = message.parts.some((p) => p.type === 'text' && p.text.trim() !== '')
+    const parts =
+      stored.length > 0
+        ? stored.map((p) => keepTiming(p, message.parts))
+        : hasText || !frame.content
+          ? message.parts
+          : appendText(message.parts, frame.content)
+    return {
+      ...message,
+      parts,
+      streaming: false,
+      turnId: frame.turn_id ?? message.turnId,
+      senderEmail: frame.sender_email ?? message.senderEmail,
+    }
+  })
+
+const notice = (state: TranscriptState, value: ChatNotice): TranscriptItem[] => [
+  ...closeOpenAssistant(state.items),
+  { kind: 'notice', notice: value },
+]
+
+const endTurn = (state: TranscriptState, items: TranscriptItem[]): TranscriptState => ({
+  ...state,
+  items,
+  turnInFlight: false,
+  activity: null,
+})
+
+const setDelivery = (
+  items: readonly TranscriptItem[],
+  clientMsgId: string | null | undefined,
+  status: ChatMessage['status'],
+  messageId?: string | null,
+) =>
+  clientMsgId
+    ? mapMessages(
+        items,
+        (m) => m.role === 'user' && m.clientMsgId === clientMsgId,
+        (m) => ({ ...m, status, id: messageId ?? m.id }),
+      )
+    : [...items]
+
+const onError = (state: TranscriptState, frame: ErrorFrame, now: number, brand: string) => {
+  const kind = frame.kind
+  const raw = frame.message ?? ''
+  const resumable = canResumeError(kind, frame.resumable)
+  const answersSubmit = kind === 'delivery_failed' || !!frame.client_msg_id
+  const delivered =
+    answersSubmit && frame.client_msg_id
+      ? setDelivery(state.items, frame.client_msg_id, frame.persisted ? undefined : 'failed')
+      : [...state.items]
+  const text = chatErrorCopy(brand, raw, kind, {
+    canResume: resumable,
+    persisted: !!frame.persisted,
+    retryAfterSeconds: frame.retry_after_seconds,
+  })
+  const items = notice(
+    { ...state, items: delivered },
+    {
+      id: `notice-${frame.id ?? frame.seq ?? now}`,
+      tone: chatErrorTone(raw, kind),
+      text,
+      details: chatErrorDetail(raw, kind) || undefined,
+      resumable,
+    },
+  )
+  return { ...endTurn(state, items), readOnly: state.readOnly || isReadOnlyKind(kind) }
+}
+
+const onFrame = (
+  state: TranscriptState,
+  frame: ServerFrame,
+  now: number,
+  brand: string,
+): TranscriptState => {
+  switch (frame.type) {
+    case 'ready':
+      if (frame.turn_in_flight === true) return { ...state, turnInFlight: true }
+      if (frame.turn_in_flight === false && !hasSending(state))
+        return endTurn(state, [...state.items])
+      return state
+    case 'token':
+      return {
+        ...state,
+        turnInFlight: true,
+        activity: null,
+        items: withOpenAssistant(state, seedFor(state, frame, now), (m) => ({
+          ...m,
+          parts: appendText(m.parts, frame.text),
+        })),
+      }
+    case 'activity':
+      return { ...state, turnInFlight: true, activity: frame.kind }
+    case 'tool_call':
+      return { ...state, turnInFlight: true, activity: null, items: onToolCall(state, frame, now) }
+    case 'tool_result':
+      return { ...state, items: onToolResult(state, frame, now) }
+    case 'assistant_message':
+      return { ...state, activity: null, items: onAssistantMessage(state, frame, now) }
+    case 'done':
+      return endTurn(state, closeOpenAssistant(state.items))
+    case 'cancelled':
+      return endTurn(
+        state,
+        notice(state, {
+          id: `notice-${frame.id ?? frame.seq ?? now}`,
+          tone: 'info',
+          text: 'This answer was stopped.',
+        }),
+      )
+    case 'confirmation_required':
+      return endTurn(
+        state,
+        notice(state, {
+          id: `notice-${frame.id ?? frame.seq ?? now}`,
+          tone: 'warn',
+          text: `Stopped early: this turn hit its tool-call budget (${frame.budget}). Send a message to continue where it left off.`,
+        }),
+      )
+    case 'error':
+      return onError(state, frame, now, brand)
+    case 'user_message_ack':
+      return {
+        ...state,
+        items: setDelivery(state.items, frame.client_msg_id, undefined, frame.message_id),
+      }
+    case 'user_message_nack':
+      return { ...state, items: setDelivery(state.items, frame.client_msg_id, 'failed') }
+    case 'session_renamed':
+      return { ...state, title: frame.title }
+    case 'user_msg':
+      return {
+        ...state,
+        items: [
+          ...state.items,
+          messageItem({
+            id: `echo-${state.items.length}`,
+            role: 'user',
+            parts: [{ type: 'text', text: frame.content }],
+            senderEmail: frame.sender_email ?? undefined,
+            createdAt: new Date(now).toISOString(),
+          }),
+        ],
+      }
+    default:
+      return state
+  }
+}
+
+const hasSending = (state: TranscriptState) =>
+  state.items.some((i) => i.kind === 'message' && i.message.status === 'sending')
+
+const keepUnsent = (items: readonly TranscriptItem[], loaded: readonly ChatMessage[]) => {
+  const known = new Set(loaded.flatMap((m) => (m.clientMsgId ? [m.clientMsgId] : [])))
+  return items.filter(
+    (i) =>
+      i.kind === 'message' &&
+      i.message.status !== undefined &&
+      !(i.message.clientMsgId && known.has(i.message.clientMsgId)),
+  )
+}
+
+export const transcriptReducer = (
+  state: TranscriptState,
+  action: TranscriptAction,
+): TranscriptState => {
+  switch (action.type) {
+    case 'history': {
+      const loaded = action.messages.flatMap((row) => {
+        const message = historyToMessage(row)
+        return message ? [message] : []
+      })
+      return { ...state, items: [...loaded.map(messageItem), ...keepUnsent(state.items, loaded)] }
+    }
+    case 'send':
+      return {
+        ...state,
+        turnInFlight: true,
+        items: [
+          ...closeOpenAssistant(state.items),
+          messageItem({
+            id: `local-${action.clientMsgId}`,
+            role: 'user',
+            parts: [{ type: 'text', text: action.text }],
+            clientMsgId: action.clientMsgId,
+            createdAt: action.at,
+            status: 'sending',
+          }),
+        ],
+      }
+    case 'resend':
+      return {
+        ...state,
+        turnInFlight: true,
+        items: setDelivery(state.items, action.clientMsgId, 'sending'),
+      }
+    case 'discard':
+      return {
+        ...state,
+        items: mapMessages(
+          state.items,
+          (m) => m.clientMsgId === action.clientMsgId && m.status === 'failed',
+          () => null,
+        ),
+      }
+    case 'undelivered': {
+      const ids = new Set(action.clientMsgIds)
+      return endTurn(
+        state,
+        mapMessages(
+          state.items,
+          (m) => m.status === 'sending' && !!m.clientMsgId && ids.has(m.clientMsgId),
+          (m) => ({ ...m, status: 'failed' }),
+        ),
+      )
+    }
+    case 'frame':
+      return onFrame(state, action.frame, action.now, action.brand)
+    case 'notice':
+      return { ...state, items: notice(state, action.notice) }
+    case 'turn':
+      return action.inFlight ? { ...state, turnInFlight: true } : endTurn(state, [...state.items])
+    case 'readOnly':
+      if (state.readOnly) return endTurn(state, [...state.items])
+      return endTurn(
+        { ...state, readOnly: true },
+        notice(state, {
+          id: `read-only-${state.items.length}`,
+          tone: 'warn',
+          text: action.text,
+        }),
+      )
+  }
+}
+
+export const lastUserText = (state: TranscriptState): string[] =>
+  state.items.flatMap((i) =>
+    i.kind === 'message' && i.message.role === 'user'
+      ? i.message.parts.flatMap((p) => (p.type === 'text' && p.text.trim() ? [p.text] : []))
+      : [],
+  )
