@@ -96,10 +96,6 @@ class PendingCodePgRepository:
                 sa.text("DELETE FROM pending_codes WHERE code = :c RETURNING *"),
                 {"c": code},
             ).mappings().first()
-            conn.execute(
-                sa.text("DELETE FROM pending_codes WHERE created_at < :cutoff"),
-                {"cutoff": cutoff},
-            )
         if not row or row["created_at"] < cutoff:
             return None
         return dict(row)

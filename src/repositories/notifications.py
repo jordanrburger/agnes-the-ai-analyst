@@ -75,7 +75,6 @@ class PendingCodeRepository:
             "DELETE FROM pending_codes WHERE code = ? RETURNING *", [code]
         ).fetchone()
         columns = [desc[0] for desc in self.conn.description]
-        self.conn.execute("DELETE FROM pending_codes WHERE created_at < ?", [cutoff])
         if not result:
             return None
         row = dict(zip(columns, result))

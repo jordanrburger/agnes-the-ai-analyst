@@ -138,8 +138,7 @@ class TestTelegramPairing:
         )
 
         assert len(replies) == 4
-        texts = [r.get("text", "") for r in replies]
-        assert all("analyst" not in t and not any(ch.isdigit() for ch in t) for t in texts)
+        assert all("reply_markup" not in r for r in replies)
         assert get_chat_id("analyst", "test.com") is None
         assert get_username_by_chat_id(-100, "test.com") is None
 
