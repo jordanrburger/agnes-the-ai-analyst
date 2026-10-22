@@ -943,11 +943,10 @@ class TestCuratorImprovementEntry:
         assert _memory_review_nav_enabled({"id": "u1"}) is False
 
 
-def test_by_person_lights_only_on_its_own_lens():
+def test_access_tabs_stay_inside_access():
     from app.web.admin_nav import resolve_section_tabs
 
-    lit = {t["label"]: t["active"] for t in resolve_section_tabs("/admin/access", "by=person")}
-    bare = {t["label"]: t["active"] for t in resolve_section_tabs("/admin/access", "")}
+    tabs = resolve_section_tabs("/admin/access", "")
 
-    assert lit["By person"] is True and lit["By group"] is False
-    assert bare["By person"] is False and bare["By group"] is True
+    assert [t["label"] for t in tabs] == ["By group", "By resource"]
+    assert all(t["href"].startswith("/admin/access") for t in tabs)
