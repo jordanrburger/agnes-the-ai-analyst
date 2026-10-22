@@ -1218,6 +1218,13 @@ the three guards (no interactive session, no Admin group, PAT-only minting).
 - /api/admin/groups/{group_id}/members
 - /api/admin/groups/{group_id}/members/{user_id}
 
+### `/api/admin/super-admins` — Super admins
+
+Only with the `super_admin` switch on (`access.super_admin_enabled` plus at least one email in `access.super_admins`); otherwise adding and removing answer 403. CLI `agnes admin super-admin list|add|remove`; deliberately not an MCP tool.
+
+- /api/admin/super-admins — `GET` lists super admins and where each comes from (listed in `access.super_admins`, or a member added by a super admin); `POST {email}` adds an existing person (super admin only; `409 already_super_admin`).
+- /api/admin/super-admins/{user_id} — `DELETE` removes a member added by a super admin (super admin only; `409` for an address listed in `access.super_admins`, which only the operator removes, `409 not_a_super_admin`).
+
 ### `/api/admin/grants` — Resource grants
 
 - /api/admin/grants
