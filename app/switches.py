@@ -1600,6 +1600,7 @@ SWITCHES: tuple[Switch, ...] = (
     Switch(
         name="directory",
         purpose="rollout",
+        issue=4789,
         introduced="2026-10-22",
         config_keys=("features", "directory"),
         env_var="",
