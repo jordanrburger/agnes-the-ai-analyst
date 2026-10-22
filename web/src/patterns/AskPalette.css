@@ -1,0 +1,69 @@
+.ask-palette {
+  width: min(680px, calc(100vw - 32px));
+  max-width: none;
+  max-height: none;
+  margin: 18vh auto auto;
+  padding: 0;
+  overflow: visible;
+  border: 0;
+  background: transparent;
+  color: var(--ds-text-primary);
+}
+
+.ask-palette::backdrop {
+  background: color-mix(in srgb, var(--ds-text-primary) 24%, transparent);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+}
+
+.ask-palette[open] .ask-palette__panel {
+  animation: ask-palette-in 0.18s cubic-bezier(0.3, 0.7, 0.2, 1);
+}
+
+.ask-palette__panel {
+  display: block;
+}
+
+.ask-palette__foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding-top: 10px;
+  border-top: 1px solid var(--ds-border-light);
+  font-size: var(--fs-12, 12px);
+  color: var(--ds-text-muted);
+}
+
+.ask-palette__keys kbd {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  margin: 0 1px;
+  padding: 0 4px;
+  border-radius: 5px;
+  font: inherit;
+  background: var(--ds-surface-sunken);
+}
+
+.ask-palette__full {
+  color: inherit;
+  font-weight: var(--fw-500, 500);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+@keyframes ask-palette-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.985);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ask-palette[open] .ask-palette__panel {
+    animation: none;
+  }
+}

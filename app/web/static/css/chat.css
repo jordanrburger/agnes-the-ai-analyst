@@ -7535,3 +7535,95 @@ body[data-agent-topic] #chat-agent-skills {
     transition: opacity 120ms ease;
   }
 }
+
+:root[data-look="next"] #chat-composer-beam:has(> .cloud-chat-attachments:not([hidden])) {
+  --ai-beam-radius: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px;
+  border: 1.5px solid var(--ds-border);
+  border-radius: 24px;
+  background: var(--ds-surface);
+  box-shadow: var(--ds-shadow-md);
+}
+
+:root[data-look="next"] #chat-composer-beam:has(> .cloud-chat-attachments:not([hidden])) > .cloud-chat-composer {
+  border-color: transparent;
+  box-shadow: none;
+  background: transparent;
+}
+
+:root[data-look="next"] #chat-composer-beam > .cloud-chat-attachments {
+  gap: 8px;
+  max-height: 128px;
+  margin: 0;
+  padding: 2px 2px 4px;
+  overflow-y: auto;
+}
+
+:root[data-look="next"] .cloud-chat-attachment {
+  position: relative;
+  gap: 10px;
+  max-width: 240px;
+  padding: 6px 30px 6px 6px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--ds-surface-sunken);
+  color: var(--ds-text-primary);
+  font-size: var(--fs-13, 13px);
+  font-weight: var(--fw-600, 600);
+}
+
+:root[data-look="next"] .cloud-chat-attachment-thumb {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+}
+
+:root[data-look="next"] .cloud-chat-attachment-thumb.is-generic {
+  background: var(--ds-accent-info-bg);
+  color: var(--ds-accent-info-ink);
+  font-weight: var(--fw-700, 700);
+}
+
+:root[data-look="next"] .cloud-chat-attachment-remove {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  border-radius: 999px;
+  background: var(--ds-surface);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--ds-text-primary) 12%, transparent);
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+:root[data-look="next"] .cloud-chat-attachment:hover .cloud-chat-attachment-remove,
+:root[data-look="next"] .cloud-chat-attachment:focus-within .cloud-chat-attachment-remove {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  :root[data-look="next"] .cloud-chat-attachment-remove {
+    opacity: 1;
+  }
+}
+
+:root[data-look="next"] #chat-composer-beam:has(> .cloud-chat-attachments:not([hidden]))::before {
+  display: none;
+}
+
+:root[data-look="next"] #chat-composer-beam:has(> .cloud-chat-attachments:not([hidden])) {
+  isolation: isolate;
+  background-clip: padding-box;
+}
+
+:root[data-look="next"] #chat-composer-beam:has(> .cloud-chat-attachments:not([hidden])) > * {
+  position: relative;
+  z-index: 0;
+}
+
+:root[data-look="next"] #chat-composer-beam:has(> .cloud-chat-attachments:not([hidden])) > .ai-beam-trace {
+  position: absolute;
+  z-index: 1;
+}
