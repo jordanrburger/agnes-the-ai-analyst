@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from app.services.usage_stats import period_start as _period_start
-from src.directory.resolve import NOT_IN_DIRECTORY, unit_for
+from src.directory.resolve import NOT_IN_DIRECTORY, directory_enabled, unit_for
 from src.repositories import (
     RequiresPostgresBackend,
     audit_repo,
@@ -379,7 +379,7 @@ def _team_stats(name: str, member_ids: list[str], activity_by_user: dict[str, di
 def _directory_units(all_users: list[dict]) -> dict[str, str] | None:
     from app.switches import switch_value
 
-    if switch_value("activity_leaderboard_teams") != "directory":
+    if switch_value("activity_leaderboard_teams") != "directory" or not directory_enabled():
         return None
     try:
         return unit_for(all_users)
@@ -559,7 +559,7 @@ def _plugin_contributions(since: datetime) -> list[tuple[datetime, str, str, str
 def build_activity_skills(period_days: int) -> dict | None:
     from app.switches import switch_value
 
-    if not switch_value("activity_leaderboard"):
+    if not switch_value("activity_leaderboard") or not switch_value("activity_skills"):
         return None
 
     since = period_start(period_days)

@@ -4322,13 +4322,17 @@ sources: the latest import that names them wins. `GET /sources` lists the source
 imported times, and how many people each holds and how many of them have an account, counted at
 read time). Both are audited (`directory.import`,
 `directory.sources_read`), counts only. Admin only; Postgres app-state only
-(`501 requires_postgres_backend` otherwise). CLI: `agnes admin directory import <file.json|file.csv>
+(`501 requires_postgres_backend` otherwise). Behind the rollout switch `directory`
+(`features.directory`, off by default): while it is off every route here and under
+`/api/directory` answers `409 directory_disabled`, the MCP tools `directory_person` and
+`directory_unit` are hidden, and rows already imported stay stored. CLI: `agnes admin directory import <file.json|file.csv>
 --source <name>` (CSV `unit_path` is `/`-separated) and `agnes admin directory sources`.
 
 Which teams the Activity center leaderboard (switch `activity_leaderboard`) shows is the setting
 `instance.activity_leaderboard_teams`: `groups` (the default) or `directory`, where each person's
 label and the Teams panel come from their `unit` and people the directory does not know are
-"Not in the directory". The directory describes the organization and never grants access; the
+"Not in the directory". While the `directory` switch is off the leaderboard uses groups whatever
+the setting says. The directory describes the organization and never grants access; the
 mapping from a customer's own export to these fields is done before the import, outside Agnes.
 
 - /api/admin/directory/sources
@@ -4345,7 +4349,8 @@ or below it, and the people whose own unit it is; `name` may be a path with ` / 
 name that itself contains ` / ` is tried as a literal unit name first), and a bare name found in
 several branches answers `409 directory_unit_ambiguous` with the paths. People imported with the
 unit but no path are listed under the name's only branch; a path lookup lists only the people whose
-path matches. 404 for an unknown email or unit name. Audited as
+path matches. 404 for an unknown email or unit name, `409 directory_disabled` while the
+`directory` switch is off. Audited as
 `directory.person_read` and `directory.unit_read`. CLI: `agnes directory person [email]` and
 `agnes directory unit <name>`.
 

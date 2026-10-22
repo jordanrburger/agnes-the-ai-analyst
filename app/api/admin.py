@@ -6167,6 +6167,25 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
     },
     "features": {
+        "activity_skills": {
+            "kind": "bool",
+            "default": _flag_default("features", "activity_skills", False),
+            "hint": (
+                "Add a Skills section to the Activity center leaderboard: the most used skills with their "
+                "author, and new and updated skills per week with the top contributors. Shown only while "
+                "instance.activity_leaderboard is on. OFF renders no Skills section."
+            ),
+        },
+        "directory": {
+            "kind": "bool",
+            "default": _flag_default("features", "directory", False),
+            "hint": (
+                "The directory: admins import where people sit in the company and everyone signed in "
+                "can read one person's card or one unit, from the API, the CLI and MCP. OFF closes every "
+                "directory route and tool and the Activity center leaderboard takes its teams from groups; "
+                "rows already imported stay stored. Needs a Postgres-backed instance."
+            ),
+        },
         "telemetry_session_download": {
             "kind": "bool",
             "default": _flag_default("features", "telemetry_session_download", False),

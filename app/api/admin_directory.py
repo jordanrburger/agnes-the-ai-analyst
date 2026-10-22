@@ -6,9 +6,10 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Path
 from pydantic import BaseModel, Field, StringConstraints
 
+from app.api.directory import require_directory
 from app.auth.access import require_admin
 from src.audit_helpers import log_safe
-from src.repositories import RequiresPostgresBackend, directory_repo, use_pg, users_repo
+from src.repositories import directory_repo, users_repo
 from src.user_identity import normalize_email
 
 router = APIRouter(prefix="/api/admin/directory", tags=["admin-directory"])
@@ -16,11 +17,6 @@ router = APIRouter(prefix="/api/admin/directory", tags=["admin-directory"])
 RESOURCE = "directory"
 
 _MAX_ROWS = 100_000
-
-
-def _directory_pg_gate() -> None:
-    if not use_pg():
-        raise RequiresPostgresBackend("directory")
 
 
 class DirectoryRowIn(BaseModel):
@@ -123,9 +119,9 @@ def replace_directory_source(
         description="Name of the directory the rows come from, such as `hr` or `workspace`."
     ),
     user: dict = Depends(require_admin),
-    _pg: None = Depends(_directory_pg_gate),
+    _gate: None = Depends(require_directory),
 ) -> DirectoryImportResult:
-    """Replace what `source` knows about people with `rows`: each person's unit, the path of units above it (whose last entry must be the unit itself, else `422 directory_rows_inconsistent` names the rows), their manager's email and their title. Every row is stored, keyed by email, whether or not that person has an account yet; `unmatched_emails` lists the ones without an account today, so you can tell how much of the import is visible. A person appears once across all sources: the latest import that names them wins. Which unit the Activity center groups people by is decided by the `instance.activity_leaderboard_teams` setting, not by whether an import exists."""
+    """Replace what `source` knows about people with `rows`: each person's unit, the path of units above it (whose last entry must be the unit itself, else `422 directory_rows_inconsistent` names the rows), their manager's email and their title. Every row is stored, keyed by email, whether or not that person has an account yet; `unmatched_emails` lists the ones without an account today, so you can tell how much of the import is visible. A person appears once across all sources: the latest import that names them wins. Which unit the Activity center groups people by is decided by the `instance.activity_leaderboard_teams` setting, not by whether an import exists. While the directory is switched off on the instance it answers `409 directory_disabled`."""
     rows = _normalized_rows(body.rows)
     accounts = _account_emails()
     unmatched = sorted(r["email"] for r in rows if r["email"] not in accounts)
@@ -154,9 +150,9 @@ def replace_directory_source(
 @router.get("/sources", response_model=DirectorySources)
 def list_directory_sources(
     user: dict = Depends(require_admin),
-    _pg: None = Depends(_directory_pg_gate),
+    _gate: None = Depends(require_directory),
 ) -> DirectorySources:
-    """The sources the directory was imported from, one row each: when the source produced its rows, when they were imported, how many people it holds now and how many of them have an account today (counted at read time, so a person who signed in after the import counts as visible)."""
+    """The sources the directory was imported from, one row each: when the source produced its rows, when they were imported, how many people it holds now and how many of them have an account today (counted at read time, so a person who signed in after the import counts as visible). While the directory is switched off on the instance it answers `409 directory_disabled`."""
     sources = [DirectorySource(**row) for row in _sources_with_current_counts()]
     log_safe(user_id=user.get("id"), action="directory.sources_read", resource=RESOURCE)
     return DirectorySources(sources=sources)
