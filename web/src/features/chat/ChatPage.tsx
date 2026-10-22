@@ -11,6 +11,7 @@ import { chatApi, errorStatus } from './api'
 import { Composer } from './Composer'
 import { createJourneys } from './journeys'
 import { RenameTopicDialog } from './RenameTopicDialog'
+import { SessionFilesPanel } from './SessionFilesPanel'
 import { ThreadHeader, type ThreadAgent } from './ThreadHeader'
 import { ToolsNote } from './ToolsNote'
 import { copyTranscript } from './transcriptExport'
@@ -52,6 +53,7 @@ export const ChatPage = ({
   const viewport = useViewportRest()
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
   const [renaming, setRenaming] = useState(false)
+  const [filesOpen, setFilesOpen] = useState(false)
   const opened = useRef<string | null>(chatId)
   const createdHere = useRef<string | null>(null)
 
@@ -80,6 +82,14 @@ export const ChatPage = ({
   const isTopic = threadKind === 'topic'
   const threadKnown = row !== undefined || (!sessions.isPending && !topic.isPending)
   const newestFirst = threadKind === 'main' || threadKind === 'topic'
+  const rail = useQuery({
+    queryKey: ['chat', 'rail'],
+    queryFn: () => client.rail(),
+    enabled: threadKind === 'main',
+    staleTime: 60_000,
+    meta: { errorShownInline: true },
+  })
+  const personal = rail.data?.find((r) => r.session_id === chatId)?.is_personal_agent === true
   const patchTopic = useMutation({
     mutationFn: (body: { title?: string; closed?: boolean }) =>
       client.patchTopic(chatId ?? '', body),
@@ -186,8 +196,10 @@ export const ChatPage = ({
   const lastQuestion = history[history.length - 1]
   const askAgain = lastQuestion && !readOnly ? () => session.send(lastQuestion) : null
 
+  const agentId = row?.agent_id ?? topic.data?.agent_id
   const menu: OverflowMenuItem[] = chatId
     ? [
+        { label: 'Session files', onSelect: () => setFilesOpen(true) },
         {
           label: 'Copy transcript',
           onSelect: () => void copyTranscript(client, chatId, title, agent.label, newestFirst),
@@ -222,6 +234,11 @@ export const ChatPage = ({
               },
             ]
           : []),
+        ...(personal
+          ? [{ label: 'Agent settings', href: '/me/personal-agent' }]
+          : agentId && !isDefault
+            ? [{ label: 'Agent panel', href: `/agents?open=${encodeURIComponent(agentId)}` }]
+            : []),
       ]
     : []
 
@@ -320,6 +337,14 @@ export const ChatPage = ({
             paused={paused}
             history={history}
           />
+          {chatId && (
+            <SessionFilesPanel
+              client={client}
+              chatId={chatId}
+              open={filesOpen}
+              onOpenChange={setFilesOpen}
+            />
+          )}
           {renaming && (
             <RenameTopicDialog
               open
