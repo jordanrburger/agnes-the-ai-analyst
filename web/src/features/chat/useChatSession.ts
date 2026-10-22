@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
-import type { ServerFrame } from '../../api/chatFrames'
+import type { ClientFrame, ServerFrame } from '../../api/chatFrames'
 import type { ApiClient } from '../../api/client'
 import { toast } from '../../patterns/toast'
 import { browserSocket, chatApi, errorCode, errorStatus, type HistoryPage } from './api'
@@ -8,6 +8,8 @@ import {
   chatErrorCopy,
   forbiddenCopy,
   HISTORY_COPY,
+  OFFLINE_ANSWER_COPY,
+  OFFLINE_APPROVAL_COPY,
   HISTORY_RETRY_WAIT,
   refusalCopy,
   RESTORE_COPY,
@@ -89,6 +91,9 @@ export interface ChatSession {
   discard: (clientMsgId: string) => void
   stop: () => void
   prewarm: () => void
+  decide: (requestId: string, decision: 'allow' | 'deny') => void
+  answer: (requestId: string, answers: Record<string, string>) => void
+  dismissQuestion: (requestId: string) => void
 }
 
 const HISTORY_RETRY_MS = 3000
@@ -791,6 +796,47 @@ export const useChatSession = ({
 
   const stop = useCallback(() => stream.stop(), [stream])
 
+  const sendDecisionFrame = useCallback(
+    (requestId: string, frame: ClientFrame, offline: string) => {
+      if (!stream.sendFrame(frame)) {
+        setLine({ text: offline, tone: 'warn' })
+        return
+      }
+      dispatch({ type: 'decisionSending', requestId, sending: true })
+    },
+    [stream],
+  )
+
+  const decide = useCallback(
+    (requestId: string, decision: 'allow' | 'deny') =>
+      sendDecisionFrame(
+        requestId,
+        { type: 'approval_decision', request_id: requestId, decision },
+        OFFLINE_APPROVAL_COPY,
+      ),
+    [sendDecisionFrame],
+  )
+
+  const answer = useCallback(
+    (requestId: string, answers: Record<string, string>) =>
+      sendDecisionFrame(
+        requestId,
+        { type: 'question_answer', request_id: requestId, answers },
+        OFFLINE_ANSWER_COPY,
+      ),
+    [sendDecisionFrame],
+  )
+
+  const dismissQuestion = useCallback(
+    (requestId: string) =>
+      sendDecisionFrame(
+        requestId,
+        { type: 'question_answer', request_id: requestId, dismissed: true },
+        OFFLINE_ANSWER_COPY,
+      ),
+    [sendDecisionFrame],
+  )
+
   const prewarm = useCallback(() => {
     const id = live.current.chatId
     if (!id || live.current.state.readOnly) return
@@ -824,5 +870,8 @@ export const useChatSession = ({
     discard,
     stop,
     prewarm,
+    decide,
+    answer,
+    dismissQuestion,
   }
 }

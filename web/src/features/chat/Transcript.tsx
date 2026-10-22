@@ -3,10 +3,12 @@ import { useLayoutEffect, useRef } from 'react'
 import { activityLabel } from './activityLabel'
 import type { SendFeedback } from './AnswerFooter'
 import { AssistantMessage, type AssistantIdentity } from './AssistantMessage'
+import type { DecisionHandlers } from './DecisionView'
 import type { ChatNotice, TranscriptItem, TranscriptState } from './model'
 import { NoticeRow } from './NoticeRow'
 import { useProgressive } from './useProgressive'
 import { useStickToBottom } from './useStickToBottom'
+import { waitingOn } from './waitingOn'
 import { UserMessage, type Viewer } from './UserMessage'
 
 const OLDER_TRIGGER_PX = 160
@@ -26,6 +28,7 @@ export interface TranscriptProps {
   onContinue: (() => void) | null
   onFeedback: SendFeedback
   onAskAgain: (() => void) | null
+  decisionHandlers: DecisionHandlers
 }
 
 const isAnswering = (state: TranscriptState) => {
@@ -64,11 +67,12 @@ export const Transcript = ({
   onContinue,
   onFeedback,
   onAskAgain,
+  decisionHandlers,
 }: TranscriptProps) => {
   const sent = state.items.filter((i) => i.kind === 'message' && i.message.role === 'user').length
   const { ref, atBottom, onScroll, jump } = useStickToBottom(state, sent)
   const { hidden, flush } = useProgressive(state.items.length, chatKey)
-  const thinking = state.turnInFlight && !isAnswering(state)
+  const thinking = state.turnInFlight && !isAnswering(state) && waitingOn(state) === null
   const shown = state.items.slice(hidden)
   const lastUser = lastIndexOf(state.items, 'user')
   const lastAnswer = lastIndexOf(state.items, 'assistant')
@@ -141,6 +145,8 @@ export const Transcript = ({
                 identity={identity}
                 onFeedback={onFeedback}
                 onAskAgain={index === lastAnswer && onAskAgain ? onAskAgain : undefined}
+                decisions={state.decisions}
+                decisionHandlers={decisionHandlers}
               />
             )
           })}

@@ -1,12 +1,31 @@
 import type { MessagePart, ToolPart } from './model'
 
 export type Segment =
-  { kind: 'text'; key: string; text: string } | { kind: 'steps'; key: string; parts: ToolPart[] }
+  | { kind: 'text'; key: string; text: string }
+  | { kind: 'steps'; key: string; parts: ToolPart[] }
+  | { kind: 'decision'; key: string; requestId: string }
+
+const bareTool = (tool: string) => tool.split('__').pop() ?? tool
+
+const SILENT_TOOLS: ReadonlySet<string> = new Set([
+  'AskUserQuestion',
+  'remember',
+  'remember_standing_instruction',
+])
+
+export const isSilentTool = (tool: string) => SILENT_TOOLS.has(bareTool(tool))
 
 export const segmentsOf = (parts: readonly MessagePart[]): Segment[] =>
   parts.reduce<Segment[]>((out, part, index) => {
     const last = out[out.length - 1]
+    if (part.type === 'decision') {
+      return [
+        ...out,
+        { kind: 'decision', key: `decision-${part.requestId}`, requestId: part.requestId },
+      ]
+    }
     if (part.type === 'tool') {
+      if (isSilentTool(part.tool)) return out
       if (last?.kind === 'steps')
         return [...out.slice(0, -1), { ...last, parts: [...last.parts, part] }]
       return [...out, { kind: 'steps', key: `steps-${index}`, parts: [part] }]

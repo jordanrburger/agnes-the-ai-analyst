@@ -520,6 +520,17 @@ export const createChatStream = (deps: StreamDeps) => {
     return [...ids].slice(0, 8)
   }
 
+  const sendFrame = (frame: ClientFrame): boolean => {
+    const current = live
+    if (!current || !current.socket.isOpen()) return false
+    try {
+      current.socket.send(encodeClientFrame(frame))
+      return true
+    } catch {
+      return false
+    }
+  }
+
   const cancelOverHttp = (id: string) => {
     deps.cancelTurns(id, stopTargets(id)).then(
       (response) => {
@@ -576,6 +587,7 @@ export const createChatStream = (deps: StreamDeps) => {
     stop,
     close,
     noteStops,
+    sendFrame,
     isLive: () => live !== null && live.socket.isOpen(),
     pendingCount: () => pending.size,
     lastSeq: () => lastSeq,

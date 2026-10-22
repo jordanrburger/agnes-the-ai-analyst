@@ -159,6 +159,9 @@ export const NO_CHAT_ACCESS_COPY =
 export const AGENT_ACCESS_COPY =
   'You no longer have access to this agent, so it cannot answer here.'
 export const PAUSED_PLACEHOLDER = 'This agent is paused'
+export const OFFLINE_APPROVAL_COPY =
+  'Not connected — reconnecting. Try the approval again in a moment.'
+export const OFFLINE_ANSWER_COPY = 'Not connected — reconnecting. Try answering again in a moment.'
 export const HISTORY_RETRY_WAIT = 'Earlier messages will load when this answer finishes.'
 
 export const RESTORE_COPY = {

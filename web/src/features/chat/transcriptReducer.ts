@@ -1,5 +1,7 @@
 import type {
+  ApprovalRequestFrame,
   AssistantMessageFrame,
+  QuestionRequestFrame,
   ErrorFrame,
   JsonValue,
   ServerFrame,
@@ -16,8 +18,11 @@ import {
   isReadOnlyKind,
 } from './errorCopy'
 import type {
+  ApprovalDecision,
   ChatMessage,
   ChatNotice,
+  DecisionCard,
+  QuestionSpec,
   HistoryMessage,
   MessagePart,
   ToolPart,
@@ -42,6 +47,7 @@ export type TranscriptAction =
   | { type: 'prepend'; messages: readonly HistoryMessage[]; brand: string }
   | { type: 'restoreUnsent'; submits: readonly { clientMsgId: string; text: string }[] }
   | { type: 'dropNotice'; id: string }
+  | { type: 'decisionSending'; requestId: string; sending: boolean }
 
 type HistoryPart = NonNullable<HistoryMessage['parts']>[number]
 type FramePart = NonNullable<AssistantMessageFrame['parts']>[number]
@@ -60,6 +66,18 @@ const toolState = (
       ? 'output-available'
       : 'input-available'
 
+const APPROVAL_DECISIONS: readonly ApprovalDecision[] = [
+  'allow',
+  'allow_session',
+  'deny',
+  'timeout',
+  'cancelled',
+  'unattended',
+]
+
+const asApproval = (value: string | null | undefined): ApprovalDecision | undefined =>
+  APPROVAL_DECISIONS.find((d) => d === value)
+
 const fromStoredPart = (part: HistoryPart | FramePart): MessagePart =>
   part.type === 'text'
     ? { type: 'text', text: part.text }
@@ -70,6 +88,7 @@ const fromStoredPart = (part: HistoryPart | FramePart): MessagePart =>
         state: toolState(part.state, part.is_error, part.result),
         args: part.args ?? {},
         result: part.result,
+        approval: asApproval(part.approval),
       }
 
 const fromStoredCall = (call: StoredToolCall, key: string): ToolPart => ({
@@ -221,6 +240,7 @@ const onToolCall = (state: TranscriptState, frame: ToolCallFrame, now: number) =
               tool_use_id: id,
               state: 'input-available',
               args: frame.args,
+              approval: asApproval(frame.approval),
               startedAt: now,
             },
           ],
@@ -236,25 +256,169 @@ const settleTool = (part: ToolPart, frame: ToolResultFrame, now: number): ToolPa
 })
 
 const onToolResult = (state: TranscriptState, frame: ToolResultFrame, now: number) => {
-  const index = openAssistantIndex(state.items)
   const id = frame.tool_use_id
-  const item = state.items[index]
-  if (!id || item?.kind !== 'message') return state.items
-  const known = item.message.parts.some((p) => p.type === 'tool' && p.tool_use_id === id)
-  if (!known) return state.items
-  return withOpenAssistant(state, seedFor(state, frame, now), (message) => ({
-    ...message,
-    parts: message.parts.map((p) =>
-      p.type === 'tool' && p.tool_use_id === id ? settleTool(p, frame, now) : p,
-    ),
-  }))
+  if (!id) return state.items
+  return mapMessages(
+    state.items,
+    (m) => m.streaming === true && m.parts.some((p) => p.type === 'tool' && p.tool_use_id === id),
+    (m) => ({
+      ...m,
+      parts: m.parts.map((p) =>
+        p.type === 'tool' && p.tool_use_id === id ? settleTool(p, frame, now) : p,
+      ),
+    }),
+  )
 }
+
+const withToolApproval = (
+  items: readonly TranscriptItem[],
+  toolUseId: string | undefined,
+  approval: ToolPart['approval'],
+) =>
+  toolUseId
+    ? mapMessages(
+        items,
+        (m) => m.parts.some((p) => p.type === 'tool' && p.tool_use_id === toolUseId),
+        (m) => ({
+          ...m,
+          parts: m.parts.map((p) =>
+            p.type === 'tool' && p.tool_use_id === toolUseId ? { ...p, approval } : p,
+          ),
+        }),
+      )
+    : [...items]
+
+const insertDecision = (parts: readonly MessagePart[], requestId: string, toolUseId?: string) => {
+  const at = toolUseId
+    ? parts.findIndex((p) => p.type === 'tool' && p.tool_use_id === toolUseId)
+    : -1
+  const part: MessagePart = { type: 'decision', requestId }
+  return at === -1 ? [...parts, part] : [...parts.slice(0, at + 1), part, ...parts.slice(at + 1)]
+}
+
+const decisionHost = (state: TranscriptState, toolUseId: string | undefined) =>
+  toolUseId
+    ? state.items.findIndex(
+        (i) =>
+          i.kind === 'message' &&
+          i.message.parts.some((p) => p.type === 'tool' && p.tool_use_id === toolUseId),
+      )
+    : -1
+
+const addDecision = (
+  state: TranscriptState,
+  card: DecisionCard,
+  frame: { id?: string | null; turn_id?: string | null },
+  now: number,
+): TranscriptState => {
+  if (state.decisions[card.requestId]) return state
+  const toolUseId = card.kind === 'approval' ? card.toolUseId : undefined
+  const host = decisionHost(state, toolUseId)
+  const placed =
+    host === -1
+      ? withOpenAssistant(state, seedFor(state, frame, now), (m) => ({
+          ...m,
+          parts: insertDecision(m.parts, card.requestId),
+        }))
+      : state.items.map((item, i) =>
+          i === host && item.kind === 'message'
+            ? messageItem({
+                ...item.message,
+                parts: insertDecision(item.message.parts, card.requestId, toolUseId),
+              })
+            : item,
+        )
+  return {
+    ...state,
+    turnInFlight: true,
+    activity: null,
+    decisions: { ...state.decisions, [card.requestId]: card },
+    items: card.kind === 'approval' ? withToolApproval(placed, toolUseId, 'waiting') : placed,
+  }
+}
+
+const approvalCard = (frame: ApprovalRequestFrame): DecisionCard => ({
+  kind: 'approval',
+  requestId: frame.request_id,
+  tool: frame.tool === 'tool' ? '' : frame.tool,
+  command: frame.command,
+  plan: frame.plan ?? '',
+  preview: frame.preview ?? undefined,
+  toolUseId: frame.tool_use_id ?? undefined,
+  decision: null,
+  sending: false,
+})
+
+const questionSpecs = (frame: QuestionRequestFrame): QuestionSpec[] =>
+  frame.questions.flatMap((q) =>
+    q.question
+      ? [
+          {
+            question: q.question,
+            header: q.header ?? undefined,
+            multiSelect: q.multiSelect === true,
+            options: (q.options ?? []).flatMap((o) =>
+              o.label
+                ? [
+                    {
+                      label: o.label,
+                      description: o.description ?? undefined,
+                      preview: typeof o.preview === 'string' && o.preview ? o.preview : undefined,
+                    },
+                  ]
+                : [],
+            ),
+          },
+        ]
+      : [],
+  )
+
+const settleDecision = (
+  state: TranscriptState,
+  requestId: string,
+  change: (card: DecisionCard) => DecisionCard,
+): TranscriptState => {
+  const card = state.decisions[requestId]
+  return card ? { ...state, decisions: { ...state.decisions, [requestId]: change(card) } } : state
+}
+
+const cancelOpenDecisions = (state: TranscriptState): TranscriptState => {
+  const open = Object.values(state.decisions).filter((c) => c.decision === null)
+  if (open.length === 0) return state
+  const decisions = { ...state.decisions }
+  let items = state.items
+  for (const card of open) {
+    decisions[card.requestId] = { ...card, decision: 'cancelled', sending: false }
+    if (card.kind === 'approval') items = withToolApproval(items, card.toolUseId, 'cancelled')
+  }
+  return { ...state, decisions, items }
+}
+
+const keepDecisions = (fresh: MessagePart[], live: readonly MessagePart[]): MessagePart[] =>
+  live.reduce<MessagePart[]>((out, part, index) => {
+    if (part.type !== 'decision') return out
+    if (out.some((p) => p.type === 'decision' && p.requestId === part.requestId)) return out
+    const anchor = live
+      .slice(0, index)
+      .reverse()
+      .find((p) => p.type === 'tool')
+    return insertDecision(
+      out,
+      part.requestId,
+      anchor?.type === 'tool' ? anchor.tool_use_id : undefined,
+    )
+  }, fresh)
 
 const keepTiming = (fresh: MessagePart, live: readonly MessagePart[]): MessagePart => {
   if (fresh.type !== 'tool') return fresh
   const match = live.find((p) => p.type === 'tool' && p.tool_use_id === fresh.tool_use_id)
   return match?.type === 'tool'
-    ? { ...fresh, startedAt: match.startedAt, endedAt: match.endedAt }
+    ? {
+        ...fresh,
+        startedAt: match.startedAt,
+        endedAt: match.endedAt,
+        approval: fresh.approval ?? match.approval,
+      }
     : fresh
 }
 
@@ -272,7 +436,10 @@ const finalise = (message: ChatMessage, frame: AssistantMessageFrame): ChatMessa
   const hasText = message.parts.some((p) => p.type === 'text' && p.text.trim() !== '')
   const parts =
     stored.length > 0
-      ? stored.map((p) => keepTiming(p, message.parts))
+      ? keepDecisions(
+          stored.map((p) => keepTiming(p, message.parts)),
+          message.parts,
+        )
       : hasText || !frame.content
         ? message.parts
         : appendText(message.parts, frame.content)
@@ -429,12 +596,71 @@ const onFrame = (
           }),
         ],
       }
-    case 'done':
-      return endTurn(state, closeOpenAssistant(state.items))
+    case 'done': {
+      const closed = cancelOpenDecisions(state)
+      return endTurn(closed, closeOpenAssistant(closed.items))
+    }
+    case 'approval_request':
+      return addDecision(state, approvalCard(frame), frame, now)
+    case 'approval_resolved': {
+      const decision = asApproval(frame.decision) ?? 'cancelled'
+      const settled = settleDecision(state, frame.request_id, (card) =>
+        card.kind === 'approval' ? { ...card, decision, sending: false } : card,
+      )
+      const card = settled.decisions[frame.request_id]
+      const toolUseId =
+        frame.tool_use_id ?? (card?.kind === 'approval' ? card.toolUseId : undefined)
+      return { ...settled, items: withToolApproval(settled.items, toolUseId, decision) }
+    }
+    case 'question_request': {
+      const questions = questionSpecs(frame)
+      if (questions.length === 0) return state
+      return addDecision(
+        state,
+        {
+          kind: 'question',
+          requestId: frame.request_id,
+          questions,
+          decision: null,
+          answers: {},
+          sending: false,
+        },
+        frame,
+        now,
+      )
+    }
+    case 'question_resolved':
+      return settleDecision(state, frame.request_id, (card) =>
+        card.kind === 'question'
+          ? {
+              ...card,
+              decision: frame.decision,
+              answers: frame.decision === 'answered' ? (frame.answers ?? {}) : {},
+              sending: false,
+            }
+          : card,
+      )
+    case 'question_answer_refused': {
+      const reopened = settleDecision(state, frame.request_id, (card) => ({
+        ...card,
+        sending: false,
+      }))
+      return {
+        ...reopened,
+        items: [
+          ...reopened.items,
+          noticeItem({
+            id: `refused-${frame.request_id}-${now}`,
+            tone: chatErrorTone('', frame.reason),
+            text: chatErrorCopy(brand, '', frame.reason),
+          }),
+        ],
+      }
+    }
     case 'cancelled':
       return endTurn(
-        state,
-        notice(state, {
+        cancelOpenDecisions(state),
+        notice(cancelOpenDecisions(state), {
           id: `notice-${frame.id ?? frame.seq ?? now}`,
           tone: 'info',
           text: 'This answer was stopped.',
@@ -659,6 +885,11 @@ export const transcriptReducer = (
         ],
       }
     }
+    case 'decisionSending':
+      return settleDecision(state, action.requestId, (card) => ({
+        ...card,
+        sending: action.sending,
+      }))
     case 'dropNotice':
       return {
         ...state,

@@ -14,12 +14,20 @@ export interface ComposerProps {
   busy: boolean
   readOnly: boolean
   paused: boolean
+  waitingOn: 'approval' | 'question' | null
   history: string[]
 }
 
-const placeholderFor = (readOnly: boolean, paused: boolean) => {
+const placeholderFor = (
+  readOnly: boolean,
+  paused: boolean,
+  waitingOn: ComposerProps['waitingOn'],
+) => {
   if (readOnly) return 'This conversation is read-only'
-  return paused ? PAUSED_PLACEHOLDER : 'Ask a question…'
+  if (paused) return PAUSED_PLACEHOLDER
+  if (waitingOn === 'question') return 'Pick an answer above…'
+  if (waitingOn === 'approval') return 'Pick an option above…'
+  return 'Ask a question…'
 }
 
 export const Composer = ({
@@ -34,6 +42,7 @@ export const Composer = ({
   busy,
   readOnly,
   paused,
+  waitingOn,
   history,
 }: ComposerProps) => (
   <div
@@ -59,7 +68,7 @@ export const Composer = ({
       blurOnEscape
       canSubmitEmpty={false}
       history={history}
-      placeholder={placeholderFor(readOnly, paused)}
+      placeholder={placeholderFor(readOnly, paused, waitingOn)}
       aria-label="Message"
       autoFocus
     />

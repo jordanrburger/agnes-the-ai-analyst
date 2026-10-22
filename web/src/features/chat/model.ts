@@ -21,11 +21,58 @@ export interface ToolPart {
   state: ToolState
   args: Record<string, JsonValue>
   result?: JsonValue
+  approval?: ApprovalDecision | 'waiting'
   startedAt?: number
   endedAt?: number
 }
 
-export type MessagePart = TextPart | ToolPart
+export interface DecisionPart {
+  type: 'decision'
+  requestId: string
+}
+
+export type MessagePart = TextPart | ToolPart | DecisionPart
+
+export type ApprovalDecision =
+  'allow' | 'allow_session' | 'deny' | 'timeout' | 'cancelled' | 'unattended'
+
+export type QuestionDecision = 'answered' | 'dismissed' | 'timeout' | 'unattended' | 'cancelled'
+
+export interface QuestionChoice {
+  label: string
+  description?: string
+  preview?: string
+}
+
+export interface QuestionSpec {
+  question: string
+  header?: string
+  multiSelect: boolean
+  options: QuestionChoice[]
+}
+
+export interface ApprovalCard {
+  kind: 'approval'
+  requestId: string
+  tool: string
+  command: string
+  plan: string
+  preview: JsonValue | undefined
+  toolUseId?: string
+  decision: ApprovalDecision | null
+  sending: boolean
+}
+
+export interface QuestionCard {
+  kind: 'question'
+  requestId: string
+  questions: QuestionSpec[]
+  decision: QuestionDecision | null
+  answers: Record<string, string>
+  sending: boolean
+}
+
+export type DecisionCard = ApprovalCard | QuestionCard
 
 export type DeliveryStatus = 'sending' | 'failed'
 
@@ -67,6 +114,7 @@ export interface TranscriptState {
   activity: Activity | null
   title: string | null
   readOnly: boolean
+  decisions: Readonly<Record<string, DecisionCard>>
 }
 
 export const emptyTranscript: TranscriptState = {
@@ -75,4 +123,5 @@ export const emptyTranscript: TranscriptState = {
   activity: null,
   title: null,
   readOnly: false,
+  decisions: {},
 }

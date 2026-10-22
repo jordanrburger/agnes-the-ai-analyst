@@ -22,6 +22,7 @@ import { useComposerDraft } from './useComposerDraft'
 import { useComposerShortcuts } from './useComposerShortcuts'
 import { useIdlePrefetch } from './useIdlePrefetch'
 import { useViewportRest } from './useViewportRest'
+import { waitingOn } from './waitingOn'
 
 export interface ChatPageProps {
   api: ApiClient
@@ -324,6 +325,12 @@ export const ChatPage = ({
             onContinue={readOnly ? null : () => session.send('continue')}
             onFeedback={feedback}
             onAskAgain={askAgain}
+            decisionHandlers={{
+              brand,
+              onApproval: session.decide,
+              onAnswer: session.answer,
+              onDismiss: session.dismissQuestion,
+            }}
           />
           {session.line && (
             <div className="tw:mx-auto tw:w-full tw:max-w-4xl tw:px-4 tw:pb-2">
@@ -342,6 +349,7 @@ export const ChatPage = ({
             busy={busy}
             readOnly={readOnly}
             paused={paused}
+            waitingOn={waitingOn(session.state)}
             history={history}
           />
           {chatId && (

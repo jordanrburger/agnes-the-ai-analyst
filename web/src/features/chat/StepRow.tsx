@@ -1,5 +1,6 @@
 import { InlineStepLabel } from '@keboola/design'
 import { AppLink } from '../../patterns/AppLink'
+import { STEP_APPROVAL } from './approvalView'
 import type { ToolPart } from './model'
 import { hasStepDetail, StepDetail } from './StepDetail'
 import { stepLabels } from './stepLabels'
@@ -10,7 +11,8 @@ export const StepRow = ({ part, live, now }: { part: ToolPart; live: boolean; no
   const labels = stepLabels(part.tool, part.args)
   const variant = stepVariant(part, live)
   const failure = variant === 'error' ? errorLine(part.result) : ''
-  const meta = [stepMeta(part, live, now), failure].filter(Boolean).join(' · ')
+  const approval = part.approval ? STEP_APPROVAL[part.approval] : ''
+  const meta = [stepMeta(part, live, now), approval, failure].filter(Boolean).join(' · ')
   const label = variant === 'processing' ? labels.present : labels.past
   return (
     <InlineStepLabel

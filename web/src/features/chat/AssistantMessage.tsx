@@ -2,7 +2,8 @@ import { MessageBubble } from '@keboola/design'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { AnswerFooter, type SendFeedback } from './AnswerFooter'
 import { AnswerMarkdown } from './AnswerMarkdown'
-import type { ChatMessage } from './model'
+import { DecisionView, type DecisionHandlers } from './DecisionView'
+import type { ChatMessage, DecisionCard } from './model'
 import { messageText, segmentsOf } from './segments'
 import { StepRun } from './StepRun'
 import { stripTrailerFences } from './trailerFences'
@@ -19,11 +20,15 @@ export const AssistantMessage = ({
   identity,
   onFeedback,
   onAskAgain,
+  decisions,
+  decisionHandlers,
 }: {
   message: ChatMessage
   identity: AssistantIdentity
   onFeedback: SendFeedback
   onAskAgain: (() => void) | undefined
+  decisions: Readonly<Record<string, DecisionCard>>
+  decisionHandlers: DecisionHandlers
 }) => {
   const live = message.streaming === true
   const segments = segmentsOf(message.parts)
@@ -54,8 +59,14 @@ export const AssistantMessage = ({
       }
     >
       <div className="tw:flex tw:flex-col tw:gap-3">
-        {segments.map((segment, index) =>
-          segment.kind === 'steps' ? (
+        {segments.map((segment, index) => {
+          if (segment.kind === 'decision') {
+            const card = decisions[segment.requestId]
+            return card ? (
+              <DecisionView key={segment.key} card={card} handlers={decisionHandlers} />
+            ) : null
+          }
+          return segment.kind === 'steps' ? (
             <StepRun
               key={segment.key}
               parts={segment.parts}
@@ -68,8 +79,8 @@ export const AssistantMessage = ({
               text={segment.text}
               streaming={live && index === segments.length - 1}
             />
-          ),
-        )}
+          )
+        })}
       </div>
     </MessageBubble>
   )
