@@ -89,10 +89,10 @@ def test_pending_code_verify_consumes(misc_engine):
 
     repo = PendingCodePgRepository(misc_engine)
     repo.create_code("ABCDEF", 12345)
-    row = repo.verify_code("ABCDEF")
+    row = repo.verify_code("ABCDEF", 600)
     assert row["chat_id"] == 12345
     # Second verify returns None — code is consumed
-    assert repo.verify_code("ABCDEF") is None
+    assert repo.verify_code("ABCDEF", 600) is None
 
 
 def test_script_deploy_and_atomic_claim(misc_engine):

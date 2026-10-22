@@ -5,7 +5,7 @@ Mirrors ``src/repositories/notifications.py`` — three repositories over
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 import sqlalchemy as sa
@@ -50,35 +50,52 @@ class TelegramPgRepository:
             rows = conn.execute(sa.text("SELECT * FROM telegram_links")).mappings().all()
         return [dict(r) for r in rows]
 
+    def get_by_chat_id(self, chat_id: int) -> Optional[Dict[str, Any]]:
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                sa.text(
+                    "SELECT * FROM telegram_links WHERE chat_id = :c "
+                    "ORDER BY linked_at DESC LIMIT 1"
+                ),
+                {"c": chat_id},
+            ).mappings().first()
+        return dict(row) if row else None
+
 
 class PendingCodePgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
 
-    def create_code(self, code: str, chat_id: int) -> None:
+    def create_code(self, code: str, chat_id: int) -> bool:
         now = datetime.now(timezone.utc)
         with self._engine.begin() as conn:
             conn.execute(
+                sa.text("DELETE FROM pending_codes WHERE chat_id = :ci"),
+                {"ci": chat_id},
+            )
+            inserted = conn.execute(
                 sa.text(
-                    "INSERT INTO pending_codes (code, chat_id, created_at) VALUES (:c, :ci, :now)"
+                    "INSERT INTO pending_codes (code, chat_id, created_at) VALUES (:c, :ci, :now) "
+                    "ON CONFLICT (code) DO NOTHING RETURNING code"
                 ),
                 {"c": code, "ci": chat_id, "now": now},
-            )
+            ).first()
+        return inserted is not None
 
-    def verify_code(self, code: str) -> Optional[Dict[str, Any]]:
+    def verify_code(self, code: str, ttl_seconds: int) -> Optional[Dict[str, Any]]:
+        cutoff = datetime.now(timezone.utc) - timedelta(seconds=ttl_seconds)
         with self._engine.begin() as conn:
             row = conn.execute(
-                sa.text("SELECT * FROM pending_codes WHERE code = :c"),
+                sa.text("DELETE FROM pending_codes WHERE code = :c RETURNING *"),
                 {"c": code},
             ).mappings().first()
-            if not row:
-                return None
-            d = dict(row)
             conn.execute(
-                sa.text("DELETE FROM pending_codes WHERE code = :c"),
-                {"c": code},
+                sa.text("DELETE FROM pending_codes WHERE created_at < :cutoff"),
+                {"cutoff": cutoff},
             )
-        return d
+        if not row or row["created_at"] < cutoff:
+            return None
+        return dict(row)
 
 
 class ScriptPgRepository:

@@ -1150,12 +1150,12 @@ async function showNotifyNudge() {
         method: "POST",
         body: JSON.stringify({ code }),
       });
-    } catch (_) {
-      // The endpoint's only failure for a well-formed request is an invalid or
-      // expired code (400) — say that rather than surfacing a status number.
+    } catch (err) {
       verifyBtn.disabled = false;
       verifyBtn.textContent = "Verify";
-      errEl.textContent = "That code didn't work — it may have expired. Send /start again for a fresh one.";
+      errEl.textContent = String(err && err.message).endsWith("→ 429")
+        ? "Too many wrong codes. Wait a few minutes, then try again."
+        : "That code didn't work — it may have expired. Send /start again for a fresh one.";
       errEl.hidden = false;
       return;
     }

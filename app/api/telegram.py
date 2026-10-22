@@ -7,11 +7,9 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from app.auth.dependencies import _get_db, get_current_user
+from services.telegram_bot.storage import PairingThrottled, redeem_verification_code
 from src.audit_helpers import log_safe
-from src.repositories import (
-    notifications_pending_code_repo,
-    notifications_telegram_repo,
-)
+from src.repositories import notifications_telegram_repo
 
 router = APIRouter(prefix="/api/telegram", tags=["telegram"])
 
@@ -42,15 +40,20 @@ def telegram_verify(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Verify a code to link Telegram account."""
-    code_repo = notifications_pending_code_repo()
-    code_data = code_repo.verify_code(request.code)
-    if not code_data:
+    try:
+        chat_id = redeem_verification_code(user["id"], request.code)
+    except PairingThrottled:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many failed code attempts; wait a few minutes and try again",
+        )
+    if chat_id is None:
         raise HTTPException(status_code=400, detail="Invalid or expired code")
 
     tg_repo = notifications_telegram_repo()
-    tg_repo.link_user(user["id"], chat_id=code_data["chat_id"])
-    log_safe(user_id=user["id"], action="telegram.bind", params={"chat_id": code_data["chat_id"]})
-    return {"status": "linked", "chat_id": code_data["chat_id"]}
+    tg_repo.link_user(user["id"], chat_id=chat_id)
+    log_safe(user_id=user["id"], action="telegram.bind", params={"chat_id": chat_id})
+    return {"status": "linked", "chat_id": chat_id}
 
 
 @router.post("/unlink", response_model=TelegramUnlinkResponse)

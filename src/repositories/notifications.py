@@ -1,6 +1,6 @@
 """Repositories for Telegram links, pending codes, and script registry."""
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Optional, List, Dict
 
 import duckdb
@@ -38,27 +38,43 @@ class TelegramRepository:
         columns = [desc[0] for desc in self.conn.description]
         return [dict(zip(columns, row)) for row in results]
 
+    def get_by_chat_id(self, chat_id: int) -> Optional[Dict[str, Any]]:
+        result = self.conn.execute(
+            "SELECT * FROM telegram_links WHERE chat_id = ? ORDER BY linked_at DESC LIMIT 1",
+            [chat_id],
+        ).fetchone()
+        if not result:
+            return None
+        columns = [desc[0] for desc in self.conn.description]
+        return dict(zip(columns, result))
+
 
 class PendingCodeRepository:
     def __init__(self, conn: duckdb.DuckDBPyConnection):
         self.conn = conn
 
-    def create_code(self, code: str, chat_id: int) -> None:
-        now = datetime.now(timezone.utc)
-        self.conn.execute(
-            "INSERT INTO pending_codes (code, chat_id, created_at) VALUES (?, ?, ?)",
+    def create_code(self, code: str, chat_id: int) -> bool:
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        self.conn.execute("DELETE FROM pending_codes WHERE chat_id = ?", [chat_id])
+        inserted = self.conn.execute(
+            "INSERT INTO pending_codes (code, chat_id, created_at) VALUES (?, ?, ?) "
+            "ON CONFLICT (code) DO NOTHING RETURNING code",
             [code, chat_id, now],
-        )
-
-    def verify_code(self, code: str) -> Optional[Dict[str, Any]]:
-        result = self.conn.execute(
-            "SELECT * FROM pending_codes WHERE code = ?", [code]
         ).fetchone()
+        return inserted is not None
+
+    def verify_code(self, code: str, ttl_seconds: int) -> Optional[Dict[str, Any]]:
+        cutoff = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(seconds=ttl_seconds)
+        result = self.conn.execute(
+            "DELETE FROM pending_codes WHERE code = ? RETURNING *", [code]
+        ).fetchone()
+        columns = [desc[0] for desc in self.conn.description]
+        self.conn.execute("DELETE FROM pending_codes WHERE created_at < ?", [cutoff])
         if not result:
             return None
-        columns = [desc[0] for desc in self.conn.description]
         row = dict(zip(columns, result))
-        self.conn.execute("DELETE FROM pending_codes WHERE code = ?", [code])
+        if row["created_at"] < cutoff:
+            return None
         return row
 
 

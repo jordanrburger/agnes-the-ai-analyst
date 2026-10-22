@@ -33,7 +33,7 @@ from .sender import (
     send_photo,
 )
 from .status import get_notification_status, get_script_buttons
-from .storage import create_verification_code, get_chat_id, get_username_by_chat_id
+from .storage import create_verification_code, get_chat_id, get_username_by_chat_id, username_to_email
 from .test_report import generate_test_report
 
 # Load instance branding for bot messages
@@ -60,9 +60,7 @@ logger = logging.getLogger("notify-bot")
 def _telegram_email(username: str) -> str:
     """The Agnes email this bot username maps to — same derivation /whoami
     already used, factored out so the audit writer below can share it."""
-    if _bot_domain_suffix:
-        return f"{username}@{_bot_domain_suffix}"
-    return username
+    return username_to_email(username, _bot_domain_suffix)
 
 
 def _audit_user_id(username: str) -> str:
@@ -82,7 +80,7 @@ def _audit_user_id(username: str) -> str:
 
 
 async def _cmd_start(chat_id: int) -> None:
-    username = get_username_by_chat_id(chat_id)
+    username = get_username_by_chat_id(chat_id, _bot_domain_suffix)
     if username:
         await send_message(
             chat_id,
@@ -102,13 +100,9 @@ async def _cmd_start(chat_id: int) -> None:
 
 
 async def _cmd_whoami(chat_id: int) -> None:
-    username = get_username_by_chat_id(chat_id)
+    username = get_username_by_chat_id(chat_id, _bot_domain_suffix)
     if username:
-        # Username is derived from email
-        if _bot_domain_suffix:
-            email = f"{username}@{_bot_domain_suffix}"
-        else:
-            email = username
+        email = _telegram_email(username)
         await send_message(
             chat_id,
             f"*{username}*\n{email}",
@@ -122,7 +116,7 @@ async def _cmd_whoami(chat_id: int) -> None:
 
 
 async def _cmd_status(chat_id: int) -> None:
-    username = get_username_by_chat_id(chat_id)
+    username = get_username_by_chat_id(chat_id, _bot_domain_suffix)
     if not username:
         await send_message(
             chat_id,
@@ -140,7 +134,7 @@ async def _cmd_status(chat_id: int) -> None:
 
 
 async def _cmd_test(chat_id: int) -> None:
-    username = get_username_by_chat_id(chat_id)
+    username = get_username_by_chat_id(chat_id, _bot_domain_suffix)
     if not username:
         await send_message(
             chat_id,
@@ -205,7 +199,7 @@ async def handle_message(message: dict) -> None:
     # F2d (audit-full-coverage plan, Task 6): a read event — the bot received
     # and processed a message. Only for a linked account (nothing to attribute
     # otherwise); the command name only, never any free-text the user typed.
-    linked_username = get_username_by_chat_id(chat_id)
+    linked_username = get_username_by_chat_id(chat_id, _bot_domain_suffix)
     if linked_username:
         log_safe(
             user_id=_audit_user_id(linked_username),
@@ -241,7 +235,7 @@ async def handle_callback_query(callback_query: dict) -> None:
         return
 
     script_name = data[4:]  # strip "run:"
-    username = get_username_by_chat_id(chat_id)
+    username = get_username_by_chat_id(chat_id, _bot_domain_suffix)
     if not username:
         await answer_callback_query(callback_id, "Account not linked")
         return
@@ -402,7 +396,7 @@ async def handle_send(request: web.Request) -> web.Response:
     if not username or not text:
         return web.json_response({"error": "Missing required fields: user, text"}, status=400)
 
-    chat_id = get_chat_id(username)
+    chat_id = get_chat_id(username, _bot_domain_suffix)
     if not chat_id:
         return web.json_response({"error": f"User '{username}' has no linked Telegram"}, status=404)
 
@@ -447,7 +441,7 @@ async def handle_send_photo(request: web.Request) -> web.Response:
         return web.json_response({"error": f"Photo file not found: {photo_path}"}, status=400)
     photo_path = resolved
 
-    chat_id = get_chat_id(username)
+    chat_id = get_chat_id(username, _bot_domain_suffix)
     if not chat_id:
         return web.json_response({"error": f"User '{username}' has no linked Telegram"}, status=404)
 
@@ -501,9 +495,6 @@ async def main() -> None:
     if not config.TELEGRAM_BOT_TOKEN:
         logger.error("TELEGRAM_BOT_TOKEN is not set. Exiting.")
         sys.exit(1)
-
-    # Ensure notifications directory exists
-    os.makedirs(config.NOTIFICATIONS_DIR, exist_ok=True)
 
     await start_http_server()
     await run_polling_with_lease()

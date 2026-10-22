@@ -44,7 +44,7 @@ def test_telegram_script_run_is_audited(tmp_path, monkeypatch):
     import services.telegram_bot.bot as bot
 
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    monkeypatch.setattr(bot, "get_username_by_chat_id", lambda chat_id: "alice")
+    monkeypatch.setattr(bot, "get_username_by_chat_id", lambda chat_id, domain_suffix: "alice")
     monkeypatch.setattr(bot, "run_user_script", lambda username, script_name: None)  # simulated failure
     monkeypatch.setattr(bot, "answer_callback_query", AsyncMock())
     monkeypatch.setattr(bot, "send_message", AsyncMock())
@@ -66,7 +66,7 @@ def test_telegram_script_run_success_result(tmp_path, monkeypatch):
     import services.telegram_bot.bot as bot
 
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    monkeypatch.setattr(bot, "get_username_by_chat_id", lambda chat_id: "alice")
+    monkeypatch.setattr(bot, "get_username_by_chat_id", lambda chat_id, domain_suffix: "alice")
     monkeypatch.setattr(bot, "run_user_script", lambda username, script_name: {"notify": False})
     monkeypatch.setattr(bot, "answer_callback_query", AsyncMock())
     monkeypatch.setattr(bot, "send_message", AsyncMock())
@@ -84,7 +84,7 @@ def test_telegram_message_is_audited_for_linked_user(tmp_path, monkeypatch):
     import services.telegram_bot.bot as bot
 
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    monkeypatch.setattr(bot, "get_username_by_chat_id", lambda chat_id: "alice")
+    monkeypatch.setattr(bot, "get_username_by_chat_id", lambda chat_id, domain_suffix: "alice")
     monkeypatch.setattr(bot, "send_message", AsyncMock())
     monkeypatch.setattr(bot, "send_message_with_buttons", AsyncMock())
 
@@ -101,7 +101,7 @@ def test_telegram_message_not_audited_for_unlinked_user(tmp_path, monkeypatch):
     import services.telegram_bot.bot as bot
 
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    monkeypatch.setattr(bot, "get_username_by_chat_id", lambda chat_id: None)
+    monkeypatch.setattr(bot, "get_username_by_chat_id", lambda chat_id, domain_suffix: None)
     monkeypatch.setattr(bot, "create_verification_code", lambda chat_id: "123456")
     monkeypatch.setattr(bot, "send_message", AsyncMock())
 

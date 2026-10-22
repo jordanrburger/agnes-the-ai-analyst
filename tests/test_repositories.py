@@ -180,11 +180,11 @@ class TestPendingCodeRepository:
         from src.repositories.notifications import PendingCodeRepository
         repo = PendingCodeRepository(db_conn)
         repo.create_code("ABC123", chat_id=12345)
-        code = repo.verify_code("ABC123")
+        code = repo.verify_code("ABC123", 600)
         assert code is not None
         assert code["chat_id"] == 12345
         # Code consumed
-        assert repo.verify_code("ABC123") is None
+        assert repo.verify_code("ABC123", 600) is None
 
 
 # ---- Script ----
