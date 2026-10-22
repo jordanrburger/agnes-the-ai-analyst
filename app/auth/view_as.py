@@ -279,6 +279,16 @@ def is_narrowed_subject(subject_user_id: Optional[str]) -> bool:
     return subject_user_id is None or subject_user_id == target
 
 
+def viewer_still_permitted(viewer_user_id: str, target_user_id: str, conn=None) -> bool:
+    from app.auth.super_admin import can_read_transcripts, is_protected_account, is_super_admin, super_admin_mode
+
+    if not super_admin_mode():
+        return True
+    if not can_read_transcripts(viewer_user_id, conn):
+        return False
+    return is_super_admin(viewer_user_id, conn) or not is_protected_account(target_user_id, conn)
+
+
 def local_dev_viewer_id() -> Optional[str]:
     """The id every request authenticates as under ``LOCAL_DEV_MODE``, else ``None``.
 
