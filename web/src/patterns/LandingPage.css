@@ -1876,3 +1876,12 @@
     height: 64px;
   }
 }
+
+.landing-arrange-bar__card:focus {
+  outline: none;
+}
+
+.landing-arrange-bar__card:focus-visible {
+  outline: var(--ds-focus-outline, 2px solid var(--ds-primary));
+  outline-offset: 2px;
+}

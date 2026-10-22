@@ -598,9 +598,11 @@ export function LandingArrangeBar({
   hint?: string
   children: ReactNode
 }) {
+  const card = useRef<HTMLDivElement | null>(null)
   useEffect(() => {
     const html = document.documentElement
     html.setAttribute('data-arrange-bar', '')
+    card.current?.focus({ preventScroll: true })
     return () => html.removeAttribute('data-arrange-bar')
   }, [])
   return (
@@ -608,7 +610,13 @@ export function LandingArrangeBar({
       <div className="landing-arrange-bar__clearance" aria-hidden="true" />
       {createPortal(
         <div className="landing-arrange-bar">
-          <div className="landing-arrange-bar__card" role="group" aria-label={title}>
+          <div
+            ref={card}
+            className="landing-arrange-bar__card"
+            role="group"
+            aria-label={title}
+            tabIndex={-1}
+          >
             <span className="landing-arrange-bar__text">
               <span className="landing-arrange-bar__title">{title}</span>
               {hint && <span className="landing-arrange-bar__hint">{hint}</span>}
