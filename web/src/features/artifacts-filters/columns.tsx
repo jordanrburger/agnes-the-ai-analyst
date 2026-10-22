@@ -8,13 +8,22 @@ import {
   Globe,
   Lock,
   MessageSquare,
+  Shield,
   Users,
 } from '@keboola/design/icons'
 import type { MouseEvent, ReactNode } from 'react'
 import { formatExact, formatTimestamp, KindTile, StatusMark, type Column } from '../../patterns'
 import { readableName } from '../library/ask'
 import { STATUS_WORDS } from '../../patterns/statusWords'
-import { APP, KIND_HINTS, NOT_PUBLISHED, PAGE, appStatus, isUnpublished } from './appRows'
+import {
+  APP,
+  KIND_HINTS,
+  NOT_PUBLISHED,
+  PAGE,
+  appStatus,
+  isUnpublished,
+  visibleAsAdmin,
+} from './appRows'
 import { Snippet } from './Snippet'
 import { plural } from './format'
 import { T } from './styles'
@@ -38,6 +47,7 @@ export interface RowContext {
   onSetStatus: (row: ArtifactRowData, status: 'final' | 'draft') => void
   onTrash: (row: ArtifactRowData) => void
   onRestore: (row: ArtifactRowData) => void
+  onShareApp?: (row: ArtifactRowData) => void
 }
 
 export function readerUrl(row: ArtifactRowData): string | null {
@@ -113,6 +123,15 @@ export function rowFlags(row: ArtifactRowData, me: string | null, now = new Date
       <IconFlag key="comments" tooltip={`${comments} open comment${comments === 1 ? '' : 's'}`}>
         <MessageSquare aria-hidden size={ICON} />
         {comments}
+      </IconFlag>,
+    )
+  if (row.app && visibleAsAdmin(row.app))
+    flags.push(
+      <IconFlag
+        key="admin"
+        tooltip="Visible as admin: nobody shared this app with you, you see it because you are an admin"
+      >
+        <Shield aria-hidden size={ICON} />
       </IconFlag>,
     )
   if (mine && row.has_password)
@@ -502,11 +521,15 @@ export function RowMenu({ row, ctx }: { row: ArtifactRowData; ctx: RowContext })
             <a href={ctx.detailsHref(row, 'pd-tags')}>Edit tags…</a>
           </DropdownMenu.Item>
         )}
-        {row.capabilities?.share === true && !trashed && (
-          <DropdownMenu.Item asChild>
-            <a href={ctx.detailsHref(row, 'pd-access')}>Share…</a>
-          </DropdownMenu.Item>
-        )}
+        {row.capabilities?.share === true &&
+          !trashed &&
+          (app && ctx.onShareApp ? (
+            <DropdownMenu.Item onSelect={() => ctx.onShareApp?.(row)}>Share…</DropdownMenu.Item>
+          ) : (
+            <DropdownMenu.Item asChild>
+              <a href={ctx.detailsHref(row, 'pd-access')}>Share…</a>
+            </DropdownMenu.Item>
+          ))}
         {canEdit && !trashed && (
           <>
             <DropdownMenu.Separator />

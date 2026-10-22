@@ -1,4 +1,5 @@
 import type { StatusTone } from '../../patterns/statusWords'
+import { plainDescription } from '../data-apps-index/columns'
 import type { DataAppRow } from '../data-apps-index/types'
 import type { Place, Sort } from './state'
 import type { ArtifactRowData } from './types'
@@ -7,6 +8,10 @@ export const PAGE = 'Page'
 export const APP = 'App'
 export const KINDS = [PAGE, APP] as const
 export const NOT_PUBLISHED = 'Not published yet'
+export const HOSTED = 'Hosted'
+export const LINKED = 'Linked'
+export const HOSTING = [HOSTED, LINKED] as const
+export const APP_STATES = ['Running', 'Sleeping', 'Publishing', 'Stopped', 'Failed', NOT_PUBLISHED]
 export const KIND_HINTS = {
   [PAGE]: 'Page: something to read, comment on and present.',
   [APP]: 'App: a tool you use, like a planner, form or explorer.',
@@ -33,6 +38,25 @@ export function isUnpublished(app: AppLike): boolean {
   return app.kind !== 'linked' && app.state === 'created'
 }
 
+export function hostingOf(app: Pick<DataAppRow, 'kind'>): typeof HOSTED | typeof LINKED {
+  return app.kind === 'linked' ? LINKED : HOSTED
+}
+
+export function appStateWord(app: AppLike): string | null {
+  if (app.kind === 'linked') return null
+  if (isUnpublished(app)) return NOT_PUBLISHED
+  if (app.state === 'running') return 'Running'
+  if (app.state === 'sleeping') return 'Sleeping'
+  return appStatus(app)?.label ?? null
+}
+
+export function visibleAsAdmin(
+  app: Pick<DataAppRow, 'my_role' | 'sent_to_me' | 'visibility'> & { visible_as_admin?: boolean },
+): boolean {
+  if (typeof app.visible_as_admin === 'boolean') return app.visible_as_admin
+  return app.my_role === 'admin' && !app.sent_to_me && app.visibility !== 'workspace'
+}
+
 export function appStatus(app: AppLike): { label: string; tone: StatusTone } | null {
   if (app.kind === 'linked') return null
   if (app.state === 'error' || app.state === 'failed') return { label: 'Failed', tone: 'failed' }
@@ -44,7 +68,7 @@ export function appStatus(app: AppLike): { label: string; tone: StatusTone } | n
 export function appToRow(app: DataAppRow): ArtifactRowData {
   return {
     id: `${APP_PREFIX}${app.slug}`,
-    title: app.name || app.effective_description || app.slug,
+    title: app.name || plainDescription(app.effective_description) || app.slug,
     url: canOpenApp(app) ? app.url : null,
     owner_user_id: app.owner_user_id,
     owner_email: app.owner_email,
@@ -52,7 +76,7 @@ export function appToRow(app: DataAppRow): ArtifactRowData {
     head_summary: isUnpublished(app)
       ? NOT_PUBLISHED
       : app.name
-        ? app.effective_description || null
+        ? plainDescription(app.effective_description) || null
         : null,
     created_at: app.created_at,
     updated_at: app.last_deploy_at ?? app.updated_at,
@@ -60,7 +84,7 @@ export function appToRow(app: DataAppRow): ArtifactRowData {
     opens_unique: app.opens_unique ?? null,
     cover_url: app.cover_url ?? null,
     access_label: app.visibility ? ACCESS[app.visibility] : null,
-    capabilities: null,
+    capabilities: { share: app.can_edit, edit: false, public_links: false, ask_agnes: false },
     app,
   }
 }

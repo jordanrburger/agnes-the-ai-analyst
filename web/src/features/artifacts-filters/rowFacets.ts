@@ -1,6 +1,6 @@
 import type { Facet, FacetMatch } from '../../patterns/facets'
 import type { ArtifactRowData } from './types'
-import { KINDS, NOT_PUBLISHED, appStatus, isUnpublished, kindOf } from './appRows'
+import { APP_STATES, HOSTING, KINDS, appStateWord, hostingOf, kindOf } from './appRows'
 import { accessShort, ownerName } from './columns'
 import { DRAFT, FINAL, LIVE_DATA, STATIC_DATA, YOU, type FacetKey, type Place } from './state'
 
@@ -37,8 +37,10 @@ export const PAGE_ONLY_FACETS: ReadonlySet<FacetKey> = new Set([
   'comments',
 ])
 
+export const APP_ONLY_FACETS: ReadonlySet<FacetKey> = new Set(['hosting'])
+
 function appStatusValues(app: NonNullable<ArtifactRowData['app']>): string[] {
-  const label = appStatus(app)?.label ?? (isUnpublished(app) ? NOT_PUBLISHED : null)
+  const label = appStateWord(app)
   return label ? [label] : []
 }
 
@@ -64,6 +66,12 @@ export function rowFacets(
       options: KINDS,
     },
     {
+      key: 'hosting',
+      label: 'Hosting',
+      values: (row) => (row.app ? [hostingOf(row.app)] : []),
+      order: HOSTING,
+    },
+    {
       key: 'tags',
       label: 'Tags',
       values: (row) => row.my_tags ?? [],
@@ -83,7 +91,7 @@ export function rowFacets(
             : row.status === 'draft'
               ? [DRAFT]
               : [],
-      order: [DRAFT, FINAL],
+      order: [DRAFT, FINAL, ...APP_STATES],
       options: [DRAFT, FINAL],
     },
     {
