@@ -2,6 +2,7 @@ import { Skeleton } from '@keboola/design'
 import { ArrowDownRight, ArrowRight, ArrowUpRight, Plus } from '@keboola/design/icons'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { AppLink } from './AppLink'
+import { CtaTile } from './ConnectTile'
 import { OverflowMenu, type OverflowMenuItem } from './OverflowMenu'
 import { Timestamp } from './Timestamp'
 import './patterns.css'
@@ -244,20 +245,14 @@ export function MetricTileAdd({
   first?: boolean
 }) {
   return (
-    <button
-      type="button"
+    <CtaTile
       className={first ? 'metric-tile-add metric-tile-add--first' : 'metric-tile-add'}
+      mark={<Plus size={18} />}
+      title={label}
+      hint={hint}
       onClick={onClick}
       disabled={disabled}
-    >
-      <span className="metric-tile-add__plus" aria-hidden="true">
-        <Plus size={16} />
-      </span>
-      <span className="metric-tile-add__text">
-        <span className="metric-tile-add__label">{label}</span>
-        {hint && <span className="metric-tile-add__hint">{hint}</span>}
-      </span>
-    </button>
+    />
   )
 }
 

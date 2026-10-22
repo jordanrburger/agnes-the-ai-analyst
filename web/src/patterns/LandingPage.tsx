@@ -1,6 +1,6 @@
 import { ButtonInline, Switch } from '@keboola/design'
 import { ArrowDown, ArrowUp, GripVertical } from '@keboola/design/icons'
-import { useId, useState, type DragEvent, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import { AppLink } from './AppLink'
 import { ArtifactCover, type ArtifactCoverKind } from './ArtifactCover'
 import { GlassIcon } from './GlassIcon'
@@ -102,6 +102,27 @@ export function LandingCard({
   link,
   children,
 }: LandingCardProps) {
+  const body = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    const el = body.current
+    if (!el) return
+    const mark = () => {
+      const more = el.scrollHeight - el.clientHeight - el.scrollTop > 2
+      if (more) el.setAttribute('data-more', '')
+      else el.removeAttribute('data-more')
+    }
+    mark()
+    el.addEventListener('scroll', mark, { passive: true })
+    const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(mark)
+    resize?.observe(el)
+    const changes = typeof MutationObserver === 'undefined' ? null : new MutationObserver(mark)
+    changes?.observe(el, { childList: true, subtree: true })
+    return () => {
+      el.removeEventListener('scroll', mark)
+      resize?.disconnect()
+      changes?.disconnect()
+    }
+  }, [])
   return (
     <article id={id} className="landing-card" data-tint={tint} data-plain={icon ? undefined : ''}>
       <header className="landing-card__head">
@@ -124,7 +145,9 @@ export function LandingCard({
           </AppLink>
         )}
       </header>
-      <div className="landing-card__body">{children}</div>
+      <div ref={body} className="landing-card__body">
+        {children}
+      </div>
     </article>
   )
 }
@@ -247,16 +270,16 @@ export function LandingList({
   children,
 }: {
   label: string
-  shown: number
+  shown?: number
   children: ReactNode[]
 }) {
   const id = useId()
   const [all, setAll] = useState(false)
-  const hidden = Math.max(children.length - shown, 0)
+  const hidden = shown === undefined ? 0 : Math.max(children.length - shown, 0)
   return (
     <>
       <div id={id} className="landing-list" role="list" aria-label={label}>
-        {(all ? children : children.slice(0, shown)).map((child, index) => (
+        {(all || shown === undefined ? children : children.slice(0, shown)).map((child, index) => (
           <div key={index} role="listitem">
             {child}
           </div>

@@ -222,6 +222,14 @@ export {
   type LandingToggleGroup,
 } from './LandingPage'
 export {
+  LandingArrange,
+  LandingArrangeBar,
+  arrangeSpans,
+  type LandingArrangeItem,
+  type LandingArrangeProps,
+  type LandingWidth,
+} from './LandingArrange'
+export {
   MetricTile,
   MetricTileAdd,
   MetricTileGrid,
@@ -411,6 +419,8 @@ export { TimeRange, type TimeRangeOption, type TimeRangeProps } from './TimeRang
 export { Segmented } from './Segmented'
 export { StatusMark, type StatusMarkProps } from './StatusMark'
 export { SignInStatus } from './SignInStatus'
+export { TITLE_ACRONYMS, keepAcronyms } from './titleText'
+export { ConnectTile, CtaTile, type ConnectTileProps, type CtaTileProps } from './ConnectTile'
 export {
   FINISHED_WORD,
   isMutedTone,
