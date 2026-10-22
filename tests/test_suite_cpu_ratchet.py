@@ -78,6 +78,15 @@ def test_a_stale_branch_keeps_the_legacy_file_but_cannot_add_to_it(tmp_path, mon
     git(*commit, "base")
     base = git("rev-parse", "HEAD").strip()
     assert declared_exceptions(base, base) == ({"tests/test_a.py": "bug"}, [])
+    (tmp_path / "tests" / "suite_cpu_exceptions").mkdir()
+    (tmp_path / "tests" / "suite_cpu_exceptions" / "a.json").write_text(
+        '{"file": "tests/test_a.py", "exception": "security"}'
+    )
+    git("add", ".")
+    git(*commit, "conflicting directory entry")
+    assert "two different exceptions" in declared_exceptions(base, git("rev-parse", "HEAD").strip())[1][0]
+    git("rm", "-q", "-r", "tests/suite_cpu_exceptions")
+    git(*commit, "drop the directory entry")
     legacy.write_text('{"tests/test_a.py": "bug", "tests/test_b.py": "bug"}')
     git(*commit, "add to the legacy file")
     exceptions, problems = declared_exceptions(base, git("rev-parse", "HEAD").strip())

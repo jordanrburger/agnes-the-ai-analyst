@@ -196,7 +196,13 @@ def declared_exceptions(merge_base: str, head: str) -> tuple[dict[str, str], lis
     listed = git("ls-tree", "-r", "--name-only", head, "--", f"{EXCEPTIONS_DIR}/").splitlines()
     exceptions, problems = collect_exceptions({entry: show(head, entry) for entry in listed})
     legacy, legacy_problems = legacy_exceptions(merge_base, head)
-    return {**legacy, **exceptions}, legacy_problems + problems
+    conflicts = [
+        f"{path} has two different exceptions: '{legacy[path]}' in {LEGACY_EXCEPTIONS} "
+        f"and '{exceptions[path]}' in {EXCEPTIONS_DIR}/; keep one"
+        for path in sorted(legacy.keys() & exceptions.keys())
+        if legacy[path] != exceptions[path]
+    ]
+    return {**legacy, **exceptions}, legacy_problems + problems + conflicts
 
 
 def evaluate(per_file: dict[str, float], exceptions: dict[str, str]) -> tuple[float, float]:
