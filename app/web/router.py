@@ -913,9 +913,11 @@ templates.env.globals["view_as_state"] = _view_as_state
 from app.web.admin_nav import (
     ADMIN_NAV_DOCS,
     ADMIN_NAV_HOME,
+    ADMIN_NAV_RIGHT_FLAGS,
     ADMIN_NAV_SECTIONS,
     attention_counts,
     attention_hints,
+    holder_entries,
     resolve_active_href,
     resolve_active_section_key,
     resolve_home_active,
@@ -933,12 +935,53 @@ templates.env.globals["admin_nav_active_section_key"] = resolve_active_section_k
 templates.env.globals["admin_nav_home_active"] = resolve_home_active
 
 
+def _admin_nav_user(ctx) -> dict | None:
+    session = ctx.get("session")
+    user = dict.get(session, "user") if isinstance(session, dict) else None
+    return user if isinstance(user, dict) else None
+
+
+def _admin_nav_rights(user: dict | None) -> dict[str, bool]:
+    from app.auth.super_admin import can_read_audit_log, can_read_transcripts, is_super_admin, super_admin_mode
+
+    if not super_admin_mode():
+        return dict.fromkeys(ADMIN_NAV_RIGHT_FLAGS, True)
+    user_id = str((user or {}).get("id") or "")
+    if not user_id:
+        return dict.fromkeys(ADMIN_NAV_RIGHT_FLAGS, False)
+    try:
+        return memoized(
+            ("admin_nav_rights", user_id),
+            lambda: {
+                "can_read_transcripts": can_read_transcripts(user_id),
+                "can_read_audit_log": can_read_audit_log(user_id),
+                "is_super_admin": is_super_admin(user_id),
+            },
+        )
+    except Exception:
+        logger.warning("admin nav rights could not be resolved", exc_info=True)
+        return dict.fromkeys(ADMIN_NAV_RIGHT_FLAGS, False)
+
+
 @jinja2.pass_context
 def _admin_nav_visible_sections(ctx) -> list[dict]:
-    return visible_sections(lambda flag: bool(ctx.get(flag)))
+    rights = _admin_nav_rights(_admin_nav_user(ctx))
+    return visible_sections(lambda flag: rights[flag] if flag in rights else bool(ctx.get(flag)))
+
+
+@jinja2.pass_context
+def _admin_nav_holder_entries(ctx) -> list[dict]:
+    from app.auth.super_admin import super_admin_mode
+
+    user = _admin_nav_user(ctx)
+    if not user or user.get("is_admin") or not super_admin_mode():
+        return []
+    rights = _admin_nav_rights(user)
+    return holder_entries(lambda flag: rights.get(flag, False))
 
 
 templates.env.globals["admin_nav_visible_sections"] = _admin_nav_visible_sections
+templates.env.globals["admin_nav_holder_entries"] = _admin_nav_holder_entries
 
 
 @jinja2.pass_context
