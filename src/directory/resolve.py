@@ -10,6 +10,12 @@ NOT_IN_DIRECTORY = "Not in the directory"
 _PERSON_FIELDS = ("unit", "unit_path", "manager_email", "title", "source", "updated_at")
 
 
+def directory_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("directory"))
+
+
 def directory_available() -> bool:
     try:
         return directory_repo().has_any_source()
