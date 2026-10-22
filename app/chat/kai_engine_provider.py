@@ -626,7 +626,6 @@ class KaiEngineHandle:
         #: GC-collected mid-flight, silently dropping a stop or a deny) and
         #: cancelled at teardown before the shared client closes.
         self._side_tasks: set[asyncio.Task] = set()
-        self._cancel_stop: asyncio.Task | None = None
         #: True between a cancel frame and the turn's end — the engine answers
         #: a stop by erroring the stream, but that outcome is what the user
         #: asked for, so it must not surface as an error card (the runner eats
@@ -863,7 +862,7 @@ class KaiEngineHandle:
                 self._pending_msgs = [
                     m for m in self._pending_msgs if not (m[0] == _CONTINUE_DELIVERY_TEXT and m[1] is None)
                 ]
-                self._cancel_stop = self._spawn_side_task(self._post_stop())
+                self._spawn_side_task(self._post_stop())
         elif kind == "approval_decision":
             request_id = str(frame.get("request_id", ""))
             decision = str(frame.get("decision", ""))
@@ -1624,7 +1623,7 @@ class KaiEngineHandle:
                 # and cancel written back-to-back): the engine-side stop found
                 # nothing to stop, so starting the turn now would run a whole
                 # answer the user already cancelled.
-                await self._finish_cancelled_before_submit(state)
+                self._finish_turn(state, completion=COMPLETION_NOT_SUBMITTED)
                 return
             self.stdout.feed_frame({"type": "activity", "kind": "starting"})
             # One retry, for one cause. A 409 says the engine is holding a
@@ -1654,7 +1653,7 @@ class KaiEngineHandle:
             await self._forget_stale_budget_refusal()
             spent = await self._spent_budget()
             if self._stop_requested:
-                await self._finish_cancelled_before_submit(state)
+                self._finish_turn(state, completion=COMPLETION_NOT_SUBMITTED)
                 return
             if spent is not None:
                 self._emit_turn_failure(
@@ -1664,7 +1663,7 @@ class KaiEngineHandle:
             while True:
                 token = await self._bearer()
                 if self._stop_requested:
-                    await self._finish_cancelled_before_submit(state)
+                    self._finish_turn(state, completion=COMPLETION_NOT_SUBMITTED)
                     return
                 body = {
                     "id": self._engine_key,
@@ -1814,15 +1813,6 @@ class KaiEngineHandle:
         if not seed:
             return text
         return f"{seed}\n\n{text}"
-
-    async def _finish_cancelled_before_submit(self, state: _TurnState) -> None:
-        stop = self._cancel_stop
-        if stop is not None and not stop.done():
-            try:
-                await asyncio.wait_for(asyncio.shield(stop), _STOP_BUDGET_SECONDS)
-            except Exception:
-                logger.warning("kai engine handle: cancel stop did not settle for %s", self._chat_id)
-        self._finish_turn(state, completion=COMPLETION_NOT_SUBMITTED)
 
     async def _forget_stale_budget_refusal(self) -> None:
         from app.api.broker_agent_policy import consume_budget_refusal
