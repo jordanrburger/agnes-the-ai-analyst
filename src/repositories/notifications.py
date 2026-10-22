@@ -12,6 +12,7 @@ class TelegramRepository:
 
     def link_user(self, user_id: str, chat_id: int) -> None:
         now = datetime.now(timezone.utc)
+        self.conn.execute("DELETE FROM telegram_links WHERE chat_id = ? AND user_id <> ?", [chat_id, user_id])
         self.conn.execute(
             """INSERT INTO telegram_links (user_id, chat_id, linked_at)
             VALUES (?, ?, ?)

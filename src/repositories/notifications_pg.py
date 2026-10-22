@@ -19,6 +19,11 @@ class TelegramPgRepository:
     def link_user(self, user_id: str, chat_id: int) -> None:
         now = datetime.now(timezone.utc)
         with self._engine.begin() as conn:
+            conn.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext('telegram_links'))"))
+            conn.execute(
+                sa.text("DELETE FROM telegram_links WHERE chat_id = :c AND user_id <> :u"),
+                {"u": user_id, "c": chat_id},
+            )
             conn.execute(
                 sa.text(
                     """INSERT INTO telegram_links (user_id, chat_id, linked_at)

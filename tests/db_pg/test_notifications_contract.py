@@ -85,3 +85,11 @@ def test_a_deactivated_owner_does_not_keep_the_chat(notif):
     codes.create_code("666666", 999, 600)
     assert links.link_with_code("new", "666666", 600) == ("linked", 999)
     assert links.get_link("gone") is None
+
+
+def test_link_user_keeps_one_account_per_chat(notif):
+    links, _codes, _add_user = notif
+    links.link_user("u1", 555)
+    links.link_user("u2", 555)
+    assert links.get_link("u1") is None
+    assert links.get_by_chat_id(555)["user_id"] == "u2"
