@@ -471,3 +471,9 @@ A question is always answerable: Answer starts a new chat with the agent that qu
 **Answer:** Now, for every flipped page, following *Deleting a Jinja twin* in `docs/frontend-spa.md`. The hold "no template deletion while agnes#4061 is open" is lifted; that restyle now applies to the Jinja pages that remain.
 **Why:** Each twin is a second head every change has to keep in step and every gate has to compare, and the switch to one SPA (D51) cannot happen while `/_legacy` routes exist.
 **Source:** TEAG-493, TEAG-496 (frontend lead call, 2026-10-21)
+
+### D58: Which linter and formatter check `web/`?
+
+**Answer:** The Keboola UI platform's: `@keboola/agent-precheck` runs oxfmt (formatting, replacing Prettier with the same settings) and oxlint (generic correctness rules) over every file in `web/` (`pnpm --dir web precheck` fixes, `precheck:check` verifies in `check` and CI). ESLint stays, next to it, for what oxlint cannot express: the Agnes rules in `web/eslint.config.js` (design-system native elements, page CSS, toasts, `agnes/*`) and `react-hooks`; `eslint-plugin-oxlint` switches off in ESLint every rule oxlint already runs, so no rule runs twice. The React Compiler rules (`react/set-state-in-effect`, `refs`, `purity`, `immutability`) the stylistic vitest rules and `unicorn/no-useless-spread` (its autofix drops the copy a loop that deletes from a Map relies on) are off until a page-by-page cleanup turns them on. Rendered-page scoring (`@keboola/validate-ui`) is a separate later step.
+**Why:** With one React app, `web/` is checked by the same tools as every other Keboola frontend, and agents run one command before a push.
+**Source:** TEAG-500, TEAG-493

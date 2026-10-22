@@ -1,5 +1,11 @@
 export type ErrorCause =
-  'ai_setup' | 'limit' | 'auth' | 'connection' | 'rejected' | 'unavailable' | 'other'
+  | 'ai_setup'
+  | 'limit'
+  | 'auth'
+  | 'connection'
+  | 'rejected'
+  | 'unavailable'
+  | 'other'
 
 export interface PlainError {
   text: string

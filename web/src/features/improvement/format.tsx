@@ -281,7 +281,11 @@ export function nextStep(
 }
 
 export type DecisionWarningCode =
-  'check_failed' | 'check_incomplete' | 'check_pending' | 'directive' | 'admins_only'
+  | 'check_failed'
+  | 'check_incomplete'
+  | 'check_pending'
+  | 'directive'
+  | 'admins_only'
 
 export interface DecisionWarning {
   code: DecisionWarningCode

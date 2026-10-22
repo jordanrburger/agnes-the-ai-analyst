@@ -662,10 +662,10 @@ jobs:
             echo "::error::A generated file is stale. src/api/chatFrames.d.ts comes from tests/snapshots/chat_frames.json — 'make update-chat-frames' regenerates both. Run it and commit the result."
             exit 1
           fi
-      - name: Lint
+      - name: Precheck (oxfmt + oxlint)
+        run: pnpm precheck:check
+      - name: Lint (Agnes ESLint rules)
         run: pnpm lint
-      - name: Format
-        run: pnpm format
       - name: Typecheck
         run: pnpm typecheck
       - name: Build

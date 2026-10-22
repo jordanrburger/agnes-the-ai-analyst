@@ -845,8 +845,9 @@ command that exists but calls the wrong endpoint).
 Only needed if your change touches `web/`. Node >= 22 with corepack
 (`corepack enable && corepack prepare pnpm@11.9.0 --activate`), then
 `pnpm --dir web install`. The one command that mirrors CI is
-`pnpm --dir web check` (eslint, prettier check, tsc, vitest, vite build).
-The post-edit hook runs eslint `--fix` + prettier on every edited
+`pnpm --dir web check` (`@keboola/agent-precheck` for oxfmt + oxlint, the
+Agnes ESLint rules, tsc, vitest, vite build; `pnpm --dir web precheck` applies
+the fixes). The post-edit hook runs eslint and oxlint `--fix` + oxfmt on every edited
 `web/src/**/*.ts(x)` when `web/node_modules` exists; without it the hook
 prints a one-line install hint and exits 0, so a checkout that has only ever
 run the Python side never fails an edit over a missing optional toolchain. `web/src/api/schema.d.ts` is generated, committed current and never
