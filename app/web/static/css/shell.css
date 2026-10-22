@@ -164,6 +164,11 @@ html[data-look="next"] .site-footer.rail-help-foot {
     overflow-wrap: anywhere;
 }
 
+html[data-look="next"] .rail-help-foot .site-footer__build {
+    display: inline-block;
+    white-space: nowrap;
+}
+
 html[data-look="next"] .rail-help-foot a {
     color: inherit;
     text-decoration: none;
