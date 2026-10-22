@@ -42534,6 +42534,11 @@
             "title": "Candidates",
             "type": "array"
           },
+          "delete_tables": {
+            "default": false,
+            "title": "Delete Tables",
+            "type": "boolean"
+          },
           "deleted": {
             "items": {
               "type": "string"
@@ -42570,6 +42575,16 @@
             },
             "title": "Skipped",
             "type": "array"
+          },
+          "tables_deleted": {
+            "default": 0,
+            "title": "Tables Deleted",
+            "type": "integer"
+          },
+          "tables_kept": {
+            "default": 0,
+            "title": "Tables Kept",
+            "type": "integer"
           }
         },
         "required": [

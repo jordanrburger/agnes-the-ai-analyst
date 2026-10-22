@@ -75,8 +75,12 @@ function AdminAppsRoute() {
   const remove = useMutation({
     mutationFn: ({ app, deleteTables }: { app: AdminAppRow; deleteTables: boolean }) =>
       client.remove(app.slug, deleteTables),
-    onSuccess: (_result, { app }) => {
-      toast.success(`Deleted ${app.name}`)
+    onSuccess: (_result, { app, deleteTables }) => {
+      toast.success(
+        app.tables > 0
+          ? `Deleted ${app.name}; ${deleteTables ? 'its tables were deleted too' : 'its tables were kept'}`
+          : `Deleted ${app.name}`,
+      )
       setDeleting(null)
       return refresh()
     },
@@ -201,6 +205,18 @@ function AdminAppsRoute() {
       {cleaned && (
         <ResultDialog title="Unused apps removed" onClose={() => setCleaned(null)}>
           <p>Deleted {plural(cleaned.deleted.length, 'app', 'apps')}.</p>
+          {cleaned.tables_deleted > 0 && (
+            <p>
+              Also deleted the {plural(cleaned.tables_deleted, 'table', 'tables')} these apps
+              collected.
+            </p>
+          )}
+          {cleaned.tables_kept > 0 && (
+            <p>
+              Kept the {plural(cleaned.tables_kept, 'table', 'tables')} these apps collected; they
+              stay in the catalog.
+            </p>
+          )}
           {(cleaned.skipped ?? []).length > 0 && (
             <p>Skipped because they are no longer unused: {(cleaned.skipped ?? []).join(', ')}.</p>
           )}

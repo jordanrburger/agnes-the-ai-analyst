@@ -47852,6 +47852,11 @@ export interface components {
         GcResponse: {
             /** Candidates */
             candidates: components["schemas"]["GcCandidate"][];
+            /**
+             * Delete Tables
+             * @default false
+             */
+            delete_tables: boolean;
             /** Deleted */
             deleted: string[];
             /** Dry Run */
@@ -47869,6 +47874,16 @@ export interface components {
             remaining: number;
             /** Skipped */
             skipped?: string[];
+            /**
+             * Tables Deleted
+             * @default 0
+             */
+            tables_deleted: number;
+            /**
+             * Tables Kept
+             * @default 0
+             */
+            tables_kept: number;
         };
         /** GoneExtraction */
         GoneExtraction: {

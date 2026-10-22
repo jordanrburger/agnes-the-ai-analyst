@@ -125,6 +125,7 @@ export function CleanupDialog({
             <li key={app.slug}>
               <strong>{app.name}</strong> · {app.owner_email} · {app.state} · {app.idle_days} days
               idle
+              {app.tables > 0 && ` · ${app.tables} ${app.tables === 1 ? 'table' : 'tables'}`}
             </li>
           ))}
         </ul>

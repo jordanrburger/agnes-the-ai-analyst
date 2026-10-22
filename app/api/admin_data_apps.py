@@ -108,6 +108,9 @@ class GcResponse(BaseModel):
     failed: list[dict[str, str]]
     skipped: list[str] = Field(default_factory=list)
     remaining: int = 0
+    delete_tables: bool = False
+    tables_deleted: int = 0
+    tables_kept: int = 0
 
 
 def _aware(value: Any) -> datetime | None:
@@ -354,6 +357,7 @@ async def collect_idle_data_apps(
             except Exception as exc:  # noqa: BLE001
                 logger.warning("admin gc: could not delete %s: %s", candidate.slug, exc)
                 failed.append({"slug": candidate.slug, "error": "internal_error"})
+    deleted_tables = sum(c.tables for c in candidates if c.slug in deleted)
     log_safe(
         user_id=admin["id"],
         action="data_app.gc_run",
@@ -376,4 +380,7 @@ async def collect_idle_data_apps(
         failed=failed,
         skipped=skipped,
         remaining=remaining if not payload.dry_run else max(0, len(candidates) - MAX_GC_PER_RUN),
+        delete_tables=payload.delete_tables,
+        tables_deleted=deleted_tables if payload.delete_tables else 0,
+        tables_kept=0 if payload.delete_tables else deleted_tables,
     )

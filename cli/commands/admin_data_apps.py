@@ -123,11 +123,24 @@ def gc(
     if not yes:
         kept = sum(c.get("tables", 0) for c in candidates)
         tables_note = (
-            "and delete their tables" if delete_tables else f"and keep their {kept} collected tables" if kept else "and files"
+            "and delete their tables"
+            if delete_tables
+            else f"and keep their {kept} collected tables"
+            if kept
+            else "and files"
         )
         typer.confirm(f"Delete {len(candidates)} apps {tables_note}? This cannot be undone.", abort=True)
     slugs = [c["slug"] for c in candidates]
-    resp = api_post(f"{_API}/gc", json={"idle_days": unused_days, "dry_run": False, "confirm": True, "slugs": slugs, "delete_tables": delete_tables})
+    resp = api_post(
+        f"{_API}/gc",
+        json={
+            "idle_days": unused_days,
+            "dry_run": False,
+            "confirm": True,
+            "slugs": slugs,
+            "delete_tables": delete_tables,
+        },
+    )
     if resp.status_code != 200:
         _fail(resp)
     body = resp.json()
@@ -135,6 +148,10 @@ def gc(
         typer.echo(json.dumps(body, indent=2))
         return
     typer.echo(f"Deleted {len(body['deleted'])} apps.")
+    if body.get("tables_deleted"):
+        typer.echo(f"Also deleted {body['tables_deleted']} collected tables.")
+    if body.get("tables_kept"):
+        typer.echo(f"Kept {body['tables_kept']} collected tables in the catalog.")
     if body.get("remaining"):
         typer.echo(f"{body['remaining']} more match; run the command again to continue.")
     if body.get("skipped"):
