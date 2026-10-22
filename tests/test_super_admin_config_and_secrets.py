@@ -111,6 +111,12 @@ PATH_VALUES = {
     "marketplace_id": "unknown",
 }
 
+CONFIG_ANSWERS = frozenset({422, 501})
+SECRET_ANSWERS = frozenset({204, 400, 409, 422, 501})
+CONNECTION_SECRET_ANSWERS = frozenset({400, 404, 422})
+TOKEN_FIELD_ANSWERS = frozenset({404, 422})
+READ_ANSWERS = frozenset({200, 501})
+
 ROOT = {"id": "root1", "email": "root@test.com"}
 EMPTY_BODY: dict = {}
 
@@ -159,7 +165,7 @@ def test_config_writes_are_super_admin_only(seeded_app, super_admin_on, method, 
     overlay_before = _state_files()
     _refused(client.request(method, _url(path), json={"sections": {"instance": {"name": "x"}}}, headers=ADMIN))
     assert _state_files() == overlay_before
-    assert client.request(method, _url(path), json=EMPTY_BODY, headers=_root()).status_code != 403
+    assert client.request(method, _url(path), json=EMPTY_BODY, headers=_root()).status_code in CONFIG_ANSWERS
 
 
 @pytest.mark.parametrize(("method", "path"), SUPER_ADMIN_SECRET_ROUTES)
@@ -170,14 +176,15 @@ def test_system_secret_writes_are_super_admin_only(seeded_app, super_admin_on, m
     attempt = {"value": "s3cret-value", "anthropic_api_key": "sk-test", "url": "https://example.com"}
     _refused(client.request(method, _url(path), json=attempt, headers=ADMIN))
     assert _vault_names() == stored_before
-    assert client.request(method, _url(path), json=EMPTY_BODY, headers=_root()).status_code != 403
+    assert client.request(method, _url(path), json=EMPTY_BODY, headers=_root()).status_code in SECRET_ANSWERS
 
 
 @pytest.mark.parametrize(("method", "path"), ADMIN_CONNECTION_SECRET_ROUTES)
 def test_connection_secrets_stay_with_admins(seeded_app, super_admin_on, method, path):
     client = seeded_app["client"]
     super_admin_on([ROOT["email"]])
-    assert client.request(method, _url(path), json=EMPTY_BODY, headers=ADMIN).status_code != 403
+    answered = client.request(method, _url(path), json=EMPTY_BODY, headers=ADMIN)
+    assert answered.status_code in CONNECTION_SECRET_ANSWERS, answered.text
 
 
 @pytest.mark.parametrize("path", ADMIN_READ_ROUTES)
@@ -185,15 +192,20 @@ def test_config_reads_stay_with_admins(seeded_app, super_admin_on, path):
     client = seeded_app["client"]
     super_admin_on([ROOT["email"]])
     response = client.get(path, headers=ADMIN)
-    assert response.status_code != 403, response.text
+    assert response.status_code in READ_ANSWERS, response.text
 
 
 @pytest.mark.parametrize(
-    ("method", "path"), [*SUPER_ADMIN_CONFIG_ROUTES, *SUPER_ADMIN_SECRET_ROUTES, *SUPER_ADMIN_TOKEN_FIELD_ROUTES]
+    ("method", "path", "answers"),
+    [
+        *[(*route, CONFIG_ANSWERS) for route in SUPER_ADMIN_CONFIG_ROUTES],
+        *[(*route, SECRET_ANSWERS) for route in SUPER_ADMIN_SECRET_ROUTES],
+        *[(*route, TOKEN_FIELD_ANSWERS) for route in SUPER_ADMIN_TOKEN_FIELD_ROUTES],
+    ],
 )
-def test_admin_keeps_every_write_while_the_mode_is_off(seeded_app, method, path):
+def test_admin_keeps_every_write_while_the_mode_is_off(seeded_app, method, path, answers):
     response = seeded_app["client"].request(method, _url(path), json=EMPTY_BODY, headers=ADMIN)
-    assert response.status_code != 403, response.text
+    assert response.status_code in answers, response.text
 
 
 @pytest.mark.parametrize(("method", "path"), [*SUPER_ADMIN_CONFIG_ROUTES, *SUPER_ADMIN_SECRET_ROUTES])
@@ -313,3 +325,29 @@ def test_repointing_a_token_bound_initial_workspace_needs_a_super_admin(initial_
     moved = {**template, "url": "https://attacker.example.net/template.git"}
     _refused(client.post("/api/admin/initial-workspace", json=moved, headers=ADMIN))
     assert client.post("/api/admin/initial-workspace", json=moved, headers=_root()).status_code == 200
+
+
+def test_admin_stores_and_rotates_tokens_while_the_mode_is_off(token_bound_marketplace, initial_workspace_client):
+    client = token_bound_marketplace
+    create = {
+        "name": "Fresh",
+        "slug": "fresh",
+        "url": "https://example.com/fresh.git",
+        "token": "ghp_admin",
+        "curator_name": "Curator",
+        "curator_email": "curator@example.com",
+    }
+    created = client.post("/api/marketplaces", json=create, headers=ADMIN)
+    assert created.status_code == 201, created.text
+    assert created.json()["has_token"] is True
+    rotated = client.patch("/api/marketplaces/open", json={"token": "ghp_admin"}, headers=ADMIN)
+    assert rotated.status_code == 200, rotated.text
+    assert rotated.json()["has_token"] is True
+    moved = client.patch("/api/marketplaces/bound", json={"url": "https://example.com/moved.git"}, headers=ADMIN)
+    assert moved.status_code == 200, moved.text
+    template = {"url": "https://example.com/template.git", "branch": "main"}
+    stored = client.post("/api/admin/initial-workspace", json={**template, "token": "ghp_admin"}, headers=ADMIN)
+    assert stored.status_code == 200, stored.text
+    assert stored.json()["has_token"] is True
+    repointed = {**template, "url": "https://example.com/other.git"}
+    assert client.post("/api/admin/initial-workspace", json=repointed, headers=ADMIN).status_code == 200

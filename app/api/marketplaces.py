@@ -13,6 +13,7 @@ from typing import Any, Literal
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
 
 from app.auth.access import require_admin
@@ -362,7 +363,7 @@ async def create_marketplace(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     if payload.token:
-        require_super_admin(user, conn)
+        await run_in_threadpool(require_super_admin, user, conn)
     slug = (payload.slug or "").strip().lower()
     if not is_valid_slug(slug):
         raise HTTPException(
@@ -465,7 +466,7 @@ async def update_marketplace(
         existing.get("token_env") and payload.url is not None and payload.url.strip() != existing["url"]
     )
     if payload.token is not None or repoints_bound_token:
-        require_super_admin(user, conn)
+        await run_in_threadpool(require_super_admin, user, conn)
 
     # Start with the existing row; override fields the caller provided.
     updated = {

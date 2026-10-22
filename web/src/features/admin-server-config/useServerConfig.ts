@@ -1,8 +1,8 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useCallback, useMemo } from 'react'
+import { useMemo } from 'react'
 import type { ApiClient } from '../../api/client'
 import type { RestartState, SettingsChange, SettingValue } from '../../patterns/settingsParts'
-import { lockSettings, useCanEdit } from './access'
+import { useCanEdit } from './access'
 import {
   OVERVIEW_QUERY_KEY,
   patchFor,
@@ -20,15 +20,7 @@ export function useServerConfig(api: ApiClient) {
   const client = useMemo(() => serverConfigApi(api), [api])
   const queryClient = useQueryClient()
   const canEdit = useCanEdit(api)
-  const readOnly = useCallback(
-    (data: SettingsResponse) => (canEdit ? data : lockSettings(data)),
-    [canEdit],
-  )
-  const settings = useQuery({
-    queryKey: SETTINGS_QUERY_KEY,
-    queryFn: client.settings,
-    select: readOnly,
-  })
+  const settings = useQuery({ queryKey: SETTINGS_QUERY_KEY, queryFn: client.settings })
   const overview = useQuery({ queryKey: OVERVIEW_QUERY_KEY, queryFn: client.overview })
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['server-config'] })

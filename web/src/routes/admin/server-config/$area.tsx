@@ -20,6 +20,7 @@ import {
   searchIndex,
   toItems,
 } from '../../../features/admin-server-config/model'
+import { READ_ONLY_REASON } from '../../../features/admin-server-config/access'
 import { AreaConnections } from '../../../features/admin-server-config/connections'
 import { TransferActions } from '../../../features/admin-server-config/TransferActions'
 import { useServerConfig } from '../../../features/admin-server-config/useServerConfig'
@@ -96,6 +97,7 @@ function ServerConfigAreaRoute() {
           : undefined
       }
       notices={() => areaNotices(overview.data, area)}
+      readOnly={canEdit ? undefined : READ_ONLY_REASON}
       connections={(data) => (
         <AreaConnections data={data} area={area} client={client} api={api} canEdit={canEdit} />
       )}

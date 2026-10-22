@@ -371,7 +371,7 @@ async def admin_post(
     registered = _read_section()
     repoints_bound_token = bool(registered.get("token_env") and url != registered.get("url"))
     if body.token is not None or repoints_bound_token:
-        require_super_admin(user, conn)
+        await run_in_threadpool(require_super_admin, user, conn)
     if not url.startswith("https://"):
         # Match the marketplace contract: HTTPS only. file://, ssh://, http://
         # are rejected outright at this layer rather than letting `git clone`

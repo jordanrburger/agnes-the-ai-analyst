@@ -1,7 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import type { ApiClient } from '../../api/client'
 import { unwrap } from '../../api/errors'
-import type { SettingsResponse } from './api'
 
 export const ACCESS_QUERY_KEY = ['server-config', 'access'] as const
 
@@ -27,13 +26,4 @@ export function useCanEdit(api: ApiClient): boolean {
     staleTime: 60_000,
   })
   return access.data ?? true
-}
-
-export function lockSettings(data: SettingsResponse): SettingsResponse {
-  return {
-    ...data,
-    settings: data.settings.map((setting) =>
-      setting.locked ? setting : { ...setting, locked: true, lock_reason: READ_ONLY_REASON },
-    ),
-  }
 }
