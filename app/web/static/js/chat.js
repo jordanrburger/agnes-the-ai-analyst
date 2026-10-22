@@ -9766,7 +9766,9 @@ async function _resolveAgentSession(agentRef) {
       if (lean && lean.session_id && lean.agent_id) {
         return { id: lean.session_id, agent_id: lean.agent_id, title: null, memory_off: lean.memory_off === true };
       }
-    } catch (_err) {}
+    } catch (err) {
+      if (_isNoConversationYet(err)) throw err;
+    }
   }
   const data = await api(`/api/chat/agents/${encodeURIComponent(agentRef)}/conversation`);
   return data.session;
@@ -10022,7 +10024,15 @@ function _paintTopicBanner(closed) {
 
 async function _syncTopicChrome(chatId) {
   if (!_agentTopicsOn()) return;
-  const meta = _sessionsCache.find(s => s.id === chatId);
+  let meta = _sessionsCache.find(s => s.id === chatId);
+  const listing = window.agnesSessionsSeen && window.agnesSessionsSeen.promise;
+  if (!meta && listing) {
+    try {
+      await listing;
+    } catch (_err) {}
+    if (chatId !== currentChatId) return;
+    meta = _sessionsCache.find(s => s.id === chatId);
+  }
   if (meta && !_isTopicMeta(meta)) {
     _openTopic = null;
     if (_openTopicClosed) _paintTopicBanner(false);
