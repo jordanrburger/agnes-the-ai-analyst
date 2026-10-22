@@ -387,6 +387,32 @@ def test_list_contribution_facts_carries_owner_and_version_uploads(store_repos):
     assert repos["entities"].list_contribution_facts(future, []) == []
     assert [r["id"] for r in repos["entities"].list_contribution_facts(future, ["live-by-alice"])] == ["entity-live"]
 
+    published = repos["submissions"].create(
+        submitter_id="user-2",
+        submitter_email=None,
+        type="skill",
+        name="live",
+        version="v3",
+        status="approved",
+        entity_id="entity-live",
+    )
+    repos["submissions"].create(
+        submitter_id="user-2",
+        submitter_email=None,
+        type="skill",
+        name="live",
+        version="v4",
+        status="blocked_llm",
+        entity_id="entity-live",
+    )
+    [live] = repos["entities"].list_contribution_facts(past, [])
+    assert live["published_submission_ids"] == [published]
+    assert live["name"] == "live"
+
+    _make_entity(repos["entities"], id="entity-old", name="old", visibility_status="approved")
+    repos["entities"].archive("entity-old", by_user_id="user-1")
+    assert [r["id"] for r in repos["entities"].list_contribution_facts(future, ["old-by-alice"])] == ["entity-old"]
+
 
 def test_install_plugin_creates_row(store_repos):
     repos, _, _ = store_repos

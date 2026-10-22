@@ -468,7 +468,21 @@ class TestBuildActivitySkills:
             )
         history = (
             f'[{{"n": 1, "created_at": "{(now - timedelta(days=2)).isoformat()}", "created_by": "u1"}},'
-            f' {{"n": 2, "created_at": "{(now - timedelta(days=1)).isoformat()}", "created_by": "u2"}}]'
+            f' {{"n": 2, "created_at": "{(now - timedelta(days=1)).isoformat()}", "created_by": "u2"}},'
+            f' {{"n": 3, "created_at": "{(now - timedelta(hours=6)).isoformat()}", "created_by": "u2",'
+            f' "submission_id": "sub-rejected"}}]'
+        )
+        conn.execute(
+            "INSERT INTO store_submissions (id, entity_id, submitter_id, type, name, status, created_at, updated_at)"
+            " VALUES ('sub-rejected', 'e1', 'u2', 'skill', 'xlsx', 'blocked_llm', ?, ?)",
+            [now, now],
+        )
+        conn.execute(
+            "INSERT INTO store_entities (id, owner_user_id, owner_username, type, name, version, visibility_status,"
+            " title, synthetic_name, created_at, updated_at)"
+            " VALUES ('e3', 'u2', 'bob', 'skill', 'old__archived__1700000000', 'h1', 'archived', 'Old',"
+            " 'old__archived__1700000000-by-bob', ?, ?)",
+            [old, old],
         )
         conn.execute(
             "INSERT INTO store_entities (id, owner_user_id, owner_username, type, name, version, visibility_status,"
@@ -488,6 +502,7 @@ class TestBuildActivitySkills:
             ("grpn:design", "builtin", None, "u2", now),
             ("grpn:design", "curated", "grpn", "u1", now - timedelta(days=40)),
             ("flea:xlsx-by-alice", "flea", None, "u2", now),
+            ("flea:old-by-bob", "flea", None, "u1", now),
             ("shared:x", "curated", "shared", "u1", now),
             ("mystery", "builtin", None, "u1", now),
         ]
@@ -501,6 +516,7 @@ class TestBuildActivitySkills:
         assert skills == {
             "grpn:design": ("Team Market", 3, 2),
             "flea:xlsx-by-alice": ("Alice", 1, 1),
+            "flea:old-by-bob": ("Bob", 1, 1),
             "shared:x": ("Unknown", 1, 1),
             "mystery": ("Unknown", 1, 1),
         }

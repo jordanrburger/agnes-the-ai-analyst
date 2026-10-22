@@ -29,6 +29,7 @@ from src.repositories import (
     user_groups_repo,
     users_repo,
 )
+from src.store_naming import strip_archive_suffix, suffixed_name
 
 logger = logging.getLogger(__name__)
 
@@ -521,6 +522,13 @@ def _skill_author(row: dict, store_by_synthetic: dict[str, dict], curated: dict[
     return UNKNOWN_AUTHOR
 
 
+def _published(version: dict, published_submissions: set[str], version_no: int) -> bool:
+    submission_id = version.get("submission_id")
+    if submission_id:
+        return submission_id in published_submissions
+    return int(version.get("n") or 0) <= version_no
+
+
 def _contributions(since: datetime, entities: list[dict], person) -> list[tuple[datetime, str, str, str]]:
     events: list[tuple[datetime, str, str, str]] = []
     for entity in entities:
@@ -530,6 +538,8 @@ def _contributions(since: datetime, entities: list[dict], person) -> list[tuple[
         created = _aware(entity.get("created_at"))
         if created and created >= since:
             events.append((created, owner, person(owner, entity["owner_username"]), "new"))
+        published_submissions = set(entity.get("published_submission_ids") or [])
+        version_no = int(entity.get("version_no") or 0)
         for version in entity.get("version_history") or []:
             try:
                 is_update = int(version.get("n") or 0) >= 2
@@ -537,6 +547,8 @@ def _contributions(since: datetime, entities: list[dict], person) -> list[tuple[
                 continue
             uploaded = _aware(version.get("created_at"))
             if not is_update or uploaded is None or uploaded < since:
+                continue
+            if not _published(version, published_submissions, version_no):
                 continue
             uploader = version.get("created_by") or owner
             fallback = entity["owner_username"] if uploader == owner else uploader
@@ -582,6 +594,9 @@ def build_activity_skills(period_days: int) -> dict | None:
         return _display_name(info_by_id.get(user_id), fallback or user_id)
 
     store_by_synthetic = {e["synthetic_name"]: e for e in entities if e.get("synthetic_name")}
+    for e in entities:
+        if e.get("visibility_status") == "archived" and e.get("name"):
+            store_by_synthetic.setdefault(suffixed_name(strip_archive_suffix(e["name"]), e["owner_username"]), e)
     curated = _curated_authors(plugins, {r["id"]: r.get("name") or "" for r in registries})
     top_skills = [
         {
