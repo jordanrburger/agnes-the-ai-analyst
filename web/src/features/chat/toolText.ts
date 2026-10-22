@@ -69,7 +69,8 @@ export const resultView = (result: JsonValue | undefined): ResultView => {
     }
     return { kind: 'text', text: maskSecretText(value) }
   }
-  return tableOf(value) ?? { kind: 'text', text: JSON.stringify(maskSecrets(value), null, 2) }
+  const masked = maskSecrets(value)
+  return tableOf(masked) ?? { kind: 'text', text: JSON.stringify(masked, null, 2) }
 }
 
 export const argsText = (args: Record<string, JsonValue>): string =>

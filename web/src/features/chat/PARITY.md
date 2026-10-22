@@ -81,7 +81,7 @@ mount or absorb them.
 - [x] Finished steps collapse to their header at turn end — `_collapseFinishedToolCalls`
 - [ ] Expanded step shows arguments (JSON or code), secrets and auth headers masked — `_argsPanels`, `_maskSecretHeaders` (partial: no "Show all (N chars)" cap yet)
 - [ ] Long argument "Show all (N chars)" — `_jsonPanel`
-- [ ] Result preview as table or console table, "Show full result", "Raw JSON (all N rows)", "Show less" — `_renderToolResultPreview`, `_coerceToTablePreview`, `_renderConsoleTableResult` (partial: table preview up to 50 rows; no console table or raw-JSON toggle yet)
+- [ ] Result preview as table or console table, "Show full result", "Raw JSON (all N rows)", "Show less" — `_renderToolResultPreview`, `_coerceToTablePreview`, `_renderConsoleTableResult` (partial: every row as a sortable table; no console table, "Show full result" or raw-JSON toggle yet)
 - [ ] Failed step shows the error on its header, raw payload behind the expander — `_buildToolCard`, `_plainStepError`, `_looksLikeToolError` (partial: error line on the row; plain-language rewrite not yet)
 - [ ] Semantic validation notice on a query result — `_appendSemanticValidationNotice`
 - [ ] "Connect {source}" action on a not-connected tool error — `_addConnectAction`, `_notConnectedTarget`

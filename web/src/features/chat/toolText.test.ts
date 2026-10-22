@@ -23,6 +23,8 @@ describe('tool step text', () => {
       markdown: '| week | n |\n| --- | --- |\n| W1 | 3 |',
     })
     expect(resultView('| a |\n|---|\n| 1 |').kind).toBe('table')
+    const secret = resultView({ columns: ['line'], rows: [['Authorization: Bearer x']] })
+    expect(JSON.stringify(secret)).not.toContain('Bearer x')
     expect(resultView('plain text')).toEqual({ kind: 'text', text: 'plain text' })
   })
 
