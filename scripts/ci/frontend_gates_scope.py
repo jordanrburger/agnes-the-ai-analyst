@@ -330,14 +330,14 @@ class Repo:
         match = FILE_ROUTE.search(text)
         return match.group(1) if match else None
 
-    def pages_for_route(self, route: str) -> set[str]:
+    def pages_for_route(self, route: str, gated_only: bool = False) -> set[str]:
         page, exact = route_path_to_page(route)
         pages = {p for p in self.universe if p == page or (not exact and p.startswith(page.rstrip("/") + "/"))}
-        if not pages:
+        if not pages and not gated_only:
             raise Everything(f"route {route} maps to no page in the gate manifest")
         return pages
 
-    def pages_for_web_file(self, rel: str) -> set[str]:
+    def pages_for_web_file(self, rel: str, gated_only: bool = False) -> set[str]:
         if matches_any(rel, self.config["everything"]):
             raise Everything(f"{rel} is on a path that runs every gate")
         if not (self.root / rel).is_file():
@@ -355,7 +355,7 @@ class Repo:
                 raise Everything(f"{rel} reaches {current}, which every page loads")
             route = self.route_of(current, self.sources.get(current))
             if route is not None:
-                pages |= self.pages_for_route(route)
+                pages |= self.pages_for_route(route, gated_only)
                 continue
             importers = self.importers.get(current, set())
             if not importers:
@@ -368,7 +368,7 @@ class Repo:
                 if importer not in seen:
                     seen.add(importer)
                     queue.append(importer)
-        if dead_ends:
+        if dead_ends and not gated_only:
             raise Everything(f"{rel} reaches {dead_ends[0]}, which no file route or island loads")
         return pages
 
@@ -559,7 +559,7 @@ class Repo:
         for rel, text in self.sources.items():
             if pattern.search(text):
                 callers += 1
-                pages |= self.pages_for_web_file(rel)
+                pages |= self.pages_for_web_file(rel, gated_only=not required)
         for rel, text in self.jinja_files.items():
             if pattern.search(text):
                 callers += 1
@@ -621,14 +621,13 @@ class Repo:
 
     def names_page_assets(self, rel: str) -> bool:
         for tree in self.sides(rel):
-            if templates_in(tree) or computed_template_prefixes(tree):
+            if computed_template_prefixes(tree):
                 return True
+            docstrings = {id(node.value) for node in ast.walk(tree) if isinstance(node, ast.Expr)}
             for node in ast.walk(tree):
-                if (
-                    isinstance(node, ast.Constant)
-                    and isinstance(node.value, str)
-                    and any(name in node.value for name in self.static_names)
-                ):
+                if not (isinstance(node, ast.Constant) and isinstance(node.value, str)) or id(node) in docstrings:
+                    continue
+                if node.value.endswith(TEMPLATE_SUFFIXES) or any(name in node.value for name in self.static_names):
                     return True
         return False
 
@@ -749,9 +748,11 @@ def page_selection(rel: str, repo: Repo) -> set[str] | None:
     for glob, api_paths in config["api_users"].items():
         if glob_pattern(glob).match(rel):
             return {page for path in api_paths for page in repo.pages_for_api(path)}
-    if matches_any(rel, [config["api_routers"]]) and repo.declares_routes(rel):
+    if matches_any(rel, [config["api_routers"], *config["backend_python"]]) and repo.declares_routes(rel):
         required = repo.names_page_assets(rel)
-        return {page for path in repo.router_paths(rel) for page in repo.pages_for_api(path, required=required)} or None
+        paths = repo.router_paths(rel)
+        served = repo.gated(set(paths))
+        return served | {page for path in paths for page in repo.pages_for_api(path, required=required)} or None
     if repo.backend_only(rel):
         return None
     raise Everything(f"{rel} is a gate input no rule maps to pages")

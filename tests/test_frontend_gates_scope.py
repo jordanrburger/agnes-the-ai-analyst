@@ -52,6 +52,7 @@ def repo(tmp_path: Path) -> Repo:
             "import { fmt } from '@/features/shared/format'\n"
             "export const load = () => api.GET('/api/admin/users')\n"
             "export const old = () => api.GET('/api/admin/legacy-groups')\n"
+            "export const me = () => api.GET('/api/session/me')\n"
         ),
         "web/src/features/shared/format.ts": "export const fmt = 1\n",
         "web/src/features/users/fixtures.ts": "export const rows = []\n",
@@ -60,7 +61,10 @@ def repo(tmp_path: Path) -> Repo:
         "web/src/features/groups/Page.tsx": "import { IndexPage } from '../../patterns'\nexport const load = () => api.GET('/api/admin/groups')\n",
         "web/src/patterns/index.ts": "export const IndexPage = 1\n",
         "web/src/routes/objects/$slug.$.tsx": "export const Route = createFileRoute('/objects/$slug/$')({})\n",
-        "web/src/routes/ungated.tsx": "export const Route = createFileRoute('/ungated')({})\n",
+        "web/src/routes/ungated.tsx": (
+            "export const load = () => api.GET('/api/ungated/data')\n"
+            "export const Route = createFileRoute('/ungated')({})\n"
+        ),
         "web/src/islands/rail.tsx": "export const Rail = 1\n",
         "app/api/groups.py": 'router = APIRouter(prefix="/api/admin")\n\n@router.get("/groups")\ndef groups():\n    return []\n',
         "app/web/templates/home.html": "<p>home</p>\n",
@@ -92,6 +96,8 @@ def repo(tmp_path: Path) -> Repo:
             "def shared(request):\n"
             '    return templates.TemplateResponse(request, "shared.html")\n'
         ),
+        "app/api/ungated_data.py": 'router = APIRouter(prefix="/api/ungated")\n\n@router.get("/data")\ndef data():\n    return []\n',
+        "app/auth/session.py": 'router = APIRouter(prefix="/api/session")\n\n@router.get("/me")\ndef me():\n    return {}\n',
         "src/engine.py": "def run():\n    return 1\n",
         "app/api/models.py": "class Group(BaseModel):\n    name: str\n",
         "app/services/mailer.py": 'def body():\n    return render("digest.html")\n',
@@ -153,6 +159,10 @@ def repo(tmp_path: Path) -> Repo:
             {"/admin/groups", "/admin/groups/{id}", "/admin/users"},
             id="backend-python-beside-a-called-router-selects-its-callers",
         ),
+        pytest.param(
+            ["app/auth/session.py"], "selected", {"/admin/users"}, id="auth-router-selects-the-callers-of-its-routes"
+        ),
+        pytest.param(["app/api/ungated_data.py"], "none", set(), id="router-only-ungated-pages-call-runs-nothing"),
         pytest.param(["app/web/helpers.py"], "all", set(), id="app-web-python-runs-everything"),
         pytest.param(["app/services/mailer.py"], "all", set(), id="python-naming-a-template-runs-everything"),
         pytest.param(["src/schema.sql"], "all", set(), id="unmapped-input-runs-everything"),
