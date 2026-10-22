@@ -169,7 +169,7 @@ export default function KnowledgeMapSpace({
       const chosen = id === selectedId
       const wanted = chosen || (focus !== null ? focus.has(id) : labelled.has(id))
       if (!wanted) return new Group()
-      const sprite = new SpriteText(label(node.label, chosen), chosen ? 5.2 : 4)
+      const sprite = new SpriteText(label(node.label, chosen), chosen ? 8 : 6)
       sprite.color = ink.text
       sprite.material.opacity = chosen ? 1 : 0.82
       sprite.material.transparent = true

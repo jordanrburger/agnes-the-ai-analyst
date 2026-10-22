@@ -721,7 +721,8 @@ export function KnowledgeMapExplorer({
         else onClose()
       }}
     >
-      <div className="knowledge-explorer__stage">
+      <div className="knowledge-explorer__backdrop" aria-hidden="true" />
+      <div className="knowledge-explorer__stage" data-panels={panels.length || undefined}>
         <MapCanvas
           label={label}
           nodes={nodes}
