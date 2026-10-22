@@ -237,6 +237,8 @@ function AdminUsersRoute() {
           emailSent: user.invite_email_sent === true,
           kind: 'invite',
         })
+      } else if (form.sendInvite && user.invite_email_sent !== true) {
+        toast(`The invitation link could not be emailed to ${form.email}`, 'error')
       }
       return Promise.all([invalidate('list'), invalidate('summary'), invalidate('groups')])
     },

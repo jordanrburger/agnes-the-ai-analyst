@@ -18,6 +18,7 @@ from app.auth.super_admin import (
     guard_protected_account,
     guard_super_admin_change,
     is_super_admin_session,
+    require_super_admin,
     super_admin_mode,
 )
 from app.auth.token_hash import hash_token
@@ -99,6 +100,7 @@ class UsersSummaryResponse(BaseModel):
 
 
 class ResetPasswordResponse(BaseModel):
+    email: str
     reset_url: str | None = None
     email_sent: bool
 
@@ -772,7 +774,7 @@ async def reset_password(
 
     reset_url = None if link_withheld else build_reset_url(request, target["email"], token)
     email_sent = send_reset_email(request, target["email"], token)
-    return ResetPasswordResponse(reset_url=reset_url, email_sent=email_sent)
+    return ResetPasswordResponse(email=target["email"], reset_url=reset_url, email_sent=email_sent)
 
 
 @router.post("/{user_id}/set-password", status_code=204)
@@ -841,7 +843,7 @@ class IdentityRelinkResponse(BaseModel):
 
 
 @router.post("/{user_id}/identity-relink", response_model=IdentityRelinkResponse)
-def relink_user_identity(user_id: str, user: dict = Depends(require_admin)):
+def relink_user_identity(user_id: str, user: dict = Depends(require_super_admin)):
     """Remove the user's linked SSO identity and their SharePoint membership snapshot.
 
     The next SSO sign-in links the identity it asserts. Use it after the SSO tenant changed or
@@ -852,7 +854,6 @@ def relink_user_identity(user_id: str, user: dict = Depends(require_admin)):
     target = users_repo().get_by_id(user_id)
     if target is None:
         raise HTTPException(status_code=404, detail="user_not_found")
-    guard_protected_account(user_id, user)
     guard_listed_email(target["email"], user)
     removed = bool(user_external_identities_repo().unlink(user_id))
     dropped = bool(sharepoint_memberships_repo().drop_user_snapshot(user_id))

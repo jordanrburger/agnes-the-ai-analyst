@@ -69258,6 +69258,10 @@
       },
       "ResetPasswordResponse": {
         "properties": {
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
           "email_sent": {
             "title": "Email Sent",
             "type": "boolean"
@@ -69275,6 +69279,7 @@
           }
         },
         "required": [
+          "email",
           "email_sent"
         ],
         "title": "ResetPasswordResponse",

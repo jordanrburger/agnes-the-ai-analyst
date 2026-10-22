@@ -18,17 +18,33 @@ ACCOUNT_ROUTES: list[tuple[str, str]] = [
     ("POST", "/api/users/{user_id}/set-password"),
     ("POST", "/api/users/{user_id}/deactivate"),
     ("POST", "/api/users/{user_id}/activate"),
-    ("POST", "/api/users/{user_id}/identity-relink"),
-    ("DELETE", "/api/admin/sso/identities/{user_id}"),
-    ("DELETE", "/api/admin/group-sources/okta/bindings/{user_id}"),
-    ("DELETE", "/api/admin/group-sources/entra/bindings/{user_id}"),
     ("DELETE", "/auth/admin/tokens/{token_id}"),
     ("POST", "/api/admin/users/{user_id}/revoke-sessions"),
     ("POST", "/api/admin/agents/{agent_id}/transfer-ownership"),
     ("POST", "/api/admin/artifacts/{artifact_id}/transfer-ownership"),
+    ("POST", "/api/admin/service-accounts/{service_account_id}/tokens"),
+    ("PATCH", "/api/admin/service-accounts/{service_account_id}"),
 ]
 
-PROTECTED_ACCOUNT_WRITES = [route for route in ACCOUNT_ROUTES if route != ("POST", "/api/users")]
+SUPER_ADMIN_ACCOUNT_ROUTES: list[tuple[str, str]] = [
+    ("POST", "/api/users/{user_id}/identity-relink"),
+    ("DELETE", "/api/admin/sso/identities/{user_id}"),
+    ("DELETE", "/api/admin/group-sources/okta/bindings/{user_id}"),
+    ("DELETE", "/api/admin/group-sources/entra/bindings/{user_id}"),
+]
+
+PROTECTED_ACCOUNT_WRITES: dict[tuple[str, str], int] = {
+    ("PATCH", "/api/users/{user_id}"): 200,
+    ("DELETE", "/api/users/{user_id}"): 204,
+    ("POST", "/api/users/{user_id}/reset-password"): 200,
+    ("POST", "/api/users/{user_id}/set-password"): 204,
+    ("POST", "/api/users/{user_id}/deactivate"): 200,
+    ("POST", "/api/users/{user_id}/activate"): 200,
+    ("DELETE", "/auth/admin/tokens/{token_id}"): 204,
+    ("POST", "/api/admin/users/{user_id}/revoke-sessions"): 200,
+    ("POST", "/api/admin/agents/{agent_id}/transfer-ownership"): 200,
+    ("POST", "/api/admin/artifacts/{artifact_id}/transfer-ownership"): 418,
+}
 
 _BODIES = {
     ("PATCH", "/api/users/{user_id}"): {"active": False},
@@ -153,7 +169,7 @@ def test_reset_link_never_returned_to_an_admin(seeded_app, super_admin_on, monke
     _email_configured(monkeypatch, sent)
     emailed = client.post("/api/users/analyst1/reset-password", headers=ADMIN)
     assert emailed.status_code == 200, emailed.text
-    assert emailed.json() == {"reset_url": None, "email_sent": True}
+    assert emailed.json() == {"email": "analyst@test.com", "reset_url": None, "email_sent": True}
     assert sent == ["analyst@test.com"]
 
 
@@ -205,18 +221,21 @@ def test_set_password_for_others_is_super_admin_only(seeded_app, super_admin_on)
     assert client.post("/api/users/analyst1/set-password", json=body, headers=_root()).status_code == 204
 
 
-@pytest.mark.parametrize(("method", "path"), PROTECTED_ACCOUNT_WRITES)
-def test_protected_account_writes_are_super_admin_only(seeded_app, super_admin_on, method, path):
+@pytest.mark.parametrize(
+    ("method", "path", "status"), [(*route, status) for route, status in PROTECTED_ACCOUNT_WRITES.items()]
+)
+def test_protected_account_writes_are_super_admin_only(seeded_app, super_admin_on, method, path, status):
     client = seeded_app["client"]
     _hold_transcript_access("km_admin1", "viewer1")
     _owned_things(client, "km_admin1", "viewer1")
 
-    assert _call(client, method, path, "viewer1", ADMIN).status_code != 403
+    today = _call(client, method, path, "viewer1", ADMIN)
+    assert today.status_code == status, today.text
 
     super_admin_on([ROOT["email"]])
     _refused(_call(client, method, path, "km_admin1", ADMIN))
     allowed = _call(client, method, path, "km_admin1", _root())
-    assert allowed.status_code != 403, allowed.text
+    assert allowed.status_code == status, allowed.text
 
 
 def test_super_admin_account_is_protected(seeded_app, super_admin_on):

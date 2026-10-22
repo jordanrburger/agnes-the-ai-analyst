@@ -57577,6 +57577,8 @@ export interface components {
         };
         /** ResetPasswordResponse */
         ResetPasswordResponse: {
+            /** Email */
+            email: string;
             /** Email Sent */
             email_sent: boolean;
             /** Reset Url */

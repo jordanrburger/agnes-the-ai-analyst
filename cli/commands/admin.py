@@ -1739,10 +1739,14 @@ def reset_password(user_ref: str = typer.Argument(..., help="User id or email"))
     if data.get("reset_url"):
         typer.echo(f"Reset URL: {data['reset_url']}")
     elif data.get("email_sent"):
-        typer.echo(f"Reset link emailed to {user_ref}.")
+        typer.echo(f"Reset link emailed to {data.get('email') or user_ref}.")
         return
     else:
-        typer.echo(f"The reset link could not be emailed to {user_ref}; it is shown only to a super admin.", err=True)
+        typer.echo(
+            f"The reset link could not be emailed to {data.get('email') or user_ref}; "
+            "it is shown only to a super admin.",
+            err=True,
+        )
         raise typer.Exit(1)
     typer.echo(f"Email sent: {data['email_sent']}")
 
