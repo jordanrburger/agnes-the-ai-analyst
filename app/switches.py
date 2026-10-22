@@ -2011,7 +2011,7 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Client-side navigation for the React pages (TEAG-498): the app rail and the admin navigation "
+            "Client-side navigation for the React pages: the app rail and the admin navigation "
             "are drawn by the React app instead of the server, from the page bootstrap. Off: every page "
             "renders the server rail exactly as before. Read on every request."
         ),
