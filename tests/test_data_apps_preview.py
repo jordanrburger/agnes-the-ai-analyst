@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import uuid
+from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
@@ -69,6 +70,7 @@ def preview_api_env(e2e_env, monkeypatch, shared_app):
 
         token_repo = AccessTokenRepository(conn)
         pats: dict[str, str] = {}
+        pat_ids: dict[str, str] = {}
         for uid, email in [
             ("owner1", "owner@test.local"),
             ("other1", "other@test.local"),
@@ -85,6 +87,7 @@ def preview_api_env(e2e_env, monkeypatch, shared_app):
                 expires_at=None,
             )
             pats[uid] = jwt_token
+            pat_ids[uid] = tid
 
         apps_repo = DataAppsRepository(conn)
         apps_repo.create(slug="dash", name="DASH", owner_user_id="owner1")
@@ -102,7 +105,13 @@ def preview_api_env(e2e_env, monkeypatch, shared_app):
     from fastapi.testclient import TestClient
 
     client = TestClient(app)
-    return {"client": client, "owner_pat": pats["owner1"], "other_pat": pats["other1"], "grantee_pat": pats["grantee1"]}
+    return {
+        "client": client,
+        "owner_pat": pats["owner1"],
+        "owner_pat_id": pat_ids["owner1"],
+        "other_pat": pats["other1"],
+        "grantee_pat": pats["grantee1"],
+    }
 
 
 class TestPreviewGrantEndpoint:
@@ -265,6 +274,51 @@ class TestPreviewGrantEndpoint:
         r = env["client"].post("/api/data-apps/dash/preview-grant", headers=_auth(env["owner_pat"]))
         assert r.status_code == 404
         assert r.json()["detail"] == "data_apps_disabled"
+
+
+def _preview_token_from(response) -> str:
+    return response.json()["preview_cookie"].split(";", 1)[0].split("=", 1)[1]
+
+
+def _resolve_preview(token: str):
+    from app.auth.pat_resolver import resolve_token_to_user
+
+    return resolve_token_to_user(None, token, allow_data_app_preview_scope=True)
+
+
+class TestPreviewGrantDiesWithItsParentPat:
+    def test_revoking_the_minting_pat_refuses_the_preview_credential(self, preview_api_env):
+        env = preview_api_env
+        r = env["client"].post("/api/data-apps/dash/preview-grant", headers=_auth(env["owner_pat"]))
+        assert r.status_code == 200, r.text
+        token = _preview_token_from(r)
+        user, reason = _resolve_preview(token)
+        assert reason is None and user["id"] == "owner1"
+
+        from src.repositories import access_token_repo
+
+        access_token_repo().revoke(env["owner_pat_id"])
+
+        assert _resolve_preview(token) == (None, "pat_parent_revoked")
+
+    def test_an_expired_minting_pat_refuses_the_preview_credential(self, preview_api_env):
+        env = preview_api_env
+        r = env["client"].post("/api/data-apps/dash/preview-grant", headers=_auth(env["owner_pat"]))
+        assert r.status_code == 200, r.text
+        token = _preview_token_from(r)
+
+        from src.db import get_system_db
+
+        conn = get_system_db()
+        try:
+            conn.execute(
+                "UPDATE personal_access_tokens SET expires_at = ? WHERE id = ?",
+                [datetime.now(UTC) - timedelta(minutes=1), env["owner_pat_id"]],
+            )
+        finally:
+            conn.close()
+
+        assert _resolve_preview(token) == (None, "pat_parent_expired")
 
 
 # ---------------------------------------------------------------------------
