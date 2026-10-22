@@ -8,6 +8,7 @@
     "spa": false,
     "title": "Chat",
     "chrome": "app",
+    "guard": "chat",
     "admin": false,
     "app_screen": true
   },

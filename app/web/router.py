@@ -9778,6 +9778,7 @@ async def chats_page(
     return templates.TemplateResponse(request, "chats.html", ctx)
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/chat", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/chat", response_class=HTMLResponse)
 async def chat_page(
     request: Request,
@@ -9816,7 +9817,8 @@ def _chat_page_response(request: Request, user: dict, conn: duckdb.DuckDBPyConne
 def _chat_page_render(request: Request, user: dict, conn: duckdb.DuckDBPyConnection | None):
     from app.api.agents_admin import _lap
 
-    if not request.app.state.chat_config.enabled:
+    chat_config = getattr(request.app.state, "chat_config", None)
+    if chat_config is None or not chat_config.enabled:
         return RedirectResponse("/")
     # Cloud chat is an RBAC resource (default-deny). Non-granted users (and
     # everyone but admins until a grant exists) are bounced to home — the nav
