@@ -94,7 +94,6 @@ _REJECTED_OUTSIDE_USAGE_TABLES = (
             "SELECT id, email, password_hash FROM users"
         ),
     ),
-    ("deep_nesting", "SELECT " + "(" * 60 + "1" + ")" * 60 + " FROM usage_events"),
     ("select_into", "SELECT * INTO stolen FROM usage_events"),
     ("row_lock", "SELECT * FROM usage_events FOR SHARE"),
     ("regclass_cast", "SELECT tableoid::regclass FROM usage_events"),
@@ -115,6 +114,13 @@ def test_validator_accepts_usage_aggregates():
             if got != tables:
                 wrong.append((case, dialect, got))
     assert not wrong, wrong
+
+
+def test_validator_rejects_sql_nested_past_the_parser_stack():
+    sql = "SELECT " + "(" * 5000 + "1" + ")" * 5000 + " FROM usage_events"
+    for dialect in _ASK_DIALECTS:
+        with pytest.raises(ValueError, match="nested too deeply"):
+            validate_select_only(sql, dialect)
 
 
 def test_validator_rejects_outside_usage_tables():
