@@ -429,7 +429,7 @@ class TestEveryStepLandsWhereItsButtonSays:
     # `href`, `done_cta` against `done_href` — sharing one href is what made
     # the done row's "Manage packages" open the Tables lens.
     _PROMISES = {
-        "Simulate a person": "lens=simulate",
+        "Check a person's access": "/admin/users",
         "Manage packages": "/admin/data-packages",
         "Manage people": "/admin/users",
     }
@@ -465,5 +465,5 @@ class TestEveryStepLandsWhereItsButtonSays:
         from app.services.admin_dashboard import resolve_journey
 
         verify = {s["key"]: s for s in resolve_journey()["setup"]["steps"]}["verify"]
-        assert verify["cta"] == "Simulate a person"
-        assert verify["href"] == "/admin/access?lens=simulate"
+        assert verify["cta"] == "Check a person's access"
+        assert verify["href"] == "/admin/users"

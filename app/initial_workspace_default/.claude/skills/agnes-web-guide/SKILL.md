@@ -99,7 +99,7 @@ glossary instead.
 | "How do I change my password?" | user menu → *Settings* → *Profile* → *Change password* (`/auth/password/change`; only for password accounts, not SSO) |
 | "How do I write and publish my own skill?" | `/skills` (the Builder), upload at `/store/new` |
 | "What are the canonical metric definitions?" | `/semantic-layer` — the *All metrics* tab (or `agnes catalog --metrics` here) |
-| "Who can see this table?" (admin) | `/admin/access`, try `/admin/access?lens=simulate` |
+| "Who can see this table?" (admin) | `/admin/access`, or the person's page under `/admin/users` |
 
 ## References
 

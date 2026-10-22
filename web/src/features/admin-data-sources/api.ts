@@ -25,6 +25,8 @@ import type {
 } from './types'
 import { semanticSourcesApi } from '../semantic-sources/api'
 import type { Confirmations } from './snowflake'
+import type { CrawlConfigPatch, FactsConfigPatch } from './spSettings'
+import type { ConsolidateBody, SplitApplyBody, splitPlanQuery } from './spLegacy'
 import {
   aclSnapshotFrom,
   type AclSnapshot,
@@ -460,6 +462,68 @@ export function adminDataSourcesApi(api: ApiClient) {
         }),
       )
     },
+    spCrawlConfig: (id: string, body: CrawlConfigPatch): Promise<unknown> =>
+      unwrap(
+        api.PATCH('/api/admin/sharepoint/connections/{connection_id}/extraction/crawl-config', {
+          params: { path: { connection_id: id } },
+          body,
+        }),
+      ),
+    spFactsConfig: (id: string, body: FactsConfigPatch): Promise<unknown> =>
+      unwrap(
+        api.PATCH('/api/admin/sharepoint/connections/{connection_id}/extraction/facts-config', {
+          params: { path: { connection_id: id } },
+          body,
+        }),
+      ),
+    spExtractionConfig: (id: string): Promise<unknown> =>
+      unwrap(
+        api.GET('/api/admin/sharepoint/connections/{connection_id}/extraction/config', {
+          params: { path: { connection_id: id } },
+        }),
+      ),
+    spRedactionPreview: (text: string, llm: boolean): Promise<unknown> =>
+      unwrap(
+        api.POST('/api/admin/sharepoint/anonymization/preview', {
+          body: { text, detector: llm ? 'llm' : 'regex' },
+        }),
+      ),
+    spShardPlan: (id: string, minModified: string): Promise<unknown> =>
+      unwrap(
+        api.GET('/api/admin/sharepoint/connections/{connection_id}/shard-plan', {
+          params: {
+            path: { connection_id: id },
+            query: minModified ? { min_modified: minModified } : {},
+          },
+        }),
+      ),
+    spSplitPlan: (id: string, query: ReturnType<typeof splitPlanQuery>): Promise<unknown> =>
+      unwrap(
+        api.GET('/api/admin/sharepoint/connections/{connection_id}/split-plan', {
+          params: { path: { connection_id: id }, query },
+        }),
+      ),
+    spSplit: (id: string, body: SplitApplyBody): Promise<unknown> =>
+      unwrap(
+        api.POST('/api/admin/sharepoint/connections/{connection_id}/splits', {
+          params: { path: { connection_id: id } },
+          body,
+        }),
+      ),
+    spConsolidate: (id: string, body: ConsolidateBody): Promise<unknown> =>
+      unwrap(
+        api.POST('/api/admin/sharepoint/connections/{connection_id}/collections/consolidate', {
+          params: { path: { connection_id: id } },
+          body,
+        }),
+      ),
+    spMergeSplits: (id: string, name: string, dryRun: boolean): Promise<unknown> =>
+      unwrap(
+        api.POST('/api/admin/sharepoint/connections/{connection_id}/splits/merge', {
+          params: { path: { connection_id: id } },
+          body: { all_split_siblings: true, target: { name }, dry_run: dryRun },
+        }),
+      ),
     groups: (): Promise<Group[]> => unwrap(api.GET('/api/admin/groups')),
     createGroup: (name: string): Promise<Group> =>
       unwrap(api.POST('/api/admin/groups', { body: { name, description: null } })),

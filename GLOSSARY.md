@@ -907,6 +907,14 @@ _Avoid_: Owner credentials, borrowed login, delegated auth, credential sharing
 
 How an admin shapes the instance itself, apart from who may reach what.
 
+**Directory**:
+What Agnes knows about where people sit in the company: each person's Unit and the units above it, who they report to and their title, as an admin imported it from a source. It describes the organization and never changes who may reach what. A person the directory does not know is "Not in the directory".
+_Avoid_: Org snapshot, org chart (a drawing of it), HR data, org sync
+
+**Unit**:
+One part of the company a person belongs to, named as the Directory's source names it (a team, a department, a division), with the units above it as its path. A person has one unit; the Activity center groups people by it when an admin chooses the directory as the source of teams.
+_Avoid_: Team (ambiguous with a Chat Channel's members), group (the access concept), org unit, tribe, squad
+
 **Instance settings**:
 The admin page where an admin sets how this instance looks and behaves: its name and logo, sign-in, limits, feature switches and the connections it uses. Most changes apply as soon as they are saved, and the page says when one needs a restart.
 _Avoid_: Server config, server configuration (for the page; the file an operator edits by hand is the instance configuration file), settings page

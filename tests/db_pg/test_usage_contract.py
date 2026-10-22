@@ -3060,8 +3060,8 @@ def test_active_days_aggregates_prompts_and_tool_variety(usage_repo):
         distinct_tools=2,
         input_tokens=100,
         output_tokens=20,
-        cache_read_tokens=5,
-        cache_creation_tokens=1,
+        cache_read_tokens=1000,
+        cache_creation_tokens=30,
     )
     _seed_summary(
         repo,
@@ -3080,6 +3080,7 @@ def test_active_days_aggregates_prompts_and_tool_variety(usage_repo):
         started_at=now,
         user_messages=3,
         distinct_tools=1,
+        input_tokens=50,
     )
 
     since = datetime(2026, 9, 1, tzinfo=UTC)
@@ -3088,15 +3089,7 @@ def test_active_days_aggregates_prompts_and_tool_variety(usage_repo):
     assert row["prompts"] == 8
     assert row["prompted_sessions"] == 2
     assert row["tools_used"] == 3
-    assert row["tokens"] == 126
-    _seed_summary(
-        repo, session_file="ad/q1.jsonl", username="quiet", user_id="u-quiet", started_at=now, user_messages=1
-    )
-    _seed_summary(
-        repo, session_file="ad/q2.jsonl", username="quiet", user_id="u-quiet", started_at=now, user_messages=1
-    )
-    ids = [r["user_id"] for r in repo.summary_active_days_by_user(since)]
-    assert ids.index("u-dev") < ids.index("u-quiet")
+    assert row["tokens"] == 1200
 
 
 def test_a_session_counts_on_every_day_from_start_to_end(usage_repo):

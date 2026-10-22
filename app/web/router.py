@@ -9,6 +9,7 @@ import re
 import secrets
 import threading
 import time
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
@@ -6198,7 +6199,7 @@ _DERIVED_SOURCES: dict[str, dict] = {
 #: `remote` rows answer server-side WITHOUT a package.
 _PACKAGEABLE_QUERY_MODES = ("", "local", "materialized")
 
-_SIMULATE_LENS_HREF = "/admin/access?lens=simulate"
+_SIMULATE_LENS_HREF = "/admin/users"
 
 
 def _source_next_step(source_type: str, tables: dict, feeds: dict) -> dict | None:
@@ -7811,8 +7812,7 @@ _RESOURCE_VIEW_FACET_WORDS = {
 }
 
 
-def _resource_view_redirect(request: Request) -> RedirectResponse | None:
-    params = request.query_params
+def resource_view_target(params: Mapping[str, str]) -> str | None:
     by = params.get("by")
     resource = params.get("resource") or ""
     if by not in ("resource", "bundle") and not resource.startswith("table:"):
@@ -7826,9 +7826,29 @@ def _resource_view_redirect(request: Request) -> RedirectResponse | None:
         if values:
             carried[key] = ",".join(values)
     query = urlencode(carried)
-    return RedirectResponse(url="/admin/access/resources" + (f"?{query}" if query else ""), status_code=308)
+    return "/admin/access/resources" + (f"?{query}" if query else "")
 
 
+def access_view_target(request: Request, _user: dict | None = None) -> str | None:
+    params = request.query_params
+    target = resource_view_target(params)
+    if target:
+        return target
+    if params.get("lens") == "simulate" or params.get("by") == "person" or params.get("user"):
+        user_id = params.get("user")
+        return f"/admin/users/{quote(user_id, safe='')}" if user_id else "/admin/users"
+    if params.get("group") and not params.get("open"):
+        carried = [("open", params["group"]), *((k, v) for k, v in params.multi_items() if k != "group")]
+        return f"/admin/access?{urlencode(carried)}"
+    return None
+
+
+def _resource_view_redirect(request: Request) -> RedirectResponse | None:
+    target = resource_view_target(request.query_params)
+    return RedirectResponse(url=target, status_code=308) if target else None
+
+
+@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/access", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/admin/access", response_class=HTMLResponse)
 async def admin_access_page(request: Request, user: dict = Depends(require_admin)):
     """The Access surface — the third leg of People → Data → Access, and
@@ -8741,6 +8761,7 @@ def _is_debug() -> bool:
     return os.environ.get("DEBUG", "").lower() in ("1", "true", "yes")
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/chat", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/chat", response_class=HTMLResponse)
 async def chat_page(
     request: Request,
@@ -8779,7 +8800,8 @@ def _chat_page_response(request: Request, user: dict, conn: duckdb.DuckDBPyConne
 def _chat_page_render(request: Request, user: dict, conn: duckdb.DuckDBPyConnection | None):
     from app.api.agents_admin import _lap
 
-    if not request.app.state.chat_config.enabled:
+    chat_config = getattr(request.app.state, "chat_config", None)
+    if chat_config is None or not chat_config.enabled:
         return RedirectResponse("/")
     # Cloud chat is an RBAC resource (default-deny). Non-granted users (and
     # everyone but admins until a grant exists) are bounced to home — the nav
