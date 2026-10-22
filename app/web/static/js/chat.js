@@ -51,6 +51,7 @@ const _voiceRefresh = createVoiceRefresh({
 import {
   chatErrorCopy,
   chatErrorDetail,
+  chatErrorRetryable,
   chatErrorTone,
   refusalCopy,
   requestErrorCopy,
@@ -1725,6 +1726,14 @@ function _retireNoteAction() {
  *  message is drawn. The sentence stays — it is the record of what happened —
  *  and only the control goes. */
 function renderSystemNote(text, tone, { action, detail } = {}) {
+  const node = _systemNoteNode(text, tone, { action, detail });
+  _endToolGroup();
+  $("chat-messages").appendChild(node);
+  if (node.hasAttribute("data-agnes-transcript-item")) _followTranscriptSlot(node);
+  maybeScrollToBottom();
+}
+
+function _systemNoteNode(text, tone, { action, detail } = {}) {
   const kind = tone === "error" ? "error" : tone === "info" ? "info" : "warn";
   const item = _transcriptSlot();
   if (item) {
@@ -1736,11 +1745,7 @@ function renderSystemNote(text, tone, { action, detail } = {}) {
     document.dispatchEvent(new CustomEvent("agnes:transcript-notice", {
       detail: { id: item.id, slot: item.slot, text, tone: kind, detail: detail || undefined, actionLabel: action ? action.label : undefined },
     }));
-    _endToolGroup();
-    $("chat-messages").appendChild(item.slot);
-    _followTranscriptSlot(item.slot);
-    maybeScrollToBottom();
-    return;
+    return item.slot;
   }
   // window.agnesNotice (app.js) builds the shared .notice — one icon+message
   // layout for the transcript, the upload dialogs and every toast. The
@@ -1758,6 +1763,8 @@ function renderSystemNote(text, tone, { action, detail } = {}) {
       })();
   note.setAttribute("role", "status");
   note.dataset.liveNote = "1";
+  const glyph = kind === "error" ? note.querySelector(".notice__icon") : null;
+  if (glyph) glyph.replaceChildren(iconEl("octagon-alert"));
   if (detail) {
     const more = document.createElement("details");
     more.className = "cloud-chat-system-note-detail";
@@ -1772,7 +1779,7 @@ function renderSystemNote(text, tone, { action, detail } = {}) {
     _retireNoteAction();
     const btn = document.createElement("button");
     btn.type = "button";
-    btn.className = "btn btn-primary btn-sm notice__action";
+    btn.className = "btn btn-secondary btn-sm notice__action";
     btn.textContent = action.label;
     btn.addEventListener("click", () => {
       // Disabled as well as retired: `onClick` sends, and the send is what
@@ -1784,9 +1791,30 @@ function renderSystemNote(text, tone, { action, detail } = {}) {
     note.appendChild(btn);
     _liveNoteAction = btn;
   }
-  _endToolGroup();
-  $("chat-messages").appendChild(note);
-  maybeScrollToBottom();
+  return note;
+}
+
+function _retryTurnAction() {
+  return {
+    label: "Retry",
+    onClick: () => {
+      if (lastUserText) submitUserMessage(lastUserText, { keepComposer: true });
+    },
+  };
+}
+
+function _turnFailedMarker(m) {
+  const marker = Array.isArray(m.tool_calls)
+    ? m.tool_calls.find((tc) => tc && tc.interrupted === true && tc.reason === "turn_failed")
+    : null;
+  return marker ? { kind: marker.error_kind || "", message: marker.error_message || "" } : null;
+}
+
+function _turnFailedNode({ kind, message }) {
+  return _systemNoteNode(chatErrorCopy(message, kind), chatErrorTone(message, kind), {
+    action: chatErrorRetryable(kind) && !_renderingOlder ? _retryTurnAction() : undefined,
+    detail: chatErrorDetail(message, kind),
+  });
 }
 
 /** Show an ephemeral toast at the bottom-right. ``kind`` of "ok" /
@@ -6455,6 +6483,49 @@ function _takeArtifactIdFromUrl() {
     url.searchParams.delete("artifact");
     window.history.replaceState({}, "", url.toString());
     return id;
+let _homeAskFiles = 0;
+
+    const { text, files, at } = JSON.parse(raw);
+    _homeAskFiles = Number.isInteger(files) && files > 0 ? files : 0;
+function _takeHomeFiles() {
+  return new Promise((resolve) => {
+    try {
+      const open = indexedDB.open("agnes-handoff", 1);
+      open.onupgradeneeded = () => open.result.createObjectStore("files");
+      open.onerror = () => resolve([]);
+      open.onsuccess = () => {
+        const db = open.result;
+        const tx = db.transaction("files", "readwrite");
+        const store = tx.objectStore("files");
+        const read = store.get("home");
+        read.onsuccess = () => {
+          const record = read.result;
+          store.delete("home");
+          const fresh =
+            record && Array.isArray(record.files) && Date.now() - record.at <= HOME_ASK_MAX_AGE_MS;
+          resolve(fresh ? record.files : []);
+        };
+        read.onerror = () => resolve([]);
+        tx.oncomplete = () => db.close();
+      };
+    } catch (_) {
+      resolve([]);
+    }
+  });
+}
+
+const HOME_TOOL_KEY = "agnes.home.tool";
+const HOME_TOOLS = new Set(["data", "media", "artifact", "store", "existing"]);
+
+function _takeHomeTool() {
+  try {
+    const raw = sessionStorage.getItem(HOME_TOOL_KEY);
+    if (raw === null) return null;
+    sessionStorage.removeItem(HOME_TOOL_KEY);
+    const { tool, draft, at } = JSON.parse(raw);
+    if (!HOME_TOOLS.has(tool) || typeof at !== "number") return null;
+    if (Date.now() - at > HOME_ASK_MAX_AGE_MS) return null;
+    return { tool, draft: typeof draft === "string" ? draft.trim() : "" };
   } catch (_) {
     return null;
   }
@@ -10244,11 +10315,24 @@ async function reconcileHistory(chatId) {
 }
 
 const HISTORY_RETRY_WAIT = "Earlier messages will load when this answer finishes.";
+const HISTORY_LOAD_STATUS = "Couldn't refresh this conversation. Nothing is lost.";
 let _historyFailureNote = null;
+let _resumeFailedFor = null;
 let _historyRetryFor = null;
 
 function _clearHistoryRetryWait() {
   if ($("chat-status")?.textContent === HISTORY_RETRY_WAIT) setStatus("");
+function _clearConnectionNote() {
+  if (_historyFailureNote) _historyFailureNote.remove();
+  _historyFailureNote = null;
+}
+
+function _renderConnectionNote(text, onRetry, { atTop = false } = {}) {
+  _clearConnectionNote();
+  renderSystemNote(text, "warn", { action: { label: "Retry", onClick: onRetry } });
+  const host = $("chat-messages");
+  _historyFailureNote = host.lastElementChild;
+  if (atTop) host.prepend(_historyFailureNote);
 }
 
 function _renderHistoryLoadFailure(chatId, { again = false } = {}) {
@@ -10256,13 +10340,7 @@ function _renderHistoryLoadFailure(chatId, { again = false } = {}) {
     ? "Still couldn't load the earlier messages. Try again in a moment."
     : "Couldn't load the earlier messages in this conversation. Nothing is lost.";
   _historyRetryFor = chatId;
-  if (_historyFailureNote) _historyFailureNote.remove();
-  renderSystemNote(text, "warn", {
-    action: { label: "Retry", onClick: () => _retryHistoryLoad(chatId, _openGeneration, false) },
-  });
-  const host = $("chat-messages");
-  _historyFailureNote = host.lastElementChild;
-  host.prepend(_historyFailureNote);
+  _renderConnectionNote(text, () => _retryHistoryLoad(chatId, _openGeneration, false), { atTop: true });
 }
 
 function _retryHistoryAfterTurn(frame) {
@@ -10300,6 +10378,11 @@ async function _retryHistoryLoad(chatId, gen, quiet) {
   _clearHistoryRetryWait();
   _historyFailureNote = null;
   _historyRetryFor = null;
+  if (_resumeFailedFor === chatId) {
+    _resumeFailedFor = null;
+    await openSession(chatId);
+    return;
+  }
   const result = await loadAndRenderHistory(chatId, { prefetched: history });
   if (result.ok && !result.superseded) await _redrawUnsentSubmits(chatId);
 }
@@ -10423,6 +10506,7 @@ const PROGRESSIVE_MAX_TAIL = 12;
 const PROGRESSIVE_CHUNK = 1;
 const PROGRESSIVE_FRAME_BUDGET_MS = 10;
 let _progressive = null;
+let _renderingOlder = false;
 
 function _prependRenderedMessages(el, messages) {
   const firstBefore = el.firstElementChild;
@@ -10433,10 +10517,12 @@ function _prependRenderedMessages(el, messages) {
   const keepUserText = lastUserText;
   _endToolGroup();
   _autoScrollSuppressed = true;
+  _renderingOlder = !!firstBefore;
   try {
     for (const m of messages) renderMessage(m);
   } finally {
     _autoScrollSuppressed = false;
+    _renderingOlder = false;
   }
   _endToolGroup();
   const added = [];
@@ -10632,7 +10718,7 @@ async function loadAndRenderHistory(chatId, { prefetched = null, switching = fal
       }
     }
     if (!authHandled && !offerRetry) {
-      setStatus(`Could not load history: ${err.message}`, "warn");
+      setStatus(HISTORY_LOAD_STATUS, "warn");
     }
     // #1973: the outcome is the caller's to act on — a RESTORE that cannot
     // read its own history must show an error, not the empty-state hero.
@@ -10915,14 +11001,16 @@ function _renderRestoreFailure(detail) {
  *  `?session=` URL all stay exactly as they are, and the message says how to
  *  retry: both routes back (send a message, or reload this same URL) re-mint a
  *  ticket for this same session. */
-function _renderResumeFailure(detail) {
+function _renderResumeFailure(chatId) {
   setTurnInFlight(false);
-  renderSystemNote(
-    "Could not reconnect to this conversation just now. Nothing is lost — " +
-      "send a message or reload the page to try again." + (detail ? ` (${detail})` : ""),
-    "warn",
-  );
-  setStatus(`Could not resume chat: ${detail}`, "error");
+  _resumeFailedFor = chatId;
+  if ($("chat-status")?.textContent === HISTORY_LOAD_STATUS) setStatus("");
+  if (_historyRetryFor === chatId && _historyFailureNote && _historyFailureNote.isConnected) return;
+  _renderConnectionNote("Couldn't reach this conversation just now. Nothing is lost.", () => {
+    _clearConnectionNote();
+    _resumeFailedFor = null;
+    void openSession(chatId);
+  });
 }
 
 let _turnWatchOwnsSpinner = false;
@@ -11394,6 +11482,7 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
       const t = await api(`/api/chat/sessions/${chatId}/ticket`, { method: "POST", headers: { "X-Turn-Ids": _turnWatcher.trackedIds(chatId).join(",") } });
       if (openGen !== _openGeneration) return; // superseded while minting
       wsUrl = t.ws_url;
+      if (_resumeFailedFor === chatId) _resumeFailedFor = null;
       // #1973: the server knows whether an answer is being written right now.
       // Absent on an older server — falsy, i.e. today's behavior.
       turnInFlight = !!(t && t.turn_in_flight);
@@ -11414,7 +11503,7 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
       // is what the resume copy tells the reader to do — so it is handled
       // first and the retryable-failure panel is skipped.
       if (handleExpiredSession(err)) return;
-      _renderResumeFailure(err.message);
+      _renderResumeFailure(chatId);
       return;
     }
   }
@@ -11882,7 +11971,11 @@ function handleFrame(frame) {
         }),
         chatErrorTone(frame.message, frame.kind),
         {
-          action: canResume ? { label: "Continue", onClick: () => submitUserMessage("continue") } : undefined,
+          action: canResume
+            ? { label: "Continue", onClick: () => submitUserMessage("continue") }
+            : frame.client_msg_id || !chatErrorRetryable(frame.kind)
+              ? undefined
+              : _retryTurnAction(),
           detail: chatErrorDetail(frame.message, frame.kind),
         },
       );
@@ -12399,8 +12492,16 @@ function renderMessage(m) {
   // Someone said something, so any "pick up from this point" offer standing
   // above is about a tail that no longer exists. Placed AFTER the duplicate
   // guard above — a row drawn twice must not count as a second message.
-  if (m.role === "user") _retireNoteAction();
+  if (m.role === "user" && !_renderingOlder) _retireNoteAction();
   const parts = Array.isArray(m.parts) && m.parts.length ? m.parts : null;
+  const failed = m.role === "assistant" ? _turnFailedMarker(m) : null;
+  if (failed && !parts && !(m.content || "").trim()) {
+    const node = _turnFailedNode(failed);
+    if (m.id) node.dataset.messageId = String(m.id);
+    $("chat-messages").appendChild(node);
+    maybeScrollToBottom();
+    return;
+  }
   //: DOM nodes in the order they will be appended. Built first, appended
   //: after, so the collapse cap can measure a node that is already in the
   //: document.
@@ -12493,7 +12594,7 @@ function renderMessage(m) {
       question.textContent = questionText;
       body.appendChild(question);
     }
-    if (attachedFromContent || uploadFiles.length) body.appendChild(_originalTextDisclosure(m.content));
+    if (attachedFromContent) body.appendChild(_originalTextDisclosure(m.content));
     primary = article;
     tailArticle = article;
     nodes.push(article);
@@ -12639,7 +12740,9 @@ function renderMessage(m) {
   // Agnes managed to write" from a finished answer — and the case that used to
   // persist nothing at all, a turn interrupted before its first token, now
   // leaves a row whose whole content is this line.
-  if (m.role === "assistant" && _isInterruptedRow(m)) {
+  if (failed) {
+    nodes.push(_turnFailedNode(failed));
+  } else if (m.role === "assistant" && _isInterruptedRow(m)) {
     const text = _interruptedReason(m) === "human_input_timeout"
       ? chatErrorCopy(m.content, "human_input_timeout")
       : _interruptedReason(m) === "turn_paused"
@@ -13683,8 +13786,26 @@ async function _reconcilePendingSubmitsAfterReload(chatId) {
  *  acknowledge the keypress on the same tick, and so does a reattach that
  *  already knows a turn is running. Taking the signal down is never delayed.
  */
+function _syncComposerBeam() {
+  const form = $("chat-composer-beam");
+  if (!form || !form.dataset) return;
+  const input = $("chat-input");
+  const writing = !!input && (document.activeElement === input || input.value.trim().length > 0);
+  form.dataset.aiBeam = _turnInFlight ? "on" : writing ? "ready" : "off";
+}
+
+function _wireComposerBeam() {
+  const input = $("chat-input");
+  if (!input || typeof input.addEventListener !== "function") return;
+  ["focus", "blur", "input"].forEach((type) => input.addEventListener(type, _syncComposerBeam));
+  _syncComposerBeam();
+}
+_wireComposerBeam();
+
+
 function setTurnInFlight(on, { immediate = false } = {}) {
   _turnInFlight = !!on;
+  _syncComposerBeam();
   const cancelBtn = $("cancel-btn");
   if (cancelBtn) cancelBtn.hidden = !_turnInFlight;
   // A turn that has stopped is no longer a turn a reattach is guessing about
@@ -13770,6 +13891,7 @@ function showThinkingPlaceholder() {
   thinkingEl.classList.add("is-thinking");
   const body = thinkingEl.querySelector(".msg-body");
   body.innerHTML =
+    '<span class="msg-thinking-orb" data-thinking-orb="thinking" aria-hidden="true"></span>' +
     '<span class="msg-thinking-dot"></span>' +
     '<span class="msg-thinking-dot"></span>' +
     '<span class="msg-thinking-dot"></span>' +
@@ -13821,6 +13943,8 @@ function _syncThinkingLabel() {
   if (!thinkingEl) return;
   const label = thinkingEl.querySelector(".msg-thinking-label");
   if (label) label.textContent = _activityLabel();
+  const orb = thinkingEl.querySelector("[data-thinking-orb]");
+  if (orb && orb.dataset) orb.dataset.thinkingOrb = _activityHint && _activityHint.kind === "tool_input" ? "searching" : "thinking";
   _paintMessageAvatars();
 }
 
@@ -18481,7 +18605,7 @@ function _originalTextDisclosure(content) {
   const details = document.createElement("details");
   details.className = "msg-artifact-original";
   const summary = document.createElement("summary");
-  summary.textContent = "Show original text";
+  summary.textContent = "Show the message as sent";
   details.appendChild(summary);
   const pre = document.createElement("pre");
   pre.className = "msg-artifact-original__text";
@@ -19451,12 +19575,32 @@ const ChatAttachments = (() => {
     doc: "Document", docx: "Document", md: "Document", txt: "Document",
   };
 
+  const _STAMPED_UPLOAD_NAME = /^(.+)-(\d{8})-\d{6}-\d+(\.([a-z0-9]{1,8}))?$/i;
+
+  function _stampDay(stamp) {
+    return new Date(Number(stamp.slice(0, 4)), Number(stamp.slice(4, 6)) - 1, Number(stamp.slice(6, 8)));
+  }
+
+  function _shortDay(at) {
+    const sameYear = at.getFullYear() === new Date().getFullYear();
+    return at.toLocaleDateString(undefined, sameYear ? { month: "short", day: "numeric" } : { month: "short", day: "numeric", year: "numeric" });
+  }
+
   function readableUploadName(name, createdAt) {
     const raw = String(name || "");
     const match = _STORED_UPLOAD_NAME.exec(raw.trim());
+    if (!match) {
+      const stamped = _STAMPED_UPLOAD_NAME.exec(raw.trim());
+      if (!stamped) return raw;
+      if (stamped[1].toLowerCase() !== "pasted") return `${stamped[1]}${stamped[3] || ""}`;
+      const pastedKind = _UPLOAD_KIND_BY_EXT[String(stamped[4] || "").toLowerCase()] || "File";
+      return `${pastedKind} pasted ${_shortDay(_stampDay(stamped[2]))}`;
+    }
     const kind = _UPLOAD_KIND_BY_EXT[String(match[2] || "").toLowerCase()] || "File";
     const stamp = match[1];
+    const at = stamp ? _stampDay(stamp) : createdAt ? new Date(createdAt) : null;
     if (!at || Number.isNaN(at.getTime())) return `${kind} upload`;
+    return `${kind} uploaded ${_shortDay(at)}`;
   }
 
   // Mirrors MAX_CHAT_UPLOAD_BYTES in app/api/chat_uploads.py. Checked here so
@@ -19677,7 +19821,20 @@ const ChatAttachments = (() => {
     // textContent: the name is user-supplied and reaches the DOM as text only.
     label.textContent = readableUploadName(item.uploadName);
     label.setAttribute("data-tip", item.error || item.uploadName);
-    chip.appendChild(label);
+    if (item.status === "error") {
+      const text = document.createElement("span");
+      text.className = "cloud-chat-attachment-text";
+      const reason = document.createElement("span");
+      reason.className = "cloud-chat-attachment-error";
+      reason.textContent = item.error || "Couldn't upload.";
+      text.appendChild(label);
+      text.appendChild(reason);
+      chip.appendChild(text);
+      chip.setAttribute("role", "group");
+      chip.setAttribute("aria-label", `${readableUploadName(item.uploadName)}: ${reason.textContent}`);
+    } else {
+      chip.appendChild(label);
+    }
 
     const conversion = typeof ChatConversionBadge !== "undefined" ? ChatConversionBadge.render(item.conversion) : null;
     if (conversion) chip.appendChild(conversion);
@@ -19838,8 +19995,7 @@ const ChatAttachments = (() => {
       }
     } catch (err) {
       item.status = "error";
-      item.error = String(err);
-      showToast(`${item.uploadName}: upload failed.`, "error", { durationMs: 6000 });
+      item.error = "Couldn't upload. Check your connection and try again.";
     } finally {
       _render();
     }
@@ -20307,8 +20463,18 @@ const ChatAttachments = (() => {
     return safeUploadName(file && file.name, file && file.type, now, _seq);
   }
 
+  function addPicked(files) {
+    if (_refusedForCoDrive()) return 0;
+    const now = new Date();
+    let added = 0;
+    for (const f of files) if (add(f, now)) added += 1;
+    if (added) $("chat-input")?.focus();
+    return added;
+  }
+
   return {
     add,
+    addPicked,
     addUploaded,
     count,
     readyUploads,
@@ -21497,9 +21663,9 @@ if (_recoveredDraftAttachments.length) {
       const action = item.dataset.uploadAction;
       const handler = () => {
         closePlusMenu();
-        if (action === "data") {
-          resetDataDialog();
-          openOverlay(DATA_OVERLAY);
+        if (action === "data" || action === "media") {
+          const picker = $(action === "data" ? "chat-pick-data" : "chat-pick-media");
+          if (picker && !ChatAttachments.refuseIfCoDrive()) picker.click();
         } else if (action === "store") {
           resetStoreDialog();
           openOverlay(STORE_OVERLAY);
@@ -21518,6 +21684,13 @@ if (_recoveredDraftAttachments.length) {
       item.addEventListener("keydown", (e) => {
         if (e.key === "Enter" || e.key === " ") { e.preventDefault(); handler(); }
       });
+  for (const id of ["chat-pick-data", "chat-pick-media"]) {
+    const picker = $(id);
+    if (!picker) continue;
+    picker.addEventListener("change", () => {
+      const files = Array.from(picker.files || []);
+      picker.value = "";
+      if (files.length) ChatAttachments.addPicked(files);
     });
   }
 
@@ -22727,6 +22900,24 @@ if (_recoveredDraftAttachments.length) {
     const _withoutQ = new URL(window.location.href);
     _withoutQ.searchParams.delete("q");
     window.history.replaceState(window.history.state, "", _withoutQ.pathname + _withoutQ.search + _withoutQ.hash);
+  }
+  const _homeAutoSend = !!_composer && !_composer.value && !_initialSessionId;
+  if (_homeAskFiles) {
+    const expected = _homeAskFiles;
+    if (_homeAsk && !_homeAutoSend) fillComposer(_withLinkedQuestion(_homeAsk, _composer.value));
+    _takeHomeFiles().then((files) => {
+      const now = new Date();
+      const added = files.filter((file) => ChatAttachments.add(file, now)).length;
+      if (added < expected)
+      if (!_homeAutoSend) return;
+      if (_homeAsk) fillComposer(_homeAsk);
+      if (added || _homeAsk) $("chat-form")?.requestSubmit();
+    });
+  } else if (_homeAsk && _homeAutoSend) {
+  const _homeTool = _seededQ || !_composer || _initialSessionId ? null : _takeHomeTool();
+  if (_homeTool) {
+    if (_homeTool.draft && !_composer.value) fillComposer(_homeTool.draft);
+    document.querySelector(`#chat-plus-menu [data-upload-action="${_homeTool.tool}"]`)?.click();
   }
   // The composer is usable from here: its handlers were wired as the module
   // evaluated, and this is the last synchronous step of the bootstrap before
