@@ -12,7 +12,7 @@ rolls ``usage_turns`` up with ``rebuild_turn_days``, then for 7, 30 and 90 days:
   (read from ``--baseline-ref`` in git) returns, with the rollup populated and
   with it emptied, so both the rollup and the per-session fallback are covered;
 * asserts each sampled user's strip row equals their leaderboard row;
-* prints the timings.
+* prints the timings (the rollup read and the strips best of three, the rest one run).
 
     python scripts/bench_activity_leaderboard.py [--size pr|large|both] [--baseline-ref REF]
 
@@ -120,10 +120,13 @@ def _baseline_sql(ref: str) -> str:
     return f"WITH {namespace['_ACTIVE_SESSION_DAYS'].format(user_filter='')}, {_ACTIVITY_ROLLUP}"
 
 
-def _timed(fn: Callable[[], Any]) -> tuple[float, Any]:
-    started = time.perf_counter()
-    result = fn()
-    return (time.perf_counter() - started) * 1000, result
+def _timed(fn: Callable[[], Any], runs: int = 1) -> tuple[float, Any]:
+    best = float("inf")
+    for _ in range(runs):
+        started = time.perf_counter()
+        result = fn()
+        best = min(best, time.perf_counter() - started)
+    return best * 1000, result
 
 
 def _run(size: str, baseline_ref: str) -> bool:
@@ -143,6 +146,8 @@ def _run(size: str, baseline_ref: str) -> bool:
 
     seed_ms, _ = _timed(lambda: _seed(engine, SIZES[size]))
     rollup_ms, files = _timed(lambda: UsageTurnsPgRepository(engine).rebuild_turn_days(batch_size=5000))
+    with engine.begin() as conn:
+        conn.execute(sa.text("ANALYZE usage_turn_days"))
     with engine.connect() as conn:
         turns, summaries, rolled = (
             conn.execute(sa.text(f"SELECT count(*) FROM {t}")).scalar_one()
@@ -168,7 +173,7 @@ def _compare(size: str, engine: sa.Engine, usage: Any, baseline: sa.TextClause, 
     params = _activity_params(since)
     with engine.connect() as conn:
         old_ms, old = _timed(lambda: _activity_rows(conn.execute(baseline, params).fetchall()))
-    new_ms, new = _timed(lambda: usage.summary_active_days_by_user(since))
+    new_ms, new = _timed(lambda: usage.summary_active_days_by_user(since), runs=3)
     ctes, new_params = usage._active_session_days(since, None)
     with engine.connect() as conn, conn.begin() as transaction:
         conn.execute(sa.text("DELETE FROM usage_turn_days"))
@@ -177,7 +182,7 @@ def _compare(size: str, engine: sa.Engine, usage: Any, baseline: sa.TextClause, 
         )
         transaction.rollback()
     sample = [r["user_id"] for r in new[:3]] + _shared_key_users(engine)
-    strip_ms, strips = _timed(lambda: [usage.summary_active_days_by_user(since, user_id=u) for u in sample])
+    strip_ms, strips = _timed(lambda: [usage.summary_active_days_by_user(since, user_id=u) for u in sample], runs=3)
     by_user = {r["user_id"]: r for r in new}
     same = old == new == fallback
     agree = all(strip == [by_user[u]] for u, strip in zip(sample, strips, strict=True) if u in by_user)

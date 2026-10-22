@@ -1,5 +1,5 @@
 ### Fixed
-- **The Activity center leaderboard loads in about two seconds on a large instance, not about 20 seconds,
+- **The Activity center leaderboard loads in two to three seconds on a large instance, not about 20 seconds,
   once its turn rollup is filled.** Turn days are read from a new per-day rollup, `usage_turn_days`,
   which every write to `usage_turns` keeps current in the same transaction, and the leaderboard's
   per-person rows are cached for 10 minutes per period, so your own leaderboard row can trail your strip
