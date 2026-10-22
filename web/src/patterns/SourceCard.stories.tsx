@@ -17,6 +17,7 @@ const meta = {
     name: 'Sales warehouse',
     href: '#',
     kind: 'Keboola',
+    detail: 'connection.keboola.com · Sales · project 1234',
     status: 'ready',
     pipeline: [
       { label: 'Tables', value: '12 registered' },

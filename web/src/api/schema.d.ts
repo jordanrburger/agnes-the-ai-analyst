@@ -57317,6 +57317,21 @@ export interface components {
             /** Ws Url */
             ws_url: string;
         };
+        /** RejectionDoc */
+        RejectionDoc: {
+            /** Collection */
+            collection?: string | null;
+            /** Name */
+            name?: string | null;
+        };
+        /** RejectionRow */
+        RejectionRow: {
+            doc?: components["schemas"]["RejectionDoc"] | null;
+            /** Doc Id */
+            doc_id?: string | null;
+            /** Reason */
+            reason?: string | null;
+        };
         /** RelatedAdd */
         RelatedAdd: {
             /**
@@ -61423,6 +61438,7 @@ export interface components {
              * @default 0
              */
             groups_matched: number;
+            last_run?: components["schemas"]["SourceLastRun"] | null;
             /** Next Run At */
             next_run_at?: string | null;
         };
@@ -61440,6 +61456,33 @@ export interface components {
              * @enum {string}
              */
             to: "metric_owner" | "admins";
+        };
+        /** SourceLastRun */
+        SourceLastRun: {
+            /** Created At */
+            created_at?: string | null;
+            /**
+             * Deferred
+             * @default []
+             */
+            deferred: components["schemas"]["RejectionRow"][];
+            /** Id */
+            id?: string | null;
+            /**
+             * Protocol Errors
+             * @default []
+             */
+            protocol_errors: components["schemas"]["RejectionRow"][];
+            /**
+             * Rejected Quotes
+             * @default []
+             */
+            rejected_quotes: components["schemas"]["RejectionRow"][];
+            /**
+             * Source Urls Rejected
+             * @default []
+             */
+            source_urls_rejected: components["schemas"]["RejectionRow"][];
         };
         /**
          * SourceNextStep
