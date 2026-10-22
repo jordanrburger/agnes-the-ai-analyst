@@ -254,6 +254,14 @@ def _redirect(request: Request, url: str, status_code: int) -> Response:
     return RedirectResponse(url=url, status_code=status_code)
 
 
+def _password_login_error(next_path: str, code: str) -> RedirectResponse:
+    from app.auth._common import safe_next_path
+
+    target = safe_next_path(next_path, default="")
+    suffix = f"&next={quote(target, safe='')}" if target else ""
+    return RedirectResponse(url=f"/login/password?error={code}{suffix}", status_code=302)
+
+
 def _form_error(error: str, reason: str = "") -> JSONResponse:
     return JSONResponse({"detail": error, "reason": reason}, status_code=400)
 
@@ -428,7 +436,7 @@ async def password_login_web(
         user, any_hash = _row_verifying_password(repo, email, password)
     except Exception:
         logger.exception("Unexpected error during web password verification for %s", email)
-        return RedirectResponse(url="/login/password?err=auth_internal", status_code=302)
+        return _password_login_error(next, "auth_internal")
     if user is None:
         if any_hash:
             # M9: audit failed form-login attempts (mirrors /auth/token
@@ -437,9 +445,9 @@ async def password_login_web(
             canonical = repo.get_by_email_ci(email)
             if canonical:
                 _audit(canonical["id"], "login_failed", result="invalid_password")
-        return RedirectResponse(url="/login/password?error=invalid", status_code=302)
+        return _password_login_error(next, "invalid")
     if not bool(user.get("active", True)):
-        return RedirectResponse(url="/login/password?error=deactivated", status_code=302)
+        return _password_login_error(next, "deactivated")
 
     if user.get("must_change_password"):
         # Password set by someone else (seeded / admin-set): refuse a full
