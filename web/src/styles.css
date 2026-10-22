@@ -7,7 +7,7 @@
    thirteen of those names collide with legacy ones of a different format. */
 @import '@keboola/design/styles/compiled';
 
-[data-theme='dark'] :is(#agnes-spa, [data-agnes-spa-portal]) {
+[data-theme='dark'] :is(#agnes-spa, [data-agnes-spa-portal], .tailwindcss-preflight) {
   --skeleton: var(--border);
 }
 
