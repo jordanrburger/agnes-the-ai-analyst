@@ -101,16 +101,17 @@ export function changeOf(
         ? 'good'
         : 'bad'
   const share = compare.unit === '%'
+  const sign = movement === 'down' ? '−' : '+'
+  const shortOf = (figure: string) => (movement === 'flat' ? undefined : `${sign}${figure}`)
   if (compare.target !== null) {
     if (base === 0 && !share) return { movement, tone, text: 'Target is zero' }
     const word = movement === 'up' ? 'over' : movement === 'down' ? 'under' : 'on'
+    const figure = share ? points(value, base) : percent(value, base)
     return {
       movement,
       tone,
-      text:
-        movement === 'flat'
-          ? 'On target'
-          : `${share ? points(value, base) : percent(value, base)} ${word} target`,
+      text: movement === 'flat' ? 'On target' : `${figure} ${word} target`,
+      short: shortOf(figure),
     }
   }
   const against = compare.series ? 'vs previous period' : 'vs previous'
@@ -119,6 +120,7 @@ export function changeOf(
       movement,
       tone,
       text: movement === 'flat' ? `No change ${against}` : `${points(value, base)} ${against}`,
+      short: shortOf(points(value, base)),
     }
   if (base === 0) {
     const diff = value - base
@@ -132,6 +134,7 @@ export function changeOf(
     movement,
     tone,
     text: movement === 'flat' ? `No change ${against}` : `${percent(value, base)} ${against}`,
+    short: shortOf(percent(value, base)),
   }
 }
 

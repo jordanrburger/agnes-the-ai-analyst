@@ -6,7 +6,6 @@ import {
   withoutFigure,
   agentDayRows,
   agentResults,
-  canPickUp,
   figureAmount,
   figureChange,
   firstName,
@@ -14,6 +13,8 @@ import {
   humanRunMessage,
   keyFigure,
   newForYou,
+  dayOrder,
+  numberQuestion,
   personalSuggestions,
   reportHeadline,
   recentArtifacts,
@@ -24,7 +25,6 @@ import {
   suggestedNumbers,
   todayRuns,
 } from './model'
-import type { LastChat } from './model'
 
 const NOW = new Date('2026-10-21T09:00:00Z')
 
@@ -364,7 +364,7 @@ describe('personalSuggestions', () => {
       ...over,
     }) as HomePin
 
-  it('asks about the latest report, a moving number and the last chat, each with a reason', () => {
+  it('asks about the latest report and a moving number in plain words, and never repeats a chat', () => {
     const moving = pin({
       last_value: {
         name: 'open_tickets',
@@ -397,15 +397,9 @@ describe('personalSuggestions', () => {
         'From Morning variance scan',
         'good',
       ],
-      [
-        'Why did Open tickets rise? (from your pinned number)',
-        'Your number · Open tickets',
-        'violet',
-      ],
-      ['Pick up: Price check: Northwind partner discounts', 'Your chat · yesterday', 'info'],
+      ['Why is open tickets up 26%?', 'Your number · Open tickets', 'violet'],
     ])
-    expect(out[2]?.href).toBe('/chat?session=s1')
-    expect(out.some((s) => 'prompt' in s)).toBe(false)
+    expect(out.some((s) => 'prompt' in s || s.label.startsWith('Pick up'))).toBe(false)
   })
 
   it('drops the report question once any recent chat already asked it', () => {
@@ -430,37 +424,32 @@ describe('personalSuggestions', () => {
       ],
       now: NOW,
     })
-    expect(out.map((s) => [s.kind, s.label])).toEqual([
-      ['chat', 'Pick up: Unmatched ledger lines in October'],
-    ])
+    expect(out).toEqual([])
     expect(sameQuestion('Why did MRR dip?', 'Pick up: something else')).toBe(false)
   })
 
-  it('offers to pick up only a chat that ended in an answer or waits on the user', () => {
-    const chat = (over: Partial<LastChat>): LastChat => ({
-      id: 'c',
-      title: 'Which region sells more',
-      message_count: 1,
-      last_message_at: '2026-10-21T08:00:00Z',
-      ...over,
-    })
-    const pickUp = (chats: LastChat[]) =>
-      personalSuggestions({ pins: [], results: [], chats, now: NOW }).map((s) => s.href)
+  it('words a number question the way a person would ask it', () => {
+    expect(numberQuestion('Revenue this month', '8.0% vs previous', 'up')).toBe(
+      'Why is revenue this month up 8%?',
+    )
+    expect(numberQuestion('Gross margin', '0.7 pt vs previous period', 'up')).toBe(
+      'Why is gross margin up 0.7 pt?',
+    )
+    expect(numberQuestion('Invoices sent vs target', '14% under target', 'down')).toBe(
+      'Why is invoices sent 14% under target?',
+    )
+    expect(numberQuestion('MRR', '+€2K vs previous', 'down')).toBe('Why is MRR down?')
+  })
 
-    expect(pickUp([chat({ id: 'failed', status: { state: 'idle', outcome: 'error' } })])).toEqual(
-      [],
-    )
-    expect(pickUp([chat({ id: 'unanswered', answered: false })])).toEqual([])
-    expect(pickUp([chat({ id: 'running', answered: true, status: { state: 'running' } })])).toEqual(
-      [],
-    )
+  it('keeps the same order for a whole day and shuffles it the next', () => {
+    const items = ['a', 'b', 'c', 'd', 'e'].map((id) => ({ id }))
+    const morning = dayOrder(items, new Date(2026, 9, 22, 8))
+    expect(dayOrder(items, new Date(2026, 9, 22, 17))).toEqual(morning)
     expect(
-      pickUp([
-        chat({ id: 'failed', answered: true, status: { state: 'idle', outcome: 'error' } }),
-        chat({ id: 'waiting', answered: false, status: { state: 'awaiting_answer' } }),
-      ]),
-    ).toEqual(['/chat?session=waiting'])
-    expect(canPickUp(chat({ answered: true }))).toBe(true)
+      dayOrder(items, new Date(2026, 9, 23, 8))
+        .map((i) => i.id)
+        .sort(),
+    ).toEqual(['a', 'b', 'c', 'd', 'e'])
   })
 
   it('stays empty without history, so the generic ones are used', () => {
@@ -517,7 +506,7 @@ describe('figureChange', () => {
         fig('4 invoices became overdue (31,200 EUR).'),
         fig('3 invoices became overdue (22,800 EUR).'),
       ),
-    ).toEqual({ movement: 'up', tone: 'neutral', text: '37% vs last report' })
+    ).toEqual({ movement: 'up', tone: 'neutral', text: '37% vs last report', short: '+37%' })
     expect(figureChange(fig('Margin is 31,200 EUR.'), fig('Churn is 4%.'))).toBeUndefined()
     expect(figureChange(fig('14 open tickets.'), { headline: null, figure: null })).toBeUndefined()
   })

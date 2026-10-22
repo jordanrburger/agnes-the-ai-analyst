@@ -7,7 +7,13 @@ import { toast } from '../../patterns/toast'
 
 export { askInChat }
 import { PINS_KEY, type HomeSummary, type homeDashboardApi } from './api'
-import { agentResults, isResumableChat, personalSuggestions, type LastChat } from './model'
+import {
+  agentResults,
+  dayOrder,
+  isResumableChat,
+  personalSuggestions,
+  type LastChat,
+} from './model'
 
 export const PROMPTS_SHOWN = 3
 
@@ -135,7 +141,7 @@ export function Composer({
     results: agentResults(summary.schedules),
     chats: chats.data ?? [],
   })
-  const fallback: AskSuggestion[] = (generic.data ?? []).map((item) => ({
+  const fallback: AskSuggestion[] = dayOrder(generic.data ?? []).map((item) => ({
     id: item.id,
     label: item.label,
     reason: item.description || 'Suggested',
@@ -150,6 +156,11 @@ export function Composer({
       onSend={send}
       asking={asking}
       suggestions={[...personal, ...fallback].slice(0, PROMPTS_SHOWN)}
+      suggestionsLoading={
+        pins.isPending || chats.isPending || (generic.isPending && personal.length < PROMPTS_SHOWN)
+          ? PROMPTS_SHOWN
+          : 0
+      }
       addMenu={TOOLS.map((tool) => ({
         id: tool.id,
         label: tool.label,

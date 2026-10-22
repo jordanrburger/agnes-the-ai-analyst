@@ -95,7 +95,9 @@ describe('tileView', () => {
       value: '64.1%',
       change: { movement: 'up', text: '0.7 pt vs previous period' },
     })
-    expect(target.state).toMatchObject({ change: { text: '1.5 pt under target' } })
+    expect(target.state).toMatchObject({
+      change: { text: '1.5 pt under target', short: '−1.5 pt' },
+    })
   })
 
   it('falls back to the first numeric column and says so when there is none', () => {

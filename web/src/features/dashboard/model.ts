@@ -161,7 +161,7 @@ export interface PersonalSuggestion {
   href?: string
   reason: string
   tone: SuggestionTone
-  kind: 'number' | 'report' | 'chat'
+  kind: 'number' | 'report'
 }
 
 export interface LastChat {
@@ -181,27 +181,12 @@ export function isResumableChat(chat: LastChat): boolean {
   return !!chat.title?.trim() && chat.message_count !== 0 && !chat.agent_thread
 }
 
-const WAITING_ON_USER = new Set(['awaiting_answer', 'awaiting_approval'])
-const FAILED_OUTCOMES = new Set(['error', 'budget'])
-
-export function canPickUp(chat: LastChat): boolean {
-  const state = chat.status?.state ?? null
-  if (state && WAITING_ON_USER.has(state)) return true
-  if (state === 'running') return false
-  if (chat.status?.outcome && FAILED_OUTCOMES.has(chat.status.outcome)) return false
-  return chat.answered === true
-}
-
 const questionKey = (text: string) =>
   text
     .toLowerCase()
     .replace(/[“”"'‘’…().,!?:]/g, '')
     .replace(/\s+/g, ' ')
     .trim()
-
-const PICKUP_MIN_WORDS = 3
-
-const wordCount = (text: string) => text.trim().split(/\s+/).filter(Boolean).length
 
 export function sameQuestion(a: string, b: string): boolean {
   const x = questionKey(a)
@@ -214,7 +199,6 @@ export function personalSuggestions({
   pins,
   results,
   chats = [],
-  now = new Date(),
 }: {
   pins: HomePin[]
   results: AgentResult[]
@@ -224,8 +208,6 @@ export function personalSuggestions({
   const out: PersonalSuggestion[] = []
   const recent = chats.filter(isResumableChat)
   const asked = (label: string) => recent.some((chat) => sameQuestion(chat.title!, label))
-  const resumable =
-    recent.find((chat) => canPickUp(chat) && wordCount(chat.title!) >= PICKUP_MIN_WORDS) ?? null
   const report = results[0]
   if (report) {
     const headline = reportHeadline(report.run.summary)
@@ -247,31 +229,57 @@ export function personalSuggestions({
     if (!pin.available || !pin.last_value) continue
     const { state } = tileView(pin.last_value)
     const movement = state.kind === 'ready' ? state.change?.movement : undefined
+    if (state.kind !== 'ready' || !state.change) continue
     if (movement !== 'up' && movement !== 'down') continue
     const label = tileLabel(pin.query_name, pin.query_description)
-    const verb = movement === 'down' ? 'drop' : 'rise'
-    if (asked(`Why did ${label} ${verb}`)) break
+    const question = numberQuestion(label, state.change.text, movement)
+    if (asked(question)) break
     out.push({
       id: `number:${pin.id}`,
       kind: 'number',
-      label: `Why did ${label} ${verb}? (from your pinned number)`,
+      label: question,
       reason: `Your number · ${label}`,
       tone: 'violet',
     })
     break
   }
-  if (resumable) {
-    const when = relativeAgo(resumable.last_message_at ?? resumable.started_at, now)
-    out.push({
-      id: `chat:${resumable.id}`,
-      kind: 'chat',
-      label: `Pick up: ${resumable.title!.trim()}`,
-      href: `/chat?session=${encodeURIComponent(resumable.id)}`,
-      reason: when ? `Your chat · ${when}` : 'Your chat',
-      tone: 'info',
-    })
-  }
   return out
+}
+
+const FIGURE = /^\s*([\d.,]+)\s?(%|pt)/
+
+function subjectOf(label: string): string {
+  const plain = label.replace(/\s+vs\.?\s+target$/i, '').trim()
+  const first = plain.split(/\s+/)[0] ?? ''
+  return first.length > 1 && first === first.toUpperCase()
+    ? plain
+    : plain.charAt(0).toLowerCase() + plain.slice(1)
+}
+
+export function numberQuestion(label: string, change: string, movement: 'up' | 'down'): string {
+  const subject = subjectOf(label)
+  const match = FIGURE.exec(change)
+  const amount = match ? Number.parseFloat(match[1]!.replace(/,/g, '')) : NaN
+  const figure = Number.isFinite(amount)
+    ? `${Number.isInteger(amount) || amount >= 10 ? Math.round(amount) : amount.toFixed(1)}${match![2] === 'pt' ? ' pt' : '%'}`
+    : null
+  if (/target/i.test(change))
+    return figure
+      ? `Why is ${subject} ${figure} ${movement === 'up' ? 'over' : 'under'} target?`
+      : `Why is ${subject} ${movement === 'up' ? 'over' : 'under'} target?`
+  const way = movement === 'up' ? 'up' : 'down'
+  return figure ? `Why is ${subject} ${way} ${figure}?` : `Why is ${subject} ${way}?`
+}
+
+function seeded(text: string): number {
+  let hash = 2166136261
+  for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 16777619)
+  return hash >>> 0
+}
+
+export function dayOrder<T extends { id: string }>(items: T[], now = new Date()): T[] {
+  const day = `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}`
+  return [...items].sort((a, b) => seeded(`${day}:${a.id}`) - seeded(`${day}:${b.id}`))
 }
 
 export const NEEDS_ID = 'home-needs-you'

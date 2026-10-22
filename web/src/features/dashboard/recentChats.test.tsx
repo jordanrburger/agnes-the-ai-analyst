@@ -1,13 +1,12 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { recentChats } from './HomeAsk'
-import { personalSuggestions } from './model'
 
 afterEach(() => {
   window.agnesSessionsSeen = null
 })
 
 describe('recentChats', () => {
-  it('carries the rail list answered flag through to the Pick up suggestion', async () => {
+  it('carries the rail list answered flag through', async () => {
     window.agnesSessionsSeen = {
       at: Date.now(),
       promise: Promise.resolve([
@@ -30,9 +29,5 @@ describe('recentChats', () => {
       ['waiting', false],
       ['done', true],
     ])
-    const pickUp = personalSuggestions({ pins: [], results: [], chats }).find(
-      (suggestion) => suggestion.kind === 'chat',
-    )
-    expect(pickUp?.href).toBe('/chat?session=done')
   })
 })
