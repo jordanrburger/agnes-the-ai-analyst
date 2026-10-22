@@ -225,7 +225,7 @@ export function TemplateDetail({
       <div className="agent-detail__scroll">
         <div className="agent-detail__col">
           <header className="agents-template__head">
-            <AgentAvatar seed={t.id} size={44} flat />
+            <AgentAvatar seed={t.id} size={44} flat look={t.avatar} />
             <div className="agents-template__title">
               <h2>{t.name}</h2>
               {byline ? <p>{byline}</p> : null}

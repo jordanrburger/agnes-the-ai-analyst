@@ -33,6 +33,9 @@ const calm = (s: AgentStatus): AgentStatus => ({
 export function agentStatus(a: AgentIndexRow): AgentStatus {
   const s = ownStatus(a)
   return isRecipient(a) ? calm(s) : s
+export function runOutcome(a: AgentIndexRow): 'success' | 'error' | null {
+  if (a.running) return null
+  return a.failed ? 'error' : 'success'
 }
 
 export function agentStatusLabel(a: AgentIndexRow, s: AgentStatus = agentStatus(a)): string {

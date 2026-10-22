@@ -1,8 +1,10 @@
 import '../../patterns/AgentAvatar.css'
 import '../../patterns/aura/aura.css'
+import '../../patterns/gel/gel.css'
 import { AURA_STATES, type AuraState } from '../../patterns/aura/auraColors'
 import { auraElement } from '../../patterns/aura/auraDom'
 import { followCursor } from '../../patterns/aura/auraGaze'
+import { glassEnabled, hasLook, lookFor, refreshLooks } from '../../patterns/glass/glassLooks'
 
 const SELECTOR = '[data-agent-avatar]'
 const STATES = new Set<AuraState>(AURA_STATES)
@@ -19,7 +21,9 @@ function paint(host: HTMLElement): void {
   const kind = host.dataset.agentAvatarKind ?? 'named'
   const raw = (host.dataset.agentAvatarState ?? 'idle') as AuraState
   const state: AuraState = STATES.has(raw) ? raw : 'idle'
-  const key = `${seed}|${kind}|${state}|${host.dataset.agentAvatarFace ?? ''}`
+  const glass = kind !== 'default' && glassEnabled() ? lookFor(seed || 'agent') : null
+  if (glass && seed && !hasLook(seed)) void refreshLooks()
+  const key = `${seed}|${kind}|${state}|${host.dataset.agentAvatarFace ?? ''}|${glass ? glass.colour : ''}`
   if (host.dataset.agentAvatarPainted === key) return
   if (kind !== 'default' && !seed) return
   const size = sizeOf(host)
@@ -32,8 +36,9 @@ function paint(host: HTMLElement): void {
   const avatar = auraElement(seed || 'agent', size, kind === 'gone' ? 'offline' : state, {
     agnes: kind === 'default',
     awake: host.dataset.agentAvatarFace === 'always',
+    lively: host.dataset.agentAvatarTrack === 'cursor',
   })
-  if (host.dataset.agentAvatarTrack === 'cursor') {
+  if (host.dataset.agentAvatarTrack === 'cursor' && !avatar.classList.contains('aura--gel')) {
     avatar.classList.add('aura--hero')
     if (kind !== 'gone' && state !== 'offline') avatar.classList.add('aura--glow')
     followCursor(avatar)
@@ -82,4 +87,6 @@ new MutationObserver((records) => {
     'data-agent-avatar-face',
   ],
 })
+document.addEventListener('agnes:agent-looks', () => paintAll(document))
+document.addEventListener('agnes:agent-looks-stale', () => void refreshLooks(true))
 document.documentElement.dataset.agentAvatars = 'ready'
