@@ -10,7 +10,7 @@ from app.api.artifacts import _actor, _list_filters, _require_reader_data_parity
 from app.api.artifacts_models import ArtifactQueryResult
 from app.artifacts import access as pub_access
 from app.artifacts.access import human_id
-from app.auth.dependencies import get_current_user
+from app.auth.dependencies import get_current_user, require_person_credential
 from src.artifacts.errors import ArtifactError
 from src.audit_helpers import log_safe
 from src.models.home_pins import HOME_PIN_LIMIT
@@ -19,8 +19,10 @@ from src.repositories.home_pins_pg import HomePinLimitReached
 
 CANDIDATE_LIMIT = 200
 CHAT_PIN_QUERY = "value"
+CHAT_PIN_ARTIFACT_LIMIT = 20
+FROM_QUERY_PER_MINUTE = 10
 
-UnavailableReason = Literal["removed", "no_access", "query_gone", "no_live_data"]
+UnavailableReason = Literal["removed", "no_access", "query_gone", "no_live_data", "held"]
 
 
 def _require_home_dashboard() -> None:
@@ -33,7 +35,11 @@ def _require_home_dashboard() -> None:
 router = APIRouter(
     prefix="/api/me/home",
     tags=["me-home"],
-    dependencies=[Depends(_require_home_dashboard), Depends(pub_access.require_artifacts_enabled)],
+    dependencies=[
+        Depends(_require_home_dashboard),
+        Depends(pub_access.require_artifacts_enabled),
+        Depends(require_person_credential),
+    ],
 )
 
 
@@ -121,7 +127,15 @@ def _view(user: Any, row: dict) -> HomePin:
     queries = _head_queries(pub)
     if row["query_name"] not in queries:
         return HomePin(**base, artifact_title=title, available=False, unavailable_reason="query_gone")
+    if pub.get("data_mode") == "viewer" and _held(pub):
+        return HomePin(**base, artifact_title=title, available=False, unavailable_reason="held")
     return HomePin(**base, artifact_title=title, query_description=queries[row["query_name"]], available=True)
+
+
+def _held(pub: dict) -> bool:
+    from src.artifacts.code_review import viewer_hold
+
+    return viewer_hold(pub, pub.get("head_version"), schedule=False) is not None
 
 
 def _pin_list(user: Any, rows: list[dict]) -> HomePinList:
@@ -201,6 +215,36 @@ def create_pin(
     return _view(user, row)
 
 
+def _rate_limit(uid: str) -> None:
+    from app.api.mcp_policy import RateLimited, check_rate_limit
+
+    try:
+        check_rate_limit("home-pin-from-query", uid, FROM_QUERY_PER_MINUTE)
+    except RateLimited as exc:
+        raise HTTPException(
+            status_code=429,
+            detail={"error": "rate_limited", "message": "too many pins in a minute; try again shortly"},
+            headers={"Retry-After": str(max(1, int(exc.retry_after_seconds) + 1))},
+        ) from None
+
+
+def _trash_if_chat_pin(svc: Any, user: Any, uid: str, artifact_id: str, repo: Any) -> None:
+    from src.artifacts import owner_only_data as exempt
+
+    artifacts = artifacts_repo()
+    pub = artifacts.get(artifact_id)
+    if pub is None or pub.get("status") == "trashed" or str(pub.get("owner_user_id")) != uid:
+        return
+    if any(p["artifact_id"] == artifact_id for p in repo.list_for_user(uid)):
+        return
+    if not exempt.owner_only_chat_live_data(pub, artifacts.get_version(artifact_id, pub["head_version"])):
+        return
+    try:
+        svc.trash(actor=_actor(user), artifact_id=artifact_id)
+    except ArtifactError:
+        return
+
+
 def _normalized_sql(sql: str) -> str:
     text = sql.strip().rstrip(";").strip()
     if not text:
@@ -244,8 +288,6 @@ def create_pin_from_query(
     it or adding code ends that. The same statement pinned again reuses the
     artifact and the pin.
     """
-    import hashlib
-
     from app.api.query import run_catalog_query
     from src.artifacts import owner_only_data as exempt
     from src.source_access.principal import is_view_as
@@ -253,8 +295,9 @@ def create_pin_from_query(
     uid = pub_access.require_person(user)
     if is_view_as(user):
         raise HTTPException(status_code=403, detail={"error": "view_as_read_only"})
+    _rate_limit(uid)
     sql = _normalized_sql(body.sql)
-    query_key = hashlib.sha256(sql.encode("utf-8")).hexdigest()[:32]
+    query_key = exempt.query_key_of(sql)
     repo = _repo()
     artifacts = artifacts_repo()
 
@@ -267,6 +310,14 @@ def create_pin_from_query(
         if len(repo.list_for_user(uid)) >= HOME_PIN_LIMIT:
             raise HTTPException(
                 status_code=409, detail={"error": "pin_limit", "message": f"at most {HOME_PIN_LIMIT} pins"}
+            )
+        if artifacts.count_chat_pins(uid) >= CHAT_PIN_ARTIFACT_LIMIT:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error": "chat_pin_artifact_limit",
+                    "message": f"at most {CHAT_PIN_ARTIFACT_LIMIT} numbers pinned from chat; remove one first",
+                },
             )
         result = run_catalog_query(sql, user=user, max_rows=2, timeout_s=60, http_request=request)
         if not _single_number(result):
@@ -306,6 +357,7 @@ def create_pin_from_query(
     try:
         row, created = repo.add(uid, pub["id"], CHAT_PIN_QUERY, limit=HOME_PIN_LIMIT)
     except HomePinLimitReached:
+        _trash_if_chat_pin(svc, user, uid, pub["id"], repo)
         raise HTTPException(
             status_code=409, detail={"error": "pin_limit", "message": f"at most {HOME_PIN_LIMIT} pins"}
         ) from None
@@ -353,10 +405,13 @@ def reorder_pins(
 
 
 @router.delete("/pins/{pin_id}", status_code=204)
-def delete_pin(pin_id: str, user: Any = Depends(get_current_user)) -> Response:
+def delete_pin(pin_id: str, user: Any = Depends(get_current_user), svc: Any = Depends(_service)) -> Response:
     uid = human_id(user)
-    if not _repo().delete(uid, pin_id):
+    repo = _repo()
+    row = next((p for p in repo.list_for_user(uid) if p["id"] == pin_id), None)
+    if row is None or not repo.delete(uid, pin_id):
         raise HTTPException(status_code=404, detail={"error": "pin_not_found"})
+    _trash_if_chat_pin(svc, user, uid, row["artifact_id"], repo)
     log_safe(user_id=uid, action="home.pin.remove", resource=f"user:{uid}", params={"pin_id": pin_id})
     return Response(status_code=204)
 

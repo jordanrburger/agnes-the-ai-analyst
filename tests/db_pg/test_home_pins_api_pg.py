@@ -66,8 +66,9 @@ def _share(c, tok, aid: str, email: str = "other@test.com") -> None:
 
 
 @pytest.fixture
-def ctx(state_backend, seeded_app_both, home_on):
+def ctx(state_backend, seeded_app_both, home_on, monkeypatch):
     _skip_unless_pg(state_backend)
+    monkeypatch.setattr("app.api.home_pins._held", lambda pub: False)
     return seeded_app_both["client"], _auth(seeded_app_both["admin_token"])
 
 

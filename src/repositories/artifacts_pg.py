@@ -1706,9 +1706,7 @@ class ArtifactsPgRepository:
     def lock_design_system_version(conn: Connection, design_system_id: str, number: int) -> bool:
         return (
             conn.execute(
-                sa.text(
-                    "SELECT 1 FROM design_system_versions WHERE design_system_id = :id AND number = :n FOR SHARE"
-                ),
+                sa.text("SELECT 1 FROM design_system_versions WHERE design_system_id = :id AND number = :n FOR SHARE"),
                 {"id": design_system_id, "n": number},
             ).first()
             is not None
@@ -2021,6 +2019,18 @@ class ArtifactsPgRepository:
                 .first()
             )
         return _row(row)
+
+    def count_chat_pins(self, owner_user_id: str) -> int:
+        with self._engine.connect() as conn:
+            return int(
+                conn.execute(
+                    sa.text(
+                        "SELECT COUNT(*) FROM artifacts WHERE owner_user_id = :owner AND status <> 'trashed' "
+                        "AND created_by_context->>'source' = 'chat_pin'"
+                    ),
+                    {"owner": owner_user_id},
+                ).scalar_one()
+            )
 
     def mark_user_grant_seen(self, artifact_id: str, user_id: str) -> bool:
         """Clear the "New" badge on this user's direct grant, the first

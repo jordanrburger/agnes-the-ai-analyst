@@ -22,6 +22,8 @@ condition stops holding:
 - the version's document is byte-for-byte the placeholder page for its
   title, with no design system, content system, writing style or actions:
   adding a script or any HTML ends it (a whitelist, not a scan);
+- the version's queries are exactly one, named ``value``, whose SQL hashes to
+  the pinned ``query_key`` and returns at most two rows;
 - ``viewer`` data mode, no remote tables.
 
 After it ends the normal gates apply: the version waits for an approved
@@ -94,12 +96,42 @@ def owner_only_chat_live_data(artifact: dict, version: dict | None, *, data_mode
         return False
     if artifact.get("status") != "draft":
         return False
-    if version is not None and not _version_is_placeholder(version, str(owner)):
+    if version is not None and not _version_is_placeholder(version, str(owner), str(context.get("query_key") or "")):
         return False
     return not _has_any_share(str(artifact["id"]))
 
 
-def _version_is_placeholder(version: dict, owner: str) -> bool:
+def query_key_of(sql: str) -> str:
+    return hashlib.sha256(sql.encode("utf-8")).hexdigest()[:32]
+
+
+def _version_runs_only_the_pinned_query(version: dict, query_key: str) -> bool:
+    key = version.get("queries_key")
+    if not key or not query_key:
+        return False
+    try:
+        import json
+
+        from src.artifacts.store import artifacts_object_store
+
+        raw = artifacts_object_store().get_bytes(key)
+        manifest = json.loads(raw) if raw else None
+    except (OSError, ValueError, RuntimeError):
+        return False
+    queries = manifest.get("queries") if isinstance(manifest, dict) else None
+    if not isinstance(queries, list) or len(queries) != 1 or not isinstance(queries[0], dict):
+        return False
+    query = queries[0]
+    sql = query.get("sql")
+    max_rows = query.get("max_rows")
+    if query.get("name") != "value" or not isinstance(sql, str) or query_key_of(sql) != query_key:
+        return False
+    if any(query.get(extra) for extra in ("metric", "pin", "certified_query", "params", "reader_filters")):
+        return False
+    return isinstance(max_rows, int) and not isinstance(max_rows, bool) and 0 < max_rows <= 2
+
+
+def _version_is_placeholder(version: dict, owner: str, query_key: str = "") -> bool:
     if str(version.get("author_user_id") or "") != owner or version.get("author_agent_id"):
         return False
     if version.get("design_system_ref") or version.get("content_system_ref") or version.get("writing_style_ref"):
@@ -108,7 +140,9 @@ def _version_is_placeholder(version: dict, owner: str) -> bool:
         return False
     title = version.get("title")
     sha = version.get("html_sha256")
-    return isinstance(title, str) and bool(sha) and sha == placeholder_sha256(title)
+    if not (isinstance(title, str) and bool(sha) and sha == placeholder_sha256(title)):
+        return False
+    return _version_runs_only_the_pinned_query(version, query_key)
 
 
 def _has_any_share(artifact_id: str) -> bool:
@@ -123,4 +157,5 @@ __all__ = [
     "context_for",
     "owner_only_chat_live_data",
     "placeholder_html",
+    "query_key_of",
 ]

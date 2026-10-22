@@ -71,6 +71,10 @@ const UNAVAILABLE: Record<string, { title: string; message: string }> = {
     title: 'Live data is off',
     message: 'The artifact’s owner turned its live data off.',
   },
+  held: {
+    title: 'Waiting for an admin to approve this number',
+    message: 'It will show here once the check on its artifact is done.',
+  },
 }
 
 type TileQuery = UseQueryResult<TileData>
