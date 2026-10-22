@@ -7903,7 +7903,8 @@ body[data-agent-topic] #chat-agent-skills {
 :root[data-look="next"] #chat-suggested .rdb-action-title,
 :root[data-look="next"] #chat-suggested .rdb-action--prompt .rdb-action-title {
   display: block;
-  flex: 0 1 auto;
+  flex: 0 0 auto;
+  max-width: 100%;
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
@@ -7914,10 +7915,13 @@ body[data-agent-topic] #chat-agent-skills {
   line-height: 1.4;
 }
 :root[data-look="next"] #chat-suggested .rdb-action-reason {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
   font-size: var(--ds-fs-caption);
   line-height: 1.4;
   white-space: nowrap;
+  text-overflow: ellipsis;
 }
 @media (prefers-reduced-motion: reduce) {
   :root[data-look="next"] #chat-suggested .rdb-action { transition: none; }
