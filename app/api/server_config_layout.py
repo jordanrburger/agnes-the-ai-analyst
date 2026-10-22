@@ -1924,9 +1924,10 @@ FIELDS: dict[str, _Field] = {
         "area": "integrations",
         "group": "Support",
         "tier": "advanced",
-        "help": "Gives the Maintainer group aggregate operating numbers (spend, errors, "
-        "sessions, activity) with no per-user rows. Off by default. Needs a "
-        "Postgres-backed server. Turning it off takes effect at once; turning it on needs a restart.",
+        "help": "Gives the Maintainer group daily totals of operating numbers (spend, errors, "
+        "sessions, activity), with no account or message columns. On a one-person "
+        "instance they are that person's numbers. Off by default. Needs a Postgres-backed "
+        "server. Turning it off blocks queries at once; turning it on needs a restart.",
     },
     "mcp.oauth_redirect_uri_allowlist": {
         "label": "Allowed MCP sign-in callbacks",

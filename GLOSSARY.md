@@ -884,11 +884,11 @@ A service account its instance's operator has marked so that an admin cannot dea
 _Avoid_: Locked account, managed account, system account, immutable account
 
 **Maintainer**:
-A person or service account that runs an instance on its owner's behalf and reads its Ops Tables without being an admin. A Maintainer is a member of the Maintainer group, which an admin fills; membership gives no admin power and no access to anyone's rows.
-_Avoid_: Operator, support user, staff, ops user
+Keboola-side staff, a person or a service account, who read an instance's Ops Tables without being an admin. A Maintainer is a member of the Maintainer group, which an admin fills; membership gives no admin power and no per-person tables. A Maintainer is not an Operator: the Operator is whoever runs the host.
+_Avoid_: Support user, staff, ops user
 
 **Ops Tables**:
-The aggregate tables of instance-wide operating numbers a Maintainer reads: spend and errors, session outcomes, tool and action counts, extraction runs, issue counts, active people and account counts, per day over recent weeks. They hold counts, sums and rates, never a row about one person, session or document, and no one reads them through chat or an agent.
+The tables of instance-wide operating numbers a Maintainer reads: spend and errors, session outcomes, tool and action counts, extraction runs, issue counts and people counts, as totals per day over recent weeks. They have no account id, e-mail, prompt, message, title, body or query-text column. On an instance with one active person a day's numbers are that person's numbers, and text labels pass a short identifier-like filter, some of them reported by clients. No one reads them through chat or an agent.
 _Avoid_: Admin tables, metrics tables, health tables, fleet tables
 
 **Membership Mode**:

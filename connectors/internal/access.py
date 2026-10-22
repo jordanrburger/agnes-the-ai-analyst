@@ -513,7 +513,7 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
         description=(
             "Instance-wide LLM spend and errors, one row per UTC day, workload, purpose, model, "
             "status and error type, over the last 90 days. An aggregate over every user: no "
-            "per-user, per-session or per-call row, no ids, no free text. Not scoped to the "
+            "per-user, per-session or per-call row and no account, session or trace id column; text labels pass a short identifier-like filter. Not scoped to the "
             "caller; the agnes-ops grant decides who reads it. Postgres-backed instances only. "
             "Server-side only; query with `agnes query`."
         ),
@@ -541,7 +541,7 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
         description=(
             "Instance-wide Claude Code and chat session outcomes, one row per UTC day, origin and "
             "primary model, over the last 90 days. An aggregate over every user: no per-user or "
-            "per-session row, no ids, no paths. Not scoped to the caller; the agnes-ops grant "
+            "per-session row and no id or path column. Not scoped to the caller; the agnes-ops grant "
             "decides who reads it. Postgres-backed instances only. Server-side only; query with "
             "`agnes query`."
         ),
@@ -567,7 +567,7 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
         description=(
             "Instance-wide audit-trail counts, one row per UTC day, action, result, client kind "
             "and MCP target, over the last 90 days. An aggregate over every user: counts, a "
-            "distinct-account count and a latency percentile only. No account, resource, "
+            "distinct-person count and a latency percentile only. No account, "
             "parameter, IP or correlation id. Not scoped to the caller; the agnes-ops grant "
             "decides who reads it. Postgres-backed instances only. Server-side only; query with "
             "`agnes query`."

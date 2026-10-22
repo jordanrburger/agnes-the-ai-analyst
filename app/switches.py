@@ -402,10 +402,12 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Aggregate operating numbers for the people who run the instance, readable without Admin: eight "
             "tables named agnes_ops_* (LLM spend and errors, session outcomes, tool and action counts, extraction "
-            "runs, issue counts, active users, account counts) in a seeded agnes-ops data package, granted to a "
-            "seeded Maintainer group that starts with no members. They hold counts, sums and rates only: no "
-            "per-user row, no ids, no free text. Turning it off takes effect at once: nothing can query the tables, "
-            "admins included. Turning it on needs a restart, because the package, group and grant are seeded at "
+            "runs, issue counts, people counts) in a seeded agnes-ops data package, granted to a "
+            "seeded Maintainer group that starts with no members. They hold totals per day: no account id, e-mail, "
+            "prompt, message, title, body or query-text column. On an instance with one active person a day's numbers "
+            "are that person's numbers, and text labels pass a short identifier-like filter, some of them reported by "
+            "clients. Turning it off blocks queries at once, admins included; the tables are unregistered only after "
+            "the next restart. Turning it on needs a restart, because the package, group and grant are seeded at "
             "startup. Requires a Postgres-backed instance; on DuckDB the switch does nothing. The package and group "
             "a previous run seeded stay and grant nothing while it is off."
         ),

@@ -6604,9 +6604,10 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Aggregate operating numbers for the people who run the instance: eight "
                 "agnes_ops_* tables in a seeded agnes-ops data package, granted to a seeded "
-                "Maintainer group that starts with no members. Counts, sums and rates only; "
-                "no per-user row. OFF by default. Requires a Postgres-backed instance. "
-                "Turning it off takes effect at once; turning it on needs a restart."
+                "Maintainer group that starts with no members. Totals per day, with no account "
+                "id, e-mail, prompt or message column; on a one-person instance they are that "
+                "person's numbers. OFF by default. Requires a Postgres-backed instance. "
+                "Turning it off blocks queries at once; turning it on needs a restart."
             ),
         },
         "chat_pdf_conversion": {

@@ -172,8 +172,8 @@ OPS_PACKAGE = _PackageSpec(
     description=(
         "Instance-wide operating numbers for the people who run this Agnes — LLM spend and "
         "errors, session outcomes, tool and action counts, extraction runs, issue counts, "
-        "active users and account counts. Aggregates only: no per-user row, no session, no "
-        "content. Granted to the Maintainer group; admins can grant it to any other group."
+        "people counts. Daily totals: no per-user row, session or message column. "
+        "On a one-person instance they are that person's numbers. Granted to the Maintainer group; admins can grant it to any other group."
     ),
     long_description=(
         "Aggregate operating numbers over the whole instance, one row per UTC day over the last "
@@ -184,8 +184,8 @@ OPS_PACKAGE = _PackageSpec(
         "client kind), `agnes_ops_mcp_errors_daily` (tool, skill and MCP events with their errors), "
         "`agnes_ops_extraction_runs_daily` (extraction run outcomes), `agnes_ops_issues_daily` "
         "(reported issues per status and surface) and `agnes_ops_users_summary` (one row of account "
-        "counts). They carry no account, session, correlation or trace id, no path, no IP and no "
-        "free text, and they are not scoped to the caller. All tables are server-side only: query "
+        "counts). They carry no account, session, correlation or trace id column, no path and no IP; text labels "
+        "pass a short identifier-like filter, and on a one-person instance they are that person's numbers. They are not scoped to the caller. All tables are server-side only: query "
         'them with `agnes query "SELECT …"`; they never appear in `agnes pull`.'
     ),
     when_to_use=[
