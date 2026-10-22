@@ -590,10 +590,10 @@ def test_consent_post_rejects_agent_surface_session_jwt(seeded_app):
     surface. Letting it consent would let an 8-hour connector token re-mint
     itself an endless chain of fresh 30-day refresh tokens. Same rule applies
     to the web-chat sandbox JWT (`scope="chat"`)."""
-    from app.auth.jwt import create_access_token
+    from tests.helpers.auth import mint_mcp_oauth_token
 
     client = seeded_app["client"]
-    connector_jwt = create_access_token("admin1", "admin@test.com", extra_claims={"scope": "mcp-oauth"})
+    connector_jwt = mint_mcp_oauth_token("admin1", "admin@test.com")
     pending = _pending_for_new_client(client)
 
     r = client.post(
@@ -1212,6 +1212,8 @@ def test_public_client_revokes_access_token(seeded_app_fresh):
         # Sanity: the token drives an authenticated JSON-RPC call.
         r = _initialize_call(client, access_token)
         assert r.status_code == 200, r.text
+        bearer = {"Authorization": f"Bearer {access_token}"}
+        assert client.get("/api/me/profile", headers=bearer).status_code == 200
 
         r = client.post(
             f"{MCP_MOUNT}/revoke",
@@ -1225,6 +1227,10 @@ def test_public_client_revokes_access_token(seeded_app_fresh):
         # …and the MCP endpoint rejects it.
         r = _initialize_call(client, access_token)
         assert r.status_code == 401, f"revoked token must not authenticate: {r.status_code}"
+
+        for method, path in (("GET", "/api/me/profile"), ("GET", "/auth/tokens"), ("GET", "/api/sync/manifest")):
+            r = client.request(method, path, headers=bearer)
+            assert r.status_code == 401, f"revoked token must not authenticate {path}: {r.status_code}"
 
 
 def test_public_client_revocation_accepts_empty_client_secret(seeded_app_fresh):

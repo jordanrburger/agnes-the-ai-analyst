@@ -58,6 +58,7 @@ _SANDBOX_NAME_RE = re.compile(rf"^{re.escape(SANDBOX_NAME_PREFIX)}[A-Za-z0-9][A-
 #: Ownership label the gateway stamps on every sandbox (orphan reconciliation).
 OWNER_LABEL = "agnes.chat-sandbox"
 SESSION_LABEL = "agnes.chat-session"
+INSTANCE_LABEL = "agnes.instance"
 
 _MAX_MOUNTS = 8
 _DENY_MOUNT_PREFIXES = ("/var/run", "/var/lib/docker", "/etc", "/proc", "/sys", "/dev", "/boot", "/root")
@@ -285,39 +286,28 @@ def sandbox_up(name: str, payload: dict = Body(...), x_runner_token: str | None 
     owned_networks = {owner_network, f"{owner_network}-internal"} if owner_network else set()
     if network and network not in owned_networks:
         raise HTTPException(status_code=400, detail="sandbox_network_conflict")
-    old = _api()._container(name)
-    if old is not None:
-        old_networks = ((old.attrs or {}).get("NetworkSettings") or {}).get("Networks") or {}
-        if not owned_networks.intersection(old_networks):
-            raise HTTPException(status_code=409, detail="sandbox_network_conflict")
-    if network:
-        # Docker's `name` network filter is a SUBSTRING match, so a request
-        # for `agnes-apps` also matches `agnes-apps-internal` — left as-is
-        # that both skips creating a network that does not exist (every
-        # spawn then 502s on an unknown network) and runs the Internal check
-        # below against a network the sandbox will never join
-        # (Devin Review on #1148).
-        existing_nets = [n for n in client.networks.list(names=[network]) if getattr(n, "name", n) == network]
-        if not existing_nets:
-            net_kwargs: dict = {"driver": "bridge"}
-            if spec.get("internal_network"):
-                # `internal` bridges have no route off the host: the sandbox
-                # can only reach containers attached to the same network.
-                net_kwargs["internal"] = True
-            client.networks.create(network, **net_kwargs)
-        elif spec.get("internal_network"):
-            # The isolation must hold when the network already exists too — a
-            # same-named non-internal bridge (pre-created by an operator, or
-            # left by an older version) would silently hand a no-egress
-            # sandbox full internet access. Fail closed; the operator removes
-            # or renames the conflicting network.
-            attrs = getattr(existing_nets[0], "attrs", None) or {}
-            if not attrs.get("Internal"):
-                raise HTTPException(status_code=400, detail="network_not_internal")
+    limit = spec.get("max_total_sandboxes", 0)
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 0:
+        raise HTTPException(status_code=400, detail="bad_sandbox_limit")
 
     from services.apps_runner.memory_budget import admission
 
-    with admission(client, spec.get("mem_limit"), replace_name=name) as old:
+    with admission(client, spec.get("mem_limit"), replace_name=name, serialize=True) as old:
+        if limit > 0:
+            residents = 0
+            for container in client.containers.list(all=True, filters={"label": f"{OWNER_LABEL}=1"}):
+                container.reload()
+                networks = ((container.attrs or {}).get("NetworkSettings") or {}).get("Networks") or {}
+                if container.name != name and owned_networks.intersection(networks) and _state(container) != "stopped":
+                    residents += 1
+            if residents >= limit:
+                raise HTTPException(status_code=503, detail="sandbox_capacity_exceeded")
+        if network:
+            existing_nets = [n for n in client.networks.list(names=[network]) if getattr(n, "name", n) == network]
+            if not existing_nets:
+                client.networks.create(network, driver="bridge", internal=bool(spec.get("internal_network")))
+            elif spec.get("internal_network") and not (getattr(existing_nets[0], "attrs", None) or {}).get("Internal"):
+                raise HTTPException(status_code=400, detail="network_not_internal")
         if old is not None:
             old_networks = ((old.attrs or {}).get("NetworkSettings") or {}).get("Networks") or {}
             if not owned_networks.intersection(old_networks):
@@ -422,6 +412,7 @@ def list_sandboxes(x_runner_token: str | None = Header(default=None)):
                 "name": c.name,
                 "status": _state(c),
                 "chat_id": labels.get(SESSION_LABEL, ""),
+                "instance_id": labels.get(INSTANCE_LABEL, ""),
                 "age_seconds": _age_seconds(c),
                 "networks": sorted(((c.attrs or {}).get("NetworkSettings") or {}).get("Networks") or {}),
             }

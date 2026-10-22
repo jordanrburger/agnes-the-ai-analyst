@@ -7,6 +7,7 @@ from datetime import UTC
 from typing import Any, Literal
 
 from src.corporate_memory.capture_gate import Gate
+from src.corporate_memory.check_judge import JudgeError
 from src.corporate_memory.signal_pass import MemorySignalDraft
 from src.session_analysis.signals import EXCERPTABLE_KINDS
 
@@ -73,6 +74,7 @@ class Notebook:
     on_deferred: Callable[[dict, str], None] = lambda row, code: None
     refused: Callable[[dict], bool] = lambda row: False
     source: SignalSource = "conversation"
+    covering_note: Callable[[dict, str, Gate], str | None] = lambda row, statement, gate: None
 
 
 def _blocked(notebook: Notebook, row: dict, statement: str) -> str | None:
@@ -94,6 +96,17 @@ def route_batch(rows: list[dict], notebook: Notebook, cfg: Any, counts: dict[str
         if blocked is not None:
             counts["refused" if blocked == SPEAKER_ERASED else blocked] += 1
             notebook.mark_routed(row["id"], note_id=None)
+            continue
+        try:
+            covering = notebook.covering_note(row, statement, gate)
+        except JudgeError as unknown:
+            counts["deferred"] += 1
+            logger.info("%s: %s, deferring the rest for %s", notebook.label, unknown.code, notebook.key)
+            notebook.on_deferred(row, unknown.code)
+            return True
+        if covering is not None:
+            counts["duplicate"] += 1
+            notebook.mark_routed(row["id"], note_id=covering)
             continue
         when = (row.get("conversation_end") or row["created_at"]).astimezone(UTC).date().isoformat()
         try:

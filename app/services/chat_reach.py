@@ -9,6 +9,16 @@ import logging
 logger = logging.getLogger(__name__)
 
 
+def accessible_tables(user: dict, conn):
+    from src.rbac import get_accessible_tables
+    from src.request_memo import memoized
+
+    if not isinstance(user, dict):
+        return get_accessible_tables(user, conn)
+    key = ("chat_accessible_tables", user.get("id"), user.get("credential_surface"))
+    return memoized(key, lambda: get_accessible_tables(user, conn))
+
+
 def queryable_tables(*, user: dict, conn) -> set[str] | None:
     """Table ids the caller can query now. ``None`` means "could not tell" and
     gates nothing (the landing's rule: an empty row is the answer to a broken
@@ -20,11 +30,11 @@ def queryable_tables(*, user: dict, conn) -> set[str] | None:
     """
     try:
         from app.services.admin_dashboard import readable_connection_ids
-        from src.rbac import get_accessible_tables
         from src.repositories import table_registry_repo
+        from src.request_memo import memoized
 
-        accessible = get_accessible_tables(user, conn)
-        rows = table_registry_repo().list_all() or []
+        accessible = accessible_tables(user, conn)
+        rows = memoized(("table_registry_list_all",), lambda: table_registry_repo().list_all()) or []
         readable = readable_connection_ids()
         ids = {r["id"] for r in rows} if accessible is None else set(accessible)
         unreadable = {r["id"] for r in rows if (r.get("connection_id") or "") and r["connection_id"] not in readable}

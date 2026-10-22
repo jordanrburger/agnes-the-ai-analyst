@@ -28,6 +28,7 @@ from urllib.parse import quote
 import typer
 
 from cli.client import api_delete, api_get, api_patch, api_post, api_put
+from cli.lib import auth_header as auth_header_lib
 from cli.query_hints import artifact_not_found_hint
 from src.artifacts.reader_menu import READER_MENU_ITEMS
 
@@ -565,12 +566,13 @@ def update(
 @artifact_app.command("actions", rich_help_panel=_SECTION_LIVE_DATA)
 def show_actions(
     artifact_id: str = _ARTIFACT_REF,
-    run: str | None = typer.Option(None, "--run", help="Read this action run's status instead of listing actions"),
+    run: str | None = typer.Option(None, "--run", help="Read an earlier run's status instead of listing actions"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """List the actions a report declares, or read one action run.
+    """List the actions a report declares, or read an earlier action run.
 
-    List the actions a report declares, or read one action run (--run). Confirming happens in the browser.
+    List the actions a report declares, or read an earlier action run (--run). Preparing an action and opening it
+    in a chat happens in the browser.
     """
     path = f"{_BASE}/{artifact_id}/action-runs/{run}" if run else f"{_BASE}/{artifact_id}/actions"
     resp = api_get(path)
@@ -2344,7 +2346,8 @@ def webhook_list(artifact_id: str = _ARTIFACT_REF, as_json: bool = typer.Option(
         typer.echo("No webhooks.")
         return
     for w in rows:
-        typer.echo(f"[{w.get('id')}] {w.get('url')} — events={w.get('events')}")
+        header = f" — auth header: {w.get('auth_header_name')} (set)" if w.get("auth_header_set") else ""
+        typer.echo(f"[{w.get('id')}] {w.get('url')} — events={w.get('events')}{header}")
 
 
 @webhook_app.command("add")
@@ -2356,11 +2359,17 @@ def webhook_add(
         "--events",
         help="Comma-separated subset of read,version,comment,expiry (expiry: the scheduled expiry reminder)",
     ),
+    header: str | None = typer.Option(None, "--header", help=auth_header_lib.HEADER_HELP),
+    header_stdin: bool = typer.Option(False, "--header-stdin", help=auth_header_lib.HEADER_STDIN_HELP),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Register one change webhook. The signing secret is shown ONCE."""
     event_list = [e.strip() for e in events.split(",") if e.strip()]
-    resp = api_post(f"{_BASE}/{artifact_id}/webhooks", json={"url": url, "events": event_list})
+    body: dict = {"url": url, "events": event_list}
+    auth_header = auth_header_lib.header_from_options(header, header_stdin)
+    if auth_header is not None:
+        body["auth_header"] = auth_header
+    resp = api_post(f"{_BASE}/{artifact_id}/webhooks", json=body)
     if resp.status_code != 201:
         _fail(resp, ref=artifact_id)
     row = resp.json()
@@ -2368,6 +2377,8 @@ def webhook_add(
         typer.echo(json.dumps(row, indent=2, default=str))
         return
     typer.echo(f"webhook {row.get('id')} — {url}")
+    if row.get("auth_header_set"):
+        typer.echo(f"auth header: {row.get('auth_header_name')} (set)")
     secret = row.get("secret")
     if secret:
         typer.echo(f"secret: {secret}")
