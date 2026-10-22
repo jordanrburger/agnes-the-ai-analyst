@@ -8972,6 +8972,25 @@
         "title": "ArtifactCommentCounts",
         "type": "object"
       },
+      "ArtifactCommentEmails": {
+        "description": "Which artifact comments email the caller: `all` (mentions and replies in threads they started or replied in), `mentions` or `none`.",
+        "properties": {
+          "artifact_comment_emails": {
+            "enum": [
+              "all",
+              "mentions",
+              "none"
+            ],
+            "title": "Artifact Comment Emails",
+            "type": "string"
+          }
+        },
+        "required": [
+          "artifact_comment_emails"
+        ],
+        "title": "ArtifactCommentEmails",
+        "type": "object"
+      },
       "ArtifactCommentMention": {
         "properties": {
           "name": {
@@ -55478,6 +55497,95 @@
         "title": "MemoryProposalListResponse",
         "type": "object"
       },
+      "MemoryProposalMergeIn": {
+        "additionalProperties": false,
+        "properties": {
+          "expected_other_statement": {
+            "description": "The other proposal's statement as the reviewer saw it; a different one is a 409.",
+            "maxLength": 4000,
+            "title": "Expected Other Statement",
+            "type": "string"
+          },
+          "expected_statement": {
+            "description": "This proposal's statement as the reviewer saw it; a different one is a 409.",
+            "maxLength": 4000,
+            "title": "Expected Statement",
+            "type": "string"
+          },
+          "other_id": {
+            "description": "The proposal merged into this one; it closes as merged.",
+            "maxLength": 200,
+            "title": "Other Id",
+            "type": "string"
+          },
+          "statement": {
+            "description": "The combined statement this proposal keeps.",
+            "maxLength": 4000,
+            "title": "Statement",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "other_id",
+          "statement",
+          "expected_statement",
+          "expected_other_statement"
+        ],
+        "title": "MemoryProposalMergeIn",
+        "type": "object"
+      },
+      "MemoryProposalMergeOut": {
+        "properties": {
+          "checks": {
+            "enum": [
+              "queued",
+              "waiting",
+              "budget_spent",
+              "disabled"
+            ],
+            "title": "Checks",
+            "type": "string"
+          },
+          "merged": {
+            "description": "The id of the proposal now closed as merged.",
+            "title": "Merged",
+            "type": "string"
+          },
+          "moved_evidence": {
+            "description": "Evidence rows moved over; rows this proposal already had are not repeated.",
+            "title": "Moved Evidence",
+            "type": "integer"
+          },
+          "proposal": {
+            "$ref": "#/components/schemas/MemoryProposalOut"
+          },
+          "retired_checks": {
+            "title": "Retired Checks",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "proposal",
+          "merged",
+          "moved_evidence",
+          "retired_checks",
+          "checks"
+        ],
+        "title": "MemoryProposalMergeOut",
+        "type": "object"
+      },
       "MemoryProposalOut": {
         "properties": {
           "action": {
@@ -55504,6 +55612,12 @@
             "default": false,
             "description": "Whether the signed-in reviewer may reject this proposal: an admin, the owner of the metric a semantic-layer finding is about, or a curator of every domain it names.",
             "title": "Can Decide",
+            "type": "boolean"
+          },
+          "can_merge": {
+            "default": false,
+            "description": "Whether the signed-in reviewer may merge this proposal with another open one of the same domains and scope: a waiting memory `create` or `update` they may decide, while proposal merging is on.",
+            "title": "Can Merge",
             "type": "boolean"
           },
           "check_wait": {
@@ -55670,6 +55784,26 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "merged_from": {
+            "description": "Ids of the proposals a reviewer merged into this one, oldest first.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Merged From",
+            "type": "array"
+          },
+          "merged_into": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a proposal closed as `merged`: the id of the proposal that now holds its knowledge.",
+            "title": "Merged Into"
           },
           "original_statement": {
             "anyOf": [
@@ -55868,6 +56002,12 @@
             "title": "Can Decide",
             "type": "boolean"
           },
+          "can_merge": {
+            "default": false,
+            "description": "Whether the signed-in reviewer may merge this proposal with another open one of the same domains and scope: a waiting memory `create` or `update` they may decide, while proposal merging is on.",
+            "title": "Can Merge",
+            "type": "boolean"
+          },
           "check_wait": {
             "anyOf": [
               {
@@ -56009,6 +56149,26 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "merged_from": {
+            "description": "Ids of the proposals a reviewer merged into this one, oldest first.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Merged From",
+            "type": "array"
+          },
+          "merged_into": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a proposal closed as `merged`: the id of the proposal that now holds its knowledge.",
+            "title": "Merged Into"
           },
           "original_statement": {
             "anyOf": [
@@ -66112,6 +66272,22 @@
           "account": {
             "$ref": "#/components/schemas/ProfileAccount"
           },
+          "artifact_comment_emails": {
+            "anyOf": [
+              {
+                "enum": [
+                  "all",
+                  "mentions",
+                  "none"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact Comment Emails"
+          },
           "debug_auth_enabled": {
             "title": "Debug Auth Enabled",
             "type": "boolean"
@@ -69803,6 +69979,203 @@
         "title": "ReplyCreate",
         "type": "object"
       },
+      "RepositoryBacklinkOut": {
+        "properties": {
+          "link_text": {
+            "title": "Link Text",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "path",
+          "link_text"
+        ],
+        "title": "RepositoryBacklinkOut",
+        "type": "object"
+      },
+      "RepositoryFileResponse": {
+        "description": "One file of your own repository at its latest commit: up to 20,000 characters from `offset`, its frontmatter and its privacy label.",
+        "properties": {
+          "blob_sha": {
+            "title": "Blob Sha",
+            "type": "string"
+          },
+          "commit": {
+            "title": "Commit",
+            "type": "string"
+          },
+          "frontmatter": {
+            "additionalProperties": true,
+            "title": "Frontmatter",
+            "type": "object"
+          },
+          "label": {
+            "additionalProperties": true,
+            "title": "Label",
+            "type": "object"
+          },
+          "next_offset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Offset"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "origin": {
+            "title": "Origin",
+            "type": "string"
+          },
+          "origin_label": {
+            "title": "Origin Label",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "total_chars": {
+            "title": "Total Chars",
+            "type": "integer"
+          },
+          "visibility": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Visibility"
+          }
+        },
+        "required": [
+          "path",
+          "commit",
+          "blob_sha",
+          "size_bytes",
+          "label",
+          "frontmatter",
+          "offset",
+          "text",
+          "total_chars",
+          "origin",
+          "origin_label"
+        ],
+        "title": "RepositoryFileResponse",
+        "type": "object"
+      },
+      "RepositoryLinkOut": {
+        "properties": {
+          "link_text": {
+            "title": "Link Text",
+            "type": "string"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          },
+          "target": {
+            "title": "Target",
+            "type": "string"
+          }
+        },
+        "required": [
+          "target",
+          "link_text"
+        ],
+        "title": "RepositoryLinkOut",
+        "type": "object"
+      },
+      "RepositoryLinksResponse": {
+        "description": "The [[wikilinks]] a note makes and the notes that link to it, in your own repository.",
+        "properties": {
+          "incoming": {
+            "items": {
+              "$ref": "#/components/schemas/RepositoryBacklinkOut"
+            },
+            "title": "Incoming",
+            "type": "array"
+          },
+          "origin": {
+            "title": "Origin",
+            "type": "string"
+          },
+          "origin_label": {
+            "title": "Origin Label",
+            "type": "string"
+          },
+          "outgoing": {
+            "items": {
+              "$ref": "#/components/schemas/RepositoryLinkOut"
+            },
+            "title": "Outgoing",
+            "type": "array"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "outgoing",
+          "incoming",
+          "origin",
+          "origin_label"
+        ],
+        "title": "RepositoryLinksResponse",
+        "type": "object"
+      },
       "RepositoryMetadata": {
         "properties": {
           "created_at": {
@@ -69881,6 +70254,157 @@
           "repositories"
         ],
         "title": "RepositoryMetadataList",
+        "type": "object"
+      },
+      "RepositorySearchHit": {
+        "properties": {
+          "commit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Commit"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "origin": {
+            "title": "Origin",
+            "type": "string"
+          },
+          "origin_label": {
+            "title": "Origin Label",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "score": {
+            "title": "Score",
+            "type": "number"
+          },
+          "section": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Section"
+          },
+          "snippet": {
+            "title": "Snippet",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Type"
+          },
+          "visibility": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Visibility"
+          }
+        },
+        "required": [
+          "path",
+          "snippet",
+          "score",
+          "origin",
+          "origin_label"
+        ],
+        "title": "RepositorySearchHit",
+        "type": "object"
+      },
+      "RepositorySearchResponse": {
+        "description": "Notes from your own Personal Knowledge Repository that match the query, best first, each labelled your repository.",
+        "properties": {
+          "confidence": {
+            "title": "Confidence",
+            "type": "string"
+          },
+          "index_pending": {
+            "default": false,
+            "title": "Index Pending",
+            "type": "boolean"
+          },
+          "private_notes_excluded": {
+            "default": false,
+            "title": "Private Notes Excluded",
+            "type": "boolean"
+          },
+          "query": {
+            "title": "Query",
+            "type": "string"
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/RepositorySearchHit"
+            },
+            "title": "Results",
+            "type": "array"
+          },
+          "retrieval_mode": {
+            "title": "Retrieval Mode",
+            "type": "string"
+          },
+          "scope": {
+            "title": "Scope",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "scope",
+          "query",
+          "retrieval_mode",
+          "confidence",
+          "results"
+        ],
+        "title": "RepositorySearchResponse",
         "type": "object"
       },
       "RepositoryStatus": {
@@ -87160,6 +87684,16 @@
             "title": "Since",
             "type": "string"
           },
+          "unplaced": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TaxonomyHealthMetrics"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "until": {
             "format": "date-time",
             "title": "Until",
@@ -87174,6 +87708,116 @@
           "nodes"
         ],
         "title": "TaxonomyHealth",
+        "type": "object"
+      },
+      "TaxonomyHealthMetrics": {
+        "properties": {
+          "attributed_conversations": {
+            "title": "Attributed Conversations",
+            "type": "integer"
+          },
+          "attributed_share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attributed Share"
+          },
+          "behavioral_failures": {
+            "title": "Behavioral Failures",
+            "type": "integer"
+          },
+          "behavioral_share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Behavioral Share"
+          },
+          "conversations": {
+            "title": "Conversations",
+            "type": "integer"
+          },
+          "failure_types": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Failure Types",
+            "type": "object"
+          },
+          "failures": {
+            "title": "Failures",
+            "type": "integer"
+          },
+          "knowledge_missing": {
+            "title": "Knowledge Missing",
+            "type": "integer"
+          },
+          "signals": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Signals",
+            "type": "object"
+          },
+          "signals_per_conversation": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Signals Per Conversation",
+            "type": "object"
+          },
+          "succeeded": {
+            "title": "Succeeded",
+            "type": "integer"
+          },
+          "success_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Success Rate"
+          },
+          "users": {
+            "title": "Users",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "conversations",
+          "users",
+          "succeeded",
+          "success_rate",
+          "failures",
+          "behavioral_failures",
+          "behavioral_share",
+          "failure_types",
+          "signals",
+          "signals_per_conversation",
+          "knowledge_missing",
+          "attributed_conversations",
+          "attributed_share"
+        ],
+        "title": "TaxonomyHealthMetrics",
         "type": "object"
       },
       "TaxonomyNode": {
@@ -87529,10 +88173,6 @@
           }
         },
         "required": [
-          "node_id",
-          "name",
-          "parent_id",
-          "status",
           "conversations",
           "users",
           "succeeded",
@@ -87545,7 +88185,11 @@
           "signals_per_conversation",
           "knowledge_missing",
           "attributed_conversations",
-          "attributed_share"
+          "attributed_share",
+          "node_id",
+          "name",
+          "parent_id",
+          "status"
         ],
         "title": "TaxonomyNodeHealth",
         "type": "object"
@@ -123188,7 +123832,7 @@
     },
     "/api/admin/session-analysis/taxonomy/health": {
       "get": {
-        "description": "Per-node health of the conversation taxonomy over a trailing window.\n\nOne row per live Conversation Theme, Category or Topic at `level`: conversations and\ndistinct users, success rate, the behavioural share of failures and the failure-type mix,\nmemory signals per conversation by kind, and the share of conversations an attributed\nmemory item reached. A conversation counts toward the node its current path places it\nin; probes and unplaced conversations count toward none.",
+        "description": "Per-node health of the conversation taxonomy over a trailing window.\n\nOne row per live Conversation Theme, Category or Topic at `level`: conversations and\ndistinct users, success rate, the behavioural share of failures and the failure-type mix,\nmemory signals per conversation by kind, and the share of conversations an attributed\nmemory item reached. A conversation counts toward the node its current path places it\nin; probes and conversations outside every Topic count toward none.\n\nAt `category` and `theme` level, `unplaced` carries the same health for the conversations\nin a Topic that has no Conversation Category, so the Category rows plus `unplaced` add up to\nthe Topic rows. A Category with no live Theme counts toward no Theme. `unplaced` is `null`\nat `topic` level.",
         "operationId": "get_taxonomy_health_api_admin_session_analysis_taxonomy_health_get",
         "parameters": [
           {
@@ -161919,6 +162563,84 @@
         ]
       }
     },
+    "/api/me/knowledge-repository/files/{path}": {
+      "get": {
+        "description": "Read one file of your own Personal Knowledge Repository at its latest commit, 20,000 characters at a time.\n\nThe same rule as search applies: only you, and inside chat only in a conversation that is yours\nalone, which this read makes private. The path is relative to the repository root, as search\nreturns it; `..` and absolute paths are refused. The answer carries the file's frontmatter and its\nprivacy label (`visibility`, `federation_scope`), read exactly as Scout reads them.",
+        "operationId": "read_own_repository_file_api_me_knowledge_repository_files__path__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "title": "Path",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Character offset of the page to read; use next_offset to continue",
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "description": "Character offset of the page to read; use next_offset to continue",
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepositoryFileResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Own Repository File",
+        "tags": [
+          "knowledge-repository"
+        ]
+      }
+    },
     "/api/me/knowledge-repository/lease": {
       "delete": {
         "description": "Give the lease back; send its token in the X-Agnes-Lease-Token header. With `force=true` you free a wedged lease without its token: `generation` grows, so the old holder can never push again.",
@@ -162196,6 +162918,75 @@
         ]
       }
     },
+    "/api/me/knowledge-repository/links": {
+      "get": {
+        "description": "The [[wikilinks]] one note of your own repository makes, and the notes that link to it (its backlinks).\n\nThe same rule as search applies: only you, and inside chat only in a conversation that is yours\nalone, which this read makes private. A bare link such as [[sam]] counts when exactly one note in\nthe repository is named sam.md; an outgoing link nobody resolves has `path: null`.",
+        "operationId": "own_repository_links_api_me_knowledge_repository_links_get",
+        "parameters": [
+          {
+            "description": "The note, as a path or a [[wikilink]] target",
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "description": "The note, as a path or a [[wikilink]] target",
+              "maxLength": 1024,
+              "minLength": 1,
+              "title": "Path",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepositoryLinksResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Own Repository Links",
+        "tags": [
+          "knowledge-repository"
+        ]
+      }
+    },
     "/api/me/knowledge-repository/local-only-paths": {
       "put": {
         "description": "Replace your Local-Only Paths: folders (ending in /) and files that never leave your computer. A push touching one is refused. Files already in the repository that the new list covers are removed from its main branch in a server commit.",
@@ -162257,6 +163048,127 @@
           }
         },
         "summary": "Set Local Only Paths",
+        "tags": [
+          "knowledge-repository"
+        ]
+      }
+    },
+    "/api/me/knowledge-repository/search": {
+      "get": {
+        "description": "Search your own Personal Knowledge Repository by content: full text, plus meaning when the instance has embeddings.\n\nOnly you can search it: with your own token or browser session, or inside a conversation that is\nyours alone, with no agent or with an agent you own. The first search in a conversation makes that\nconversation private to you, like a passthrough data read: nobody else can then read, join or\ndrive it, and admins see that it exists but not its messages. Anywhere else the answer is\n`403 session_not_private` and nothing is marked. Private notes are included, they are yours, except in a\nSlack direct message, whose answer is posted in Slack: there they are left out of every read\n(`private_notes_excluded: true`).\nEvery hit is one excerpt (a section of a note) and carries `origin: knowledge_repository` (\"your\nrepository\"), the path, title, section, a snippet and the commit it was indexed at.\n`index_pending: true` means your latest push is still being indexed (this call queued it), so\nthe newest changes may be missing. A repository you have not created answers `404`.",
+        "operationId": "search_own_repository_api_me_knowledge_repository_search_get",
+        "parameters": [
+          {
+            "description": "Words to look for",
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "description": "Words to look for",
+              "maxLength": 2000,
+              "minLength": 1,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only notes under this folder, such as knowledge-base/people/",
+            "in": "query",
+            "name": "path_prefix",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 1024,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only notes under this folder, such as knowledge-base/people/",
+              "title": "Path Prefix"
+            }
+          },
+          {
+            "description": "Only notes whose frontmatter `type` is this, such as person or project",
+            "in": "query",
+            "name": "type",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only notes whose frontmatter `type` is this, such as person or project",
+              "title": "Type"
+            }
+          },
+          {
+            "description": "How many excerpts to return, best first; a long note can give several",
+            "in": "query",
+            "name": "k",
+            "required": false,
+            "schema": {
+              "default": 10,
+              "description": "How many excerpts to return, best first; a long note can give several",
+              "maximum": 25,
+              "minimum": 1,
+              "title": "K",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepositorySearchResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Search Own Repository",
         "tags": [
           "knowledge-repository"
         ]
@@ -163825,6 +164737,126 @@
         "summary": "Set Phone Pin",
         "tags": [
           "me-phone-numbers"
+        ]
+      }
+    },
+    "/api/me/preferences/artifact-comment-emails": {
+      "get": {
+        "description": "Which artifact comments email the caller. `all` until they choose otherwise.",
+        "operationId": "get_artifact_comment_emails_api_me_preferences_artifact_comment_emails_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactCommentEmails"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Artifact Comment Emails",
+        "tags": [
+          "me-preferences"
+        ]
+      },
+      "put": {
+        "description": "Choose which artifact comments email the caller: `all`, `mentions` or `none`. `none` also stops mention emails; Agnes notifications are unchanged.",
+        "operationId": "set_artifact_comment_emails_api_me_preferences_artifact_comment_emails_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ArtifactCommentEmails"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactCommentEmails"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Artifact Comment Emails",
+        "tags": [
+          "me-preferences"
         ]
       }
     },
@@ -166463,7 +167495,8 @@
                     "unverified",
                     "verified",
                     "rejected",
-                    "applied"
+                    "applied",
+                    "merged"
                   ],
                   "type": "string"
                 },
@@ -166806,6 +167839,81 @@
           }
         },
         "summary": "Request Memory Proposal Evaluation",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/api/memory/proposals/{proposal_id}/merge": {
+      "post": {
+        "description": "Merge another waiting memory proposal into this one, which keeps the given combined statement.\n\nFor two proposals that state one piece of knowledge, such as a recipe and its caveat. Needs a person's\ncredential and the right to decide both: an admin, or a curator of every domain they name. Both must be waiting\nmemory proposals that are not being checked (`409 proposal_evaluating`, `409 proposal_not_open`), name the same\ndomains (`422 different_domains`) and the same scope (`422 different_scope`), and be the same action on the\nsame target: two `create`s, or two `update`s of one item, neither naming a contradicted item\n(`422 not_mergeable`). This proposal keeps both\nevidence sets and the reviewer's statement, goes back to `drafted` with the checks drafted for the old\nstatement retired, and its checks are requested as after an edit (`checks`). The other proposal closes as\n`merged` with `merged_into` naming this one, so it is never approved or delivered. `expected_statement` and\n`expected_other_statement` are what the reviewer saw; a different current one is `409 statement_changed`.\n`404 proposal_merge_disabled` while proposal merging is off.",
+        "operationId": "merge_memory_proposal_api_memory_proposals__proposal_id__merge_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "title": "Proposal Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryProposalMergeIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryProposalMergeOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Merge Memory Proposal",
         "tags": [
           "memory"
         ]

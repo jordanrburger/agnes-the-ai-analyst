@@ -471,3 +471,15 @@ A question is always answerable: Answer starts a new chat with the agent that qu
 **Answer:** Now, for every flipped page, following *Deleting a Jinja twin* in `docs/frontend-spa.md`. The hold "no template deletion while agnes#4061 is open" is lifted; that restyle now applies to the Jinja pages that remain.
 **Why:** Each twin is a second head every change has to keep in step and every gate has to compare, and the switch to one SPA (D51) cannot happen while `/_legacy` routes exist.
 **Source:** TEAG-493, TEAG-496 (frontend lead call, 2026-10-21)
+
+### D58: Which linter and formatter check `web/`?
+
+**Answer:** The Keboola UI platform's: `@keboola/agent-precheck` runs oxfmt (formatting, replacing Prettier with the same settings) and oxlint (generic correctness rules) over every file in `web/` (`pnpm --dir web precheck` fixes, `precheck:check` verifies in `check` and CI). ESLint stays, next to it, for what oxlint cannot express: the Agnes rules in `web/eslint.config.js` (design-system native elements, page CSS, toasts, `agnes/*`) and `react-hooks`; `eslint-plugin-oxlint` switches off in ESLint every rule oxlint already runs, so no rule runs twice. The React Compiler rules (`react/set-state-in-effect`, `refs`, `purity`, `immutability`) the stylistic vitest rules and `unicorn/no-useless-spread` (its autofix drops the copy a loop that deletes from a Map relies on) are off until a page-by-page cleanup turns them on. Rendered-page scoring (`@keboola/validate-ui`) is a separate later step.
+**Why:** With one React app, `web/` is checked by the same tools as every other Keboola frontend, and agents run one command before a push.
+**Source:** TEAG-500, TEAG-493
+
+### D59: How do the Artifact pages that are not React show a time?
+
+**Answer:** Through one helper, `app/web/static/artifacts/when.js` (`window.AgnesWhen`), loaded by the review, version history and Check the numbers pages on the reader host (`/_static/when.js`) and by the Artifact detail page on the main host; a server-rendered time is `<time datetime data-when>` with a UTC fallback text. A past time reads "just now", "12 min ago", the clock today, "Yesterday 23:10", "6 days ago" (calendar days) and the short date after a week, with the year when it is not the current one; a future time reads its date and clock. The tooltip is D28's: local weekday, date and time with the zone, then UTC in brackets unless the offset is zero. Formatting mirrors `moment.ts` (`clock`, `shortDate`); this rule replaces D28's relative wording on those pages only, and the React Artifacts list keeps D28. A comment's entry point is Comment and its submit is Post; the version readers see is the Current version and its list is Version history.
+**Why:** The review page showed comment times as raw ISO with microseconds, the version history and numbers pages showed raw ISO too, and the detail page and the access requests each had their own "ago" formatter; reviewers read a time by the day, as in a chat.
+**Source:** Artifacts colleague feedback, points 7 and 9 (product owner, 2026-10-22)

@@ -449,6 +449,17 @@ counts-only reader and no admin reader, and the isolation sweep
 (`tests/db_pg/test_knowledge_repository_isolation_pg.py`) fails if any route
 returns repository content to anyone but its owner.
 
+The search index of a repository (`knowledge_repository_files`, `_chunks`,
+`_links`) is read through the same reader: by the owner on their own
+credential, or inside a chat session through `RepositoryReader.private_session`,
+which exists only after the session has been claimed private to the owner
+(`docs/source-permissions.md` → *Personal Knowledge Repository reads*). A
+session on someone else's agent, a shared or co-driven conversation, a channel,
+and an agent-to-agent origin are refused `403 session_not_private`; an admin,
+a paused admin and view-as reach only their own repository or `404`
+(`tests/db_pg/test_knowledge_repository_index_pg.py`). Admin transcript routes
+withhold the messages of a session that read a repository.
+
 The Repository Writer Lease (`/api/me/knowledge-repository/lease`) follows the
 same rule: only the owner takes, renews, releases or force-releases it, through
 the owner reader. There is no admin route to it, so an admin can neither free

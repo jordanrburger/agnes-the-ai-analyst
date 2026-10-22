@@ -7976,7 +7976,12 @@ export interface paths {
          *     distinct users, success rate, the behavioural share of failures and the failure-type mix,
          *     memory signals per conversation by kind, and the share of conversations an attributed
          *     memory item reached. A conversation counts toward the node its current path places it
-         *     in; probes and unplaced conversations count toward none.
+         *     in; probes and conversations outside every Topic count toward none.
+         *
+         *     At `category` and `theme` level, `unplaced` carries the same health for the conversations
+         *     in a Topic that has no Conversation Category, so the Category rows plus `unplaced` add up to
+         *     the Topic rows. A Category with no live Theme counts toward no Theme. `unplaced` is `null`
+         *     at `topic` level.
          */
         get: operations["get_taxonomy_health_api_admin_session_analysis_taxonomy_health_get"];
         put?: never;
@@ -21642,6 +21647,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/knowledge-repository/files/{path}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Own Repository File
+         * @description Read one file of your own Personal Knowledge Repository at its latest commit, 20,000 characters at a time.
+         *
+         *     The same rule as search applies: only you, and inside chat only in a conversation that is yours
+         *     alone, which this read makes private. The path is relative to the repository root, as search
+         *     returns it; `..` and absolute paths are refused. The answer carries the file's frontmatter and its
+         *     privacy label (`visibility`, `federation_scope`), read exactly as Scout reads them.
+         */
+        get: operations["read_own_repository_file_api_me_knowledge_repository_files__path__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/knowledge-repository/lease": {
         parameters: {
             query?: never;
@@ -21690,6 +21720,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/knowledge-repository/links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Own Repository Links
+         * @description The [[wikilinks]] one note of your own repository makes, and the notes that link to it (its backlinks).
+         *
+         *     The same rule as search applies: only you, and inside chat only in a conversation that is yours
+         *     alone, which this read makes private. A bare link such as [[sam]] counts when exactly one note in
+         *     the repository is named sam.md; an outgoing link nobody resolves has `path: null`.
+         */
+        get: operations["own_repository_links_api_me_knowledge_repository_links_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/knowledge-repository/local-only-paths": {
         parameters: {
             query?: never;
@@ -21703,6 +21757,38 @@ export interface paths {
          * @description Replace your Local-Only Paths: folders (ending in /) and files that never leave your computer. A push touching one is refused. Files already in the repository that the new list covers are removed from its main branch in a server commit.
          */
         put: operations["set_local_only_paths_api_me_knowledge_repository_local_only_paths_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/knowledge-repository/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search Own Repository
+         * @description Search your own Personal Knowledge Repository by content: full text, plus meaning when the instance has embeddings.
+         *
+         *     Only you can search it: with your own token or browser session, or inside a conversation that is
+         *     yours alone, with no agent or with an agent you own. The first search in a conversation makes that
+         *     conversation private to you, like a passthrough data read: nobody else can then read, join or
+         *     drive it, and admins see that it exists but not its messages. Anywhere else the answer is
+         *     `403 session_not_private` and nothing is marked. Private notes are included, they are yours, except in a
+         *     Slack direct message, whose answer is posted in Slack: there they are left out of every read
+         *     (`private_notes_excluded: true`).
+         *     Every hit is one excerpt (a section of a note) and carries `origin: knowledge_repository` ("your
+         *     repository"), the path, title, section, a snippet and the commit it was indexed at.
+         *     `index_pending: true` means your latest push is still being indexed (this call queued it), so
+         *     the newest changes may be missing. A repository you have not created answers `404`.
+         */
+        get: operations["search_own_repository_api_me_knowledge_repository_search_get"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -22112,6 +22198,30 @@ export interface paths {
          * @description Remove the caller's personal phone PIN. PIN-protected agents then refuse their phone calls.
          */
         delete: operations["delete_phone_pin_api_me_phone_pin_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/preferences/artifact-comment-emails": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Artifact Comment Emails
+         * @description Which artifact comments email the caller. `all` until they choose otherwise.
+         */
+        get: operations["get_artifact_comment_emails_api_me_preferences_artifact_comment_emails_get"];
+        /**
+         * Set Artifact Comment Emails
+         * @description Choose which artifact comments email the caller: `all`, `mentions` or `none`. `none` also stops mention emails; Agnes notifications are unchanged.
+         */
+        put: operations["set_artifact_comment_emails_api_me_preferences_artifact_comment_emails_put"];
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -22997,6 +23107,38 @@ export interface paths {
          * @description Queue an unverified or verified memory proposal so the next check tick evaluates it again.
          */
         post: operations["request_memory_proposal_evaluation_api_memory_proposals__proposal_id__evaluations_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/memory/proposals/{proposal_id}/merge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Merge Memory Proposal
+         * @description Merge another waiting memory proposal into this one, which keeps the given combined statement.
+         *
+         *     For two proposals that state one piece of knowledge, such as a recipe and its caveat. Needs a person's
+         *     credential and the right to decide both: an admin, or a curator of every domain they name. Both must be waiting
+         *     memory proposals that are not being checked (`409 proposal_evaluating`, `409 proposal_not_open`), name the same
+         *     domains (`422 different_domains`) and the same scope (`422 different_scope`), and be the same action on the
+         *     same target: two `create`s, or two `update`s of one item, neither naming a contradicted item
+         *     (`422 not_mergeable`). This proposal keeps both
+         *     evidence sets and the reviewer's statement, goes back to `drafted` with the checks drafted for the old
+         *     statement retired, and its checks are requested as after an edit (`checks`). The other proposal closes as
+         *     `merged` with `merged_into` naming this one, so it is never approved or delivered. `expected_statement` and
+         *     `expected_other_statement` are what the reviewer saw; a different current one is `409 statement_changed`.
+         *     `404 proposal_merge_disabled` while proposal merging is off.
+         */
+        post: operations["merge_memory_proposal_api_memory_proposals__proposal_id__merge_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -36108,6 +36250,17 @@ export interface components {
             dismissed: number;
             /** Open */
             open: number;
+        };
+        /**
+         * ArtifactCommentEmails
+         * @description Which artifact comments email the caller: `all` (mentions and replies in threads they started or replied in), `mentions` or `none`.
+         */
+        ArtifactCommentEmails: {
+            /**
+             * Artifact Comment Emails
+             * @enum {string}
+             */
+            artifact_comment_emails: "all" | "mentions" | "none";
         };
         /** ArtifactCommentMention */
         ArtifactCommentMention: {
@@ -51668,6 +51821,52 @@ export interface components {
                 [key: string]: number;
             };
         };
+        /** MemoryProposalMergeIn */
+        MemoryProposalMergeIn: {
+            /**
+             * Expected Other Statement
+             * @description The other proposal's statement as the reviewer saw it; a different one is a 409.
+             */
+            expected_other_statement: string;
+            /**
+             * Expected Statement
+             * @description This proposal's statement as the reviewer saw it; a different one is a 409.
+             */
+            expected_statement: string;
+            /**
+             * Other Id
+             * @description The proposal merged into this one; it closes as merged.
+             */
+            other_id: string;
+            /**
+             * Statement
+             * @description The combined statement this proposal keeps.
+             */
+            statement: string;
+            /** Title */
+            title?: string | null;
+        };
+        /** MemoryProposalMergeOut */
+        MemoryProposalMergeOut: {
+            /**
+             * Checks
+             * @enum {string}
+             */
+            checks: "queued" | "waiting" | "budget_spent" | "disabled";
+            /**
+             * Merged
+             * @description The id of the proposal now closed as merged.
+             */
+            merged: string;
+            /**
+             * Moved Evidence
+             * @description Evidence rows moved over; rows this proposal already had are not repeated.
+             */
+            moved_evidence: number;
+            proposal: components["schemas"]["MemoryProposalOut"];
+            /** Retired Checks */
+            retired_checks: number;
+        };
         /** MemoryProposalOut */
         MemoryProposalOut: {
             /** Action */
@@ -51685,6 +51884,12 @@ export interface components {
              * @default false
              */
             can_decide: boolean;
+            /**
+             * Can Merge
+             * @description Whether the signed-in reviewer may merge this proposal with another open one of the same domains and scope: a waiting memory `create` or `update` they may decide, while proposal merging is on.
+             * @default false
+             */
+            can_merge: boolean;
             check_wait?: components["schemas"]["MemoryCheckWaitOut"] | null;
             /** Conflict Item Ids */
             conflict_item_ids: string[];
@@ -51743,6 +51948,16 @@ export interface components {
             gap_kind?: ("fix" | "knowledge") | null;
             /** Id */
             id: string;
+            /**
+             * Merged From
+             * @description Ids of the proposals a reviewer merged into this one, oldest first.
+             */
+            merged_from?: string[];
+            /**
+             * Merged Into
+             * @description For a proposal closed as `merged`: the id of the proposal that now holds its knowledge.
+             */
+            merged_into?: string | null;
             /**
              * Original Statement
              * @description The statement as first proposed, kept once a reviewer has changed it (by editing it or by approving with a different one). Returned only by the detail answers an admin reads: never in a list, to a curator or metric owner, or in the approved item. Deleted when the editor discards it.
@@ -51807,6 +52022,12 @@ export interface components {
              * @default false
              */
             can_decide: boolean;
+            /**
+             * Can Merge
+             * @description Whether the signed-in reviewer may merge this proposal with another open one of the same domains and scope: a waiting memory `create` or `update` they may decide, while proposal merging is on.
+             * @default false
+             */
+            can_merge: boolean;
             check_wait?: components["schemas"]["MemoryCheckWaitOut"] | null;
             /** Conflict Item Ids */
             conflict_item_ids: string[];
@@ -51856,6 +52077,16 @@ export interface components {
             gap_kind?: ("fix" | "knowledge") | null;
             /** Id */
             id: string;
+            /**
+             * Merged From
+             * @description Ids of the proposals a reviewer merged into this one, oldest first.
+             */
+            merged_from?: string[];
+            /**
+             * Merged Into
+             * @description For a proposal closed as `merged`: the id of the proposal that now holds its knowledge.
+             */
+            merged_into?: string | null;
             /**
              * Original Statement
              * @description The statement as first proposed, kept once a reviewer has changed it (by editing it or by approving with a different one). Returned only by the detail answers an admin reads: never in a list, to a curator or metric owner, or in the approved item. Deleted when the editor discards it.
@@ -55357,6 +55588,8 @@ export interface components {
         /** ProfileResponse */
         ProfileResponse: {
             account: components["schemas"]["ProfileAccount"];
+            /** Artifact Comment Emails */
+            artifact_comment_emails?: ("all" | "mentions" | "none") | null;
             /** Debug Auth Enabled */
             debug_auth_enabled: boolean;
             /** Elevation Paused */
@@ -56642,6 +56875,78 @@ export interface components {
              */
             mentions?: string[] | null;
         };
+        /** RepositoryBacklinkOut */
+        RepositoryBacklinkOut: {
+            /** Link Text */
+            link_text: string;
+            /** Path */
+            path: string;
+            /** Title */
+            title?: string | null;
+        };
+        /**
+         * RepositoryFileResponse
+         * @description One file of your own repository at its latest commit: up to 20,000 characters from `offset`, its frontmatter and its privacy label.
+         */
+        RepositoryFileResponse: {
+            /** Blob Sha */
+            blob_sha: string;
+            /** Commit */
+            commit: string;
+            /** Frontmatter */
+            frontmatter: {
+                [key: string]: unknown;
+            };
+            /** Label */
+            label: {
+                [key: string]: unknown;
+            };
+            /** Next Offset */
+            next_offset?: number | null;
+            /** Offset */
+            offset: number;
+            /** Origin */
+            origin: string;
+            /** Origin Label */
+            origin_label: string;
+            /** Path */
+            path: string;
+            /** Size Bytes */
+            size_bytes: number;
+            /** Text */
+            text: string;
+            /** Title */
+            title?: string | null;
+            /** Total Chars */
+            total_chars: number;
+            /** Visibility */
+            visibility?: string | null;
+        };
+        /** RepositoryLinkOut */
+        RepositoryLinkOut: {
+            /** Link Text */
+            link_text: string;
+            /** Path */
+            path?: string | null;
+            /** Target */
+            target: string;
+        };
+        /**
+         * RepositoryLinksResponse
+         * @description The [[wikilinks]] a note makes and the notes that link to it, in your own repository.
+         */
+        RepositoryLinksResponse: {
+            /** Incoming */
+            incoming: components["schemas"]["RepositoryBacklinkOut"][];
+            /** Origin */
+            origin: string;
+            /** Origin Label */
+            origin_label: string;
+            /** Outgoing */
+            outgoing: components["schemas"]["RepositoryLinkOut"][];
+            /** Path */
+            path: string;
+        };
         /** RepositoryMetadata */
         RepositoryMetadata: {
             /** Created At */
@@ -56669,6 +56974,59 @@ export interface components {
             repositories: components["schemas"]["RepositoryMetadata"][];
             /** Total Size Bytes */
             total_size_bytes: number;
+        };
+        /** RepositorySearchHit */
+        RepositorySearchHit: {
+            /** Commit */
+            commit?: string | null;
+            /** Kind */
+            kind?: string | null;
+            /** Origin */
+            origin: string;
+            /** Origin Label */
+            origin_label: string;
+            /** Path */
+            path: string;
+            /** Score */
+            score: number;
+            /** Section */
+            section?: string | null;
+            /** Snippet */
+            snippet: string;
+            /** Title */
+            title?: string | null;
+            /** Type */
+            type?: string | null;
+            /** Visibility */
+            visibility?: string | null;
+        };
+        /**
+         * RepositorySearchResponse
+         * @description Notes from your own Personal Knowledge Repository that match the query, best first, each labelled your repository.
+         */
+        RepositorySearchResponse: {
+            /** Confidence */
+            confidence: string;
+            /**
+             * Index Pending
+             * @default false
+             */
+            index_pending: boolean;
+            /**
+             * Private Notes Excluded
+             * @default false
+             */
+            private_notes_excluded: boolean;
+            /** Query */
+            query: string;
+            /** Results */
+            results: components["schemas"]["RepositorySearchHit"][];
+            /** Retrieval Mode */
+            retrieval_mode: string;
+            /** Scope */
+            scope: string;
+            /** Source */
+            source: string;
         };
         /**
          * RepositoryStatus
@@ -62351,11 +62709,47 @@ export interface components {
              * Format: date-time
              */
             since: string;
+            unplaced?: components["schemas"]["TaxonomyHealthMetrics"] | null;
             /**
              * Until
              * Format: date-time
              */
             until: string;
+        };
+        /** TaxonomyHealthMetrics */
+        TaxonomyHealthMetrics: {
+            /** Attributed Conversations */
+            attributed_conversations: number;
+            /** Attributed Share */
+            attributed_share: number | null;
+            /** Behavioral Failures */
+            behavioral_failures: number;
+            /** Behavioral Share */
+            behavioral_share: number | null;
+            /** Conversations */
+            conversations: number;
+            /** Failure Types */
+            failure_types: {
+                [key: string]: number;
+            };
+            /** Failures */
+            failures: number;
+            /** Knowledge Missing */
+            knowledge_missing: number;
+            /** Signals */
+            signals: {
+                [key: string]: number;
+            };
+            /** Signals Per Conversation */
+            signals_per_conversation: {
+                [key: string]: number | null;
+            };
+            /** Succeeded */
+            succeeded: number;
+            /** Success Rate */
+            success_rate: number | null;
+            /** Users */
+            users: number;
         };
         /** TaxonomyNode */
         TaxonomyNode: {
@@ -109006,6 +109400,56 @@ export interface operations {
             };
         };
     };
+    read_own_repository_file_api_me_knowledge_repository_files__path__get: {
+        parameters: {
+            query?: {
+                /** @description Character offset of the page to read; use next_offset to continue */
+                offset?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                path: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RepositoryFileResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_lease_api_me_knowledge_repository_lease_get: {
         parameters: {
             query?: never;
@@ -109202,6 +109646,54 @@ export interface operations {
             };
         };
     };
+    own_repository_links_api_me_knowledge_repository_links_get: {
+        parameters: {
+            query: {
+                /** @description The note, as a path or a [[wikilink]] target */
+                path: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RepositoryLinksResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     set_local_only_paths_api_me_knowledge_repository_local_only_paths_put: {
         parameters: {
             query?: never;
@@ -109224,6 +109716,60 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LocalOnlyPathsResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    search_own_repository_api_me_knowledge_repository_search_get: {
+        parameters: {
+            query: {
+                /** @description Words to look for */
+                q: string;
+                /** @description Only notes under this folder, such as knowledge-base/people/ */
+                path_prefix?: string | null;
+                /** @description Only notes whose frontmatter `type` is this, such as person or project */
+                type?: string | null;
+                /** @description How many excerpts to return, best first; a long note can give several */
+                k?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RepositorySearchResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -110452,6 +110998,100 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_artifact_comment_emails_api_me_preferences_artifact_comment_emails_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactCommentEmails"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_artifact_comment_emails_api_me_preferences_artifact_comment_emails_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArtifactCommentEmails"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactCommentEmails"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -112149,7 +112789,7 @@ export interface operations {
     list_memory_proposals_api_memory_proposals_get: {
         parameters: {
             query?: {
-                status?: ("open" | "drafted" | "evaluating" | "unverified" | "verified" | "rejected" | "applied") | null;
+                status?: ("open" | "drafted" | "evaluating" | "unverified" | "verified" | "rejected" | "applied" | "merged") | null;
                 limit?: number;
                 cursor?: string | null;
                 q?: string | null;
@@ -112316,6 +112956,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MemoryEvaluationQueuedOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    merge_memory_proposal_api_memory_proposals__proposal_id__merge_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                proposal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemoryProposalMergeIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryProposalMergeOut"];
                 };
             };
             /** @description Not authenticated */

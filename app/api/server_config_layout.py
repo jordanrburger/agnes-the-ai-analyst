@@ -3121,6 +3121,15 @@ FIELDS: dict[str, _Field] = {
         "published. A shared agent only reaches what both people can open.",
         "control": "toggle",
     },
+    "features.artifact_comment_emails": {
+        "label": "Email replies to comment threads",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "A reply in an artifact comment thread emails everyone who started or replied in it. Each person "
+        "can choose All, Mentions only or None on their profile.",
+        "control": "toggle",
+    },
     "features.chat_data_overview": {
         "label": "Start chats with a data overview",
         "area": "chat",
@@ -3892,6 +3901,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Apply a note a Keboola Kai admin already approved without a second person, "
         "once its memory check passes.",
+        "control": "toggle",
+    },
+    "corporate_memory_v2.proposal_merge": {
+        "label": "Merge related memory proposals",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Keep one piece of knowledge in one proposal: combine a caveat into the open proposal on the same "
+        "task, and let reviewers merge two waiting proposals of one domain.",
         "control": "toggle",
     },
     "corporate_memory_v2.check_daily_budget_usd": {

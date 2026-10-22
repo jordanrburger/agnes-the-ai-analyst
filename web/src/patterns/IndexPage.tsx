@@ -84,7 +84,8 @@ export type IndexHeader = Omit<PageHeaderProps, 'title' | 'count'> & {
 }
 
 export type PageAction = { label: string; hint?: string; group?: string; icon?: ReactNode } & (
-  { onClick: () => void } | { href: string }
+  | { onClick: () => void }
+  | { href: string }
 )
 
 export type PrimaryAction = PageAction | { label: string; menu: PageAction[] }

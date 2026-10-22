@@ -40,6 +40,9 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/directory/unit": ("directory unit", "directory_unit"),
     "/api/me/memory/notes": ("memory notes add", "remember"),
     "/api/me/conversations/search": ("memory search-conversations", "past_conversations_search"),
+    "/api/me/knowledge-repository/search": ("knowledge-repo search", "knowledge_repository_search"),
+    "/api/me/knowledge-repository/files/{path}": ("knowledge-repo read", "knowledge_repository_read"),
+    "/api/me/knowledge-repository/links": ("knowledge-repo links", "knowledge_repository_links"),
     # The metric registry. Grandfathered until the MCP half existed: REST and
     # CLI have always been able to read a canonical metric definition, but no
     # agent surface could, so a chat sandbox without the `agnes` binary had to
@@ -2337,6 +2340,10 @@ _EXEMPT: dict[str, str] = {
         "call and voice calls - profile page only; a personal setting of the "
         "person who speaks on the call, never an agent's choice"
     ),
+    "/api/me/preferences/artifact-comment-emails": (
+        "caller's own choice of which artifact comments email them - profile "
+        "page only; a personal notification setting, never an agent's choice"
+    ),
     "/api/me/phone-pin": (
         "caller's own personal phone PIN (status, set or change, remove) - profile "
         "page only; the PIN is the second factor the phone channel asks for on a "
@@ -3717,6 +3724,10 @@ _EXEMPT: dict[str, str] = {
     "/api/memory/proposals/{proposal_id}/statement": (
         "a reviewer rewrites a waiting memory proposal's statement and checks it again; CLI only "
         "(agnes admin memory proposals edit), never MCP: an agent never curates (spec §7)"
+    ),
+    "/api/memory/proposals/{proposal_id}/merge": (
+        "a reviewer merges two waiting memory proposals of one domain into one; CLI only "
+        "(agnes admin memory proposals merge), never MCP: an agent never curates (spec §7)"
     ),
     "/api/memory/proposals/{proposal_id}/retargeting": (
         "an admin moves a semantic-layer proposal to memory; CLI only (agnes admin memory proposals retarget), "

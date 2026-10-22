@@ -58,7 +58,7 @@ def transcript_basis(provenance: RunProvenance, caller_id: str, caller_is_admin:
         return BASIS_STARTER
     if provenance.clear and caller_id == provenance.owner_id == provenance.principal_id:
         return BASIS_OWNER
-    if caller_is_admin:
+    if caller_is_admin and getattr(provenance.session, "knowledge_repository_touched_at", None) is None:
         return BASIS_ADMIN
     return None
 

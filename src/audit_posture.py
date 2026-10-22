@@ -378,6 +378,7 @@ POSTURE: dict[str, str] = {
     "DELETE /api/me/phone-numbers/{number_id}": "phone.number.delete",
     "POST /api/me/phone-calls/{call_id}/report": "phone.call.report",
     "PUT /api/me/preferences/language": "user.language.update",
+    "PUT /api/me/preferences/artifact-comment-emails": "user.artifact_comment_emails.update",
     "POST /api/me/memory/notes": "agent.memory.write",
     "DELETE /api/me/memory/notes/{memory_id}": "agent.memory.archive",
     "PUT /api/me/phone-pin": "phone.pin.set",
@@ -782,6 +783,7 @@ POSTURE: dict[str, str] = {
     "POST /api/memory/items/{item_id}/retire": "memory.item_retire",
     "PUT /api/memory/proposals/{proposal_id}/statement": "memory.proposal_statement_edited",
     "POST /api/memory/proposals/{proposal_id}/retargeting": "memory.proposal_retargeted",
+    "POST /api/memory/proposals/{proposal_id}/merge": "memory.proposals_merged",
     "POST /api/memory/proposals/{proposal_id}/promotion": "memory.source_gap_promoted",
     "POST /api/memory/open-questions/{question_id}/answer": "memory.open_question_answered",
     "PUT /api/memory/open-questions/{question_id}/dismissal": "memory.open_question_dismissed",
@@ -1554,6 +1556,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/me/phone-pin": "phone.pin.read",
     "GET /api/me/phone-calls": "exempt:self",
     "GET /api/me/preferences/language": "exempt:self",
+    "GET /api/me/preferences/artifact-comment-emails": "exempt:self",
     "GET /api/me/memory/notes": "agent.memory.list",
     "GET /api/me/conversations/search": "chat.past_conversations.search",
     # -- app.api.admin_source_connections --
@@ -1837,6 +1840,9 @@ READ_POSTURE: dict[str, str] = {
     "GET /data-apps.git/{slug}/{path:path}": "data_app.git_fetch",
     "GET /knowledge-repository.git/{path:path}": "exempt:self",
     "GET /api/me/knowledge-repository": "exempt:self",
+    "GET /api/me/knowledge-repository/search": "knowledge_repository.searched",
+    "GET /api/me/knowledge-repository/files/{path:path}": "knowledge_repository.file_read",
+    "GET /api/me/knowledge-repository/links": "knowledge_repository.links_read",
     "GET /api/admin/knowledge-repositories": "knowledge_repository.metadata_read",
     "GET /api/me/knowledge-repository/lease": "exempt:self",
     # -- app.api.data_apps_proxy --
@@ -2637,6 +2643,9 @@ READ_POSTURE: dict[str, str] = {
 # ---------------------------------------------------------------------------
 READ_SELF_AUDITING: frozenset[str] = frozenset(
     {
+        "GET /api/me/knowledge-repository/search",
+        "GET /api/me/knowledge-repository/files/{path:path}",
+        "GET /api/me/knowledge-repository/links",
         "GET /api/source-credentials/callback",
         "GET /api/v1/chat-channel-threads/{thread_id}/messages",
         "GET /api/artifacts/{artifact_id}/action-runs/{run_id}",
@@ -2828,6 +2837,7 @@ JOB_POSTURE: dict[str, str] = {
     "webhook-deliver": "job.run",
     "artifact-webhook-deliver": "job.run",
     "artifact-mention-deliver": "job.run",
+    "artifact-reply-deliver": "job.run",
     # Readers' watch digests and the relay of a watch agent's answer.
     "artifact-watch-deliver": "job.run",
     "artifact-watch-relay": "job.run",
@@ -2836,6 +2846,7 @@ JOB_POSTURE: dict[str, str] = {
     # nothing beyond the generic `job.run` row.
     "artifacts-summarize": "job.run",
     "artifacts-index": "job.run",
+    "knowledge-repository-index": "job.run",
     "artifact-event-sequence": "job.run",
     "artifact-follow-backfill": "job.run",
     "artifact-follow-maintenance": "job.run",
@@ -2973,6 +2984,9 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "collection_folder_reindex": "collection.folder_reindex_requested",
     "knowledge_search": "knowledge.search",
     "past_conversations_search": "chat.past_conversations.search",
+    "knowledge_repository_search": "knowledge_repository.searched",
+    "knowledge_repository_read": "knowledge_repository.file_read",
+    "knowledge_repository_links": "knowledge_repository.links_read",
     "glossary_search": "exempt:ui_support",
     "glossary_get": "exempt:ui_support",
     "metrics_list": "exempt:ui_support",

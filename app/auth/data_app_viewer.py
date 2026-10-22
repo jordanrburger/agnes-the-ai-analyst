@@ -71,6 +71,7 @@ VIEWER_HEADER_PREFIX = "x-agnes-viewer"
 #: on the token's ``typ``, and an assertion must never be mistaken for one.
 VIEWER_ASSERTION_TYP = "data_app_viewer_assertion"
 VIEWER_TOKEN_TYP = "data_app_viewer"
+VIEWER_TOKEN_LINEAGE_CLAIM = "parent_token_ids"
 
 VIEWER_ASSERTION_TTL_S = 300
 VIEWER_TOKEN_TTL_S = 600
@@ -236,7 +237,12 @@ def mint_viewer_assertion(row: Mapping[str, Any], user: Mapping[str, Any], via: 
     return jwt.encode(payload, derive_viewer_secret(slug, token_id), algorithm=ALGORITHM)
 
 
-def mint_viewer_data_token(row: Mapping[str, Any], user: Mapping[str, Any], chat_session_id: str | None = None) -> str:
+def mint_viewer_data_token(
+    row: Mapping[str, Any],
+    user: Mapping[str, Any],
+    chat_session_id: str | None = None,
+    lineage: tuple[str, ...] = (),
+) -> str:
     """The server-signed viewer data token (viewer mode only — the caller
     checks ``viewer_mode(row)``). ``app_id`` pins it to THIS registry row so a
     token outlives neither a delete+recreate of the slug nor the mode flip
@@ -249,6 +255,8 @@ def mint_viewer_data_token(row: Mapping[str, Any], user: Mapping[str, Any], chat
     claims: dict[str, Any] = {"scope": f"{DATA_APP_VIEWER_SCOPE_PREFIX}{slug}", "slug": slug, "app_id": row["id"]}
     if chat_session_id:
         claims[CARRIED_SESSION_CLAIM] = chat_session_id
+    if lineage:
+        claims[VIEWER_TOKEN_LINEAGE_CLAIM] = list(lineage)
     return create_access_token(
         user_id=user["id"],
         email=user.get("email") or "",
@@ -299,7 +307,11 @@ def verify_viewer_assertion(row: Mapping[str, Any], token: str) -> dict[str, Any
 
 
 def build_viewer_headers(
-    row: Mapping[str, Any], user: Mapping[str, Any], via: str, chat_session_id: str | None = None
+    row: Mapping[str, Any],
+    user: Mapping[str, Any],
+    via: str,
+    chat_session_id: str | None = None,
+    lineage: tuple[str, ...] = (),
 ) -> dict[str, str]:
     """The headers the proxy adds to one upstream request/handshake: the
     assertion always (when mintable), the data token only in viewer mode."""
@@ -309,7 +321,7 @@ def build_viewer_headers(
         headers[VIEWER_HEADER] = assertion
     if viewer_mode(row):
         refuse_viewer_data_for_a_refused_session(chat_session_id, user)
-        headers[VIEWER_TOKEN_HEADER] = mint_viewer_data_token(row, user, chat_session_id)
+        headers[VIEWER_TOKEN_HEADER] = mint_viewer_data_token(row, user, chat_session_id, lineage)
     return headers
 
 
@@ -371,7 +383,16 @@ def resolve_viewer_principal(
         logger.warning("data-app viewer token refused off-surface: scope=%s path=%s", scope, path or "<no-request>")
         return None, "pat_scope_forbidden"
 
-    from src.repositories import data_apps_repo, users_repo
+    lineage = payload.get(VIEWER_TOKEN_LINEAGE_CLAIM, [])
+    if not isinstance(lineage, list) or not all(isinstance(token_id, str) and token_id for token_id in lineage):
+        return None, "invalid_token"
+
+    from app.auth.pat_resolver import lineage_refusal
+    from src.repositories import access_token_repo, data_apps_repo, users_repo
+
+    lineage_refused = lineage_refusal(access_token_repo(), lineage)
+    if lineage_refused:
+        return None, lineage_refused
 
     row = data_apps_repo().get_by_slug(slug)
     if not row or row.get("repo_mode") == "linked" or row.get("state") == "linked_hidden":

@@ -11,6 +11,8 @@ export type Decision = Schemas['MemoryDecisionOut']
 export type StatementEditBody = Schemas['MemoryStatementEditIn']
 export type StatementEdit = Schemas['MemoryStatementEditOut']
 export type RetargetBody = Schemas['MemoryRetargetIn']
+export type MergeBody = Schemas['MemoryProposalMergeIn']
+export type MergeResult = Schemas['MemoryProposalMergeOut']
 export type PromoteBody = Schemas['MemorySourceGapPromotionIn']
 export type Item = Schemas['MemoryItemOut']
 export type ItemPage = Schemas['MemoryItemListResponse']
@@ -44,7 +46,15 @@ export type ProposalStatus = NonNullable<ProposalListParams['status']>
 export type ProposalAction = NonNullable<ProposalListParams['action']>
 
 export interface ProposalListParams {
-  status?: 'open' | 'drafted' | 'evaluating' | 'unverified' | 'verified' | 'rejected' | 'applied'
+  status?:
+    | 'open'
+    | 'drafted'
+    | 'evaluating'
+    | 'unverified'
+    | 'verified'
+    | 'rejected'
+    | 'applied'
+    | 'merged'
   target_kind?: 'memory' | 'semantic_model' | 'source_gap'
   action?: 'create' | 'update' | 'retire' | 'resolve_conflict'
   limit?: number

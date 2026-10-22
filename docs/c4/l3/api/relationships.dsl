@@ -537,3 +537,5 @@ apiKnowledgeRepository -> appState "knowledge_repositories and knowledge_reposit
 apiKnowledgeRepositoryGit -> appState "Writer lease check and the per-repository advisory lock held for the whole push" "SQL"
 apiKnowledgeRepository -> stateDisk "Creates and erases bare repositories; commits removals of Local-Only Paths" "git"
 apiIdentityApi -> apiKnowledgeRepository "Deleting a user erases their repository" "in-process"
+apiKnowledgeRepository -> wkKnowledgeRepositoryIndex "Queues knowledge-repository-index after every change of HEAD" "job queue"
+apiMcp -> apiKnowledgeRepository "knowledge_repository_search, _read and _links, listed only where the caller may read their own repository" "HTTP"

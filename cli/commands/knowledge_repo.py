@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from urllib.parse import quote
 
 import typer
 
@@ -66,6 +67,97 @@ def status(as_json: bool = typer.Option(False, "--json", help="Emit raw JSON")):
         typer.echo(json.dumps(data, indent=2))
         return
     _print_status(data)
+
+
+@knowledge_repo_app.command("search")
+def search(
+    query: str = typer.Argument(..., help="Words to look for"),
+    path_prefix: str | None = typer.Option(None, "--path-prefix", help="Only notes under this folder"),
+    note_type: str | None = typer.Option(None, "--type", help="Only notes whose frontmatter type is this"),
+    limit: int = typer.Option(10, "--limit", min=1, max=25, help="How many hits to return"),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Search your own repository by content.
+
+    Server-only: it searches the index Agnes keeps of your repository, not your laptop vault.
+    Every hit is from your repository; private notes are included because they are yours.
+    """
+    params: dict = {"q": query, "k": limit}
+    if path_prefix:
+        params["path_prefix"] = path_prefix
+    if note_type:
+        params["type"] = note_type
+    resp = api_get(f"{_PATH}/search", params=params)
+    if resp.status_code != 200:
+        _fail(resp)
+    data = resp.json()
+    if as_json:
+        typer.echo(json.dumps(data, indent=2))
+        return
+    if not data["results"]:
+        typer.echo("Nothing in your repository matched. Matching is on whole words; try other words.")
+    for hit in data["results"]:
+        section = f" > {hit['section']}" if hit.get("section") else ""
+        private = " [private]" if hit.get("visibility") == "private" else ""
+        typer.echo(f"{hit['path']}{section}{private}  ({hit['origin_label']})")
+        if hit.get("title"):
+            typer.echo(f"  {hit['title']}")
+        typer.echo(f"  {hit['snippet']}")
+    typer.echo(f"source: server ({data['retrieval_mode']})")
+
+
+@knowledge_repo_app.command("read")
+def read(
+    path: str = typer.Argument(..., help="The file's path, as search shows it"),
+    offset: int = typer.Option(0, "--offset", min=0, help="Character offset to start from"),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Read one file of your own repository at its latest commit.
+
+    Server-only: it reads the copy in Agnes, 20,000 characters at a time; --offset continues.
+    """
+    resp = api_get(f"{_PATH}/files/{quote(path.lstrip('/'), safe='/')}", params={"offset": offset})
+    if resp.status_code != 200:
+        _fail(resp)
+    data = resp.json()
+    if as_json:
+        typer.echo(json.dumps(data, indent=2))
+        return
+    typer.echo(f"{data['path']} ({data['origin_label']}, {data.get('visibility') or 'normal'}, commit {data['commit'][:12]})")
+    typer.echo(data["text"])
+    if data.get("next_offset") is not None:
+        typer.echo(f"... continue with --offset {data['next_offset']} of {data['total_chars']} characters")
+    typer.echo("source: server")
+
+
+@knowledge_repo_app.command("links")
+def links(
+    path: str = typer.Argument(..., help="The note, as a path or a link target"),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Show the links one note of your repository makes, and its backlinks.
+
+    Server-only: it reads the index Agnes keeps of your repository.
+    """
+    resp = api_get(f"{_PATH}/links", params={"path": path})
+    if resp.status_code != 200:
+        _fail(resp)
+    data = resp.json()
+    if as_json:
+        typer.echo(json.dumps(data, indent=2))
+        return
+    typer.echo(f"{data['path']} ({data['origin_label']})")
+    typer.echo("Links to:")
+    for link in data["outgoing"] or []:
+        typer.echo(f"  [[{link['link_text']}]] -> {link['path'] or 'unresolved'}")
+    if not data["outgoing"]:
+        typer.echo("  none")
+    typer.echo("Linked from:")
+    for link in data["incoming"] or []:
+        typer.echo(f"  {link['path']}" + (f" ({link['title']})" if link.get("title") else ""))
+    if not data["incoming"]:
+        typer.echo("  none")
+    typer.echo("source: server")
 
 
 @knowledge_repo_app.command("create")

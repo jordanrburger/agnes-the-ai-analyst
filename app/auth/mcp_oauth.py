@@ -174,6 +174,8 @@ _RBAC_CAPABILITY = "Never do more than your own Agnes permissions allow"
 AGNES_PAT_CLIENT_ID = "agnes-pat"
 KAI_BROKER_CLIENT_ID = "kai-agent-broker"
 NATIVE_SANDBOX_BROKER_CLIENT_ID = "native-sandbox-broker"
+_BROKER_CLIENT_IDS = frozenset({KAI_BROKER_CLIENT_ID, NATIVE_SANDBOX_BROKER_CLIENT_ID})
+AGENT_SESSION_SUBJECT_PREFIX = "agent-session:"
 
 # The coarse scope the streamable transport requires of every credential
 # (``required_scopes=["read"]`` in app/api/mcp_streamable.py). A PAT carries no
@@ -275,6 +277,23 @@ def _live_access_token(token: str, row: dict) -> AccessToken | None:
         subject=row.get("subject"),
         resource=resource,
     )
+
+
+def _active_subject(subject: str | None) -> dict | None:
+    if not subject:
+        return None
+    from src.repositories import users_repo
+
+    user = users_repo().get_by_id(subject)
+    if not user or not bool(user.get("active", True)):
+        return None
+    return user
+
+
+def _subject_may_connect(client_id: str, subject: str | None) -> bool:
+    if client_id in _BROKER_CLIENT_IDS and subject and subject.startswith(AGENT_SESSION_SUBJECT_PREFIX):
+        return True
+    return _active_subject(subject) is not None
 
 
 def issued_access_token(token: str) -> AccessToken | None:
@@ -469,12 +488,9 @@ class AgnesMCPOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, 
         if not subject:
             raise TokenError(error="invalid_grant", error_description="No subject on code")
 
-        # Resolve user to get email for the JWT.
-        from src.repositories import users_repo
-
-        user = users_repo().get_by_id(subject)
+        user = _active_subject(subject)
         if not user:
-            raise TokenError(error="invalid_grant", error_description="User not found")
+            raise TokenError(error="invalid_grant", error_description="User not found or deactivated")
 
         jti = uuid.uuid4().hex
         access_jwt = create_access_token(
@@ -570,14 +586,14 @@ class AgnesMCPOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, 
         from datetime import timedelta
 
         from app.auth.jwt import create_access_token
-        from src.repositories import oauth_clients_repo, users_repo
+        from src.repositories import oauth_clients_repo
 
         subject = refresh_token.subject
         if not subject:
             raise TokenError(error="invalid_grant", error_description="No subject")
-        user = users_repo().get_by_id(subject)
+        user = _active_subject(subject)
         if not user:
-            raise TokenError(error="invalid_grant", error_description="User not found")
+            raise TokenError(error="invalid_grant", error_description="User not found or deactivated")
 
         # Preserve the resource binding (RFC 8707) across rotation: read it
         # off the stored refresh-token row before revoking. The SDK's
@@ -670,6 +686,17 @@ class AgnesMCPOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, 
         by construction (``typ="pat"``) can never pick up an OAuth token the
         store just refused.
         """
+        from src.repositories import oauth_clients_repo
+
+        row = oauth_clients_repo().get_access_token(token)
+        if row is None:
+            return _access_token_from_pat(token)
+        access = _live_access_token(token, row)
+        if access is None or not _subject_may_connect(access.client_id, access.subject):
+            return None
+        return access
+
+    async def load_access_token_for_revocation(self, token: str) -> AccessToken | None:
         from src.repositories import oauth_clients_repo
 
         row = oauth_clients_repo().get_access_token(token)
