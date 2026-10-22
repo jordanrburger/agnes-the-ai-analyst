@@ -861,7 +861,7 @@ class TestRailChatHistory:
             web_client.get("/_legacy/library", cookies=admin_cookie).text.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
         )
         assert 'id="rail-restart-onboarding"' in rail
-        assert "Start over onboarding" in rail
+        assert "Restart getting started" in rail
         # Inside the `?` menu panel, in its product-help group — i.e. after the
         # divider that separates "something is wrong" from "I do not understand
         # this yet", and after "How Agnes works" which opens that group.

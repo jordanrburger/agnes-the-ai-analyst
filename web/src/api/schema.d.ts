@@ -24065,7 +24065,8 @@ export interface paths {
          *     ``count`` is every unread, unhandled notification. ``needs_you`` is how
          *     many items still wait on you, read or not, and ``needs_you_new`` how many
          *     of those arrived or came back since you last called ``POST /seen``. ``updates_unread`` counts unread
-         *     items that ask nothing of you.
+         *     items that ask nothing of you. ``agents_need_you`` and, for an admin, ``admin_signals`` are the
+         *     agent runs and admin checks waiting on you; the Inbox badge adds both to ``needs_you``.
          */
         get: operations["unread_count_api_notifications_unread_count_get"];
         put?: never;
@@ -64250,6 +64251,11 @@ export interface components {
         };
         /** UnreadCount */
         UnreadCount: {
+            /**
+             * Admin Signals
+             * @default 0
+             */
+            admin_signals: number;
             /** Count */
             count: number;
             /**

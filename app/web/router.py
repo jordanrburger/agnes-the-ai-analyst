@@ -506,7 +506,9 @@ def _notifications_nav_enabled(user: dict | None) -> bool:
 def _notifications_bell(user: dict | None) -> dict:
     from app.notifications import bell_counts, bell_label
 
-    counts = bell_counts(user["id"]) if user and _notifications_nav_enabled(user) else {}
+    if not user or not _notifications_nav_enabled(user):
+        return {"label": bell_label({})}
+    counts = with_agents(bell_counts(user["id"]), agents, admin_signal_count(user, wait=False))
     return {**counts, "label": bell_label(counts)}
 
 

@@ -950,3 +950,13 @@ class TestCuratorImprovementEntry:
         monkeypatch.setattr("src.corporate_memory.curation.memory_review_reachable", boom)
         monkeypatch.setattr("app.auth.access.is_admin_session", lambda u: False)
         assert _memory_review_nav_enabled({"id": "u1"}) is False
+
+
+def test_by_person_lights_only_on_its_own_lens():
+    from app.web.admin_nav import resolve_section_tabs
+
+    lit = {t["label"]: t["active"] for t in resolve_section_tabs("/admin/access", "by=person")}
+    bare = {t["label"]: t["active"] for t in resolve_section_tabs("/admin/access", "")}
+
+    assert lit["By person"] is True and lit["By group"] is False
+    assert bare["By person"] is False and bare["By group"] is True

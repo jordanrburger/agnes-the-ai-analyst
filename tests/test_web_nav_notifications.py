@@ -53,6 +53,38 @@ def test_the_bell_number_stops_at_99_plus_and_the_label_follows(seeded_app, monk
     assert 'aria-label="Inbox — 99+ need you, 99+ new"' in over
     assert 'class="rail-i-attn is-wide" data-rail-badge' in over
     assert "is-wide" not in at_cap
+def test_the_bell_counts_admin_checks_for_an_admin(seeded_app, monkeypatch):
+    import app.web.router as router_mod
+    from app.services import admin_dashboard
+
+    class _Signal:
+        def __init__(self, count, failed=False):
+            self.count, self.failed = count, failed
+
+    headers = _auth(seeded_app["admin_token"])
+    monkeypatch.setattr(router_mod, "_notifications_nav_enabled", lambda user: True)
+    monkeypatch.setattr(router_mod, "_agent_attention_count", lambda user: 0)
+    monkeypatch.setattr("app.notifications.bell_counts", lambda user_id: _counts(5, 0, 0))
+    monkeypatch.setattr(admin_dashboard, "_cache_value", [_Signal(3), _Signal(0, failed=True), _Signal(0)])
+    page = seeded_app["client"].get("/dashboard", headers=headers).text
+    assert 'title="7 items need you">7</span>' in page
+
+    analyst = seeded_app["client"].get("/dashboard", headers=_auth(seeded_app["analyst_token"])).text
+    assert 'title="5 items need you">5</span>' in analyst
+
+
+def test_the_polled_count_resolves_admin_checks_only_for_admins(monkeypatch):
+    from app.notifications import admin_signal_count
+    from app.services import admin_dashboard
+
+    class _Signal:
+        count, failed = 2, False
+
+    monkeypatch.setattr(admin_dashboard, "resolve_needs_fixing", lambda: [_Signal(), _Signal()])
+    monkeypatch.setattr("app.auth.access.is_admin_session", lambda user: user["id"] == "admin1")
+    assert admin_signal_count({"id": "admin1"}) == 2
+    assert admin_signal_count({"id": "analyst1"}) == 0
+    assert admin_signal_count(None) == 0
 
 
 def test_the_duckdb_backend_hides_the_bell(seeded_app, duckdb_backend_pinned):
