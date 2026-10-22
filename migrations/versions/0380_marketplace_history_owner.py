@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from alembic import op
 
-revision = "0363_marketplace_history_owner"
-down_revision = "0362_marketplace_history"
+revision = "0380_marketplace_history_owner"
+down_revision = "0379_marketplace_history"
 branch_labels = None
 depends_on = None
 
