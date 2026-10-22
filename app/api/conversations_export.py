@@ -36,7 +36,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from app.auth.access import require_admin
+from app.auth.super_admin import require_transcript_access
 from src.audit_helpers import log_safe
 from src.conversation_export import (
     SETTLE_WINDOW,
@@ -127,7 +127,7 @@ def export_conversations(
     format: str = Query("jsonl", description="jsonl (default, streamed) or json (one array)."),
     limit: int = Query(_DEFAULT_LIMIT, description=f"Records per page, at most {_MAX_LIMIT}."),
     cursor: str | None = Query(None, description="Opaque token from a prior page's next_cursor / X-Next-Cursor."),
-    admin: dict = Depends(require_admin),
+    admin: dict = Depends(require_transcript_access),
     repos: dict = Depends(_export_repo_bundle_deps),
 ):
     """The evaluation-corpus pull (spec 3.12). Admin-only, Postgres-only,

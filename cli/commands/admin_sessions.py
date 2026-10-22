@@ -10,7 +10,7 @@ Three subcommands mirroring the new /api/admin/sessions/* endpoints:
 `<user>` is the e-mail the listing prints in its User column (the server
 resolves it to the on-disk session directory) or that directory name itself.
 
-All require admin auth.
+All need transcript access (the admin role while super admin mode is off); `annotate` also needs admin.
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ import typer
 from cli.client import api_delete, api_get, api_put
 from cli.commands.admin_activity import _handle_error, _parse_since
 
-sessions_app = typer.Typer(help="Browse Claude Code sessions across all users")
+sessions_app = typer.Typer(help="Browse Claude Code sessions across all users (needs transcript access)")
 
 
 #: `{username}` / `{session_file}` are URL path SEGMENTS — percent-encode
