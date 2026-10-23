@@ -1,7 +1,9 @@
 {
   "apply": [
     "0380_knowledge_repository_index",
-    "0381_user_comment_emails"
+    "0381_user_comment_emails",
+    "0382_usage_events_file_idx",
+    "0383_artifact_working_copies"
   ],
   "stamp": "0386_home_pins"
 }

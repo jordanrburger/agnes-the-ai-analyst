@@ -1,6 +1,8 @@
 {
   "apply": [
-    "0381_user_comment_emails"
+    "0381_user_comment_emails",
+    "0382_usage_events_file_idx",
+    "0383_artifact_working_copies"
   ],
   "stamp": "0387_home_layout"
 }
