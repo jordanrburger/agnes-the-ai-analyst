@@ -1,0 +1,7 @@
+{
+  "apply": [
+    "0381_user_comment_emails",
+    "0382_usage_events_file_idx"
+  ],
+  "stamp": "0383_artifact_working_copies"
+}

@@ -773,7 +773,7 @@ Docker Compose service.
 | Service | Profile | Schedule / Mode | Description |
 |---------|---------|-----------------|-------------|
 | `scheduler` | default | Always-on; polls every N seconds | Lightweight sidecar that triggers jobs via the app's REST API: the `data-refresh` (every 15 min), `session-collector` (every 10 min) and `marketplaces-sync` (daily 03:00) job kinds are enqueued through `POST /api/jobs`, as is the hourly `corporate-memory-improve` when corporate memory is on; `GET /api/health` every 5 min (see `services/scheduler/__main__.py` for the full job table). Auth via `SCHEDULER_API_TOKEN` or auto-fetch from `/auth/token`. |
-| `telegram_bot` | `full` | Always-on (long-poll) | Telegram bot: polling + HTTP dispatch, `/status` command, notification script execution. |
+| `telegram_bot` | `full` | Always-on (long-poll) | Telegram bot: polling, `/status` command, notification script execution. |
 | `session_collector` | (driven by scheduler) | Every 10 min | Copies Claude Code `.jsonl` session transcripts to central storage. Driven by scheduler-v2 since #176. |
 | `apps_runner` | `apps` | Always-on sidecar | Hosted data-apps runner — the only process holding the Docker socket (`services/apps_runner/`); see *Hosted Data Apps*. |
 | `egress_proxy` | `chat-docker-egress` | Always-on | Allowlisting egress proxy for chat sandboxes (`services/egress_proxy/`); the app refuses to spawn a Docker sandbox without it when `chat.docker_egress_proxy_url` is set. |

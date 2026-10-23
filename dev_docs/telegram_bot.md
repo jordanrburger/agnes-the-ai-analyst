@@ -2,7 +2,7 @@
 
 Technical documentation for the notification engine (Phase 3, Issue #41).
 
-> **Status note (2026-09):** written for the original Flask-era deployment. The bot service (`services/telegram_bot/`) and the `/api/telegram/verify|unlink|status` endpoints (now `app/api/telegram.py`) are current; the `webapp/`, `server/`, `services/telegram_bot/systemd/`, `docs/notifications.md` and `.github/workflows/deploy.yml` paths below no longer exist in this repo. The bot runs as the `telegram-bot` compose service (`docker compose --profile full up -d`, `python -m services.telegram_bot`).
+> **Status note (2026-09):** written for the original Flask-era deployment. The bot service (`services/telegram_bot/`) and the `/api/telegram/verify|unlink|status` endpoints (now `app/api/telegram.py`) are current; the `webapp/`, `server/`, `services/telegram_bot/systemd/`, `docs/notifications.md` and `.github/workflows/deploy.yml` paths below no longer exist in this repo. The bot runs as the `telegram-bot` compose service (`docker compose --profile full up -d`, `python -m services.telegram_bot`). It only polls Telegram: the unix-socket send API (`/run/notify-bot/bot.sock`) and its `notify-runner` caller were removed, and Agnes sends Telegram messages through `services/telegram_bot/sender.py` directly. The architecture diagram, the notify-runner sections and the socket rows below describe the old VM layout.
 
 ## Architecture
 
@@ -37,7 +37,7 @@ Technical documentation for the notification engine (Phase 3, Issue #41).
 
 | File | Purpose |
 |------|---------|
-| `bot.py` | Main entry point - asyncio loop running polling + HTTP server |
+| `bot.py` | Main entry point - asyncio loop running Telegram polling |
 | `config.py` | Configuration constants (paths, TTLs, limits) |
 | `storage.py` | Pairing codes and account links in the Postgres app-state tables `pending_codes` and `telegram_links`; the attempt throttle on verify |
 | `sender.py` | Telegram Bot API calls (sendMessage, sendPhoto, getUpdates) |
@@ -49,11 +49,6 @@ Technical documentation for the notification engine (Phase 3, Issue #41).
 **Bot behavior (English):**
 - `/start` -> generates 6-digit verification code, valid 10 minutes
 - Unknown commands -> "Use /start to link your account."
-
-**Send API (unix socket):**
-- `POST /send` - send text message (`user`, `text`, `parse_mode`)
-- `POST /send_photo` - send photo with caption (`user`, `photo_path`, `caption`)
-- `GET /health` - health check
 
 **Systemd service:** `services/telegram_bot/systemd/notify-bot.service`
 - User: `deploy`, Group: `data-ops`
@@ -111,7 +106,7 @@ chat_id, linked_at; one account per chat). The bot needs the Postgres backend
 `POST /api/telegram/verify` lives on the coordination backend
 (`telegram-pair:attempts:<user_id>`, 5 attempts per 10 minutes).
 
-Script commands and the socket send API identify a user by OS username. The
+Script commands identify a user by OS username. The
 bot maps it to the linked account's email with `telegram.domain_suffix`
 (`alice` <-> `alice@<suffix>`); without a suffix the username is the full
 email, which `runner.py` refuses, so set the suffix where scripts are used.
