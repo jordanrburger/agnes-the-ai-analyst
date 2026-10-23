@@ -3222,6 +3222,15 @@ FIELDS: dict[str, _Field] = {
         "can choose All, Mentions only or None on their profile.",
         "control": "toggle",
     },
+    "features.usage_visible_to_everyone": {
+        "label": "Everyone sees everyone's usage",
+        "area": "access",
+        "group": "Access policies",
+        "tier": "advanced",
+        "help": "Everyone who can open the Agnes Usage tables sees all people's sessions, tool use, tokens and "
+        "costs, not only their own. The audit log, issue reports and conversations stay private.",
+        "control": "toggle",
+    },
     "features.artifact_web_editor": {
         "label": "Browser editor for artifacts",
         "area": "integrations",

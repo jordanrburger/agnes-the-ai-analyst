@@ -14,6 +14,7 @@ from fastapi import APIRouter, FastAPI
 from fastapi.templating import Jinja2Templates
 from fastapi.testclient import TestClient
 
+from app.artifacts.edit_entry import EDIT_PROMPT_TEMPLATE
 from app.branding import DEFAULT_BRAND_PATH, _load_cached, brand_spa_tokens_css
 from app.web import spa
 from app.web.spa import (
@@ -816,6 +817,7 @@ def test_build_bootstrap_carries_artifact_settings_only_on_artifact_pages(
     data = spa.build_bootstrap(PLAIN_USER, "tok", artifacts, [artifacts])
     assert data["artifacts"] == {
         "web_editor": False,
+        "edit_prompt": EDIT_PROMPT_TEMPLATE,
         "static_previews": False,
         "public_links": False,
         "default_visibility": "public",

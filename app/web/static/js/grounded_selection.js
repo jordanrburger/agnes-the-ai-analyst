@@ -105,10 +105,20 @@
     return { run: parsed.payload, question: parsed.question };
   }
 
+  var DAY_LEAD = "About an item from the person's day";
+
+  function splitDayContext(text) {
+    var parsed = _fenced(text, DAY_LEAD);
+    var about = parsed && parsed.payload;
+    if (!about || (about.kind !== "meeting" && about.kind !== "issue") || typeof about.title !== "string") return null;
+    return { about: about, question: parsed.question };
+  }
+
   window.GroundedSelection = {
     split: split,
     splitAttached: splitAttached,
     splitRunContext: splitRunContext,
+    splitDayContext: splitDayContext,
     BLOCK_LEAD: BLOCK_LEAD,
     ATTACHED_LEAD: ATTACHED_LEAD,
   };

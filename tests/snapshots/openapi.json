@@ -33165,6 +33165,15 @@
             "title": "All Day",
             "type": "boolean"
           },
+          "attendees": {
+            "default": [],
+            "description": "The other people invited, by name or email.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Attendees",
+            "type": "array"
+          },
           "context": {
             "anyOf": [
               {
@@ -33175,6 +33184,18 @@
               }
             ],
             "title": "Context"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The agenda or issue text, plain, clipped.",
+            "title": "Description"
           },
           "due": {
             "anyOf": [
@@ -33213,6 +33234,36 @@
             ],
             "title": "Join Url"
           },
+          "labels": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Labels",
+            "type": "array"
+          },
+          "location": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location"
+          },
+          "organizer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Organizer"
+          },
           "project": {
             "anyOf": [
               {
@@ -33241,7 +33292,8 @@
               {
                 "enum": [
                   "todo",
-                  "in_progress"
+                  "in_progress",
+                  "blocked"
                 ],
                 "type": "string"
               },
@@ -33250,6 +33302,17 @@
               }
             ],
             "title": "Status"
+          },
+          "status_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Name"
           },
           "title": {
             "title": "Title",
