@@ -19,6 +19,7 @@ from app.auth.super_admin import (
     guard_super_admin_change,
     is_super_admin_group,
     is_super_admin_session,
+    list_super_admin_members,
     listed_super_admin_accounts,
     require_super_admin,
     super_admin_mode,
@@ -310,6 +311,8 @@ def _link_withheld(actor: dict, conn: duckdb.DuckDBPyConnection | None = None) -
 def _with_listed_super_admins(rows: list[dict], search: str | None, active: bool | None, limit: int) -> list[dict]:
     from src.repositories.users import filter_people
 
+    conferring = {m["id"] for m in list_super_admin_members()}
+    rows = [r for r in rows if r["id"] in conferring]
     listed = listed_super_admin_accounts(frozenset(r["id"] for r in rows))
     if active is not None:
         listed = [a for a in listed if bool(a.get("active", True)) == active]

@@ -1336,7 +1336,11 @@ async def list_members(
     g = user_groups_repo().get(group_id)
     if not g or _hidden_from_viewer(g, is_super_admin_session(user, conn)):
         raise HTTPException(status_code=404, detail="Group not found")
-    rows = user_group_members_repo().list_members_for_group(group_id)
+    rows = (
+        list_super_admin_members()
+        if is_super_admin_group(g)
+        else user_group_members_repo().list_members_for_group(group_id)
+    )
     members = [
         MemberResponse(
             user_id=r["id"],
@@ -1581,6 +1585,14 @@ def _refuse_purchased_grant(grant: dict, user: dict, surface: str) -> None:
 def _check_create_grant(payload: CreateGrantRequest, user: dict) -> tuple[ResourceType, str | None]:
     rt = _validate_resource_type(payload.resource_type)
     guard_right_grant(rt.value, user)
+    if rt.value in _RIGHT_TYPES and payload.resource_id != rt.value:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "right_resource_id",
+                "message": f"The {rt.value} right is granted on itself: send resource_id {rt.value!r}.",
+            },
+        )
     if rt.value == "artifact":
         # Artifact sharing has ONE writer, the sharing API: it takes the
         # artifact's reach lock, checks the live-data audience and bumps

@@ -232,6 +232,9 @@ def test_admin_cannot_grant_or_revoke_a_right(seeded_app, super_admin_on, monkey
     super_admin_on([ROOT["email"]])
     _refused(client.post("/api/admin/grants", json=body, headers=ADMIN))
     assert client.post("/api/admin/grants:batch", json=batch, headers=ADMIN).status_code == 422
+    elsewhere = client.post("/api/admin/grants", json={**body, "resource_id": compliance["id"]}, headers=root)
+    assert elsewhere.status_code == 422, elsewhere.text
+    assert elsewhere.json()["detail"]["error"] == "right_resource_id"
     created = client.post("/api/admin/grants", json=body, headers=root)
     assert created.status_code == 201, created.text
     grant_id = created.json()["id"]
@@ -375,3 +378,16 @@ def test_rights_are_offered_only_to_a_super_admin(seeded_app, super_admin_on):
     super_admin_on([ROOT["email"]])
     assert offered(ADMIN) == (set(), set())
     assert offered(_root()) == (rights, {ResourceType.TRANSCRIPT_ACCESS.value})
+
+
+def test_a_synced_membership_of_the_super_admin_group_is_not_listed_as_a_super_admin(seeded_app, super_admin_on):
+    client = seeded_app["client"]
+    super_admin_on([ROOT["email"]])
+    group = _super_admin_group()
+    _join("analyst1", group, source="google_sync")
+    members = client.get(f"/api/admin/groups/{group['id']}/members", headers=_root())
+    assert members.status_code == 200, members.text
+    assert "analyst1" not in {m["user_id"] for m in members.json()}
+    people = client.get(f"/api/users?group_id={group['id']}", headers=_root()).json()
+    assert "analyst1" not in {u["id"] for u in people}
+    assert not is_super_admin("analyst1")

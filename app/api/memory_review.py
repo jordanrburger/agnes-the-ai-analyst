@@ -1343,7 +1343,12 @@ def decide_memory_proposal(
     item = result["item"]
     annotation = result.get("annotation")
     response = MemoryDecisionOut(
-        proposal=_proposal(result["proposal"], reviewer, withhold_evidence=result.get("decided_as") == "metric_owner"),
+        proposal=_proposal(
+            result["proposal"],
+            reviewer,
+            withhold_evidence=result.get("decided_as") == "metric_owner"
+            or reviewer.withholds_proposal_quotes(result["proposal"]),
+        ),
         item=_item(mark_disputed([item])[0], frozenset(), DomainSharing.load()) if item else None,
         annotation=SemanticAnnotationAdminOut.model_validate(annotation) if annotation else None,
     )
@@ -1418,7 +1423,12 @@ def edit_memory_proposal_statement(
         result="success",
     )
     return MemoryStatementEditOut(
-        proposal=_proposal(result["proposal"], reviewer, can_decide=reviewer.may_decide(result["proposal"])),
+        proposal=_proposal(
+            result["proposal"],
+            reviewer,
+            withhold_evidence=reviewer.withholds_proposal_quotes(result["proposal"]),
+            can_decide=reviewer.may_decide(result["proposal"]),
+        ),
         retired_checks=result["retired_checks"],
         checks=result["checks"],
     )
@@ -1472,7 +1482,12 @@ def merge_memory_proposal(
         result="success",
     )
     return MemoryProposalMergeOut(
-        proposal=_proposal(result["proposal"], reviewer, can_decide=reviewer.may_decide(result["proposal"])),
+        proposal=_proposal(
+            result["proposal"],
+            reviewer,
+            withhold_evidence=reviewer.withholds_proposal_quotes(result["proposal"]),
+            can_decide=reviewer.may_decide(result["proposal"]),
+        ),
         merged=result["merged"],
         moved_evidence=result["moved_evidence"],
         retired_checks=result["retired_checks"],

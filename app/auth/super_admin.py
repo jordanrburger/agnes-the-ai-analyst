@@ -380,7 +380,14 @@ def listed_super_admin_accounts(exclude_ids: frozenset[str] = frozenset()) -> li
     return [account for account in accounts if account and account["id"] not in exclude_ids]
 
 
+def confers_super_admin(row: dict) -> bool:
+    if not (row.get("is_system") and row.get("name") == SYSTEM_SUPER_ADMIN_GROUP):
+        return True
+    return row.get("source") in _SUPER_ADMIN_MEMBERSHIP_SOURCES or row.get("source") == LISTED_MEMBERSHIP_SOURCE
+
+
 def with_listed_super_admin_membership(account: dict | None, rows: list[dict]) -> list[dict]:
+    rows = [row for row in rows if confers_super_admin(row)]
     if not super_admin_mode() or not is_listed_account(account):
         return rows
     group = _seeded_super_admin_group()
@@ -410,10 +417,7 @@ def add_super_admin_member(user_id: str, source: str, added_by: str | None) -> b
     current = _membership_in(user_id, group["id"])
     if current is not None and current.get("source") in _SUPER_ADMIN_MEMBERSHIP_SOURCES:
         return False
-    members = user_group_members_repo()
-    if current is not None:
-        members.remove_member(user_id, group["id"])
-    members.add_member(user_id=user_id, group_id=group["id"], source=source, added_by=added_by)
+    user_group_members_repo().replace_member_source(user_id, group["id"], source, added_by)
     return True
 
 
