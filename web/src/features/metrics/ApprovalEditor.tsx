@@ -138,8 +138,10 @@ export function ApprovalEditor({
 
   const cast = draft.time_column_cast
   const timeCheckKey = JSON.stringify(timeCheckFields(draft))
+  const definitionHash = preview.metric_definition_hash
   useEffect(() => {
     setInvalidTimeCount(undefined)
+    setDraftFindings(null)
     let current = true
     const timer = setTimeout(() => {
       client
@@ -157,7 +159,7 @@ export function ApprovalEditor({
       current = false
       clearTimeout(timer)
     }
-  }, [cast, client, metric.id, timeCheckKey])
+  }, [cast, client, metric.id, timeCheckKey, definitionHash])
 
   const hasSaved = approval.contract != null
   const previewFields = asContractFields(preview.contract)
