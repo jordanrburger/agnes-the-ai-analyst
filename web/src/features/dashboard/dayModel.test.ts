@@ -63,11 +63,13 @@ describe('agentGroup', () => {
 
 describe('dueLabel', () => {
   const now = new Date(2026, 9, 21, 9)
-  it('says when a task is due in words', () => {
-    expect(dueLabel(new Date(2026, 9, 20, 12).toISOString(), now)).toBe('Overdue')
-    expect(dueLabel(new Date(2026, 9, 21, 17).toISOString(), now)).toBe('Due today')
-    expect(dueLabel(new Date(2026, 9, 22, 17).toISOString(), now)).toBe('Due tomorrow')
-    expect(dueLabel(null, now)).toBeNull()
+  it.each([
+    { id: 'yesterday', due: new Date(2026, 9, 20, 12).toISOString(), expected: 'Overdue' },
+    { id: 'today', due: new Date(2026, 9, 21, 17).toISOString(), expected: 'Due today' },
+    { id: 'tomorrow', due: new Date(2026, 9, 22, 17).toISOString(), expected: 'Due tomorrow' },
+    { id: 'no due date', due: null, expected: null },
+  ])('says when a task is due in words: $id', ({ due, expected }) => {
+    expect(dueLabel(due, now)).toBe(expected)
   })
 })
 
@@ -195,16 +197,17 @@ describe('meetings', () => {
 })
 
 describe('titles', () => {
-  it('keeps business acronyms upper case in Needs you titles', () => {
-    const base = {
-      id: 'i1',
-      kind: 'metric_owner',
-      reason: 'Review',
-      created_at: '2026-10-21T07:00:00Z',
-    }
-    const titled = (title: string) => inboxNeedItem({ ...base, title } as InboxItem).title
-    expect(titled('Campaign Roi Readout')).toBe('Campaign ROI Readout')
-    expect(titled('q3 kpi and Mrr')).toBe('Q3 KPI and MRR')
-    expect(titled('McKinsey Roadmap')).toBe('McKinsey Roadmap')
+  const base = {
+    id: 'i1',
+    kind: 'metric_owner',
+    reason: 'Review',
+    created_at: '2026-10-21T07:00:00Z',
+  }
+  it.each([
+    { title: 'Campaign Roi Readout', expected: 'Campaign ROI Readout' },
+    { title: 'q3 kpi and Mrr', expected: 'Q3 KPI and MRR' },
+    { title: 'McKinsey Roadmap', expected: 'McKinsey Roadmap' },
+  ])('keeps business acronyms upper case in Needs you titles: $title', ({ title, expected }) => {
+    expect(inboxNeedItem({ ...base, title } as InboxItem).title).toBe(expected)
   })
 })

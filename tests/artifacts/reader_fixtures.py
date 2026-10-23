@@ -72,7 +72,7 @@ def make_version(number: int = 1, **over: Any) -> dict:
         "html_bytes": 42,
         "html_sha256": "0" * 64,
         "author_user_id": "owner-1",
-        "created_at": "2026-09-15T10:00:00+00:00",
+        "reserved_at": "2026-09-15T10:00:00+00:00",
     }
     row.update(over)
     return row

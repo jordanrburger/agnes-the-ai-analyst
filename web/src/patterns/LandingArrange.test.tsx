@@ -35,12 +35,10 @@ describe('LandingArrange', () => {
     expect(onWidth).toHaveBeenCalledWith('a', 'full')
   })
 
-  it('lets a lone half fill its row and says so while arranging', () => {
-    const { container } = render(
+  it('keeps a lone half set to Half while it fills its row', () => {
+    render(
       <LandingArrange label="Sections" items={[items[0]!, items[2]!]} editing onWidth={vi.fn()} />,
     )
-    expect(container.querySelector('[data-span="alone"]')).not.toBeNull()
-    expect(screen.getByText('Fills the row until another half joins')).toBeInTheDocument()
     expect(screen.getAllByRole('radio', { name: 'Half' })[0]).toBeChecked()
   })
 

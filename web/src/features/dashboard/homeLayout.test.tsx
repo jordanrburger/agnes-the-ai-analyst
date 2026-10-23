@@ -46,11 +46,34 @@ describe('home layout', () => {
     expect(sectionOn(next, 'today')).toBe(false)
   })
 
-  it('carries an earlier Tasks choice in Today over to the Tasks section', () => {
-    expect(sectionChosen({ ...DEFAULT_LAYOUT, today: { task: true } }, 'tasks')).toBe(true)
-    expect(sectionOn({ ...DEFAULT_LAYOUT, today: { task: false } }, 'tasks')).toBe(false)
-    const off = toggled({ ...DEFAULT_LAYOUT, today: { task: true } }, 'section:tasks', false)
-    expect(sectionOn(off, 'tasks')).toBe(false)
+  it.each([
+    {
+      id: 'Tasks on in Today',
+      saved: { ...DEFAULT_LAYOUT, today: { task: true } },
+      expected: [true, true, ['numbers', 'needs', 'today', 'tasks', 'new', 'pickup']],
+    },
+    {
+      id: 'Tasks off in Today',
+      saved: { ...DEFAULT_LAYOUT, today: { task: false } },
+      expected: [false, false, ['numbers', 'needs', 'today', 'tasks', 'new', 'pickup']],
+    },
+    {
+      id: 'carried-over Tasks turned off',
+      saved: toggled({ ...DEFAULT_LAYOUT, today: { task: true } }, 'section:tasks', false),
+      expected: [false, false, ['numbers', 'needs', 'today', 'tasks', 'new', 'pickup']],
+    },
+    {
+      id: 'order saved before Tasks existed',
+      saved: { ...DEFAULT_LAYOUT, order: ['pickup', 'today', 'numbers', 'needs', 'new'] },
+      expected: [false, true, ['pickup', 'today', 'tasks', 'numbers', 'needs', 'new']],
+    },
+  ])('migrates a layout saved before the Tasks section: $id', ({ saved, expected }) => {
+    const layout = saved as typeof DEFAULT_LAYOUT
+    expect([
+      sectionChosen(layout, 'tasks'),
+      sectionOn(layout, 'tasks'),
+      sectionOrder(layout),
+    ]).toEqual(expected)
   })
 
   it('keeps each person’s choices apart and falls back to defaults on bad data', () => {
@@ -91,18 +114,6 @@ describe('home layout', () => {
     expect(sectionOrder(next)).toEqual(order)
     writeLayout('u1', next)
     expect(sectionOrder(readLayout('u1'))).toEqual(order)
-  })
-
-  it('puts Tasks right after Today for someone who saved an order before it existed', () => {
-    const saved = { ...DEFAULT_LAYOUT, order: ['pickup', 'today', 'numbers', 'needs', 'new'] }
-    expect(sectionOrder(saved as typeof DEFAULT_LAYOUT)).toEqual([
-      'pickup',
-      'today',
-      'tasks',
-      'numbers',
-      'needs',
-      'new',
-    ])
   })
 
   it('pairs neighbouring half-width sections and marks a lone one, which fills its row', () => {
@@ -375,18 +386,16 @@ describe('home layout follows the account', () => {
 })
 
 describe('layout presets', () => {
-  it('applies a preset, keeps Today sources and marks it as current', () => {
-    const start = toggled(toggled(DEFAULT_LAYOUT, 'section:new', false), 'runs', false)
-    const next = withPreset(start, 'inbox')
-    expect(sectionOrder(next).slice(0, 2)).toEqual(['needs', 'new'])
-    expect(sectionOn(next, 'new')).toBe(true)
-    expect(next.today).toEqual({ runs: false })
-    expect(presetOf(next)).toBe('inbox')
-    expect(presetOf(start)).toBeUndefined()
-  })
-
-  it('recognises each preset after it is applied', () => {
-    for (const preset of LAYOUT_PRESETS)
-      expect(presetOf(withPreset(DEFAULT_LAYOUT, preset.key))).toBe(preset.key)
-  })
+  const start = toggled(toggled(DEFAULT_LAYOUT, 'section:new', false), 'runs', false)
+  it.each(LAYOUT_PRESETS.map((preset) => ({ key: preset.key, order: preset.order })))(
+    'applies the $key preset, keeps Today sources and marks it as current',
+    ({ key, order }) => {
+      const next = withPreset(start, key)
+      expect(sectionOrder(next)).toEqual(order)
+      expect(sectionOn(next, 'new')).toBe(true)
+      expect(next.today).toEqual({ runs: false })
+      expect(presetOf(next)).toBe(key)
+      expect(presetOf(start)).toBeUndefined()
+    },
+  )
 })

@@ -118,14 +118,18 @@ class TestComputeEntityVersion:
         assert len(v) == 16
 
 
-def test_business_acronyms_stay_uppercase_in_titles():
-    from app.services.admin_queue_notify import display_name, keep_acronyms
-    from src.store_naming import humanize_name
+@pytest.mark.parametrize("function,text,expected", [
+    pytest.param("humanize_name", "campaign-roi-readout", "Campaign ROI Readout", id="humanize-roi"),
+    pytest.param("humanize_name", "q3-nps-kpi-review", "Q3 NPS KPI Review", id="humanize-nps-kpi"),
+    pytest.param("keep_acronyms", "Campaign Roi Readout", "Campaign ROI Readout", id="keep-acronyms-title"),
+    pytest.param("display_name", "arr-bridge", "ARR bridge", id="display-name-slug"),
+])
+def test_business_acronyms_stay_uppercase_in_titles(function, text, expected):
+    from app.services import admin_queue_notify
+    from src import store_naming
 
-    assert humanize_name("campaign-roi-readout") == "Campaign ROI Readout"
-    assert humanize_name("q3-nps-kpi-review") == "Q3 NPS KPI Review"
-    assert keep_acronyms("Campaign Roi Readout") == "Campaign ROI Readout"
-    assert display_name("arr-bridge") == "ARR bridge"
+    module = store_naming if function == "humanize_name" else admin_queue_notify
+    assert getattr(module, function)(text) == expected
 
 
 def test_a_title_someone_typed_keeps_its_casing_on_the_queue_card():

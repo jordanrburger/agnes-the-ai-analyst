@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { addSubject, confidentMatch, type StackCandidate } from './addCommand'
+import {
+  addSubject,
+  addedReply,
+  confidentMatch,
+  runAddCommand,
+  type StackCandidate,
+} from './addCommand'
 
 const item = (id: string, name: string, inStack = false): StackCandidate => ({
   id,
@@ -39,5 +45,18 @@ describe('confidentMatch', () => {
   it('does not guess on a weak match', () => {
     expect(confidentMatch('it', items)).toBeNull()
     expect(confidentMatch('quarterly revenue', items)).toBeNull()
+  })
+})
+
+describe('runAddCommand', () => {
+  it('still confirms locally when marking the stack setup fails', async () => {
+    const stack = {
+      browse: async () => [item('a', 'Sales')],
+      subscribe: async () => undefined,
+      markStackSetup: async () => {
+        throw new Error('down')
+      },
+    }
+    expect(await runAddCommand(stack, 'add Sales')).toBe(addedReply('Sales'))
   })
 })

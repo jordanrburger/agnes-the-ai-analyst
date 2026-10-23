@@ -30,6 +30,8 @@ describe('ask or search', () => {
     expect(intent.kinds).toEqual(['report'])
     expect(intent.sinceDays).toBe(7)
     expect(intent.text).toBe('churn')
+    const accented = { ...vocabulary, people: [{ id: 'u-s', name: 'Šárka Nová' }] }
+    expect(parseAsk('decks Šárka made', accented).people).toEqual(['u-s'])
   })
 
   it('ignores scopes the page does not offer and leaves plain words alone', () => {
@@ -54,10 +56,5 @@ describe('ask or search', () => {
     const page = { ...vocabulary, sinceBuckets: [1, 7, 30] }
     expect(parseAsk('decks from this year', page).sinceDays).toBeNull()
     expect(parseAsk('decks from the last two weeks', page).sinceDays).toBe(30)
-  })
-
-  it('reads names with accents', () => {
-    const page = { ...vocabulary, people: [{ id: 'u-s', name: 'Šárka Nová' }] }
-    expect(parseAsk('decks Šárka made', page).people).toEqual(['u-s'])
   })
 })

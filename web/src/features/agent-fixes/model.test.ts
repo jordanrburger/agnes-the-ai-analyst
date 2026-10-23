@@ -30,28 +30,27 @@ function schedule(over: Partial<ScheduleRow> = {}): ScheduleRow {
 }
 
 describe('approvalTarget', () => {
-  it('reads the agent and the tool from an approvals link', () => {
-    expect(approvalTarget('/agents?open=ag_1&section=approvals&tool=slack__post')).toEqual({
-      agentId: 'ag_1',
-      tool: 'slack__post',
-    })
-  })
-
-  it('ignores any other section and links without a tool', () => {
-    expect(approvalTarget('/agents?open=ag_1&section=execution')).toBeNull()
-    expect(approvalTarget('/agents?open=ag_1&section=approvals')).toBeNull()
-    expect(approvalTarget(null)).toBeNull()
+  it.each([
+    [
+      'an approvals link',
+      '/agents?open=ag_1&section=approvals&tool=slack__post',
+      { agentId: 'ag_1', tool: 'slack__post' },
+    ],
+    ['another section', '/agents?open=ag_1&section=execution', null],
+    ['an approvals link without a tool', '/agents?open=ag_1&section=approvals', null],
+    ['no link', null, null],
+  ] as const)('reads %s', (_name, href, expected) => {
+    expect(approvalTarget(href)).toEqual(expected)
   })
 })
 
 describe('connectionSource', () => {
-  it('reads the source id from a Plugins panel link', () => {
-    expect(connectionSource('/plugins?sel=mcp_source%3Asrc_9')).toBe('src_9')
-  })
-
-  it('is null for other links', () => {
-    expect(connectionSource('/plugins?sel=skill%3Ax')).toBeNull()
-    expect(connectionSource(undefined)).toBeNull()
+  it.each([
+    ['a Plugins panel link', '/plugins?sel=mcp_source%3Asrc_9', 'src_9'],
+    ['a link to another kind', '/plugins?sel=skill%3Ax', null],
+    ['no link', undefined, null],
+  ] as const)('reads %s', (_name, href, expected) => {
+    expect(connectionSource(href)).toBe(expected)
   })
 })
 

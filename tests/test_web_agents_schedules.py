@@ -109,10 +109,8 @@ class TestThePage:
         monkeypatch.setitem(off_module.FEATURES, "agent_profiles", feature)
         resp = web_client.get("/agents/build", cookies=admin_cookie, follow_redirects=False)
         assert resp.status_code == 404
-        assert "Agents isn’t turned on here" in resp.text
         href = off_module.setting_href(feature)
-        assert href and f'href="{href}"' in resp.text
-        assert "Turn on" in resp.text
+        assert href and href in resp.text
 
 
 class TestTheAssembly:

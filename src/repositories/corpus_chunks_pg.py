@@ -637,7 +637,7 @@ class CorpusChunksPgRepository:
                 path_prefix=path_prefix,
             )
         except sa.exc.OperationalError as exc:
-            if not exceeded_statement_bound(exc):
+            if not exceeded_statement_bound(exc) or not exclude_ids:
                 raise
             conn.rollback()
             logger.warning(
