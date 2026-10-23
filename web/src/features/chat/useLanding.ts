@@ -143,7 +143,9 @@ export const useLanding = ({
     const current = journey.data
     if (!current || current.onboarded) return false
     queryClient.setQueryData(['chat', 'journey'], { ...current, onboarded: true })
-    void client.patchJourney({ onboarded: true }).catch(() => undefined)
+    client
+      .patchJourney({ onboarded: true })
+      .catch(() => void queryClient.invalidateQueries({ queryKey: ['chat', 'journey'] }))
     return true
   }, [client, journey.data, queryClient])
 

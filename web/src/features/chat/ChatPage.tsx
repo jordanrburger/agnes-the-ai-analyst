@@ -340,7 +340,10 @@ export const ChatPage = ({
     topic: isTopic ? { closed: topicClosed } : null,
   })
   const showLanding =
-    embeddedAgent === null && !hasTurns && !session.topNotice && !session.state.turnInFlight
+    embeddedAgent === null &&
+    !session.state.items.some((item) => item.kind === 'message' && item.message.role === 'user') &&
+    !session.topNotice &&
+    !session.state.turnInFlight
 
   const submit = (text: string) => {
     flushDeletes(false)
