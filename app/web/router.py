@@ -33,6 +33,7 @@ from app.instance_config import (
     feature_enabled,
     get_agent_profiles_enabled,
     get_agnes_features_enabled,
+    get_artifacts_apps_merged_enabled,
     get_company_decisions_enabled,
     get_contribute_skill_enabled,
     get_custom_scripts,
@@ -785,6 +786,7 @@ def _journey_rail(user_id: object) -> object:
 templates.env.globals["journey_rail"] = _journey_rail
 templates.env.globals["data_apps_enabled"] = _data_apps_nav_enabled
 templates.env.globals["look_mode"] = look_mode
+templates.env.globals["artifacts_apps_merged_enabled"] = get_artifacts_apps_merged_enabled
 
 
 @jinja2.pass_context
@@ -1090,6 +1092,8 @@ def _detail_back(kind: str, href: str, label: str, marketplace_tab: str | None =
     context so every detail template resolves it the same way, including the
     ones rendered from a minimal context.
     """
+    if kind == "data_app" and _artifacts_nav_enabled() and get_artifacts_apps_merged_enabled():
+        return {"href": "/artifacts?kind=App", "label": "Artifacts"}
     rail = _RAIL_DETAIL_BACK.get(kind)
     if not rail:
         return {"href": "/library", "label": "Library"}

@@ -374,6 +374,9 @@
     --ds-kind-collection-soft: var(--ds-kind-library-soft);
     --ds-kind-metric: var(--ds-text-secondary);
     --ds-kind-metric-soft: var(--ds-surface-dim);
+    --ds-kind-page: var(--ds-kind-recipe);
+    --ds-kind-page-soft: var(--ds-kind-recipe-soft);
+    --ds-kind-page-mark: var(--ds-kind-recipe-mark, var(--ds-kind-recipe));
 
     --ds-agnes: #047857;
     --ds-agnes-soft: #ecfdf5;

@@ -160,7 +160,7 @@ export function connectionMark(entry: Entry, size: number): ReactNode {
   return (
     <McpIcon
       slug={entry.connection?.catalog_slug}
-      name={entry.connection?.catalog_name || entry.name}
+      name={entry.connection?.catalog_name || displayName(entry)}
       size={size}
     />
   )

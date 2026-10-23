@@ -922,6 +922,7 @@ class DesignSystemOut(_Out):
     description: str | None = None
     owner_user_id: str | None = None
     owner_email: str | None = None
+    owner_name: str | None = None
     guide_url: str | None = Field(
         default=None, description="Rendered style guide on the reader host; null when no reader host is configured."
     )

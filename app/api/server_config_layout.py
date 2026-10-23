@@ -1834,6 +1834,14 @@ FIELDS: dict[str, _Field] = {
         "control": "seg",
         "option_labels": {"off": ["Off", ""], "preview": ["Preview", ""], "on": ["On", ""]},
     },
+    "features.artifacts_apps_merged_enabled": {
+        "label": "Apps inside Artifacts",
+        "area": "look",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "Lists apps in Artifacts with Kind and Hosting filters. Off: Apps keeps its own page.",
+        "control": "toggle",
+    },
     "features.news_enabled": {
         "label": "Product news page",
         "area": "look",

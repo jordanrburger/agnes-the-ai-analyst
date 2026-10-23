@@ -1,6 +1,9 @@
-import { Button, SearchInput, ToggleGroup } from '@keboola/design'
+import { Button, SearchInput } from '@keboola/design'
 import { LayoutGrid, Menu } from '@keboola/design/icons'
 import { useContext, useState, type ReactNode, type RefObject } from 'react'
+import { AppliedFilters } from './AppliedFilters'
+import { AskSearchField, AskSearchHint, useAskSearch } from './AskSearch'
+import { looksLikeAsk, parseAsk, understood } from './askQuery'
 import { DebouncedSearchInput } from './DebouncedSearchInput'
 import { DisplayMenu } from './DisplayMenu'
 import { FacetChips, useFacetMenu } from './FacetFilter'
@@ -30,9 +33,12 @@ import { IndexLayoutContext } from './indexLayout'
 import type { IndexViewsModel, SetViewEditor, ViewEditor } from './indexViews'
 import { focusActiveTab } from './indexViews'
 import { LoadMoreOnScroll } from './LoadMoreOnScroll'
+import { useLookNext } from './look'
+import { clearLabel, NothingFound } from './NothingFound'
 import { usePaneHost } from './PaneHost'
 import { isStateMessage, StateView, type StateMessage, type ViewState } from './StateView'
 import { ViewBar } from './ViewBar'
+import { Segmented } from './Segmented'
 
 export interface SingleModel<T> {
   all: T[]
@@ -125,7 +131,7 @@ function writeView(storageKey: string | undefined, view: IndexView) {
 
 function ViewSwitch({ view, onChange }: { view: IndexView; onChange: (v: IndexView) => void }) {
   return (
-    <ToggleGroup
+    <Segmented
       type="single"
       size="small"
       className="index-view"
@@ -136,15 +142,13 @@ function ViewSwitch({ view, onChange }: { view: IndexView; onChange: (v: IndexVi
       }}
     >
       {VIEWS.map((v) => (
-        <ToggleGroup.Item key={v.value} value={v.value} aria-label={v.label} title={v.label}>
+        <Segmented.Item key={v.value} value={v.value} aria-label={v.label} title={v.label}>
           {v.icon}
-        </ToggleGroup.Item>
+        </Segmented.Item>
       ))}
-    </ToggleGroup>
+    </Segmented>
   )
 }
-
-const plural = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`
 
 const withAction = (state: StateMessage, action: ReactNode): StateMessage =>
   state.action || !action ? state : { ...state, action }
@@ -152,15 +156,39 @@ const withAction = (state: StateMessage, action: ReactNode): StateMessage =>
 const asState = (value: ReactNode | StateMessage): StateMessage =>
   isStateMessage(value) ? value : { message: value }
 
-function nothingFoundState<T>(
-  single: IndexPageSingle<T>,
-  model: SingleModel<T>,
-  title: string,
-): StateMessage {
+function NothingFoundState<T>({
+  single,
+  model,
+  title,
+  onClear,
+}: {
+  single: IndexPageSingle<T>
+  model: SingleModel<T>
+  title: string
+  onClear: () => void
+}) {
   const { search, facets, query } = single
   const { nothingFound: custom, nothingFoundExtra: extra } = single.body.messages
-  if (custom !== undefined && extra === undefined) return asState(custom)
   const termed = model.term.trim() !== ''
+  const applied = facets ? appliedCount(facets.selection) : 0
+  if (custom !== undefined) {
+    const base = asState(custom)
+    const action =
+      extra !== undefined ? (
+        <span className="index-nothing__actions">
+          {base.action}
+          {extra}
+        </span>
+      ) : (
+        (base.action ??
+        (model.narrowed ? (
+          <Button type="button" variant="secondary" size="small" onClick={onClear}>
+            {clearLabel(termed, applied > 0)}
+          </Button>
+        ) : undefined))
+      )
+    return <StateView state="nothing_found" message={base.message} action={action} />
+  }
   const searched =
     search && !isServerSearch(search) && termed
       ? model.all.filter((r) => matchesAllTerms(search.searchText(r), model.term))
@@ -168,76 +196,37 @@ function nothingFoundState<T>(
   const suggestion = facets
     ? relaxSuggestion(searched, facets.list, facets.selection, facets.relaxSkip)
     : undefined
-  const noun = facets?.noun ?? 'row'
   const truncated = query.truncated === true
   const where = truncated
-    ? ` among the first ${model.all.length} in ${title}`
+    ? `among the first ${model.all.length} in ${title}`
     : title
-      ? ` in ${title}`
-      : ''
-  const lead = termed
-    ? `Nothing matches “${model.term.trim()}”`
-    : (facets?.filtersLead ?? 'Nothing matches these filters')
+      ? `in ${title}`
+      : undefined
   const tail = truncated
     ? (query.more?.auto ?? true) && query.more
-      ? ' Looking through the rest…'
-      : ' Load more to look further.'
-    : ''
-  const message = suggestion
-    ? `${lead}${where}. Removing ${suggestion.label} would show ${plural(suggestion.total, noun)}.`
-    : `${lead}${where}.${tail}`
-  const applied = facets ? appliedCount(facets.selection) : 0
-  const hasAction = Boolean(suggestion) || termed || applied > 0 || extra !== undefined
-  if (custom !== undefined) {
-    const base = asState(custom)
-    return {
-      message: base.message,
-      action: (
-        <span className="index-nothing__actions">
-          {base.action}
-          {extra}
-        </span>
-      ),
-    }
-  }
-  return {
-    message,
-    action: hasAction ? (
-      <span className="index-nothing__actions">
-        {suggestion && facets && (
-          <Button
-            type="button"
-            variant="primary"
-            size="small"
-            onClick={() => (facets.onRelax ?? facets.onChange)(suggestion.selection)}
-          >
-            Remove {suggestion.label}
-          </Button>
-        )}
-        {termed && search && (
-          <Button
-            type="button"
-            variant="secondary"
-            size="small"
-            onClick={() => (search.onClear ? search.onClear() : search.onChange(''))}
-          >
-            Clear search
-          </Button>
-        )}
-        {applied > 0 && facets && (
-          <Button
-            type="button"
-            variant="secondary"
-            size="small"
-            onClick={() => (facets.onClearAll ? facets.onClearAll() : facets.onChange({}))}
-          >
-            Clear all filters
-          </Button>
-        )}
-        {extra}
-      </span>
-    ) : undefined,
-  }
+      ? 'Looking through the rest…'
+      : 'Load more to look further.'
+    : undefined
+  return (
+    <NothingFound
+      term={model.term}
+      filtered={applied > 0}
+      where={where}
+      filtersLead={facets?.filtersLead}
+      tail={tail}
+      relax={
+        suggestion && facets
+          ? {
+              label: suggestion.label,
+              total: suggestion.total,
+              onRelax: () => (facets.onRelax ?? facets.onChange)(suggestion.selection),
+            }
+          : undefined
+      }
+      onClear={onClear}
+      more={extra}
+    />
+  )
 }
 
 function selectionKey(selection: FacetSelection | undefined) {
@@ -254,6 +243,7 @@ export interface SingleListProps<T> {
   menu: ReturnType<typeof useFacetMenu>
   searchRef?: RefObject<HTMLInputElement | null>
   pagePrimary?: ReactNode
+  slices?: ReactNode
 }
 
 export function SingleList<T>({
@@ -266,6 +256,7 @@ export function SingleList<T>({
   menu,
   searchRef,
   pagePrimary,
+  slices,
 }: SingleListProps<T>) {
   const { query, search, filter, cards, body, renderStep } = single
   const host = usePaneHost()
@@ -280,10 +271,18 @@ export function SingleList<T>({
       : 'table',
   )
   const [reveal, setReveal] = useState<{ key: string; count: number }>({ key: '', count: 0 })
+  const [askDraft, setAskDraft] = useState<string | null>(null)
+  const lookNext = useLookNext()
   const { all, state, term, display } = model
   const clearAll = () => {
-    if (search && term !== '') search.onChange('')
-    if (facets && appliedCount(facets.selection) > 0) facets.onChange({})
+    if (search && term !== '') {
+      if (search.onClear) search.onClear()
+      else search.onChange('')
+    }
+    if (facets && appliedCount(facets.selection) > 0) {
+      if (single.facets?.onClearAll) single.facets.onClearAll()
+      else facets.onChange({})
+    }
   }
   const showCards = !single.display && cards && cards.switchable !== false
   const controlled = cards?.view !== undefined
@@ -336,15 +335,33 @@ export function SingleList<T>({
     ) : (
       (single.display as ReactNode)
     )
-  const searchNode = search ? (
+  const asksForFilters = (text: string) =>
+    Boolean(single.ask && looksLikeAsk(text) && understood(parseAsk(text, single.ask.vocabulary)))
+  const commitSearch = (text: string) => {
+    if (!search) return
+    if (asksForFilters(text)) {
+      setAskDraft(text)
+      return
+    }
+    setAskDraft(null)
+    search.onChange(text)
+  }
+  const shownSearch = askDraft ?? search?.value ?? ''
+  const askState = useAskSearch(shownSearch, single.ask, (text) => {
+    setAskDraft(null)
+    search?.onChange(text)
+  })
+  const placeholder =
+    lookNext && search?.placeholder && layout.narrow ? 'Search' : search?.placeholder
+  const rawSearchNode = search ? (
     server ? (
       <div className="fbar__search" role="search">
         <DebouncedSearchInput
-          q={search.value}
+          q={shownSearch}
           label={search.label}
-          placeholder={search.placeholder ?? ''}
+          placeholder={placeholder ?? ''}
           inputRef={searchRef}
-          onCommit={search.onChange}
+          onCommit={commitSearch}
         />
       </div>
     ) : (
@@ -353,16 +370,24 @@ export function SingleList<T>({
         type="search"
         sizing="medium"
         className="index-toolbar__search"
-        placeholder={search.placeholder}
+        placeholder={placeholder}
         aria-label={search.label}
         autoComplete="off"
-        value={search.value}
+        value={shownSearch}
         disableDebounce
         allowClear
-        onValueChange={search.onChange}
+        onValueChange={commitSearch}
       />
     )
   ) : null
+  const searchNode =
+    rawSearchNode && single.ask ? (
+      <AskSearchField ready={askState.ready} onKeyDownCapture={askState.onKeyDownCapture}>
+        {rawSearchNode}
+      </AskSearchField>
+    ) : (
+      rawSearchNode
+    )
 
   const saved = viewsModel?.saved
   const activeSaved = saved?.views.find((v) => v.id === viewsModel?.activeId)
@@ -489,23 +514,16 @@ export function SingleList<T>({
   const stateNode = emptyLike ? (
     state === 'empty' && messages.emptyBlock !== undefined ? (
       messages.emptyBlock
+    ) : state === 'nothing_found' ? (
+      <NothingFoundState single={single} model={model} title={title} onClear={clearAll} />
     ) : (
       <StateView
         state={state}
         size={model.narrowed ? 'inline' : 'page'}
-        {...(state === 'empty'
-          ? withAction(
-              asState(messages.empty),
-              'emptyAction' in body ? body.emptyAction : pagePrimary,
-            )
-          : withAction(
-              nothingFoundState(single, model, title),
-              model.narrowed ? (
-                <Button type="button" variant="secondary" size="small" onClick={clearAll}>
-                  Clear search and filters
-                </Button>
-              ) : undefined,
-            ))}
+        {...withAction(
+          asState(messages.empty),
+          'emptyAction' in body ? body.emptyAction : pagePrimary,
+        )}
       />
     )
   ) : null
@@ -517,8 +535,9 @@ export function SingleList<T>({
         : body.columns
   return (
     <>
-      {!hideToolbar && (search || filter || facets || single.display || showCards) && (
-        <div className="index-toolbar">
+      {!hideToolbar && (slices || search || filter || facets || single.display || showCards) && (
+        <div className="index-toolbar" data-slices={slices ? '' : undefined}>
+          {slices}
           {searchNode}
           {facets && (
             <FacetMenuControl facets={facets} rows={all} menu={menu} trigger={triggerKind} />
@@ -532,13 +551,21 @@ export function SingleList<T>({
           )}
         </div>
       )}
+      {askState.ready && askState.intent && single.ask && (
+        <AskSearchHint
+          intent={askState.intent}
+          vocabulary={single.ask.vocabulary}
+          onApply={askState.run}
+        />
+      )}
       {!bare && viewsModel?.notice}
       {bare
         ? null
         : viewsModel
           ? viewBar
           : facets &&
-            model.narrowed && (
+            model.narrowed &&
+            (!lookNext ? (
               <div className="tw:mb-3 tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-x-4 tw:gap-y-2">
                 <FacetChipRow facets={facets} menu={menu} />
                 {facets.noun && (
@@ -549,7 +576,19 @@ export function SingleList<T>({
                   </span>
                 )}
               </div>
-            )}
+            ) : (
+              <AppliedFilters
+                chips={<FacetChipRow facets={facets} menu={menu} />}
+                hasChips={applied > 0}
+                end={
+                  facets.noun && state !== 'loading' ? (
+                    <span className="fbar__count" role="status" aria-live="polite">
+                      {countText(model.rows.length, query.total ?? all.length, facets.noun)}
+                    </span>
+                  ) : null
+                }
+              />
+            ))}
       {single.beforeBody}
       {emptyLike ? (
         <div className="index-state">

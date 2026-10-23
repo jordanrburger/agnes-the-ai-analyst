@@ -9,6 +9,7 @@ export interface ChoiceListItem<T extends string> {
   leading?: ReactNode
   detail?: ReactNode
   searchText?: string
+  group?: string
 }
 
 export interface ChoiceListProps<T extends string> {
@@ -16,15 +17,22 @@ export interface ChoiceListProps<T extends string> {
   items: readonly ChoiceListItem<T>[]
   value: T
   onChange: (value: T) => void
+  describe?: 'chosen' | 'always'
+  followHover?: boolean
 }
+
+const HOVER_INTENT_MS = 90
 
 export function ChoiceList<T extends string>({
   label,
   items,
   value,
   onChange,
+  describe = 'chosen',
+  followHover = false,
 }: ChoiceListProps<T>) {
   const refs = useRef<(HTMLButtonElement | null)[]>([])
+  const hover = useRef<number | undefined>(undefined)
   const [query, setQuery] = useState('')
   const searchable = items.length > QUICK_FILTER_THRESHOLD
   const shown = searchable ? items.filter((item) => matchesAllTerms(itemText(item), query)) : items
@@ -54,8 +62,10 @@ export function ChoiceList<T extends string>({
       {shown.map((item, index) => {
         const chosen = item.value === value
         const tabStop = index === focusIndex
+        const opensGroup = item.group !== undefined && item.group !== shown[index - 1]?.group
         return (
           <Fragment key={item.value}>
+            {opensGroup && <p className="choice-list__group">{item.group}</p>}
             <button
               ref={(el) => {
                 refs.current[index] = el
@@ -67,11 +77,20 @@ export function ChoiceList<T extends string>({
               className={chosen ? 'choice-list__item is-chosen' : 'choice-list__item'}
               onClick={() => onChange(item.value)}
               onKeyDown={(event) => move(event, index)}
+              onMouseEnter={
+                followHover
+                  ? () => {
+                      window.clearTimeout(hover.current)
+                      hover.current = window.setTimeout(() => onChange(item.value), HOVER_INTENT_MS)
+                    }
+                  : undefined
+              }
+              onMouseLeave={followHover ? () => window.clearTimeout(hover.current) : undefined}
             >
               {item.leading && <span className="choice-list__leading">{item.leading}</span>}
               <span className="choice-list__text">
                 <span className="choice-list__title">{item.title}</span>
-                {chosen && item.description && (
+                {(chosen || describe === 'always') && item.description && (
                   <span className="choice-list__description">{item.description}</span>
                 )}
               </span>

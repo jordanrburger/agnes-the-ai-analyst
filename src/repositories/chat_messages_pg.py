@@ -20,7 +20,7 @@ from typing import Optional
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
-from app.chat.types import ChatMessage, DuplicateClientMessage
+from app.chat.types import ChatMessage, ConversationHead, DuplicateClientMessage
 
 
 class TopicClosedOnAdmission(RuntimeError):
@@ -709,6 +709,48 @@ class ChatMessagePgRepository:
                 params,
             ).fetchall()
         return [r[0] or "" for r in rows]
+
+    def latest_message_heads(self, session_ids: list[str], *, chars: int = 600) -> dict[str, str]:
+        if not session_ids:
+            return {}
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT ids.sid, LEFT(m.content, :chars) "
+                    "FROM unnest(CAST(:session_ids AS text[])) AS ids(sid) "
+                    "JOIN LATERAL (SELECT content FROM chat_messages "
+                    "WHERE session_id = ids.sid AND role IN ('user', 'assistant') "
+                    "AND content IS NOT NULL AND TRIM(content) <> '' "
+                    "ORDER BY created_at DESC, id DESC LIMIT 1) m ON TRUE"
+                ),
+                {"session_ids": list(session_ids), "chars": int(chars)},
+            ).all()
+        return {r[0]: r[1] or "" for r in rows}
+
+    def conversation_heads(self, session_ids: list[str], *, chars: int = 600) -> dict[str, ConversationHead]:
+        if not session_ids:
+            return {}
+        spoken = "role IN ('user', 'assistant') AND content IS NOT NULL AND TRIM(content) <> ''"
+        asked = "role = 'user' AND content IS NOT NULL AND TRIM(content) <> ''"
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT ids.sid, LEFT(f.content, :chars), q.n, l.role "
+                    "FROM unnest(CAST(:session_ids AS text[])) AS ids(sid) "
+                    "JOIN LATERAL (SELECT role FROM chat_messages WHERE session_id = ids.sid AND "
+                    + spoken
+                    + " ORDER BY created_at DESC, id DESC LIMIT 1) l ON TRUE "
+                    "LEFT JOIN LATERAL (SELECT content FROM chat_messages WHERE session_id = ids.sid AND "
+                    + asked
+                    + " ORDER BY created_at, id LIMIT 1) f ON TRUE "
+                    "LEFT JOIN LATERAL (SELECT COUNT(*) AS n FROM (SELECT 1 FROM chat_messages "
+                    "WHERE session_id = ids.sid AND " + asked + " LIMIT 2) two) q ON TRUE"
+                ),
+                {"session_ids": list(dict.fromkeys(session_ids)), "chars": int(chars)},
+            ).all()
+        return {
+            r[0]: ConversationHead(first_question=r[1] or "", questions=int(r[2] or 0), last_speaker=r[3]) for r in rows
+        }
 
     def list_for_sessions(self, session_ids: list[str]) -> dict[str, list[ChatMessage]]:
         """Every message for ``session_ids``, grouped by session and ordered

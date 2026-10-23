@@ -393,6 +393,13 @@ def rendered(tmp_path, monkeypatch, seeded_app):
     r = client.get("/marketplace", headers=admin)
     assert r.status_code == 200, r.text
     _add("app/web/templates/_app_rail.html", r.text)
+
+    monkeypatch.setattr(web_router, "_artifacts_nav_enabled", lambda: False)
+    r = client.get("/chat", headers=member)
+    assert r.status_code == 200, r.text
+    _add("app/web/templates/_app_rail.html", r.text)
+    monkeypatch.setattr(web_router, "_artifacts_nav_enabled", lambda: True)
+
     r = client.get("/agents/build", headers=admin)
     assert r.status_code == 200, r.text
     _add("app/web/templates/agents.html", r.text)
