@@ -86,7 +86,11 @@ def _audit_user_id(username: str) -> str:
 
 
 def _audit(chat_id: int, username: str, **kwargs) -> None:
-    log_safe(user_id=get_linked_user_id(chat_id) or _audit_user_id(username), **kwargs)
+    try:
+        user_id = get_linked_user_id(chat_id)
+    except Exception:
+        user_id = None
+    log_safe(user_id=user_id or _audit_user_id(username), **kwargs)
 
 
 async def _cmd_start(chat_id: int) -> None:
