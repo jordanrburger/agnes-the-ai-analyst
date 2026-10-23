@@ -14,6 +14,7 @@ import {
 import { NewAgentGallery } from '../../features/agents-list/NewAgentGallery'
 import { TemplateDetail, useTemplateDetail } from '../../features/agents-list/TemplateDetail'
 import { UpdateFromAgentDialog } from '../../features/agents-list/UpdateFromAgentDialog'
+import { canChangeLook, useAgentLook } from '../../features/agents-list/AgentLookDialog'
 import {
   pickedCategory,
   shownSections,
@@ -208,6 +209,7 @@ function AgentsRoute() {
   const client = useMemo(() => agentsListApi(api), [api])
   const queryClient = useQueryClient()
   const brand = bootstrap.instance.brand_short || bootstrap.instance.brand || 'Agnes'
+  const { openLook, lookDialog } = useAgentLook(client, brand)
   const userId = bootstrap.user.id ?? bootstrap.user.email ?? ''
   const landingHeld = useRef(false)
 
@@ -554,6 +556,8 @@ function AgentsRoute() {
         label: 'Share…',
         onSelect: () => openShare(agent),
       })
+      if (canChangeLook(agent))
+        items.push({ label: 'Change look…', onSelect: () => openLook(agent) })
       items.push({ label: 'Save as template…', onSelect: () => openSaveTemplate(agent) })
     }
     if (agent.deletable && agent.ownership.kind === 'mine') {
@@ -1149,6 +1153,7 @@ function AgentsRoute() {
             ? () => openSaveTemplate(openAgent)
             : undefined
         }
+        onChangeLook={canChangeLook(openAgent) ? () => openLook(openAgent) : undefined}
         onShare={
           openAgent.mine && openAgent.ownership.kind === 'mine'
             ? () => openShare(openAgent)
@@ -1261,6 +1266,7 @@ function AgentsRoute() {
         />
       )}
       {conversationOpen && openAgent && !agentPanel.docked ? panel('overlay') : null}
+      {lookDialog}
       <SaveTemplateDialog
         open={templating !== null}
         agentName={templating?.name ?? ''}

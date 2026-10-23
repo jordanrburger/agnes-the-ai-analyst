@@ -10,6 +10,7 @@ import {
   DELETE_MESSAGE,
   LIST_SHOWN_MESSAGE,
   DUPLICATE_MESSAGE,
+  LOOK_MESSAGE,
   OPEN_AGENT_EVENT,
   OPEN_SESSION_EVENT,
   PANEL_FOCUS_MESSAGE,
@@ -52,6 +53,7 @@ export function ConversationPane({
   onSession,
   onSaveTemplate,
   onShare,
+  onChangeLook,
   onDuplicate,
   onDelete,
 }: {
@@ -75,6 +77,7 @@ export function ConversationPane({
   onSession?: (sessionId: string | null, pinned: boolean) => void
   onSaveTemplate?: () => void
   onShare?: () => void
+  onChangeLook?: () => void
   onDuplicate?: () => void
   onDelete?: () => void
 }) {
@@ -234,6 +237,8 @@ export function ConversationPane({
         if (message.agentId === agentId) onSaveTemplate?.()
       } else if (message.type === SHARE_MESSAGE) {
         if (message.agentId === agentId) onShare?.()
+      } else if (message.type === LOOK_MESSAGE) {
+        if (message.agentId === agentId) onChangeLook?.()
       } else if (message.type === DUPLICATE_MESSAGE) {
         if (message.agentId === agentId) onDuplicate?.()
       } else if (message.type === DELETE_MESSAGE) {
@@ -248,6 +253,7 @@ export function ConversationPane({
       fullScreen,
       onDelete,
       onDuplicate,
+      onChangeLook,
       onPanel,
       onRunDetails,
       onSaveTemplate,
