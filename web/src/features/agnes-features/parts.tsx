@@ -1,17 +1,10 @@
 import { Badge } from '@keboola/design'
 import type { ComponentProps } from 'react'
-import type { CapabilityTone } from '../../patterns/ProseBlocks'
 import { Timestamp } from '../../patterns'
 import { plainText } from './blocks'
 import type { FeatureNewsEntry } from './types'
 
 type BadgeColor = ComponentProps<typeof Badge>['color']
-
-export const TONE_COLOR: Record<CapabilityTone, BadgeColor> = {
-  success: 'green',
-  warn: 'amber-inverse',
-  neutral: 'gray-inverse',
-}
 
 const KIND_LABEL: Record<FeatureNewsEntry['kind'], string> = {
   new: 'New',
@@ -23,12 +16,12 @@ const KIND_LABEL: Record<FeatureNewsEntry['kind'], string> = {
 }
 
 const KIND_COLOR: Record<FeatureNewsEntry['kind'], BadgeColor> = {
-  new: 'green',
+  new: 'green-inverse',
   improved: 'blue-inverse',
   fixed: 'gray-inverse',
   changed: 'amber-inverse',
   deprecated: 'amber-inverse',
-  removed: 'red',
+  removed: 'orange-inverse',
 }
 
 export function KindBadge({ kind }: { kind: FeatureNewsEntry['kind'] }) {

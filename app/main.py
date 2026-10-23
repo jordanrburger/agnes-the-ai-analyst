@@ -705,6 +705,7 @@ from app.api.artifact_decisions import router as artifact_decisions_router
 from app.api.artifact_follows import router as artifact_follows_router
 from app.api.artifact_starters import router as artifact_starters_router
 from app.api.artifact_watches import router as artifact_watches_router
+from app.api.artifact_working_copies import router as artifact_working_copies_router
 from app.api.artifacts import router as artifacts_router
 from app.api.artifacts_access_requests import router as artifacts_access_requests_router
 from app.api.artifacts_admin import router as artifacts_admin_router
@@ -774,6 +775,9 @@ from app.api.glossary import router as glossary_router
 from app.api.graph import legacy_router as graph_legacy_router
 from app.api.graph import router as graph_router
 from app.api.health import router as health_router
+from app.api.home_day import router as home_day_router
+from app.api.home_layout import router as home_layout_router
+from app.api.home_pins import router as home_pins_router
 from app.api.initial_workspace import router as initial_workspace_router
 from app.api.issues import router as issues_router
 from app.api.jira_webhooks import router as jira_webhooks_router
@@ -3974,6 +3978,7 @@ def create_app() -> FastAPI:
     # registration shape as issues_router just above: unconditional, the
     # PG-only repos answer the typed 501 on a DuckDB-backed instance.
     app.include_router(artifacts_access_requests_router)
+    app.include_router(artifact_working_copies_router)
     app.include_router(artifacts_router)
     app.include_router(artifact_comments_router)
     app.include_router(artifact_decisions_router)
@@ -4032,6 +4037,9 @@ def create_app() -> FastAPI:
     app.include_router(admin_chat_router)
     app.include_router(notifications_ws_router)
     app.include_router(notifications_inbox_router)
+    app.include_router(home_pins_router)
+    app.include_router(home_layout_router)
+    app.include_router(home_day_router)
     app.include_router(broker_router)
     app.include_router(kai_router)
 

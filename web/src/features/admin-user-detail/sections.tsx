@@ -4,6 +4,7 @@ import {
   IndexBody,
   Note,
   RowActions,
+  StatusMark,
   Timestamp,
   type Column,
   type DetailSection,
@@ -11,6 +12,7 @@ import {
 } from '../../patterns'
 import { ApiError } from '../../api/errors'
 import type { ViewState } from '../../patterns/StateView'
+import type { StatusTone } from '../../patterns/statusWords'
 import { plural } from '../admin-users/format'
 import type { AdminGroup, AdminUser } from '../admin-users/types'
 import { LOG_PAGE_SIZE } from './api'
@@ -170,7 +172,6 @@ function AddToGroup({ memberships, groups, busy, onAdd }: GroupsProps) {
     <div className="pattern-inline-form">
       <Select
         id="add-group-select"
-        sizing="small"
         aria-label="Group to add"
         placeholder="— Pick a group —"
         value={picked}
@@ -380,13 +381,6 @@ const accessColumns: Column<EffectiveAccessItem>[] = [
 
 type VerdictTone = 'ok' | 'no' | 'warn' | 'info'
 
-const VERDICT_COLOR = {
-  ok: 'green',
-  no: 'gray-inverse',
-  warn: 'orange',
-  info: 'blue',
-} as const
-
 const BLOCKED_LABELS: Record<string, string> = {
   mapping_empty: "Blocked — the filter's mapping table is empty",
   identity_unresolvable: 'Blocked — identity does not resolve',
@@ -415,6 +409,13 @@ function tableVerdict(entry: TableAccess): { label: string; tone: VerdictTone; d
   return { label: plural(rows, 'row', 'rows'), tone: rows === 0 ? 'no' : 'ok' }
 }
 
+function VerdictWord({ verdict }: { verdict: { label: string; tone: VerdictTone } }) {
+  if (verdict.tone === 'warn') return <StatusMark tone="needs-you" label={verdict.label} />
+  if (verdict.tone === 'no')
+    return <span className="tw:text-muted-foreground">{verdict.label}</span>
+  return <>{verdict.label}</>
+}
+
 const tableColumns: Column<TableAccess>[] = [
   { id: 'table', header: 'Table', cell: (entry) => <code>{entry.table_id}</code> },
   {
@@ -424,9 +425,7 @@ const tableColumns: Column<TableAccess>[] = [
       const verdict = tableVerdict(entry)
       return (
         <>
-          <Badge variant="pill" color={VERDICT_COLOR[verdict.tone]}>
-            {verdict.label}
-          </Badge>
+          <VerdictWord verdict={verdict} />
           {verdict.detail ? <div>{verdict.detail}</div> : null}
         </>
       )
@@ -479,15 +478,11 @@ function EffectiveAccessBody({ access }: { access: Loaded<EffectiveAccess> }) {
   )
 }
 
-type TokenTone = 'success' | 'danger' | 'neutral'
-
-const TONE_COLOR = { success: 'green', danger: 'red', neutral: 'gray-inverse' } as const
-
-function tokenStatus(token: UserToken, now: number): { label: string; tone: TokenTone } {
-  if (token.revoked_at) return { label: 'Revoked', tone: 'danger' }
+function tokenStatus(token: UserToken, now: number): { label: string; tone: StatusTone } {
+  if (token.revoked_at) return { label: 'Revoked', tone: 'stopped' }
   if (token.expires_at && new Date(token.expires_at).getTime() < now)
-    return { label: 'Expired', tone: 'neutral' }
-  return { label: 'Active', tone: 'success' }
+    return { label: 'Expired', tone: 'stopped' }
+  return { label: 'Active', tone: 'ready' }
 }
 
 export interface TokensProps {
@@ -523,12 +518,7 @@ function TokensBody({ tokens, now, busy, onRevoke }: TokensProps) {
       id: 'status',
       header: 'Status',
       cell: (t) => {
-        const status = tokenStatus(t, now)
-        return (
-          <Badge variant="pill" color={TONE_COLOR[status.tone]}>
-            {status.label}
-          </Badge>
-        )
+        return <StatusMark {...tokenStatus(t, now)} />
       },
     },
   ]

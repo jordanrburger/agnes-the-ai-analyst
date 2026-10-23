@@ -603,9 +603,29 @@ auth:
 #                                    # Independent of `instance.theme`: set each one
 #                                    # directly. Env override:
 #                                    # AGNES_STACK_AUTO_MEMBERSHIP.
+#
+#   home_dashboard_enabled: true     # Home at /dashboard: what needs you, your
+#                                    # agents' results, recent chats and a calendar
+#                                    # card, with a Home rail item. Off (default),
+#                                    # /dashboard redirects to Chat as before.
+#
+#   agent_glass_avatars_enabled: true  # Glass-bot looks for named agents, chosen
+#                                    # by Agnes and changeable by the owner.
+#                                    # Off (default): agents keep today's avatar.
+#
+#   library_knowledge_map: true      # "What Agnes knows" map at the top of the
+#                                    # Library's All view. Needs graph on.
+#                                    # Off (default): no map.
+#
 #   new_look: "off"                  # The new look: "off" (default) for nobody,
 #                                    # "preview" lets a person opt in per browser
 #                                    # with ?look=next, "on" for everyone.
+#   artifacts_apps_merged_enabled: true  # Apps listed inside Artifacts; /apps opens
+#                                    # that list. Off (default): Apps keeps its page.
+#   plugins_destination_enabled: true    # A Plugins page for skills, plugins and
+#                                    # connections. Off (default): they stay in Library.
+#   agents_inbox_next_enabled: true  # Inbox resolve in place with Undo and keys, a
+#                                    # Today digest of agent runs. Off by default.
 #
 #   # Four surfaces the admin cleanup retired. All default false — the pages
 #   # and their APIs are intact, so setting one to true brings the surface
@@ -1529,6 +1549,7 @@ graph:
   # A second distinct dst becomes a `single_valued_conflict` review item on
   # the collection detail page instead of silently picking one.
   single_valued_edges: ["owned_by", "for_client"]
+  library_read_timeout_s: 20
 
 
 # --- Knowledge search over Collections (src/ingest/retrieval.py) ---
@@ -2556,6 +2577,8 @@ studio:
 #     max_concurrent_streams: 32
 #     max_exports_per_hour: 20
 #     diff_max_bytes: 2097152
+#     max_working_copies_per_user: 100
+#     max_working_copy_bytes: 31457280
 #   design_systems:
 #     max_bundle_bytes: 2097152
 #     max_per_owner: 20

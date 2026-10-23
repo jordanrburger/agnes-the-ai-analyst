@@ -281,6 +281,10 @@ _Avoid_: Group sync, directory sync, change feed
 The community marketplace where any signed-in user uploads their own skills, agents and plugins, gets them reviewed, and shares them; other users install, rate and vote on them.
 _Avoid_: Flea Market
 
+**Plugins (page)**:
+The page where a person sees and turns on what their agents can use: skills, plugins and connections, each with one button saying whether it is added, always on or needs a sign-in. Not the Store, where items are uploaded and reviewed, and not the Library, which holds data and files.
+_Avoid_: Marketplace (as the name of the page), integrations, extensions
+
 **Store Item**:
 One skill, agent or plugin uploaded to the Store, with its versions, review status and votes.
 _Avoid_: Entity, store entity
@@ -310,6 +314,10 @@ _Avoid_: Head, head version, latest (in anything a person reads; the API and CLI
 **Artifact comment**:
 A note a person or their assistant leaves on an Artifact: on a passage of one version or on the whole document, with replies under it and a status of Open, Addressed (in a named version) or Dismissed. The button that starts one is Comment and the one that sends it is Post.
 _Avoid_: Thread (in anything a person reads; the API keeps `thread_id`), feedback, annotation
+
+**Page (Artifact kind)**:
+An Artifact people read, comment on and present, as opposed to an App, which they use as a tool. The Artifacts list shows the two kinds side by side where Apps are listed there.
+_Avoid_: Document, doc (an uploaded file in the Library), report (as the name of the kind)
 
 **Report action**:
 A named step an Artifact version declares: a pinned agent, a task with `{alias}` placeholders and the queries that fill them. A reader prepares it (the server freezes their own results into a private preview of the task) and opens it in a chat: an ordinary conversation with that agent whose message box is pre-filled with the task, for the reader to read, edit and send. Nothing is sent or run until the reader sends it. Not a button the page renders itself, and never prepared by a token or an agent.
@@ -431,10 +439,14 @@ _Avoid_: Summary, report, newsletter, roundup
 An Artifact an agent follows as its instructions, in chat and in Voice Calls, always at its latest version; a call keeps the version it started with. Its Editors can therefore change how the agent behaves, and a person may use the agent only if they can read the Artifact themselves. When the agent can no longer read it, the agent refuses to work rather than fall back to older instructions.
 _Avoid_: Prompt artifact, bound document, system prompt (as the name of the Artifact)
 
+**Working copy**:
+A person's private draft of a Markdown Artifact in the web editor: new, or taken from the Markdown source of an Artifact they can edit. Only its owner can read it; it is saved as they type with a revision count and becomes an Artifact version only when they publish it. Not an Artifact, a version or a comment's suggested text. While its owner holds one for an existing Artifact, only the owner sees the private status **Unpublished changes** on that Artifact.
+_Avoid_: Draft (an Artifact's status is `draft`), editor session, scratch copy
+
 ## Apps
 
 **App**:
-A hosted web app that runs next to the data, deployed from a git repository, or a linked app that runs elsewhere and is only listed and access-controlled here. Listed under Apps in the menu.
+A hosted web app that runs next to the data, deployed from a git repository, or a linked app that runs elsewhere and is only listed and access-controlled here. Listed in Artifacts as the App kind beside Pages where an instance shows Apps there; otherwise under Apps in the menu.
 _Avoid_: Data app (in the interface), dashboard (as the name of the thing)
 
 **Build apps**:
@@ -839,6 +851,18 @@ _Avoid_: Test (alone), noise, junk, spam
 A recorded observation that a Conversation Topic stands out: it fails more often than the instance as a whole, keeps running into missing knowledge, or keeps having people teach the agent the same things. It changes nothing by itself; it is evidence a reviewer or an improvement proposal can use.
 _Avoid_: Alert, insight, problem topic
 
+## Home
+
+The page a person starts their day on.
+
+**Home**:
+A person's own start page: what needs them, what their agents reported, recent chats and artifacts, and their Home pins, arranged as they choose and kept with their account. Only that person sees it; it repeats what lives elsewhere and is the record of nothing.
+_Avoid_: Dashboard (on its own), overview, landing page
+
+**Home pin**:
+One live-data query of an Artifact that a person put on their Home, shown as a number tile with its last value. It never runs the query on its own: the value is the one the Artifact last stored for that person. A pin made from a chat answer creates a private Artifact that only its owner sees.
+_Avoid_: Widget, KPI, favourite, tile (on its own)
+
 ## Notifications
 
 What Agnes tells a person about events that concern them.
@@ -1118,6 +1142,14 @@ _Avoid_: Thread on its own (a Channel Thread is the lasting conversation inside 
 **Agent Panel**:
 The side panel that shows one agent: its role and description, what it can reach and who owns it, and for its owner links on to the agent builder and their team channels with it. It opens from the agent's name in a conversation and from an agent's card on the agents page, with or without a conversation, and what it shows depends on who is looking: the owner, someone the agent is shared with, or an admin inspecting it. Someone who only belongs to a Chat Channel with the agent gets no panel. Exists only where the agent panel is turned on.
 _Avoid_: Agent details, agent drawer, agent profile (that is the agent's definition the owner edits in the builder), inspector
+
+**Agent look**:
+The small bot that stands for one named agent wherever it appears: a body colour and shape that tell agents apart. Agnes chooses it from the agent's purpose and keeps it distinct from the owner's other agents; the owner can choose it by hand or let Agnes choose again. Not the agent's name or its Agent Panel.
+_Avoid_: Avatar on its own (a person has an avatar too), icon, mascot
+
+**Today digest**:
+The list on the Agents page of what a person's own agents did since the start of their day: every run of an agent they own, whatever started it except a chat turn, newest first. Read only; what still waits on the person is in the Inbox.
+_Avoid_: Activity feed, run log, daily report
 
 **Autonomous Agent**:
 An agent used as a colleague that works without anyone typing to it: it starts from a schedule or a trigger, reports into the Agent Conversation or an Agent Topic of the person it works for, and, where the instance allows it, also sends that person one Slack direct message carrying only the conversation title and a link. It is not a separate kind of agent: any agent can run unattended, and the word describes how a run was started. Not the Personal Agent that watches a person's artifacts and wakes on its own batches of events (that one has its own settings and its own owner). Exists only where autonomous agents are turned on.

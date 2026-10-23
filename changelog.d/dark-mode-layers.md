@@ -1,0 +1,5 @@
+### Changed
+
+- New look, dark mode: cards, tables, sections, menus, dialogs and drawers now sit on clearly separate layers (page, card, floating), inputs inside menus and dialogs match their panel, the ⌘K search backdrop dims the page instead of washing it grey, and small shadows no longer glow white. Tooltips are dark, switches and checkboxes turn indigo when on, buttons inside warning boxes stay visible, coloured badges are soft tints instead of dark solid fills, danger buttons are solid red, connection logos share one light tile, and artifact cover images are slightly dimmed. The Library knowledge map drops its glow, which painted a grey haze over the map.
+- New look, light and dark: a selected item looks the same everywhere (settings and admin sub-navigation, the Agents list, Access groups, Inbox rows): a neutral fill with regular text colour instead of an indigo tint. Ordinary groups on Admin → People show as neutral chips (Admin and synced groups keep their colour), and unread counts on tabs use the same indigo as the rail instead of red.
+- The classic look is unchanged.

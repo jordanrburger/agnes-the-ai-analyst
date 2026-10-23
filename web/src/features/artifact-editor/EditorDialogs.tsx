@@ -1,0 +1,162 @@
+import { Button, FileUpload, FormGroup, Label } from '@keboola/design'
+import { Upload } from '@keboola/design/icons'
+import { useState } from 'react'
+import { DialogShell } from '../../patterns/DialogShell'
+import { IMAGE_TYPES, prepareImage } from './images'
+
+const SAFE_LINK = /^(?:https?:|mailto:|tel:|\/|#)/i
+
+export function normalizeLink(raw: string): string | null {
+  const value = raw.trim()
+  if (!value) return null
+  const withScheme =
+    /^[a-z][a-z0-9+.-]*:/i.test(value) || /^[/#]/.test(value) ? value : `https://${value}`
+  return SAFE_LINK.test(withScheme) ? withScheme : null
+}
+
+export function LinkDialog({
+  initial,
+  onApply,
+  onRemove,
+  onClose,
+}: {
+  initial: string
+  onApply: (href: string) => void
+  onRemove: () => void
+  onClose: () => void
+}) {
+  const [value, setValue] = useState(initial)
+  const [error, setError] = useState<string | undefined>()
+  const apply = () => {
+    const href = normalizeLink(value)
+    if (!href) {
+      setError('Enter a web address that starts with http, https, mailto or tel.')
+      return
+    }
+    onApply(href)
+  }
+  return (
+    <DialogShell
+      open
+      title="Link"
+      onDismiss={onClose}
+      initialFocusId="editor-link-url"
+      error={error}
+      actions={
+        <>
+          <Button type="button" variant="invisible" onClick={onClose}>
+            Cancel
+          </Button>
+          {initial && (
+            <Button type="button" variant="secondary" onClick={onRemove}>
+              Remove link
+            </Button>
+          )}
+          <Button type="button" variant="primary" onClick={apply}>
+            Apply
+          </Button>
+        </>
+      }
+    >
+      <FormGroup>
+        <Label htmlFor="editor-link-url">Web address</Label>
+        <FormGroup.TextInput
+          id="editor-link-url"
+          value={value}
+          placeholder="https://example.com"
+          autoComplete="off"
+          onValueChange={(next) => {
+            setValue(next)
+            setError(undefined)
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              event.preventDefault()
+              apply()
+            }
+          }}
+        />
+      </FormGroup>
+    </DialogShell>
+  )
+}
+
+export function ImageDialog({
+  onInsert,
+  onClose,
+}: {
+  onInsert: (image: { src: string; alt: string }) => void
+  onClose: () => void
+}) {
+  const [file, setFile] = useState<File | null>(null)
+  const [alt, setAlt] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | undefined>()
+  const insert = async () => {
+    if (!file) {
+      setError('Choose an image first.')
+      return
+    }
+    setBusy(true)
+    const prepared = await prepareImage(file)
+    setBusy(false)
+    if ('error' in prepared) {
+      setError(prepared.error)
+      return
+    }
+    onInsert({ src: prepared.src, alt: alt.trim() || prepared.alt })
+  }
+  return (
+    <DialogShell
+      open
+      title="Add an image"
+      body="The image is saved inside the document. Large images are shrunk."
+      onDismiss={onClose}
+      error={error}
+      actions={
+        <>
+          <Button type="button" variant="invisible" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="button" variant="primary" disabled={busy} onClick={() => void insert()}>
+            {busy ? 'Adding…' : 'Add image'}
+          </Button>
+        </>
+      }
+    >
+      <FormGroup>
+        <Label htmlFor="editor-image-file">Image</Label>
+        <FileUpload
+          accept={Object.fromEntries(IMAGE_TYPES.map((type) => [type, []]))}
+          multiple={false}
+          maxFiles={1}
+          onFilesChange={(files) => {
+            setFile(files[0] ?? null)
+            setError(undefined)
+          }}
+          onFilesRejected={() => {
+            setFile(null)
+            setError('Only PNG, JPEG, GIF and WebP images can be added.')
+          }}
+        >
+          <FileUpload.DropZone inputId="editor-image-file" aria-label="Image to add">
+            <Upload aria-hidden className="tw:size-8 tw:text-muted-foreground" />
+            <p className="tw:m-0 tw:text-sm">
+              <strong>Drop an image here</strong> or click to choose
+            </p>
+          </FileUpload.DropZone>
+          <FileUpload.FileList files={file ? [file] : []} onRemove={() => setFile(null)} />
+        </FileUpload>
+      </FormGroup>
+      <FormGroup>
+        <Label htmlFor="editor-image-alt">Description for people who cannot see it</Label>
+        <FormGroup.TextInput
+          id="editor-image-alt"
+          value={alt}
+          autoComplete="off"
+          onValueChange={setAlt}
+        />
+      </FormGroup>
+    </DialogShell>
+  )
+}

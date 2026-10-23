@@ -97,6 +97,21 @@ class TestThePage:
             assert resp.status_code == 302, path
             assert resp.headers["location"] == "/", path
 
+    def test_the_new_look_answers_with_the_off_page(self, web_client, admin_cookie, monkeypatch):
+        import dataclasses
+
+        import app.web.router as wr
+        from app.web import feature_off as off_module
+
+        monkeypatch.setattr(wr, "get_agent_profiles_enabled", lambda: False)
+        monkeypatch.setattr(wr, "look_next", lambda request: True)
+        feature = dataclasses.replace(off_module.FEATURES["agent_profiles"], switched_on=lambda: False)
+        monkeypatch.setitem(off_module.FEATURES, "agent_profiles", feature)
+        resp = web_client.get("/agents/build", cookies=admin_cookie, follow_redirects=False)
+        assert resp.status_code == 404
+        href = off_module.setting_href(feature)
+        assert href and href in resp.text
+
 
 class TestTheAssembly:
     """`app.services.agent_activity.owner_schedules` — shared with the API."""

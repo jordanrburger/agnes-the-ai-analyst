@@ -229,6 +229,12 @@ def _gate_semantic_annotations() -> bool:
     return annotations_enabled()
 
 
+def _gate_home_dashboard() -> bool:
+    from app.instance_config import get_home_dashboard_enabled
+
+    return get_home_dashboard_enabled()
+
+
 def _gate_company_decisions() -> bool:
     from app.web.router import _company_decisions_available
 
@@ -266,6 +272,7 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "company_decisions": _gate_company_decisions,
     "product_events": _gate_product_events,
     "knowledge_repository": _gate_knowledge_repository,
+    "home_dashboard": _gate_home_dashboard,
 }
 
 
@@ -384,6 +391,7 @@ GATED_PATHS: dict[str, str] = {
     "/features/whats-new": "agnes_features",
     "/metric-catalog": "metric_governance",
     "/inbox": "notifications",
+    "/dashboard": "home_dashboard",
     "/memory/items": "corporate_memory_v2",
     "/channels/new": "chat_channels",
 }

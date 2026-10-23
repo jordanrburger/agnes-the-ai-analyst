@@ -1,0 +1,259 @@
+from __future__ import annotations
+
+from unittest.mock import AsyncMock, patch
+from zoneinfo import ZoneInfo
+
+import pytest
+from fastapi import HTTPException
+
+from app.api import home_day
+from app.api.home_day import parse_issues, parse_meetings
+from connectors.mcp.client import ToolCallResult
+
+pytest.importorskip("mcp", reason="mcp SDK not installed")
+
+
+def _auth(token: str) -> dict:
+    return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture
+def home_on(monkeypatch):
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(switches, "switch_value", lambda name: name == "home_dashboard" or real(name))
+    home_day._cache._data.clear()
+
+
+@pytest.fixture
+def client(seeded_app, home_on):
+    return seeded_app["client"], _auth(seeded_app["analyst_token"])
+
+
+@pytest.fixture
+def connected(monkeypatch):
+    source = {"id": "cal", "name": "Google Calendar"}
+    monkeypatch.setattr(home_day, "_source_for", lambda user, kind: (source, "connected"))
+    monkeypatch.setattr(home_day, "_tool_for", lambda src, kind: {"tool_id": f"cal.{home_day.TOOL[kind]}"})
+    import app.api.mcp_policy as policy
+
+    monkeypatch.setattr(policy, "user_may_use_tool", lambda tool, user_id: True)
+
+
+def _event(**over):
+    return {
+        "id": "e1",
+        "summary": "Agnes Sync",
+        "status": "confirmed",
+        "eventType": "DEFAULT",
+        "htmlLink": "https://calendar.example.com/e1",
+        "conferenceUrl": "https://meet.example.com/abc",
+        "organizer": {"displayName": "Petr"},
+        "start": {"dateTime": "2026-10-23T09:30:00+02:00"},
+        "end": {"dateTime": "2026-10-23T10:30:00+02:00"},
+        "attendees": [
+            {"email": "me@example.com", "self": True, "responseStatus": "accepted"},
+            {"email": "a@example.com"},
+            {"email": "b@example.com"},
+        ],
+        **over,
+    }
+
+
+def test_meetings_keep_what_you_attend_in_start_order():
+    data = {
+        "events": [
+            _event(id="late", start={"dateTime": "2026-10-23T15:00:00+02:00"}),
+            _event(id="early"),
+            _event(id="declined", attendees=[{"self": True, "responseStatus": "declined"}]),
+            _event(id="cancelled", status="cancelled"),
+            _event(id="where", eventType="WORKING_LOCATION"),
+            _event(id="allday", start={"date": "2026-10-23"}, end={"date": "2026-10-24"}),
+        ]
+    }
+    items = parse_meetings(data, ZoneInfo("America/Los_Angeles"))
+    assert [i.id for i in items] == ["allday", "early", "late"]
+    early = items[1]
+    assert early.join_url == "https://meet.example.com/abc"
+    assert early.url == "https://calendar.example.com/e1"
+    assert early.context == "3 people · Petr"
+    assert items[0].all_day is True
+    assert items[0].start == "2026-10-23T00:00:00-07:00" and items[0].end == "2026-10-24T00:00:00-07:00"
+    assert items[0].join_url is None
+
+
+def test_meetings_keep_only_web_links_and_any_event_type_casing():
+    items = parse_meetings(
+        {
+            "events": [
+                _event(id="ooo", eventType="outOfOffice"),
+                _event(
+                    id="x",
+                    htmlLink="javascript:alert(1)",
+                    conferenceUrl=None,
+                    conferenceData={"videoEntryPoint": {"uri": "https://meet.example.com/v"}},
+                ),
+            ]
+        }
+    )
+    assert [(i.id, i.url, i.join_url) for i in items] == [("x", None, "https://meet.example.com/v")]
+
+
+def test_issues_keep_open_ones_due_first():
+    data = {
+        "issues": [
+            {"id": "T-1", "title": "Later", "statusType": "unstarted", "status": "Todo", "priority": 3},
+            {"id": "T-2", "title": "Done", "statusType": "completed"},
+            {"id": "T-3", "title": "Due", "statusType": "started", "status": "In Progress", "dueDate": "2026-10-24"},
+            {"id": "T-4", "title": "Urgent", "statusType": "backlog", "priority": 1, "project": {"name": "Home"}},
+        ]
+    }
+    items = parse_issues(data)
+    assert [i.id for i in items] == ["T-3", "T-4", "T-1"]
+    assert items[0].status == "in_progress" and items[0].due == "2026-10-24"
+    assert items[1].project == "Home" and items[1].status == "todo"
+    assert items[2].context == "T-1"
+
+
+def test_garbage_shapes_give_empty_lists():
+    assert parse_meetings(None) == [] and parse_meetings({"events": "x"}) == []
+    assert parse_issues([1, "a", None]) == []
+
+
+def test_not_connected_when_no_source(client):
+    c, h = client
+    r = c.get("/api/me/home/day/meetings", headers=h)
+    assert r.status_code == 200 and r.json() == {
+        "state": "not_connected",
+        "items": [],
+        "message": None,
+        "more_url": None,
+    }
+
+
+def test_reads_through_passthrough_with_todays_window(client, connected):
+    c, h = client
+    call = AsyncMock(return_value=ToolCallResult(text="", data={"events": [_event()]}, is_error=False))
+    with patch("app.api.mcp_passthrough.invoke_passthrough_tool", new=call):
+        r = c.get("/api/me/home/day/meetings?tz=Europe/Prague", headers=h)
+        assert r.status_code == 200, r.text
+        assert r.json()["state"] == "ready" and r.json()["items"][0]["title"] == "Agnes Sync"
+        c.get("/api/me/home/day/meetings?tz=Europe/Prague", headers=h)
+    assert call.await_count == 1
+    tool_id, body = call.await_args.args[:2]
+    assert tool_id == "cal.list_events"
+    assert r.json()["more_url"].startswith("https://calendar.google.com/")
+    assert body.arguments["timeZone"] == "Europe/Prague"
+    assert body.arguments["startTime"].endswith("T00:00:00") and "Z" not in body.arguments["endTime"]
+
+
+def test_tasks_ask_linear_for_my_issues(client, connected):
+    c, h = client
+    call = AsyncMock(return_value=ToolCallResult(text="", data={"issues": []}, is_error=False))
+    with patch("app.api.mcp_passthrough.invoke_passthrough_tool", new=call):
+        assert c.get("/api/me/home/day/tasks", headers=h).json()["state"] == "ready"
+    assert call.await_args.args[1].arguments["assignee"] == "me"
+
+
+@pytest.mark.parametrize(
+    "outcome,state",
+    [
+        pytest.param(HTTPException(status_code=403, detail="sign in"), "expired", id="sign-in-refused"),
+        pytest.param(HTTPException(status_code=404, detail="gone"), "unavailable", id="tool-gone"),
+        pytest.param(ToolCallResult(text="You have three issues", data=None, is_error=False), "error", id="not-json"),
+        pytest.param(HTTPException(status_code=502, detail="boom"), "error", id="upstream-down"),
+        pytest.param(ToolCallResult(text="not enrolled", data=None, is_error=True), "error", id="tool-error"),
+    ],
+)
+def test_failures_become_states(client, connected, outcome, state):
+    c, h = client
+    call = AsyncMock(side_effect=outcome) if isinstance(outcome, Exception) else AsyncMock(return_value=outcome)
+    with patch("app.api.mcp_passthrough.invoke_passthrough_tool", new=call):
+        body = c.get("/api/me/home/day/meetings?fresh=true", headers=h).json()
+    assert body["state"] == state and body["items"] == []
+    if state == "error":
+        assert body["message"] == "Google Calendar couldn’t be read right now."
+        assert "not enrolled" not in body["message"]
+
+
+def test_unknown_time_zone_is_refused(client):
+    c, h = client
+    assert c.get("/api/me/home/day/meetings?tz=Mars/Olympus", headers=h).status_code == 422
+
+
+def test_tasks_follow_pages_and_ask_for_issue_keys(client, connected):
+    c, h = client
+    pages = [
+        ToolCallResult(
+            text="", data={"issues": [{"id": "T-1", "title": "A"}], "hasNextPage": True, "cursor": "c1"}, is_error=False
+        ),
+        ToolCallResult(text="", data={"issues": [{"id": "T-2", "title": "B"}], "hasNextPage": False}, is_error=False),
+    ]
+    call = AsyncMock(side_effect=pages)
+    with patch("app.api.mcp_passthrough.invoke_passthrough_tool", new=call):
+        body = c.get("/api/me/home/day/tasks", headers=h).json()
+    assert [i["id"] for i in body["items"]] == ["T-1", "T-2"]
+    first, second = (args.args[1].arguments for args in call.await_args_list)
+    assert "identifier" in first["fields"] and "cursor" not in first and second["cursor"] == "c1"
+
+
+def test_no_time_zone_means_utc_explicitly(client, connected):
+    c, h = client
+    call = AsyncMock(return_value=ToolCallResult(text="", data={"events": []}, is_error=False))
+    with patch("app.api.mcp_passthrough.invoke_passthrough_tool", new=call):
+        c.get("/api/me/home/day/meetings", headers=h)
+    assert call.await_args.args[1].arguments["timeZone"] == "UTC"
+
+
+def test_lost_access_is_not_served_from_cache(client, connected, monkeypatch):
+    c, h = client
+    call = AsyncMock(return_value=ToolCallResult(text="", data={"events": [_event()]}, is_error=False))
+    with patch("app.api.mcp_passthrough.invoke_passthrough_tool", new=call):
+        assert c.get("/api/me/home/day/meetings", headers=h).json()["state"] == "ready"
+        import app.api.mcp_policy as policy
+
+        monkeypatch.setattr(policy, "user_may_use_tool", lambda tool, user_id: False)
+        body = c.get("/api/me/home/day/meetings", headers=h).json()
+    assert body["state"] == "unavailable" and body["items"] == []
+
+
+def test_off_when_home_dashboard_is_off(seeded_app):
+    r = seeded_app["client"].get("/api/me/home/day/tasks", headers=_auth(seeded_app["analyst_token"]))
+    assert r.status_code == 404
+
+
+def test_real_gates_refuse_a_tool_the_caller_was_not_granted(client, monkeypatch):
+    from src.db import get_system_db
+    from src.repositories.mcp_sources import MCPSourceRepository
+    from src.repositories.tool_registry import PASSTHROUGH, ToolRegistryRepository
+
+    conn = get_system_db()
+    MCPSourceRepository(conn).upsert(id="cal", name="calendar", transport="stdio", command="/bin/true", args=[])
+    ToolRegistryRepository(conn).upsert(
+        tool_id="calendar.list_events",
+        source_id="cal",
+        original_name="list_events",
+        exposed_name="list_events",
+        mode=PASSTHROUGH,
+    )
+    ToolRegistryRepository(conn).add_grant("calendar.list_events", "nobody-group")
+    conn.close()
+    from src.repositories import mcp_sources_repo
+
+    monkeypatch.setattr(home_day, "_source_for", lambda user, kind: (mcp_sources_repo().get("cal"), "connected"))
+    upstream = AsyncMock()
+    with patch("app.api.mcp_passthrough.call_tool_async", new=upstream):
+        c, h = client
+        assert c.get("/api/me/home/day/meetings", headers=h).json()["state"] == "unavailable"
+    upstream.assert_not_awaited()
+
+
+def test_failures_still_link_to_the_tool(client, connected):
+    c, h = client
+    call = AsyncMock(side_effect=HTTPException(status_code=502, detail="boom"))
+    with patch("app.api.mcp_passthrough.invoke_passthrough_tool", new=call):
+        assert c.get("/api/me/home/day/tasks", headers=h).json()["more_url"] == "https://linear.app"
+        assert (
+            c.get("/api/me/home/day/meetings", headers=h).json()["more_url"].startswith("https://calendar.google.com/")
+        )

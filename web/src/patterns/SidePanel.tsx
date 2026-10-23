@@ -295,7 +295,7 @@ function SheetPanel({
         }}
         onEscapeKeyDown={(event) => lockEscape && event.preventDefault()}
         onOpenAutoFocus={(event) => {
-          if (!tabs) return
+          if (!tabs && !bar) return
           event.preventDefault()
           ;(event.currentTarget as HTMLElement | null)?.focus()
         }}

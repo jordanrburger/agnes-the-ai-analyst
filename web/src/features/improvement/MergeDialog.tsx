@@ -63,7 +63,6 @@ export function MergeDialog({ proposal, targets, busy, onCancel, onMerge }: Merg
             <Label htmlFor="imp-merge-into">Merge into</Label>
             <Select
               id="imp-merge-into"
-              sizing="medium"
               items={targets.map((t) => ({ value: t.id, label: t.title || t.statement }))}
               value={keep.id}
               onValueChange={(value) => choose(String(value))}

@@ -154,7 +154,6 @@ function CreateTokenDialog({
         <Label>Expires in</Label>
         <Select
           aria-label="Expires in"
-          sizing="medium"
           items={EXPIRY_ITEMS}
           value={days}
           onValueChange={(value) => setDays(String(value))}

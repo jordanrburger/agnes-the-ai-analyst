@@ -214,7 +214,6 @@ export function EditTemplateDialog({
             <Select
               id={id('tone')}
               aria-label="Tone"
-              sizing="medium"
               items={toneItems}
               value={draft.tone || NO_TONE}
               onValueChange={(tone) => set({ tone: tone === NO_TONE ? '' : tone })}
@@ -225,7 +224,6 @@ export function EditTemplateDialog({
           <Select
             id={id('category')}
             aria-label="Category"
-            sizing="medium"
             items={[
               { value: NO_CATEGORY, label: 'No category' },
               ...categories.map((c) => ({ value: c, label: c })),

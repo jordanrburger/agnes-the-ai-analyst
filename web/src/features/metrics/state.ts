@@ -1,4 +1,5 @@
 import type { ExclusiveFacet } from '../../patterns'
+import type { StatusTone } from '../../patterns/statusWords'
 import type { ApprovalBlock, ApprovalFinding, ApprovalPreview, ContractFields } from './types'
 
 export const OWNER_FACET: ExclusiveFacet = {
@@ -77,13 +78,11 @@ export function ageLabel(seconds: number | null | undefined): string {
   return AGE_PRESETS.find((p) => p.value === seconds)?.label ?? `${seconds} s`
 }
 
-export type StateTone = 'green' | 'amber-inverse' | 'gray-inverse' | 'red'
-
-export function stateBadge(state: string): { label: string; color: StateTone } {
-  if (state === 'approved') return { label: 'Approved', color: 'green' }
-  if (state === 'lapsed') return { label: 'Lapsed', color: 'amber-inverse' }
-  if (state === 'unavailable') return { label: 'Unavailable', color: 'red' }
-  return { label: 'Not approved', color: 'gray-inverse' }
+export function approvalStatus(state: string): { tone: StatusTone; label: string } {
+  if (state === 'approved') return { tone: 'ready', label: 'Approved' }
+  if (state === 'lapsed') return { tone: 'needs-you', label: 'Lapsed' }
+  if (state === 'unavailable') return { tone: 'unavailable', label: 'Unavailable' }
+  return { tone: 'draft', label: 'Not approved' }
 }
 
 export function approverLabel(block: ApprovalBlock): string {

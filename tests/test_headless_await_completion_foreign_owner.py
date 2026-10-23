@@ -113,3 +113,24 @@ def test_an_interrupted_foreign_turn_is_a_failure_not_an_answer(monkeypatch):
     assert out["answer"] is None
     assert out["timed_out"] is False
     assert out["error"] == {"kind": "interrupted", "message": "human_input_timeout"}
+
+
+def test_a_failed_foreign_turn_reports_its_own_error_kind(monkeypatch):
+    _route(monkeypatch, ["gw-other"])
+    failed = SimpleNamespace(
+        role="assistant",
+        content="",
+        tool_calls=[
+            {
+                "interrupted": True,
+                "reason": "turn_failed",
+                "error_kind": "budget_exhausted",
+                "error_message": "Daily AI budget reached.",
+            }
+        ],
+    )
+    mgr = _Manager(_Repo("t2", [{"t2": failed}]))
+    out = asyncio.run(headless.await_completion(mgr, chat_id="c1", timeout_s=5, agent_id="a", owner_user_id="u"))
+    assert mgr.attached == 0
+    assert out["answer"] is None
+    assert out["error"] == {"kind": "budget_exhausted", "message": "Daily AI budget reached."}

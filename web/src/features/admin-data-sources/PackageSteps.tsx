@@ -117,7 +117,6 @@ export function BundleBody({
             <Label htmlFor="ds-bundle-existing">Or put every table into an existing package</Label>
             <Select
               id="ds-bundle-existing"
-              sizing="medium"
               placeholder="Choose a package"
               items={existing.map((p) => ({ value: p.id, label: p.name }))}
               value={existingChoice}

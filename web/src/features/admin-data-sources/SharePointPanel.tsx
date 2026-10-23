@@ -86,7 +86,6 @@ function ConnectBody({
           <Label htmlFor="sp-existing">Continue an existing connection</Label>
           <Select
             id="sp-existing"
-            sizing="medium"
             items={[
               { value: NEW_CONNECTION, label: 'Connect a new tenant' },
               ...existing.map((c) => ({ value: c.id, label: c.name })),
@@ -137,7 +136,6 @@ function ConnectBody({
             <Label htmlFor="sp-credential">Credential</Label>
             <Select
               id="sp-credential"
-              sizing="medium"
               items={SP_CREDENTIALS.map((c) => ({ value: c.value, label: c.label }))}
               value={form.credential}
               onValueChange={(value) =>

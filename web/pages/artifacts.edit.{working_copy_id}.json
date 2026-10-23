@@ -1,0 +1,16 @@
+{
+  "path": "/artifacts/edit/{working_copy_id}",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Edit document",
+    "chrome": "app",
+    "guard": "artifact_web_editor",
+    "admin": false,
+    "legacy": false,
+    "entity": "working_copy",
+    "app_screen": true
+  }
+}

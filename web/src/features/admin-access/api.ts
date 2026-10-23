@@ -17,10 +17,27 @@ export type UsersSummary = components['schemas']['UsersSummaryResponse']
 export const OVERVIEW_KEY = ['admin-access-overview'] as const
 export const MEMBERS_KEY = ['admin-access-members'] as const
 export const SUPER_ADMINS_KEY = ['admin-access-super-admins'] as const
+const OWNER_LOOKUP_CAP = 50
 
 export function accessApi(api: ApiClient) {
   return {
     overview: (): Promise<AccessOverview> => unwrap(api.GET('/api/admin/access-overview')),
+    peopleNames: async (owners: readonly string[]): Promise<Map<string, string>> => {
+      const names = new Map<string, string>()
+      const remember = (users: { email: string; name?: string | null }[]) => {
+        for (const u of users) if (u.email && u.name) names.set(u.email.toLowerCase(), u.name)
+      }
+      if (owners.length === 0) return names
+      remember(await unwrap(api.GET('/api/users', { params: { query: { limit: 1000 } } })))
+      const missing = owners.filter((o) => !names.has(o)).slice(0, OWNER_LOOKUP_CAP)
+      const found = await Promise.allSettled(
+        missing.map((email) =>
+          unwrap(api.GET('/api/users', { params: { query: { search: email, limit: 5 } } })),
+        ),
+      )
+      for (const result of found) if (result.status === 'fulfilled') remember(result.value)
+      return names
+    },
     changeTier: (grant_id: string, requirement: GrantTier) =>
       unwrap(
         api.PUT('/api/admin/grants/{grant_id}', {

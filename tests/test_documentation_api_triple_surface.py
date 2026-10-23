@@ -1481,8 +1481,7 @@ _EXEMPT: dict[str, str] = {
         "page chrome, so a CLI or MCP caller reads `agnes library list` / `library_list` instead"
     ),
     "/api/library/folders/{collection_id}/files": (
-        "the Library page's lazy folder peek, a UI-only projection of `agnes collections show` / "
-        "`collection_get` rows"
+        "the Library page's lazy folder peek, a UI-only projection of `agnes collections show` / `collection_get` rows"
     ),
     "/api/library/facets/{facet}": (
         "the Library page's facet typeahead, a typed alias of the HTML page's own endpoint with no "
@@ -2343,6 +2342,13 @@ _EXEMPT: dict[str, str] = {
         "registering the number the phone channel trusts as the caller is an "
         "identity binding, session-only"
     ),
+    "/api/me/home/day/{kind}": "presentation feed for the Home Today and Tasks cards (filtered, sorted and capped for that layout, like the other Home endpoints) - the underlying data is already MCP-exposed as the list_events and list_issues passthrough rows, which agents and CLI query directly with their own filters",
+    "/api/me/home/layout": "caller's own saved Home arrangement, synced across their devices - a web-only preference of the Home page, not data an agent reads or changes",
+    "/api/me/home/pins": "caller's own Home layout (pinned tiles) - a web-only arrangement of the Home page, not data an agent reads or changes",
+    "/api/me/home/pins/from-query": "pins a chat answer's single number to the caller's own Home from the chat page's Pin to Home action - a person-only, web-only gesture; agents and CLI publish artifacts through the artifact tools instead",
+    "/api/me/home/pins/order": "reorders the caller's own pinned Home tiles - drag-and-drop on the Home page only",
+    "/api/me/home/pins/{pin_id}": "removes one of the caller's own pinned Home tiles - Home page only",
+    "/api/me/home/tile-candidates": "lists what the caller can pin to their Home - feeds the Home customise picker only",
     "/api/me/preferences/language": (
         "caller's own preferred language for the phone-number verification "
         "call and voice calls - profile page only; a personal setting of the "
@@ -2996,6 +3002,11 @@ _EXEMPT: dict[str, str] = {
     # over many runs at once — exempt for the same reason, and more so: one
     # call would silence every notice the owner has.
     "/api/v1/agent-runs/attention/acknowledge": _AGENT_RUN_ACK_REASON,
+    "/api/v1/agent-runs/recent": (
+        "the Agents page's 'Today' digest, a web summary of runs the person can already read run by run with "
+        "`agnes agent runs` and the `agent_runs`/`agent_attention` MCP tools; a second CLI and MCP door onto "
+        "the same rows would add no capability"
+    ),
     "/api/v1/sessions/{session_id}": _AGENT_SESSION_REASON,
     "/api/v1/sessions/{session_id}/messages": _AGENT_SESSION_REASON,
     "/api/v1/sessions/{session_id}/cancel": _AGENT_SESSION_REASON,
@@ -4077,6 +4088,14 @@ _EXEMPT: dict[str, str] = {
         "maintenance op, mirrors the run-audit-prune exemption; no analyst "
         "CLI/MCP analogue"
     ),
+    "/api/v1/agents/avatar-looks": (
+        "presentation read model for the glass-bot avatar the web UI draws next to an agent; "
+        "behind a rollout switch, no agent-reachable data, so no CLI/MCP surface"
+    ),
+    "/api/v1/agents/{agent_id}/avatar": (
+        "owner's presentation choice (colour and accessory of the avatar the web UI draws) "
+        "behind a rollout switch; nothing an agent or script needs, so no CLI/MCP surface"
+    ),
     "/api/v1/agents/index": (
         "read model for the /agents web page — the caller's own and shared agents "
         "that `agnes agent list` and the agent_list MCP tool already read through "
@@ -4088,6 +4107,12 @@ _EXEMPT: dict[str, str] = {
         "the rail and `agnes chat sessions` already read through /api/chat/sessions, "
         "with the page's filter tallies; no new agent-reachable data, so no "
         "separate CLI/MCP surface"
+    ),
+    "/api/chat/landing": (
+        "read model for the web chat's empty state — the setup notice, reach "
+        "and starter questions the /chat page already renders for the caller; "
+        "the analyst-facing questions are served by /api/chat/suggestions and "
+        "the chat_suggestions MCP tool, so no separate CLI/MCP surface"
     ),
     "/api/chat/journey": (
         "chat-driven onboarding backend foundation — internal state read/write "
@@ -4418,6 +4443,32 @@ _EXEMPT: dict[str, str] = {
         "Refused to agent principals by design; a CLI or MCP caller reads a version "
         "through artifact show / the reader host with its own credentials, so there is "
         "nothing to wrap"
+    ),
+    "/api/artifacts/working-copies": (
+        "web editor only: a private working copy is a browser draft saved as the person types, "
+        "lists, starts and reopens the drafts of the editor. Agents and scripts publish a new version with artifact_update, which already takes the "
+        "Markdown and a base version, so there is nothing for a CLI or MCP tool to wrap"
+    ),
+    "/api/artifacts/working-copies/{working_copy_id}": (
+        "web editor only: a private working copy is a browser draft saved as the person types, "
+        "reads, autosaves with a revision check and deletes one draft. Agents and scripts publish a new version with artifact_update, which already takes the "
+        "Markdown and a base version, so there is nothing for a CLI or MCP tool to wrap"
+    ),
+    "/api/artifacts/working-copies/{working_copy_id}/publish": (
+        "web editor only: a private working copy is a browser draft saved as the person types, "
+        "publishes one saved revision of that draft, retry-safe through a publish token. Agents and scripts publish a new version with artifact_update, which already takes the "
+        "Markdown and a base version, so there is nothing for a CLI or MCP tool to wrap"
+    ),
+    "/api/artifacts/working-copies/{working_copy_id}/rebase": (
+        "web editor only: a private working copy is a browser draft saved as the person types, "
+        "moves one draft onto the artifact's newest version when a newer one was published meanwhile, optionally replacing its text, "
+        "so the editor's conflict choices can publish it on top. Agents and scripts publish a new version with artifact_update, which already takes the "
+        "Markdown and a base version, so there is nothing for a CLI or MCP tool to wrap"
+    ),
+    "/api/artifacts/working-copies/{working_copy_id}/preview-code": (
+        "web editor only: a private working copy is a browser draft saved as the person types, "
+        "mints the single-use code that lets the reader host render one saved revision in the editor's preview frame. Agents and scripts publish a new version with artifact_update, which already takes the "
+        "Markdown and a base version, so there is nothing for a CLI or MCP tool to wrap"
     ),
     "/api/artifacts/by-share/{share_id}": (
         "link resolution, not a feature of its own: every `agnes artifact ...` command and every "

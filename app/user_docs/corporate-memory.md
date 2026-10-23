@@ -28,7 +28,7 @@ Corporate memory is off unless your admin has turned it on. While it is off, no 
 
 ## Browsing a memory domain
 
-Open [Memory](/memory) and choose a domain. The domain page lists the memory items in that domain that reach you, leaving out any you dismissed (an admin sees all of them, unless they paused admin mode on their profile), each with its title, its text and its revision number. It also has an **Ask {{ brand }}** button that opens a chat about the domain.
+Open [Memory](/memory) and choose a domain: its details open beside the list, and **Open** there shows the domain page. The domain page lists the memory items in that domain that reach you, leaving out any you dismissed (an admin sees all of them, unless they paused admin mode on their profile), each with its title, its text and its revision number. It also has an **Ask {{ brand }}** button that opens a chat about the domain.
 
 ## What the agent is given
 

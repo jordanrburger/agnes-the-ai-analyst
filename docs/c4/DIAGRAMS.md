@@ -1632,13 +1632,13 @@ flowchart LR
   e_apiArtifacts -->|"Uploads design-system bundle versions; probes the store [in-process]"| e_apiArtifactsBlobStore
   e_apiArtifacts -->|"Reads data manifests and snapshots; queues a shared refresh [in-process]"| e_apiArtifactsLiveData
   e_apiArtifacts -->|"Suggests a summary on request, sends the telemetry test batch, reads and…"| e_wkArtifactsJobs
-  e_apiArtifacts -->|"One-time reader embed codes and per-user rate windows [Redis]"| e_coordination
+  e_apiArtifacts -->|"One-time reader embed and editor preview codes and per-user rate windows [Redis]"| e_coordination
   e_apiArtifacts -->|"Owner and admin checks under the Reader, Commenter and Editor role model…"| e_apiAccess
   e_apiArtifactsReader -->|"Audience, secrets and the design kit [in-process]"| e_apiArtifactsService
   e_apiArtifactsReader -->|"Serves live data and queues a refresh [in-process]"| e_apiArtifactsLiveData
   e_apiArtifactsReader -->|"Resolves the PAT a CLI or agent reader presents; checks PAT expiry and session…"| e_apiPatResolver
   e_apiArtifactsReader -->|"Streams head documents [S3]"| e_objectStore
-  e_apiArtifactsReader -->|"Reader-session end markers and view-as epochs [Redis]"| e_coordination
+  e_apiArtifactsReader -->|"Reader-session end markers, view-as epochs and the spending of embed and…"| e_coordination
   e_apiArtifactsReader -->|"Artifacts, comments, shares and reader sessions [SQL]"| e_appState
   e_apiArtifactsReader -->|"A reader's browser loads a design system's font stylesheet from an allowlisted…"| e_googleFonts
   e_apiArtifactsReader -->|"Records product events [in-process]"| e_apiProductEvents

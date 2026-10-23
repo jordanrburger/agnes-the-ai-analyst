@@ -21,16 +21,21 @@ into it. For a document people read and comment on, an
 
 An app's name can be up to 100 characters and cannot be empty; its description can be up to 500 characters. The slugs `detail` and `git` are reserved.
 
-The description can use Markdown (bold, italics, links, lists); headings show as bold text, images are not shown, and the Apps page cards show the text without formatting.
+The description can use Markdown (bold, italics, links, lists); headings show as bold text, images are not shown, and cards in the list show the text without formatting.
 
-A good description is how people and agents find an app: search on the Apps page, or
-ask your agent, which searches names and descriptions. The Apps page has tabs for **Hosted** apps, which {{ brand }} runs, and **Linked** apps, which only point to somewhere else, and each card carries a small Hosted or Linked mark. An app's card shows a picture drawn from its name; its owner can replace it with a
-cover image under **Cover image** on the app's page. Click a card to see a summary
-of the app in a side panel, and its owner can open **Settings** from there for logs,
-deployments and secrets. Open [Apps](/apps) to find the apps you own and the ones shared with you. The
-[Library](/library) lists them next to your other resources. Opening an app's row
-shows its detail page, where you open the app and, as its
-owner, deploy, stop it, read its logs and change who can see it.
+A good description is how people and agents find an app: search in
+[Artifacts](/apps), or ask your agent, which searches names and
+descriptions. Apps live in [Artifacts](/apps) next to your pages:
+choose **Filter → Kind → App** to see only apps, the ones you own and the ones
+shared with you. **Filter → Hosting** separates **Hosted** apps, which {{ brand }} runs,
+from **Linked** apps, which only point to somewhere else. An app's card shows a picture drawn from its name; its owner
+can replace it with a cover image under **Cover image** on the app's page.
+Clicking a running app opens it in a new tab. An app that isn't published yet,
+has failed or is stopped opens its detail page instead, and the row's **⋯**
+menu always reaches it (**Open settings** for owners, **Open details** for
+everyone else). On the detail page you open the app and, as its owner, deploy,
+stop it, read its logs and change who can see it. If Artifacts is turned off
+on your instance, apps have their own [Apps](/apps) page instead.
 
 ## Who can build one
 
@@ -69,7 +74,7 @@ further changes; the draft-then-publish loop is the same every time.
 
 You choose who can open an app: only you, specific groups, or everyone. As
 the owner, change it from the app's detail page (reached from its row in
-[Apps](/apps)), or ask {{ brand }} in chat.
+[Artifacts](/apps)), or ask {{ brand }} in chat.
 
 Decide how the app **reads data** before you share it widely:
 
@@ -304,7 +309,7 @@ are not opens, and the app itself is not told anything.
 The Usage section shows the number of opens, how many different people opened
 the app, when it was last opened, a day-by-day count and who opened it. Only
 the owner, collaborators and admins see these numbers, and the same two numbers appear on the
-app in the Apps list. {{ brand }} keeps one counter per app, day and person, not
+app in the Artifacts list (turn on the **Opens** column under **Display**). {{ brand }} keeps one counter per app, day and person, not
 a log of every visit, and deletes the counters with the app. Turning tracking
 off stops counting and keeps what was already counted. Tell the people who use
 your app that opens are recorded under their name while it is on.

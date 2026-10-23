@@ -489,7 +489,6 @@ function SummariesConnection({ api }: { api: ApiClient }) {
       note={
         <WriteControls>
           <Switch
-            size="small"
             checked={s.llm_enabled}
             disabled={busy || !!s.locked_by_env}
             aria-label="Write missing summaries automatically"

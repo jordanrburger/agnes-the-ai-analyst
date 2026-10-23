@@ -1,14 +1,5 @@
 import { useState } from 'react'
-import {
-  Badge,
-  Button,
-  Checkbox,
-  FormGroup,
-  Label,
-  TextInput,
-  Textarea,
-  ToggleGroup,
-} from '@keboola/design'
+import { Badge, Button, Checkbox, FormGroup, Label, TextInput, Textarea } from '@keboola/design'
 import { ListSearch, LongList, Note, StateView, matchesAllTerms } from '../../patterns'
 import { BuilderItem, BuilderSection } from '../../patterns/BuilderShell'
 import type { Group } from '../mcp-sources/types'
@@ -20,6 +11,7 @@ import {
   type BuilderTool,
   type McpDraft,
 } from './draft'
+import { Segmented } from '../../patterns/Segmented'
 
 const GROUPS = { one: 'group', other: 'groups' }
 const TOOLS = { one: 'tool', other: 'tools' }
@@ -77,7 +69,7 @@ function Choice({
   onChange: (value: string) => void
 }) {
   return (
-    <ToggleGroup
+    <Segmented
       type="single"
       size="small"
       aria-label={label}
@@ -88,11 +80,11 @@ function Choice({
       }}
     >
       {options.map((option) => (
-        <ToggleGroup.Item key={option.value} value={option.value}>
+        <Segmented.Item key={option.value} value={option.value}>
           {option.label}
-        </ToggleGroup.Item>
+        </Segmented.Item>
       ))}
-    </ToggleGroup>
+    </Segmented>
   )
 }
 
@@ -250,7 +242,7 @@ function AuthSection({
 }
 
 function toolBadge(tool: BuilderTool) {
-  if (tool.readOnly === false) return <Badge color="amber">writes</Badge>
+  if (tool.readOnly === false) return <Badge color="amber-inverse">writes</Badge>
   if (tool.readOnly == null) return <Badge color="gray-inverse">unmarked</Badge>
   return null
 }
