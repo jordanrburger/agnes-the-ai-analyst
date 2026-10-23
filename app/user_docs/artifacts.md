@@ -768,14 +768,18 @@ readership on; off by default), and when it was created or last edited. An artif
 several tags appears under each of them, and tags are ordered as in your
 **Tags** list, most used first. {{ brand }} remembers your display
 choices in this browser, and **Reset to default** brings back the usual view.
-**New artifact** opens a dialog to upload an HTML or Markdown file or paste
+**New page** opens a dialog to upload an HTML or Markdown file or paste
 Markdown, with who can open the link, a document type, a writing style and a
 design system. Publishing opens the new artifact. On the Systems tab,
 **New › New design system** creates a design system instead.
 
-**What can artifacts do?** (the ⓘ button) shows six situations, each with a
-prompt to copy and hand your assistant. When All I can see or My
-work is empty, the same situations show in full, with **New artifact**.
+**What can you make here?** (the ⓘ button) lists what you can ask for, under
+**Pages** (Report, Deck, Living page, Live dashboard) and **Apps** (Team tool,
+Form). Pointing at one shows a short animation of the result and the prompt;
+**Ask Agnes** opens a new chat with that prompt filled in, and the copy button
+copies it. Where Apps are off it's called **What can artifacts do?** and lists
+the pages only. When All I can see or My work is empty, the same choices show
+in full, with **New page**.
 **My watches**, above the list, opens your [watches page](/me/artifact-watches), where
 you choose where notifications go.
 

@@ -59,7 +59,7 @@
       "a": 1
     },
     "src/features/artifacts-filters/ArtifactExamples.tsx": {
-      "a": 8
+      "a": 6
     },
     "src/features/artifacts-filters/ArtifactsFiltersPage.tsx": {
       "a": 4
@@ -385,9 +385,7 @@
     "src/routes/admin/users.tsx": {
       "a": 3
     },
-    "src/routes/chats/index.tsx": {
-      "a": 1
-    },
+    "src/routes/chats/index.tsx": {},
     "src/routes/documentation/$slug.tsx": {
       "a": 3
     },

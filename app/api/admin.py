@@ -54,7 +54,11 @@ from connectors.snowflake.settings import (
     SF_TOKEN_ENV,
 )
 from src.audit_helpers import client_kind_from_user, log_safe
-from src.graph_read_bounds import LIBRARY_READ_TIMEOUT_S_DEFAULT
+from src.graph_read_bounds import (
+    LIBRARY_READ_TIMEOUT_S_DEFAULT,
+    LibraryReadTimeoutMisconfigured,
+    check_library_read_timeout_s,
+)
 from src.identifier_validation import (
     is_safe_identifier as _is_safe_identifier,
 )
@@ -1078,6 +1082,16 @@ def _validate_retention_section(sections: dict[str, dict[str, Any]]) -> None:
                 f"{_DAILY_BACKUPS_DAYS_MAX} (got {days}) — the newest daily backup is always kept"
             ),
         )
+
+
+def _validate_graph_section(sections: dict[str, dict[str, Any]]) -> None:
+    graph = sections.get("graph")
+    if not isinstance(graph, dict) or graph.get("library_read_timeout_s") is None:
+        return
+    try:
+        check_library_read_timeout_s(graph["library_read_timeout_s"])
+    except LibraryReadTimeoutMisconfigured as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
 
 
 def _validate_certified_queries_section(sections: dict[str, dict[str, Any]]) -> None:
@@ -6606,6 +6620,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "back. Takes effect on the next page load."
             ),
         },
+        "artifacts_apps_merged_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "artifacts_apps_merged_enabled", False),
+            "hint": (
+                "Apps listed inside Artifacts with Kind and Hosting filters; /apps opens that list "
+                "and the Apps sidebar row hides. OFF by default: Apps keeps its own page."
+            ),
+        },
         "agent_artifact_reach": {
             "kind": "bool",
             "default": _flag_default("features", "agent_artifact_reach", False),
@@ -9147,6 +9169,7 @@ def update_server_config(
     _validate_upload_section(request.sections)
 
     _validate_retention_section(request.sections)
+    _validate_graph_section(request.sections)
     _validate_certified_queries_section(request.sections)
 
     # session_analysis.interval: a duration the resolver can actually read.

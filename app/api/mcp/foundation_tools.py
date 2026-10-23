@@ -4578,6 +4578,7 @@ def register_foundation_tools(
         "edge_types": [{"type", "count"}]}``, both lists ordered by type.
         """
         from app.auth.access import require_graph_enabled
+        from src.graph_read_bounds import LibraryReadTimeoutMisconfigured
         from src.repositories import graph_repo
         from src.repositories.graph_pg import GraphQueryTimeout
 
@@ -4586,7 +4587,7 @@ def register_foundation_tools(
         try:
             counts = await asyncio.to_thread(graph_repo().count_visible_nodes_by_type, scope)
             edge_counts = await asyncio.to_thread(graph_repo().count_visible_edges_by_type, scope)
-        except GraphQueryTimeout as exc:
+        except (GraphQueryTimeout, LibraryReadTimeoutMisconfigured) as exc:
             raise ValueError(str(exc)) from None
         return {
             "types": [{"type": t, "count": n} for t, n in counts.items()],
@@ -4620,6 +4621,7 @@ def register_foundation_tools(
         """
         from app.api.graph import DEFAULT_FACET_TYPES
         from app.auth.access import require_graph_enabled
+        from src.graph_read_bounds import LibraryReadTimeoutMisconfigured
         from src.repositories import graph_repo
         from src.repositories.graph_pg import GraphQueryTimeout
 
@@ -4630,7 +4632,7 @@ def register_foundation_tools(
             facets = await _graph_marked(
                 headers_fn, scope, graph_repo().facet_values, types=wanted, limit_per_type=limit_per_type
             )
-        except GraphQueryTimeout as exc:
+        except (GraphQueryTimeout, LibraryReadTimeoutMisconfigured) as exc:
             raise ValueError(str(exc)) from None
         return {"facets": facets}
 

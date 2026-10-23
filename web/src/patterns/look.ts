@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react'
 
-const read = () =>
+export const lookIsNext = (): boolean =>
   typeof document !== 'undefined' && document.documentElement.dataset.look === 'next'
 
 function subscribe(notify: () => void) {
@@ -11,5 +11,5 @@ function subscribe(notify: () => void) {
 }
 
 export function useLookNext(): boolean {
-  return useSyncExternalStore(subscribe, read, () => false)
+  return useSyncExternalStore(subscribe, lookIsNext, () => false)
 }

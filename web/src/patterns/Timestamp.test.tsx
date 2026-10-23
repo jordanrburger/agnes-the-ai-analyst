@@ -60,3 +60,12 @@ describe('Timestamp', () => {
     })
   })
 })
+
+describe('Timestamp inside a row', () => {
+  it('keeps the exact time as a title without adding a tab stop', () => {
+    render(<Timestamp value="2026-10-21T09:00:00Z" mode="relative" focusable={false} />)
+    const time = document.querySelector('time')!
+    expect(time.getAttribute('tabindex')).toBeNull()
+    expect(time.getAttribute('title')).toBeTruthy()
+  })
+})

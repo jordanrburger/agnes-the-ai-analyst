@@ -40244,6 +40244,11 @@ export interface components {
             href: string;
             /** Id */
             id: string;
+            /**
+             * Last Message Preview
+             * @default
+             */
+            last_message_preview: string;
             /** Owned */
             owned: boolean;
             /** Pinned */
@@ -40311,6 +40316,8 @@ export interface components {
             agent_thread?: string | null;
             /** Agent Unresolved */
             agent_unresolved: boolean;
+            /** Answered */
+            answered?: boolean | null;
             /** Archived */
             archived: boolean;
             artifact_chat?: components["schemas"]["ArtifactChatState"] | null;
@@ -43022,6 +43029,8 @@ export interface components {
             opens_unique?: number | null;
             /** Owner Email */
             owner_email: string;
+            /** Owner Name */
+            owner_name?: string | null;
             /** Owner User Id */
             owner_user_id: string;
             /** Parent App Id */
@@ -43039,6 +43048,11 @@ export interface components {
             resources?: components["schemas"]["DataAppResources"] | null;
             /** Runtime Tag */
             runtime_tag?: string | null;
+            /**
+             * Sent To Me
+             * @default false
+             */
+            sent_to_me: boolean;
             /** Size */
             size?: string | null;
             /** Sleep Mode */
@@ -43254,6 +43268,8 @@ export interface components {
             opens_unique?: number | null;
             /** Owner Email */
             owner_email: string;
+            /** Owner Name */
+            owner_name?: string | null;
             /** Owner User Id */
             owner_user_id: string;
             /** Parent App Id */
@@ -43271,6 +43287,11 @@ export interface components {
             resources?: components["schemas"]["DataAppResources"] | null;
             /** Runtime Tag */
             runtime_tag?: string | null;
+            /**
+             * Sent To Me
+             * @default false
+             */
+            sent_to_me: boolean;
             /** Size */
             size?: string | null;
             /** Sleep Mode */
@@ -43294,6 +43315,8 @@ export interface components {
              * @default false
              */
             usage_tracking: boolean;
+            /** Visibility */
+            visibility?: ("private" | "shared" | "workspace") | null;
             /**
              * Visible As Admin
              * @default false
@@ -44359,6 +44382,8 @@ export interface components {
             next_version?: number | null;
             /** Owner Email */
             owner_email?: string | null;
+            /** Owner Name */
+            owner_name?: string | null;
             /** Owner User Id */
             owner_user_id?: string | null;
             /** Slug */
@@ -44419,6 +44444,8 @@ export interface components {
             next_version?: number | null;
             /** Owner Email */
             owner_email?: string | null;
+            /** Owner Name */
+            owner_name?: string | null;
             /** Owner User Id */
             owner_user_id?: string | null;
             /** Slug */
@@ -98490,6 +98517,8 @@ export interface operations {
                 subject?: string | null;
                 /** @description With profile=artifact-companion: the bound artifact version the conversation is about */
                 version?: number | null;
+                /** @description Show only the newest of several conversations that asked the same single question, as the web sidebar does. Off by default, so every conversation is listed */
+                collapse?: boolean;
             };
             header?: {
                 authorization?: string | null;

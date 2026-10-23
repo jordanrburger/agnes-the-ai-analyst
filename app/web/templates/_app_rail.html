@@ -301,8 +301,8 @@
     {# Both halves of the Agents surface light the same row — /agents/schedules
        is its second tab, not a different destination. #}
     {% set _on_agents = _path == '/agents' or _path.startswith('/agents/') %}
-    {% set _on_artifacts = _path.startswith('/artifacts') %}
     {% set _on_apps = _path == '/apps' or _path.startswith('/apps/') %}
+    {% set _on_artifacts = _path.startswith('/artifacts') or (can_artifacts and _on_apps and data_apps_enabled() and artifacts_apps_merged_enabled()) %}
     {% set _on_decisions = _path == '/decisions' or _path.startswith('/decisions/') %}
     {% set _on_wallet = _path == '/wallet' or _path.startswith('/wallet/') %}
     {# The Agents row, captured ONCE and emitted in exactly one zone: with
@@ -428,7 +428,7 @@
             <span class="rail-i-label">Artifacts</span>
         </a>
         {% endif %}
-        {% if data_apps_enabled() %}
+        {% if data_apps_enabled() and not (can_artifacts and artifacts_apps_merged_enabled()) %}
         <a class="rail-i {% if _on_apps %}on{% endif %}" href="/apps" id="nav-apps"{% if _on_apps %} aria-current="page"{% endif %}>
             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5" rx="1.6" stroke="currentColor" stroke-width="1.7"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.6" stroke="currentColor" stroke-width="1.7"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.6" stroke="currentColor" stroke-width="1.7"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.6" stroke="currentColor" stroke-width="1.7"/></svg>
             <span class="rail-i-label">Apps</span>
@@ -1106,6 +1106,7 @@
 {% macro _sp(label, href, where, keywords='', sub='', offnav=False) %}{% set _ = _search_pages.append({'label': label, 'href': href, 'where': where, 'keywords': keywords, 'sub': sub, 'offnav': offnav}) %}{% endmacro %}
 {% if can_chat %}{{ _sp('New chat', '/chat', 'Page', 'start conversation ask question') }}{{ _sp('Chats', '/chats', 'Page', 'conversations history archived') }}{% endif %}
 {% if can_artifacts %}{{ _sp('Artifacts', '/artifacts', 'Page', 'documents pages dashboards reports published') }}{{ _sp('Artifacts › Systems', '/artifacts?view=systems', 'Page', 'design systems brand theme colors fonts content systems document types writing styles templates') }}{% endif %}
+{% if data_apps_enabled() and artifacts_apps_merged_enabled() %}{{ _sp('Apps', '/apps', 'Page', 'data apps tools dashboards hosted linked') }}{% endif %}
 {% if can_company_decisions %}{{ _sp('Decisions', '/decisions', 'Page', 'decision log policy') }}{% endif %}
 {% if can_agent_profiles %}{{ _sp('Agents', '/agents', 'Page', 'assistants') }}{{ _sp('Agents › Schedules', '/agents/schedules', 'Page', 'scheduled runs automations recurring') }}{{ _sp('New agent', '/agents?new=1', 'Page', 'create build agent') }}{% endif %}
 {{ _sp('Library', '/library', 'Page', 'data knowledge skills plugins files') }}

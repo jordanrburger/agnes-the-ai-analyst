@@ -58,6 +58,7 @@ from app.instance_config import (
     feature_enabled_with_legacy,
     get_agent_profiles_enabled,
     get_agnes_features_enabled,
+    get_artifacts_apps_merged_enabled,
     get_contribute_skill_enabled,
     get_instance_brand,
     get_instance_brand_short,
@@ -155,6 +156,10 @@ def _artifacts_available() -> bool:
     return _artifacts_enabled() and use_pg()
 
 
+def _apps_page_available() -> bool:
+    return not get_artifacts_apps_merged_enabled() or _data_apps_nav_enabled()
+
+
 def _artifact_web_editor_available() -> bool:
     from app.switches import switch_value
 
@@ -219,6 +224,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "password_provider": _password_provider_allowed,
     "password_change": _password_provider_allowed,
     "data_apps": _data_apps_nav_enabled,
+    "apps_page": _apps_page_available,
     "chat_channels": _chat_channels_available,
 }
 REQUEST_GUARDS: dict[str, Callable[[Request, dict[str, Any] | None], bool]] = {
@@ -234,6 +240,7 @@ NOT_FOUND_GUARDS: Final = frozenset(
         "password_login",
         "email_login",
         "data_apps",
+        "apps_page",
         "password_provider",
         "password_change",
     }
@@ -358,7 +365,45 @@ def _instance_initialized_redirect(_request: Request, _user: dict[str, Any] | No
         return None
 
 
+_APP_STATE_STATUS: Final = {
+    "running": "Running",
+    "sleeping": "Sleeping",
+    "deploying": "Publishing",
+    "stopped": "Stopped",
+    "error": "Failed",
+    "failed": "Failed",
+}
+_APP_SORT: Final = {"name": "title", "created": "created"}
+
+
+def _apps_into_artifacts_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
+    if not get_artifacts_apps_merged_enabled() or not _artifacts_available() or not _data_apps_nav_enabled():
+        return None
+    params = request.query_params
+    view = params.get("view")
+    states = [s.strip().lower() for s in (params.get("state") or "").split(",") if s.strip()]
+    hosting = {"hosted": "Hosted", "linked": "Linked"}.get(
+        view or params.get("kind") or ("linked" if states == ["linked"] else "")
+    )
+    status = [_APP_STATE_STATUS[s] for s in states if s in _APP_STATE_STATUS]
+    sort = _APP_SORT.get(params.get("sort") or "")
+    query = {
+        "kind": "App",
+        **({"view": view} if view in ("mine", "shared") else {}),
+        **({"hosting": hosting} if hosting else {}),
+        **({"state": ",".join(dict.fromkeys(status))} if status else {}),
+        **({"q": params["q"]} if params.get("q") else {}),
+        **({"sort": sort} if sort else {}),
+    }
+    target = "/artifacts?" + urlencode(query)
+    sel = params.get("sel")
+    if sel:
+        return f"/apps/detail/{quote(sel, safe='')}?" + urlencode({"return": target})
+    return target
+
+
 REDIRECTS: dict[str, Callable[[Request, dict[str, Any] | None], str | None]] = {
+    "apps_into_artifacts": _apps_into_artifacts_redirect,
     "privacy_policy": lambda _request, _user: get_privacy_policy_url(),
     "access_view": access_view_target,
     "login_page": _local_dev_login_redirect,
@@ -1444,6 +1489,7 @@ def _artifact_settings() -> dict[str, Any]:
         "default_visibility": "public" if cfg.get("default_visibility") == "public" else "instance",
         "host": cfg.get("host") or None,
         "origin": artifacts_origin(str(cfg.get("host") or "")) or None,
+        "apps": get_artifacts_apps_merged_enabled(),
     }
 
 

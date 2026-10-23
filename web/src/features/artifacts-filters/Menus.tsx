@@ -5,12 +5,15 @@ import { NEW_ARTIFACT_PATH, NEW_REPORT_PATH } from './api'
 
 export const NewArtifactContext = createContext<(() => void) | null>(null)
 
+export const PageWordsContext = createContext(false)
+
 export function NewArtifactButton() {
   const open = useContext(NewArtifactContext)
+  const pages = useContext(PageWordsContext)
   const label = (
     <>
       <Plus aria-hidden size={16} />
-      New artifact
+      {pages ? 'New page' : 'New artifact'}
     </>
   )
   if (open)

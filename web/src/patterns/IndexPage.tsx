@@ -1,6 +1,7 @@
 import { Button, DropdownMenu, SearchInput, TooltipProvider } from '@keboola/design'
 import { ChevronDown } from '@keboola/design/icons'
 import { Fragment, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { AppliedFilters } from './AppliedFilters'
 import { useElementWidth } from './useElementWidth'
 import { appliedCount, type Facet, type FacetSelection } from './facets'
 import {
@@ -13,6 +14,8 @@ import { FacetChipRow, FacetMenuControl, type ListFacets } from './facetBar'
 import { useFacetMenu } from './FacetFilter'
 import type { CardContext, Column, IndexBodyProps, IndexResultsProps, IndexView } from './IndexBody'
 import type { IndexDisplay } from './indexDisplay'
+import { useLookNext } from './look'
+import type { IndexAsk } from './AskSearch'
 import { IndexLayoutContext } from './indexLayout'
 import { computeSingle, isServerSearch, SingleList } from './indexSingle'
 import {
@@ -196,6 +199,7 @@ export interface IndexPageSingle<T> {
   renderStep?: number
   chrome?: 'full' | 'none'
   beforeBody?: ReactNode
+  ask?: IndexAsk
   body: IndexListBody<T> | IndexResultsBody<T>
   sections?: never
   sharedToolbar?: never
@@ -319,6 +323,7 @@ export function PrimaryActionButton({ action }: { action: PrimaryAction }) {
 function SharedToolbarRow({ toolbar }: { toolbar: SharedToolbar }) {
   const menu = useFacetMenu()
   const narrow = useNarrow()
+  const lookNext = useLookNext()
   const { search, facets, sections, display, flat } = toolbar
   const merged = mergeFacets(sections)
   if (!search && !facets && !display && !flat) return null
@@ -356,7 +361,15 @@ function SharedToolbarRow({ toolbar }: { toolbar: SharedToolbar }) {
         {flat && <FlatDisplay flat={flat} />}
         {display}
       </div>
-      {shared && appliedCount(selection) > 0 && <FacetChipRow facets={shared} menu={menu} />}
+      {shared &&
+        (lookNext ? (
+          <AppliedFilters
+            chips={<FacetChipRow facets={shared} menu={menu} />}
+            hasChips={appliedCount(selection) > 0}
+          />
+        ) : (
+          appliedCount(selection) > 0 && <FacetChipRow facets={shared} menu={menu} />
+        ))}
     </>
   )
 }
@@ -382,6 +395,7 @@ export function IndexPage<T>(props: IndexPageProps<T>) {
     children,
   } = props
   const host = usePaneHost()
+  const lookNext = useLookNext()
   const narrow = useNarrow(narrowQuery)
   const menu = useFacetMenu()
   const searchRef = useRef<HTMLInputElement | null>(null)
@@ -395,6 +409,7 @@ export function IndexPage<T>(props: IndexPageProps<T>) {
     onDockedChange?.(docked)
   }, [docked, onDockedChange])
   const single = 'sections' in props ? undefined : (props as IndexPageSingle<T>)
+  const slicesInToolbar = lookNext && Boolean(single) && Boolean(viewsModel || views)
   const model = single ? computeSingle(single) : undefined
   const heading = viewsModel ? viewsHeading(viewsModel) : undefined
   const title = header.title
@@ -440,7 +455,11 @@ export function IndexPage<T>(props: IndexPageProps<T>) {
         }
       />
       {tabs}
-      {viewsModel ? <IndexViewTabs model={viewsModel} setEditor={setEditor} /> : views}
+      {slicesInToolbar ? null : viewsModel ? (
+        <IndexViewTabs model={viewsModel} setEditor={setEditor} />
+      ) : (
+        views
+      )}
       {host ? null : intro}
       {notice}
       {single ? (
@@ -456,6 +475,15 @@ export function IndexPage<T>(props: IndexPageProps<T>) {
           }}
           menu={menu}
           searchRef={shortcuts ? searchRef : undefined}
+          slices={
+            slicesInToolbar ? (
+              viewsModel ? (
+                <IndexViewTabs model={viewsModel} setEditor={setEditor} />
+              ) : (
+                views
+              )
+            ) : undefined
+          }
           pagePrimary={
             header.primaryAction ??
             (primaryAction ? <PrimaryActionButton action={primaryAction} /> : undefined)

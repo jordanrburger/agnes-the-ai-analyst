@@ -1,3 +1,5 @@
+import { lookIsNext } from './look'
+
 export type TimestampInput = string | number | Date | null | undefined
 
 const RELATIVE_LIMIT_MS = 7 * 24 * 60 * 60 * 1000
@@ -62,7 +64,11 @@ export function formatRelative(value: TimestampInput, now: Date = new Date()) {
   if (abs < 45) return relativeFormat.format(0, 'second')
   if (abs < 3600) return relativeFormat.format(Math.round(seconds / 60), 'minute')
   if (abs < 86400) return relativeFormat.format(Math.round(seconds / 3600), 'hour')
-  return relativeFormat.format(Math.round(seconds / 86400), 'day')
+  if (abs < 7 * 86400 || !lookIsNext())
+    return relativeFormat.format(Math.round(seconds / 86400), 'day')
+  if (abs < 30 * 86400) return relativeFormat.format(Math.round(seconds / (7 * 86400)), 'week')
+  if (abs < 365 * 86400) return relativeFormat.format(Math.round(seconds / (30 * 86400)), 'month')
+  return relativeFormat.format(Math.round(seconds / (365 * 86400)), 'year')
 }
 
 export function isRecent(value: TimestampInput, now: Date = new Date()) {
