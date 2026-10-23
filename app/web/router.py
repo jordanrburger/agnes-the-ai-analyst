@@ -5088,6 +5088,7 @@ async def data_packages_listing(
     return RedirectResponse(url="/library?section=data_package", status_code=302)
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/memory", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/memory", response_class=HTMLResponse)
 async def memory_listing(
     request: Request,
