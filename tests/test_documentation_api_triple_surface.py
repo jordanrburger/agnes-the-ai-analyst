@@ -2337,6 +2337,10 @@ _EXEMPT: dict[str, str] = {
         "call and voice calls - profile page only; a personal setting of the "
         "person who speaks on the call, never an agent's choice"
     ),
+    "/api/me/preferences/artifact-comment-emails": (
+        "caller's own choice of which artifact comments email them - profile "
+        "page only; a personal notification setting, never an agent's choice"
+    ),
     "/api/me/phone-pin": (
         "caller's own personal phone PIN (status, set or change, remove) - profile "
         "page only; the PIN is the second factor the phone channel asks for on a "

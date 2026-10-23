@@ -1,7 +1,7 @@
 """artifact_working_copies and artifact_versions.publish_token: private editor drafts and publish idempotency
 
-Revision ID: 0381_artifact_working_copies
-Revises: 0380_knowledge_repository_index
+Revision ID: 0382_artifact_working_copies
+Revises: 0381_user_comment_emails
 Create Date: 2026-10-22
 """
 
@@ -13,8 +13,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0381_artifact_working_copies"
-down_revision: str | Sequence[str] | None = "0380_knowledge_repository_index"
+revision: str = "0382_artifact_working_copies"
+down_revision: str | Sequence[str] | None = "0381_user_comment_emails"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
@@ -90,7 +90,7 @@ def upgrade() -> None:
             ),
             sa.CheckConstraint("mode IN ('document', 'slides')", name="ck_artifact_working_copies_mode"),
             sa.ForeignKeyConstraint(["owner_user_id"], ["users.id"], ondelete="CASCADE"),
-            sa.ForeignKeyConstraint(["artifact_id"], ["artifacts.id"], ondelete="CASCADE"),
+            sa.ForeignKeyConstraint(["artifact_id"], ["artifacts.id"], ondelete="SET NULL"),
             sa.PrimaryKeyConstraint("id"),
         )
         op.create_index("ix_artifact_working_copies_owner", "artifact_working_copies", ["owner_user_id", "updated_at"])

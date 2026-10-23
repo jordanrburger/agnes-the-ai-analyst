@@ -392,7 +392,7 @@
   .pd-ar__row { display: flex; flex-direction: column; gap: 6px; padding: 12px; border: 1px solid var(--ds-border); border-radius: var(--ds-radius-md, 8px); background: var(--ds-surface); }
   .pd-ar__who { font-weight: 600; color: var(--ds-text); }
   .pd-ar__email { font-weight: 400; color: var(--ds-text-muted); }
-  .pd-ar__when { font-size: 12px; color: var(--ds-text-muted); }
+  .pd-ar__when { display: block; font-size: 12px; color: var(--ds-text-muted); }
   .pd-ar__msg { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ds-text); }
   .pd-ar__actions { display: flex; gap: 8px; flex-wrap: wrap; }
   .pd-ar__error { margin: 0; font-size: 13px; color: var(--ds-danger); }
@@ -426,7 +426,7 @@
                          ~ (' · visible to everyone' if pub.comments_visible else ' · each sees their own') %}
 
 {% set _meta = [{'icon': 'key', 'text': _reach_label}] %}
-{% if pub.head_version %}{% set _ = _meta.append({'icon': 'history', 'text': 'Head v' ~ pub.head_version}) %}{% endif %}
+{% if pub.head_version %}{% set _ = _meta.append({'icon': 'history', 'text': 'Current version v' ~ pub.head_version}) %}{% endif %}
 {% if threads_open %}{% set _ = _meta.append({'icon': 'chat', 'text': threads_open ~ ' open comment' ~ ('s' if threads_open != 1 else '')}) %}{% endif %}
 
 {# Secondary actions live in the overflow menu, so the header carries ONE
@@ -800,8 +800,8 @@
 {{ detail.section_close() }}
 {% endif %}
 
-{{ detail.section_open('Versions', icon='history', id='pd-versions', collapse='artifact-versions',
-     status=(versions | length) ~ ((' · head v' ~ pub.head_version) if pub.head_version else '')) }}
+{{ detail.section_open('Version history', icon='history', id='pd-versions', collapse='artifact-versions',
+     status=(versions | length) ~ ((' · current version v' ~ pub.head_version) if pub.head_version else '')) }}
   {% if not versions %}
   {{ detail.empty('No versions yet.', icon='file') }}
   {% else %}
@@ -820,11 +820,11 @@
         {% set _paged_out = (not _is_head) and _vp.n > (9 if pub.head_version else 10) %}
         {% set _vmenu = [] %}
         {% if can_manage and not _is_head %}
-          {% set _ = _vmenu.append({'action': 'pin', 'label': 'Pin as head'}) %}
+          {% set _ = _vmenu.append({'action': 'pin', 'label': 'Make current version'}) %}
         {% endif %}
         {% if can_manage %}{% set _ = _vmenu.append({'action': 'delete-version', 'label': 'Delete', 'danger': True}) %}{% endif %}
         <tr data-version="{{ v.number }}"{% if _paged_out %} hidden data-paged-out{% endif %}>
-          <td class="num">v{{ v.number }}{% if _is_head %} <span class="badge badge--success">head</span>{% endif %}</td>
+          <td class="num">v{{ v.number }}{% if _is_head %} <span class="badge badge--success">current version</span>{% endif %}</td>
           <td class="pd-nowrap">
             <span class="badge badge--success">live</span>
           </td>
@@ -835,7 +835,7 @@
             <span class="pd-row-actions">
             {% if pub.head_version and not _is_head %}
             <button type="button" class="btn btn-secondary btn-sm" data-pub-action="compare"
-                    data-from="{{ [v.number, pub.head_version] | min }}" data-to="{{ [v.number, pub.head_version] | max }}">Compare with head</button>
+                    data-from="{{ [v.number, pub.head_version] | min }}" data-to="{{ [v.number, pub.head_version] | max }}">Compare with current version</button>
             {% endif %}
             {% if _vmenu %}
             <details class="pd-rowmenu">
@@ -1058,8 +1058,8 @@
       {{ ds.drawer_field(id='pd-comments-body', label='Comment (Markdown)', type='textarea',
                          placeholder='Your notes, or a complete suggested text — Markdown headings and lists welcome', attrs='rows="8" maxlength="204800"') }}
       <div class="pd-form-row">
-        {{ ds.button('Post comment', variant='primary', size='sm', id='pd-comments-submit') }}
-        <span class="pd-note pd-comments__about">About v{{ pub.head_version or '—' }} (the current head).</span>
+        {{ ds.button('Post', variant='primary', size='sm', id='pd-comments-submit') }}
+        <span class="pd-note pd-comments__about">About v{{ pub.head_version or '—' }} (the current version).</span>
       </div>
     </div>
     {% endif %}
@@ -1453,7 +1453,7 @@
   <template id="pd-ar-template">
     <li class="pd-ar__row">
       <div class="pd-ar__who"><span data-ar-name></span> <span class="pd-ar__email" data-ar-email></span></div>
-      <div class="pd-ar__when" data-ar-when></div>
+      <time class="pd-ar__when" data-ar-when data-when></time>
       <p class="pd-ar__msg" data-ar-message></p>
       <div class="pd-ar__actions">
         <button type="button" class="btn btn-primary btn-sm" data-ar-approve>Approve as Reader</button>
@@ -1712,6 +1712,7 @@
    order — the Comments panel renders bodies with window.AgnesIssueMarkdown. #}
 <script src="{{ static_url('js/issue_markdown.js') }}" defer></script>
 <script src="{{ static_url('js/detail_sections.js') }}" defer></script>
+<script src="{{ static_url('artifacts/when.js') }}" defer></script>
 <script src="{{ static_url('js/artifacts.js') }}" defer></script>
 <script src="{{ static_url('js/artifact_watch.js') }}" defer></script>
 <script src="{{ static_url('js/artifact_links.js') }}" defer></script>
@@ -1727,20 +1728,6 @@
   var template = document.getElementById('pd-ar-template');
   if (!section || !list || !template) return;
   var base = '/api/artifacts/access-requests';
-
-  function relative(iso) {
-    var then = new Date(iso);
-    if (isNaN(then.getTime())) return '';
-    var seconds = Math.round((Date.now() - then.getTime()) / 1000);
-    var units = [['day', 86400], ['hour', 3600], ['minute', 60]];
-    for (var i = 0; i < units.length; i++) {
-      if (seconds >= units[i][1]) {
-        var n = Math.floor(seconds / units[i][1]);
-        return n + ' ' + units[i][0] + (n === 1 ? '' : 's') + ' ago';
-      }
-    }
-    return 'just now';
-  }
 
   function syncVisibility() {
     section.hidden = list.children.length === 0;
@@ -1776,7 +1763,10 @@
     var requester = item.requester || {};
     row.querySelector('[data-ar-name]').textContent = requester.name || requester.email || '';
     row.querySelector('[data-ar-email]').textContent = requester.name && requester.email ? requester.email : '';
-    row.querySelector('[data-ar-when]').textContent = relative(item.created_at);
+    var when = row.querySelector('[data-ar-when]');
+    when.setAttribute('datetime', String(item.created_at || ''));
+    when.textContent = String(item.created_at || '');
+    if (window.AgnesWhen) window.AgnesWhen.hydrate(row);
     var message = row.querySelector('[data-ar-message]');
     message.textContent = item.message || '';
     message.hidden = !item.message;

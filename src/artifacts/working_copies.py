@@ -160,6 +160,7 @@ class WorkingCopies:
         return self.readable(user, user_id, working_copy_id)
 
     def delete(self, user_id: str, working_copy_id: str) -> dict:
+        self.require_enabled()
         row = self.owned(user_id, working_copy_id)
         if not self.repo.delete(working_copy_id, user_id):
             raise WorkingCopyNotFound("no such working copy")

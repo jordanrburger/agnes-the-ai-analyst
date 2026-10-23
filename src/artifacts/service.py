@@ -2621,6 +2621,7 @@ class ArtifactsService:
         )
         self._events_committed()
         self._enqueue_mentions(added.get("mentions") or [])
+        self._enqueue_reply_emails(thread, added, user_id)
         self.notify_changed(artifact_id, "comment", comment_author=thread.get("author_user_id"))
         usage_telemetry.emit(
             usage_telemetry.EVENT_COMMENT, artifact_id, actor=actor, attributes={"agnes.comment.action": "reply"}
@@ -2633,6 +2634,17 @@ class ArtifactsService:
             attrs={"comment_action": "reply"},
         )
         return self._with_author_names([{"replies": [added]}])[0]["replies"][0]
+
+    def _enqueue_reply_emails(self, thread: dict, reply: dict, author_id: str) -> None:
+        from app.worker.kinds_artifact_replies import emails_enabled, enqueue_reply_jobs, reply_recipients
+
+        try:
+            if not emails_enabled():
+                return
+            mentioned = [m["user_id"] for m in reply.get("mentions") or [] if m.get("user_id")]
+            enqueue_reply_jobs(str(reply["id"]), reply_recipients(thread, author_id, mentioned))
+        except Exception:
+            log.warning("artifacts: could not enqueue reply emails for %s", reply.get("id"), exc_info=True)
 
     def _enqueue_mentions(self, mentions: list[dict]) -> None:
         ids = [m["id"] for m in mentions]

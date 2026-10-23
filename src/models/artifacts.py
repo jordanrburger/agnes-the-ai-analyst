@@ -1098,7 +1098,7 @@ class ArtifactWorkingCopy(Base):
     id: Mapped[str] = mapped_column(String, primary_key=True)
     owner_user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
     artifact_id: Mapped[str | None] = mapped_column(
-        String, ForeignKey("artifacts.id", ondelete="CASCADE"), nullable=True
+        String, ForeignKey("artifacts.id", ondelete="SET NULL"), nullable=True
     )
     title: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("''"))
     markdown: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("''"))
