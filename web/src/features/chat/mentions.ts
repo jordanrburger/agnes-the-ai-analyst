@@ -54,9 +54,14 @@ export const personMentions = (
     .filter((u) => u.email && !u.email.endsWith('@system.local'))
     .map((u) => ({ kind: 'person', id: u.email, label: u.name || u.email }))
 
-export const mentionCommands = (items: readonly MentionItem[]): PromptCommand[] => {
+const matches = (item: MentionItem, needle: string) =>
+  !needle || item.label.toLowerCase().includes(needle) || item.id.toLowerCase().includes(needle)
+
+export const mentionCommands = (items: readonly MentionItem[], query = ''): PromptCommand[] => {
+  const needle = query.trim().toLowerCase()
   const counts: Record<MentionKind, number> = { table: 0, artifact: 0, person: 0 }
   return items.flatMap((item) => {
+    if (!matches(item, needle)) return []
     if (counts[item.kind] >= PER_KIND) return []
     counts[item.kind] += 1
     return [

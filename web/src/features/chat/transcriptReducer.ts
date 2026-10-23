@@ -593,6 +593,7 @@ const onError = (state: TranscriptState, frame: ErrorFrame, now: number, brand: 
       details: chatErrorDetail(raw, kind) || undefined,
       resumable,
       retry: chatErrorRetryable(kind),
+      resendId: frame.client_msg_id && !frame.persisted ? frame.client_msg_id : undefined,
     },
   )
   return { ...endTurn(state, items), readOnly: state.readOnly || isReadOnlyKind(kind) }

@@ -1,6 +1,6 @@
-import type { PromptCommand } from '@keboola/design'
-import { useQuery } from '@tanstack/react-query'
-import { useCallback, useMemo, useState, type RefObject } from 'react'
+import { findMentionToken, type PromptCommand } from '@keboola/design'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { useCallback, useEffect, useMemo, useState, type RefObject } from 'react'
 import type { ApiClient } from '../../api/client'
 import { unwrap } from '../../api/errors'
 import {
@@ -23,6 +23,13 @@ export const useMentions = (
   textareaRef: RefObject<HTMLTextAreaElement | null>,
 ) => {
   const [wanted, setWanted] = useState(false)
+  const typed =
+    findMentionToken(value, textareaRef.current?.selectionStart ?? value.length)?.query ?? ''
+  const [needle, setNeedle] = useState('')
+  useEffect(() => {
+    const timer = setTimeout(() => setNeedle(typed.trim()), 150)
+    return () => clearTimeout(timer)
+  }, [typed])
   const tables = useQuery({
     ...QUERY,
     queryKey: ['chat', 'mentions', 'tables'],
@@ -31,25 +38,29 @@ export const useMentions = (
   })
   const artifacts = useQuery({
     ...QUERY,
-    queryKey: ['chat', 'mentions', 'artifacts'],
+    queryKey: ['chat', 'mentions', 'artifacts', needle],
     queryFn: () =>
-      unwrap(api.GET('/api/artifacts', { params: { query: { limit: 50 } } })).then((r) =>
-        artifactMentions(r.data),
-      ),
+      unwrap(
+        api.GET('/api/artifacts', { params: { query: { limit: 50, q: needle || undefined } } }),
+      ).then((r) => artifactMentions(r.data)),
     enabled: wanted,
+    placeholderData: keepPreviousData,
   })
   const users = useQuery({
     ...QUERY,
-    queryKey: ['chat', 'mentions', 'people'],
+    queryKey: ['chat', 'mentions', 'people', needle],
     queryFn: () =>
-      unwrap(api.GET('/api/users', { params: { query: { limit: 100 } } })).then(personMentions),
+      unwrap(
+        api.GET('/api/users', { params: { query: { limit: 100, search: needle || undefined } } }),
+      ).then(personMentions),
     enabled: wanted && people,
+    placeholderData: keepPreviousData,
   })
   const items = useMemo<MentionItem[]>(
     () => [...(tables.data ?? []), ...(artifacts.data ?? []), ...(users.data ?? [])],
     [tables.data, artifacts.data, users.data],
   )
-  const commands = useMemo<PromptCommand[]>(() => mentionCommands(items), [items])
+  const commands = useMemo<PromptCommand[]>(() => mentionCommands(items, typed), [items, typed])
   const onSelect = useCallback(
     (command: PromptCommand) => {
       const item = mentionFromCommand(command, items)

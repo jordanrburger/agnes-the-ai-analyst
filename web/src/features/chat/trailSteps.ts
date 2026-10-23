@@ -1,5 +1,6 @@
 import type { JsonValue } from '../../api/chatFrames'
 import type { SourceClaim, ToolPart } from './model'
+import { maskSecretText } from './secretMask'
 import { unwrapped } from './toolText'
 
 export interface SearchHit {
@@ -16,7 +17,7 @@ export type QueryStep = {
   failed: boolean
 }
 
-export type TrailStep =
+type StepBody =
   | QueryStep
   | { kind: 'metric'; id: string; name: string; failed: boolean }
   | { kind: 'glossary'; id: string; failed: boolean }
@@ -24,6 +25,8 @@ export type TrailStep =
   | { kind: 'search'; query: string; hits: SearchHit[]; failed: boolean }
   | { kind: 'document'; fileId: string; filename: string; failed: boolean }
   | { kind: 'table'; id: string; sampled: boolean; failed: boolean }
+
+export type TrailStep = StepBody & { pending: boolean }
 
 type JsonRecord = Record<string, JsonValue>
 
@@ -184,18 +187,19 @@ const stringArg = (args: JsonRecord, key: string) => {
   return typeof value === 'string' ? value.trim() : ''
 }
 
-const stepOf = (part: ToolPart): TrailStep | null => {
+const stepOf = (part: ToolPart): StepBody | null => {
   const tool = bareTool(part.tool)
   const args = part.args
   const failed = part.state === 'output-error'
+  const pending = part.state === 'input-available'
   const sql = queryStatement(part.tool, args)
   if (sql) {
-    const counted = failed ? null : rowCount(part.result)
+    const counted = failed || pending ? null : rowCount(part.result)
     return {
       kind: 'query',
-      sql,
+      sql: maskSecretText(sql),
       tables: tablesInSql(sql),
-      filters: filtersInSql(sql),
+      filters: maskSecretText(filtersInSql(sql)),
       rows: counted ? counted.rows : null,
       truncated: counted ? counted.truncated : false,
       failed,
@@ -204,7 +208,12 @@ const stepOf = (part: ToolPart): TrailStep | null => {
   if (tool === 'metric_get') {
     const id = stringArg(args, 'metric_id')
     return id
-      ? { kind: 'metric', id, name: metricName(id, failed ? undefined : part.result), failed }
+      ? {
+          kind: 'metric',
+          id,
+          name: metricName(id, failed || pending ? undefined : part.result),
+          failed,
+        }
       : null
   }
   if (tool === 'glossary_get') {
@@ -218,12 +227,12 @@ const stepOf = (part: ToolPart): TrailStep | null => {
   if (tool === 'collections_search' || tool === 'knowledge_search') {
     const query = stringArg(args, 'query')
     return query
-      ? { kind: 'search', query, hits: failed ? [] : searchHits(part.result), failed }
+      ? { kind: 'search', query, hits: failed || pending ? [] : searchHits(part.result), failed }
       : null
   }
   if (tool === 'collection_file_read') {
     const fileId = stringArg(args, 'file_id')
-    const parsed = failed ? null : parsedResult(part.result)
+    const parsed = failed || pending ? null : parsedResult(part.result)
     const filename = typeof parsed?.filename === 'string' ? parsed.filename : ''
     return fileId ? { kind: 'document', fileId, filename, failed } : null
   }
@@ -237,7 +246,7 @@ const stepOf = (part: ToolPart): TrailStep | null => {
 export const trailSteps = (parts: readonly ToolPart[]) =>
   parts.flatMap((part) => {
     const step = stepOf(part)
-    return step ? [step] : []
+    return step ? [{ ...step, pending: part.state === 'input-available' }] : []
   })
 
 const claimKey = (kind: string, ref: string) => {
@@ -258,7 +267,7 @@ export const derivedClaims = (steps: readonly TrailStep[]): SourceClaim[] => {
     claims.push({ kind, ref, verified: true })
   }
   for (const step of steps) {
-    if (step.failed) continue
+    if (step.failed || step.pending) continue
     if (step.kind === 'query') step.tables.forEach((t) => add('table', t))
     else if (step.kind === 'table') add('table', step.id)
     else if (step.kind === 'metric') add('metric', step.id)
@@ -326,6 +335,7 @@ export const stepTitle = (step: TrailStep) => {
 }
 
 export const stepMeta = (step: TrailStep) => {
+  if (step.pending) return 'Still running'
   if (step.kind === 'query') return rowsLabel(step)
   if (step.failed) return "Didn't work"
   if (step.kind === 'search') {

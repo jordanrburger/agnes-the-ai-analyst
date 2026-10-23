@@ -5,6 +5,7 @@ import {
   filtersInSql,
   mergeClaims,
   queryStatement,
+  stepMeta,
   tablesInSql,
   trailSteps,
 } from './trailSteps'
@@ -54,5 +55,26 @@ describe('claims', () => {
     expect(mergeClaims([], derivedClaims(steps))).toEqual([
       { kind: 'table', ref: 'orders', verified: true },
     ])
+  })
+})
+
+describe('pending and masked steps', () => {
+  it('keeps an unfinished call out of the verified sources and says it is still running', () => {
+    const pending: ToolPart = {
+      ...queryPart('select 1 from sales.orders'),
+      state: 'input-available',
+    }
+    const steps = trailSteps([pending])
+    expect(steps[0]).toMatchObject({ pending: true, rows: null })
+    const [first] = steps
+    expect(first && stepMeta(first)).toBe('Still running')
+    expect(derivedClaims(steps)).toEqual([])
+  })
+
+  it('masks credential-like text in the shown SQL', () => {
+    const sql = 'select 1 /*\nAuthorization: Bearer abc123secret\n*/ from t'
+    const step = trailSteps([queryPart(sql)])[0]
+    expect(step).toMatchObject({ kind: 'query' })
+    expect(JSON.stringify(step)).not.toContain('abc123secret')
   })
 })

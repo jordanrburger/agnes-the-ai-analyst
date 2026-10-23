@@ -36,7 +36,7 @@ const iconOf = (step: TrailStep): ReactNode => {
 }
 
 const linkOf = (step: TrailStep) => {
-  if (step.failed) return null
+  if (step.failed || step.pending) return null
   if (step.kind === 'metric') {
     return { label: 'Open the definition', href: claimHref({ kind: 'metric', ref: step.id }) }
   }

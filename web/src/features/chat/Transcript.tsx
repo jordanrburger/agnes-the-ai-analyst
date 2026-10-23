@@ -160,7 +160,13 @@ export const Transcript = ({
           key={item.notice.id}
           notice={item.notice}
           onContinue={index > lastUser ? onContinue : null}
-          onRetry={index > lastUser ? onAskAgain : null}
+          onRetry={
+            index <= lastUser
+              ? null
+              : item.notice.resendId
+                ? () => onRetry(item.notice.resendId ?? '')
+                : onAskAgain
+          }
         />
       )
     }
