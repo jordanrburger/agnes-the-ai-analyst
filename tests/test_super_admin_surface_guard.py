@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import inspect
 import json
+import types
 from unittest.mock import patch
 
 import pytest
@@ -45,6 +47,25 @@ GATED_ROUTES = [
 
 RIGHT_TYPES = {right.value for right in INTERNAL_DATA_RIGHTS}
 
+TRANSCRIPT_READERS = frozenset(
+    {
+        "app.chat.session_export",
+        "ConversationExportRepoBundle",
+        "ensure_chat_transcript_current",
+        "list_messages",
+        "list_messages_for_turn",
+        "list_messages_window",
+        "list_turns",
+        "_render_transcript",
+        "scan_transcripts",
+        "_stored_session_turns",
+        "transcript_for_extraction",
+        "_user_session_dirs",
+    }
+)
+
+ADMIN_ROUTES_ALLOWED_TO_READ_TRANSCRIPTS: frozenset[tuple[str, str]] = frozenset()
+
 
 @pytest.mark.parametrize(("route", "gate"), GATED_ROUTES, ids=[f"{m} {p} {g.__name__}" for (m, p), g in GATED_ROUTES])
 def test_every_listed_route_keeps_its_gate(seeded_app, route, gate):
@@ -52,6 +73,49 @@ def test_every_listed_route_keeps_its_gate(seeded_app, route, gate):
 
     method, path = route
     assert _route_depends_on(app, method, path, gate), f"{method} {path} lost {gate.__name__}"
+
+
+def _referenced_names(code: types.CodeType) -> set[str]:
+    names = set(code.co_names)
+    for const in code.co_consts:
+        if isinstance(const, types.CodeType):
+            names |= _referenced_names(const)
+    return names
+
+
+def _routes_reading_transcripts(app) -> dict[tuple[str, str], list[str]]:
+    from fastapi.routing import APIRoute
+
+    found = {}
+    for route in app.routes:
+        if not isinstance(route, APIRoute):
+            continue
+        readers = TRANSCRIPT_READERS & _referenced_names(inspect.unwrap(route.endpoint).__code__)
+        for method in route.methods or ():
+            if readers:
+                found[(method, route.path)] = sorted(readers)
+    return found
+
+
+def test_no_new_admin_route_reads_transcript_tables(seeded_app):
+    from app.main import app
+
+    readers = _routes_reading_transcripts(app)
+    assert ("GET", "/api/admin/sessions/{username}/{session_file}/transcript") in readers, (
+        "the transcript route no longer references any name in TRANSCRIPT_READERS; update the list so this guard "
+        "still sees the helpers that read conversations"
+    )
+    ungated = {
+        f"{method} {path} reads {', '.join(names)}"
+        for (method, path), names in readers.items()
+        if (method, path) not in ADMIN_ROUTES_ALLOWED_TO_READ_TRANSCRIPTS
+        and _route_depends_on(app, method, path, require_admin)
+        and not _route_depends_on(app, method, path, require_transcript_access)
+        and not _route_depends_on(app, method, path, require_super_admin)
+    }
+    assert not ungated, "admin routes that read conversations without require_transcript_access: " + "; ".join(
+        sorted(ungated)
+    )
 
 
 def _bearer(token: str) -> dict:

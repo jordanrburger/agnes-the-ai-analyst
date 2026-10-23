@@ -17,9 +17,12 @@ from app.auth.super_admin import (
     guard_listed_email,
     guard_protected_account,
     guard_super_admin_change,
+    is_super_admin_group,
     is_super_admin_session,
+    listed_super_admin_accounts,
     require_super_admin,
     super_admin_mode,
+    with_listed_super_admin_membership,
 )
 from app.auth.token_hash import hash_token
 from src.audit_helpers import client_kind_from_user, log_safe
@@ -161,7 +164,10 @@ def _user_groups(
     """
     from app.api.access import _derive_origin, _display_name, _hidden_from_viewer
 
-    rows = user_group_members_repo().list_groups_with_meta_for_user(user_id)
+    account = users_repo().get_by_id(user_id) if super_admin_mode() else None
+    rows = with_listed_super_admin_membership(
+        account, user_group_members_repo().list_groups_with_meta_for_user(user_id)
+    )
     briefs = []
     for r in rows:
         if _hidden_from_viewer(r, viewer_super):
@@ -301,6 +307,19 @@ def _link_withheld(actor: dict, conn: duckdb.DuckDBPyConnection | None = None) -
     return True
 
 
+def _with_listed_super_admins(rows: list[dict], search: str | None, active: bool | None, limit: int) -> list[dict]:
+    from src.repositories.users import filter_people
+
+    listed = listed_super_admin_accounts(frozenset(r["id"] for r in rows))
+    if active is not None:
+        listed = [a for a in listed if bool(a.get("active", True)) == active]
+    if search:
+        listed = filter_people(listed, search)
+    merged = rows + listed
+    merged.sort(key=lambda u: (u.get("created_at") is not None, u.get("created_at") or 0), reverse=True)
+    return merged[:limit]
+
+
 @router.get("", response_model=list[UserResponse])
 def list_users(
     search: str | None = Query(default=None, description="Filter by email or name (case-insensitive)"),
@@ -320,9 +339,12 @@ def list_users(
     from app.api.access import _hidden_from_viewer
 
     viewer_super = is_super_admin_session(user)
-    if group_id and _hidden_from_viewer(user_groups_repo().get(group_id) or {}, viewer_super):
+    group = user_groups_repo().get(group_id) if group_id else None
+    if group_id and _hidden_from_viewer(group or {}, viewer_super):
         return []
     rows = users_repo().search_recent(limit=limit, search=search, group_id=group_id, active=active)
+    if group and is_super_admin_group(group):
+        rows = _with_listed_super_admins(rows, search=search, active=active, limit=limit)
     # One grant read for the whole page — see `_data_package_grants_by_group`.
     pkg_grants = _data_package_grants_by_group()
     return [_to_response(u, pkg_grants=pkg_grants, viewer_super=viewer_super) for u in rows]

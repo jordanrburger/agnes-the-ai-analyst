@@ -29,6 +29,7 @@ from app.auth.dependencies import _get_db, get_current_user
 from app.auth.read_scope import get_read_scope
 from app.auth.super_admin import (
     INTERNAL_DATA_RIGHTS,
+    LISTED_MEMBERSHIP_SOURCE,
     SUPER_ADMIN_MEMBERSHIP_SOURCE,
     SuperAdminGroupUnavailable,
     add_super_admin_member,
@@ -44,12 +45,14 @@ from app.auth.super_admin import (
     is_super_admin_group,
     is_super_admin_session,
     list_super_admin_members,
+    listed_super_admin_accounts,
     listed_super_admin_emails,
     protected_group_ids,
     remove_super_admin_member,
     require_super_admin,
     super_admin_count,
     super_admin_status,
+    with_listed_super_admin_membership,
 )
 from app.resource_types import ResourceType, list_resource_types
 from app.services.library_sharing import (
@@ -1333,7 +1336,7 @@ async def list_members(
     if not g or _hidden_from_viewer(g, is_super_admin_session(user, conn)):
         raise HTTPException(status_code=404, detail="Group not found")
     rows = user_group_members_repo().list_members_for_group(group_id)
-    return [
+    members = [
         MemberResponse(
             user_id=r["id"],
             email=r["email"],
@@ -1345,6 +1348,18 @@ async def list_members(
         )
         for r in rows
     ]
+    if is_super_admin_group(g):
+        members.extend(
+            MemberResponse(
+                user_id=a["id"],
+                email=a["email"],
+                name=a.get("name"),
+                active=bool(a.get("active", True)),
+                source=LISTED_MEMBERSHIP_SOURCE,
+            )
+            for a in listed_super_admin_accounts(frozenset(r["id"] for r in rows))
+        )
+    return members
 
 
 @router.post("/groups/{group_id}/members", response_model=MemberResponse, status_code=201)
@@ -2404,9 +2419,10 @@ async def list_user_memberships(
     (deletable from this page) from Google-synced or system-seeded ones
     (read-only — managed by their own writer).
     """
-    if not users_repo().get_by_id(user_id):
+    target = users_repo().get_by_id(user_id)
+    if not target:
         raise HTTPException(status_code=404, detail="User not found")
-    rows = user_group_members_repo().list_groups_with_meta_for_user(user_id)
+    rows = with_listed_super_admin_membership(target, user_group_members_repo().list_groups_with_meta_for_user(user_id))
     viewer_super = is_super_admin_session(user, conn)
     return [
         UserMembershipResponse(

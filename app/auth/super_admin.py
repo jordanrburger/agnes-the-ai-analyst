@@ -27,6 +27,7 @@ _PROTECTED_GROUP_NAMES = frozenset(name.casefold() for name in (SYSTEM_ADMIN_GRO
 _MODE_ON_GROUP_LABELS = {SYSTEM_ADMIN_GROUP: "Content admin", SYSTEM_SUPER_ADMIN_GROUP: "Super admin"}
 SUPER_ADMIN_MEMBERSHIP_SOURCE = "super_admin"
 SUPER_ADMIN_GROUP_DESCRIPTION = "System: super admins"
+LISTED_MEMBERSHIP_SOURCE = "instance_yaml"
 CONTENT_ADMIN_GROUP_DESCRIPTION = (
     "System: admin actions and all data; transcripts and the audit log need a right from a super admin, "
     "and server configuration is read-only"
@@ -367,6 +368,37 @@ def list_super_admin_members() -> list[dict]:
 def super_admin_count() -> int:
     members = {str(row["email"]).strip().lower() for row in list_super_admin_members()}
     return len(members | listed_super_admin_emails())
+
+
+def listed_super_admin_accounts(exclude_ids: frozenset[str] = frozenset()) -> list[dict]:
+    if not super_admin_mode():
+        return []
+    from src.repositories import users_repo
+
+    repo = users_repo()
+    accounts = (repo.get_by_email_ci(email) for email in sorted(listed_super_admin_emails()))
+    return [account for account in accounts if account and account["id"] not in exclude_ids]
+
+
+def with_listed_super_admin_membership(account: dict | None, rows: list[dict]) -> list[dict]:
+    if not super_admin_mode() or not is_listed_account(account):
+        return rows
+    group = _seeded_super_admin_group()
+    if group is None or any(row.get("group_id", row.get("id")) == group["id"] for row in rows):
+        return rows
+    return [
+        *rows,
+        {
+            "group_id": group["id"],
+            "id": group["id"],
+            "name": group["name"],
+            "description": group.get("description"),
+            "is_system": True,
+            "created_by": group.get("created_by"),
+            "source": LISTED_MEMBERSHIP_SOURCE,
+            "added_at": None,
+        },
+    ]
 
 
 def add_super_admin_member(user_id: str, source: str, added_by: str | None) -> bool:

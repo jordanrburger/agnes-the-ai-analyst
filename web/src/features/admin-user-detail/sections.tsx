@@ -107,6 +107,7 @@ const SOURCE_LABELS: Record<string, string> = {
   admin: 'Added by an admin',
   google_sync: 'Synced from Google Workspace',
   system_seed: 'System-managed',
+  instance_yaml: 'Listed in instance.yaml',
   auto: 'Auto-joined — everyone here is a member',
 }
 

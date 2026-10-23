@@ -301,4 +301,4 @@ def test_user_payload_hides_super_admin_and_labels_content_admin(seeded_app, sup
     assert members(ADMIN) == []
     root = _root()
     assert chips(root)[SYSTEM_SUPER_ADMIN_GROUP] == "Super admin"
-    assert members(root) == ["km_admin1"]
+    assert sorted(members(root)) == ["km_admin1", "root1"]
