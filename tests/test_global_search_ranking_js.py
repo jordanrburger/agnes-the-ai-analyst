@@ -175,11 +175,6 @@ def test_a_query_with_only_the_ask_row_still_says_no_matches():
     assert 'rows.every((r) => r.ask)) setStatus("No matches.")' in js
 
 
-def test_the_prefilled_question_leaves_the_address_bar():
-    js = (ROOT / "app" / "web" / "static" / "js" / "chat.js").read_text(encoding="utf-8")
-    seeded = js.split('const _seededQ = new URLSearchParams(window.location.search).get("q");', 1)[1].split("_journeyEndAfterPaint", 1)[0]
-    assert '_withoutQ.searchParams.delete("q")' in seeded
-    assert "history.replaceState" in seeded
 
 
 def test_admin_mode_suggests_admin_pages_when_idle():

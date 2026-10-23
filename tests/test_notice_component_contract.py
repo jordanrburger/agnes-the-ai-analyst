@@ -20,7 +20,6 @@ tests/test_chat_upstream_rate_limit_copy.py, which runs the real module.
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 import pytest
@@ -70,41 +69,10 @@ def test_every_chat_surface_builds_through_the_shared_builder(surface, needle):
 # ---------------------------------------------------------------------------
 
 
-def test_the_transcript_derives_its_tone_from_the_cause():
-    """`renderSystemNote(copy, "error")` was the whole bug on this surface.
-
-    Pinned on the two ARGUMENTS rather than on one line of source: the call
-    grew a third argument (the Continue action) and wrapped, which says
-    nothing about where the tone comes from — and a guard that a reformat can
-    break is one the next person deletes instead of reading."""
-    chat = _read(CHAT_JS)
-    block = chat[chat.index('case "error": {') : chat.index('case "done":')]
-    assert "chatErrorCopy(frame.message, frame.kind" in block
-    assert "chatErrorTone(frame.message, frame.kind)" in block
-    assert 'renderSystemNote(\n        "' not in block, "the note took a literal sentence + tone again"
 
 
-def test_the_dialogs_derive_their_tone_from_the_same_response_as_their_sentence():
-    """Both come from the response body, which can only be consumed once —
-    hence the clone. A dialog that reads the body for its sentence and then
-    hard-codes red is the exact regression this pins."""
-    chat = _read(CHAT_JS)
-    assert "async function _responseTone(res)" in chat
-    assert chat.count("await _responseTone(res)") >= 3, "an upload dialog stopped deriving its tone"
-    assert "res.clone()" in chat
 
 
-def test_no_chat_surface_hard_codes_a_tone_where_it_knows_the_cause():
-    """A literal tone is fine where we authored the sentence and know what it
-    is (a size cap is a caution, a precondition is info). It is NOT fine on a
-    branch that has a status or a server code in hand and ignores it."""
-    chat = _read(CHAT_JS)
-    offenders = []
-    for m in re.finditer(r'showToast\(\s*`([^`]*)`\s*,\s*"error"', chat):
-        text = m.group(1)
-        if "err.message" in text or "${msg}" in text:
-            offenders.append(text)
-    assert not offenders, f"these toasts have a cause available but pass 'error' literally: {offenders}"
 
 
 # ---------------------------------------------------------------------------

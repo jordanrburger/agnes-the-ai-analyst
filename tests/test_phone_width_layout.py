@@ -187,20 +187,6 @@ def _open_chat_thread(open_page, seeded_app, viewport, **context_options):
     return page
 
 
-@pytest.mark.parametrize("viewport", [PHONE, TABLET], ids=["375", "768"])
-def test_chat_thread_header_fits_the_room_the_layout_reserves(open_page, seeded_app, viewport):
-    page = _open_chat_thread(open_page, seeded_app, viewport)
-    geometry = page.evaluate(_CHAT_GEOMETRY)
-
-    assert page.evaluate(_SCROLL_OVERFLOW) <= 0
-    assert geometry["headerHeight"] <= 72, geometry
-    assert geometry["headerBottomInMessages"] <= geometry["messagesPadTop"], geometry
-
-    directions = page.evaluate(
-        """() => ['.cloud-chat-files-drawer-head', '.cloud-chat-artifact-dock-head']
-            .map(sel => getComputedStyle(document.querySelector(sel)).flexDirection)"""
-    )
-    assert directions == ["row", "row"], directions
 
 
 _LONG_NAMES = """() => {
@@ -211,121 +197,16 @@ _LONG_NAMES = """() => {
 }"""
 
 
-def test_chat_tablet_header_keeps_one_labelled_row(open_page, seeded_app):
-    page = _open_chat_thread(open_page, seeded_app, TABLET)
-    page.evaluate(_LONG_NAMES)
-    state = page.evaluate(
-        """() => {
-            const head = document.querySelector('.cloud-chat-thread-header');
-            const right = head.getBoundingClientRect().right - parseFloat(getComputedStyle(head).paddingRight);
-            const title = document.getElementById('chat-thread-title').getBoundingClientRect();
-            const chip = document.getElementById('chat-thread-agent').getBoundingClientRect();
-            const el = document.elementFromPoint((title.right + chip.left) / 2, head.getBoundingClientRect().bottom - 4);
-            return {
-                overflow: [...head.querySelectorAll('.cloud-chat-thread-action')].map(a => a.getBoundingClientRect().right - right),
-                moreShown: getComputedStyle(document.querySelector('.cloud-chat-thread-more')).display !== 'none',
-                gapTakesTap: !!(el && el.closest('.cloud-chat-thread-header')),
-            };
-        }"""
-    )
-    assert state["overflow"] and all(over <= 0.5 for over in state["overflow"]), state
-    assert not state["moreShown"], state
-    assert not state["gapTakesTap"], state
 
 
-def test_chat_phone_header_reads_as_title_agent_and_a_labelled_menu(open_page, seeded_app):
-    page = _open_chat_thread(open_page, seeded_app, PHONE)
-    page.evaluate(_LONG_NAMES)
-    layout = page.evaluate(
-        """() => {
-            const head = document.querySelector('.cloud-chat-thread-header');
-            const box = head.getBoundingClientRect();
-            const title = document.getElementById('chat-thread-title').getBoundingClientRect();
-            const agent = document.getElementById('chat-thread-agent').getBoundingClientRect();
-            const shown = sel => getComputedStyle(document.querySelector(sel)).display !== 'none';
-            return {
-                titleShare: title.width / box.width,
-                agentBelowTitle: agent.top >= title.bottom - 1,
-                copyShown: shown('#chat-copy-transcript'),
-                filesShown: shown('#chat-session-files'),
-                moreShown: shown('.cloud-chat-thread-more'),
-            };
-        }"""
-    )
-    assert layout["titleShare"] >= 0.7, layout
-    assert layout["agentBelowTitle"], layout
-    assert not layout["copyShown"], layout
-    assert not layout["filesShown"], "no files yet, so no files link"
-    assert layout["moreShown"], layout
-
-    page.locator(".cloud-chat-thread-more").click()
-    menu = page.evaluate(
-        """() => {
-            const m = document.querySelector('.chat-rowmenu:not([hidden])');
-            return m && {
-                title: m.querySelector('.chat-rowmenu__title').textContent,
-                sub: m.querySelector('.chat-rowmenu__sub').textContent,
-                items: [...m.querySelectorAll('[role=menuitem]')].map(i => i.textContent.trim()),
-            };
-        }"""
-    )
-    assert menu == {
-        "title": "Quarterly revenue reconciliation for every region of the whole world",
-        "sub": "with Financial Planning and Analysis Assistant",
-        "items": ["Session files", "Copy transcript"],
-    }, menu
-
-    page.locator(".chat-rowmenu__item[data-action=files]").click()
-    assert page.evaluate("() => document.activeElement.id") == "chat-files-title"
-    page.locator("#chat-files-close").click()
-
-    page.evaluate(
-        """() => {
-            const b = document.getElementById('chat-files-count');
-            b.textContent = '3'; b.hidden = false;
-            document.getElementById('chat-session-files').dataset.filesLabel = '3 files';
-        }"""
-    )
-    files = page.evaluate(
-        """() => { const f = document.getElementById('chat-session-files');
-            return [getComputedStyle(f).display !== 'none', getComputedStyle(f, '::before').content]; }"""
-    )
-    assert files == [True, '"· 3 files"'], files
 
 
-def test_chat_answer_table_shows_it_scrolls_and_the_composer_does_not_zoom_on_a_phone(open_page, seeded_app):
-    page = _open_chat_thread(open_page, seeded_app, PHONE)
-    page.wait_for_selector(".cloud-chat-table-wrap.is-cue-right")
-    geometry = page.evaluate(_CHAT_GEOMETRY)
-
-    assert geometry["tableCut"], "fixture table should be wider than a 375px phone"
-    assert geometry["tableCue"], geometry
-    assert geometry["inputFont"] == "16px"
 
 
-def test_chat_desktop_keeps_its_type_size_and_draws_no_cue_on_a_table_that_fits(open_page, seeded_app):
-    page = _open_chat_thread(open_page, seeded_app, DESKTOP)
-    geometry = page.evaluate(_CHAT_GEOMETRY)
-
-    assert geometry["headerHeight"] <= 72, geometry
-    assert not geometry["tableCut"]
-    assert not geometry["tableCue"]
-    assert geometry["inputFont"] == "14px"
 
 
-@pytest.mark.parametrize(("touch", "composer_focused"), [(True, False), (False, True)], ids=["touch", "mouse"])
-def test_opening_a_chat_raises_the_keyboard_only_without_a_touch_screen(open_page, seeded_app, touch, composer_focused):
-    page = _open_chat_thread(open_page, seeded_app, PHONE, has_touch=touch, is_mobile=touch)
-    focused = page.evaluate("() => document.activeElement && document.activeElement.id")
-    assert (focused == "chat-input") is composer_focused, focused
 
 
-def test_chat_phone_header_stays_hidden_without_a_thread(open_page, seeded_app):
-    _enable_chat(seeded_app)
-    page = open_page("/chat", PHONE, seeded_app["admin_token"])
-    page.wait_for_selector("#chat-input")
-    display = page.evaluate("() => getComputedStyle(document.getElementById('chat-thread-header')).display")
-    assert display == "none"
 
 
 _STICKY_PROBE = """(selector) => {

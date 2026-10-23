@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import io
 import json
-import re
 import sys
 import time
 from pathlib import Path
@@ -765,16 +764,6 @@ class TestQuestionAnswerSerialization:
 
         assert _question_answer_from_line(self.QUESTION, line) == expected
 
-    def test_the_join_matches_chat_js(self):
-        # Source-level pin, same spirit as the emitter/mapper drift guard:
-        # the web composer's `answerOf` is the definition of this format, and
-        # a change there must fail here rather than silently split the two
-        # surfaces.
-        import pathlib
-
-        src = (pathlib.Path(__file__).resolve().parents[1] / "app/web/static/js/chat.js").read_text(encoding="utf-8")
-        assert 'return parts.join(", ");' in src, "chat.js changed how multi-select answers are joined"
-        assert 'const key = String((q && q.question) || "");' in src, "chat.js changed the answers key"
 
 
 class TestLineSource:
@@ -2495,44 +2484,6 @@ class TestTranscript:
         )
 
 
-class TestTranscriptLabelDriftGuard:
-    """chat.js is the OTHER half of "one owner" (§3.2): `render_transcript`'s
-    tool-label tables are a hand port of `_TOOL_LABELS`/`_BASH_COMMAND_LABELS`
-    (`app/web/static/js/chat.js`), and nothing before this test failed when
-    either side added a tool or changed a label (task-5-review F5)."""
-
-    @staticmethod
-    def _js_source() -> str:
-        return Path("app/web/static/js/chat.js").read_text(encoding="utf-8")
-
-    @staticmethod
-    def _bracketed_block(js: str, const_name: str) -> str:
-        m = re.search(rf"const {const_name} = ([{{\[])", js)
-        assert m, f"could not find `const {const_name}` in chat.js"
-        opener = m.group(1)
-        closer = "}" if opener == "{" else "]"
-        depth = 0
-        i = m.end() - 1
-        while True:
-            if js[i] == opener:
-                depth += 1
-            elif js[i] == closer:
-                depth -= 1
-                if depth == 0:
-                    break
-            i += 1
-        return js[m.end() : i]
-
-    def test_tool_labels_match_chat_js(self):
-        block = self._bracketed_block(self._js_source(), "_TOOL_LABELS")
-        pairs = re.findall(r'(?:"([^"]+)"|(\w+))\s*:\s*"((?:[^"\\]|\\.)*)"', block)
-        js_labels = {(a or b): v for a, b, v in pairs}
-        assert js_labels == chat_mod._TOOL_LABELS
-
-    def test_bash_command_labels_match_chat_js(self):
-        block = self._bracketed_block(self._js_source(), "_BASH_COMMAND_LABELS")
-        js_pairs = re.findall(r'\[\s*"((?:[^"\\]|\\.)*)"\s*,\s*"((?:[^"\\]|\\.)*)"\s*\]', block)
-        assert js_pairs == chat_mod._BASH_COMMAND_LABELS
 
 
 # ---------------------------------------------------------------------------

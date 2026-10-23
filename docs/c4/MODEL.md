@@ -1792,14 +1792,13 @@ Every server-rendered page (base_ds and base_page templates with page-model help
 
 ##### Chat browser client — `apiChatClient`
 
-*Component · JavaScript*
+*Component · TypeScript (React)*
 
-chat.js and its satellites render the chat page, history, onboarding, citations, session transcripts and voice calls in the browser. One chat WebSocket per open conversation resumes with ?last_seq, so the gateway replays exactly the missing frames. Markdown is rendered only through AgnesMarkdown.render.
+The React chat page (web/src/features/chat) renders the chat page, history, onboarding, citations, session transcripts and voice calls in the browser. One chat WebSocket per open conversation resumes with ?last_seq, so the gateway replays exactly the missing frames.
 
 - Uses:
   - → `gwChatApi` Chat API — Chat WebSocket with last_seq; chat REST; per-user status stream [WebSocket, HTTPS]
   - → `gwVoice` Voice call endpoints — Voice call WebSocket [WebSocket]
-  - → `apiWebAssets` Web UI static assets — Sanitizes markdown through markdown_safe.js [in-process]
   - → `apiUsage` Usage and sessions admin API — Posts web-chat journey timings; loads admin session transcripts [HTTPS]
   - → `apiAgentsApi` Agent profiles API — Runnable agents and agent memories [HTTPS]
   - → `apiArtifacts` Artifacts API — Artifact picker and comment folds [HTTPS]
@@ -1814,8 +1813,6 @@ Static assets served from /static with no CDN: design-system tokens and componen
 
 - Uses:
   - → `apiInstanceAdmin` Instance admin and operations — Page scripts call the JSON API with the session cookie [HTTPS]
-- Used by:
-  - ← `apiChatClient` Chat browser client — Sanitizes markdown through markdown_safe.js [in-process]
 
 ### role: gateway — `gateway`
 

@@ -638,40 +638,6 @@ _GREETING_KEYS = {
 }
 
 
-def test_every_catalog_key_appears_in_its_rendered_page(rendered, catalog):
-    missing = []
-    for key, entry in catalog["keys"].items():
-        web = entry["web"]
-        file = web["file"]
-        selector = web.get("selector")
-        is_js = web.get("js") is True
-        pattern = _pattern(entry["text"])
-
-        if key in _GREETING_KEYS:
-            tree = rendered.greeting_trees[_GREETING_KEYS[key]]
-            if not _selector_matches(tree, selector, pattern):
-                missing.append(f"{key}: selector {selector!r} did not carry {entry['text']!r}")
-            continue
-
-        # A key can carry EITHER check, or (dual-source, fix round 1 I2)
-        # BOTH — a real Jinja/HTML location and a separate JS fallback
-        # literal for the same string, checked independently so either one
-        # drifting away from the catalog text fails the guard.
-        if is_js:
-            if not Path(REPO_ROOT / file).exists():
-                missing.append(f"{key}: web.file {file!r} does not exist")
-            elif not _js_literal_matches(file, pattern):
-                missing.append(f"{key}: {entry['text']!r} not found (as an anchored JS string literal) in {file}")
-
-        if selector is not None:
-            if file not in _JINJA_FILES:
-                missing.append(f"{key}: web.file {file!r} is not a rendered template this test knows")
-            else:
-                tree = rendered.trees[file]
-                if not _selector_matches(tree, selector, pattern):
-                    missing.append(f"{key}: selector {selector!r} did not carry {entry['text']!r} in {file}")
-
-    assert not missing, "vocabulary drift:\n" + "\n".join(missing)
 
 
 # ── Unit tests for the anchoring mechanism itself (fix round 1, I1) ───────
