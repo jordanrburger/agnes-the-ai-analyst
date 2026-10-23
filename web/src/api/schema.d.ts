@@ -13591,6 +13591,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/artifacts/working-copies/{working_copy_id}/assist": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Assist Working Copy
+         * @description Ask the editor assistant for a proposal for the selected text.
+         *
+         *     Nothing is written: the proposal comes back for the person to accept in
+         *     the editor. Every request that reaches the model is held against the
+         *     person's daily limit at its worst-case cost until it settles.
+         */
+        post: operations["assist_working_copy_api_artifacts_working_copies__working_copy_id__assist_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/artifacts/working-copies/{working_copy_id}/preview-code": {
         parameters: {
             query?: never;
@@ -38427,6 +38451,69 @@ export interface components {
             user_id: string | null;
             /** Value */
             value: string;
+        };
+        /** AssistOperation */
+        AssistOperation: {
+            /**
+             * Kind
+             * @constant
+             */
+            kind: "replace";
+            /** Markdown */
+            markdown: string;
+        };
+        /** AssistRequest */
+        AssistRequest: {
+            /**
+             * Action
+             * @description A quick action. Send either this or message.
+             */
+            action?: ("rewrite" | "shorten" | "formal") | null;
+            /**
+             * Base Revision
+             * @description The working copy revision the editor holds.
+             */
+            base_revision: number;
+            /**
+             * Message
+             * @description A free-text request. Send either this or action.
+             */
+            message?: string | null;
+            selection: components["schemas"]["AssistSelection"];
+        };
+        /** AssistSelection */
+        AssistSelection: {
+            /**
+             * Context
+             * @description The text around the selection, for tone only.
+             * @default
+             */
+            context: string;
+            /**
+             * Markdown
+             * @description The selected text as Markdown, with images already replaced by a placeholder.
+             */
+            markdown: string;
+        };
+        /** AssistTurnOut */
+        AssistTurnOut: {
+            /** Base Revision */
+            base_revision: number;
+            /**
+             * Charged
+             * @description unknown: the cost could not be confirmed and the turn is held at its worst-case amount.
+             * @enum {string}
+             */
+            charged: "settled" | "unknown";
+            /** @description The proposed replacement of the selection. Null when the model only answered. */
+            operation?: components["schemas"]["AssistOperation"] | null;
+            /**
+             * Reply
+             * @description Plain text. Never rendered as Markdown or HTML.
+             */
+            reply: string;
+            /** Turn Id */
+            turn_id: string;
         };
         /** AttachUploadRequest */
         AttachUploadRequest: {
@@ -94553,6 +94640,57 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    assist_working_copy_api_artifacts_working_copies__working_copy_id__assist_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                working_copy_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssistRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssistTurnOut"];
+                };
             };
             /** @description Not authenticated */
             401: {

@@ -10,6 +10,8 @@ export type Published = components['schemas']['WorkingCopyPublished']
 export type WorkingCopySaved = components['schemas']['WorkingCopySaved']
 export type ArtifactVersionRow = components['schemas']['ArtifactVersion']
 export type CommentThread = components['schemas']['ArtifactCommentThread']
+export type AssistRequest = components['schemas']['AssistRequest']
+export type AssistTurn = components['schemas']['AssistTurnOut']
 
 export const KEYS = {
   mine: ['artifact-editor', 'mine'] as const,
@@ -123,6 +125,14 @@ export function editorApi(api: ApiClient) {
         api.POST('/api/artifacts/working-copies/{working_copy_id}/rebase', {
           ...workingCopyPath(id),
           body,
+        }),
+      ),
+    assist: (id: string, body: AssistRequest, signal?: AbortSignal) =>
+      unwrap(
+        api.POST('/api/artifacts/working-copies/{working_copy_id}/assist', {
+          ...workingCopyPath(id),
+          body,
+          signal,
         }),
       ),
     versions: (artifactId: string) =>

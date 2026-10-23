@@ -706,6 +706,7 @@ from app.api.artifact_decisions import router as artifact_decisions_router
 from app.api.artifact_follows import router as artifact_follows_router
 from app.api.artifact_starters import router as artifact_starters_router
 from app.api.artifact_watches import router as artifact_watches_router
+from app.api.artifact_editor_assistant import router as artifact_editor_assistant_router
 from app.api.artifact_working_copies import router as artifact_working_copies_router
 from app.api.artifacts import router as artifacts_router
 from app.api.artifacts_access_requests import router as artifacts_access_requests_router
@@ -3980,6 +3981,7 @@ def create_app() -> FastAPI:
     # PG-only repos answer the typed 501 on a DuckDB-backed instance.
     app.include_router(artifacts_access_requests_router)
     app.include_router(artifact_working_copies_router)
+    app.include_router(artifact_editor_assistant_router)
     app.include_router(artifacts_router)
     app.include_router(artifact_comments_router)
     app.include_router(artifact_decisions_router)

@@ -15918,6 +15918,141 @@
         "title": "AssignedIdentityResponse",
         "type": "object"
       },
+      "AssistOperation": {
+        "properties": {
+          "kind": {
+            "const": "replace",
+            "title": "Kind",
+            "type": "string"
+          },
+          "markdown": {
+            "title": "Markdown",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "markdown"
+        ],
+        "title": "AssistOperation",
+        "type": "object"
+      },
+      "AssistRequest": {
+        "properties": {
+          "action": {
+            "anyOf": [
+              {
+                "enum": [
+                  "rewrite",
+                  "shorten",
+                  "formal"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A quick action. Send either this or message.",
+            "title": "Action"
+          },
+          "base_revision": {
+            "description": "The working copy revision the editor holds.",
+            "minimum": 1.0,
+            "title": "Base Revision",
+            "type": "integer"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A free-text request. Send either this or action.",
+            "title": "Message"
+          },
+          "selection": {
+            "$ref": "#/components/schemas/AssistSelection"
+          }
+        },
+        "required": [
+          "selection",
+          "base_revision"
+        ],
+        "title": "AssistRequest",
+        "type": "object"
+      },
+      "AssistSelection": {
+        "properties": {
+          "context": {
+            "default": "",
+            "description": "The text around the selection, for tone only.",
+            "maxLength": 3000,
+            "title": "Context",
+            "type": "string"
+          },
+          "markdown": {
+            "description": "The selected text as Markdown, with images already replaced by a placeholder.",
+            "maxLength": 6000,
+            "title": "Markdown",
+            "type": "string"
+          }
+        },
+        "required": [
+          "markdown"
+        ],
+        "title": "AssistSelection",
+        "type": "object"
+      },
+      "AssistTurnOut": {
+        "properties": {
+          "base_revision": {
+            "title": "Base Revision",
+            "type": "integer"
+          },
+          "charged": {
+            "description": "unknown: the cost could not be confirmed and the turn is held at its worst-case amount.",
+            "enum": [
+              "settled",
+              "unknown"
+            ],
+            "title": "Charged",
+            "type": "string"
+          },
+          "operation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssistOperation"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The proposed replacement of the selection. Null when the model only answered."
+          },
+          "reply": {
+            "description": "Plain text. Never rendered as Markdown or HTML.",
+            "title": "Reply",
+            "type": "string"
+          },
+          "turn_id": {
+            "title": "Turn Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "turn_id",
+          "reply",
+          "base_revision",
+          "charged"
+        ],
+        "title": "AssistTurnOut",
+        "type": "object"
+      },
       "AttachUploadRequest": {
         "properties": {
           "chat_id": {
@@ -141462,6 +141597,81 @@
           }
         },
         "summary": "Save Working Copy",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/working-copies/{working_copy_id}/assist": {
+      "post": {
+        "description": "Ask the editor assistant for a proposal for the selected text.\n\nNothing is written: the proposal comes back for the person to accept in\nthe editor. Every request that reaches the model is held against the\nperson's daily limit at its worst-case cost until it settles.",
+        "operationId": "assist_working_copy_api_artifacts_working_copies__working_copy_id__assist_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "working_copy_id",
+            "required": true,
+            "schema": {
+              "title": "Working Copy Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssistRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistTurnOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Assist Working Copy",
         "tags": [
           "artifacts"
         ]

@@ -3255,6 +3255,58 @@ published.
   loses their text. Audit: `artifact.working_copy.create|delete|publish|rebase|preview_code`;
   autosave is `exempt:noise`.
 
+### Editor assistant
+
+Behind the `artifact_editor_assistant` switch (#5334, needs `artifact_web_editor`),
+a person selects text in the editor, asks Agnes to rewrite, shorten or make it
+formal (or types a request) and gets a proposal next to the text. Nothing is
+written by the server: the editor shows the old text struck through and the new
+text beside it, and Accept replaces the range as one undoable step.
+
+- **Route**: `POST /api/artifacts/working-copies/{id}/assist` (web only, no CLI
+  or MCP twin). The body is `{action | message, selection {markdown, context},
+  base_revision}`; exactly one of `action` and `message`. Limits: selection 6000
+  characters, context 3000, message 500. The answer is `{turn_id, reply,
+  operation {kind: "replace", markdown} | null, base_revision, charged}`;
+  `reply` is plain text and `operation` is null when the model only answered.
+- **Model**: the instance `ai:` structured-output client, or the model named in
+  `artifacts.editor_assistant.model`. There are no tools: the selection, the
+  text around it and the request travel as separate tagged data in the user
+  message, and the rules on the system channel.
+- **Proposal checks** (`src/artifacts/editor_assistant.py`): types and lengths,
+  then the proposal is parsed with the builder's Markdown parser and refused
+  when it holds HTML (block or inline), any code block (Mermaid included),
+  front matter, a new horizontal rule, or a link or image destination the
+  selection did not already have (normalized scheme, host, path, query),
+  `data:` URIs included. The editor refuses selections with images, tables,
+  code or opaque blocks, and applies a proposal only when the mapped text is
+  structurally identical to the text the request was made for and the document
+  was not restored, rebased or reloaded in between.
+- **Spend**: `artifacts.editor_assistant.daily_limit_usd` (default 2.0 per
+  person per UTC day, read on every request). Before the call a reservation of
+  the worst-case cost of the whole turn (all input bytes, the maximum output,
+  times the most attempts the configured client can make, an unknown model priced
+  at the dearest tier) is inserted in `artifact_editor_assist_spend` under a
+  per-person advisory lock; a request that would pass the limit answers `429
+  daily_limit` with `remaining_usd`, `limit_usd` and `resets_at`. After the call
+  the reservation is settled at the sum of the turn's `llm_calls` rows (purpose
+  `editor_assistant_turn`, the reservation id is the `turn_id`) only when every row
+  recorded usage; a timeout, missing usage or a ledger failure leaves the turn
+  charged at the reserved amount (`unknown`, `charged: "unknown"`), and only a
+  request that never reached the provider is released. Nothing moves `unknown` to
+  `settled` later. One request per person and working copy at a time: `409
+  assist_in_progress` while a reservation is younger than 75 seconds.
+- **Access**: before the answer is returned the user is read again (active,
+  current admin status) and the Artifacts feature, both switches and
+  working-copy ownership are rechecked; a failure answers `404` after the
+  turn has been settled.
+- **Errors**: `404 artifact_editor_assistant_disabled`, `409 llm_not_configured`,
+  `409 stale_revision` (the revision is checked at request time only),
+  `409 assist_in_progress`, `429 daily_limit`, `422 proposal_rejected` and `502
+  llm_failed` (both carry `turn_id` and `charged`). Audit:
+  `artifact.working_copy.assist` with `{turn_id, action, outcome, model}`, never
+  the text.
+
 ## Design systems
 
 A versioned bundle of design tokens, role aliases, guidance text and

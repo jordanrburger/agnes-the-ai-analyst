@@ -2263,8 +2263,31 @@ SWITCHES: tuple[Switch, ...] = (
             "document (new, or taken from the Markdown source of an artifact they can edit), saved as they type, "
             "previews it on the reader host and publishes it as a version. A document whose front matter says "
             "`agnes: {mode: slides}` renders each part between thematic breaks as one slide. "
+            "The same front matter carries page settings: heading and body fonts and the page width, with Inter "
+            "as the default font. "
             "Off: creating, saving, previewing and publishing a working copy answer 404 and a Markdown document "
             "renders as before; the owner can still list and read their existing working copies to recover their text."
+        ),
+    ),
+    Switch(
+        name="artifact_editor_assistant",
+        purpose="rollout",
+        issue=5334,
+        introduced="2026-10-23",
+        config_keys=("features", "artifact_editor_assistant"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "An assistant in the browser artifact editor. A person selects text, asks Agnes to rewrite, shorten "
+            "or make it formal (or types a request), reads the proposal next to the text and accepts it as one "
+            "undoable change or rejects it. The selection and a little surrounding text go to the instance's AI "
+            "model; each person has a daily spend limit. Needs `artifact_web_editor` and a configured AI model. "
+            "Off: the assistant panel and the selection button are absent and the assistant route answers 404; "
+            "writing, saving and publishing do not depend on it."
         ),
     ),
     Switch(

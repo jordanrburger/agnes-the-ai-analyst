@@ -155,6 +155,16 @@ goes away when you publish or discard the working copy.
   page width, so it scales down on a phone.
 - **Slides.** Switch **Document** to **Slides** to turn the document into a deck.
   Every divider becomes a *page break* and starts a new slide.
+- **Ask {{ brand }}.** Where your administrator has turned on the assistant, select
+  text inside one paragraph, or whole paragraphs, and choose the sparkle button in the
+  short menu. The **{{ brand }}** tab opens next to the document. Choose **Rewrite**,
+  **Shorten** or **Make formal**, or describe what you want and send it. The proposal
+  appears beside the text, with the old text struck through. **Accept** replaces the
+  text as one step that **Undo** brings back; **Reject** drops it. Nothing changes until
+  you accept, and a proposal is dropped if you edit the same text meanwhile. It does
+  not work on images, tables, code or locked blocks. Each person has a daily spending
+  limit; when it is used up the tab says when it resets. The selected text and a little
+  of the text around it are sent to the AI model your administrator configured.
 - **Preview.** **Preview** shows the saved text exactly as a reader would see
   it. Nothing is published.
 - **Publish.** **Publish** makes a new version of the artifact, or, for a new

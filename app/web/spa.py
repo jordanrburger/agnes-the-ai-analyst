@@ -1590,6 +1590,17 @@ def _personal_agent_href(user: dict[str, Any]) -> str:
     return f"/chat?agent={quote(agent_id)}" if agent_id else "/me/personal-agent"
 
 
+def _editor_assistant_settings() -> dict[str, bool]:
+    from app.switches import switch_value
+
+    enabled = bool(switch_value("artifact_web_editor")) and bool(switch_value("artifact_editor_assistant"))
+    if not enabled:
+        return {"enabled": False, "configured": False}
+    from connectors.llm.factory import llm_configured
+
+    return {"enabled": True, "configured": llm_configured()}
+
+
 def _artifact_settings() -> dict[str, Any]:
     from app.instance_config import artifacts_config, artifacts_origin
     from app.switches import switch_value
@@ -1597,6 +1608,7 @@ def _artifact_settings() -> dict[str, Any]:
     cfg = artifacts_config() or {}
     return {
         "web_editor": bool(switch_value("artifact_web_editor")),
+        "editor_assistant": _editor_assistant_settings(),
         "edit_prompt": EDIT_PROMPT_TEMPLATE,
         "static_previews": bool(switch_value("artifact_static_previews")),
         "public_links": cfg.get("external_access") != "deny",
