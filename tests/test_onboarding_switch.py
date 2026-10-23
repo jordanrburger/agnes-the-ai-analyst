@@ -179,7 +179,7 @@ def test_off_the_restart_onboarding_menu_entry_goes_too(chat_rail, admin_cookie,
     monkeypatch.setenv("AGNES_ONBOARDING_ENABLED", "0")
     html = _rail(chat_rail, admin_cookie)
     assert 'id="rail-restart-onboarding"' not in html
-    assert "Start over onboarding" not in html
+    assert "Restart getting started" not in html
 
 
 def test_off_the_checklist_module_is_not_even_imported(chat_rail, admin_cookie, monkeypatch):

@@ -2215,7 +2215,7 @@ def _library_redirect_when_named(request: Request) -> RedirectResponse | None:
     if section == "data_package":
         return RedirectResponse(url="/data-packages", status_code=302)
     if section == "recipe":
-        return RedirectResponse(url="/data-packages#recipes", status_code=302)
+        return RedirectResponse(url="/data-packages?section=recipe", status_code=302)
     if section == "memory_domain":
         return RedirectResponse(url="/memory", status_code=302)
     if section in ("skill", "plugin"):
@@ -2804,7 +2804,7 @@ async def agents_page(
     not — and capabilities hydrate client-side from
     ``/api/marketplace/items?tab=my`` (the caller's subscribed plugins)."""
     if not get_agent_profiles_enabled():
-        return RedirectResponse("/", status_code=302)
+        return _feature_off_page(request, user, "agent_profiles") or RedirectResponse("/", status_code=302)
 
     open_id = request.query_params.get("open")
     if request.url.path == "/agents/build" and open_id:
@@ -4474,6 +4474,21 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
     }
 
 
+def _feature_off_page(request: Request, user: dict | None, guard: str) -> Response | None:
+    from app.web.feature_off import feature_off, off_payload
+    from app.web.spa import support_parts
+
+    off = feature_off(guard, user, request.url.path) if look_next(request) else None
+    if off is None:
+        return None
+    ctx = _chrome_ctx(request, user)
+    ctx.update(
+        off=off_payload(off, user, request.url.path),
+        ask_href=next((part["href"] for part in support_parts() if part["href"]), None),
+    )
+    return templates.TemplateResponse(request, "feature_off.html", ctx, status_code=404)
+
+
 @router.get("/me/artifact-watches", response_class=HTMLResponse)
 async def me_artifact_watches_page(
     request: Request,
@@ -4484,7 +4499,7 @@ async def me_artifact_watches_page(
     js/artifact_watch.js fetches everything from
     ``/api/me/artifact-watch-channels`` and ``/api/me/artifact-watches``."""
     if not _artifacts_nav_enabled():
-        return RedirectResponse(url="/", status_code=302)
+        return _feature_off_page(request, user, "artifacts") or RedirectResponse(url="/", status_code=302)
     return templates.TemplateResponse(request, "me_artifact_watches.html", _chrome_ctx(request, user))
 
 
@@ -4507,7 +4522,7 @@ async def studio(
     own guardrail/review pipeline instead.
     """
     if not get_studio_enabled():
-        return RedirectResponse("/")
+        return _feature_off_page(request, user, "studio") or RedirectResponse("/")
     spec = get_studio_domain(domain)
     if spec is None:
         raise HTTPException(status_code=404, detail="unknown studio domain")
@@ -5067,6 +5082,7 @@ async def marketplace_listing(
     return RedirectResponse(url=target, status_code=302)
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/data-packages", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/data-packages", response_class=HTMLResponse)
 async def data_packages_listing(
     request: Request,
@@ -5087,6 +5103,7 @@ async def data_packages_listing(
     return RedirectResponse(url="/library?section=data_package", status_code=302)
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/memory", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/memory", response_class=HTMLResponse)
 async def memory_listing(
     request: Request,

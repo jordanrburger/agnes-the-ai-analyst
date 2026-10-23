@@ -30,13 +30,22 @@ import type {
   TranscriptItem,
   TranscriptState,
 } from './model'
+import { artifactsFromHistory } from './artifactStrip'
 import { emptyTranscript } from './model'
 import { isFailedResult } from './toolText'
 
 export type TranscriptAction =
   | { type: 'reset' }
   | { type: 'history'; messages: readonly HistoryMessage[]; brand: string }
-  | { type: 'send'; clientMsgId: string; text: string; at: string }
+  | {
+      type: 'send'
+      clientMsgId: string
+      text: string
+      at: string
+      artifacts?: readonly string[]
+      quote?: string
+    }
+  | { type: 'localExchange'; clientMsgId: string; text: string; reply: string; at: string }
   | { type: 'resend'; clientMsgId: string }
   | { type: 'discard'; clientMsgId: string }
   | { type: 'undelivered'; clientMsgIds: readonly string[] }
@@ -120,6 +129,8 @@ export const historyToMessage = (row: HistoryMessage): ChatMessage | null => {
     clientMsgId: row.client_msg_id ?? undefined,
     turnId: row.turn_id ?? undefined,
     agentQuestion: row.role === 'assistant' ? (row.agent_question ?? undefined) : undefined,
+    files: row.role === 'assistant' && row.files?.length ? row.files : undefined,
+    sources: row.role === 'assistant' ? (row.sources ?? undefined) : undefined,
     standing:
       row.role === 'user'
         ? (row.standing_instruction_events ?? []).map((e) => ({
@@ -461,6 +472,7 @@ const finalise = (message: ChatMessage, frame: AssistantMessageFrame): ChatMessa
     streaming: false,
     turnId: frame.turn_id ?? message.turnId,
     senderEmail: frame.sender_email ?? message.senderEmail,
+    sources: frame.sources ?? message.sources,
   }
 }
 
@@ -535,6 +547,12 @@ const onError = (state: TranscriptState, frame: ErrorFrame, now: number, brand: 
       ),
     )
   }
+  if (kind === 'companion_access') {
+    return {
+      ...endTurn(state, closeOpenAssistant(state.items)),
+      companionClosed: frame.reason ?? '',
+    }
+  }
   const raw = frame.message ?? ''
   const resumable = canResumeError(kind, frame.resumable)
   const answersSubmit = kind === 'delivery_failed' || !!frame.client_msg_id
@@ -595,7 +613,12 @@ const onFrame = (
     case 'assistant_message':
       if (openAssistantIndex(state.items) === -1 && answeredTurn(state.items, frame.turn_id))
         return state
-      return { ...state, activity: null, items: onAssistantMessage(state, frame, now) }
+      return {
+        ...state,
+        activity: null,
+        items: onAssistantMessage(state, frame, now),
+        artifacts: Array.isArray(frame.artifacts) ? frame.artifacts : state.artifacts,
+      }
     case 'attachment_progress':
       return {
         ...state,
@@ -889,6 +912,7 @@ export const transcriptReducer = (
       const loaded = withDecisions.flatMap((i) => (i.kind === 'message' ? [i.message] : []))
       return {
         ...state,
+        artifacts: artifactsFromHistory(action.messages) ?? state.artifacts,
         items: rehomeDecisions(state.items, [
           ...keepOlder(state.items, loaded),
           ...withDecisions,
@@ -910,6 +934,30 @@ export const transcriptReducer = (
             clientMsgId: action.clientMsgId,
             createdAt: action.at,
             status: 'sending',
+            ...(action.artifacts && action.artifacts.length > 0
+              ? { attachedArtifacts: action.artifacts }
+              : {}),
+            ...(action.quote ? { quote: action.quote } : {}),
+          }),
+        ],
+      }
+    case 'localExchange':
+      return {
+        ...state,
+        items: [
+          ...closeOpenAssistant(state.items),
+          messageItem({
+            id: `local-${action.clientMsgId}`,
+            role: 'user',
+            parts: [{ type: 'text', text: action.text }],
+            clientMsgId: action.clientMsgId,
+            createdAt: action.at,
+          }),
+          messageItem({
+            id: `local-reply-${action.clientMsgId}`,
+            role: 'assistant',
+            parts: [{ type: 'text', text: action.reply }],
+            createdAt: action.at,
           }),
         ],
       }

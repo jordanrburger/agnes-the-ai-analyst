@@ -164,6 +164,10 @@ def resolve_needs_fixing(*, force: bool = False) -> list[ResolvedSignal]:
         return _cache_value
 
 
+def needs_fixing_if_cached() -> list[ResolvedSignal] | None:
+    return _cache_value
+
+
 #: The setup chain is INSTANCE state, not per-user — every admin sees the same
 #: six steps at the same progress — so one memo serves them all. It exists
 #: because the chain moved from one page (`/chat`) to the rail, which renders

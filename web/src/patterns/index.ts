@@ -203,6 +203,7 @@ export {
   type KpiTilesProps,
 } from './KpiCharts'
 export { AskAgnesButton, type AskAgnesButtonProps } from './AskAgnesButton'
+export { FeatureOff, type FeatureOffProps } from './FeatureOff'
 export {
   IndexBody,
   type ActionsColumn,
@@ -269,7 +270,14 @@ export { ListSearch, LongList, type ListSearchProps, type LongListProps } from '
 export { LogoOrMonogram, type LogoOrMonogramProps } from './LogoOrMonogram'
 export { BulkBar, type BulkAction, type BulkBarProps } from './BulkBar'
 export { ChoiceList, type ChoiceListItem, type ChoiceListProps } from './ChoiceList'
-export { Note, type NoteAction, type NoteItem, type NoteProps } from './Note'
+export {
+  byUrgency,
+  Note,
+  type NoteAction,
+  type NoteDetails,
+  type NoteItem,
+  type NoteProps,
+} from './Note'
 export { OverflowMenu, type OverflowMenuItem, type OverflowMenuProps } from './OverflowMenu'
 export {
   PageHeader,
@@ -331,7 +339,15 @@ export {
   type SideNavProps,
 } from './SideNavPage'
 export { OutcomeView, type OutcomeViewProps } from './OutcomeView'
-export { StateView, type StateMessage, type StateViewProps, type ViewState } from './StateView'
+export {
+  KeyHints,
+  listKeyHints,
+  StateView,
+  type KeyHint,
+  type StateMessage,
+  type StateViewProps,
+  type ViewState,
+} from './StateView'
 export {
   DateRangeFilter,
   dayAfter,

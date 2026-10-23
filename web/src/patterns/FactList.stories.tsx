@@ -2,7 +2,7 @@ import { Badge } from '@keboola/design'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { AccessCell } from './AccessCell'
 import { FactList } from './FactList'
-import { StatusLabel } from './ResourceMarks'
+import { StatusMark } from './StatusMark'
 
 const meta = {
   title: 'Patterns/FactList',
@@ -68,7 +68,7 @@ export const Properties: Story = {
       facts={[
         {
           label: 'Status',
-          value: <StatusLabel status="success" label="Final" />,
+          value: <StatusMark tone="ready" label="Final" />,
           edit: {
             kind: 'menu',
             current: 'final',

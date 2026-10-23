@@ -1,4 +1,5 @@
 import { Avatar, ButtonInline, ClipboardButton, MessageBubble } from '@keboola/design'
+import type { ChatApi } from './api'
 import type { ChatMessage } from './model'
 import { OriginalText } from './OriginalText'
 import { messageText } from './segments'
@@ -17,18 +18,24 @@ export const UserMessage = ({
   viewer,
   onRetry,
   onDiscard,
+  client,
+  chatId,
 }: {
   message: ChatMessage
   viewer: Viewer
   onRetry: (clientMsgId: string) => void
   onDiscard: (clientMsgId: string) => void
+  client: ChatApi
+  chatId: string | null
 }) => {
   const clientMsgId = message.clientMsgId
   const failed = message.status === 'failed' && clientMsgId !== undefined
   const fromSomeoneElse = message.senderEmail !== undefined && message.senderEmail !== viewer.email
   const text = messageText(message.parts)
   const blocks = userBlocks(text)
-  const chips = blocks.artifacts.length + blocks.files.length + (blocks.run ? 1 : 0) > 0
+  const echoArtifacts = message.attachedArtifacts ?? []
+  const chips =
+    blocks.artifacts.length + echoArtifacts.length + blocks.files.length + (blocks.run ? 1 : 0) > 0
   return (
     <MessageBubble
       variant="user"
@@ -38,7 +45,7 @@ export const UserMessage = ({
       onRetry={failed ? () => onRetry(clientMsgId) : undefined}
       author={fromSomeoneElse ? message.senderEmail : undefined}
       collapseAfterPx={COLLAPSE_AFTER_PX}
-      quote={blocks.quote ?? undefined}
+      quote={blocks.quote ?? message.quote}
       avatar={
         <Avatar
           size={24}
@@ -58,7 +65,15 @@ export const UserMessage = ({
       }
     >
       <div className="tw:flex tw:flex-col tw:gap-2">
-        {chips && <SentAttachments blocks={blocks} />}
+        {chips && (
+          <SentAttachments
+            blocks={blocks}
+            echoArtifacts={echoArtifacts}
+            client={client}
+            chatId={chatId}
+            createdAt={message.createdAt}
+          />
+        )}
         {blocks.question && <span className="tw:whitespace-pre-wrap">{blocks.question}</span>}
         {blocks.rewritten && <OriginalText text={text} />}
       </div>

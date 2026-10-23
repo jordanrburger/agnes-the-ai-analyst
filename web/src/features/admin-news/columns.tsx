@@ -1,5 +1,6 @@
+import { StatusMark } from '../../patterns/StatusMark'
+import { sentenceWord } from '../../patterns/statusWords'
 import type { ReactNode } from 'react'
-import { Badge } from '@keboola/design'
 import { RowActions, Timestamp, type Column, type RowAction } from '../../patterns'
 import type { NewsVersionSummary } from './api'
 
@@ -13,9 +14,7 @@ export const VERSION_COLUMNS: Column<NewsVersionSummary>[] = [
     id: 'status',
     header: 'Status',
     cell: (v) => (
-      <Badge variant="pill" color={v.published ? 'green' : 'gray-inverse'}>
-        {v.status}
-      </Badge>
+      <StatusMark tone={v.published ? 'ready' : 'draft'} label={sentenceWord(v.status)} />
     ),
   },
   { id: 'created', header: 'Created', cell: (v) => <Timestamp value={v.created_at} /> },

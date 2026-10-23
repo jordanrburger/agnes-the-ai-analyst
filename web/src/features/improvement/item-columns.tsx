@@ -1,4 +1,4 @@
-import { StatusLabel, TitleCell, Timestamp, type Column, type Facet } from '../../patterns'
+import { StatusMark, TitleCell, Timestamp, type Column, type Facet } from '../../patterns'
 import { DomainCell } from './DomainCell'
 import { DISPUTED_LABEL } from '../memory-common/words'
 import { domainLabel, ITEM_VERIFICATION_LABELS, label } from './format'
@@ -44,7 +44,7 @@ export function itemColumns(domains: Domain[]): Column<Item>[] {
           href={itemPath(row.id)}
           title={row.title}
           description={row.statement}
-          badge={row.disputed ? <StatusLabel status="warning" label={DISPUTED_LABEL} /> : undefined}
+          badge={row.disputed ? <StatusMark tone="needs-you" label={DISPUTED_LABEL} /> : undefined}
         />
       ),
     },

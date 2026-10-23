@@ -358,5 +358,11 @@ CODE_STATUS: dict[str, int] = {
         RequestClosed,
         RequestDeclinedRecently,
         MessageTooLong,
+        StaleRevision,
+        PublishInProgress,
+        WorkingCopyNotFound,
+        EditorDisabled,
+        NotMarkdownSource,
+        ModeMismatch,
     )
 }

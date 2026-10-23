@@ -11,6 +11,10 @@ const SILENT_TOOLS: ReadonlySet<string> = new Set([
   'AskUserQuestion',
   'remember',
   'remember_standing_instruction',
+  'agnes_data_app_preview',
+  'agnes_data_app_refresh',
+  'agnes_data_app_close',
+  'agnes_data_app_credentials',
 ])
 
 export const isSilentTool = (tool: string) => SILENT_TOOLS.has(bareTool(tool))

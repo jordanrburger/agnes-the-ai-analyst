@@ -178,7 +178,10 @@ def facts_facets(
         raise HTTPException(status_code=422, detail="no facet types requested")
     if len(wanted) > 12:
         raise HTTPException(status_code=422, detail="too many facet types (max 12)")
-    facets = graph_repo().facet_values(scope, types=wanted, limit_per_type=limit_per_type)
+    try:
+        facets = graph_repo().facet_values(scope, types=wanted, limit_per_type=limit_per_type)
+    except GraphQueryTimeout as exc:
+        raise HTTPException(status_code=504, detail={"reason": exc.reason, "hint": str(exc)})
     turn_marks.note_graph_result(scope, facets)
     return {"facets": facets}
 
@@ -204,8 +207,11 @@ def facts_type_map(scope: ReadScope = Depends(get_read_scope)) -> Dict[str, Any]
     make. Response: ``{"types": [{"type", "count"}], "total",
     "edge_types": [{"type", "count"}]}``, both lists ordered by type.
     """
-    counts = graph_repo().count_visible_nodes_by_type(scope)
-    edge_counts = graph_repo().count_visible_edges_by_type(scope)
+    try:
+        counts = graph_repo().count_visible_nodes_by_type(scope)
+        edge_counts = graph_repo().count_visible_edges_by_type(scope)
+    except GraphQueryTimeout as exc:
+        raise HTTPException(status_code=504, detail={"reason": exc.reason, "hint": str(exc)})
     return {
         "types": [{"type": t, "count": n} for t, n in counts.items()],
         "total": sum(counts.values()),

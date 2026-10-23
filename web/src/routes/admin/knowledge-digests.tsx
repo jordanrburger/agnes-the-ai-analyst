@@ -200,13 +200,10 @@ function KnowledgeDigestsRoute() {
         pinnedActions: true,
         messages: {
           loading: 'Loading digests…',
-          empty: (
-            <>
-              <strong>No maintained digests yet</strong>
-              <br />
-              Click <strong>New digest</strong> to define your first one.
-            </>
-          ),
+          empty: {
+            title: 'No maintained digests yet',
+            message: 'Define your first one with New digest.',
+          },
           nothingFound: `No matches for "${filter}"`,
           failed: digests.error ? 'Failed to load: ' + digests.error.message : undefined,
         },

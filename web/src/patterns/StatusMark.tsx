@@ -1,6 +1,7 @@
 import { LoaderCircleIcon, OctagonAlertIcon, TriangleAlertIcon } from '@keboola/design/icons'
 import type { ReactNode } from 'react'
-import { SETTLED_TONES, STATUS_COLOUR, STATUS_WORDS, type StatusTone } from './statusWords'
+import { SETTLED_TONES, STATUS_COLOR, STATUS_WORDS, type StatusTone } from './statusWords'
+import './StatusMark.css'
 
 function markFor(tone: StatusTone, px: number): ReactNode {
   switch (tone) {
@@ -41,20 +42,20 @@ export function StatusMark({
 }: StatusMarkProps) {
   if (quiet && SETTLED_TONES.has(tone)) return null
   const word = label ?? STATUS_WORDS[tone]
-  const colour = STATUS_COLOUR[tone]
+  const color = STATUS_COLOR[tone]
   const mark = markFor(tone, size === 'md' && !compact && !bare ? 15 : 13)
   const boxed = ['status-mark', 'status-mark--compact', className].filter(Boolean).join(' ')
   if (bare) {
     if (!mark) return null
     return (
-      <span className={boxed} data-tone={tone} data-colour={colour} aria-hidden>
+      <span className={boxed} data-tone={tone} data-color={color} aria-hidden>
         <span className="status-mark__box">{mark}</span>
       </span>
     )
   }
   if (compact) {
     return (
-      <span className={boxed} data-tone={tone} data-colour={colour} title={word}>
+      <span className={boxed} data-tone={tone} data-color={color} title={word}>
         <span className="status-mark__box">{mark}</span>
         <span className="status-mark__word">{word}</span>
       </span>
@@ -65,7 +66,7 @@ export function StatusMark({
       className={['status-mark', className].filter(Boolean).join(' ')}
       data-tone={tone}
       data-size={size}
-      data-colour={colour}
+      data-color={color}
     >
       {mark}
       <span className="status-mark__label">{word}</span>

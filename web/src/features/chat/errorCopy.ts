@@ -1,3 +1,4 @@
+import { ApiError } from '../../api/errors'
 import type { NoticeTone } from './model'
 
 const say = (brand: string) => ({
@@ -153,6 +154,36 @@ export const chatErrorCopy = (
   return `${brand} could not finish that answer. Try again, and if it keeps happening, ask an admin to check the chat engine.`
 }
 
+export const AGENT_START_FALLBACK = 'Could not start a chat with that agent.'
+
+export const agentStartMessage = (brand: string, code: string, message: string): string => {
+  if (code === 'concurrency_cap') return say(brand).conversationCap
+  if (code || message.includes('429')) return chatErrorCopy(brand, message, code)
+  return AGENT_START_FALLBACK
+}
+
+export const ARTIFACT_START_FALLBACK =
+  'Could not open a conversation about this artifact — you may not have access to it.'
+
+export const artifactStartMessage = (brand: string, code: string, message: string): string => {
+  if (code === 'concurrency_cap') return say(brand).conversationCap
+  if (code || message.includes('429')) return chatErrorCopy(brand, message, code)
+  return ARTIFACT_START_FALLBACK
+}
+
+export const ACTION_START_FALLBACK =
+  'Could not open this action in chat. Prepare it again from the report.'
+
+export const actionStartMessage = (
+  brand: string,
+  code: string,
+  detail: { message: string; hint: string },
+): string => {
+  if (code === 'concurrency_cap') return say(brand).conversationCap
+  if (detail.message) return detail.hint ? `${detail.message} (${detail.hint})` : detail.message
+  return ACTION_START_FALLBACK
+}
+
 export const SESSION_EXPIRED_COPY = 'Your session expired — taking you to sign in…'
 export const NO_CHAT_ACCESS_COPY =
   'You do not have access to chat — ask an administrator to grant it.'
@@ -233,4 +264,35 @@ export const refusalCopy = (
     text: `${cause} Your question is back in the box.`,
     tone: cause === unreachable ? 'error' : chatErrorTone(message, code),
   }
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+export const requestErrorCopy = (
+  brand: string,
+  error: unknown,
+  fallback: string,
+): { text: string; tone: NoticeTone } => {
+  const status = error instanceof ApiError ? error.status : 0
+  const detail = error instanceof ApiError ? error.detail : undefined
+  const body = isRecord(detail) ? detail : null
+  const code = String(body?.kind ?? body?.code ?? '')
+  const said = String(body?.hint ?? body?.message ?? (typeof detail === 'string' ? detail : ''))
+  const words = say(brand)
+  const text = (() => {
+    if (status === 429) {
+      if (code === 'concurrency_cap') return words.conversationCap
+      if (/budget/i.test(code)) return words.monthlyBudget
+      if (code === 'rate_limit') return words.senderThrottle
+      return words.upstreamRateLimit
+    }
+    if (status === 403)
+      return code === 'view_as_read_only'
+        ? forbiddenCopy(brand, code)
+        : "You don't have access to do that."
+    if (status >= 500) return `${brand} couldn't process that. Try again in a moment.`
+    return said.includes(' ') ? said : fallback
+  })()
+  return { text, tone: chatErrorTone(said || text, code || String(status)) }
 }
