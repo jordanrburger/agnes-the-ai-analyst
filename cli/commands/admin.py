@@ -35,6 +35,7 @@ from cli.commands.admin_memory_domain import admin_memory_domain_app
 from cli.commands.admin_metrics import admin_metrics_app
 from cli.commands.admin_news import admin_news_app
 from cli.commands.admin_process import admin_process_app
+from cli.commands.admin_ops_export import admin_ops_export_app
 from cli.commands.admin_product_events import admin_product_events_app
 from cli.commands.admin_push import admin_push_secret_app
 from cli.commands.admin_semantic import admin_semantic_app
@@ -152,6 +153,12 @@ admin_app.add_typer(
     name="artifacts",
     help="Manage artifacts across the instance: usage, ownership and cleanup.",
     rich_help_panel=_SECTION_CONTENT,
+)
+admin_app.add_typer(
+    admin_ops_export_app,
+    name="ops-export",
+    help="Configure and monitor the ops export to Keboola Storage.",
+    rich_help_panel=_SECTION_MONITORING,
 )
 admin_app.add_typer(
     admin_product_events_app,

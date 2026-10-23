@@ -28,6 +28,7 @@ import { toolHref } from '../my-connections/toolCard'
 import { toast } from '../../patterns/toast'
 import { movedOrder, urgentSections, useUrgentDay, type MovedUp } from './urgent'
 import { ConnectGroupTile, NeedsYouCard, TasksCard, TodayCard } from './YourDay'
+import { DayPanelProvider } from './DayPanel'
 import { connectionGroup, withFeed, withMentions, type DayGroup } from './dayModel'
 import { useNeedsYou } from './needsYouSource'
 import { dayLine } from './dayLine'
@@ -723,27 +724,31 @@ export function HomeBlocks({
       </p>
     )
   return (
-    <LandingArrange
-      label="Home sections"
-      items={items}
-      editing={editing}
-      memory="home"
-      hidden={hidden}
-      onReorder={
-        onLayout ? (keys) => onLayout(reordered(layout, keys as HomeSection[])) : undefined
-      }
-      onWidth={
-        onLayout ? (key, width) => onLayout(widened(layout, key as HomeSection, width)) : undefined
-      }
-      onHide={
-        onLayout
-          ? (key) =>
-              onLayout(
-                toggled(layout, `section:${key}`, false),
-                `${sectionLabel(key as HomeSection)} hidden`,
-              )
-          : undefined
-      }
-    />
+    <DayPanelProvider client={client}>
+      <LandingArrange
+        label="Home sections"
+        items={items}
+        editing={editing}
+        memory="home"
+        hidden={hidden}
+        onReorder={
+          onLayout ? (keys) => onLayout(reordered(layout, keys as HomeSection[])) : undefined
+        }
+        onWidth={
+          onLayout
+            ? (key, width) => onLayout(widened(layout, key as HomeSection, width))
+            : undefined
+        }
+        onHide={
+          onLayout
+            ? (key) =>
+                onLayout(
+                  toggled(layout, `section:${key}`, false),
+                  `${sectionLabel(key as HomeSection)} hidden`,
+                )
+            : undefined
+        }
+      />
+    </DayPanelProvider>
   )
 }

@@ -2,6 +2,7 @@
 
 import logging
 import uuid
+from urllib.parse import urlsplit
 
 import duckdb
 from argon2 import PasswordHasher
@@ -14,6 +15,8 @@ from app.auth.jwt import create_access_token
 from app.auth.provider_registry import require_provider
 from app.auth.rate_limit import limiter as _rate_limiter
 from src.db import SYSTEM_ADMIN_GROUP
+from src.ops_export.provision import repo_dependency as ops_export_repo_dependency
+from src.ops_export.schemas import OpsExportSetupBody, OpsExportSetupResult
 from src.repositories import (
     audit_repo,
     user_group_members_repo,
@@ -435,3 +438,42 @@ async def refresh_groups(
         removed=removed,
         current=current,
     )
+
+
+@router.post("/ops-export/provision", response_model=OpsExportSetupResult)
+@_rate_limiter.limit("3/minute")
+def ops_export_provision(request: Request, body: OpsExportSetupBody, _repo=Depends(ops_export_repo_dependency)):
+    """Configure the ops export on this instance, authenticated by the
+    instance's `X-Bootstrap-Token` (the same operator secret as the bootstrap
+    escape hatch). Creates no account and no session. It writes the destination
+    settings and the Storage token, marks the instance provisioned and queues
+    the first run; `ops_export.enabled` is set to true only when the instance
+    has never stated a value, so an admin's `false` is never overwritten
+    (`409 opted_out`)."""
+    from src.audit_helpers import log_safe
+    from src.ops_export import provision, status
+
+    if not provision.bootstrap_token_matches(request.headers.get("x-bootstrap-token", "")):
+        raise HTTPException(status_code=403, detail={"error": "forbidden"})
+    try:
+        result = provision.provision(
+            endpoint=body.endpoint,
+            bucket=body.bucket,
+            instance_slug=body.instance_slug,
+            token=body.token,
+            interval_hours=body.interval_hours,
+        )
+    except provision.Refused as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail()) from exc
+    log_safe(
+        user_id=None,
+        action="ops_export.provisioned",
+        resource="ops_export",
+        params={
+            "endpoint_host": urlsplit(body.endpoint).hostname,
+            "bucket": body.bucket,
+            "enabled_by_provision": result["enabled_by_provision"],
+        },
+        client_kind="api",
+    )
+    return {**result, "status": status.build()}

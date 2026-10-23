@@ -1,5 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ASK_HANDOFF_KEY, askInChat } from './askHandoff'
+import {
+  ASK_HANDOFF_KEY,
+  CHAT_TOOL_KEY,
+  HANDOFF_MAX_AGE_MS,
+  askInChat,
+  takeHomeAsk,
+  takeHomeTool,
+} from './askHandoff'
 import { toast } from './toast'
 
 const file = new File(['a,b\n1,2'], 'sales.csv', { type: 'text/csv' })
@@ -52,5 +59,33 @@ describe('askInChat', () => {
   it('stays on Home when only files were given and none could be held', async () => {
     await expect(askInChat('', [file])).resolves.toBe(false)
     expect(assign).not.toHaveBeenCalled()
+  })
+})
+
+describe('reading the hand-off on /chat', () => {
+  const stash = (key: string, body: object) => sessionStorage.setItem(key, JSON.stringify(body))
+
+  it('hands the Home question over once, with the item it is about', () => {
+    const about = { kind: 'issue', key: 'A-1', title: 'Fix it' }
+    stash(ASK_HANDOFF_KEY, { text: ' Why? ', files: 2, at: 1_000, about })
+    expect(takeHomeAsk(1_000 + HANDOFF_MAX_AGE_MS)).toEqual({ text: 'Why?', files: 2, about })
+    expect(sessionStorage.getItem(ASK_HANDOFF_KEY)).toBeNull()
+    expect(takeHomeAsk(1_000)).toBeNull()
+  })
+
+  it('drops a stale or malformed question but still clears it', () => {
+    stash(ASK_HANDOFF_KEY, { text: 'Why?', files: 0, at: 1_000 })
+    expect(takeHomeAsk(1_001 + HANDOFF_MAX_AGE_MS)).toBeNull()
+    expect(sessionStorage.getItem(ASK_HANDOFF_KEY)).toBeNull()
+    stash(ASK_HANDOFF_KEY, { text: 'Why?', at: 1_000, about: { kind: 'email', title: 'x' } })
+    expect(takeHomeAsk(1_000)).toEqual({ text: 'Why?', files: 0, about: null })
+  })
+
+  it('reads a known tool once and refuses an unknown one', () => {
+    stash(CHAT_TOOL_KEY, { tool: 'media', draft: ' look at this ', at: 5 })
+    expect(takeHomeTool(5)).toEqual({ tool: 'media', draft: 'look at this' })
+    expect(takeHomeTool(5)).toBeNull()
+    stash(CHAT_TOOL_KEY, { tool: 'shell', draft: '', at: 5 })
+    expect(takeHomeTool(5)).toBeNull()
   })
 })

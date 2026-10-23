@@ -440,6 +440,13 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Hours between full reconciliations of stored document permissions against SharePoint.",
     },
+    "sharepoint.access.drive_lock_wait_ms": {
+        "label": "How long a SharePoint change request waits for a busy library",
+        "area": "privacy",
+        "group": "Document permissions",
+        "tier": "advanced",
+        "help": "Milliseconds a change notification or scheduled check waits for a library that a permission walk is writing. After that it is skipped and made up later by the walk's own commit or a following scheduled check.",
+    },
     "sharepoint.access.max_age_hours": {
         "label": "When SharePoint permissions count as stale",
         "area": "privacy",
@@ -900,6 +907,61 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "days",
         "help": "How long events are kept before the daily clean-up deletes them, sent or not. 7 to 365.",
+    },
+    "ops_export.enabled": {
+        "label": "Export operating numbers",
+        "area": "integrations",
+        "group": "Ops export",
+        "tier": "advanced",
+        "help": "Once a day, writes the operating aggregates (counts, rates and durations, plus recent "
+        "rows with opaque ids) to the Storage bucket below. Never includes prompts, messages, titles, "
+        "queries, file names or people. Off by default. Needs the Postgres app-state backend.",
+    },
+    "ops_export.endpoint": {
+        "label": "Storage API URL",
+        "area": "integrations",
+        "group": "Ops export",
+        "tier": "advanced",
+        "help": "The https address of the Storage connection host, https://connection.<stack>. "
+        "Only Keboola stack hosts are accepted. Fixed once the export is provisioned.",
+    },
+    "ops_export.bucket": {
+        "label": "Storage bucket",
+        "area": "integrations",
+        "group": "Ops export",
+        "tier": "advanced",
+        "help": "The bucket id the tables live in, for example in.c-<name>. Fixed once the export is provisioned.",
+    },
+    "ops_export.instance_slug": {
+        "label": "Name in the export",
+        "area": "integrations",
+        "group": "Ops export",
+        "tier": "advanced",
+        "help": "The name every exported row carries: lower-case letters, digits and hyphens. Fixed once the export is provisioned.",
+    },
+    "ops_export.interval_hours": {
+        "label": "Export every",
+        "area": "integrations",
+        "group": "Ops export",
+        "tier": "advanced",
+        "unit": "hours",
+        "help": "Hours between runs, 1 to 168.",
+    },
+    "ops_export.window_days": {
+        "label": "Days re-sent each run",
+        "area": "integrations",
+        "group": "Ops export",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "How many days of the daily tables each run re-sends, 1 to 90. Grows by itself after a gap.",
+    },
+    "ops_export.include_recent": {
+        "label": "Include recent rows",
+        "area": "integrations",
+        "group": "Ops export",
+        "tier": "advanced",
+        "help": "On by default. Turn off to send aggregates only, without the recent LLM calls, sessions, "
+        "audit errors, signals, proposals, memory items and checks.",
     },
     "artifacts.download_mode": {
         "label": "Raw download delivery",
@@ -2011,7 +2073,7 @@ FIELDS: dict[str, _Field] = {
         "help": "Gives the Maintainer group operating numbers (spend, errors, "
         "sessions, activity, memory loop), with no account or message columns. On a one-person "
         "instance they are that person's numbers. Off by default. Needs a Postgres-backed "
-        "server. Turning it off blocks queries at once; turning it on needs a restart.",
+        "server. Turning it off blocks queries at once but does not stop the ops export, which has its own switch; turning it on needs a restart.",
     },
     "mcp.oauth_redirect_uri_allowlist": {
         "label": "Allowed MCP sign-in callbacks",
@@ -3607,6 +3669,14 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "hours",
         "help": "How long Agnes remembers how far a large document got, so a later message can carry on.",
+    },
+    "chat.replay_stream_ttl_hours": {
+        "label": "Keep a chat's reconnect buffer for",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "unit": "hours",
+        "help": "How long after its last message a chat keeps what it sent, so a browser that reconnects can catch up. A later reconnect reloads the conversation.",
     },
     "features.agent_run_cancel": {
         "label": "Let people stop a running agent",

@@ -903,6 +903,7 @@ export const useChatSession = ({
       await stream.send(clientMsgId, text, extras.artifacts, {
         ...(context.selection ? { selection: context.selection } : {}),
         ...(context.run ? { runId: context.run.runId } : {}),
+        ...(context.about ? { about: context.about.about } : {}),
       })
     },
     [stream, handleAccess, notice, ensureChat, uploads],
@@ -927,6 +928,7 @@ export const useChatSession = ({
           at: new Date().toISOString(),
           artifacts: extras.artifacts.map(artifactLabel),
           ...(context.selection ? { quote: quoteOf(context.selection) } : {}),
+          ...(context.about ? { about: context.about.about } : {}),
         })
         deliver(clientMsgId, body, extras, context).catch(() => {})
       }

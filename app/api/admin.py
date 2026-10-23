@@ -17,7 +17,7 @@ from collections.abc import Callable, Iterator, Mapping
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Literal, NamedTuple, Self
+from typing import Any, Literal, NamedTuple
 
 import duckdb
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
@@ -39,6 +39,10 @@ from app.auth.access import require_admin, require_admin_all_surface
 from app.auth.dependencies import _get_db
 from app.config_env_refs import SECRET_KEY_PATTERNS, refused_env_refs
 from app.coordination import CoordinationUnavailable
+from app.instance_overlay import deep_merge as _deep_merge
+from app.instance_overlay import load_raw_overlay as _load_raw_overlay
+from app.instance_overlay import overlay_write_lock as _overlay_write_lock
+from app.instance_overlay import write_overlay_sections as _write_overlay_sections
 from app.marketplace_server.git_backend import GIT_CACHE_DEFAULT_MAX_MB
 from app.services.admin_queue_notify import refreshes_admin_queue
 from app.services.admin_tables_overview import AdminTablesOverview, build_admin_tables_overview
@@ -102,49 +106,6 @@ from src.wallet.settings import AUTHORIZATION_CEILING_ERROR, valid_authorization
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
-
-class _OverlayWriteLock:
-    def __init__(self) -> None:
-        self._thread_lock = threading.Lock()
-        self._fd: int | None = None
-
-    def locked(self) -> bool:
-        return self._thread_lock.locked()
-
-    def __enter__(self) -> Self:
-        import fcntl
-
-        from app.secrets import _state_dir
-
-        self._thread_lock.acquire()
-        try:
-            lock_path = _state_dir() / "instance.yaml.lock"
-            lock_path.parent.mkdir(parents=True, exist_ok=True)
-            fd = os.open(str(lock_path), os.O_RDWR | os.O_CREAT, 0o600)
-            try:
-                fcntl.flock(fd, fcntl.LOCK_EX)
-            except BaseException:
-                os.close(fd)
-                raise
-            self._fd = fd
-        except BaseException:
-            self._thread_lock.release()
-            raise
-        return self
-
-    def __exit__(self, *exc: object) -> None:
-        import fcntl
-
-        fd, self._fd = self._fd, None
-        try:
-            if fd is not None:
-                fcntl.flock(fd, fcntl.LOCK_UN)
-                os.close(fd)
-        finally:
-            self._thread_lock.release()
-
-
-_overlay_write_lock = _OverlayWriteLock()
 
 _processor_run_locks: dict[str, threading.Lock] = {}
 _processor_run_locks_mutex = threading.Lock()
@@ -2260,6 +2221,68 @@ def _validate_product_events_section(sections: dict[str, dict[str, Any]]) -> Non
             )
 
 
+def _refuse_locked_ops_export_destination(patch: dict[str, Any], ops_settings: Any) -> None:
+    from src.repositories import ops_export_repo, use_pg
+
+    touched = [key for key in ops_settings.LOCKED_KEYS if key in patch]
+    if not touched or not use_pg():
+        return
+    if ops_export_repo().state().get("provisioned_at") is None:
+        return
+    current = ops_settings.settings()
+    for key in touched:
+        proposed = str(patch[key] or "").strip()
+        if key == "instance_slug":
+            proposed = proposed.lower()
+        if proposed != current[key]:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error": "ops_export_destination_locked",
+                    "field": f"ops_export.{key}",
+                    "message": (
+                        f"ops_export.{key} is fixed once the export is provisioned; the operator's "
+                        "provisioning call is the only way to change it"
+                    ),
+                },
+            )
+
+
+def _validate_ops_export_section(sections: dict[str, dict[str, Any]]) -> None:
+    if "ops_export" not in sections:
+        return
+    from src.ops_export import provision as ops_provision
+    from src.ops_export import settings as ops_settings
+
+    patch = sections["ops_export"]
+    if not isinstance(patch, dict):
+        raise HTTPException(status_code=422, detail="ops_export must be an object")
+    unknown = sorted(key for key in patch if key not in ops_settings.EDITABLE_KEYS)
+    if unknown:
+        raise HTTPException(
+            status_code=422,
+            detail=f"unknown ops_export key(s): {', '.join(unknown)}. Editable: {', '.join(ops_settings.EDITABLE_KEYS)}",
+        )
+    for key in ("enabled", "include_recent"):
+        if patch.get(key) is not None and not isinstance(patch[key], bool):
+            raise HTTPException(status_code=422, detail=f"ops_export.{key} must be a boolean")
+    for key in ops_settings.LOCKED_KEYS:
+        if patch.get(key) is not None and not isinstance(patch[key], str):
+            raise HTTPException(status_code=422, detail=f"ops_export.{key} must be a string")
+    _refuse_locked_ops_export_destination(patch, ops_settings)
+    destination = {key: (patch.get(key) or "").strip() or None for key in ops_settings.LOCKED_KEYS}
+    try:
+        ops_provision.validate_destination(**destination)
+    except ops_provision.Refused as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail()) from exc
+    for key, (_default, low, high) in ops_settings.INT_SETTINGS.items():
+        value = patch.get(key)
+        if value is None:
+            continue
+        if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+            raise HTTPException(status_code=422, detail=f"ops_export.{key} must be an integer between {low} and {high}")
+
+
 def _validate_jira_section(sections: dict[str, dict[str, Any]]) -> None:
     patch = sections.get("jira")
     if not isinstance(patch, dict):
@@ -2505,6 +2528,9 @@ def _validate_chat_section(sections: dict[str, dict[str, Any]]) -> None:
         not isinstance(message_cap, int) or isinstance(message_cap, bool) or message_cap <= 0
     ):
         raise HTTPException(status_code=422, detail="chat.max_message_chars must be a positive integer")
+    replay_ttl = chat.get("replay_stream_ttl_hours")
+    if replay_ttl is not None and (not isinstance(replay_ttl, int) or isinstance(replay_ttl, bool) or replay_ttl <= 0):
+        raise HTTPException(status_code=422, detail="chat.replay_stream_ttl_hours must be a positive integer (hours)")
     from app.instance_config import SLACK_RECHECK_MAX_SECONDS
 
     recheck = chat.get("slack_recheck_seconds")
@@ -3367,6 +3393,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "data_source": "restart",  # cross-process: THIS process reads it live (resolved per call; reset_cache() explicitly clears connectors.bigquery.access.get_bq_access's cache), but reset_cache() drops only the in-process overlay — under a role-split deployment (api/gateway/worker as separate processes, a documented mode) the scheduler and workers keep extracting against the pre-save coordinates until they are bounced, so a connection-settings save must not be reported as fully live; same reasoning as telegram above. NARROWED scope since D2.2/D2.3: this classification covers writes to THIS yaml overlay only — the Add-data wizard's Snowflake/Databricks panes (and every Keboola/BigQuery connection edit) now write the `source_connections` ROW instead (PUT/POST /api/admin/source-connections*), which every process reads live straight off the DB with no cache to bounce, so those saves carry no restart notice at all. A hand-edited `data_source.snowflake.*`/`data_source.databricks.*` yaml block is IGNORED (not merely stale) once a row of that type exists — connections_seed.py's own deprecation-warning pattern, not this restart flag — but still reachable (and still genuinely restart-classified) on an un-migrated instance with no row yet, or for a source this section still owns end-to-end (keboola's stack_url predates the registry too, though its own CRUD long since moved to source_connections as well).
     "support": "live",  # `intake_url` and `cutover_at` are read per send by the API and the worker (app/support_config.py::_setting -> get_value, no cache), and the scheduler re-derives its `support-sync` retry row and cadence (`support.retry_interval`) every minute (services/scheduler/__main__.py::reconcile_tick, #2855), so a save applies within a minute with no restart. An AGNES_SUPPORT_* environment override still needs a restart, but it locks the field read-only in the editor.
     "product_events": "live",
+    "ops_export": "live",
     "knowledge_repository": "live",
 }
 
@@ -3378,6 +3405,7 @@ _KEY_EFFECT: dict[tuple[str, ...], str] = {
     ("chat", "sidecar_max_parts"): "live",
     ("chat", "sidecar_continuation_streak_cap"): "live",
     ("chat", "sidecar_progress_ttl_hours"): "live",
+    ("chat", "replay_stream_ttl_hours"): "live",
     ("auth", "sso", "group_sync_enabled"): "live",
 }
 
@@ -3869,6 +3897,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "further progress before it is treated as abandoned."
             ),
         },
+        "replay_stream_ttl_hours": {
+            "kind": "int",
+            "default": _chat_config_default("replay_stream_ttl_hours"),
+            "hint": (
+                "Hours (at least 1) a chat's reconnect buffer is kept after its last message. "
+                "A client that reconnects later reloads the conversation instead."
+            ),
+        },
         "pdf_conversion": {
             "kind": "object",
             "hint": (
@@ -4039,6 +4075,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "kind": "int",
                     "default": 24,
                     "hint": "Hours after which stored permissions count as stale (1 to 72).",
+                },
+                "drive_lock_wait_ms": {
+                    "kind": "int",
+                    "default": 2000,
+                    "hint": (
+                        "Milliseconds a change request waits for a library a permission walk is writing "
+                        "before it is skipped (100 to 10000)."
+                    ),
                 },
             },
         },
@@ -4499,6 +4543,60 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "The model that reads a person's own message and picks out the standing instruction in it. It "
                 "sees that message and the person's current instructions only, with no tools. Read on every call."
+            ),
+        },
+    },
+    "ops_export": {
+        "enabled": {
+            "kind": "bool",
+            "default": _flag_default("ops_export", "enabled", False),
+            "hint": (
+                "Off by default. On: once a day Agnes writes the operating aggregates (the `agnes_ops_*` "
+                "numbers) to the Storage bucket below. Off, or a cleared token, stops the export and is never "
+                "turned back on by provisioning. Needs the Postgres app-state backend."
+            ),
+        },
+        "endpoint": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "The https address of the Storage API's connection host, `https://connection.<stack>`; only "
+                "Keboola stack hosts are accepted. Set by provisioning and fixed afterwards. The Storage token "
+                "goes in the vault (`agnes admin ops-export token`), never in a field here."
+            ),
+        },
+        "bucket": {
+            "kind": "string",
+            "default": "",
+            "hint": "The Storage bucket id the tables live in, for example `in.c-<name>`. Set by provisioning and fixed afterwards.",
+        },
+        "instance_slug": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "The name every exported row carries: lower-case letters, digits and hyphens. Set by "
+                "provisioning and fixed afterwards; the export refuses to run when it no longer matches."
+            ),
+        },
+        "interval_hours": {
+            "kind": "int",
+            "default": 24,
+            "hint": "Hours between runs, 1 to 168. Read on every scheduler tick.",
+        },
+        "window_days": {
+            "kind": "int",
+            "default": 7,
+            "hint": (
+                "Days of the daily tables re-sent on every run, 1 to 90. After a longer gap the window grows "
+                "on its own, up to 90."
+            ),
+        },
+        "include_recent": {
+            "kind": "bool",
+            "default": True,
+            "hint": (
+                "On by default. The most recent rows (recent LLM calls, sessions, audit errors, signals, "
+                "proposals, memory items and checks) go along with the aggregates; off sends aggregates only."
             ),
         },
     },
@@ -6787,7 +6885,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Maintainer group that starts with no members. Mostly daily totals plus lists of recent "
                 "calls and failures with opaque ids, with no account, e-mail, prompt or message column; "
                 "on a one-person instance they are that person's numbers. OFF by default. Requires a Postgres-backed instance. "
-                "Turning it off blocks queries at once; turning it on needs the API server restarted."
+                "Turning it off blocks queries at once but does not stop the ops export, which has its own switch; turning it on needs the API server restarted."
             ),
         },
         "chat_pdf_conversion": {
@@ -8001,24 +8099,6 @@ def _diff_dicts(before: dict, after: dict, path: str = "") -> list[dict[str, Any
     return changes
 
 
-def _deep_merge(base: dict, patch: dict) -> dict:
-    """Merge `patch` into `base` recursively, returning a new dict."""
-    out = dict(base)
-    for key, value in patch.items():
-        if value is None:
-            out.pop(key, None)
-        elif isinstance(value, dict):
-            current = out.get(key)
-            merged = _deep_merge(current if isinstance(current, dict) else {}, value)
-            if merged or not value:
-                out[key] = merged
-            else:
-                out.pop(key, None)
-        else:
-            out[key] = value
-    return out
-
-
 def _load_current_instance_yaml() -> dict:
     """Return the editor's view of instance.yaml — deep-merge of static +
     overlay via ``app.instance_config.load_instance_config``.
@@ -8223,32 +8303,6 @@ def _export_scrub(
             out_list.append(item)
         return out_list
     return value
-
-
-def _load_raw_overlay() -> dict:
-    """Read `instance.yaml` straight off disk — no static-config merge, no
-    `${VAR}` resolution. This is the literal file `POST /server-config`
-    writes and `agnes admin config apply` re-produces; `_load_current_
-    instance_yaml()` (used by GET /server-config) is the wrong source here
-    because it merges in the static file's defaults and resolves every env
-    reference to its runtime value.
-    """
-    import yaml
-
-    from app.secrets import _state_dir
-
-    overlay_path = _state_dir() / "instance.yaml"
-    if not overlay_path.exists():
-        return {}
-    try:
-        data = yaml.safe_load(overlay_path.read_text())
-    except Exception as e:
-        logger.exception("server-config/overlay: refusing to read corrupt overlay at %s", overlay_path)
-        raise HTTPException(
-            status_code=500,
-            detail=f"cannot read the instance.yaml overlay at {overlay_path}: {e}",
-        ) from e
-    return data if isinstance(data, dict) else {}
 
 
 _REPOINT_SAMPLE_SIZE = 5
@@ -8966,62 +9020,6 @@ async def get_server_config_history(
     return response
 
 
-def _write_overlay_sections(config_path: Path, sections: dict[str, dict[str, Any]]) -> None:
-    """Deep-merge ``sections`` into the writable overlay file and replace it
-    atomically (0600). The caller holds ``_overlay_write_lock`` and has
-    already validated every section; shared by ``POST /server-config`` and
-    the dedicated single-key toggles (e.g. ``PUT /api/admin/artifacts/
-    summaries``) so both write the overlay exactly the same way."""
-    import yaml
-
-    overlay_payload: dict[str, Any] = {}
-    if config_path.exists():
-        try:
-            overlay_payload = yaml.safe_load(config_path.read_text()) or {}
-        except Exception as e:
-            # A corrupt overlay used to be silently replaced — that masked
-            # disk corruption / partial writes / hand-edits and dropped
-            # every previously-saved section on the next save. Refuse and
-            # surface so the operator can investigate.
-            logger.exception("server-config: refusing to overwrite corrupt overlay at %s", config_path)
-            raise HTTPException(
-                status_code=500,
-                detail=f"refusing to overwrite corrupt overlay at {config_path} ({e}); "
-                "back up and remove the file, or fix it by hand",
-            ) from e
-    for section, patch in sections.items():
-        # Deep-merge the patch into the existing overlay slot (or static-
-        # backed `before` if overlay had nothing for this section). This
-        # preserves any unrelated keys the operator didn't touch in this
-        # request — e.g. patching `email.smtp_host` doesn't blow away the
-        # `email.smtp_password: ${SMTP_PASSWORD}` reference.
-        existing = overlay_payload.get(section)
-        if not isinstance(existing, dict):
-            existing = {}
-        merged = _deep_merge(existing, patch)
-        if merged or not patch:
-            overlay_payload[section] = merged
-        else:
-            overlay_payload.pop(section, None)
-
-    # Atomic via tmp + os.replace so two concurrent admin saves can't
-    # interleave bytes and produce corrupt YAML (especially harmful since
-    # auth.* is editable here — half-written file → operator lockout).
-    tmp_path = config_path.with_suffix(config_path.suffix + ".tmp")
-    tmp_path.write_text(yaml.dump(overlay_payload, default_flow_style=False, sort_keys=False))
-    # 0600 BEFORE the rename, not after: os.replace is atomic, so the
-    # file is never observable at the umask default this way. instance.yaml
-    # holds the Postgres URL (password inline) and any operator-set
-    # connector credentials, yet it was landing world-readable on the data
-    # volume — which several non-root containers mount — while the
-    # equivalent /opt/agnes/.env is 0600. The app and the state applier
-    # both run as uid 999, the file's owner, so nothing legitimate loses
-    # access. Mirrors src/db_state_machine.py::write_backend_state and
-    # scripts/ops/agnes-state-applier.sh, which already do this.
-    os.chmod(tmp_path, 0o600)
-    os.replace(tmp_path, config_path)
-
-
 _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
     ("data_source", "keboola", "skip_unchanged"): (
         "it was retired in 1.4 and is ignored; skipping unchanged Keboola tables is the per-table "
@@ -9285,6 +9283,7 @@ def update_server_config(
     # never typed.
     _validate_support_section(scrubbed_sections)
     _validate_product_events_section(scrubbed_sections)
+    _validate_ops_export_section(scrubbed_sections)
     _validate_jira_section(scrubbed_sections)
     _validate_sharepoint_section(scrubbed_sections)
     _validate_group_sources_section(scrubbed_sections)

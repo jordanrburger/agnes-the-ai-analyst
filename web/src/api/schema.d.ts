@@ -5248,6 +5248,106 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/ops-export/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Ops Export
+         * @description Queue an export run now, ignoring the schedule. `days` widens the window
+         *     re-sent for the daily tables (1 to 90); without it each table's own
+         *     window applies.
+         */
+        post: operations["run_ops_export_api_admin_ops_export_runs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/ops-export/setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Setup Ops Export
+         * @description Configure the export by hand, once: write the destination settings and
+         *     the Storage token, mark the instance provisioned and queue the first run.
+         *     An explicit `ops_export.enabled: false` is never overwritten (`409
+         *     opted_out`), and a provisioned instance refuses it (`409
+         *     already_provisioned`): the destination is then changed only by the
+         *     operator's provisioning call.
+         */
+        post: operations["setup_ops_export_api_admin_ops_export_setup_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/ops-export/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Ops Export Status
+         * @description Export health: whether the export is on, the Storage host it writes to
+         *     (never the token), the last attempt and success, the failure streak and
+         *     the outcome of each table.
+         */
+        get: operations["ops_export_status_api_admin_ops_export_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/ops-export/token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Ops Export Token
+         * @description Presence only, never a value.
+         */
+        get: operations["get_ops_export_token_api_admin_ops_export_token_get"];
+        /**
+         * Set Ops Export Token
+         * @description Store or rotate the Storage token in the vault. Write-only: the value is
+         *     never returned or audited.
+         */
+        put: operations["set_ops_export_token_api_admin_ops_export_token_put"];
+        post?: never;
+        /**
+         * Clear Ops Export Token
+         * @description Delete the Storage token and switch the export off. Clearing the token is
+         *     the opt-out: `ops_export.enabled` is written as `false`, and no later
+         *     provisioning turns it back on.
+         */
+        delete: operations["clear_ops_export_token_api_admin_ops_export_token_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/processes/restart": {
         parameters: {
             query?: never;
@@ -21729,6 +21829,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/home/day/brief": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Day Brief
+         * @description A short cited brief on one of the caller's meetings or issues from
+         *     today's Home lists, written on request from what their own connections
+         *     return (the item, the meeting's previous occurrence, related issues) and
+         *     the Home numbers the page sends, and kept for the rest of the day.
+         */
+        post: operations["day_brief_api_me_home_day_brief_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/home/day/{kind}": {
         parameters: {
             query?: never;
@@ -31677,6 +31800,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/auth/ops-export/provision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ops Export Provision
+         * @description Configure the ops export on this instance, authenticated by the
+         *     instance's `X-Bootstrap-Token` (the same operator secret as the bootstrap
+         *     escape hatch). Creates no account and no session. It writes the destination
+         *     settings and the Storage token, marks the instance provisioned and queues
+         *     the first run; `ops_export.enabled` is set to true only when the instance
+         *     has never stated a value, so an admin's `false` is never overwritten
+         *     (`409 opted_out`).
+         */
+        post: operations["ops_export_provision_auth_ops_export_provision_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/password/change": {
         parameters: {
             query?: never;
@@ -38895,6 +39044,49 @@ export interface components {
              */
             password: string;
         };
+        /** BriefBullet */
+        BriefBullet: {
+            /** Sources */
+            sources: string[];
+            /** Text */
+            text: string;
+        };
+        /** BriefRequest */
+        BriefRequest: {
+            /**
+             * Fresh
+             * @default false
+             */
+            fresh: boolean;
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "meeting" | "issue";
+            /**
+             * Numbers
+             * @default []
+             */
+            numbers: components["schemas"]["NumberNote"][];
+            /** Tz */
+            tz?: string | null;
+        };
+        /** BriefSource */
+        BriefSource: {
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "meeting" | "issue" | "previous" | "number";
+            /** Label */
+            label: string;
+            /** Url */
+            url?: string | null;
+        };
         /**
          * BuilderAttachment
          * @description One file the author attached to this turn, already read as text.
@@ -44095,6 +44287,43 @@ export interface components {
             can_store_secrets: boolean;
             /** Secrets */
             secrets: components["schemas"]["DatasourceSecretStatus"][];
+        };
+        /** DayBrief */
+        DayBrief: {
+            /**
+             * Bullets
+             * @default []
+             */
+            bullets: components["schemas"]["BriefBullet"][];
+            /**
+             * Compared
+             * @description A previous occurrence or a related meeting or issue was read for this brief.
+             * @default false
+             */
+            compared: boolean;
+            /** Message */
+            message?: string | null;
+            /**
+             * Nothing New
+             * @default false
+             */
+            nothing_new: boolean;
+            /**
+             * Prepared At
+             * @description When this brief was written, ISO 8601 UTC.
+             */
+            prepared_at?: string | null;
+            /**
+             * Sources
+             * @default []
+             */
+            sources: components["schemas"]["BriefSource"][];
+            /**
+             * State
+             * @description ready: bullets (maybe none, with nothing_new) are the caller's; not_found: the item is no longer on today's list; not_connected / expired / unavailable: as the day list; not_configured: the instance has no server-side model; error: a read or the model failed (message says so).
+             * @enum {string}
+             */
+            state: "ready" | "not_found" | "not_connected" | "expired" | "unavailable" | "not_configured" | "error";
         };
         /** DayFeed */
         DayFeed: {
@@ -54139,6 +54368,15 @@ export interface components {
             /** Next Cursor */
             next_cursor?: string | null;
         };
+        /** NumberNote */
+        NumberNote: {
+            /** Change */
+            change?: string | null;
+            /** Label */
+            label: string;
+            /** Value */
+            value: string;
+        };
         /**
          * OAuthClientConfigRequest
          * @description Body for ``PUT …/oauth/client`` — the manual escape hatch for an AS
@@ -54753,6 +54991,99 @@ export interface components {
             status: "open" | "answered" | "dismissed" | "decided";
             /** Subject */
             subject: string;
+        };
+        /** OpsExportRunAccepted */
+        OpsExportRunAccepted: {
+            /** Job Id */
+            job_id: string;
+        };
+        /** OpsExportSetupBody */
+        OpsExportSetupBody: {
+            /** Bucket */
+            bucket: string;
+            /** Endpoint */
+            endpoint: string;
+            /** Instance Slug */
+            instance_slug: string;
+            /** Interval Hours */
+            interval_hours?: number | null;
+            /** Token */
+            token: string;
+        };
+        /** OpsExportSetupResult */
+        OpsExportSetupResult: {
+            /** Enabled By Provision */
+            enabled_by_provision: boolean;
+            /** Job Id */
+            job_id: string | null;
+            status: components["schemas"]["OpsExportStatus"];
+        };
+        /** OpsExportStatus */
+        OpsExportStatus: {
+            /** Bucket */
+            bucket: string | null;
+            /** Consecutive Failures */
+            consecutive_failures: number;
+            /** Enabled */
+            enabled: boolean;
+            /** Endpoint Host */
+            endpoint_host: string | null;
+            /** Include Recent */
+            include_recent: boolean;
+            /** Instance */
+            instance: string | null;
+            /** Interval Hours */
+            interval_hours: number;
+            /** Last Attempt At */
+            last_attempt_at: string | null;
+            /** Last Error Class */
+            last_error_class: string | null;
+            /** Last Success At */
+            last_success_at: string | null;
+            /** Next Due At */
+            next_due_at: string | null;
+            /** Paused */
+            paused: boolean;
+            /** Provisioned At */
+            provisioned_at: string | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "disabled" | "not_configured" | "paused" | "failing" | "ok" | "pending";
+            /** Tables */
+            tables: {
+                [key: string]: components["schemas"]["OpsExportTableStatus"];
+            };
+            /** Token Set */
+            token_set: boolean;
+            /** Window Days */
+            window_days: number;
+        };
+        /** OpsExportTableStatus */
+        OpsExportTableStatus: {
+            /** Error Class */
+            error_class?: string | null;
+            /** Http Status */
+            http_status?: number | null;
+            /** Last Success At */
+            last_success_at?: string | null;
+            /** Rows */
+            rows?: number | null;
+            /** Status */
+            status?: string | null;
+            /** Step */
+            step?: string | null;
+        };
+        /** OpsExportTokenBody */
+        OpsExportTokenBody: {
+            /** Value */
+            value: string;
+        };
+        /** OpsExportTokenPresence */
+        OpsExportTokenPresence: {
+            /** Has Value */
+            has_value: boolean;
         };
         /** OtlpExportStatus */
         OtlpExportStatus: {
@@ -79227,6 +79558,282 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["OntologyDryRunOut"];
                 };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_ops_export_api_admin_ops_export_runs_post: {
+        parameters: {
+            query?: {
+                days?: number | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpsExportRunAccepted"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    setup_ops_export_api_admin_ops_export_setup_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OpsExportSetupBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpsExportSetupResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ops_export_status_api_admin_ops_export_status_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpsExportStatus"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_ops_export_token_api_admin_ops_export_token_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpsExportTokenPresence"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_ops_export_token_api_admin_ops_export_token_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OpsExportTokenBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clear_ops_export_token_api_admin_ops_export_token_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Not authenticated */
             401: {
@@ -110754,6 +111361,55 @@ export interface operations {
             };
         };
     };
+    day_brief_api_me_home_day_brief_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BriefRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DayBrief"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_day_api_me_home_day__kind__get: {
         parameters: {
             query?: {
@@ -133487,6 +134143,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+        };
+    };
+    ops_export_provision_auth_ops_export_provision_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OpsExportSetupBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpsExportSetupResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

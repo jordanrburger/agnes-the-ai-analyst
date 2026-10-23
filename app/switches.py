@@ -541,7 +541,8 @@ SWITCHES: tuple[Switch, ...] = (
             "recent calls, sessions and failures with opaque ids: no account id, e-mail, prompt, message, title, "
             "body or query-text column. On an instance with one active person a day's numbers "
             "are that person's numbers, and text labels pass a short identifier-like filter, some of them reported by "
-            "clients. Turning it off blocks queries at once, admins included; the tables are unregistered only after "
+            "clients. Turning it off blocks queries at once, admins included, but does not stop the ops export, which "
+            "reads the same views server-side under its own switch; the tables are unregistered only after "
             "the next restart. Turning it on needs a restart, because the package, group and grant are seeded at "
             "startup. Requires a Postgres-backed instance; on DuckDB the switch does nothing. The package and group "
             "a previous run seeded stay and grant nothing while it is off."
@@ -2197,6 +2198,27 @@ SWITCHES: tuple[Switch, ...] = (
             "removes even those from what is sent. Off: nothing is recorded and nothing leaves the instance; "
             "events already queued stay until the retention window ends. Postgres only; on the DuckDB "
             "app-state backend the switch has no effect."
+        ),
+    ),
+    Switch(
+        name="ops_export",
+        purpose="config",
+        config_keys=("ops_export", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Ops export: once a day Agnes computes the operating aggregates behind the `agnes_ops_*` views "
+            "(counts, rates, durations, labels and, unless `ops_export.include_recent` is off, the most recent "
+            "rows with opaque ids; never a prompt, message, title, query, file name or person) and writes them "
+            "to the Keboola Storage bucket set under `ops_export.endpoint` and `ops_export.bucket`, tagged with "
+            "this instance's name. The Storage token lives in the vault. Off by default; the operator's "
+            "provisioning call may turn it on once, and an explicit off, or clearing the token, is never "
+            "overwritten. Postgres only; on the DuckDB app-state backend the switch has no effect. Independent "
+            "of `maintainer_ops`."
         ),
     ),
     Switch(
