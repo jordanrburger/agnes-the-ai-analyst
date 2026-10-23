@@ -66,6 +66,7 @@ class FakeStorage:
     def __init__(self) -> None:
         self.calls: list[tuple[str, str, dict]] = []
         self.import_status: dict[str, int] = {}
+        self.after_import = None
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
@@ -84,6 +85,8 @@ class FakeStorage:
             raw = request.content
             table = re.search(rb'name="tableId"\r\n\r\n[^\r]*\.([a-z_]+)\r\n', raw).group(1).decode()
             self.calls.append(("import", table, {"csv": self._csv(raw), "host": request.url.host}))
+            if self.after_import is not None:
+                self.after_import()
             status = self.import_status.get(table, 200)
             if status != 200:
                 return httpx.Response(status, json={"error": "refused"})
@@ -256,3 +259,12 @@ def test_a_second_run_is_refused_while_a_claim_is_held(env):
     assert env.storage.calls == []
     repo.release_run("another-runner")
     assert runner.tick(force=True)["status"] == "ok"
+
+
+def test_withdrawing_consent_mid_run_stops_the_export(env):
+    assert _provision(env).status_code == 200
+    env.storage.after_import = lambda: env.c.delete(f"{ADMIN}/token", headers=env.admin)
+    result = runner.tick(force=True)
+    assert result == {"status": "disabled", "reason": "switch_off"}
+    assert env.storage.order("actions_daily") == ["describe", "delete", "import"]
+    assert [c[0] for c in env.storage.calls].count("describe") == 1

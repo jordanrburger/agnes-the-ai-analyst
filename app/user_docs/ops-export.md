@@ -43,7 +43,10 @@ person, a day's totals are that person's numbers.
 
 Only to the Storage address your administrators or the operator entered, over
 HTTPS, and to the import service of the same Storage stack. Nothing else is
-contacted. The export runs on the server, not on your computer.
+contacted. The export runs on the server, not on your computer, once the instance has been
+provisioned: by the operator's provisioning call, or by `agnes admin ops-export
+setup` on an instance the operator cannot reach. Switching it on by hand is not
+enough to start it.
 
 ## How an administrator sees and stops it
 

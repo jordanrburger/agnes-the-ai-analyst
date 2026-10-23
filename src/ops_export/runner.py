@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
@@ -19,6 +20,12 @@ BACKOFF_MAX_S = 12 * 3600
 PAUSE_AFTER_FAILED_RUNS = 5
 OVERDUE_GRACE_H = 2
 JITTER_SPAN_S = 3600
+
+
+class RunAborted(Exception):
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
 
 
 @dataclass
@@ -70,14 +77,22 @@ def _token() -> str | None:
         return None
 
 
+def _gate_closed() -> str | None:
+    if not settings.enabled():
+        return "switch_off"
+    if not _token():
+        return "token_cleared"
+    return None
+
+
 def _window_days(table_state: dict[str, Any], now: datetime, cfg: dict[str, Any], override: int | None) -> int:
-    if override is not None:
-        return max(1, min(MAX_WINDOW_DAYS, override))
     last = table_state.get("last_success_at")
     if not last:
-        return MAX_WINDOW_DAYS
-    since = (now - datetime.fromisoformat(last)).days + 1
-    return max(cfg["window_days"], min(MAX_WINDOW_DAYS, since))
+        catch_up = MAX_WINDOW_DAYS
+    else:
+        since = (now - datetime.fromisoformat(last)).days + 1
+        catch_up = max(cfg["window_days"], min(MAX_WINDOW_DAYS, since))
+    return catch_up if override is None else min(MAX_WINDOW_DAYS, max(catch_up, override))
 
 
 def _export_table(
@@ -91,8 +106,10 @@ def _export_table(
     previous: dict[str, Any],
     days_override: int | None,
     totals: RunTotals,
+    checkpoint: Callable[[bool], None],
 ) -> dict[str, Any]:
     table_id = f"{cfg['bucket']}.{table}"
+    checkpoint(True)
     description = client.describe(table_id)
     kind = rows.table_kind(description.primary_key)
     today = now.date()
@@ -106,10 +123,16 @@ def _export_table(
     else:
         view_columns = catalog[f"ops_{table}"]
         view_rows = repo.read_view(f"ops_{table}", view_columns, since_day=since)
-    if since is not None:
-        client.delete_rows(table_id, [("instance", "eq", cfg["instance_slug"]), ("day", "ge", since.isoformat())])
+    replace = rows.is_replace_table(table)
+    if since is not None or replace:
+        filters = [("instance", "eq", cfg["instance_slug"])]
+        if since is not None:
+            filters.append(("day", "ge", since.isoformat()))
+        checkpoint(False)
+        client.delete_rows(table_id, filters)
     imported = 0
     if view_rows:
+        checkpoint(False)
         payload, imported = rows.build_csv(
             description.columns,
             description.primary_key,
@@ -140,9 +163,16 @@ def _run_tables(
 ) -> RunTotals:
     totals = RunTotals()
     known = state.get("tables") or {}
-    for table in tables:
+
+    def checkpoint(check_gate: bool) -> None:
         if not repo.claim_run(holder, now=datetime.now(UTC), ttl_s=settings.RUN_LEASE_S):
-            raise StorageError("claim", "claim_lost")
+            raise RunAborted("claim_lost")
+        if check_gate:
+            closed = _gate_closed()
+            if closed is not None:
+                raise RunAborted(closed)
+
+    for table in tables:
         previous = known.get(table) or {}
         outcome: dict[str, Any]
         try:
@@ -156,9 +186,12 @@ def _run_tables(
                 previous=previous,
                 days_override=days_override,
                 totals=totals,
+                checkpoint=checkpoint,
             )
             outcome["last_success_at"] = now.isoformat()
             totals.ok += 1
+        except RunAborted:
+            raise
         except TableMissing:
             _emit(
                 logging.WARNING, "ops_export_table_missing", instance=cfg["instance_slug"], table=table, run_id=run_id
@@ -314,6 +347,26 @@ def tick(
             last_success_age_h=_age_h(now if result["status"] == "ok" else state.get("last_success_at"), now),
         )
         return result
+    except RunAborted as aborted:
+        if aborted.reason == "claim_lost":
+            _emit(
+                logging.ERROR,
+                "ops_export_push_failed",
+                instance=slug,
+                run_id=None,
+                destination_host=connection_host,
+                bucket=cfg["bucket"],
+                table=None,
+                http_status=None,
+                attempt=0,
+                error_class="claim_lost",
+                reason="claim_lost",
+                tables_failed=0,
+                paused=bool(state.get("paused")),
+            )
+            return finish("failing", reason="claim_lost")
+        _emit(logging.INFO, "ops_export_disabled", instance=slug, reason=aborted.reason)
+        return finish("disabled", reason=aborted.reason)
     finally:
         repo.release_run(holder)
 

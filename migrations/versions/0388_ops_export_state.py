@@ -1,10 +1,3 @@
-"""ops_export_state: provisioning marker, run outcome and per-table watermarks of the ops export
-
-Revision ID: 0388_ops_export_state
-Revises: 0387_home_layout
-Create Date: 2026-10-23
-"""
-
 from __future__ import annotations
 
 from collections.abc import Sequence

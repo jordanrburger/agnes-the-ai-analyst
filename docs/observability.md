@@ -1705,12 +1705,12 @@ service account is protected from removal by an organization admin:
 
 The `ops_export` switch (off by default) makes the worker push the maintainer
 tables' numbers instead of waiting for a pull. Once a day (`ops_export.interval_hours`,
-checked by an hourly `ops-export` job) it reads the `ops_*` views with the
+checked by an hourly `ops-export` job that the scheduler registers while the instance is provisioned, by the operator's provisioning call or `agnes admin ops-export setup`) it reads the `ops_*` views with the
 application's own database rights, takes each destination table's columns and
 primary key from the Storage API, and for every table sends one gzipped CSV of
 all its columns through the Storage import service: the daily tables are deleted
 for this instance's recent days and re-sent, so a status that moved leaves no
-stale row, and the snapshot and list tables are upserted. Each table has its own
+stale row, and the snapshot and list tables are upserted (the `_active` list is replaced like a daily table). Each table has its own
 watermark, so one failing table neither stops the others nor widens their
 windows. Settings (`ops_export.endpoint`, `bucket`, `instance_slug`,
 `interval_hours`, `window_days`, `include_recent`) are read on every run and the

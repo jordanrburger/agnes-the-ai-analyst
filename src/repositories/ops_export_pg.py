@@ -8,6 +8,8 @@ from typing import Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+from src.sql_ident import quote_ident
+
 _STATE_ID = "default"
 
 _VIEW_RE = re.compile(r"^ops_[a-z0-9_]{1,56}$")
@@ -115,6 +117,15 @@ class OpsExportPgRepository:
                 {"id": _STATE_ID, "holder": holder},
             )
 
+    def reset_tables(self) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "UPDATE ops_export_state SET tables = '{}'::jsonb, updated_at = current_timestamp WHERE id = :id"
+                ),
+                {"id": _STATE_ID},
+            )
+
     def record_table(self, table: str, outcome: dict[str, Any]) -> None:
         with self._engine.begin() as conn:
             conn.execute(
@@ -148,10 +159,10 @@ class OpsExportPgRepository:
     ) -> list[dict[str, Any]]:
         if not _VIEW_RE.fullmatch(view):
             raise ValueError("not an ops view")
-        statement = f'SELECT * FROM "{view}"'
+        statement = f"SELECT * FROM {quote_ident(view)}"
         params: dict[str, Any] = {}
         if since_day is not None and any(c["name"] == "day" for c in columns):
-            statement += ' WHERE "day" >= :since_day'
+            statement += f" WHERE {quote_ident('day')} >= :since_day"
             params["since_day"] = since_day
         with self._engine.connect() as conn:
             return [dict(r) for r in conn.execute(sa.text(statement), params).mappings().all()]

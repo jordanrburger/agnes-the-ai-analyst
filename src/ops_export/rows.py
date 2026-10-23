@@ -11,6 +11,7 @@ from typing import Any
 NO_KEY = "n/a"
 TEXT_TYPES = frozenset({"text", "character varying", "character"})
 RECENT_SUFFIXES = ("_recent", "_active")
+REPLACE_SUFFIX = "_active"
 
 SNAPSHOT = "snapshot"
 DAILY = "daily"
@@ -29,6 +30,10 @@ def table_kind(primary_key: Sequence[str]) -> str:
 
 def is_recent_table(table: str) -> bool:
     return table.endswith(RECENT_SUFFIXES)
+
+
+def is_replace_table(table: str) -> bool:
+    return table.endswith(REPLACE_SUFFIX)
 
 
 def view_table_name(view: str) -> str:
