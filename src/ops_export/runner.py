@@ -13,7 +13,6 @@ from src.ops_export.client import StorageClient, StorageError, TableMissing
 
 logger = logging.getLogger("src.ops_export")
 
-CLAIM_TTL_S = 1800
 MAX_WINDOW_DAYS = 90
 BACKOFF_BASE_S = 3600
 BACKOFF_MAX_S = 12 * 3600
@@ -86,6 +85,7 @@ def _export_table(
     *,
     client: StorageClient,
     repo: Any,
+    catalog: dict[str, list[dict[str, str]]],
     cfg: dict[str, Any],
     now: datetime,
     previous: dict[str, Any],
@@ -104,7 +104,8 @@ def _export_table(
 
         view_columns, view_rows = read_instance_table(table)
     else:
-        view_columns, view_rows = repo.read_view(f"ops_{table}", since_day=since)
+        view_columns = catalog[f"ops_{table}"]
+        view_rows = repo.read_view(f"ops_{table}", view_columns, since_day=since)
     if since is not None:
         client.delete_rows(table_id, [("instance", "eq", cfg["instance_slug"]), ("day", "ge", since.isoformat())])
     imported = 0
@@ -121,7 +122,7 @@ def _export_table(
         client.import_csv(table_id, payload)
         totals.bytes += len(payload)
     totals.rows += imported
-    return {"status": "ok", "rows": imported, "kind": kind}
+    return {"status": "ok", "rows": imported}
 
 
 def _run_tables(
@@ -129,6 +130,7 @@ def _run_tables(
     *,
     client: StorageClient,
     repo: Any,
+    catalog: dict[str, list[dict[str, str]]],
     cfg: dict[str, Any],
     now: datetime,
     state: dict[str, Any],
@@ -139,7 +141,7 @@ def _run_tables(
     totals = RunTotals()
     known = state.get("tables") or {}
     for table in tables:
-        if not repo.claim_run(holder, now=datetime.now(UTC), ttl_s=CLAIM_TTL_S):
+        if not repo.claim_run(holder, now=datetime.now(UTC), ttl_s=settings.RUN_LEASE_S):
             raise StorageError("claim", "claim_lost")
         previous = known.get(table) or {}
         outcome: dict[str, Any]
@@ -148,6 +150,7 @@ def _run_tables(
                 table,
                 client=client,
                 repo=repo,
+                catalog=catalog,
                 cfg=cfg,
                 now=now,
                 previous=previous,
@@ -173,7 +176,6 @@ def _run_tables(
             totals.failed += 1
             totals.failed_tables.append(table)
             totals.first_failure = totals.first_failure or wrapped
-        outcome["updated_at"] = now.isoformat()
         repo.record_table(table, outcome)
     return totals
 
@@ -201,8 +203,8 @@ def _failed(
     }
 
 
-def _tables(repo: Any, cfg: dict[str, Any]) -> tuple[list[str], int]:
-    names = [rows.view_table_name(v) for v in repo.ops_views()] + list(rows.INSTANCE_TABLES)
+def _tables(catalog: dict[str, list[dict[str, str]]], cfg: dict[str, Any]) -> tuple[list[str], int]:
+    names = [rows.view_table_name(v) for v in catalog] + list(rows.INSTANCE_TABLES)
     if cfg["include_recent"]:
         return names, 0
     kept = [n for n in names if not rows.is_recent_table(n)]
@@ -290,7 +292,7 @@ def tick(
         return finish("paused" if state.get("paused") else "not_due", next_due_at=due.isoformat())
 
     holder = uuid4().hex
-    if not repo.claim_run(holder, now=now, ttl_s=CLAIM_TTL_S):
+    if not repo.claim_run(holder, now=now, ttl_s=settings.RUN_LEASE_S):
         return finish("running")
     try:
         result = _run(
@@ -334,12 +336,14 @@ def _run(
     slug = cfg["instance_slug"]
     started = time.monotonic()
     repo.set_state(last_attempt_at=now)
-    tables, skipped_recent = _tables(repo, cfg)
+    catalog = repo.ops_view_columns()
+    tables, skipped_recent = _tables(catalog, cfg)
     client = StorageClient(hosts[0], hosts[1], token)
     totals = _run_tables(
         tables,
         client=client,
         repo=repo,
+        catalog=catalog,
         cfg=cfg,
         now=now,
         state=state,

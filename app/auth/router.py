@@ -15,6 +15,7 @@ from app.auth.jwt import create_access_token
 from app.auth.provider_registry import require_provider
 from app.auth.rate_limit import limiter as _rate_limiter
 from src.db import SYSTEM_ADMIN_GROUP
+from src.ops_export.provision import repo_dependency as ops_export_repo_dependency
 from src.ops_export.schemas import OpsExportSetupBody, OpsExportSetupResult
 from src.repositories import (
     audit_repo,
@@ -439,15 +440,9 @@ async def refresh_groups(
     )
 
 
-def _ops_export_repo():
-    from src.repositories import ops_export_repo
-
-    return ops_export_repo()
-
-
 @router.post("/ops-export/provision", response_model=OpsExportSetupResult)
 @_rate_limiter.limit("3/minute")
-def ops_export_provision(request: Request, body: OpsExportSetupBody, _repo=Depends(_ops_export_repo)):
+def ops_export_provision(request: Request, body: OpsExportSetupBody, _repo=Depends(ops_export_repo_dependency)):
     """Configure the ops export on this instance, authenticated by the
     instance's `X-Bootstrap-Token` (the same operator secret as the bootstrap
     escape hatch). Creates no account and no session. It writes the destination

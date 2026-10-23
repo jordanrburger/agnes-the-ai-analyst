@@ -281,6 +281,7 @@ from app.worker.registry import (
 from src.anonymization_key import ANONYMIZATION_HMAC_KEY_ENV_DEFAULT
 from src.anonymization_key import AnonymizationKeyError as _AnonymizationKeyError
 from src.audit_helpers import log_safe
+from src.ops_export.settings import RUN_LEASE_S
 
 logger = logging.getLogger(__name__)
 
@@ -2507,8 +2508,6 @@ def _run_ops_export(payload: dict) -> dict:
     )
 
 
-_OPS_EXPORT_LEASE_S = 1800
-
 
 def _run_product_events_prune(payload: dict) -> dict:
     from src.product_events.sink import prune
@@ -3205,7 +3204,7 @@ def register_all_kinds() -> None:
             name="ops-export",
             handler=_run_ops_export,
             lane=LIGHT_LANE,
-            lease_seconds=_OPS_EXPORT_LEASE_S,
+            lease_seconds=RUN_LEASE_S,
             retry_in_seconds=None,
         )
     )

@@ -2251,6 +2251,7 @@ def _refuse_locked_ops_export_destination(patch: dict[str, Any], ops_settings: A
 def _validate_ops_export_section(sections: dict[str, dict[str, Any]]) -> None:
     if "ops_export" not in sections:
         return
+    from src.ops_export import provision as ops_provision
     from src.ops_export import settings as ops_settings
 
     patch = sections["ops_export"]
@@ -2265,28 +2266,15 @@ def _validate_ops_export_section(sections: dict[str, dict[str, Any]]) -> None:
     for key in ("enabled", "include_recent"):
         if patch.get(key) is not None and not isinstance(patch[key], bool):
             raise HTTPException(status_code=422, detail=f"ops_export.{key} must be a boolean")
-    for key in ("endpoint", "bucket", "instance_slug"):
+    for key in ops_settings.LOCKED_KEYS:
         if patch.get(key) is not None and not isinstance(patch[key], str):
             raise HTTPException(status_code=422, detail=f"ops_export.{key} must be a string")
     _refuse_locked_ops_export_destination(patch, ops_settings)
-    endpoint = (patch.get("endpoint") or "").strip()
-    if endpoint:
-        try:
-            ops_settings.storage_hosts(endpoint)
-        except ops_settings.EndpointRefused as exc:
-            raise HTTPException(status_code=422, detail=f"ops_export.endpoint is not acceptable: {exc}") from exc
-    bucket = (patch.get("bucket") or "").strip()
-    if bucket and not ops_settings.valid_bucket(bucket):
-        raise HTTPException(status_code=422, detail=f"ops_export.bucket must look like in.c-<name>, got {bucket!r}")
-    slug = (patch.get("instance_slug") or "").strip()
-    if slug and not ops_settings.valid_slug(slug):
-        raise HTTPException(
-            status_code=422,
-            detail=(
-                "ops_export.instance_slug must be lower-case letters, digits and hyphens, starting with a "
-                f"letter or digit, at most 63 characters, got {slug!r}"
-            ),
-        )
+    destination = {key: (patch.get(key) or "").strip() or None for key in ops_settings.LOCKED_KEYS}
+    try:
+        ops_provision.validate_destination(**destination)
+    except ops_provision.Refused as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail()) from exc
     for key, (_default, low, high) in ops_settings.INT_SETTINGS.items():
         value = patch.get(key)
         if value is None:
@@ -19453,9 +19441,7 @@ def _rejection_rows(rows: Any) -> list[RejectionRow]:
             RejectionRow(
                 doc_id=row.get("doc_id"),
                 reason=row.get("reason"),
-                doc=RejectionDoc(name=doc.get("name"), collection=doc.get("collection"))
-                if isinstance(doc, dict)
-                else None,
+                doc=RejectionDoc(name=doc.get("name"), collection=doc.get("collection")) if isinstance(doc, dict) else None,
             )
         )
     return out

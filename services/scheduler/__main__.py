@@ -836,7 +836,7 @@ def _ops_export_schedule() -> "str | None":
 
         if not use_pg():
             return None
-        provisioned = ops_export_repo().state().get("provisioned_at") is not None
+        provisioned = ops_export_repo().is_provisioned()
     except Exception:
         logger.exception("scheduler: could not read the ops export state; no ops-export row")
         return None

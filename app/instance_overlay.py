@@ -73,6 +73,12 @@ def deep_merge(base: dict, patch: dict) -> dict:
     return out
 
 
+def overlay_path() -> Path:
+    from app.secrets import _state_dir
+
+    return _state_dir() / "instance.yaml"
+
+
 def load_raw_overlay() -> dict:
     """Read `instance.yaml` straight off disk — no static-config merge, no
     `${VAR}` resolution. This is the literal file `POST /server-config`
@@ -83,18 +89,16 @@ def load_raw_overlay() -> dict:
     """
     import yaml
 
-    from app.secrets import _state_dir
-
-    overlay_path = _state_dir() / "instance.yaml"
-    if not overlay_path.exists():
+    path = overlay_path()
+    if not path.exists():
         return {}
     try:
-        data = yaml.safe_load(overlay_path.read_text())
+        data = yaml.safe_load(path.read_text())
     except Exception as e:
-        logger.exception("server-config/overlay: refusing to read corrupt overlay at %s", overlay_path)
+        logger.exception("server-config/overlay: refusing to read corrupt overlay at %s", path)
         raise HTTPException(
             status_code=500,
-            detail=f"cannot read the instance.yaml overlay at {overlay_path}: {e}",
+            detail=f"cannot read the instance.yaml overlay at {path}: {e}",
         ) from e
     return data if isinstance(data, dict) else {}
 

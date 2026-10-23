@@ -30,10 +30,6 @@ class OpsExportPgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
 
-    @property
-    def engine(self) -> Engine:
-        return self._engine
-
     def state(self) -> dict[str, Any]:
         with self._engine.connect() as conn:
             row = (
@@ -60,12 +56,12 @@ class OpsExportPgRepository:
             out["tables"] = json.loads(out["tables"])
         return out
 
-    def set_state(self, **values: Any) -> dict[str, Any]:
+    def set_state(self, **values: Any) -> None:
         unknown = sorted(set(values) - set(_WRITABLE_STATE))
         if unknown:
             raise ValueError(f"unknown ops export state column(s): {', '.join(unknown)}")
         if not values:
-            return self.state()
+            return
         cols = ", ".join(["id", *values])
         binds = ", ".join([":id", *(f":{c}" for c in values)])
         sets = [
@@ -83,7 +79,15 @@ class OpsExportPgRepository:
                 ),
                 {"id": _STATE_ID, **values},
             )
-        return self.state()
+
+    def is_provisioned(self) -> bool:
+        with self._engine.connect() as conn:
+            return bool(
+                conn.execute(
+                    sa.text("SELECT provisioned_at IS NOT NULL FROM ops_export_state WHERE id = :id"),
+                    {"id": _STATE_ID},
+                ).scalar()
+            )
 
     def claim_run(self, holder: str, *, now: datetime, ttl_s: int) -> bool:
         with self._engine.begin() as conn:
@@ -123,37 +127,31 @@ class OpsExportPgRepository:
                 {"id": _STATE_ID, "table": table, "outcome": json.dumps(outcome)},
             )
 
-    def ops_views(self) -> list[str]:
+    def ops_view_columns(self) -> dict[str, list[dict[str, str]]]:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT viewname FROM pg_views WHERE schemaname = current_schema() "
-                    "AND viewname LIKE 'ops\\_%' ESCAPE '\\' ORDER BY viewname"
+                    "SELECT c.table_name, c.column_name, c.data_type FROM information_schema.columns c "
+                    "JOIN pg_views v ON v.viewname::text = c.table_name::text AND v.schemaname::text = c.table_schema::text "
+                    "WHERE c.table_schema = current_schema() AND c.table_name LIKE 'ops\\_%' ESCAPE '\\' "
+                    "ORDER BY c.table_name, c.ordinal_position"
                 )
             ).all()
-        return [r[0] for r in rows if _VIEW_RE.fullmatch(r[0])]
+        views: dict[str, list[dict[str, str]]] = {}
+        for view, column, data_type in rows:
+            if _VIEW_RE.fullmatch(view):
+                views.setdefault(view, []).append({"name": column, "type": data_type})
+        return views
 
     def read_view(
-        self, view: str, *, since_day: date | None = None
-    ) -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
-        if view not in self.ops_views():
+        self, view: str, columns: list[dict[str, str]], *, since_day: date | None = None
+    ) -> list[dict[str, Any]]:
+        if not _VIEW_RE.fullmatch(view):
             raise ValueError("not an ops view")
+        statement = f'SELECT * FROM "{view}"'
+        params: dict[str, Any] = {}
+        if since_day is not None and any(c["name"] == "day" for c in columns):
+            statement += ' WHERE "day" >= :since_day'
+            params["since_day"] = since_day
         with self._engine.connect() as conn:
-            columns = [
-                {"name": r[0], "type": r[1]}
-                for r in conn.execute(
-                    sa.text(
-                        "SELECT column_name, data_type FROM information_schema.columns "
-                        "WHERE table_schema = current_schema() AND table_name = :view ORDER BY ordinal_position"
-                    ),
-                    {"view": view},
-                ).all()
-            ]
-            names = {c["name"] for c in columns}
-            statement = f'SELECT * FROM "{view}"'
-            params: dict[str, Any] = {}
-            if since_day is not None and "day" in names:
-                statement += ' WHERE "day" >= :since_day'
-                params["since_day"] = since_day
-            rows = [dict(r) for r in conn.execute(sa.text(statement), params).mappings().all()]
-        return columns, rows
+            return [dict(r) for r in conn.execute(sa.text(statement), params).mappings().all()]

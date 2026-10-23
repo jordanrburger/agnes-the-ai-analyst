@@ -5,6 +5,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+OpsExportState = Literal["disabled", "not_configured", "paused", "failing", "ok", "pending"]
+
 
 class OpsExportTableStatus(BaseModel):
     status: str | None = None
@@ -17,7 +19,7 @@ class OpsExportTableStatus(BaseModel):
 
 class OpsExportStatus(BaseModel):
     enabled: bool
-    state: Literal["disabled", "not_configured", "paused", "failing", "ok", "pending"]
+    state: OpsExportState
     provisioned_at: datetime | None
     endpoint_host: str | None
     bucket: str | None

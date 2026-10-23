@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from app.auth.access import require_admin
 from src.audit_helpers import log_safe
 from src.ops_export import provision, settings, status
+from src.ops_export.provision import repo_dependency
 from src.ops_export.schemas import (
     OpsExportRunAccepted,
     OpsExportSetupBody,
@@ -19,18 +20,12 @@ from src.ops_export.schemas import (
 router = APIRouter(prefix="/api/admin/ops-export", tags=["ops-export"])
 
 
-def repo_dependency() -> Any:
-    from src.repositories import ops_export_repo
-
-    return ops_export_repo()
-
-
 def _refusal(exc: provision.Refused) -> HTTPException:
     return HTTPException(status_code=exc.status_code, detail=exc.detail())
 
 
 @router.get("/status", response_model=OpsExportStatus)
-def ops_export_status(user: dict = Depends(require_admin), _repo: Any = Depends(repo_dependency)) -> dict:
+def ops_export_status(user: dict = Depends(require_admin), _repo: Any = Depends(repo_dependency)) -> OpsExportStatus:
     """Export health: whether the export is on, the Storage host it writes to
     (never the token), the last attempt and success, the failure streak and
     the outcome of each table."""

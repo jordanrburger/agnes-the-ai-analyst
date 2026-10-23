@@ -36,14 +36,23 @@ def bootstrap_token_matches(presented: str) -> bool:
     return hmac.compare_digest(presented.encode("utf-8"), expected.encode("utf-8"))
 
 
-def validate_destination(endpoint: str, bucket: str, instance_slug: str) -> None:
-    try:
-        settings.storage_hosts(endpoint)
-    except settings.EndpointRefused as exc:
-        raise Refused(422, "endpoint_refused", str(exc)) from exc
-    if not settings.valid_bucket(bucket):
+def repo_dependency() -> Any:
+    from src.repositories import ops_export_repo
+
+    return ops_export_repo()
+
+
+def validate_destination(
+    endpoint: str | None = None, bucket: str | None = None, instance_slug: str | None = None
+) -> None:
+    if endpoint is not None:
+        try:
+            settings.storage_hosts(endpoint)
+        except settings.EndpointRefused as exc:
+            raise Refused(422, "endpoint_refused", str(exc)) from exc
+    if bucket is not None and not settings.valid_bucket(bucket):
         raise Refused(422, "invalid_bucket", "a Storage bucket id such as in.c-<name>")
-    if not settings.valid_slug(instance_slug):
+    if instance_slug is not None and not settings.valid_slug(instance_slug):
         raise Refused(422, "invalid_instance_slug", "lower-case letters, digits and hyphens")
 
 
@@ -57,23 +66,17 @@ def store_token(token: str) -> None:
         raise Refused(409, "vault_key_not_configured", VAULT_KEY_HINT) from exc
 
 
-def _overlay_path() -> Any:
-    from app.secrets import _state_dir
-
-    path = _state_dir() / "instance.yaml"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    return path
-
-
 def _write_overlay_locked(values: dict[str, Any], *, enable_if_unset: bool) -> bool:
     from app.instance_config import reset_cache
-    from app.instance_overlay import write_overlay_sections
+    from app.instance_overlay import overlay_path, write_overlay_sections
 
     patch = dict(values)
     enabled_by_provision = enable_if_unset and settings.explicit_enabled() is None
     if enabled_by_provision:
         patch["enabled"] = True
-    write_overlay_sections(_overlay_path(), {settings.SECTION: patch})
+    path = overlay_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write_overlay_sections(path, {settings.SECTION: patch})
     reset_cache()
     return enabled_by_provision
 

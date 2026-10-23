@@ -12,7 +12,8 @@ from src.ops_export import http
 
 RETRY_STATUSES = frozenset({408, 429, 500, 502, 503, 504})
 RETRY_DELAYS_S = (2.0, 4.0, 8.0)
-JOB_POLL_INTERVAL_S = 2.0
+JOB_POLL_START_S = 0.5
+JOB_POLL_MAX_S = 2.0
 JOB_MAX_WAIT_S = 600.0
 TERMINAL_JOB_STATUSES = frozenset({"success", "error", "cancelled", "terminated"})
 
@@ -45,7 +46,6 @@ class StorageClient:
         *,
         send: Callable[..., tuple[int, bytes]] = http.send,
         sleep: Callable[[float], None] = time.sleep,
-        poll_interval_s: float = JOB_POLL_INTERVAL_S,
         retry_delays_s: Sequence[float] = RETRY_DELAYS_S,
     ) -> None:
         self._connection = f"https://{connection_host}"
@@ -53,7 +53,6 @@ class StorageClient:
         self._token = token
         self._send = send
         self._sleep = sleep
-        self._poll_interval_s = poll_interval_s
         self._retry_delays_s = tuple(retry_delays_s)
 
     def _request(
@@ -170,6 +169,7 @@ class StorageClient:
         if job_id is None:
             raise StorageError(step, "job_without_id")
         waited = 0.0
+        delay = JOB_POLL_START_S
         while True:
             status, body = self._request(
                 "job_poll", "GET", f"{self._connection}/v2/storage/jobs/{quote(str(job_id), safe='')}"
@@ -184,5 +184,6 @@ class StorageClient:
                 raise StorageError(step, f"job_{job_status}")
             if waited >= JOB_MAX_WAIT_S:
                 raise StorageError("job_poll", "job_timeout")
-            self._sleep(self._poll_interval_s)
-            waited += self._poll_interval_s
+            self._sleep(delay)
+            waited += delay
+            delay = min(JOB_POLL_MAX_S, delay * 2)

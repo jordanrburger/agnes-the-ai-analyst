@@ -4,6 +4,7 @@ import re
 from typing import Any
 from urllib.parse import urlsplit
 
+RUN_LEASE_S = 1800
 VAULT_TOKEN = "ops_export/token"
 SECTION = "ops_export"
 
@@ -11,21 +12,11 @@ ALLOWED_HOST_SUFFIXES = (".keboola.com", ".keboola.cloud")
 CONNECTION_PREFIX = "connection."
 IMPORT_PREFIX = "import."
 
-SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 BUCKET_RE = re.compile(r"^(in|out)\.c-[A-Za-z0-9_-]{1,96}$")
 
 INT_SETTINGS: dict[str, tuple[int, int, int]] = {
     "interval_hours": (24, 1, 168),
     "window_days": (7, 1, 90),
-}
-
-DEFAULTS: dict[str, Any] = {
-    "enabled": False,
-    "endpoint": "",
-    "bucket": "",
-    "instance_slug": "",
-    "include_recent": True,
-    **{key: spec[0] for key, spec in INT_SETTINGS.items()},
 }
 
 LOCKED_KEYS = ("endpoint", "bucket", "instance_slug")
@@ -68,9 +59,7 @@ def settings() -> dict[str, Any]:
         "endpoint": _text("endpoint"),
         "bucket": _text("bucket"),
         "instance_slug": _text("instance_slug").lower(),
-        "include_recent": coerce_flag_value(
-            get_value(SECTION, "include_recent", default=None), DEFAULTS["include_recent"]
-        ),
+        "include_recent": coerce_flag_value(get_value(SECTION, "include_recent", default=None), True),
     }
     for key, (default, low, high) in INT_SETTINGS.items():
         out[key] = _bounded(get_value(SECTION, key, default=default), default, low, high)
@@ -106,7 +95,9 @@ def storage_hosts(endpoint: str) -> tuple[str, str]:
 
 
 def valid_slug(value: str) -> bool:
-    return bool(SLUG_RE.fullmatch(value))
+    from src.product_events.sink import INSTANCE_SLUG_RE
+
+    return bool(INSTANCE_SLUG_RE.fullmatch(value))
 
 
 def valid_bucket(value: str) -> bool:
