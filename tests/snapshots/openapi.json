@@ -172919,7 +172919,7 @@
     },
     "/api/metric-approvals/{metric_id}/preview": {
       "get": {
-        "description": "Prefill an approval contract from the metric row so the approver can review and edit it.\n\n``definition_hash`` is the hash of the prefilled contract; ``metric_definition_hash``\ncovers the metric row alone and is accepted as ``expected_definition_hash`` when the\ncontract is edited before approving. Prefilled predicates come from the metric's\n``filters`` and must be compared with ``canonical_sql`` before approving.",
+        "description": "Prefill an approval contract from the metric row so the approver can review and edit it.\n\nWith ``draft=true`` the time column, predicates, dimensions and grains are taken\nfrom the query instead of the metric row, so the preview validates the draft the\napprover is editing.\n\n``definition_hash`` is the hash of the prefilled contract; ``metric_definition_hash``\ncovers the metric row alone and is accepted as ``expected_definition_hash`` when the\ncontract is edited before approving. Prefilled predicates come from the metric's\n``filters`` and must be compared with ``canonical_sql`` before approving.",
         "operationId": "preview_metric_approval_api_metric_approvals__metric_id__preview_get",
         "parameters": [
           {
@@ -172946,6 +172946,65 @@
                 }
               ],
               "title": "Time Column Cast"
+            }
+          },
+          {
+            "in": "query",
+            "name": "draft",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Draft",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "time_column",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Time Column",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "required_predicates",
+            "required": false,
+            "schema": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Required Predicates",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "dimensions",
+            "required": false,
+            "schema": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Dimensions",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "grains",
+            "required": false,
+            "schema": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Grains",
+              "type": "array"
             }
           },
           {

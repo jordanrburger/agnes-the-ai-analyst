@@ -21,7 +21,13 @@ import {
   previewChanges,
   unplacedFindings,
 } from './state'
-import type { ApprovalBlock, ApprovalFinding, ApprovalPreview, EditorMetric } from './types'
+import type {
+  ApprovalBlock,
+  ApprovalFinding,
+  ApprovalPreview,
+  ContractFields,
+  EditorMetric,
+} from './types'
 import { Segmented } from '../../patterns/Segmented'
 
 type Client = ReturnType<typeof metricsApi>
@@ -83,6 +89,15 @@ function initialDraft(
   return draftFrom({ ...fields, grains }, approval.max_age_s ?? DEFAULT_MAX_AGE_S)
 }
 
+function timeCheckFields(draft: Draft): ContractFields {
+  const fields = fieldsOf(draft)
+  return {
+    ...fields,
+    required_predicates: fields.required_predicates.filter((text) => text !== ''),
+    dimensions: fields.dimensions.filter((text) => text !== ''),
+  }
+}
+
 function FieldProblems({ messages }: { messages: string[] }) {
   if (messages.length === 0) return null
   return <FormGroup.Error>{messages.join(' ')}</FormGroup.Error>
@@ -121,22 +136,26 @@ export function ApprovalEditor({
   useEffect(() => () => report.current(false), [])
 
   const cast = draft.time_column_cast
+  const timeCheckKey = JSON.stringify(timeCheckFields(draft))
   useEffect(() => {
     setInvalidTimeCount(undefined)
     if (!cast) return
     let current = true
-    client
-      .preview(metric.id, cast)
-      .then((fresh) => {
-        if (current) setInvalidTimeCount(fresh.invalid_time_count ?? null)
-      })
-      .catch(() => {
-        if (current) setInvalidTimeCount(null)
-      })
+    const timer = setTimeout(() => {
+      client
+        .preview(metric.id, JSON.parse(timeCheckKey) as ContractFields)
+        .then((fresh) => {
+          if (current) setInvalidTimeCount(fresh.invalid_time_count ?? null)
+        })
+        .catch(() => {
+          if (current) setInvalidTimeCount(null)
+        })
+    }, 400)
     return () => {
       current = false
+      clearTimeout(timer)
     }
-  }, [cast, client, metric.id])
+  }, [cast, client, metric.id, timeCheckKey])
 
   const hasSaved = approval.contract != null
   const previewFields = asContractFields(preview.contract)

@@ -241,6 +241,34 @@ def test_text_time_column_is_not_eligible_until_a_cast_is_declared(approvals_env
     assert approved.json()["contract"]["time_column_cast"] == "DATE"
 
 
+def test_preview_validates_the_draft_time_column_not_the_metric_row(approvals_env):
+    from src.repositories import metric_repo
+
+    client, admin_token, _ = approvals_env
+    metric_repo().delete(METRIC_ID)
+    create_metric(metric_repo(), time_column=None)
+
+    row_preview = client.get(f"/api/metric-approvals/{METRIC_ID}/preview", headers=_h(admin_token)).json()
+    assert row_preview["eligible"] is False
+
+    draft_preview = client.get(
+        f"/api/metric-approvals/{METRIC_ID}/preview",
+        params={
+            "draft": "true",
+            "time_column": "billed_on",
+            "time_column_cast": "DATE",
+            "required_predicates": ["status = 'active'"],
+            "dimensions": ["country"],
+            "grains": ["day"],
+        },
+        headers=_h(admin_token),
+    ).json()
+    assert draft_preview["eligible"] is True
+    assert draft_preview["contract"]["time_column"] == "billed_on"
+    assert draft_preview["contract"]["grains"] == ["day"]
+    assert not any("grains is empty" in w for w in draft_preview["warnings"])
+
+
 def test_contract_aggregate_must_equal_the_metric_expression(approvals_env):
     client, admin_token, _ = approvals_env
     _assign_owner(client, admin_token)

@@ -9257,6 +9257,8 @@ personal access token; sandbox and agent credentials get 403.
   `filters` and must be checked against `canonical_sql`. The optional query
   parameter `time_column_cast` (`DATE` or `TIMESTAMP`) previews a contract with
   that cast and adds a warning with the count of unconvertible time values.
+  With `draft=true`, `time_column`, `required_predicates`, `dimensions` and `grains`
+  are taken from the query instead of the metric row.
 - `PUT /api/metric-approvals/{metric_id}` (owner or admin) takes `contract`,
   `max_age_s` (at least 60) and `expected_definition_hash` and creates a new
   immutable approval. `409 definition_changed` (with `current_definition_hash`)

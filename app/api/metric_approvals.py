@@ -345,10 +345,19 @@ def _invalid_time_warning(count: int | None, contract: dict[str, Any]) -> str:
 def preview_metric_approval(
     metric_id: str,
     time_column_cast: str | None = Query(default=None, pattern="^(DATE|TIMESTAMP)$"),
+    draft: bool = Query(default=False),
+    time_column: str = Query(default=""),
+    required_predicates: list[str] = Query(default=[]),
+    dimensions: list[str] = Query(default=[]),
+    grains: list[str] = Query(default=[]),
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Prefill an approval contract from the metric row so the approver can review and edit it.
+
+    With ``draft=true`` the time column, predicates, dimensions and grains are taken
+    from the query instead of the metric row, so the preview validates the draft the
+    approver is editing.
 
     ``definition_hash`` is the hash of the prefilled contract; ``metric_definition_hash``
     covers the metric row alone and is accepted as ``expected_definition_hash`` when the
@@ -360,15 +369,25 @@ def preview_metric_approval(
     _authorize(user, metric, owner, conn)
     table = metric_table(metric)
     prefilled = prefill_contract(metric, table["id"] if table else None, time_column_cast)
+    if draft:
+        prefilled.update(
+            time_column=time_column,
+            required_predicates=list(required_predicates),
+            dimensions=list(dimensions),
+            grains=list(grains),
+        )
     normalized, findings = eligibility_findings(metric, prefilled, _today())
     invalid_count = None
     warnings = [
         (
-            "required_predicates were prefilled from the metric's filters and may be incomplete; "
+            "required_predicates are the ones in the draft being edited; compare them with canonical_sql."
+            if draft
+            else "required_predicates were prefilled from the metric's filters and may be incomplete; "
             "compare them with canonical_sql, which can hold predicates the filters omit."
         ),
-        "grains is empty: no time breakdown is approved until grains are listed.",
     ]
+    if not prefilled["grains"]:
+        warnings.append("grains is empty: no time breakdown is approved until grains are listed.")
     if normalized is not None and not findings and table is not None and time_column_cast:
         invalid_count = _invalid_time_count(user, normalized, table["name"])
         warnings.append(_invalid_time_warning(invalid_count, normalized))

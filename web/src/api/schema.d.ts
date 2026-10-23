@@ -23751,6 +23751,10 @@ export interface paths {
          * Preview Metric Approval
          * @description Prefill an approval contract from the metric row so the approver can review and edit it.
          *
+         *     With ``draft=true`` the time column, predicates, dimensions and grains are taken
+         *     from the query instead of the metric row, so the preview validates the draft the
+         *     approver is editing.
+         *
          *     ``definition_hash`` is the hash of the prefilled contract; ``metric_definition_hash``
          *     covers the metric row alone and is accepted as ``expected_definition_hash`` when the
          *     contract is edited before approving. Prefilled predicates come from the metric's
@@ -116109,6 +116113,11 @@ export interface operations {
         parameters: {
             query?: {
                 time_column_cast?: string | null;
+                draft?: boolean;
+                time_column?: string;
+                required_predicates?: string[];
+                dimensions?: string[];
+                grains?: string[];
             };
             header?: {
                 authorization?: string | null;
