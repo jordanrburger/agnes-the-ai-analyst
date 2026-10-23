@@ -4,7 +4,7 @@ import { NOTICE_ACTION, type NoticeDetail } from './events'
 
 type Props = { notice: NoticeDetail; retired: boolean }
 
-const TONE = { error: 'neutral', warn: 'warn', info: 'neutral' } as const
+const TONE = { error: 'danger', warn: 'warn', info: 'neutral' } as const
 const ICON = { error: 'danger', warn: 'warn', info: 'neutral' } as const
 
 export function Notice({ notice, retired }: Props) {

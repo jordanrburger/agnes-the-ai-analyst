@@ -118,7 +118,7 @@
     return (events || []).map(function (e) { return EVENT_LABELS[e] || e; }).join(", ");
   }
   function ago(iso) {
-    return window.AgnesTime && window.AgnesTime.formatRelative ? window.AgnesTime.formatRelative(iso) : new Date(iso).toLocaleString();
+    return document.documentElement.dataset.look === "next" && window.AgnesTime && window.AgnesTime.formatRelative ? window.AgnesTime.formatRelative(iso) : new Date(iso).toLocaleString();
   }
   function statusLine(row) {
     if (!row.last_status) return { text: "Nothing delivered yet", failed: false };

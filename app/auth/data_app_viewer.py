@@ -237,11 +237,21 @@ def mint_viewer_assertion(row: Mapping[str, Any], user: Mapping[str, Any], via: 
     return jwt.encode(payload, derive_viewer_secret(slug, token_id), algorithm=ALGORITHM)
 
 
+def viewer_credential_claims(payload: Mapping[str, Any], token: str | None) -> dict[str, Any]:
+    from app.auth.pat_resolver import credential_anchor_claims, revocable_lineage
+
+    claims = credential_anchor_claims(payload, token)
+    lineage = revocable_lineage(payload)
+    if lineage:
+        claims[VIEWER_TOKEN_LINEAGE_CLAIM] = list(lineage)
+    return claims
+
+
 def mint_viewer_data_token(
     row: Mapping[str, Any],
     user: Mapping[str, Any],
     chat_session_id: str | None = None,
-    lineage: tuple[str, ...] = (),
+    credential_claims: Mapping[str, Any] | None = None,
 ) -> str:
     """The server-signed viewer data token (viewer mode only — the caller
     checks ``viewer_mode(row)``). ``app_id`` pins it to THIS registry row so a
@@ -255,8 +265,7 @@ def mint_viewer_data_token(
     claims: dict[str, Any] = {"scope": f"{DATA_APP_VIEWER_SCOPE_PREFIX}{slug}", "slug": slug, "app_id": row["id"]}
     if chat_session_id:
         claims[CARRIED_SESSION_CLAIM] = chat_session_id
-    if lineage:
-        claims[VIEWER_TOKEN_LINEAGE_CLAIM] = list(lineage)
+    claims.update(credential_claims or {})
     return create_access_token(
         user_id=user["id"],
         email=user.get("email") or "",
@@ -311,7 +320,7 @@ def build_viewer_headers(
     user: Mapping[str, Any],
     via: str,
     chat_session_id: str | None = None,
-    lineage: tuple[str, ...] = (),
+    credential_claims: Mapping[str, Any] | None = None,
 ) -> dict[str, str]:
     """The headers the proxy adds to one upstream request/handshake: the
     assertion always (when mintable), the data token only in viewer mode."""
@@ -321,7 +330,7 @@ def build_viewer_headers(
         headers[VIEWER_HEADER] = assertion
     if viewer_mode(row):
         refuse_viewer_data_for_a_refused_session(chat_session_id, user)
-        headers[VIEWER_TOKEN_HEADER] = mint_viewer_data_token(row, user, chat_session_id, lineage)
+        headers[VIEWER_TOKEN_HEADER] = mint_viewer_data_token(row, user, chat_session_id, credential_claims)
     return headers
 
 
@@ -387,7 +396,7 @@ def resolve_viewer_principal(
     if not isinstance(lineage, list) or not all(isinstance(token_id, str) and token_id for token_id in lineage):
         return None, "invalid_token"
 
-    from app.auth.pat_resolver import lineage_refusal
+    from app.auth.pat_resolver import credential_anchor_refusal, lineage_refusal
     from src.repositories import access_token_repo, data_apps_repo, users_repo
 
     lineage_refused = lineage_refusal(access_token_repo(), lineage)
@@ -407,6 +416,9 @@ def resolve_viewer_principal(
         return None, "user_not_found"
     if not bool(viewer.get("active", True)):
         return None, "deactivated"
+    anchor_refused = credential_anchor_refusal(viewer, payload)
+    if anchor_refused:
+        return None, anchor_refused
     owner = users_repo().get_by_id(row.get("owner_user_id") or "")
     if not owner:
         return None, "invalid_token"

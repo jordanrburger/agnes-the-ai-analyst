@@ -589,6 +589,9 @@ _COHORT: dict[str, tuple[str, str]] = {
     # Artifacts GC (Task 8, spec §6, §18) — REST, CLI (`agnes admin artifacts gc`, Task 9) and MCP
     # (`admin_artifacts_gc`, Task 10) all shipped in the same plan.
     "/api/admin/artifacts/gc": ("admin artifacts gc", "admin_artifacts_gc"),
+    "/api/admin/data-apps/usage": ("admin apps usage", "admin_data_apps_usage"),
+    "/api/admin/data-apps/{slug}/transfer-ownership": ("admin apps transfer", "admin_data_app_transfer"),
+    "/api/admin/data-apps/gc": ("admin apps gc", "admin_data_apps_gc"),
     # The unified Library (desktop/web IA parity, spec §5.1-§5.2). The three
     # read/write paths join their `stack_browse` / `marketplace_*` siblings on
     # all three surfaces: an agent asking "what can I draw on" should not have

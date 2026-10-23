@@ -134,7 +134,11 @@ export const chatApi = (api: ApiClient) => {
       ).messages,
     sessions: async (): Promise<SessionRow[]> => {
       const body = await call(
-        api.GET('/api/chat/sessions', { params: { query: { collapse: true } } }),
+        api.GET('/api/chat/sessions', {
+          params: {
+            query: document.documentElement.dataset.look === 'next' ? { collapse: true } : {},
+          },
+        }),
       )
       return Array.isArray(body) ? body : body.sessions
     },
