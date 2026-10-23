@@ -10,5 +10,5 @@
   the choice back to Agnes (`DELETE`).
   Off, the avatar routes answer 404 and agents keep today's single-colour avatar.
   Choices are saved on Postgres-backed instances only (new table `agent_avatars`,
-  migrations `0382_agent_avatars` and `0383_agent_avatar_shape`); on DuckDB the look is
+  migrations `0384_agent_avatars` and `0385_agent_avatar_shape`); on DuckDB the look is
   worked out on the fly and Change look is hidden.

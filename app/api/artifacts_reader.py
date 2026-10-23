@@ -2339,6 +2339,63 @@ def version_embed(request: Request, share_id: str, number: int, c: str = "", vs:
     return response
 
 
+@router.get("/w/{working_copy_id}/preview", dependencies=[Depends(_require_host_scope)])
+@_content_route
+def working_copy_preview(request: Request, working_copy_id: str, c: str = "") -> Response:
+    from src.artifacts.builder import build_from_markdown
+
+    row = _preview_code_row(c, working_copy_id)
+    if row is None:
+        raise NotFound("no such preview")
+    parent = main_origin()
+    built = build_from_markdown(row["markdown"], row["title"] or None, slides=True)
+    page = built.html + "\n" + pages.present_script_tag(str(row["id"]), presentation="available")
+    response = Response(content=page, media_type="text/html; charset=utf-8")
+    apply_content_headers(response, asset_origin=asset_origin_for(request))
+    apply_embed_headers(response, csp=embed_csp(asset_origin_for(request), parent, ask=False), parent_origin=parent)
+    return response
+
+
+def _preview_code_row(code: str, working_copy_id: str) -> dict | None:
+    from app.artifacts.access import effective_level
+    from app.artifacts.reader_auth import code_binding_user
+    from app.coordination.factory import coordination
+    from src.artifacts.secrets import preview_code_key
+    from src.artifacts.working_copies import switch_on
+    from src.repositories import artifact_working_copies_repo, artifacts_repo
+
+    if not code or len(code) > 256:
+        return None
+    raw = coordination().kv_delete(preview_code_key(code))
+    if not raw:
+        return None
+    try:
+        ticket = json.loads(raw)
+        revision = int(ticket.get("revision"))
+    except (AttributeError, TypeError, ValueError):
+        return None
+    if (
+        not switch_on()
+        or str(ticket.get("host") or "") != _host()
+        or str(ticket.get("parent") or "") != main_origin()
+        or str(ticket.get("working_copy_id") or "") != working_copy_id
+        or not ticket.get("user_id")
+    ):
+        return None
+    user = code_binding_user(ticket.get("binding"), str(ticket["user_id"]))
+    if user is None:
+        return None
+    row = artifact_working_copies_repo().get(working_copy_id)
+    if row is None or row["owner_user_id"] != str(ticket["user_id"]) or int(row["revision"]) != revision:
+        return None
+    if row["artifact_id"] is not None:
+        artifact = artifacts_repo().get(row["artifact_id"])
+        level = effective_level(user, artifact) if artifact else None
+        if artifact is None or level is None:
+            return None
+    return row
+
+
 #: Documents above this size are previewed without a highlight: a block diff
 #: of two multi-megabyte pages is not worth holding both in memory for.
 _EMBED_DIFF_MAX_BYTES = 5 * 1024 * 1024

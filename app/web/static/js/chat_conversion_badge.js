@@ -16,19 +16,19 @@
     pending: ["running", "info", "loader-circle"],
     ready: ["ready", "success", ""],
     failed: ["failed", "destructive", "octagon-alert"],
-    refused: ["unavailable", "warning", "triangle-alert"],
-    unavailable: ["unavailable", "warning", "triangle-alert"],
+    refused: ["needs-you", "warning", "triangle-alert"],
+    unavailable: ["needs-you", "warning", "triangle-alert"],
   };
 
   function render(status) {
     const label = LABELS[status];
     if (!label) return null;
-    const [tone, colour, shape] = TONES[status];
+    const [tone, color, shape] = TONES[status];
     const badge = document.createElement("span");
     badge.className = "cloud-chat-conversion-badge";
     badge.dataset.conversion = status;
     badge.innerHTML =
-      `<span class="status-mark" data-tone="${tone}" data-colour="${colour}">` +
+      `<span class="status-mark" data-tone="${tone}" data-color="${color}">` +
       (shape
         ? `<svg class="ds-icon status-mark__shape${tone === "running" ? " status-mark__spin" : ""}" aria-hidden="true"><use href="#${shape}"/></svg>`
         : "") +
