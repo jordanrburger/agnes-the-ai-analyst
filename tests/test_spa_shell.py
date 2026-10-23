@@ -814,6 +814,7 @@ def test_build_bootstrap_carries_artifact_settings_only_on_artifact_pages(
     artifacts = spa.SpaRoute(path="/artifacts", spa=True, title="Artifacts", guard="artifacts")
     data = spa.build_bootstrap(PLAIN_USER, "tok", artifacts, [artifacts])
     assert data["artifacts"] == {
+        "web_editor": False,
         "public_links": False,
         "default_visibility": "public",
         "host": "hub.example.com",

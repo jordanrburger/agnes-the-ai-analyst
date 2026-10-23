@@ -12,10 +12,5 @@
     "legacy": false,
     "entity": "working_copy",
     "app_screen": true
-  },
-  "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": [],
-    "skip": "Behind the artifact_web_editor switch, which is off on the gate server, so the guard answers 404 there, and it needs Postgres, a reader host and an object store."
   }
 }

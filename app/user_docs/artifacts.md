@@ -133,7 +133,7 @@ of an artifact written in Markdown, choose **Edit**; you need to be an Editor of
 it.
 
 What you type lives in a **working copy**: your private text, visible to nobody
-else. It is saved as you type and the top bar says where it stands: *Saving*,
+else. It is saved as you type and the header of the editor says where it stands: *Saving*,
 *Saved privately*, *Offline, kept on this device* or *Save failed*. Closing the
 tab loses nothing; the next time you open the working copy, {{ brand }} offers to restore what
 this browser still held. Your working copies are listed under **My working
