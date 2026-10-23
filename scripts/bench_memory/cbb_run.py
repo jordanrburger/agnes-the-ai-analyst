@@ -295,8 +295,8 @@ def provision(ctx: Context) -> None:
 
 def run_epochs(ctx: Context, on_epoch: Any = None) -> None:
     tier = ctx.settings.tier
+    ctx.driver.configure(instance_sections(ctx.settings.policy, ctx.settings.check_budget_usd))
     if not ctx.state.seeded:
-        ctx.driver.configure(instance_sections(ctx.settings.policy, ctx.settings.check_budget_usd))
         if tier.seed_uploads:
             last = max(u.at for u in tier.seed_uploads)
             ingest_epoch(ctx, "seed", tier.seed_uploads, seed_phase=True, until=last)
