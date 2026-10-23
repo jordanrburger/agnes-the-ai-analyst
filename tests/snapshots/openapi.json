@@ -3235,6 +3235,17 @@
             "title": "Asking",
             "type": "integer"
           },
+          "avatar": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentAvatarLook"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The agent's glass-bot look. Present only while the avatar switch is on."
+          },
           "failed": {
             "default": false,
             "description": "A scheduled run failed and its owner has not marked it handled.",
@@ -4853,6 +4864,40 @@
         "title": "AdoptionUserTopToolsResponse",
         "type": "object"
       },
+      "AgentAvatarLook": {
+        "properties": {
+          "accessory": {
+            "title": "Accessory",
+            "type": "string"
+          },
+          "colour": {
+            "title": "Colour",
+            "type": "string"
+          },
+          "shape": {
+            "title": "Shape",
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "auto",
+              "ai",
+              "owner",
+              "builtin"
+            ],
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "colour",
+          "accessory",
+          "shape",
+          "source"
+        ],
+        "title": "AgentAvatarLook",
+        "type": "object"
+      },
       "AgentIndexCounts": {
         "properties": {
           "knowledge": {
@@ -4928,6 +4973,17 @@
             "default": 0,
             "title": "Attention",
             "type": "integer"
+          },
+          "avatar": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentAvatarLook"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The agent's glass-bot look. Present only while the avatar switch is on; null for the default agent, which draws Agnes's own mark."
           },
           "counts": {
             "$ref": "#/components/schemas/AgentIndexCounts"
@@ -6980,6 +7036,17 @@
             "title": "Access",
             "type": "string"
           },
+          "avatar": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentAvatarLook"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The glass-bot look an agent made from this template starts with. Present only while the avatar switch is on."
+          },
           "category": {
             "anyOf": [
               {
@@ -7197,6 +7264,17 @@
             ],
             "title": "Access",
             "type": "string"
+          },
+          "avatar": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentAvatarLook"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The glass-bot look an agent made from this template starts with. Present only while the avatar switch is on."
           },
           "category": {
             "anyOf": [
@@ -16255,6 +16333,32 @@
           "redirect_url"
         ],
         "title": "AuthorizeLoopbackResponse",
+        "type": "object"
+      },
+      "AvatarLooksResponse": {
+        "properties": {
+          "looks": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "description": "Agent id to [colour, accessory, shape] for every agent the caller can see, built-in templates included.",
+            "title": "Looks",
+            "type": "object"
+          },
+          "v": {
+            "description": "Shape version of the payload.",
+            "title": "V",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "v",
+          "looks"
+        ],
+        "title": "AvatarLooksResponse",
         "type": "object"
       },
       "BackfillEstimate": {
@@ -92334,6 +92438,45 @@
           }
         },
         "title": "UpdateAgentRequest",
+        "type": "object"
+      },
+      "UpdateAvatarRequest": {
+        "properties": {
+          "accessory": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Accessory"
+          },
+          "colour": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Colour"
+          },
+          "shape": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shape"
+          }
+        },
+        "title": "UpdateAvatarRequest",
         "type": "object"
       },
       "UpdateCollectionRequest": {
@@ -179009,6 +179152,62 @@
         ]
       }
     },
+    "/api/v1/agents/avatar-looks": {
+      "get": {
+        "description": "The glass-bot look of every agent the caller can see, as `[colour, accessory, shape]` keyed by agent id.\n\nCovers the caller's own agents, the agents shared with them and the built-in agent templates\n(`builtin:<slug>`). The default agent is left out: it draws Agnes's own mark. Answers 404 while the\navatar switch is off.",
+        "operationId": "agent_avatar_looks_api_v1_agents_avatar_looks_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AvatarLooksResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Agent Avatar Looks",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
     "/api/v1/agents/index": {
       "get": {
         "description": "Everything the agents list draws: the caller's own and shared agents as\ncards, with what each one is doing (a run going, a run that failed,\nschedules that need the owner) and whether this caller can chat with them.",
@@ -179366,6 +179565,144 @@
           }
         },
         "summary": "List Agent Action Tools",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
+    "/api/v1/agents/{agent_id}/avatar": {
+      "delete": {
+        "description": "Let Agnes choose the agent's avatar again.\n\nClears the stored look and picks a fresh one from the agent's purpose (a keyword rule first, refined by a\nmodel when one is available). Returns the new look. Same permission as `PUT`; 501 on a DuckDB-backed\ninstance; 404 while the avatar switch is off.",
+        "operationId": "reset_agent_avatar_api_v1_agents__agent_id__avatar_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentAvatarLook"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reset Agent Avatar",
+        "tags": [
+          "agents"
+        ]
+      },
+      "put": {
+        "description": "Pick an agent's avatar colour, accessory and/or shape by hand.\n\nAllowed to whoever may edit the agent. A field left out keeps its current value. The choice is kept\n(`source: owner`) until it is cleared with `DELETE`, whatever the agent's purpose later becomes. Needs a\nPostgres-backed instance (501 otherwise); 404 while the avatar switch is off.",
+        "operationId": "set_agent_avatar_api_v1_agents__agent_id__avatar_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "title": "Agent Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateAvatarRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentAvatarLook"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Agent Avatar",
         "tags": [
           "agents"
         ]

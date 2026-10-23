@@ -4066,6 +4066,14 @@ _EXEMPT: dict[str, str] = {
         "maintenance op, mirrors the run-audit-prune exemption; no analyst "
         "CLI/MCP analogue"
     ),
+    "/api/v1/agents/avatar-looks": (
+        "presentation read model for the glass-bot avatar the web UI draws next to an agent; "
+        "behind a rollout switch, no agent-reachable data, so no CLI/MCP surface"
+    ),
+    "/api/v1/agents/{agent_id}/avatar": (
+        "owner's presentation choice (colour and accessory of the avatar the web UI draws) "
+        "behind a rollout switch; nothing an agent or script needs, so no CLI/MCP surface"
+    ),
     "/api/v1/agents/index": (
         "read model for the /agents web page — the caller's own and shared agents "
         "that `agnes agent list` and the agent_list MCP tool already read through "

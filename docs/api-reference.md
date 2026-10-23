@@ -10637,6 +10637,21 @@ No CLI command: the owner confirms on the page at `/agents/schedule-proposals/{p
 
 - /api/v1/agents/index
 
+### `/api/v1/agents/avatar-looks` and `/api/v1/agents/{agent_id}/avatar` — agent avatars
+
+Behind the `agent_glass_avatars` rollout switch: while it is off every route here answers `404 not_found`, agent payloads carry no `avatar` field and the rail renders no look bootstrap. Each named agent wears a glass-bot avatar: a body colour that identifies it and an accessory that shows its role. The role is read from the agent's name, role, description, instructions and attached plugins and knowledge, by a keyword rule that a model call refines in the background when a credential is available. The default agent has no look (it draws Agnes's own mark).
+
+`GET /api/v1/agents/avatar-looks` — `200 {v: 1, looks: {<agent_id>: [colour, accessory, shape], ...}}` for every agent the caller can see (an admin sees all agents), plus the built-in templates as `builtin:<slug>`.
+
+`PUT /api/v1/agents/{agent_id}/avatar` — body `{colour?, accessory?, shape?}` with at least one of them; whoever may edit the agent (the owner; `403`/`404` otherwise, as for `PUT /api/v1/agents/{agent_id}`). `colour` is one of `cobalt, violet, magenta, rose, amber, lime, emerald, teal, pearl, midnight`, `accessory` one of `glasses, monocle, flower, headset, antenna, visor, cap, bowtie, pencil, sprout`, `shape` one of `pebble, loaf, bean, egg, cloud, dome` (`400 invalid_colour` / `invalid_accessory` / `invalid_shape` / `empty_update`). A field left out keeps its current value. `200 {colour, accessory, shape, source: "owner"}`; the choice stays until cleared. The default agent answers `400 default_agent_avatar`.
+
+`DELETE /api/v1/agents/{agent_id}/avatar` — "let Agnes choose again": clears the stored look and resolves a fresh one. `200 {colour, accessory, shape, source}`. Until an owner picks one, the shape follows from the agent id, and Agnes picks a colour so no two of the owner's agents share both shape and colour.
+
+The agent items of `GET /api/v1/agents`, `GET /api/v1/agents/index` and `GET /api/v1/agents/{agent_id}`, and the agent template items, carry `avatar: {colour, accessory, shape, source}` (`source` is `auto`, `ai`, `owner` or `builtin`) while the switch is on. Choices are stored in `agent_avatars` (Postgres-only): on a DuckDB-backed instance the keyword look is computed per request and `PUT`/`DELETE` answer `501 requires_postgres_backend`. No CLI or MCP surface: it is a presentation setting.
+
+- /api/v1/agents/avatar-looks
+- /api/v1/agents/{agent_id}/avatar
+
 ### `/api/v1/agent-templates` and saving an agent as a template
 
 `GET /api/v1/agent-templates` — `200 {sections: [{key, templates: [...]}], categories, share_approval_required}` with sections `team` (agent templates shared with the caller's groups or with everyone, not their own), `mine` (the caller's own, any state but archived) and `builtin` (the starters shipped with the product). Each template is `{id, name, description, owner_name, access, used_count, category, schedule_text}`, and the caller's own also carry `shared_with`, `waiting_for`, `declined_for` (group names), `source_agent_id`, `source_agent_name` and `pending_review`; `access` is `private`, `groups`, `in_review` (a share waits for an admin), `everyone` or `builtin`, and a built-in's `id` is `builtin:<slug>`. Either id can be passed as `template_entity_id` to `POST /api/v1/agents`. `share_approval_required` is true when sharing a template with a new group waits for an admin, the same rule as sharing an agent.
