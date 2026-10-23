@@ -73,7 +73,13 @@ from app.chat.artifact_sources import (
 )
 from app.chat.audit import hash_args, write_audit
 from app.chat.channel_seat import ChannelBufferSink, ChannelSeatRefused
-from app.chat.config import ChatConfig, concurrency_cap_for, foundation_mcp_enabled, sandbox_rails_url
+from app.chat.config import (
+    ChatConfig,
+    concurrency_cap_for,
+    daily_spend_cap_for,
+    foundation_mcp_enabled,
+    sandbox_rails_url,
+)
 from app.chat.document_links import attach_document_urls
 from app.chat.durable_turns import ChatTurnQuiescing, DurableTurns, TurnAlreadySettled
 from app.chat.frame_seq import stamp_frame
@@ -6242,7 +6248,7 @@ class ChatManager:
             "AGNES_SERVER": agnes_server_url(getattr(self._config, "provider", "")),
             "AGNES_SESSION_ID": session.id,
             "AGNES_USER_EMAIL": session.user_email,
-            "AGNES_DAILY_BUDGET_USD": str(self._config.daily_anthropic_spend_usd),
+            "AGNES_DAILY_BUDGET_USD": str(daily_spend_cap_for(self._config, session.user_email)),
             "AGNES_PER_TOOL_CALL_SECONDS": str(self._config.per_tool_call_seconds),
             "AGNES_TOOL_CALLS_PER_TURN": str(self._config.tool_calls_per_turn_budget),
             # ApprovalGate window for a pending approval_request (runner
@@ -12087,17 +12093,16 @@ async def enforce_sender_limits(
     # Enforce daily Anthropic spend cap — see daily_token_totals. ``0``
     # disables it, and then the day's counters are not even read (no
     # coordination round trip, no DB re-seed).
-    if config.daily_anthropic_spend_usd > 0:
+    spend_cap = daily_spend_cap_for(config, sender)
+    if spend_cap > 0:
         spent_usd = daily_spend_usd(repo, sender)
-        if spent_usd >= config.daily_anthropic_spend_usd:
+        if spent_usd >= spend_cap:
             if on_limit is not None:
                 await on_limit(
                     {
                         "type": "error",
                         "kind": "daily_budget",
-                        "message": (
-                            f"Daily spend cap of ${config.daily_anthropic_spend_usd:.2f} reached. Try again tomorrow."
-                        ),
+                        "message": f"Daily spend cap of ${spend_cap:.2f} reached. Try again tomorrow.",
                     }
                 )
             raise RuntimeError("daily_budget_exhausted")

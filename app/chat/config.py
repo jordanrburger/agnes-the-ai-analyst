@@ -479,6 +479,10 @@ def concurrency_cap_for(config: ChatConfig, user_email: str) -> int:
     return max(cap, int(memory.get("check_parallel_attempts") or 0))
 
 
+def daily_spend_cap_for(config: ChatConfig, user_email: str) -> float:
+    return 0.0 if is_check_runner(user_email) else float(config.daily_anthropic_spend_usd)
+
+
 def _effective_chat_int(config_value: int, key: str, floor: int = 1) -> int:
     fallback = max(config_value, floor)
     try:
