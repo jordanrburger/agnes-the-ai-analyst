@@ -1,19 +1,10 @@
 import { Button, Skeleton } from '@keboola/design'
 import { ChevronRight, Circle, CircleDot } from '@keboola/design/icons'
 import type { ReactNode } from 'react'
-import {
-  AppLink,
-  ConnectTile,
-  LandingCard,
-  LandingGroup,
-  LandingList,
-  LandingRunRow,
-  ListRow,
-  SectionFailed,
-  StatusMark,
-  clock,
-  toDate,
-} from '../../patterns'
+import { AppLink, ListRow, StatusMark, clock, toDate } from '../../patterns'
+import { ConnectTile } from '../../patterns/ConnectTile'
+import { LandingCard, LandingGroup, LandingList, LandingRunRow } from '../../patterns/LandingPage'
+import { SectionFailed } from '../../patterns/SectionEmpty'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { agentStatus } from '../agents-list/model'
 import { McpIcon } from '../mcp-sources/McpIcon'

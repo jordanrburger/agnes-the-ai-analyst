@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ConnectionSource } from '../my-connections/api'
-import type { LandingToggle } from '../../patterns'
+import type { LandingToggle } from '../../patterns/LandingPage'
 import { ALL_FEATURES, type HomeFeatures } from './api'
 
 export type HomeSection = 'needs' | 'today' | 'tasks' | 'new' | 'pickup'
