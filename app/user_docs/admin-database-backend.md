@@ -19,7 +19,7 @@ are available once you have moved off DuckDB.
 
 ## Move to another backend
 
-1. Open the **Database backend** admin page (`/admin/database`).
+1. Open the [Database backend](/admin/database) admin page.
 2. **Current state** shows the backend in use and the connection URL with the
    password hidden.
 3. Under **Migrate to another backend**, pick one of the offered targets, for
@@ -43,16 +43,21 @@ agnes admin db job <job_id>
 agnes admin db cancel <job_id>
 ```
 
-Before the backend is switched, a gzipped snapshot of the DuckDB file is kept
-on the instance, so the previous state can be restored.
+Recovery points depend on the move. Moving from DuckDB to side-car Postgres
+keeps a gzipped snapshot of the DuckDB file on the instance first. Moving from
+side-car to cloud Postgres keeps a dump of the side-car database. A direct move
+from DuckDB to cloud Postgres takes no snapshot, but the DuckDB file itself is
+never deleted by a migration.
 
 ## Cancel a migration
 
 You can cancel a migration while it is still copying data. The instance then
 stays on the backend it had before and nothing is changed. Once the app has
 been switched to the new backend, cancel is refused with a conflict error,
-because the migration has already completed. To go back, run a migration to the
-previous backend instead of editing configuration files by hand.
+because the migration has already completed. Do not edit configuration files by
+hand to undo it. Moving from side-car to cloud Postgres, or back, is another
+migration from this page. Returning to DuckDB is not available from the page;
+ask your operator, who can do it from the host (see below).
 
 ## If a migration looks stuck
 
