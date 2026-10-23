@@ -349,6 +349,20 @@ describe('chat stream: ack and nack', () => {
   })
 })
 
+describe('chat stream: a co-driver', () => {
+  it.each<ServerFrame>([
+    { type: 'user_message_ack', client_msg_id: 'theirs', message_id: 'db9' },
+    { type: 'user_message_nack', client_msg_id: 'theirs', reason: 'topic_closed' },
+    { type: 'error', kind: 'delivery_failed', client_msg_id: 'theirs', persisted: true },
+    { type: 'done', turn_id: 't9' },
+  ])('never settles this tab submit on $type', async (frame) => {
+    const t = await connected()
+    await t.stream.send('mine', 'hi')
+    t.serve(frame)
+    expect(t.stream.pendingCount()).toBe(1)
+  })
+})
+
 describe('chat stream: cancel', () => {
   it('sends cancel on the socket and stops there once the turn ends', async () => {
     const t = await connected()

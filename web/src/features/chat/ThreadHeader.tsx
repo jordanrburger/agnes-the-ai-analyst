@@ -20,6 +20,7 @@ export const ThreadHeader = ({
   artifactBound,
   shared,
   memoryOff,
+  presence,
   menu,
   secondaryAction,
   onOpenAgent,
@@ -29,6 +30,7 @@ export const ThreadHeader = ({
   artifactBound: boolean
   shared: SharedLine | null
   memoryOff: boolean
+  presence?: ReactNode
   menu: OverflowMenuItem[]
   secondaryAction?: ReactNode
   onOpenAgent?: (() => void) | null
@@ -67,6 +69,7 @@ export const ThreadHeader = ({
             {MEMORY_OFF_LABEL}
           </Badge>
         )}
+        {presence}
       </>
     }
     subtitle={
