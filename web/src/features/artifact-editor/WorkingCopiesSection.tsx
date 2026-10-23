@@ -1,9 +1,11 @@
 import { Button } from '@keboola/design'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import type { ApiClient } from '../../api/client'
+import { ListSearch } from '../../patterns'
 import { ConfirmAction } from '../../patterns/ConfirmAction'
 import { dateTime } from '../../patterns/moment'
+import { matchesAllTerms, QUICK_FILTER_THRESHOLD } from '../../patterns/quickFilter'
 import { toast } from '../../patterns/toast'
 import { editorApi, KEYS, readableError, type WorkingCopySummary } from './api'
 
@@ -25,7 +27,14 @@ export function WorkingCopiesSection({ client }: { client: ApiClient }) {
   const queryClient = useQueryClient()
   const [asking, setAsking] = useState<WorkingCopySummary | null>(null)
   const [showAll, setShowAll] = useState(false)
-  const list = useQuery({ queryKey: KEYS.mine, queryFn: api.mine, retry: false })
+  const [term, setTerm] = useState('')
+  const list = useInfiniteQuery({
+    queryKey: KEYS.mine,
+    queryFn: ({ pageParam }) => api.mine(pageParam),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last) => (last.has_more ? (last.next_cursor ?? undefined) : undefined),
+    retry: false,
+  })
   const remove = useMutation({
     mutationFn: (id: string) => api.remove(id),
     onSuccess: () => {
@@ -34,9 +43,13 @@ export function WorkingCopiesSection({ client }: { client: ApiClient }) {
     },
     meta: { errorShownInline: true },
   })
-  const rows = list.data?.data ?? []
-  if (rows.length === 0) return null
-  const shown = showAll ? rows : rows.slice(0, VISIBLE)
+  const all = list.data?.pages.flatMap((page) => page.data) ?? []
+  if (all.length === 0) return null
+  const filtering = term.trim() !== ''
+  const rows = filtering
+    ? all.filter((row) => matchesAllTerms(row.title || 'Untitled document', term))
+    : all
+  const shown = showAll || filtering ? rows : rows.slice(0, VISIBLE)
   return (
     <section
       aria-labelledby="working-copies-heading"
@@ -53,6 +66,21 @@ export function WorkingCopiesSection({ client }: { client: ApiClient }) {
       <p style={{ margin: '2px 0 8px', fontSize: 13, color: 'var(--ds-text-muted)' }}>
         Only you can see these. They are not published until you publish them.
       </p>
+      {(all.length > QUICK_FILTER_THRESHOLD || list.hasNextPage) && (
+        <div style={{ margin: '0 0 8px' }}>
+          <ListSearch
+            count={all.length}
+            noun={{ one: 'working copy', other: 'working copies' }}
+            value={term}
+            onChange={setTerm}
+          />
+        </div>
+      )}
+      {filtering && rows.length === 0 && (
+        <p style={{ margin: '0 0 8px', fontSize: 13, color: 'var(--ds-text-muted)' }}>
+          No working copy matches. Clear the search to see them all.
+        </p>
+      )}
       <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gap: 4 }}>
         {shown.map((row) => (
           <li
@@ -80,7 +108,18 @@ export function WorkingCopiesSection({ client }: { client: ApiClient }) {
           </li>
         ))}
       </ul>
-      {rows.length > VISIBLE && (
+      {list.hasNextPage && (
+        <Button
+          type="button"
+          variant="secondary"
+          size="small"
+          disabled={list.isFetchingNextPage}
+          onClick={() => void list.fetchNextPage()}
+        >
+          {list.isFetchingNextPage ? 'Loading…' : 'Load more'}
+        </Button>
+      )}
+      {!filtering && rows.length > VISIBLE && (
         <Button
           type="button"
           variant="invisible"

@@ -1337,7 +1337,7 @@ def build_bootstrap(
         bootstrap["chat_return"] = {"href": chat_return["href"], "label": chat_return["label"]}
     if uid is not None and route.path.startswith("/settings/"):
         bootstrap["settings"] = _settings_flags(request, user)
-    if route.guard == "artifacts":
+    if route.guard in ("artifacts", "artifact_web_editor"):
         bootstrap["artifacts"] = _artifact_settings()
     if route.path == "/me/personal-agent" and conversations_enabled():
         bootstrap["agent_conversations"] = True

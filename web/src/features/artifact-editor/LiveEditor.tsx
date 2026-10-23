@@ -1,7 +1,7 @@
 import { Button } from '@keboola/design'
 import { EditorContent, useEditor, useEditorState } from '@tiptap/react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useNavigate } from '@tanstack/react-router'
+import { useBlocker, useNavigate } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Note, useNarrow } from '../../patterns'
 import { ConfirmAction } from '../../patterns/ConfirmAction'
@@ -51,7 +51,7 @@ export function LiveEditor({
 }) {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
-  const narrow = useNarrow('(max-width: 900px)')
+  const narrow = useNarrow()
   const rootRef = useRef<HTMLDivElement>(null)
   const height = useViewportRest(rootRef)
 
@@ -70,6 +70,9 @@ export function LiveEditor({
   const [resolving, setResolving] = useState(false)
   const [conflictHidden, setConflictHidden] = useState(false)
   const [revision, setRevision] = useState(copy.revision)
+  const [publishedRevision, setPublishedRevision] = useState<number | null>(
+    copy.published_revision ?? null,
+  )
 
   const frontMatterRef = useRef(prepared.frontMatter)
   const originalRef = useRef(copy.markdown)
@@ -79,6 +82,7 @@ export function LiveEditor({
   const baselineRef = useRef('')
   const saverRef = useRef<Autosaver | null>(null)
   const statusRef = useRef<SaveStatus>(status)
+  const leavingRef = useRef(false)
   const persistTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const filesRef = useRef<(files: File[]) => void>(() => undefined)
   const key = recordKey(userId, copy.id)
@@ -130,11 +134,11 @@ export function LiveEditor({
     return { markdown, title: titleRef.current, mode: modeRef.current }
   }, [editor])
 
-  const persist = useCallback(() => {
+  const persist = useCallback((): Promise<void> => {
     const saver = saverRef.current
-    if (!saver) return
+    if (!saver) return Promise.resolve()
     const content = read()
-    void writeLocal(key, {
+    return writeLocal(key, {
       baseServerRevision: saver.revision,
       dirty: digest(content) !== saver.acknowledged,
       lastAckHash: saver.acknowledged,
@@ -147,7 +151,7 @@ export function LiveEditor({
 
   const persistSoon = useCallback(() => {
     if (persistTimer.current) clearTimeout(persistTimer.current)
-    persistTimer.current = setTimeout(persist, PERSIST_MS)
+    persistTimer.current = setTimeout(() => void persist(), PERSIST_MS)
   }, [persist])
 
   const changedRef = useRef<() => void>(() => undefined)
@@ -191,7 +195,7 @@ export function LiveEditor({
       },
       onStatus: showStatus,
       onAcknowledged: () => {
-        persist()
+        void persist()
         void queryClient.invalidateQueries({ queryKey: KEYS.mine })
       },
     })
@@ -221,10 +225,10 @@ export function LiveEditor({
   useEffect(() => {
     const leave = (event: BeforeUnloadEvent) => {
       if (statusRef.current.state === 'saved') return
-      persist()
+      void persist()
       event.preventDefault()
     }
-    const hide = () => persist()
+    const hide = () => void persist()
     const online = () => void saverRef.current?.flush()
     const keys = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
@@ -243,7 +247,11 @@ export function LiveEditor({
       window.removeEventListener('pagehide', hide)
       window.removeEventListener('online', online)
       window.removeEventListener('keydown', keys)
-      if (persistTimer.current) clearTimeout(persistTimer.current)
+      if (persistTimer.current) {
+        clearTimeout(persistTimer.current)
+        persistTimer.current = null
+        void persist()
+      }
     }
   }, [persist])
 
@@ -409,6 +417,7 @@ export function LiveEditor({
       await api.remove(copy.id)
       await clearLocal(key).catch(() => undefined)
       saverRef.current?.dispose()
+      leavingRef.current = true
       statusRef.current = { state: 'saved' }
       await queryClient.invalidateQueries({ queryKey: KEYS.mine })
       await navigate({ to: '/artifacts' })
@@ -416,11 +425,31 @@ export function LiveEditor({
     meta: { errorShownInline: true },
   })
 
-  const leaveToList = () => {
-    void settle().then((ok) => {
-      if (ok || statusRef.current.state === 'offline') void navigate({ to: '/artifacts' })
-    })
-  }
+  const blocker = useBlocker({
+    shouldBlockFn: () => !leavingRef.current && statusRef.current.state !== 'saved',
+    enableBeforeUnload: false,
+    withResolver: true,
+  })
+
+  useEffect(() => {
+    if (blocker.status !== 'blocked') return
+    const hold = async () => {
+      if (persistTimer.current) {
+        clearTimeout(persistTimer.current)
+        persistTimer.current = null
+      }
+      await persist()
+      const saver = saverRef.current
+      if (saver && statusRef.current.state !== 'conflict') {
+        await Promise.race([saver.flush(), new Promise((resolve) => setTimeout(resolve, 4000))])
+      }
+      if (statusRef.current.state === 'conflict') blocker.reset()
+      else blocker.proceed()
+    }
+    void hold()
+  }, [blocker, persist])
+
+  const leaveToList = () => void navigate({ to: '/artifacts' })
 
   const linkInitial = (editor?.getAttributes('link').href as string | undefined) ?? ''
 
@@ -483,7 +512,7 @@ export function LiveEditor({
           gridTemplateColumns: commentsOpen && !narrow ? 'minmax(0, 1fr) 340px' : 'minmax(0, 1fr)',
         }}
       >
-        {!(commentsOpen && narrow) && (
+        {
           <div style={{ overflowY: 'auto', minHeight: 0 }}>
             <div
               style={{
@@ -514,7 +543,7 @@ export function LiveEditor({
               <EditorContent editor={editor} />
             </div>
           </div>
-        )}
+        }
         {commentsOpen && artifactId && editor && (
           <CommentsPanel
             api={api}
@@ -522,6 +551,7 @@ export function LiveEditor({
             editor={editor}
             baseVersion={baseVersion}
             onClose={() => setCommentsOpen(false)}
+            onShown={() => narrow && setCommentsOpen(false)}
           />
         )}
       </div>
@@ -566,8 +596,10 @@ export function LiveEditor({
             artifactId,
             baseVersion,
             revision: saverRef.current?.revision ?? revision,
+            publishedRevision,
           }}
           onPublished={(result) => {
+            setPublishedRevision(saverRef.current?.revision ?? revision)
             setArtifactId(result.artifact_id)
             setBaseVersion(result.version)
             void queryClient.invalidateQueries({ queryKey: KEYS.mine })

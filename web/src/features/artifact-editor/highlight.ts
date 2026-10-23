@@ -41,7 +41,13 @@ function flatten(doc: PmNode): Flat {
       }
       return false
     }
-    if (node.isBlock) gap = true
+    if (node.isBlock || node.type.name === 'hardBreak') {
+      if (!gap) {
+        text += ' '
+        at.push(pos)
+        gap = true
+      }
+    }
     return true
   })
   return { text, at }

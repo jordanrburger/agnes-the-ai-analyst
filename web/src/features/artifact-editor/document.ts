@@ -34,24 +34,32 @@ function sameMarks(a: JSONContent, b: JSONContent): boolean {
   return JSON.stringify(a.marks ?? []) === JSON.stringify(b.marks ?? [])
 }
 
+function isCode(node: JSONContent): boolean {
+  return node.type === 'text' && (node.marks ?? []).some((mark) => mark.type === 'code')
+}
+
 function withTidyText(node: JSONContent): JSONContent {
-  if (!node.content) return node
+  if (!node.content || node.type === 'codeBlock') return node
   const merged: JSONContent[] = []
   for (const child of node.content.map(withTidyText)) {
     if (child.type !== 'text') {
       merged.push(child)
       continue
     }
+    if (isCode(child)) {
+      merged.push(child)
+      continue
+    }
     const text = (child.text ?? '').replace(/\s+/g, ' ')
     const last = merged[merged.length - 1]
-    if (last && last.type === 'text' && sameMarks(last, child))
+    if (last && last.type === 'text' && sameMarks(last, child) && !isCode(last))
       last.text = `${last.text ?? ''}${text}`
     else merged.push({ ...child, text })
   }
   const first = merged[0]
-  if (first?.type === 'text') first.text = (first.text ?? '').replace(/^ /, '')
+  if (first?.type === 'text' && !isCode(first)) first.text = (first.text ?? '').replace(/^ /, '')
   const last = merged[merged.length - 1]
-  if (last?.type === 'text') last.text = (last.text ?? '').replace(/ $/, '')
+  if (last?.type === 'text' && !isCode(last)) last.text = (last.text ?? '').replace(/ $/, '')
   return { ...node, content: merged.filter((child) => child.type !== 'text' || child.text) }
 }
 

@@ -2,7 +2,7 @@ import type { Editor } from '@tiptap/core'
 import { Button } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
-import { StateView } from '../../patterns'
+import { SidePanel, StateView } from '../../patterns'
 import { KEYS, type CommentThread, type EditorApi } from './api'
 import { locateQuote, quoteHighlightKey, type QuoteSelector } from './highlight'
 
@@ -35,12 +35,14 @@ export function CommentsPanel({
   editor,
   baseVersion,
   onClose,
+  onShown,
 }: {
   api: EditorApi
   artifactId: string
   editor: Editor
   baseVersion: number | null
   onClose: () => void
+  onShown: () => void
 }) {
   const comments = useQuery({
     queryKey: KEYS.comments(artifactId),
@@ -55,40 +57,13 @@ export function CommentsPanel({
   const open = (thread: CommentThread) => {
     const selector = selectorOf(thread)
     if (!selector) return
-    if (!show(editor, selector)) {
-      setMissing((previous) => new Set(previous).add(thread.id))
-    }
+    if (show(editor, selector)) onShown()
+    else setMissing((previous) => new Set(previous).add(thread.id))
   }
 
   return (
-    <aside
-      aria-label="Comments"
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        minHeight: 0,
-        height: '100%',
-        borderLeft: '1px solid var(--ds-border)',
-        background: 'var(--ds-surface)',
-      }}
-    >
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          padding: '12px 16px',
-          borderBottom: '1px solid var(--ds-border)',
-        }}
-      >
-        <strong>Open comments</strong>
-        <Button type="button" variant="invisible" size="small" onClick={onClose}>
-          Hide
-        </Button>
-      </div>
-      <div
-        style={{ overflowY: 'auto', padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}
-      >
+    <SidePanel docked open title="Open comments" onOpenChange={(next) => !next && onClose()}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
         {comments.isPending && <StateView state="loading" message="Loading comments" />}
         {comments.isError && (
           <StateView
@@ -165,6 +140,6 @@ export function CommentsPanel({
           )
         })}
       </div>
-    </aside>
+    </SidePanel>
   )
 }

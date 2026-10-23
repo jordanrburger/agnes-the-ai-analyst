@@ -25,6 +25,7 @@ export interface PublishTarget {
   artifactId: string | null
   baseVersion: number | null
   revision: number
+  publishedRevision: number | null
 }
 
 export function PublishDialog({
@@ -107,6 +108,7 @@ export function PublishDialog({
   const code = publish.isError ? errorCode(publish.error) : ''
   const body = publish.isError ? errorBody(publish.error) : {}
   const open = comments.data?.data ?? []
+  const already = target.publishedRevision === target.revision
   const error =
     publish.isError && !['base_not_head', 'finalized', 'publish_in_progress'].includes(code)
       ? isNetworkError(publish.error)
@@ -134,7 +136,7 @@ export function PublishDialog({
           <Button
             type="button"
             variant="primary"
-            disabled={publish.isPending}
+            disabled={publish.isPending || already}
             onClick={() => publish.mutate()}
           >
             {publish.isPending
@@ -171,6 +173,9 @@ export function PublishDialog({
       )}
       {code === 'publish_in_progress' && (
         <Note tone="neutral">The last publish is still finishing. Try again in a few seconds.</Note>
+      )}
+      {already && (
+        <Note tone="neutral">Already published. Make a change to publish a new version.</Note>
       )}
       {open.length > 0 && (
         <Note

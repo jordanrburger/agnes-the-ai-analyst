@@ -2,6 +2,7 @@ import { Editor } from '@tiptap/core'
 import { describe, expect, it } from 'vitest'
 import {
   composeMarkdown,
+  contentKey,
   prepare,
   serializeBody,
   verifyRoundTrip,
@@ -9,6 +10,7 @@ import {
 } from './document'
 import { editorExtensions } from './extensions'
 import { detectMode, withMode } from './frontMatter'
+import { locateQuote } from './highlight'
 import { KEPT, MODES, REFUSED } from './roundTrip.corpus'
 
 type Opened = { refusal: string } | { editor: Editor; frontMatter: string }
@@ -61,6 +63,25 @@ describe('what the editor writes back', () => {
     )
     const written = serializeBody(opened.editor)
     expect(writesBackSame(opened.editor, written, () => editorExtensions())).toBe(true)
+    opened.editor.destroy()
+  })
+
+  it('counts an indentation-only edit in a code block as a change', () => {
+    const opened = open('```\na\n```\n')
+    if ('refusal' in opened) throw new Error(opened.refusal)
+    const before = contentKey(opened.editor)
+    opened.editor.commands.insertContentAt(1, '  ')
+    expect(contentKey(opened.editor)).not.toBe(before)
+    expect(serializeBody(opened.editor)).toContain('  a')
+    opened.editor.destroy()
+  })
+
+  it('finds a quote that spans two paragraphs', () => {
+    const opened = open('First paragraph ends here.\n\nSecond paragraph starts here.\n')
+    if ('refusal' in opened) throw new Error(opened.refusal)
+    expect(
+      locateQuote(opened.editor.state.doc, { exact: 'ends here. Second paragraph starts' }),
+    ).not.toBeNull()
     opened.editor.destroy()
   })
 

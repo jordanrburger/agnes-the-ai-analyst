@@ -61,8 +61,12 @@ export function editorApi(api: ApiClient) {
   return {
     create: (body: { artifact_id?: string | null; title?: string | null; mode?: EditorMode }) =>
       unwrap(api.POST('/api/artifacts/working-copies', { body })),
-    mine: () =>
-      unwrap(api.GET('/api/artifacts/working-copies', { params: { query: { limit: 100 } } })),
+    mine: (cursor?: string) =>
+      unwrap(
+        api.GET('/api/artifacts/working-copies', {
+          params: { query: { limit: 50, ...(cursor ? { cursor } : {}) } },
+        }),
+      ),
     get: (id: string) =>
       unwrap(api.GET('/api/artifacts/working-copies/{working_copy_id}', workingCopyPath(id))),
     save: (id: string, draft: Draft, expectedRevision: number) =>
