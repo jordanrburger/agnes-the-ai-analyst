@@ -10,6 +10,20 @@ import { AgentPicker } from './AgentPicker'
 import { isAgentPaused, isArtifactBound, pausedLine, sharedAgentLine } from './agentIdentity'
 import type { SendFeedback } from './AnswerFooter'
 import { ArtifactDock } from './ArtifactDock'
+import { DeckPane } from './DeckPane'
+import { FilePreviewDialog } from './FilePreviewDialog'
+import { FilesButton } from './FilesButton'
+import {
+  asPreviewTarget,
+  isDeck,
+  previewTargetOf,
+  type FileRef,
+  type PreviewTarget,
+} from './sessionFiles'
+import { useDeckPane } from './useDeckPane'
+import { useLibrarySaves } from './useLibrarySaves'
+import { useSessionFiles } from './useSessionFiles'
+import { FILE_PREVIEW } from '../../islands/deck-preview/events'
 import { ArtifactsStrip } from './ArtifactsStrip'
 import { ChatLayout } from './ChatLayout'
 import { DiscussSubject } from './DiscussSubject'
@@ -65,6 +79,7 @@ export interface ChatPageProps {
   embeddedAgent: string | null
   link: DiscussSearch
   readerOrigin: string
+  publicLinks: boolean
   journeyMetrics: boolean
   userMemory: UserMemory | undefined
   mediaUpload: MediaUpload | undefined
@@ -83,6 +98,7 @@ export const ChatPage = ({
   embeddedAgent,
   link,
   readerOrigin,
+  publicLinks,
   journeyMetrics,
   userMemory,
   mediaUpload,
@@ -107,6 +123,9 @@ export const ChatPage = ({
   const lockedRef = useRef(false)
   const [renaming, setRenaming] = useState(false)
   const sidePane = useSidePane()
+  const [preview, setPreview] = useState<PreviewTarget | null>(null)
+  const deckPane = useDeckPane(chatId, sidePane)
+  const saves = useLibrarySaves(client, chatId)
   const touched = useRef(0)
   const artifactsClient = useMemo(() => artifactsApi(api), [api])
   const opened = useRef<string | null>(chatId)
@@ -284,6 +303,32 @@ export const ChatPage = ({
   const readOnly = session.state.readOnly || topicClosed
   lockedRef.current = readOnly || paused
 
+  const lastAssistant = useRef<string | null>(null)
+  const assistantIds = session.state.items.flatMap((item) =>
+    item.kind === 'message' && item.message.role === 'assistant' ? [item.message.id] : [],
+  )
+  lastAssistant.current = assistantIds[assistantIds.length - 1] ?? null
+  const files = useSessionFiles({
+    client,
+    chatId,
+    lastAssistantId: () => lastAssistant.current,
+    onDeck: (file, decks) => deckPane.open(file, decks, true),
+  })
+  const openPreview = (file: FileRef) => {
+    if (!chatId) return
+    if (isDeck(file)) deckPane.open(file, files.decks, false)
+    else setPreview(previewTargetOf(chatId, file))
+  }
+
+  useEffect(() => {
+    const onPreviewEvent = (event: Event) => {
+      const next = asPreviewTarget(event instanceof CustomEvent ? event.detail : null)
+      if (next) setPreview(next)
+    }
+    document.addEventListener(FILE_PREVIEW, onPreviewEvent)
+    return () => document.removeEventListener(FILE_PREVIEW, onPreviewEvent)
+  }, [])
+
   const dock = useArtifactDock({
     api,
     brand,
@@ -398,7 +443,6 @@ export const ChatPage = ({
   const agentId = row?.agent_id ?? railRow?.agent_id ?? topic.data?.agent_id ?? undefined
   const menu: OverflowMenuItem[] = chatId
     ? [
-        { label: 'Session files', onSelect: () => sidePane.open('files'), keepFocus: true },
         {
           label: 'Copy transcript',
           onSelect: () => void copyTranscript(client, chatId, title, agent.label, newestFirst),
@@ -457,13 +501,34 @@ export const ChatPage = ({
         <StateView state="loading" message="Loading conversation…" />
       ) : (
         <ChatLayout
-          sideOpen={sidePane.isOpen('artifact')}
+          sideOpen={
+            chatId !== null &&
+            (sidePane.isOpen('artifact') ||
+              sidePane.isOpen('files') ||
+              (sidePane.isOpen('deck') && deckPane.target !== null))
+          }
           side={
-            <ArtifactDock
-              dock={dock}
-              open={sidePane.isOpen('artifact')}
-              onHide={discuss.hideDock}
-            />
+            <>
+              <ArtifactDock
+                dock={dock}
+                open={sidePane.isOpen('artifact')}
+                onHide={discuss.hideDock}
+              />
+              {chatId && (
+                <SessionFilesPanel
+                  api={api}
+                  client={client}
+                  chatId={chatId}
+                  files={files}
+                  saves={saves}
+                  publicLinks={publicLinks}
+                  open={sidePane.isOpen('files')}
+                  onOpenChange={(next) => sidePane.set('files', next)}
+                  onPreview={openPreview}
+                />
+              )}
+              {sidePane.isOpen('deck') && <DeckPane api={api} pane={deckPane} />}
+            </>
           }
         >
           {chatId && (
@@ -475,6 +540,13 @@ export const ChatPage = ({
                 shared={sharedAgentLine(pickerAgent)}
                 memoryOff={memory.headerOff}
                 menu={menu}
+                secondaryAction={
+                  <FilesButton
+                    count={files.count}
+                    open={sidePane.isOpen('files')}
+                    onClick={() => sidePane.set('files', !sidePane.isOpen('files'))}
+                  />
+                }
               />
             </div>
           )}
@@ -603,6 +675,9 @@ export const ChatPage = ({
             notes={{ client, chatId, agentId: agentId ?? null }}
             suggest={suggest}
             artifactCards={{ artifacts: artifactsClient, origin: readerOrigin }}
+            fileChips={
+              chatId ? { chatId, saves, onPreview: openPreview, delivered: files.delivered } : null
+            }
             decisionHandlers={{
               brand,
               client,
@@ -681,14 +756,7 @@ export const ChatPage = ({
             canArtifacts={canArtifacts.data === true}
             dragActive={drop.isDragActive}
           />
-          {chatId && (
-            <SessionFilesPanel
-              client={client}
-              chatId={chatId}
-              open={sidePane.isOpen('files')}
-              onOpenChange={(next) => sidePane.set('files', next)}
-            />
-          )}
+          {preview && <FilePreviewDialog target={preview} onClose={() => setPreview(null)} />}
           {renaming && (
             <RenameTopicDialog
               open

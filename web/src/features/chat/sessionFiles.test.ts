@@ -1,0 +1,50 @@
+import { describe, expect, it } from 'vitest'
+import type { SessionFile } from './api'
+import {
+  deliverablesFirst,
+  deliveryOf,
+  fileDetail,
+  knownFrom,
+  newestDeck,
+  withoutHelperScripts,
+} from './sessionFiles'
+
+const file = (path: string, size = 10, modified_at: string | null = null): SessionFile => ({
+  name: path.split('/').pop() ?? path,
+  path,
+  size_bytes: size,
+  modified_at,
+})
+
+describe('deliveryOf', () => {
+  it('reports new deliverables and re-saved decks, never scratch files', () => {
+    const before = knownFrom([file('outputs/old.pptx', 10), file('outputs/keep.docx', 5)])
+    const after = [
+      file('outputs/old.pptx', 20),
+      file('outputs/keep.docx', 5),
+      file('outputs/new.html'),
+      file('scratch/tmp.txt'),
+    ]
+    const delivery = deliveryOf(before, after)
+    expect(delivery.fresh.map((f) => f.path)).toEqual(['outputs/new.html'])
+    expect(delivery.rewritten.map((f) => f.path)).toEqual(['outputs/old.pptx'])
+    expect(newestDeck(delivery)?.path).toBe('outputs/old.pptx')
+  })
+})
+
+describe('listing helpers', () => {
+  it('puts deliverables first', () => {
+    const ordered = deliverablesFirst([file('a.txt'), file('outputs/b.txt')])
+    expect(ordered.map((f) => f.path)).toEqual(['outputs/b.txt', 'a.txt'])
+  })
+
+  it('drops helper scripts unless nothing else is left', () => {
+    expect(withoutHelperScripts([file('outputs/r.py'), file('outputs/r.pdf')])).toHaveLength(1)
+    expect(withoutHelperScripts([file('outputs/r.py')])).toHaveLength(1)
+  })
+
+  it('leaves the default outputs folder out of the detail line', () => {
+    expect(fileDetail(file('outputs/a.docx', 2048))).toBe('2.0 KB')
+    expect(fileDetail(file('outputs/sub/a.docx', 2048))).toContain('outputs/sub/')
+  })
+})

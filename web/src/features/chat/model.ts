@@ -111,6 +111,7 @@ export interface ChatMessage {
   streaming?: boolean
   agentQuestion?: AgentQuestion
   standing?: readonly StoredStanding[]
+  files?: readonly components['schemas']['MessageFile'][]
 }
 
 export interface ChatNotice {

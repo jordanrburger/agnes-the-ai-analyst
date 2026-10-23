@@ -1,4 +1,5 @@
 import { Badge, Tooltip } from '@keboola/design'
+import type { ReactNode } from 'react'
 import { NotebookIcon } from '@keboola/design/icons'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { AppLink } from '../../patterns/AppLink'
@@ -20,6 +21,7 @@ export const ThreadHeader = ({
   shared,
   memoryOff,
   menu,
+  secondaryAction,
 }: {
   title: string
   agent: ThreadAgent
@@ -27,6 +29,7 @@ export const ThreadHeader = ({
   shared: SharedLine | null
   memoryOff: boolean
   menu: OverflowMenuItem[]
+  secondaryAction?: ReactNode
 }) => (
   <PageHeader
     title={title}
@@ -63,6 +66,7 @@ export const ThreadHeader = ({
         </>
       ) : undefined
     }
+    secondaryAction={secondaryAction}
     menu={menu.length > 0 ? menu : undefined}
     menuLabel="More actions"
   />

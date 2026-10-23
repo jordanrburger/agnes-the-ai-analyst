@@ -46,6 +46,7 @@ function ChatRoute() {
       embeddedAgent={embedded === true ? (agent ?? null) : null}
       link={search}
       readerOrigin={bootstrap.artifacts?.origin ?? ''}
+      publicLinks={bootstrap.artifacts?.public_links ?? true}
       journeyMetrics={bootstrap.web_journey_metrics === true}
       userMemory={bootstrap.user_memory}
       mediaUpload={bootstrap.chat_media_upload}

@@ -9,6 +9,7 @@ import {
   type Suggest,
 } from './AssistantMessage'
 import type { DecisionHandlers } from './DecisionView'
+import type { FileChipsContext } from './FileChips'
 import type { ChatNotice, TranscriptItem, TranscriptState } from './model'
 import { NoticeRow } from './NoticeRow'
 import type { NotesContext } from './notesContext'
@@ -40,6 +41,7 @@ export interface TranscriptProps {
   notes: NotesContext
   suggest: Suggest | null
   artifactCards: ArtifactCards | null
+  fileChips: FileChipsContext | null
 }
 
 const isAnswering = (state: TranscriptState) => {
@@ -82,6 +84,7 @@ export const Transcript = ({
   notes,
   suggest,
   artifactCards,
+  fileChips,
 }: TranscriptProps) => {
   const standing = useMemo(
     () => standingByMessage(state.items, state.liveStanding),
@@ -173,6 +176,7 @@ export const Transcript = ({
                 decisionHandlers={decisionHandlers}
                 suggest={index === lastAnswer && index > lastUser && suggest ? suggest : undefined}
                 artifactCards={artifactCards ?? undefined}
+                fileChips={fileChips ?? undefined}
               />
             )
           })}

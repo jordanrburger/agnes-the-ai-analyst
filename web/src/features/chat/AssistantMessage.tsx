@@ -7,6 +7,7 @@ import { UserNoteLine } from './UserNoteLine'
 import { AnswerFooter, type SendFeedback } from './AnswerFooter'
 import { AnswerMarkdown } from './AnswerMarkdown'
 import { ArtifactCard } from './ArtifactCard'
+import { chipFilesOf, FileChips, type FileChipsContext } from './FileChips'
 import { artifactResultOf } from './artifactResult'
 import type { ArtifactsApi } from './artifactsApi'
 import { DecisionView, type DecisionHandlers } from './DecisionView'
@@ -43,6 +44,7 @@ export const AssistantMessage = ({
   decisionHandlers,
   suggest,
   artifactCards,
+  fileChips,
 }: {
   message: ChatMessage
   identity: AssistantIdentity
@@ -52,10 +54,13 @@ export const AssistantMessage = ({
   decisionHandlers: DecisionHandlers
   suggest: Suggest | undefined
   artifactCards: ArtifactCards | undefined
+  fileChips: FileChipsContext | undefined
 }) => {
   const live = message.streaming === true
   const segments = segmentsOf(message.parts)
   const actions = suggest ? nextActionsOf(messageText(message.parts)) : []
+  const chipFiles =
+    fileChips && !live ? chipFilesOf(message.files, fileChips.delivered[message.id]) : []
   const copyText = live ? '' : stripTrailerFences(messageText(message.parts)).trim()
   return (
     <MessageBubble
@@ -120,6 +125,7 @@ export const AssistantMessage = ({
             />
           )
         })}
+        {fileChips && chipFiles.length > 0 && <FileChips files={chipFiles} context={fileChips} />}
         {decisionHandlers.memory &&
           !live &&
           notesOf(message).map((note) => (

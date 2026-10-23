@@ -12,6 +12,11 @@ export type TurnStatus = components['schemas']['TurnStatusResponse']
 export type TurnCancel = components['schemas']['TurnCancelResponse']
 export type ThreadView = components['schemas']['ThreadOut']
 export type SessionFiles = components['schemas']['SessionFilesResponse']
+export type SessionFile = components['schemas']['SessionFileEntry']
+export type FilePreview = components['schemas']['SessionFilePreview']
+export type SavedFile = components['schemas']['SaveArtefactResponse']
+export type PublishedFile = components['schemas']['ArtifactOut']
+export type PublishBody = Omit<components['schemas']['PublishSessionFileBody'], 'path'>
 export type RailConversation = components['schemas']['RailConversationOut']
 export type MemoryRow = components['schemas']['MemoryRow']
 export type JourneySample = components['schemas']['WebJourneySampleIn']
@@ -267,6 +272,26 @@ export const chatApi = (api: ApiClient) => {
       ),
     files: (chatId: string): Promise<SessionFiles> =>
       call(api.GET('/api/chat/sessions/{chat_id}/files', { params: { path: path(chatId) } })),
+    filePreview: (chatId: string, filePath: string): Promise<FilePreview> =>
+      call(
+        api.GET('/api/chat/sessions/{chat_id}/files/preview', {
+          params: { path: path(chatId), query: { path: filePath } },
+        }),
+      ),
+    saveFile: (chatId: string, filePath: string): Promise<SavedFile> =>
+      call(
+        api.POST('/api/chat/sessions/{chat_id}/files/save-artefact', {
+          params: { path: path(chatId) },
+          body: { path: filePath },
+        }),
+      ),
+    publishFile: (chatId: string, filePath: string, body: PublishBody): Promise<PublishedFile> =>
+      call(
+        api.POST('/api/chat/sessions/{chat_id}/files/publish', {
+          params: { path: path(chatId) },
+          body: { ...body, path: filePath },
+        }),
+      ),
     uploads: (): Promise<UploadRow[]> => call(api.GET('/api/chat/uploads')),
     skills: (): Promise<SkillsCatalog> => call(api.GET('/api/chat/skills')),
     rail: (): Promise<RailConversation[]> => call(api.GET('/api/v1/agent-conversations')),
