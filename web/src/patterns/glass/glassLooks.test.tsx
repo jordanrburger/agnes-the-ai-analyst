@@ -65,6 +65,15 @@ describe('gel agent avatars', () => {
     }
   })
 
+  it('takes a look picked in another window of the app, such as the open conversation', async () => {
+    boot({ a1: ['amber', 'none'] })
+    expect(lookFor('a1').colour).toBe('amber')
+    const other = new BroadcastChannel('agnes-agent-looks')
+    other.postMessage({ seed: 'a1', look: ['cobalt', 'none', glassShapeFor('a1')] })
+    await vi.waitFor(() => expect(lookFor('a1').colour).toBe('cobalt'))
+    other.close()
+  })
+
   it('draws a live bot in the stored colour with a shape of its own', () => {
     boot({ a1: ['amber', 'none'] })
     expect(lookFor('a1').colour).toBe('amber')
