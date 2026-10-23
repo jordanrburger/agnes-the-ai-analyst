@@ -323,7 +323,7 @@ def test_replay_starts_at_first_uncommitted_frame():
 - Produces:
   - Each of `/up`, `/pause`, `/resume` and `/rm` accepts `"generation": int` in the body. It answers 409 `{"error": "stale_generation"}` when the sandbox's recorded generation is higher.
   - The generation is kept in a durable per-sandbox record in apps-runner's state on the shared disk, not in a container label: Docker labels cannot change after the container is created, and adoption keeps the same container. `/resume` advances the record atomically under the per-name lock. The record outlives `/rm`, so a delayed older command against a recreated sandbox of the same name is still refused.
-  - A missing generation is treated as 0, which keeps today's callers working while the switch is off.
+  - A request without a generation is not fenced at all: it neither reads nor advances the record. Today's callers (interactive turns, and every path while the switch is off) send none, so a chat whose job reached generation 2 still starts ordinary turns under the same sandbox name after the job ends. Only job-bound paths send a generation, and only those are refused as stale.
 
 - [ ] **Step 1: Write the failing test** (exception 2: an adversarial property)
 
@@ -333,9 +333,14 @@ def test_stale_generation_cannot_replace_or_remove_successor(sandbox_client, run
     assert sandbox_client.post(f"/sandboxes/{running_sandbox}/up", json={"spec": SPEC, "generation": 4}).status_code == 409
     assert sandbox_client.post(f"/sandboxes/{running_sandbox}/rm", json={"generation": 4}).status_code == 409
     assert sandbox_client.get(f"/sandboxes/{running_sandbox}/status").json()["state"] == "running"
+
+def test_unversioned_call_is_not_fenced_after_a_job(sandbox_client, running_sandbox):
+    sandbox_client.post(f"/sandboxes/{running_sandbox}/resume", json={"generation": 2})
+    sandbox_client.post(f"/sandboxes/{running_sandbox}/rm", json={"generation": 2})
+    assert sandbox_client.post(f"/sandboxes/{running_sandbox}/up", json={"spec": SPEC}).status_code == 200
 ```
 
-- [ ] **Step 2: Implement** the label check under the per-name lock, the relabel on resume, and the generation passed through the provider.
+- [ ] **Step 2: Implement** the per-sandbox generation record and its check under the per-name lock, its atomic advance on resume, and the generation passed through the provider. Containers are never relabelled.
 - [ ] **Step 3: Verify in CI. Step 4: Commit** `"Fence apps-runner sandbox lifecycle commands on the run generation"`.
 
 ### Task 6: Gateway drain, suspend, adoption and arbitration
