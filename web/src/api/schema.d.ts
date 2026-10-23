@@ -26618,6 +26618,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agent-runs/recent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Recent Agent Runs
+         * @description What your own agents did since a moment — the Agents page's "Today" digest.
+         *
+         *     Every run of an agent you own that started or finished at or after
+         *     `since`, newest first, whatever started it except a chat turn (a person
+         *     typing at the agent is not work the agent did on its own). Scoped to
+         *     `owner_user_id`, like `GET /agent-runs/attention`: an agent shared with
+         *     you reports to its owner. `since` without a timezone is read as UTC and
+         *     is clamped to the last seven days. A person only: an agent's or a
+         *     sandbox's credential gets `403 session_required`.
+         */
+        get: operations["list_recent_agent_runs_api_v1_agent_runs_recent_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agent-runs/{run_id}/cancel": {
         parameters: {
             query?: never;
@@ -35462,6 +35490,16 @@ export interface components {
             refused: number;
             remaining_exposure: components["schemas"]["AgentRunExposureOut"];
             reserved: components["schemas"]["AgentRunExposureOut"];
+        };
+        /**
+         * AgentRunRecentOut
+         * @description Body of `GET /api/v1/agent-runs/recent` — the caller's agent runs since a moment.
+         */
+        AgentRunRecentOut: {
+            /** Data */
+            data: components["schemas"]["AgentRunOut"][];
+            /** Since */
+            since: string;
         };
         /**
          * AgentRunTranscriptOut
@@ -120004,6 +120042,55 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AttentionAcknowledgeOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_recent_agent_runs_api_v1_agent_runs_recent_get: {
+        parameters: {
+            query: {
+                /** @description Start of the window, e.g. the caller's local midnight. */
+                since: string;
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentRunRecentOut"];
                 };
             };
             /** @description Not authenticated */

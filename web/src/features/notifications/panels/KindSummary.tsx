@@ -1,8 +1,7 @@
-import { Badge } from '@keboola/design'
-import { OutcomeView, Timestamp } from '../../../patterns'
+import { OutcomeView, StatusMark, Timestamp } from '../../../patterns'
 import type { NotificationItem } from '../api'
 import { activityAt } from '../format'
-import { KindTile } from '../KindTile'
+import { InboxMark } from '../InboxMark'
 import { PageLink } from '../PageLink'
 import { isHandled } from '../state'
 import { summaryFor } from './summaryFor'
@@ -20,9 +19,7 @@ export function KindSummary({ item, now, onOpenPage, onMarkRead }: KindSummaryPr
   const at = activityAt(item)
   return (
     <OutcomeView
-      mark={
-        <KindTile kind={item.kind} targetType={item.target_type} size={64} glyph={28} radius={16} />
-      }
+      mark={<InboxMark kind={item.kind} targetType={item.target_type} size={44} />}
       title={view.headline}
       description={
         <>
@@ -47,9 +44,12 @@ export function KindSummary({ item, now, onOpenPage, onMarkRead }: KindSummaryPr
     >
       {handled ? (
         <div className="tw:flex tw:justify-center">
-          <Badge variant="pill" color="green-inverse">
-            {item.resolution ? `Handled: ${item.resolution}` : 'Handled'}
-          </Badge>
+          <span className="tw:inline-flex tw:flex-wrap tw:items-center tw:justify-center tw:gap-x-2">
+            <StatusMark tone="ready" label="Handled" />
+            {item.resolution ? (
+              <span className="tw:text-sm tw:text-muted-foreground">{item.resolution}</span>
+            ) : null}
+          </span>
         </div>
       ) : null}
     </OutcomeView>

@@ -8875,6 +8875,7 @@ const _RC_WORKING_GIVE_UP_MS = 15 * 60 * 1000;
 const _RC_HIGHLIGHT_MS = 2000;
 const _RC_PENDING_GIVE_UP_MS = 20000;
 const _RC_STUCK_AFTER_MS = 60 * 60 * 1000;
+const _RC_LAND_HOLD_MS = 5000;
 
 function _rcMomentOf(item) {
   const t = Date.parse(item.moment || item.finished_at || item.started_at || "");
@@ -8955,6 +8956,7 @@ function _createRunCards({ api: runApi, getHost, getSlot, getComposer, giveUpScr
     placing: false,
     unavailable: false,
     pending: null,
+    hold: null,
   };
 
   const isLive = () => !!state.detail && !state.detail.readOnly;
@@ -9215,10 +9217,29 @@ function _createRunCards({ api: runApi, getHost, getSlot, getComposer, giveUpScr
     if (!historyReady(detail) || state.loadedFor !== keyOf(detail)) return;
     state.landedFor = keyOf(detail);
     const host = getHost();
-    const asks = host
-      ? [...host.children].filter((n) => n.dataset && (n.dataset.runCard === "failed" || n.dataset.runCard === "question" || n.dataset.runStuck === "1"))
-      : [];
-    landOn(asks.length ? asks[asks.length - 1] : null);
+    const cards = host ? [...host.children].filter((n) => n.dataset && n.dataset.runCard) : [];
+    const latest = cards[cards.length - 1];
+    const ask = latest && (latest.dataset.runCard === "failed" || latest.dataset.runCard === "question" || latest.dataset.runStuck === "1");
+    landOn(ask ? latest : null);
+    holdLanding(host, ask ? latest : null);
+  }
+
+  function holdLanding(host, target) {
+    if (state.hold) state.hold();
+    if (!host || typeof ResizeObserver === "undefined") return;
+    const inputs = ["wheel", "touchstart", "pointerdown", "keydown"];
+    const observer = new ResizeObserver(() => landOn(target));
+    const end = () => {
+      observer.disconnect();
+      clearTimeout(timer);
+      for (const type of inputs) host.removeEventListener(type, end);
+      if (state.hold === end) state.hold = null;
+    };
+    const timer = setTimeout(end, _RC_LAND_HOLD_MS);
+    observer.observe(host);
+    for (const child of host.children) observer.observe(child);
+    for (const type of inputs) host.addEventListener(type, end, { passive: true });
+    state.hold = end;
   }
 
   function keyOf(detail) {
@@ -9246,6 +9267,7 @@ function _createRunCards({ api: runApi, getHost, getSlot, getComposer, giveUpScr
   }
 
   function stop() {
+    if (state.hold) state.hold();
     state.startGen++;
     if (state.timer) clearTimeout(state.timer);
     state.timer = null;
@@ -9270,6 +9292,12 @@ function _createRunCards({ api: runApi, getHost, getSlot, getComposer, giveUpScr
     }
     watchHost();
     if (same) {
+      const host = getHost();
+      if (host && state.nodes.size && ![...state.nodes.values()].some((n) => n.parentNode === host)) {
+        state.landedFor = null;
+        place();
+        land();
+      }
       if (wasReadOnly !== !!detail.readOnly) {
         render();
         schedulePoll();
@@ -9300,6 +9328,7 @@ function _createRunCards({ api: runApi, getHost, getSlot, getComposer, giveUpScr
   }
 
   function reveal(node, runId) {
+    if (state.hold) state.hold();
     const entryKey = node.dataset.runIds.split(" ")[0];
     const needsExpand =
       (node.dataset.runCard === "quiet" || node.dataset.runCard === "failed") &&
@@ -9437,7 +9466,13 @@ function _landOnRunCard(card) {
     return;
   }
   const settle = () => {
-    _scrollIntoClearBand(el, card);
+    const floor = el.scrollHeight - el.clientHeight;
+    if (card.getBoundingClientRect().top - (floor - el.scrollTop) >= _clearBand(el).top) {
+      resumeFollowingStream();
+      el.scrollTop = floor;
+    } else {
+      _scrollIntoClearBand(el, card);
+    }
     noteSelfScroll(el);
     if (!isNearBottom(el)) stopFollowingStream();
   };

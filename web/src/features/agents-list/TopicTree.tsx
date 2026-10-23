@@ -3,6 +3,8 @@ import { PlusIcon } from '@keboola/design/icons'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useState, type MouseEvent } from 'react'
 import {
+  BranchItem,
+  BranchList,
   ListRow,
   ListSearch,
   matchesAllTerms,
@@ -113,49 +115,58 @@ export function TopicTree({
     if (viewingDone) setShowDone(true)
   }, [viewingDone])
   return (
-    <div className="agents-topics" role="group" aria-label={`Topics with ${agentName}`}>
-      {searchable ? (
-        <div className="agents-topics__search">
-          <ListSearch
-            count={allOpen.length + (showDone || needle ? allDone.length : 0)}
-            noun={{ one: 'topic', other: 'topics' }}
-            value={term}
-            onChange={setTerm}
-          />
-        </div>
-      ) : null}
-      {needle && open.length === 0 && doneTopics.length === 0 ? (
-        <p className="agents-topics__empty">No topics match</p>
-      ) : null}
-      {open.map((t) => (
-        <TopicRow
-          key={t.session_id}
-          agentId={agentId}
-          topic={t}
-          current={t.session_id === sessionId}
-          onOpen={onOpen}
-          actions={actions}
-        />
-      ))}
-      <div className="agents-topics__actions">
-        <Button type="button" variant="invisible" size="small" onClick={onNew}>
-          <PlusIcon aria-hidden size={14} />
-          New topic
-        </Button>
-        {doneTopics.length > 0 ? (
-          <ButtonInline
-            color="muted"
-            aria-expanded={expanded}
-            aria-label={expanded ? 'Hide done topics' : `Show ${doneTopics.length} done topics`}
-            onClick={() => {
-              setShowDone(!expanded)
-              setHiddenFor(expanded && needle ? needle : null)
-            }}
-          >
-            {expanded ? 'Hide done' : `${doneTopics.length} done`}
-          </ButtonInline>
+    <div className="agents-topics">
+      <BranchList label={`Topics with ${agentName}`}>
+        {searchable ? (
+          <BranchItem through>
+            <div className="agents-topics__search">
+              <ListSearch
+                count={allOpen.length + (showDone || needle ? allDone.length : 0)}
+                noun={{ one: 'topic', other: 'topics' }}
+                value={term}
+                onChange={setTerm}
+              />
+            </div>
+          </BranchItem>
         ) : null}
-      </div>
+        {needle && open.length === 0 && doneTopics.length === 0 ? (
+          <BranchItem through>
+            <p className="agents-topics__empty">No topics match</p>
+          </BranchItem>
+        ) : null}
+        {open.map((t) => (
+          <BranchItem key={t.session_id} current={t.session_id === sessionId}>
+            <TopicRow
+              agentId={agentId}
+              topic={t}
+              current={t.session_id === sessionId}
+              onOpen={onOpen}
+              actions={actions}
+            />
+          </BranchItem>
+        ))}
+        <BranchItem>
+          <div className="agents-topics__actions">
+            <Button type="button" variant="invisible" size="small" onClick={onNew}>
+              <PlusIcon aria-hidden size={14} />
+              New topic
+            </Button>
+            {doneTopics.length > 0 ? (
+              <ButtonInline
+                color="muted"
+                aria-expanded={expanded}
+                aria-label={expanded ? 'Hide done topics' : `Show ${doneTopics.length} done topics`}
+                onClick={() => {
+                  setShowDone(!expanded)
+                  setHiddenFor(expanded && needle ? needle : null)
+                }}
+              >
+                {expanded ? 'Hide done' : `${doneTopics.length} done`}
+              </ButtonInline>
+            ) : null}
+          </div>
+        </BranchItem>
+      </BranchList>
       {expanded && doneTopics.length > 0 ? (
         <div className="agents-topics__done" role="group" aria-label="Done topics">
           <p className="agents-topics__label">Done</p>
