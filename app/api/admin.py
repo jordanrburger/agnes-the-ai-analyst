@@ -4040,6 +4040,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "default": 24,
                     "hint": "Hours after which stored permissions count as stale (1 to 72).",
                 },
+                "drive_lock_wait_ms": {
+                    "kind": "int",
+                    "default": 2000,
+                    "hint": (
+                        "Milliseconds a change request waits for a library a permission walk is writing "
+                        "before it is skipped (100 to 10000)."
+                    ),
+                },
             },
         },
     },
