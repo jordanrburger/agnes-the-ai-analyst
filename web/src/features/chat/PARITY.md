@@ -138,8 +138,8 @@ mount or absorb them.
 - [x] Undelivered text restored into the composer — `_restoreUndeliveredSubmits`
 - [x] Pending messages survive a reload and are reconciled with the rows — `_persistPendingSubmits`, `_reconcilePendingSubmitsAfterReload`, `_redrawUnsentSubmits` (React: `pendingSubmits.ts`)
 - [x] Failed submit: "Your question is back in the box." — `_submitFailureNotice` (React: a notice with "Try again")
-- [x] Refused artifact or selection submit returns text and chips to the composer — `_takeBackRefusedArtifacts`, `_restoreRefusedSubmit` (React: the text comes back; the React composer has no artifact or selection chips yet, so slice 2 must return the chips it adds)
-- [x] Draft and attachments kept across a sign-in redirect — `_stashDraftForSignIn` (React: draft text under the Jinja key `agnes-chat-draft:<id>`; slice 2 must add attachments and artifacts when the composer gets them)
+- [x] Refused artifact or selection submit returns text and chips to the composer — `_takeBackRefusedArtifacts`, `_restoreRefusedSubmit` (React: text comes back on an undelivered submit, uploads and artifacts come back on a session-create failure, a nack, an `artifact_*` error or an undelivered submit; selection chips are slice 4)
+- [x] Draft and attachments kept across a sign-in redirect — `_stashDraftForSignIn` (React: draft text, ready uploads and artifact chips under the Jinja key `agnes-chat-draft:<id>`; an upload still in flight cannot survive)
 - [x] Paused agent blocks sending, placeholder "This agent is paused" — `_paintPausedComposer`, `_agentPaused`
 - [x] Up/Down recall this chat's sent messages (Up at caret start or while browsing; Down back to the draft) — `#chat-input` keydown, `_promptHistory`
 - [x] Composer draft saved per conversation and moved to a new conversation — `_saveComposerDraft`, `_moveComposerDraft`, `_switchComposerDraft`, `_claimComposerDraft`
@@ -171,68 +171,69 @@ No @mentions or mode chips exist on the Jinja page.
 
 ### Slash menu
 
-- [ ] "/" in an empty composer opens the skills and commands menu (`/api/chat/skills`) — `openSlashMenu`, `_fetchSlashItems`
-- [ ] Rows show `/name`, description and source — `_renderSlashMenuResults`
-- [ ] Filters as you type; empty states "No skill or command matches "/x"" / "No skills or commands available." — `_renderSlashMenuResults`
-- [ ] Up/Down move, Enter/Tab pick, Escape closes — `#chat-input` keydown
-- [ ] Menu closes when the text is no longer a command — `_onSlashInputChanged`, `_trackSlashSession`
-- [ ] "add/enable/install {package}" handled as a command — `chat_onboarding.js` `maybeHandleAddCommand`
+- [x] "/" in an empty composer opens the skills and commands menu (`/api/chat/skills`) — `openSlashMenu`, `_fetchSlashItems`
+- [x] Rows show `/name`, description and source — `_renderSlashMenuResults`
+- [x] Filters as you type; empty states "No skill or command matches "/x"" / "No skills or commands available." — `_renderSlashMenuResults`
+- [x] Up/Down move, Enter/Tab pick, Escape closes — `#chat-input` keydown
+- [x] Menu closes when the text is no longer a command — `_onSlashInputChanged`, `_trackSlashSession`
+- [x] "add/enable/install {package}" handled as a command — `chat_onboarding.js` `maybeHandleAddCommand` (decided: the match runs before the model sees the message and the exchange is a local, unsaved pair of messages; the reply links to `/library?stack=in_stack`)
 
 ### "+" menu and upload dialogs
 
-- [ ] "+" button "Upload a file" opens the menu — `#chat-plus-btn`, `#chat-plus-menu`
-- [ ] Menu items with hints: Data file, Skill / Agent / Plugin, Image / Document, Artifact (when artifacts are on), Previous upload — `#chat-plus-menu`
-- [ ] Menu keyboard: Up/Down, Enter/Space, Escape — plus-menu keydown
-- [ ] Dialogs close on ✕, Cancel/Close and Escape — generic dialog helpers, `data-close-upload`
-- [ ] Data file dialog: description, "only available in this conversation" note, drop zone (click, Enter, drop), CSV/Parquet/Excel, 20 MB, chosen file name — `#chat-upload-data-overlay`
-- [ ] Data file: "Save as queryable table" and optional "Table name"; Upload disabled until a file is chosen; error line — `#chat-data-register`, `#chat-data-table-name`, `#chat-data-submit`
-- [ ] Store dialog: type tiles Skill / Agent / Plugin, ZIP or `.skill` drop zone, 50 MB, link to the full upload page — `#chat-upload-store-overlay`
-- [ ] Store options: "Save to my Library" (locked on), "Add to my agents", "Share with everyone in the organization"; "Save to Library" button; error line — `#chat-store-library`, `#chat-store-stack`, `#chat-store-share`, `#chat-store-submit`
-- [ ] Image / document dialog with instance accept list and hint, 20 MB — `#chat-upload-media-overlay`
-- [ ] Previous uploads dialog: "Loading…", empty copy, rows "Use here" / "Already here" / "Attaching…", error — `#chat-upload-existing-overlay`
-- [ ] Artifact picker: search by title or owner or paste a link, "Loading…", empty copy, rows Attach / Attached, "Attach the pasted link", Enter attaches a pasted link — `#chat-artifact-overlay`, `chat_artifact_picker.js`
-- [ ] Artifact picker limits: "That artifact is already attached.", "At most 5 artifacts per message — remove one first." — chat.js dialog 5
+- [x] "+" button "Upload a file" opens the menu — `#chat-plus-btn`, `#chat-plus-menu` (decided: the design-system trigger is named "Add to message"; Artifact shows when `GET /api/artifacts` answers)
+- [x] Menu items with hints: Data file, Skill / Agent / Plugin, Image / Document, Artifact (when artifacts are on), Previous upload — `#chat-plus-menu`
+- [x] Menu keyboard: Up/Down, Enter/Space, Escape — plus-menu keydown
+- [x] Dialogs close on ✕, Cancel/Close and Escape — generic dialog helpers, `data-close-upload`
+- [x] Data file dialog: description, "only available in this conversation" note, drop zone (click, Enter, drop), CSV/Parquet/Excel, 20 MB, chosen file name — `#chat-upload-data-overlay`
+- [x] Data file: "Save as queryable table" and optional "Table name"; Upload disabled until a file is chosen; error line — `#chat-data-register`, `#chat-data-table-name`, `#chat-data-submit`
+- [x] Store dialog: type tiles Skill / Agent / Plugin, ZIP or `.skill` drop zone, 50 MB, link to the full upload page — `#chat-upload-store-overlay`
+- [x] Store options: "Save to my Library" (locked on), "Add to my agents", "Share with everyone in the organization"; "Save to Library" button; error line — `#chat-store-library`, `#chat-store-stack`, `#chat-store-share`, `#chat-store-submit`
+- [x] Image / document dialog with instance accept list and hint, 20 MB — `#chat-upload-media-overlay` (accept list and hint arrive as the `chat_media_upload` bootstrap field)
+- [x] Previous uploads dialog: "Loading…", empty copy, rows "Use here" / "Already here" / "Attaching…", error — `#chat-upload-existing-overlay`
+- [x] Artifact picker: search by title or owner or paste a link, "Loading…", empty copy, rows Attach / Attached, "Attach the pasted link", Enter attaches a pasted link — `#chat-artifact-overlay`, `chat_artifact_picker.js`
+- [x] Artifact picker limits: "That artifact is already attached.", "At most 5 artifacts per message — remove one first." — chat.js dialog 5
 
 ### Attachments
 
-- [ ] Paste files or screenshots into the composer (screenshots named with a timestamp) — `ChatAttachments` `_onPaste`
-- [ ] Drag and drop a file onto the page — `ChatAttachments` `_onDrop`
-- [ ] Attachment chips with upload progress and "Remove {name}" — `#chat-attachments`, `ChatAttachments`
-- [ ] Limits: "Up to N attachments per message.", "{file} is over the 20 MB attachment limit.", "Too large — max 20 MB per attachment." — `ChatAttachments`
-- [ ] Upload failure toast "{file}: …" / "{file}: upload failed." — `ChatAttachments`
-- [ ] PDF conversion badge: Converting to PDF, Converted to PDF, PDF conversion failed, Not converted to PDF, PDF conversion unavailable — `chat_conversion_badge.js`
-- [ ] Attachments carried into a newly created conversation; "Attachments from the previous conversation were left behind." — `_carryUploadsToChat`, `_uploadIdsToCarry`
-- [ ] Sent user message shows its upload chips — `_uploadChipsNode`
-- [ ] Attached artifact chips (title · vN) in the composer and on the sent message — `#chat-artifact-chips`, `_artifactChipsNode`, `_decorateArtifactChips`
+- [x] Paste files or screenshots into the composer (screenshots named with a timestamp) — `ChatAttachments` `_onPaste` (the composer only, not the whole page)
+- [x] Drag and drop a file onto the page — `ChatAttachments` `_onDrop`
+- [x] Attachment chips with upload progress and "Remove {name}" — `#chat-attachments`, `ChatAttachments`
+- [x] Limits: "Up to N attachments per message.", "{file} is over the 20 MB attachment limit.", "Too large — max 20 MB per attachment." — `ChatAttachments`
+- [x] Upload failure toast "{file}: …" / "{file}: upload failed." — `ChatAttachments` (decided: a delivery warning from the server is a toast at upload time, not a note under the chip; a co-drive refusal waits for slice 5)
+- [x] PDF conversion badge: Converting to PDF, Converted to PDF, PDF conversion failed, Not converted to PDF, PDF conversion unavailable — `chat_conversion_badge.js`
+- [x] PDF conversion badge as a StatusMark, one shape per state: Converting to PDF (spinner, info), Converted to PDF (no shape, success), PDF conversion failed (octagon, destructive), Not converted to PDF and PDF conversion unavailable (triangle, warning); no tinted pill — `chat_conversion_badge.js` (#5341) (React: `ConversionMark` over `StatusMark`)
+- [x] Attachments carried into a newly created conversation; "Attachments from the previous conversation were left behind." — `_carryUploadsToChat`, `_uploadIdsToCarry`
+- [x] Sent user message shows its upload chips — `_uploadChipsNode`
+- [x] Attached artifact chips (title · vN) in the composer and on the sent message — `#chat-artifact-chips`, `_artifactChipsNode`, `_decorateArtifactChips`
 
 ### Context chips
 
-- [ ] Selection from the docked artifact: label Selected / Picked / Region, text, "Show all" / "Show less", "Remove the selection", chart images — `#chat-artifact-selection`, `artifact_selection_panel.js`
-- [ ] Sent message shows the selection as a quote above the question — `_decorateSelectionQuote`, `grounded_selection.js`
-- [ ] Run reference chip "About: {headline}" with "Remove the reference to this run" — `#chat-run-reply`, `_createRunCards`
-- [ ] Sent message about a scheduled run shows its run context — `grounded_selection.js` `splitRunContext`
-- [ ] Composer reach line under the hero — `#chat-composer-reach`, `_renderAgentHero`
+- [ ] Selection from the docked artifact: label Selected / Picked / Region, text, "Show all" / "Show less", "Remove the selection", chart images — `#chat-artifact-selection`, `artifact_selection_panel.js` (composer side done: chip, Show all, remove, images and the `selection` on `user_msg` through `useComposerContext().setSelection`; the dock that stages it arrives in slice 4)
+- [x] Sent message shows the selection as a quote above the question — `_decorateSelectionQuote`, `grounded_selection.js`
+- [ ] Run reference chip "About: {headline}" with "Remove the reference to this run" — `#chat-run-reply`, `_createRunCards` (composer side done: chip, remove and `reply_to_run_id` on `user_msg` through `useComposerContext().setRun`; the run cards that set it arrive in slice 6)
+- [x] Sent message about a scheduled run shows its run context — `grounded_selection.js` `splitRunContext`
+- [ ] Composer reach line under the hero — `#chat-composer-reach`, `_renderAgentHero` (not done: it is painted from the capability snapshot under the slice-6 hero)
 
 ### Memory
 
-- [ ] "Chat without memory" toggle for a new chat (pressed state, title "This chat won't use memory — click to use it") — `#chat-memory-toggle`, `_syncMemoryControl`
-- [ ] "Memory off" chip in the composer — `#chat-memory-chip`
-- [ ] Hint "This chat won't use your saved notes or suggest new ones." / "Using your N saved notes." — `#chat-memory-hint`
-- [ ] "Memory off" label in the thread header — `#chat-thread-memory`
-- [ ] Reopened conversation adopts its stored memory choice — `_adoptSessionMemoryChoice`, `_settleMemoryChoice`
+- [x] "Chat without memory" toggle for a new chat (pressed state, title "This chat won't use memory — click to use it") — `#chat-memory-toggle`, `_syncMemoryControl`
+- [x] "Memory off" chip in the composer — `#chat-memory-chip`
+- [x] Hint "This chat won't use your saved notes or suggest new ones." / "Using your N saved notes." — `#chat-memory-hint`
+- [x] "Memory off" label in the thread header — `#chat-thread-memory`
+- [x] Reopened conversation adopts its stored memory choice — `_adoptSessionMemoryChoice`, `_settleMemoryChoice`
 
 ### Suggested actions and agent picker
 
-- [ ] "Suggested actions" under an answer; a click fills the composer, held while the answer streams — `renderNextActions`, `_holdComposer`, `_releaseComposer`
-- [ ] Accepting a suggestion is recorded on send — `_recordNextActionAccept`
-- [ ] Agent picker: the hero identity is a button opening a listbox — `#chat-agent-select-btn`, `_renderAgentSelectMenu`
-- [ ] "Filter agents" input — `#chat-agent-select-filter`
-- [ ] Groups "Your agents" / "Shared with you", ranked by recent use; "No agent matches that." — `_rankByRecency`, `_rankedSharedAgents`
-- [ ] Picker keyboard: Up/Down, Home/End, Tab, type-ahead, Escape — `_onAgentListKey`
-- [ ] "Manage agents" link — `chat-agent-select-menu`
-- [ ] Picking an agent changes who answers the next new chat — `_selectedAgent`, `_pendingPickChangesAgent`
-- [ ] "Agent unavailable or you lack access." — `#chat-agent-refusal`, `_setAgentRefusal`
-- [ ] Agent start errors in readable copy — `_agentStartMessage`
+- [x] "Suggested actions" under an answer; a click fills the composer, held while the answer streams — `renderNextActions`, `_holdComposer`, `_releaseComposer` (decided: chips disabled while the answer streams instead of a composer lock; the composer reconnect hold is the PromptInput busy state)
+- [x] Accepting a suggestion is recorded on send — `_recordNextActionAccept` (decided: recorded when the send is handed to the session, not after the socket confirms)
+- [x] Agent picker: the hero identity is a button opening a listbox — `#chat-agent-select-btn`, `_renderAgentSelectMenu` (shown above the composer on the new-chat state until the slice 6 hero takes it; a single agent renders as static identity)
+- [x] "Filter agents" input — `#chat-agent-select-filter` (decided: always shown, it carries the typed search)
+- [x] Groups "Your agents" / "Shared with you", ranked by recent use; "No agent matches that." — `_rankByRecency`, `_rankedSharedAgents`
+- [x] Picker keyboard: Up/Down, Home/End, Tab, type-ahead, Escape — `_onAgentListKey` (decided: DS listbox keyboard — typing goes to the filter instead of type-ahead; Tab leaves the popover)
+- [x] "Manage agents" link — `chat-agent-select-menu`
+- [x] Picking an agent changes who answers the next new chat — `_selectedAgent`, `_pendingPickChangesAgent`
+- [x] "Agent unavailable or you lack access." — `#chat-agent-refusal`, `_setAgentRefusal`
+- [x] Agent start errors in readable copy — `_agentStartMessage`
 
 ## Slice 3 — approvals and questions
 
@@ -329,7 +330,7 @@ No @mentions or mode chips exist on the Jinja page.
 
 ### Sources and citations
 
-- [ ] "Sources" chips under the answer; chips nothing ran on flagged with a tooltip — `renderSourcesChips`
+- [ ] "Sources" chips under the answer; chips nothing ran on flagged with a tooltip, one shape per state (#5341) — `renderSourcesChips` (React: the design-system `SourceChip` `state="unverified"` marks each unverified chip instead of a separate "N unverified" triangle)
 - [ ] "Assumptions" chips with origin (from your question, definitions, data, the answer's own choice) — `_renderAssumptionChip`
 - [ ] "Answered from N documents in M collections you can access." — `renderFactsScopeLine`
 - [ ] Artifact names in the answer linked — `_linkArtifactIds`
@@ -418,7 +419,7 @@ No @mentions or mode chips exist on the Jinja page.
 - [ ] Leaving an empty conversation releases it — `_releaseEmptyCurrentSession`
 - [ ] `?agent=` opens a conversation with that agent — `_takeAgentSlugFromUrl`, `openAgentConversation`
 - [ ] History list grouped Pinned, Today, Yesterday, Earlier this week, Earlier this month, Older — `loadSidebar`, `_groupSessionsByDate`
-- [ ] Row: agent mark, title, "Slack" / "Automated" / "paused" badges, active highlight — `_makeSidebarItem`, `components/agent_mark.js`, `markActiveSidebar`
+- [ ] Row: agent mark, title, "Slack" / "Automated" badges, status shapes (spinner / triangle / octagon / dot) and the `Paused` word (#5341, replacing the "paused" badge), active highlight — `_makeSidebarItem`, `chat_session_status.js`, `components/agent_mark.js`, `markActiveSidebar`
 - [ ] Background runs kept out of the list — `_showsInRail`, `_isBackgroundRun`
 - [ ] Row "⋮" menu: Pin / Unpin, Rename, Archive, Delete, Restore — `components/chat_row_menu.js`
 - [ ] Rename dialog "Rename conversation"; archive confirm "Archive conversation?"; toast "Conversation archived" — `renameSessionPrompt`, `archiveSession`
@@ -428,7 +429,7 @@ No @mentions or mode chips exist on the Jinja page.
 
 - [ ] One-time greeting "Hi, I'm {brand}…", note when no machine is connected — `chat_onboarding.js` `greetOnce`
 - [ ] Coach-mark tour on the first visit (not for an admin mid-setup), taken down by the first send; "Replay the tour" — `maybeAutoLaunchTour`, `dismissTourIfShowing`, `replayTour`
-- [ ] "Set up {brand}" checklist: five steps, progress, collapse, close, "Skip onboarding", "Start over", "Complete ✓", "Onboarding hidden — bring it back from the Help menu" — `renderJourneyPanel`, `restartJourney`, `dismissJourney`
+- [ ] "Set up {brand}" checklist: five steps, progress, collapse, close, "Hide getting started", "Restart getting started", "Complete ✓", "Getting started hidden…", "Getting started restarted" (#5341 wording) — `renderJourneyPanel`, `restartJourney`, `dismissJourney`
 - [ ] Gap resolver: recommends packages for a question, "Adding…", "Done — added N packages…", failure copy, then answers the question — `maybeShowGapResolver`
 - [ ] Long-run notify offer: Telegram code ("Verify", "Verifying…", wrong code), browser notifications, "Not now" — `showNotifyNudge`, `scheduleNudge`
 
