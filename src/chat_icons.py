@@ -116,6 +116,7 @@ CHROME_ICON_NAMES: tuple[str, ...] = (
     "list-ordered",
     "loader-circle",
     "notebook",
+    "octagon-alert",
     "square-code",
     "text-quote",
 )

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'r
 import type { ClientFrame, ServerFrame } from '../../api/chatFrames'
 import type { ApiClient } from '../../api/client'
 import { toast } from '../../patterns/toast'
+import { isSelectionRefusal, selectionRefusalCopy } from './artifactTarget'
 import { artifactLabel } from './artifactPick'
 import {
   composeText,
@@ -93,6 +94,7 @@ export interface ChatSessionOptions {
   pickedAgent: () => string | null
   onAgentRefused: () => void
   onRestoreContext: (taken: ComposerContext) => void
+  onFrame?: (frame: ServerFrame) => void
   openSocket?: OpenSocket
 }
 
@@ -204,6 +206,7 @@ export const useChatSession = ({
   pickedAgent,
   onAgentRefused,
   onRestoreContext,
+  onFrame: onFrameOption,
   openSocket = browserSocket,
 }: ChatSessionOptions): ChatSession => {
   const client = useMemo(() => chatApi(api), [api])
@@ -240,6 +243,7 @@ export const useChatSession = ({
     pickedAgent,
     onAgentRefused,
     onRestoreContext,
+    onFrame: onFrameOption,
   })
   const created = useRef<string | null>(null)
   const carried = useRef<ChatNotice | null>(null)
@@ -274,6 +278,7 @@ export const useChatSession = ({
       pickedAgent,
       onAgentRefused,
       onRestoreContext,
+      onFrame: onFrameOption,
     }
   })
 
@@ -564,7 +569,10 @@ export const useChatSession = ({
       onOpenFailure: (error) => {
         if (handlers.current.handleAccess(error)) return
         const detail = errorMessage(error)
-        handlers.current.notice({ tone: 'warn', text: withDetail(RESTORE_COPY.resumeNote, detail) })
+        handlers.current.notice({
+          tone: 'warn',
+          text: withDetail(RESTORE_COPY.resumeNote, detail),
+        })
         setLine({ text: `Could not resume chat: ${detail}`, tone: 'error' })
       },
       onRefused: (error) => handlers.current.handleAccess(error),
@@ -604,7 +612,13 @@ export const useChatSession = ({
           if (frame.type === 'user_message_ack') {
             submitExtras.current.delete(done)
             submitContext.current.delete(done)
-          } else giveBackRefused(done)
+          } else {
+            const context = submitContext.current.get(done)
+            giveBackRefused(done)
+            if (context?.selection && isSelectionRefusal(frame.reason)) {
+              handlers.current.notice({ tone: 'warn', text: selectionRefusalCopy(frame.reason) })
+            }
+          }
         }
         break
       case 'error':
@@ -629,6 +643,7 @@ export const useChatSession = ({
         handleTurnState(frame)
         break
     }
+    live.current.onFrame?.(frame)
     dispatch({ type: 'frame', frame, now: Date.now(), brand: live.current.brand })
   }
 

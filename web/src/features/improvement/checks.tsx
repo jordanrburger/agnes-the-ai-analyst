@@ -110,7 +110,8 @@ export function ChecksList({
   })
   if (checks.isPending) return <StateView state="loading" message="Loading checks" />
   if (checks.isError) return <StateView state="failed" message="Could not load the checks." />
-  if (checks.data.length === 0) return emptyText ? <p>{emptyText}</p> : null
+  if (checks.data.length === 0)
+    return emptyText ? <StateView state="empty" message={emptyText} /> : null
   return (
     <CollapsibleList
       label="Checks"

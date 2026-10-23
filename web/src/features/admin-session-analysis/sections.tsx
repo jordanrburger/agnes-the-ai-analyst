@@ -1,3 +1,4 @@
+import { byUrgency, type NoteItem } from '../../patterns/Note'
 import { Button } from '@keboola/design'
 import type { ReactNode } from 'react'
 import {
@@ -137,7 +138,7 @@ export function sessionAnalysisHeader(ctx: PageContext): DetailHeader {
     status: status
       ? {
           label: status.enabled ? 'On' : 'Off',
-          color: status.enabled ? 'green-inverse' : 'gray-inverse',
+          tone: status.enabled ? 'ready' : 'stopped',
           hint: scheduleHint(status),
         }
       : undefined,
@@ -192,41 +193,37 @@ const FAILURE_REASONS: Record<NonNullable<Status['last_failure']>['kind'], strin
   quota_exhausted: 'the provider budget is spent for model',
 }
 
-function failureNote(failure: NonNullable<Status['last_failure']>): ReactNode {
-  return (
-    <Note
-      tone="warn"
-      heading="Facet extraction is failing"
-      action={{
-        label: 'Check the model in Configure',
-        href: '/admin/server-config#session_analysis',
-      }}
-    >
-      The {failure.corpus} run failed: {FAILURE_REASONS[failure.kind]} {failure.model} (
-      {failure.kind.replaceAll('_', ' ')}), last <Timestamp value={failure.at} empty="recently" />.
-      No {failure.corpus} conversations are analyzed until it is fixed.
-    </Note>
-  )
+function failureItem(failure: NonNullable<Status['last_failure']>): NoteItem {
+  return {
+    id: 'facet-failure',
+    tone: 'warn',
+    title: 'Facet extraction is failing',
+    detail: (
+      <>
+        The {failure.corpus} run failed: {FAILURE_REASONS[failure.kind]} {failure.model} (
+        {failure.kind.replaceAll('_', ' ')}), last <Timestamp value={failure.at} empty="recently" />
+        . No {failure.corpus} conversations are analyzed until it is fixed.
+      </>
+    ),
+    action: { label: 'Check the model', href: '/admin/server-config#session_analysis' },
+  }
 }
 
 export function sessionAnalysisNotes(summary: Summary, status: Status | undefined): ReactNode {
   const failure = status?.last_failure
   if (summary.enabled && !failure) return null
-  return (
-    <>
-      {!summary.enabled && (
-        <Note
-          tone="neutral"
-          heading="Session analysis is off"
-          action={{ label: 'Configure', href: '/admin/server-config#session_analysis' }}
-        >
-          Turn on session_analysis.enabled in Configure to start extracting facets; the schedule
-          starts within about a minute. Any rows already stored are still shown below.
-        </Note>
-      )}
-      {failure && failureNote(failure)}
-    </>
-  )
+  const items: NoteItem[] = []
+  if (failure) items.push(failureItem(failure))
+  if (!summary.enabled)
+    items.push({
+      id: 'analysis-off',
+      tone: 'neutral',
+      title: 'Session analysis is off',
+      detail:
+        'Turn it on in Configure to start extracting facets; the schedule starts within about a minute. Rows already stored are still shown below.',
+      action: { label: 'Configure', href: '/admin/server-config#session_analysis' },
+    })
+  return <Note items={byUrgency(items)} />
 }
 
 function windowSection(summary: Summary, ctx: PageContext): DetailSection {

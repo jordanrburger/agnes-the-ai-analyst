@@ -26,13 +26,14 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-function mountAt(path: string, routes: Bootstrap['routes']) {
+function mountAt(path: string, routes: Bootstrap['routes'], extra: Partial<Bootstrap> = {}) {
   const bootstrap: Bootstrap = {
     user: { id: '1', email: 'admin@example.com', name: 'Ada', is_admin: true },
     csrf_token: 'tok',
     instance: { name: 'Agnes', brand: 'Agnes' },
     route: path,
     routes,
+    ...extra,
   }
   const router = createAppRouter(
     bootstrap,
@@ -46,6 +47,24 @@ function mountAt(path: string, routes: Bootstrap['routes']) {
     </QueryClientProvider>,
   )
 }
+
+describe('a feature switched off on the instance', () => {
+  it('shows the calm off page in place of the screen', async () => {
+    mountAt(PILOT, [{ path: PILOT, spa: true }], {
+      feature_off: {
+        name: 'Knowledge digests',
+        what: 'Regular summaries.',
+        setting_href: '/admin/server-config/knowledge#setting-x',
+      },
+    })
+    expect(await screen.findByText('Knowledge digests isn’t turned on here')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Turn on' })).toHaveAttribute(
+      'href',
+      '/admin/server-config/knowledge#setting-x',
+    )
+    expect(screen.queryByRole('heading', { name: 'Knowledge digests' })).toBeNull()
+  })
+})
 
 describe('the server’s route list decides what the bundle renders', () => {
   it('hands a spa: false path to the server even though the bundle has the screen', async () => {

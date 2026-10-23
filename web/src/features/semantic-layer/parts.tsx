@@ -4,6 +4,7 @@ import { FactList, IndexCardLink, StateView, type Column, type Fact } from '../.
 import { ProseBlock } from '../../patterns/ProseView'
 import { metricName } from './filter'
 import type { LayerMetric, LayerModel, LayerSort, LayerTab, LayerTerm } from './types'
+import { StatusMark } from '../../patterns/StatusMark'
 
 const SORT_ITEMS: SelectItem[] = [
   { value: 'name_asc', label: 'A → Z' },
@@ -67,11 +68,7 @@ function ModelBadges({ model }: { model: LayerModel }) {
             Imported from {model.source_label}
           </Badge>
         )}
-        {invalid && (
-          <Badge variant="pill" color="red">
-            Invalid
-          </Badge>
-        )}
+        {invalid && <StatusMark tone="failed" label="Invalid" />}
       </span>
       {invalid && model.validation_errors.length > 0 && (
         <span className="tw:flex tw:flex-col">
@@ -254,27 +251,24 @@ export function ModelsEmpty({ isAdmin, canAuthor }: { isAdmin: boolean; canAutho
       ? 'Author one and an admin will review it, or ask for access to an existing model.'
       : 'Ask an admin to import or author one, or to grant you access to an existing one.'
   return (
-    <>
-      <StateView
-        state="empty"
-        message={
-          <>
-            <strong>No semantic model available</strong> {body}
-          </>
-        }
-        action={action}
-      />
-      {isAdmin && (
-        <p>
-          Or <a href="/semantic-layer/new">author a model by hand</a> — datasets, metrics and the
-          context an agent needs to read them.
+    <StateView
+      state="empty"
+      size="page"
+      title="No semantic model yet"
+      message={body}
+      action={action}
+      hint={
+        <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
+          {isAdmin && (
+            <>
+              Or <a href="/semantic-layer/new">author a model by hand</a>.{' '}
+            </>
+          )}
+          The <a href="/semantic-layer?tab=all_metrics">Metrics</a> tab lists every metric
+          registered here.
         </p>
-      )}
-      <p>
-        The <a href="/semantic-layer?tab=all_metrics">Metrics</a> tab lists every metric registered
-        here, document-backed or not.
-      </p>
-    </>
+      }
+    />
   )
 }
 

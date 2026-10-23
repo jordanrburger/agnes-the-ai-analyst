@@ -12,7 +12,7 @@ export type StatusTone =
   | 'draft'
   | 'unavailable'
 
-export type StatusColour = 'warning' | 'destructive' | 'info' | 'success' | 'neutral'
+export type StatusColor = 'warning' | 'destructive' | 'info' | 'success' | 'neutral'
 
 export const STATUS_WORDS: Record<StatusTone, string> = {
   'needs-you': 'Needs you',
@@ -37,7 +37,7 @@ export function needsYouWords(count: number): string {
   return count > 1 ? `${count} need you` : STATUS_WORDS['needs-you']
 }
 
-export const STATUS_COLOUR: Record<StatusTone, StatusColour> = {
+export const STATUS_COLOR: Record<StatusTone, StatusColor> = {
   'needs-you': 'warning',
   stuck: 'warning',
   failed: 'destructive',
@@ -104,4 +104,9 @@ export function signInStatus(state: SignInState): {
     label: SIGN_IN_WORDS[state],
     color: state === 'connected' ? 'green-inverse' : 'amber-inverse',
   }
+}
+
+export const sentenceWord = (word: string): string => {
+  const text = word.replace(/_/g, ' ').trim()
+  return text.charAt(0).toUpperCase() + text.slice(1)
 }

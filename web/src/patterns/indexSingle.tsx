@@ -492,6 +492,7 @@ export function SingleList<T>({
     ) : (
       <StateView
         state={state}
+        size={model.narrowed ? 'inline' : 'page'}
         {...(state === 'empty'
           ? withAction(
               asState(messages.empty),
