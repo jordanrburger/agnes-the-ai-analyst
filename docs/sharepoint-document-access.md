@@ -444,7 +444,7 @@ every use, no restart.
 | `max_age_hours` | 24 | 1–72 | permission data older than this hides the content (fail closed) |
 | `reconcile_interval_hours` | 3 | 1–24 | how often each library is fully reconciled |
 | `rate_limit_ru_per_minute` | 1000 | 60–100000 | Graph resource units Agnes may use per minute per tenant |
-| `drive_lock_wait_ms` | 2000 | 100–60000 | how long a change notification or scheduled check waits for a library a permission walk is committing before it skips; the walk's own commit or a following scheduled check makes up the skipped read later |
+| `drive_lock_wait_ms` | 2000 | 100–10000 | how long a change notification or scheduled check waits for a library a permission walk is committing before it skips; the walk's own commit or a following scheduled check makes up the skipped read later |
 
 A save is refused with `sharepoint_access_invalid` unless
 `refresh_interval_hours × 1.2 + 5 minutes < max_age_hours` (20 % jitter on

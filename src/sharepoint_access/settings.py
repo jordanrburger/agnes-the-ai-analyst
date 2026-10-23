@@ -12,7 +12,7 @@ _SPECS: dict[str, tuple[int, int, int]] = {
     "membership_refresh_interval_hours": (2, 1, 24),
     "max_age_hours": (24, 1, 72),
     "reconcile_interval_hours": (3, 1, 24),
-    "drive_lock_wait_ms": (2000, 100, 60000),
+    "drive_lock_wait_ms": (2000, 100, 10000),
 }
 
 REFRESH_JITTER_FRACTION = 0.2

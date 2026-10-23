@@ -4045,7 +4045,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "default": 2000,
                     "hint": (
                         "Milliseconds a change request waits for a library a permission walk is writing "
-                        "before it is skipped (100 to 60000)."
+                        "before it is skipped (100 to 10000)."
                     ),
                 },
             },
