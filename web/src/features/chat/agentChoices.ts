@@ -1,4 +1,5 @@
 import type { PickerAgent, SessionRow } from './api'
+import { matchesAllTerms } from '../../patterns/quickFilter'
 import { ownershipOf } from './agentIdentity'
 
 export const DEFAULT_AGENT_HINT = 'The general chat — delegates to your other agents'
@@ -77,8 +78,7 @@ export const agentGroups = (
   brand: string,
   query: string,
 ): AgentGroups => {
-  const needle = query.trim().toLowerCase()
-  const keep = (choice: AgentChoice) => !needle || choice.haystack.includes(needle)
+  const keep = (choice: AgentChoice) => matchesAllTerms(choice.haystack, query)
   const ready = agents.filter(usable)
   const named = ready.filter((a) => a.is_default !== true)
   const entry: AgentChoice = {

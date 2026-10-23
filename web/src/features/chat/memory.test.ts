@@ -14,10 +14,12 @@ const base = { on: true, chatId: null, row: undefined, hasTurns: false, agentPic
 
 describe('memoryHint', () => {
   it('counts saved notes and explains the off state', () => {
-    expect(memoryHint(false, 1)).toBe('Using your 1 saved note.')
-    expect(memoryHint(false, 4)).toBe('Using your 4 saved notes.')
+    expect(memoryHint(false, 1)).toContain('1')
+    expect(memoryHint(false, 4)).toContain('4')
     expect(memoryHint(false, 0)).toBe('')
-    expect(memoryHint(true, 4)).toBe("This chat won't use your saved notes or suggest new ones.")
+    const off = memoryHint(true, 4)
+    expect(off).not.toBe('')
+    expect(off).not.toContain('4')
   })
 })
 

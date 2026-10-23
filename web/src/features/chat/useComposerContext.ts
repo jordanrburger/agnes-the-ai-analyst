@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from 'react'
 import type { SelectionWire } from './contextSelection'
 import {
+  discardContext,
   EMPTY_CONTEXT,
   restoreContext,
   type ComposerContext,
@@ -46,7 +47,12 @@ export const useComposerContext = () => {
     [commit],
   )
 
-  return { ...context, setSelection, setRun, take, restore }
+  const discard = useCallback(
+    (taken: ComposerContext) => commit(discardContext(ref.current, taken)),
+    [commit],
+  )
+
+  return { ...context, setSelection, setRun, take, restore, discard }
 }
 
 export type ComposerContextState = ReturnType<typeof useComposerContext>

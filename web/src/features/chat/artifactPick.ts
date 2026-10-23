@@ -1,3 +1,4 @@
+import { matchesAllTerms } from '../../patterns/quickFilter'
 import type { components } from '../../api/schema'
 
 export const MAX_ARTIFACTS = 5
@@ -14,6 +15,7 @@ export interface StagedArtifact {
 
 export type StageOutcome = 'added' | 'duplicate' | 'full' | 'invalid'
 
+const ID_LENGTH = 20
 const REF = /^[A-Za-z0-9_-]{1,64}$/
 
 export const parseArtifactRef = (input: string): string | null => {
@@ -36,21 +38,25 @@ export const parseArtifactRef = (input: string): string | null => {
   return null
 }
 
+export const isLinkInput = (query: string) => {
+  const q = query.trim()
+  return /^https?:\/\//i.test(q) || q.startsWith('/')
+}
+
 export const pastedRef = (query: string): string | null => {
   const q = query.trim()
   const ref = parseArtifactRef(q)
   if (!ref) return null
-  return /^https?:\/\//i.test(q) || q.startsWith('/') || q.length >= 20 ? ref : null
+  return isLinkInput(q) || q.length >= ID_LENGTH ? ref : null
 }
 
 export const filterRows = (rows: readonly ArtifactRow[], query: string) => {
-  const q = query.trim().toLowerCase()
-  if (!q) return [...rows]
+  if (!query.trim()) return [...rows]
   return rows.filter((row) =>
-    [row.title, row.owner_name, row.owner_email]
-      .map((v) => (typeof v === 'string' ? v.toLowerCase() : ''))
-      .join('\n')
-      .includes(q),
+    matchesAllTerms(
+      [row.title, row.owner_name, row.owner_email].map((v) => (typeof v === 'string' ? v : '')),
+      query,
+    ),
   )
 }
 

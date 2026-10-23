@@ -24,6 +24,14 @@ export const runReference = (item: {
   headline: item.headline || item.schedule_name || 'this run',
 })
 
+export const discardContext = (
+  current: ComposerContext,
+  taken: ComposerContext,
+): ComposerContext => ({
+  selection: current.selection === taken.selection ? null : current.selection,
+  run: current.run?.runId === taken.run?.runId ? null : current.run,
+})
+
 export const restoreContext = (
   current: ComposerContext,
   taken: ComposerContext,

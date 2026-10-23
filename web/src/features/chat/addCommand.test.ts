@@ -31,6 +31,11 @@ describe('confidentMatch', () => {
     expect(confidentMatch('sales', items)?.id).toBe('a')
   })
 
+  it('does not pick between equally good candidates', () => {
+    const tied = [item('x', 'Sales Reporting'), item('y', 'Sales Sandbox')]
+    expect(confidentMatch('sales', tied)).toBeNull()
+  })
+
   it('does not guess on a weak match', () => {
     expect(confidentMatch('it', items)).toBeNull()
     expect(confidentMatch('quarterly revenue', items)).toBeNull()

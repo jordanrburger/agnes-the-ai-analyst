@@ -201,6 +201,7 @@ No @mentions or mode chips exist on the Jinja page.
 - [x] Limits: "Up to N attachments per message.", "{file} is over the 20 MB attachment limit.", "Too large — max 20 MB per attachment." — `ChatAttachments`
 - [x] Upload failure toast "{file}: …" / "{file}: upload failed." — `ChatAttachments` (decided: a delivery warning from the server is a toast at upload time, not a note under the chip; a co-drive refusal waits for slice 5)
 - [x] PDF conversion badge: Converting to PDF, Converted to PDF, PDF conversion failed, Not converted to PDF, PDF conversion unavailable — `chat_conversion_badge.js`
+- [ ] PDF conversion state as a status shape plus word (spinner, red octagon, plain word) per the status language of #5341 — `chat_conversion_badge.js` (React: a gray `Badge` today; switch to `StatusMark` once #5341 is on `main`)
 - [x] Attachments carried into a newly created conversation; "Attachments from the previous conversation were left behind." — `_carryUploadsToChat`, `_uploadIdsToCarry`
 - [x] Sent user message shows its upload chips — `_uploadChipsNode`
 - [x] Attached artifact chips (title · vN) in the composer and on the sent message — `#chat-artifact-chips`, `_artifactChipsNode`, `_decorateArtifactChips`
@@ -329,7 +330,7 @@ No @mentions or mode chips exist on the Jinja page.
 
 ### Sources and citations
 
-- [ ] "Sources" chips under the answer; chips nothing ran on flagged with a tooltip — `renderSourcesChips`
+- [ ] "Sources" chips under the answer; chips nothing ran on flagged with a tooltip, one shape per state (#5341) — `renderSourcesChips` (React: the design-system `SourceChip` `state="unverified"` marks each unverified chip instead of a separate "N unverified" triangle)
 - [ ] "Assumptions" chips with origin (from your question, definitions, data, the answer's own choice) — `_renderAssumptionChip`
 - [ ] "Answered from N documents in M collections you can access." — `renderFactsScopeLine`
 - [ ] Artifact names in the answer linked — `_linkArtifactIds`
@@ -418,7 +419,7 @@ No @mentions or mode chips exist on the Jinja page.
 - [ ] Leaving an empty conversation releases it — `_releaseEmptyCurrentSession`
 - [ ] `?agent=` opens a conversation with that agent — `_takeAgentSlugFromUrl`, `openAgentConversation`
 - [ ] History list grouped Pinned, Today, Yesterday, Earlier this week, Earlier this month, Older — `loadSidebar`, `_groupSessionsByDate`
-- [ ] Row: agent mark, title, "Slack" / "Automated" / "paused" badges, active highlight — `_makeSidebarItem`, `components/agent_mark.js`, `markActiveSidebar`
+- [ ] Row: agent mark, title, "Slack" / "Automated" badges, status shapes (spinner / triangle / octagon / dot) and the `Paused` word (#5341, replacing the "paused" badge), active highlight — `_makeSidebarItem`, `chat_session_status.js`, `components/agent_mark.js`, `markActiveSidebar`
 - [ ] Background runs kept out of the list — `_showsInRail`, `_isBackgroundRun`
 - [ ] Row "⋮" menu: Pin / Unpin, Rename, Archive, Delete, Restore — `components/chat_row_menu.js`
 - [ ] Rename dialog "Rename conversation"; archive confirm "Archive conversation?"; toast "Conversation archived" — `renameSessionPrompt`, `archiveSession`
@@ -428,7 +429,7 @@ No @mentions or mode chips exist on the Jinja page.
 
 - [ ] One-time greeting "Hi, I'm {brand}…", note when no machine is connected — `chat_onboarding.js` `greetOnce`
 - [ ] Coach-mark tour on the first visit (not for an admin mid-setup), taken down by the first send; "Replay the tour" — `maybeAutoLaunchTour`, `dismissTourIfShowing`, `replayTour`
-- [ ] "Set up {brand}" checklist: five steps, progress, collapse, close, "Skip onboarding", "Start over", "Complete ✓", "Onboarding hidden — bring it back from the Help menu" — `renderJourneyPanel`, `restartJourney`, `dismissJourney`
+- [ ] "Set up {brand}" checklist: five steps, progress, collapse, close, "Hide getting started", "Restart getting started", "Complete ✓", "Getting started hidden…", "Getting started restarted" (#5341 wording) — `renderJourneyPanel`, `restartJourney`, `dismissJourney`
 - [ ] Gap resolver: recommends packages for a question, "Adding…", "Done — added N packages…", failure copy, then answers the question — `maybeShowGapResolver`
 - [ ] Long-run notify offer: Telegram code ("Verify", "Verifying…", wrong code), browser notifications, "Not now" — `showNotifyNudge`, `scheduleNudge`
 

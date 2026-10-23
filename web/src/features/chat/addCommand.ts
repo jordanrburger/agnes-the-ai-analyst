@@ -39,12 +39,14 @@ export const confidentMatch = (
   query: string,
   items: readonly StackCandidate[],
 ): StackCandidate | null => {
-  const best = items
+  const ranked = items
     .filter((item) => !item.in_stack)
     .map((item) => ({ item, score: matchScore(query, item) }))
     .filter((entry) => entry.score > 0)
-    .sort((a, b) => b.score - a.score)[0]
-  return best && best.score >= ADD_COMMAND_MIN_SCORE ? best.item : null
+    .sort((a, b) => b.score - a.score)
+  const [best, runnerUp] = ranked
+  if (!best || best.score < ADD_COMMAND_MIN_SCORE) return null
+  return runnerUp && runnerUp.score === best.score ? null : best.item
 }
 
 export const addedReply = (name: string) =>
