@@ -941,7 +941,7 @@ to the viewer rather than the owner. When a PAT authenticated the proxied
 request, or a preview credential minted from one, the token carries those
 credential ids (`parent_token_ids`) and is refused as soon as any of them is
 revoked, deleted or expired. When a browser session authenticated it, the
-token carries the session's issue time (`parent_session_iat`); when an MCP
+token carries the session's subject and issue time (`parent_session`); when an MCP
 connector token did, that token's hash (`parent_oauth_token_hash`). Revoking
 the session or the connector token then ends the viewer token too; an in-chat preview credential carries the same claims from
 the credential that requested it. Default mode (`owner`) is unchanged from
