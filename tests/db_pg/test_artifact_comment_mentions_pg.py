@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 import pytest
 import sqlalchemy as sa
 
@@ -443,3 +445,102 @@ def test_admin_is_not_suggested_on_an_instance_wide_artifact_without_own_access(
     )
     assert patched.status_code == 200, patched.text
     assert _suggested(env) == set()
+
+
+@pytest.fixture
+def reply_emails(monkeypatch):
+    from app import switches
+
+    real = switches.switch_value
+    state = {"on": True}
+    monkeypatch.setattr(
+        switches, "switch_value", lambda name: state["on"] if name == "artifact_comment_emails" else real(name)
+    )
+    return state
+
+
+def _reply(env, who: dict, thread_id: str, **payload):
+    return env["c"].post(
+        f"/api/artifacts/{env['id']}/comments/{thread_id}/replies", json={"body": "reply", **payload}, headers=who
+    )
+
+
+def _run_reply_jobs() -> list[str]:
+    from app.worker.kinds_artifact_replies import run_reply_delivery
+    from src.db_pg import get_engine
+
+    with get_engine().begin() as conn:
+        rows = conn.execute(
+            sa.text("DELETE FROM jobs WHERE kind = 'artifact-reply-deliver' RETURNING payload_json, created_at")
+        ).all()
+    payloads = [json.loads(r[0]) for r in sorted(rows, key=lambda r: r[1])]
+    for payload in payloads:
+        run_reply_delivery(payload)
+    return [p["user_id"] for p in payloads]
+
+
+def test_switch_off_a_reply_emails_nobody(env, delivery, reply_emails):
+    reply_emails["on"] = False
+    thread = _comment(env, _token("bob1")).json()["id"]
+    assert _reply(env, env["owner"], thread).status_code == 201
+    assert _run_reply_jobs() == []
+    assert delivery["sent"] == []
+
+
+def test_a_reply_emails_each_participant_once_never_the_author(env, delivery, reply_emails):
+    from app.worker.kinds_artifact_mentions import run_mention_delivery
+
+    bob, carol = _token("bob1"), _token("carol1")
+    thread = _comment(env, bob, body="bob starts").json()["id"]
+    assert _reply(env, carol, thread, body="carol joins").status_code == 201
+    assert _run_reply_jobs() == ["bob1"]
+    reply = _reply(env, env["owner"], thread, body="owner answers <here>", mentions=["bob1"]).json()
+
+    assert _run_reply_jobs() == ["carol1"]
+    run_mention_delivery({"mention_id": _pending_mention_id()})
+
+    recipients = [s[0] for s in delivery["sent"]]
+    assert sorted(recipients) == ["bob1", "bob1", "carol1"]
+    carol_mail = next(s for s in delivery["sent"] if s[0] == "carol1")
+    assert "replied in" in carol_mail[1]
+    assert f"#rv-reply-{reply['id']}" in carol_mail[2]
+    assert "&lt;here&gt;" in carol_mail[3]
+    assert sum("mentioned you" in s[1] for s in delivery["sent"] if s[0] == "bob1") == 1
+
+
+def test_the_preference_is_read_when_the_email_is_sent(env, delivery, reply_emails):
+    from app.worker.kinds_artifact_mentions import run_mention_delivery
+
+    bob = _token("bob1")
+    thread = _comment(env, bob).json()["id"]
+    assert env["c"].put(
+        "/api/me/preferences/artifact-comment-emails", json={"artifact_comment_emails": "mentions"}, headers=bob
+    ).json() == {"artifact_comment_emails": "mentions"}
+    _reply(env, env["owner"], thread)
+    _run_reply_jobs()
+    assert delivery["sent"] == []
+
+    env["c"].put("/api/me/preferences/artifact-comment-emails", json={"artifact_comment_emails": "none"}, headers=bob)
+    _comment(env, env["owner"], mentions=["bob1"])
+    run_mention_delivery({"mention_id": _pending_mention_id()})
+    assert delivery["sent"] == []
+    assert [h[0] for h in delivery["hints"]] == ["bob1"]
+
+
+def test_a_participant_who_lost_access_gets_no_email(env, delivery, reply_emails):
+    thread = _comment(env, _token("bob1")).json()["id"]
+    _reply(env, env["owner"], thread)
+    env["c"].put(f"/api/sharing/artifact/{env['id']}", json={"users": []}, headers=env["owner"])
+    assert _run_reply_jobs() == ["bob1"]
+    assert delivery["sent"] == []
+
+
+def test_the_preference_route_is_closed_while_the_switch_is_off(env, reply_emails):
+    reply_emails["on"] = False
+    r = env["c"].get("/api/me/preferences/artifact-comment-emails", headers=env["owner"])
+    assert r.status_code == 409
+    assert r.json()["detail"]["error"] == "artifact_comment_emails_disabled"
+    reply_emails["on"] = True
+    assert env["c"].get("/api/me/preferences/artifact-comment-emails", headers=env["owner"]).json() == {
+        "artifact_comment_emails": "all"
+    }

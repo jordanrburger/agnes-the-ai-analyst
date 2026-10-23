@@ -27,7 +27,6 @@ from starlette.concurrency import run_in_threadpool
 from app.api.me_debug import require_debug_auth_enabled
 from app.api.semantic_models import readable_semantic_model_rows
 from app.auth.access import is_user_admin, require_admin
-from src.request_memo import memoized
 from app.auth.dependencies import _get_db, get_current_user, get_optional_user
 from app.auth.read_scope import get_read_scope
 from app.auth.super_admin import guard_protected_account, require_transcript_access
@@ -54,6 +53,7 @@ from app.instance_config import (
     get_instance_support,
     get_instance_theme,
     get_knowledge_digests_ui_enabled,
+    get_look_next_accent,
     get_mcp_connector_ui_enabled,
     get_metric_governance_enabled,
     get_named_browse_destinations_enabled,
@@ -93,6 +93,7 @@ from app.services.package_overview import (
     resolve_simulate_preview_ctx,
 )
 from app.web import vocabulary
+from app.web.look import look_mode, look_next
 from app.web.studio import get_domain as get_studio_domain
 from src.corporate_memory.delivery import delivery_enabled
 from src.metric_urls import metric_link
@@ -115,6 +116,7 @@ from src.repositories import (
     user_stack_subscriptions_repo,
     users_repo,
 )
+from src.request_memo import memoized
 from src.semantic.keboola_sources import KEBOOLA_SEMANTIC_LAYER_SOURCES
 from src.sharepoint_access.scope import ReadScope, read_scope_for_request
 from src.sync_state_key import sync_state_row_for_registry_row
@@ -783,6 +785,15 @@ def _journey_rail(user_id: object) -> object:
 
 templates.env.globals["journey_rail"] = _journey_rail
 templates.env.globals["data_apps_enabled"] = _data_apps_nav_enabled
+templates.env.globals["look_mode"] = look_mode
+
+
+@jinja2.pass_context
+def _look_next_global(ctx) -> bool:
+    return look_next(ctx.get("request"))
+
+
+templates.env.globals["look_next"] = _look_next_global
 
 
 def _onboarding_enabled() -> bool:
@@ -1452,6 +1463,10 @@ def _config_proxy() -> type:
             # the legacy `--*` family and the matching `--ds-*` design-system
             # tokens. See app.instance_config.get_theme_css_overrides.
             return get_theme_css_overrides()
+
+        @staticmethod
+        def look_next_accent():
+            return get_look_next_accent()
 
     return ConfigProxy
 
@@ -7639,7 +7654,7 @@ async def chat_page(
 
 
 def _chat_page_response(request: Request, user: dict, conn: duckdb.DuckDBPyConnection | None):
-    from app.api.agents_admin import _PhaseClock, _phase_clock
+    from app.api.agents_admin import _phase_clock, _PhaseClock
     from src.request_memo import request_memo
 
     with request_memo():

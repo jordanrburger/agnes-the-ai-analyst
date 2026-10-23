@@ -264,6 +264,18 @@ def list_user_sessions(
 # ---------------------------------------------------------------------------
 
 
+def _withheld_names(names: list[str]) -> set[str]:
+    from src.source_access.session_audience import repository_touched_ids
+
+    by_chat = {
+        name[len("chat-") : -len(".jsonl")]: name
+        for name in names
+        if name.startswith("chat-") and name.endswith(".jsonl") and len(name) > len("chat-.jsonl")
+    }
+    touched = repository_touched_ids(list(by_chat))
+    return {name for chat_id, name in by_chat.items() if chat_id in touched}
+
+
 @router.get("/users/{user_id}/sessions/download-all")
 def download_all_sessions(
     user_id: str,
@@ -296,13 +308,14 @@ def download_all_sessions(
     # ZIP in memory first so we can measure the totals, then yield it.
     # If the corpus grows into GB territory, revisit with SpooledTemporaryFile.
     seen_names: set[str] = set()
+    withheld = _withheld_names([p.name for d in user_dirs for p in d.glob("*.jsonl")])
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
         for user_dir in user_dirs:
             user_dir_resolved = user_dir.resolve()
             for p in sorted(user_dir.glob("*.jsonl")):
                 # Same filename in both layouts = same session; first dir wins.
-                if p.name in seen_names:
+                if p.name in seen_names or p.name in withheld:
                     continue
                 # Guard against symlinks pointing outside the user's session directory.
                 try:
@@ -372,6 +385,15 @@ def download_session(
             detail="session_file must match ^[A-Za-z0-9._-]+\\.jsonl$",
         )
 
+    if _withheld_names([safe_name]):
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "transcript_withheld",
+                "message": "This conversation read its owner's Personal Knowledge Repository, so its messages are "
+                "not shown to admins.",
+            },
+        )
     target = _resolve_user(user_id, conn)
     username = _username_from_user(target)
     # Both ingestion layouts (collector username dir + upload-API user_id

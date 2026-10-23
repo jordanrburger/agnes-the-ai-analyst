@@ -556,6 +556,29 @@ def test_an_unexpected_action_is_refused_rather_than_applied_as_an_update(store,
     assert proposals.get("prop_odd", reader=MemoryReader.organisation())["status"] == "unverified"
 
 
+def test_merging_proposals_of_different_domains_is_refused_and_changes_nothing(store):
+    from src.corporate_memory.review import ReviewError, merge_proposals
+
+    proposals, _ = store
+    keep = proposals.create(action="create", subject="recipe", payload=_payload(domain_ids=["md_data"]))
+    other = proposals.create(
+        action="create", subject="caveat", payload=_payload(statement="Bench excludes interns.", domain_ids=["md_finance"])
+    )
+    with pytest.raises(ReviewError) as refused:
+        merge_proposals(
+            keep["id"],
+            other["id"],
+            statement="Bench means the is_bench flag and excludes interns.",
+            expected_statement=keep["payload"]["statement"],
+            expected_other_statement=other["payload"]["statement"],
+            actor_id="admin1",
+        )
+    assert (refused.value.code, refused.value.status) == ("different_domains", 422)
+    for before in (keep, other):
+        after = proposals.get(before["id"], reader=MemoryReader.organisation())
+        assert (after["status"], after["payload"]) == (before["status"], before["payload"])
+
+
 def test_an_auto_update_never_widens_a_group_item(store, monkeypatch, pg_engine_with_schema):
     import sqlalchemy as sa
 

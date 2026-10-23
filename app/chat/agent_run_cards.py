@@ -25,6 +25,7 @@ AI_SETUP_FIX = "Ask an admin to connect an AI model"
 _KNOWN_ERRORS: dict[str, tuple[str, str]] = {
     "kai_integration_not_configured": ("The AI service isn't set up on this workspace.", "ai_setup"),
     "run_budget_exhausted": ("It ran out of its spending limit for one run.", "limit"),
+    "budget_exhausted": ("It used up its monthly token budget.", "limit"),
     "wait_exhausted": ("It waited too long for an answer and gave up.", "limit"),
 }
 _AUTH = re.compile(r"unauthori[sz]ed|forbidden|invalid[ _-]?token|\bcredentials?\b|\b40[13]\b", re.I)

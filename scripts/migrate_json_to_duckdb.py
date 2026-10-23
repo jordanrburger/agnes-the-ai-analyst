@@ -33,7 +33,6 @@ def migrate_all(data_dir: str = None) -> dict:
 
     from src.db import get_system_db
     from src.repositories.sync_state import SyncStateRepository
-    from src.repositories.notifications import TelegramRepository
     from src.repositories.users import UserRepository
     from src.repositories.table_registry import TableRegistryRepository
     from src.repositories.profiles import ProfileRepository
@@ -62,18 +61,6 @@ def migrate_all(data_dir: str = None) -> dict:
                 count += 1
     stats["sync_state"] = count
     logger.info(f"Migrated {count} sync state entries")
-
-    # 3. Telegram users
-    telegram = _load_json(str(data / "notifications" / "telegram_users.json"))
-    count = 0
-    if telegram and isinstance(telegram, dict):
-        repo = TelegramRepository(conn)
-        for user_id, info in telegram.items():
-            if isinstance(info, dict) and "chat_id" in info:
-                repo.link_user(user_id, chat_id=info["chat_id"])
-                count += 1
-    stats["telegram"] = count
-    logger.info(f"Migrated {count} telegram links")
 
     # 4. Password users
     password_users = _load_json(str(data / "auth" / "password_users.json"))

@@ -650,6 +650,16 @@ FIELDS: dict[str, _Field] = {
         "healthy before answering, 0 to 120 seconds. Zero means do not "
         "wait.",
     },
+    "data_apps.query_cache_seconds": {
+        "label": "Reuse app query results for",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "How long a result of a query an app made is reused for the same reader while the "
+        "data it read is unchanged, 0 to 3600 seconds. Zero turns reuse off. A change to a "
+        "reader's access can take this long to apply to a reused result.",
+    },
     "certified_queries.check_time": {
         "label": "Certified query check time",
         "area": "knowledge",
@@ -1805,6 +1815,15 @@ FIELDS: dict[str, _Field] = {
         "subscribe to optional items.",
         "control": "toggle",
         "essential": 20,
+    },
+    "features.new_look": {
+        "label": "New look",
+        "area": "look",
+        "group": "Navigation & home",
+        "tier": "advanced",
+        "help": "Off: nobody gets it. Preview: each person can try it with ?look=next. On: everyone gets it.",
+        "control": "seg",
+        "option_labels": {"off": ["Off", ""], "preview": ["Preview", ""], "on": ["On", ""]},
     },
     "features.news_enabled": {
         "label": "Product news page",
@@ -3111,6 +3130,15 @@ FIELDS: dict[str, _Field] = {
         "published. A shared agent only reaches what both people can open.",
         "control": "toggle",
     },
+    "features.artifact_comment_emails": {
+        "label": "Email replies to comment threads",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "A reply in an artifact comment thread emails everyone who started or replied in it. Each person "
+        "can choose All, Mentions only or None on their profile.",
+        "control": "toggle",
+    },
     "features.chat_data_overview": {
         "label": "Start chats with a data overview",
         "area": "chat",
@@ -3882,6 +3910,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Apply a note a Keboola Kai admin already approved without a second person, "
         "once its memory check passes.",
+        "control": "toggle",
+    },
+    "corporate_memory_v2.proposal_merge": {
+        "label": "Merge related memory proposals",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Keep one piece of knowledge in one proposal: combine a caveat into the open proposal on the same "
+        "task, and let reviewers merge two waiting proposals of one domain.",
         "control": "toggle",
     },
     "corporate_memory_v2.check_daily_budget_usd": {

@@ -32,6 +32,7 @@ export {
   groupByPeriod,
   momentText,
   periodLabel,
+  recencyLabel,
   relativeAgo,
   shortDate,
   sinceWord,
@@ -41,6 +42,7 @@ export {
   type MomentOptions,
   type Period,
 } from './moment'
+export { isStoredFileName, readableFileName } from './fileName'
 export { ActorHeader, type ActorHeaderProps } from './ActorHeader'
 export { AppLink, type AppLinkProps } from './AppLink'
 export {
@@ -200,6 +202,7 @@ export {
   type KpiTile,
   type KpiTilesProps,
 } from './KpiCharts'
+export { AskAgnesButton, type AskAgnesButtonProps } from './AskAgnesButton'
 export {
   IndexBody,
   type ActionsColumn,
@@ -260,6 +263,7 @@ export {
 export { IndexCardLink, type IndexCardLinkProps } from './IndexCardLink'
 export { IndexSection, type IndexSectionProps } from './IndexSection'
 export { KindGlyph, type KindGlyphProps } from './KindGlyph'
+export { GlassIcon, type GlassIconProps } from './GlassIcon'
 export { KindTile, type KindTileProps } from './KindTile'
 export { ListSearch, LongList, type ListSearchProps, type LongListProps } from './LongList'
 export { LogoOrMonogram, type LogoOrMonogramProps } from './LogoOrMonogram'
@@ -335,8 +339,11 @@ export {
   type DateRangeValue,
 } from './DateRangeFilter'
 export { TimeRange, type TimeRangeOption, type TimeRangeProps } from './TimeRange'
+export { Segmented } from './Segmented'
+export { useLookNext } from './look'
 export { StatusMark, type StatusMarkProps } from './StatusMark'
 export { SignInStatus } from './SignInStatus'
+export { TITLE_ACRONYMS, keepAcronyms } from './titleText'
 export {
   FINISHED_WORD,
   isMutedTone,

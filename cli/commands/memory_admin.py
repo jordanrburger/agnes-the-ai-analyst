@@ -120,7 +120,7 @@ def _echo_json(payload) -> None:
 
 @proposals_app.command("list")
 def proposals_list(
-    status: Optional[str] = typer.Option(None, "--status", help="drafted, evaluating, unverified, verified, rejected or applied"),
+    status: Optional[str] = typer.Option(None, "--status", help="drafted, evaluating, unverified, verified, rejected, applied or merged"),
     limit: int = typer.Option(50, "--limit", min=1, max=200),
     as_json: bool = typer.Option(False, "--json"),
     target: Optional[str] = typer.Option(None, "--target", help="memory, semantic_model or source_gap"),
@@ -274,6 +274,40 @@ def proposals_edit(
         _fail(resp, "edit memory proposal statement")
     result = resp.json()
     typer.echo(f"{proposal_id}: statement saved; checks {result['checks']}, {result['retired_checks']} retired")
+
+
+@proposals_app.command("merge")
+def proposals_merge(
+    keep_id: str = typer.Argument(..., help="The proposal that stays open and keeps both evidence sets"),
+    other_id: str = typer.Argument(..., help="The proposal merged into it; it closes as merged"),
+    statement: str | None = typer.Option(
+        None, "--statement", help="The combined statement; defaults to both statements, the kept one first"
+    ),
+    title: str | None = typer.Option(None, "--title"),
+):
+    """Merge a waiting memory proposal into another of the same domain."""
+    shown = {}
+    for proposal_id in (keep_id, other_id):
+        resp = api_get(f"/api/memory/proposals/{proposal_id}")
+        if resp.status_code != 200:
+            _fail(resp, "read memory proposal")
+        shown[proposal_id] = resp.json()["statement"]
+    body: dict = {
+        "other_id": other_id,
+        "statement": statement or f"{shown[keep_id]} {shown[other_id]}".strip(),
+        "expected_statement": shown[keep_id],
+        "expected_other_statement": shown[other_id],
+    }
+    if title:
+        body["title"] = title
+    resp = api_post(f"/api/memory/proposals/{keep_id}/merge", json=body)
+    if resp.status_code != 200:
+        _fail(resp, "merge memory proposals")
+    result = resp.json()
+    typer.echo(
+        f"{other_id}: merged into {keep_id}; {result['moved_evidence']} evidence moved, "
+        f"checks {result['checks']}, {result['retired_checks']} retired"
+    )
 
 
 @proposals_app.command("retarget")

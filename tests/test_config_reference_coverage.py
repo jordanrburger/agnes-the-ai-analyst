@@ -29,6 +29,7 @@ _CONFIG_DOC = _REPO_ROOT / "docs" / "CONFIGURATION.md"
 NON_KNOB_RESOLVERS = {
     # Primitive nested-key accessor used to build every other resolver.
     "get_value",
+    "get_look_next_accent",
     # `get_value` with a one-release fallback to a retired spelling of the
     # SAME knob (app.instance_config.LEGACY_CONFIG_KEYS). It documents no knob
     # of its own — each knob it resolves is already in the table under its

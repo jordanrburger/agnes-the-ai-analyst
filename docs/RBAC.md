@@ -343,7 +343,10 @@ Besides the owner, an app can name **collaborators**: users or groups
 can open the app and do everything the owner can except delete it, which stays
 owner/Admin; they can also change who it is shared with (the `data_app` grants)
 and manage other collaborators. Changing the app's data identity stays
-owner/Admin (403 `collaborator_cannot_change_data_identity`). One definition decides it: `can_edit_data_app` in
+owner/Admin (403 `collaborator_cannot_change_data_identity`). Changing the data
+packages an owner-identity app declares, by `PATCH` or in `agnes-config/tables.json` at deploy,
+is owner/Admin too (403 `collaborator_cannot_change_data_packages`; a deploy applies its tables and reports
+`data_packages_refused`); in viewer mode and on a linked app a collaborator may. One definition decides it: `can_edit_data_app` in
 `app/auth/data_app_viewer.py` (owner, Admin, a direct user collaborator, or a
 member of a collaborator group), used by `_require_app_editor` on every
 control-plane route and by the git surface for pushes; `_require_owner_or_admin`
@@ -451,6 +454,17 @@ admin read: repository data is read through a `RepositoryReader`
 counts-only reader and no admin reader, and the isolation sweep
 (`tests/db_pg/test_knowledge_repository_isolation_pg.py`) fails if any route
 returns repository content to anyone but its owner.
+
+The search index of a repository (`knowledge_repository_files`, `_chunks`,
+`_links`) is read through the same reader: by the owner on their own
+credential, or inside a chat session through `RepositoryReader.private_session`,
+which exists only after the session has been claimed private to the owner
+(`docs/source-permissions.md` → *Personal Knowledge Repository reads*). A
+session on someone else's agent, a shared or co-driven conversation, a channel,
+and an agent-to-agent origin are refused `403 session_not_private`; an admin,
+a paused admin and view-as reach only their own repository or `404`
+(`tests/db_pg/test_knowledge_repository_index_pg.py`). Admin transcript routes
+withhold the messages of a session that read a repository.
 
 The Repository Writer Lease (`/api/me/knowledge-repository/lease`) follows the
 same rule: only the owner takes, renews, releases or force-releases it, through

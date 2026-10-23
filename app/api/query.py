@@ -28,6 +28,7 @@ from app.auth.access import is_unrestricted_admin, is_user_admin
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.session_principal import PRINCIPAL_TYPES
 from app.auth.super_admin import can_read_audit_log, can_read_transcripts
+from app.api import app_query_cache
 from app.instance_config import get_value
 from connectors.bigquery.access import (
     BqAccessError,
@@ -3049,15 +3050,22 @@ def execute_query(
     ``rewritten_sql`` is withheld when a table the statement touches carries
     an access policy.
     """
-    result = run_catalog_query(
-        request.sql,
-        user=user,
-        max_rows=request.limit,
-        timeout_s=query_timeout_s(),
-        http_request=http_request,
-        conn=conn,
-        dry_run=request.dry_run,
-    )
+    def execute() -> QueryResult:
+        return run_catalog_query(
+            request.sql,
+            user=user,
+            max_rows=request.limit,
+            timeout_s=query_timeout_s(),
+            http_request=http_request,
+            conn=conn,
+            dry_run=request.dry_run,
+        )
+
+    app_scope = None if request.dry_run else app_query_cache.app_scope(user, http_request)
+    if app_scope is None:
+        result = execute()
+    else:
+        result = app_query_cache.run_for_app(request.sql, request.limit, app_scope, execute)
     if result.dry_run_report is not None:
         return result.dry_run_report
     return QueryResponse(

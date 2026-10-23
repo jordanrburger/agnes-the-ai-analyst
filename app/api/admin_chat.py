@@ -400,8 +400,11 @@ async def tail_ticket(
     repo = getattr(request.app.state, "chat_repo", None)
     if repo is None:
         raise HTTPException(status_code=503, detail="chat_disabled")
-    if repo.get_session(chat_id) is None:
+    session = repo.get_session(chat_id)
+    if session is None:
         raise HTTPException(status_code=404, detail="session_not_found")
+    if getattr(session, "knowledge_repository_touched_at", None) is not None:
+        raise HTTPException(status_code=403, detail="transcript_withheld")
     ticket = _issue_admin_ticket(admin["id"])
     return AdminChatTailTicket(ticket=ticket, ws_url=f"/admin/chat/{chat_id}/tail?ticket={ticket}")
 
@@ -447,6 +450,9 @@ async def admin_tail(ws: WebSocket, chat_id: str, ticket: str = ""):
     if s is None:
         await ws.close(code=4404)
         return
+    if getattr(s, "knowledge_repository_touched_at", None) is not None:
+        await ws.close(code=4403, reason="transcript_withheld")
+        return
     await ws.accept()
     # The admin is now streaming ANOTHER user's live chat log. The ticket
     # issuance (a separate POST) records that permission was granted; only
@@ -479,10 +485,27 @@ async def admin_tail(ws: WebSocket, chat_id: str, ticket: str = ""):
         f.seek(0, 2)  # tail: start from end
         try:
             while True:
-                line = f.readline()
-                if line:
-                    await ws.send_json({"type": "line", "text": line.rstrip()})
-                else:
+                batch = []
+                while len(batch) < _TAIL_BATCH_LINES and (line := f.readline()):
+                    batch.append(line)
+                if not batch:
                     await asyncio.sleep(0.5)
+                    continue
+                if await asyncio.to_thread(_repository_touched_now, repo, chat_id):
+                    await ws.close(code=4403, reason="transcript_withheld")
+                    return
+                for line in batch:
+                    await ws.send_json({"type": "line", "text": line.rstrip()})
         except WebSocketDisconnect:
             return
+
+
+_TAIL_BATCH_LINES = 200
+
+
+def _repository_touched_now(repo, chat_id: str) -> bool:
+    try:
+        current = repo.get_session(chat_id)
+    except Exception:  # noqa: BLE001
+        return True
+    return current is None or getattr(current, "knowledge_repository_touched_at", None) is not None

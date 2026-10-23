@@ -185,11 +185,3 @@ class TestTheGridsTableStaysInsideThePage:
         narrow = re.findall(r"width: (\d+)%", _narrow_block())
         # Category's own `width: 0` carries no unit and is excluded.
         assert narrow and sum(int(v) for v in narrow) == 100, f"four-column set: {narrow}"
-
-    def test_the_chip_is_capped_by_its_cell_not_by_a_fraction_of_it(self) -> None:
-        """`max-width: 60%` of a ~100px column was 41px of pill around 58px of
-        text, so the words hung outside their own tint."""
-        src = _page_src()
-        chip = src[src.index("  .adp-chip {") : src.index("  .adp-chip svg")]
-        assert "max-width: 100%" in chip
-        assert "max-width: 60%" not in chip

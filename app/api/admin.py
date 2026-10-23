@@ -1893,6 +1893,7 @@ def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
         raise HTTPException(status_code=422, detail="data_apps must be an object")
     bounds = {
         "deploy_wait_seconds": (0, 120),
+        "query_cache_seconds": (0, 3600),
         "host_memory_reserve_bytes": (0, 2**63 - 1),
         "credential_refresh_days": (1, MAX_PAT_TTL_DAYS - 1),
         "credential_expiry_warning_days": (1, MAX_PAT_TTL_DAYS - 1),
@@ -1904,7 +1905,7 @@ def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
             status_code=422,
             detail=(
                 f"data_apps.{unknown[0]} cannot be changed here; only data_apps.object_store.*, "
-                "data_apps.deploy_wait_seconds, data_apps.credential_refresh_days, "
+                "data_apps.deploy_wait_seconds, data_apps.query_cache_seconds, data_apps.credential_refresh_days, "
                 "data_apps.credential_expiry_warning_days, data_apps.files_max_*, data_apps.deployments_keep and "
                 "data_apps.host_memory_reserve_bytes are. "
                 "The rest of data_apps is set in instance.yaml or by the deployment."
@@ -3111,6 +3112,7 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("files_max_total_bytes_per_app",),
         ("deployments_keep",),
         ("deploy_wait_seconds",),
+        ("query_cache_seconds",),
         ("host_memory_reserve_bytes",),
     ),
     "artifacts": (
@@ -4325,6 +4327,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "on every deploy, so a save applies without a restart."
             ),
         },
+        "query_cache_seconds": {
+            "kind": "int",
+            "default": 60,
+            "hint": (
+                "Seconds an app's query result is reused while the data it read is unchanged "
+                "(0-3600; 0 = off). Applies to queries an app makes, per reader, and merges identical "
+                "queries running at the same time. A change to a reader's access can take this long to "
+                "apply to a reused result. Read on every query, so a save applies without a restart."
+            ),
+        },
         "deployments_keep": {
             "kind": "int",
             "default": 50,
@@ -5514,6 +5526,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "approval_policy are not consulted. Everything else still waits for a person."
             ),
         },
+        "proposal_merge": {
+            "kind": "bool",
+            "default": False,
+            "hint": (
+                "Keep one piece of knowledge in one proposal: combine knowledge about the same task into the "
+                "open proposal of the same domain and scope, and let reviewers merge two waiting proposals."
+            ),
+        },
     },
     "wallet": {
         "enabled": {
@@ -6541,12 +6561,30 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "results reach the model unchanged. Takes effect on the next tool call."
             ),
         },
+        "new_look": {
+            "kind": "select",
+            "options": ["off", "preview", "on"],
+            "default": "off",
+            "hint": (
+                "The new look. off (default): nobody gets it. preview: a person opts in per "
+                "browser with ?look=next. on: everyone gets it; ?look=current takes one browser "
+                "back. Takes effect on the next page load."
+            ),
+        },
         "agent_artifact_reach": {
             "kind": "bool",
             "default": _flag_default("features", "agent_artifact_reach", False),
             "hint": (
                 "Let an agent profile read and comment on every artifact its owner can reach, not only the "
                 "ones it published. OFF by default. Takes effect on the next request."
+            ),
+        },
+        "artifact_comment_emails": {
+            "kind": "bool",
+            "default": _flag_default("features", "artifact_comment_emails", False),
+            "hint": (
+                "Email everyone in an artifact comment thread when someone replies, with a per-person "
+                "All / Mentions only / None choice on the profile. OFF by default. Takes effect on the next reply."
             ),
         },
         "chat_data_overview": {
