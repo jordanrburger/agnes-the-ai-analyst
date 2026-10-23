@@ -167,6 +167,7 @@ _FILES_CACHE_TTL_MAX = 86400
 # a normal container pull/start, short enough that an operator doesn't wait a
 # full idle_timeout_s cycle to find out a wake silently failed.
 _DEPLOY_STALE_TIMEOUT_S = 600
+_DEPLOY_RECOVER_AFTER_S = 60
 
 # Marker the reconcile scan leaves in `state_detail` on the FIRST sweep that
 # finds a `running` row's container dead, so `error` is only written once a
@@ -660,6 +661,17 @@ def _finish_pending_deployment(row: dict) -> None:
         logger.warning("could not finalize pending deployment for data app %s: %s", row.get("slug"), exc)
 
 
+def _fail_pending_deployment(row: dict, error: str) -> None:
+    from src.repositories import data_app_deployments_repo
+
+    try:
+        latest = data_app_deployments_repo().latest(row["id"])
+        if latest is not None and latest["state"] == "deploying":
+            _finish_deployment(latest["id"], row, state="failed", error=error)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("could not fail pending deployment for data app %s: %s", row.get("slug"), exc)
+
+
 @contextlib.contextmanager
 def recorded_deployment(row: dict, *, sha: str, trigger: str, triggered_by: str):
     from src.data_apps import deployments
@@ -806,6 +818,12 @@ def _require_app_editor(user: dict, row: dict) -> None:
 
 def _my_role(user: dict, row: dict) -> str:
     return data_app_role(user["id"], row)
+
+
+def _collaborator_blocked_from_data_packages(user: dict, row: dict) -> bool:
+    return (
+        _my_role(user, row) == "collaborator" and row.get("repo_mode") != "linked" and data_identity_of(row) == "owner"
+    )
 
 
 def _collaborating_app_ids(user: dict) -> set[str]:
@@ -1472,9 +1490,7 @@ def credential_due(row: dict) -> bool:
 _GIT_CREDENTIAL_TTL = timedelta(hours=24)
 
 
-def mint_git_token(
-    row: dict, *, parent_token_id: str | None = None, for_user: dict | None = None
-) -> tuple[str, str]:
+def mint_git_token(row: dict, *, parent_token_id: str | None = None, for_user: dict | None = None) -> tuple[str, str]:
     """Mint the raw `data-app-git:<slug>` PAT that `_mint_git_credential`
     embeds, and return ``(token_id, jwt)``.
 
@@ -2149,6 +2165,7 @@ class DataAppOut(DataAppSerialized):
 
     owner_email: str
     cover_url: str | None = None
+    visible_as_admin: bool = False
     opens_total: int | None = None
     opens_unique: int | None = None
     my_role: Literal["owner", "admin", "collaborator", "viewer"]
@@ -2250,6 +2267,12 @@ def _cover_url(slug: str, path: str | None, cfg: dict) -> str | None:
     return f"{_app_url(slug, cfg)}{files.FILES_URL_SEGMENT}/{path}" if path else None
 
 
+def _granted_data_app_slugs(user_id: str) -> set[str]:
+    from src.grant_scopes import grants_reaching_user
+
+    return {g["resource_id"] for g in grants_reaching_user(user_id) if g["resource_type"] == "data_app"}
+
+
 def _matches_query(app: dict, terms: list[str]) -> bool:
     haystack = _fold_text(
         " ".join(str(app.get(field) or "") for field in ("name", "slug", "effective_description", "owner_email"))
@@ -2263,10 +2286,20 @@ async def list_data_apps(
     kind: str | None = None,
     source: str | None = None,
     q: str | None = None,
+    view: str | None = None,
 ):
     _feature_gate()
     if kind is not None and kind not in ("hosted", "linked"):
         raise HTTPException(status_code=400, detail="invalid_kind")
+    if view not in (None, "", "mine", "shared", "all", "instance"):
+        raise HTTPException(status_code=400, detail="invalid_view")
+    caller_is_admin = is_user_admin(user["id"])
+    instance_view = view == "instance"
+    if instance_view and not caller_is_admin:
+        raise HTTPException(
+            status_code=403,
+            detail={"error": "admin_required", "message": "the instance-wide view is for admins"},
+        )
     cfg = _effective_config()
     # Drafts are working copies layered on a parent app, not independent
     # apps a caller should stumble onto in the human-facing/CLI list —
@@ -2275,8 +2308,9 @@ async def list_data_apps(
     # the `state='linked_hidden'` filter below only when filtering to linked;
     # the default list already omits them since callers key off visible state.
     repo = data_apps_repo()
-    caller_is_admin = is_user_admin(user["id"])
     collaborating_ids = _collaborating_app_ids(user)
+    personal_scope = caller_is_admin and view in ("mine", "shared")
+    granted_slugs = _granted_data_app_slugs(user["id"]) if caller_is_admin else set()
     if kind == "linked":
         # Filter in SQL, not post-fetch: linked rows are created per upstream
         # app by the ingest reconciler, so their count is data-driven and can
@@ -2293,7 +2327,15 @@ async def list_data_apps(
         if r.get("state") == "linked_hidden":
             continue  # soft-deleted linked app — not shown
         collaborates = r["id"] in collaborating_ids
-        if not (collaborates or _can_view(user, r)):
+        mine = collaborates or r["owner_user_id"] == user["id"]
+        if view == "mine" and not mine:
+            continue
+        if view == "shared" and mine:
+            continue
+        if personal_scope:
+            if not (mine or r["slug"] in granted_slugs):
+                continue
+        elif not (collaborates or _can_view(user, r)):
             continue
         serialized = _serialize(r, cfg)
         if kind is not None and serialized["kind"] != kind:
@@ -2304,6 +2346,7 @@ async def list_data_apps(
             continue
         serialized["my_role"] = _role_from_parts(user["id"], r, caller_is_admin, collaborates)
         serialized["can_edit"] = serialized["my_role"] != "viewer"
+        serialized["visible_as_admin"] = caller_is_admin and not (mine or r["slug"] in granted_slugs)
         visible.append((serialized, r["owner_user_id"]))
     owner_emails = users_repo().get_by_ids(list({owner_id for _, owner_id in visible}))
     for serialized, owner_id in visible:
@@ -2578,6 +2621,18 @@ async def patch_data_app(
                     detail={
                         "error": "collaborator_cannot_change_data_identity",
                         "hint": "Only the app's owner or an Admin can change whose data the app reads.",
+                    },
+                )
+            if (
+                payload.data_package_ids is not None
+                and sorted(payload.data_package_ids) != sorted(previous_package_ids)
+                and _collaborator_blocked_from_data_packages(user, row)
+            ):
+                raise HTTPException(
+                    status_code=403,
+                    detail={
+                        "error": "collaborator_cannot_change_data_packages",
+                        "hint": "On an app that reads the owner's data, only the owner or an Admin can change the data packages it is built on.",
                     },
                 )
             newly_added_package_ids = (
@@ -3157,6 +3212,7 @@ async def _deploy_locked(
                     tables_ref,
                     user["id"],
                     limits=tables_service.TableLimits.from_config(_effective_config()),
+                    may_change_data_packages=not _collaborator_blocked_from_data_packages(user, row),
                 )
             except Exception as exc:  # noqa: BLE001 — never blocks the deploy below
                 logger.warning("deploy_data_app: apply_tables_file failed for %s: %s", slug, exc)
@@ -3566,6 +3622,7 @@ async def delete_data_app(
     slug: str,
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+    delete_tables: bool = True,
 ):
     """Runner stop + service-token revoke + registry row delete.
 
@@ -3595,6 +3652,10 @@ async def delete_data_app(
     on the PARENT's repo; going through here would silently orphan it.
     ``DELETE /{slug}/drafts/{draft_slug}`` is the only path that tears a
     draft down correctly.
+
+    ``delete_tables=false`` keeps the app-owned tables: their data and
+    declarations stay in the catalog as orphans an admin can still read and
+    purge, so deleting the app does not delete what it collected.
     """
     _feature_gate()
     # allow_hidden: a retired linked row (and its lingering grants) is exactly
@@ -3640,7 +3701,7 @@ async def delete_data_app(
             logger.warning("delete_data_app: runner stop failed for %s (continuing)", slug)
 
         _revoke_service_token(row)
-        tables_deleted = await run_in_threadpool(_purge_app_tables, row, user["id"])
+        tables_deleted = await run_in_threadpool(_purge_app_tables, row, user["id"]) if delete_tables else []
         repo.delete(row["id"])
 
         _rmtree_config_dir(slug)
@@ -4116,7 +4177,11 @@ async def reap_idle_data_apps(
             continue
         if updated_at.tzinfo is None:
             updated_at = updated_at.replace(tzinfo=UTC)
-        if (now - updated_at).total_seconds() <= _DEPLOY_STALE_TIMEOUT_S:
+        age = (now - updated_at).total_seconds()
+        if age <= _DEPLOY_RECOVER_AFTER_S:
+            continue
+        stale = age > _DEPLOY_STALE_TIMEOUT_S
+        if not stale and _op_lease_held(row["slug"]):
             continue
         ready = False
         try:
@@ -4126,10 +4191,14 @@ async def reap_idle_data_apps(
             logger.warning("reap-idle: status check failed for %s: %s", row["slug"], exc)
         if ready:
             repo.set_state(row["id"], "running")
+            _finish_pending_deployment(row)
             logger.info("reap-idle: %s was actually ready; recovered to running", row["slug"])
             recovered.append(row["slug"])
             continue
+        if not stale:
+            continue
         repo.set_state(row["id"], "error", "wake/deploy timed out")
+        _fail_pending_deployment(row, "wake/deploy timed out")
         logger.warning("reap-idle: %s stuck in deploying past %ds; marked error", row["slug"], _DEPLOY_STALE_TIMEOUT_S)
         timed_out.append(row["slug"])
 
