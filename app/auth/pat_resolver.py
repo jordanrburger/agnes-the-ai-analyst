@@ -221,6 +221,39 @@ def lineage_refusal(tokens_repo: Any, token_ids: Iterable[str]) -> ResolutionRea
     return None
 
 
+SESSION_IAT_CLAIM = "parent_session_iat"
+OAUTH_TOKEN_HASH_CLAIM = "parent_oauth_token_hash"
+
+
+def credential_anchor_claims(payload: Mapping[str, Any], token: str | None) -> dict[str, Any]:
+    claims: dict[str, Any] = {}
+    if payload.get("typ") == "session" and payload.get("iat") is not None:
+        claims[SESSION_IAT_CLAIM] = int(payload["iat"])
+    elif payload.get(SESSION_IAT_CLAIM) is not None:
+        claims[SESSION_IAT_CLAIM] = payload[SESSION_IAT_CLAIM]
+    if payload.get("scope") == "mcp-oauth" and token:
+        claims[OAUTH_TOKEN_HASH_CLAIM] = hashlib.sha256(token.encode()).hexdigest()
+    elif payload.get(OAUTH_TOKEN_HASH_CLAIM) is not None:
+        claims[OAUTH_TOKEN_HASH_CLAIM] = payload[OAUTH_TOKEN_HASH_CLAIM]
+    return claims
+
+
+def credential_anchor_refusal(user: Mapping[str, Any], payload: Mapping[str, Any]) -> ResolutionReason | None:
+    session_iat = payload.get(SESSION_IAT_CLAIM)
+    if session_iat is not None:
+        if isinstance(session_iat, bool) or not isinstance(session_iat, int):
+            return "invalid_token"
+        if session_revoked(dict(user), session_iat):
+            return "session_revoked"
+    oauth_token_hash = payload.get(OAUTH_TOKEN_HASH_CLAIM)
+    if oauth_token_hash is not None:
+        from app.auth.mcp_oauth import access_token_hash_is_live
+
+        if not isinstance(oauth_token_hash, str) or not access_token_hash_is_live(oauth_token_hash):
+            return "invalid_token"
+    return None
+
+
 def _stash_payload(request: Request | None, payload: dict) -> None:
     """Stash the verified JWT payload on ``request.state.token_payload`` so
     `agent_id_from_request` can read claims off the request without
@@ -721,6 +754,9 @@ def resolve_token_to_user(
     parent_refusal = lineage_refusal(tokens_repo, (parent_id,)) if parent_id else None
     if parent_refusal:
         return None, parent_refusal
+    anchor_refusal = credential_anchor_refusal(user, payload)
+    if anchor_refusal:
+        return None, anchor_refusal
 
     if pat_is_expired(record):
         return None, "pat_expired"

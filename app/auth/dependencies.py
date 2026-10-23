@@ -575,6 +575,13 @@ def _request_credential(request: Request) -> tuple[str | None, dict]:
     return token, verify_token_allow_expired(token) or {}
 
 
+def request_credential_anchor_claims(request: Request) -> dict[str, Any]:
+    from app.auth.pat_resolver import credential_anchor_claims
+
+    token, payload = _request_credential(request)
+    return credential_anchor_claims(payload, token)
+
+
 def non_interactive_credential_kind(request: Request) -> Optional[str]:
     """Name the non-interactive credential kind on ``request``, or None.
 

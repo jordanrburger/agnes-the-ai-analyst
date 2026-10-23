@@ -87,6 +87,7 @@ def world(tmp_path, monkeypatch, pg_engine):
         runner=runner,
         upstream=upstream,
         browser_token=create_access_token("owner1", "owner@test.com"),
+        pg_engine=pg_engine,
     )
 
 
@@ -226,6 +227,45 @@ def test_a_viewer_token_dies_with_the_pat_it_was_minted_from(world, mint):
     assert _query(world, viewer_token).status_code == 200
 
     access_token_repo().revoke(pat_id)
+
+    r = _query(world, viewer_token)
+    assert r.status_code == 401, r.text
+    assert world.runner.calls[1:] == []
+
+
+def _browser_session(world) -> tuple[str, object]:
+    import sqlalchemy as sa
+
+    def revoke() -> None:
+        with world.pg_engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE users SET session_revoked_before = now() + interval '1 minute' WHERE id = 'owner1'")
+            )
+
+    return world.browser_token, revoke
+
+
+def _mcp_oauth(world) -> tuple[str, object]:
+    import time
+
+    from app.auth.jwt import create_access_token
+    from src.repositories import oauth_clients_repo
+
+    token = create_access_token("owner1", "owner@test.com", extra_claims={"scope": "mcp-oauth"})
+    oauth_clients_repo().save_access_token(
+        token=token, client_id="test-connector", scopes=[], expires_at=int(time.time()) + 3600, subject="owner1"
+    )
+    return token, lambda: oauth_clients_repo().revoke_access_token(token)
+
+
+@pytest.mark.parametrize("credential", [_browser_session, _mcp_oauth], ids=["session", "mcp-oauth"])
+@pytest.mark.parametrize("mint", [_viewer_token_via_bearer, _viewer_token_via_preview], ids=["direct", "preview"])
+def test_a_viewer_token_dies_with_the_session_or_connector_token_it_was_minted_from(world, mint, credential):
+    token, revoke = credential(world)
+    viewer_token = mint(world, token)
+    assert _query(world, viewer_token).status_code == 200
+
+    revoke()
 
     r = _query(world, viewer_token)
     assert r.status_code == 401, r.text

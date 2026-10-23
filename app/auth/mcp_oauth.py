@@ -258,11 +258,22 @@ def _access_token_from_pat(token: str) -> AccessToken | None:
     )
 
 
-def _live_access_token(token: str, row: dict) -> AccessToken | None:
+def _access_token_row_is_live(row: dict) -> bool:
     if row.get("revoked_at") is not None:
-        return None
+        return False
     exp = row.get("expires_at")
-    if exp is not None and exp < int(time.time()):
+    return exp is None or exp >= int(time.time())
+
+
+def access_token_hash_is_live(token_hash: str) -> bool:
+    from src.repositories import oauth_clients_repo
+
+    row = oauth_clients_repo().get_access_token_by_hash(token_hash)
+    return row is not None and _access_token_row_is_live(row)
+
+
+def _live_access_token(token: str, row: dict) -> AccessToken | None:
+    if not _access_token_row_is_live(row):
         return None
     from app.auth.public_url import canonical_mcp_resource
 

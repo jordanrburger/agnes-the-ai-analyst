@@ -940,7 +940,11 @@ side — and binds a table access policy's `$user_email`/`$user_id`/
 to the viewer rather than the owner. When a PAT authenticated the proxied
 request, or a preview credential minted from one, the token carries those
 credential ids (`parent_token_ids`) and is refused as soon as any of them is
-revoked, deleted or expired. Default mode (`owner`) is unchanged from
+revoked, deleted or expired. When a browser session authenticated it, the
+token carries the session's issue time (`parent_session_iat`); when an MCP
+connector token did, that token's hash (`parent_oauth_token_hash`). Revoking
+the session or the connector token then ends the viewer token too; an in-chat preview credential carries the same claims from
+the credential that requested it. Default mode (`owner`) is unchanged from
 today's behavior: no such header is ever sent. Switching modes redeploys the
 app (the new
 `AGNES_DATA_IDENTITY` env is baked into the container spec, same as
