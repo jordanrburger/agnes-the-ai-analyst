@@ -130,7 +130,7 @@ Where your administrator has turned on the browser editor, you can write a
 Markdown document, or edit one you published, without leaving {{ brand }}. At
 [Artifacts](/artifacts), choose **New** → **New artifact**, then **Write it myself**. On the page
 of an artifact, choose **Edit**; you need to be an Editor of it. **Edit** opens the
-editor when the page can be edited by hand, and {{ brand }} otherwise (an HTML page, or
+editor when the page can be edited by hand, and becomes **Edit with {{ brand }}** otherwise (an HTML page, or
 Markdown the editor cannot keep safely, such as text with HTML inside it). The document
 menu of a draft shows the same **Edit** to an Editor.
 

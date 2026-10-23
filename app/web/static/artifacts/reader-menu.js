@@ -784,7 +784,7 @@ html.agnes-presenting .pubmenu { display: none; }
      artifacts" is the one remaining hideable item here. */
   var footItems = [];
   if (editUrl) {
-    var editLink = el("a", null, "Edit");
+    var editLink = el("a", null, script.getAttribute("data-edit-label") || "Edit");
     editLink.href = editUrl;
     footItems.push(editLink);
   }

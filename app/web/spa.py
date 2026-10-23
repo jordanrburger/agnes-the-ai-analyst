@@ -52,6 +52,7 @@ from app.auth.dependencies import (
 )
 from app.auth.password_state import has_password
 from app.auth.provider_registry import provider_allowed
+from app.artifacts.edit_entry import EDIT_PROMPT_TEMPLATE
 from app.branding import brand_spa_tokens_css, bundled_spa_theme, get_brand, is_operator_brand, spa_theme_tokens_css
 from app.chat.agent_conversations import conversations_enabled
 from app.instance_config import (
@@ -1596,6 +1597,7 @@ def _artifact_settings() -> dict[str, Any]:
     cfg = artifacts_config() or {}
     return {
         "web_editor": bool(switch_value("artifact_web_editor")),
+        "edit_prompt": EDIT_PROMPT_TEMPLATE,
         "static_previews": bool(switch_value("artifact_static_previews")),
         "public_links": cfg.get("external_access") != "deny",
         "default_visibility": "public" if cfg.get("default_visibility") == "public" else "instance",

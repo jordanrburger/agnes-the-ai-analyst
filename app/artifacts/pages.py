@@ -773,6 +773,7 @@ def reader_menu_script_tag(
     hidden: Sequence[str] = (),
     manage_url: str | None = None,
     edit_url: str | None = None,
+    edit_label: str | None = None,
     brand: str | None = None,
     numbers: bool = False,
 ) -> str:
@@ -847,11 +848,6 @@ def reader_menu_script_tag(
     entry point from themselves. Omitted entirely when there is nothing to
     offer.
 
-    ``edit_url`` is the artifact-detail link with ``?edit=1`` the footer's
-    "Edit" row opens, passed only for a manager of a non-Final artifact while
-    the web editor switch is on. The detail page then opens the browser editor
-    or edit-with-Agnes; the link itself creates nothing. Never hideable.
-
     ``brand`` is the instance's short brand (``get_instance_brand_short``),
     so the chat row ("Ask {brand}" / "Open in {brand} chat") and the text
     "Copy for an AI assistant" hands over name the product the reader uses.
@@ -884,6 +880,8 @@ def reader_menu_script_tag(
         attrs += f' data-manage="{html.escape(manage_url, quote=True)}"'
     if edit_url:
         attrs += f' data-edit="{html.escape(edit_url, quote=True)}"'
+        if edit_label:
+            attrs += f' data-edit-label="{html.escape(edit_label, quote=True)}"'
     if brand:
         attrs += f' data-brand="{html.escape(brand, quote=True)}"'
     if numbers:

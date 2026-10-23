@@ -713,9 +713,14 @@
         setBusy(editBtn, false, "Edit");
       }
     });
-    if (editBtn && new URLSearchParams(window.location.search).get("edit") === "1") {
-      if (editBtn.tagName === "BUTTON") editBtn.click();
-      else window.location.replace(editBtn.href);
+    if (new URLSearchParams(window.location.search).get("edit") === "1") {
+      if (editBtn) {
+        editBtn.scrollIntoView({ block: "center" });
+        editBtn.focus();
+        toast("success", "Choose " + editBtn.textContent.trim() + " to start editing.");
+      } else {
+        toast("error", "This page cannot be edited from here right now. It may be final, or editing may not be available to you.");
+      }
     }
 
     const tagsList = $("pd-tags-list");

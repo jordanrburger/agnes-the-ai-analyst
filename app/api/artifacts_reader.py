@@ -1808,6 +1808,7 @@ def _menu_tail(ctx: ReaderContext, request: Request, number: int | None = None) 
     # a view-as (read-only) session, same as Discuss/Ask above.
     manage_url: str | None = None
     edit_url: str | None = None
+    edit_label: str | None = None
     if ctx.actor is not None and not ctx.read_only:
         from app.artifacts.access import at_least
 
@@ -1815,10 +1816,12 @@ def _menu_tail(ctx: ReaderContext, request: Request, number: int | None = None) 
             origin = main_origin()
             if origin:
                 manage_url = origin + "/artifacts/" + quote(str(pub["id"]), safe="")
-                from app.switches import switch_value
+                from app.artifacts.edit_entry import edit_entry
 
-                if pub.get("status") != "final" and bool(switch_value("artifact_web_editor")):
+                entry = edit_entry(request.app, ctx.user, pub, ctx.level)
+                if entry is not None and entry.state == "edit":
                     edit_url = manage_url + "?edit=1"
+                    edit_label = f"Edit with {get_instance_brand_short() or 'Agnes'}" if entry.route == "agnes" else "Edit"
     tag = pages.reader_menu_script_tag(
         str(pub["share_id"]),
         readership_enabled=bool(pub.get("readership_enabled")),
@@ -1834,6 +1837,7 @@ def _menu_tail(ctx: ReaderContext, request: Request, number: int | None = None) 
         hidden=hidden,
         manage_url=manage_url,
         edit_url=edit_url,
+        edit_label=edit_label,
         brand=get_instance_brand_short(),
         numbers=_has_verifiable_numbers(ctx),
     )

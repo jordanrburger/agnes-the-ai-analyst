@@ -9,6 +9,7 @@ from typing import Any
 
 from src.artifacts import ids
 from src.artifacts.builder import slides_mode
+from src.artifacts.editor_editability import REASON_SIZE, editor_editability
 from src.artifacts.errors import (
     ArtifactError,
     BaseNotHead,
@@ -223,6 +224,25 @@ class WorkingCopies:
             return newest, pinned
         head = next((v for v in versions if int(v["number"]) == int(artifact["head_version"])), newest)
         return head, False
+
+    def edit_route(self, user_id: str, artifact: dict) -> tuple[str, str | None]:
+        if self.repo.get_for_artifact(artifact["id"], user_id) is not None:
+            return "editor", None
+        try:
+            version, _ = self._seed_version(artifact)
+        except NotFound:
+            return "agnes", None
+        if version.get("source_type") != "markdown":
+            return "agnes", None
+        stored = self.artifacts.read_source(artifact["id"], int(version["number"]))
+        if stored is None:
+            return "agnes", None
+        try:
+            self._check_size(stored[1])
+        except TooLarge:
+            return "agnes", REASON_SIZE
+        editable, reason = editor_editability(stored[1])
+        return ("editor" if editable else "agnes"), reason
 
     def _adopt_lost_receipt(self, user_id: str, artifact_id: str) -> dict | None:
         unlinked = {row["id"] for row in self.repo.list_unlinked(user_id)}

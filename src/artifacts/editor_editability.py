@@ -1,25 +1,19 @@
-"""Whether the browser editor can open a Markdown document.
-
-The server-side twin of ``findRefusal`` in
-``web/src/features/artifact-editor/guard.ts`` (with ``opaque.ts`` and the front
-matter split of ``frontMatter.ts``). Both read the shared cases in
-``tests/fixtures/artifact_editor_editability.json``, so the two cannot drift.
-The editor's separate round-trip check, which needs the editor itself, is not
-mirrored here.
-"""
-
 from __future__ import annotations
 
 import re
+from bisect import bisect_right
 
 REASON_HTML = "html"
 REASON_ENTITY = "entity"
 REASON_FOOTNOTE = "footnote"
+REASON_SIZE = "size"
+MAX_SCAN_BYTES = 1024 * 1024
 
 REASON_TEXT = {
     REASON_HTML: "it uses HTML inside its text",
     REASON_ENTITY: "it writes special characters as codes (such as &copy;)",
     REASON_FOOTNOTE: "it has footnotes",
+    REASON_SIZE: "it is too long for the editor",
 }
 
 _WS = " \\t\\n\\r\\f\\v\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff"
@@ -42,15 +36,15 @@ _BLANK = re.compile("^[ \\t]*\\Z")
 
 _HTML_STARTS: list[tuple[re.Pattern[str], re.Pattern[str] | None, bool]] = [
     (
-        re.compile(f"^<(?:script|pre|style|textarea)(?:{_S}|>|\\Z)", re.IGNORECASE),
-        re.compile("</(?:script|pre|style|textarea)>", re.IGNORECASE),
+        re.compile(f"^<(?:script|pre|style|textarea)(?:{_S}|>|\\Z)", re.IGNORECASE | re.ASCII),
+        re.compile("</(?:script|pre|style|textarea)>", re.IGNORECASE | re.ASCII),
         True,
     ),
     (re.compile("^<!--"), re.compile("-->"), True),
     (re.compile("^<\\?"), re.compile("\\?>"), True),
     (re.compile("^<!\\[CDATA\\["), re.compile("\\]\\]>"), True),
     (re.compile("^<![A-Za-z]"), re.compile(">"), True),
-    (re.compile(f"^</?(?:{_BLOCK_TAGS})(?:{_S}|/?>|\\Z)", re.IGNORECASE), None, True),
+    (re.compile(f"^</?(?:{_BLOCK_TAGS})(?:{_S}|/?>|\\Z)", re.IGNORECASE | re.ASCII), None, True),
     (
         re.compile(
             f"^(?:<[A-Za-z][A-Za-z0-9-]*(?:{_S}+[A-Za-z_:][A-Za-z0-9_:.-]*"
@@ -62,7 +56,7 @@ _HTML_STARTS: list[tuple[re.Pattern[str], re.Pattern[str] | None, bool]] = [
     ),
 ]
 
-_MERMAID_FENCE = re.compile(f"^(`{{3,}}|~{{3,}})[ \\t]*mermaid(?:[ \\t]{_ANY}*)?\\Z", re.IGNORECASE)
+_MERMAID_FENCE = re.compile(f"^(`{{3,}}|~{{3,}})[ \\t]*mermaid(?:[ \\t]{_ANY}*)?\\Z", re.IGNORECASE | re.ASCII)
 _FRONT_MATTER = re.compile("^---[ \\t]*\\n([\\s\\S]*?)\\n---[ \\t]*(?:\\n|\\Z)")
 _LEADING_BLANK_LINES = re.compile("^(?:[ \\t]*\\n)*")
 
@@ -135,34 +129,33 @@ def _prose_lines(body: str) -> list[str]:
 
 
 def _code_spans(text: str) -> list[tuple[int, int]]:
-    spans: list[tuple[int, int]] = []
+    runs: list[tuple[int, int]] = []
     i = 0
     n = len(text)
     while i < n:
         if text[i] != "`":
             i += 1
             continue
-        run = 1
-        while i + run < n and text[i + run] == "`":
-            run += 1
-        j = i + run
-        end = -1
-        while j < n:
-            if text[j] != "`":
-                j += 1
-                continue
-            close = 1
-            while j + close < n and text[j + close] == "`":
-                close += 1
-            if close == run:
-                end = j + close
-                break
-            j += close
-        if end < 0:
-            i += run
-        else:
-            spans.append((i, end))
-            i = end
+        j = i
+        while j < n and text[j] == "`":
+            j += 1
+        runs.append((i, j - i))
+        i = j
+    by_length: dict[int, list[int]] = {}
+    for index, (_, length) in enumerate(runs):
+        by_length.setdefault(length, []).append(index)
+    spans: list[tuple[int, int]] = []
+    k = 0
+    while k < len(runs):
+        start, length = runs[k]
+        same = by_length[length]
+        at = bisect_right(same, k)
+        if at >= len(same):
+            k += 1
+            continue
+        closer = same[at]
+        spans.append((start, runs[closer][0] + length))
+        k = closer + 1
     return spans
 
 
@@ -184,6 +177,8 @@ def _body_of(markdown: str) -> str:
 
 
 def _find_refusal(body: str) -> str | None:
+    if len(body) > MAX_SCAN_BYTES // 3 and len(body.encode("utf-8")) > MAX_SCAN_BYTES:
+        return REASON_SIZE
     prose = "\n".join(_prose_lines(body))
     text = "\n\n".join(_without_code_spans(part) for part in re.split("\\n[ \\t]*\\n", prose))
     text = re.sub("\\\\[<&]", " ", text)

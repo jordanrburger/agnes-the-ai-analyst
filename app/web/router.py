@@ -3,6 +3,7 @@
 Replicates all Flask webapp routes with DuckDB-backed data.
 """
 
+import asyncio
 import logging
 import os
 import re
@@ -10492,8 +10493,6 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
     author_slides: int | None = None
     if at_least(level, "manage") and pub.get("head_version"):
         try:
-            import asyncio
-
             from src.artifacts.slides import author_slide_count
 
             # Object-store read + parse, off the event loop.
@@ -10523,47 +10522,9 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
             logger.debug("artifact tags unavailable for this caller", exc_info=True)
             my_tags = None
 
-    from app.switches import switch_value
+    from app.artifacts.edit_entry import edit_entry
 
-    web_editor_state: str | None = None
-    web_editor_route = "editor"
-    web_editor_agnes_url: str | None = None
-    web_editor_reason: str | None = None
-    if at_least(level, "manage") and pub.get("status") != "trashed" and bool(switch_value("artifact_web_editor")):
-        if pub.get("status") == "final":
-            web_editor_state = "final"
-        else:
-            web_editor_route = "agnes"
-            import asyncio
-
-            if head_row.get("source_type") == "markdown":
-                from src.artifacts.editor_editability import REASON_TEXT, editor_editability
-
-                try:
-                    stored = await asyncio.to_thread(svc.read_source, pub["id"], int(head_row["number"]))
-                except Exception:  # noqa: BLE001 - advisory, falls back to editing with Agnes
-                    stored = None
-                if stored is not None:
-                    editable, reason = editor_editability(stored[1])
-                    if editable:
-                        web_editor_route = "editor"
-                    else:
-                        web_editor_reason = REASON_TEXT.get(reason or "")
-            if web_editor_route == "agnes":
-                web_editor_agnes_url = ask_url
-                if not ask_url and user_may_start_chat(request.app, user):
-                    from urllib.parse import quote as _q
-
-                    edit_prompt = (
-                        f'I want to edit the artifact "{pub.get("title") or ""}" '
-                        f"({str(request.base_url).rstrip('/')}/artifacts/{_q(str(pub['id']), safe='')}). "
-                        "Read its current version first, then ask me what to change."
-                    )
-                    web_editor_agnes_url = "/chat?q=" + _q(edit_prompt, safe="")
-                if web_editor_agnes_url:
-                    web_editor_state = "edit"
-            else:
-                web_editor_state = "edit"
+    web_editor = await asyncio.to_thread(edit_entry, request.app, user, pub, level)
 
     from app.web.spa import _personal_agent_available
 
@@ -10578,10 +10539,7 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
         {
             **_chrome_ctx(request, user),
             "personal_agent_available": personal_agent_available,
-            "web_editor_state": web_editor_state,
-            "web_editor_route": web_editor_route,
-            "web_editor_agnes_url": web_editor_agnes_url,
-            "web_editor_reason": web_editor_reason,
+            "web_editor": web_editor,
             "list_href": _artifact_list_return(request.query_params.get("return")),
             "my_tags": my_tags,
             "pub": decorated,

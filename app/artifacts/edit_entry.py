@@ -1,0 +1,62 @@
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Any
+from urllib.parse import quote
+
+from app.artifacts import pages
+from app.artifacts.access import at_least, human_id
+from app.artifacts.headers import main_origin
+from src.artifacts.editor_editability import REASON_TEXT
+
+EDIT_PROMPT_TEMPLATE = (
+    'I want to edit the artifact "{title}" ({url}). Read its current version first, then ask me what to change.'
+)
+MAX_PROMPT_TITLE = 120
+
+
+@dataclass(frozen=True)
+class EditEntry:
+    state: str
+    route: str = "editor"
+    reason: str | None = None
+    agnes_url: str | None = None
+
+
+def prompt_title(title: object) -> str:
+    cleaned = re.sub(r'["“”„]', "", re.sub(r"\s+", " ", str(title or ""))).strip()
+    return cleaned[:MAX_PROMPT_TITLE]
+
+
+def edit_chat_path(title: object, artifact_id: str) -> str:
+    path = f"/artifacts/{quote(str(artifact_id), safe='')}"
+    prompt = EDIT_PROMPT_TEMPLATE.format(title=prompt_title(title), url=f"{main_origin()}{path}")
+    return "/chat?q=" + quote(prompt, safe="")
+
+
+def edit_entry(app: Any, user: Any, artifact: dict, level: str | None) -> EditEntry | None:
+    from app.api.chat import user_may_start_chat
+    from app.instance_config import artifact_chat_enabled
+    from app.switches import switch_value
+    from src.artifacts.working_copies import working_copies
+
+    if not at_least(level, "manage") or artifact.get("status") == "trashed":
+        return None
+    if not bool(switch_value("artifact_web_editor")):
+        return None
+    if artifact.get("status") == "final":
+        return EditEntry(state="final")
+    try:
+        route, reason = working_copies().edit_route(human_id(user), artifact)
+    except Exception:
+        route, reason = "agnes", None
+    if route == "editor":
+        return EditEntry(state="edit")
+    if not user_may_start_chat(app, user):
+        return None
+    if artifact_chat_enabled() and artifact.get("chat_enabled"):
+        agnes_url = pages.ask_page_path(str(artifact["share_id"]))
+    else:
+        agnes_url = edit_chat_path(artifact.get("title"), str(artifact["id"]))
+    return EditEntry(state="edit", route="agnes", reason=REASON_TEXT.get(reason or ""), agnes_url=agnes_url)
