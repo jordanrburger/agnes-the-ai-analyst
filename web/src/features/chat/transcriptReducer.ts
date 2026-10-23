@@ -14,6 +14,7 @@ import {
   canResumeError,
   chatErrorCopy,
   chatErrorDetail,
+  chatErrorRetryable,
   chatErrorTone,
   isReadOnlyKind,
 } from './errorCopy'
@@ -146,10 +147,27 @@ export const historyToMessage = (row: HistoryMessage): ChatMessage | null => {
   }
 }
 
+const textField = (marker: Record<string, unknown>, key: string) => {
+  const value = marker[key]
+  return typeof value === 'string' ? value : ''
+}
+
 const interruptionNotice = (row: HistoryMessage, brand: string): ChatNotice | null => {
   const marker = (row.tool_calls ?? []).find((c) => c.interrupted === true)
   if (!marker) return null
   const reason = marker.reason ?? ''
+  const id = `interrupted-${row.id}`
+  if (reason === 'turn_failed') {
+    const kind = textField(marker, 'error_kind')
+    const message = textField(marker, 'error_message')
+    return {
+      id,
+      tone: chatErrorTone(message, kind),
+      text: chatErrorCopy(brand, message, kind),
+      details: chatErrorDetail(message, kind) || undefined,
+      retry: chatErrorRetryable(kind),
+    }
+  }
   const text =
     reason === 'human_input_timeout'
       ? chatErrorCopy(brand, row.content ?? '', 'human_input_timeout')
@@ -160,7 +178,7 @@ const interruptionNotice = (row: HistoryMessage, brand: string): ChatNotice | nu
           : (row.content ?? '').trim()
             ? 'This answer was interrupted before it finished.'
             : `This answer was interrupted before ${brand} wrote anything — ask again to retry.`
-  return { id: `interrupted-${row.id}`, tone: 'warn', text }
+  return { id, tone: 'warn', text }
 }
 
 const noticeItem = (notice: ChatNotice): TranscriptItem => ({ kind: 'notice', notice })
@@ -574,6 +592,8 @@ const onError = (state: TranscriptState, frame: ErrorFrame, now: number, brand: 
       text,
       details: chatErrorDetail(raw, kind) || undefined,
       resumable,
+      retry: chatErrorRetryable(kind),
+      resendId: frame.client_msg_id && !frame.persisted ? frame.client_msg_id : undefined,
     },
   )
   return { ...endTurn(state, items), readOnly: state.readOnly || isReadOnlyKind(kind) }

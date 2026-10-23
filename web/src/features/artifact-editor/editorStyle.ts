@@ -38,7 +38,7 @@ function nodeStyle(node: PmNode, mode: EditorMode, parent: PmNode | null): strin
     case 'blockquote':
       return 'margin:0 0 .75rem;padding:.125rem 0 .125rem 1rem;border-left:3px solid var(--ds-border-strong);color:var(--ds-text-secondary)'
     case 'codeBlock':
-      return `margin:0 0 .75rem;padding:.75rem 1rem;border-radius:var(--ds-radius-md);background:var(--ds-code-bg);color:var(--ds-code-ink);font-family:${MONO};font-size:.875rem;overflow-x:auto;white-space:pre`
+      return `margin:0 0 .75rem;padding:.75rem 1rem;border-radius:var(--ds-radius-md);background:var(--ds-surface-sunken);color:var(--ds-text-primary);border:${BORDER};font-family:${MONO};font-size:.875rem;overflow-x:auto;white-space:pre`
     case 'horizontalRule':
       return mode === 'slides'
         ? 'border:0;border-top:2px dashed var(--ds-primary);margin:.5rem 0 1.5rem'
@@ -58,7 +58,7 @@ function nodeStyle(node: PmNode, mode: EditorMode, parent: PmNode | null): strin
 
 const MARK_STYLE: Record<string, string> = {
   link: 'color:var(--ds-text-link);text-decoration:underline',
-  code: `font-family:${MONO};font-size:.9em;background:var(--ds-code-bg);padding:.0625rem .25rem;border-radius:var(--ds-radius-sm)`,
+  code: `font-family:${MONO};font-size:.9em;background:var(--ds-surface-sunken);color:var(--ds-text-primary);border:${BORDER};padding:.0625rem .25rem;border-radius:var(--ds-radius-sm)`,
 }
 
 function caption(text: string): () => HTMLElement {

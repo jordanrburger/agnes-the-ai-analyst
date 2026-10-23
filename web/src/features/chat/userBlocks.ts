@@ -1,4 +1,6 @@
+import type { AskContext } from '../../patterns/askContext'
 import { artifactLabel } from './artifactPick'
+import { splitAskContext } from './askContextBlock'
 
 const FENCE_BEGIN = '<<<UNTRUSTED_ARTIFACT_CONTENT '
 const FENCE_END = '<<<END_UNTRUSTED_ARTIFACT_CONTENT '
@@ -11,6 +13,7 @@ const UPLOAD_LINE =
 export interface UserBlocks {
   artifacts: string[]
   run: string | null
+  askContext: AskContext | null
   files: string[]
   quote: string | null
   question: string
@@ -96,12 +99,15 @@ export const userBlocks = (text: string): UserBlocks => {
   const afterAttached = attached?.question ?? text
   const run = splitRun(afterAttached)
   const afterRun = run?.question ?? afterAttached
-  const uploads = splitUploads(afterRun)
-  const afterUploads = uploads.files.length > 0 ? uploads.rest : afterRun
+  const asked = splitAskContext(afterRun)
+  const afterAsked = asked?.question ?? afterRun
+  const uploads = splitUploads(afterAsked)
+  const afterUploads = uploads.files.length > 0 ? uploads.rest : afterAsked
   const selection = splitSelection(afterUploads)
   return {
     artifacts: attached?.titles ?? [],
     run: run?.run ?? null,
+    askContext: asked?.context ?? null,
     files: uploads.files,
     quote: selection?.quote ?? null,
     question: selection?.question ?? afterUploads,

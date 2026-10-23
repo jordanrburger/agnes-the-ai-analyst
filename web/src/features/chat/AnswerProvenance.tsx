@@ -9,11 +9,13 @@ import {
   Table2,
 } from '@keboola/design/icons'
 import type { ReactNode } from 'react'
+import { derivedClaims, mergeClaims, trailSteps } from './trailSteps'
+import { AnswerTrail } from './AnswerTrail'
 import { AssumptionsRow } from './AssumptionsRow'
 import { claimRefOf, type Citations } from './citation'
 import { FactsScopeLine } from './FactsScopeLine'
 import { factsScopeOf } from './factsScope'
-import type { ChatMessage } from './model'
+import type { ChatMessage, ToolPart } from './model'
 import { messageText } from './segments'
 import {
   assumptionsOf,
@@ -47,11 +49,13 @@ export const AnswerProvenance = ({
   citations: Citations | undefined
 }) => {
   const scope = factsScopeOf(message.parts)
-  const claims = message.sources?.claims ?? []
-  const show = message.sources
-    ? showsSourcesRow({ declared: message.sources.declared, claims }, messageText(message.parts))
-    : { sources: false, assumptions: false }
-  if (!show.sources && !show.assumptions && !scope) return null
+  const steps = trailSteps(message.parts.filter((p): p is ToolPart => p.type === 'tool'))
+  const claims = mergeClaims(message.sources?.claims ?? [], derivedClaims(steps))
+  const show = showsSourcesRow(
+    { declared: message.sources?.declared ?? false, claims },
+    messageText(message.parts),
+  )
+  if (!show.sources && !show.assumptions && !scope && steps.length === 0) return null
   const assumptions = assumptionsOf(claims)
   const assumptionsRow = show.assumptions ? <AssumptionsRow assumptions={assumptions} /> : null
   return (
@@ -83,6 +87,7 @@ export const AnswerProvenance = ({
         />
       )}
       {!show.sources && assumptionsRow}
+      <AnswerTrail steps={steps} citations={citations} anchor={`${message.id}:trail`} />
       {scope && <FactsScopeLine scope={scope} />}
     </div>
   )

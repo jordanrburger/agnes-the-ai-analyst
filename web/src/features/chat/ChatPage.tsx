@@ -1085,6 +1085,7 @@ export const ChatPage = ({
             waitingOn={waitingOn(session.state)}
             history={history}
             api={api}
+            canMentionPeople={admin}
             brand={brand}
             chatId={chatId}
             sessions={sessions.data ?? []}

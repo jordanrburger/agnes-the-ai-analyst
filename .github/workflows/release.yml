@@ -178,7 +178,7 @@ jobs:
         github.event_name == 'workflow_dispatch' ||
         (github.event_name == 'push' && needs.decide.outputs.build != 'false')
       )
-    runs-on: ${{ vars.AGNES_CI_SELF_HOSTED == 'true' && 'agnes-ci-4gb-1cpu-docker' || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     permissions:
       contents: write
       packages: write
@@ -533,6 +533,10 @@ jobs:
       #    because the failure then cleared on its own with provenance still
       #    on — so it is not established as the cause, and a change to what
       #    the published image IS does not belong in a flake workaround.
+      - name: Pick the build cache date
+        id: cachedate
+        run: echo "date=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+
       - name: Build and push
         id: push
         continue-on-error: true
@@ -547,7 +551,12 @@ jobs:
             AGNES_TAG=${{ steps.meta.outputs.versioned_tag }}
             AGNES_BUILD_TAG=${{ steps.meta.outputs.versioned_tag }}
             AGNES_BUILD_ID=${{ steps.meta.outputs.build_id }}
+            BUILD_CACHE_DATE=${{ steps.cachedate.outputs.date }}
           tags: ${{ steps.tags.outputs.list }}
+          cache-from: |
+            ${{ steps.meta.outputs.branch_slug && format('type=registry,ref=ghcr.io/{0}:dev-{1}', github.repository, steps.meta.outputs.branch_slug) || '' }}
+            type=registry,ref=ghcr.io/${{ github.repository }}:stable
+          cache-to: type=inline
 
       - name: Build and push (retry)
         id: push_retry
@@ -563,7 +572,12 @@ jobs:
             AGNES_TAG=${{ steps.meta.outputs.versioned_tag }}
             AGNES_BUILD_TAG=${{ steps.meta.outputs.versioned_tag }}
             AGNES_BUILD_ID=${{ steps.meta.outputs.build_id }}
+            BUILD_CACHE_DATE=${{ steps.cachedate.outputs.date }}
           tags: ${{ steps.tags.outputs.list }}
+          cache-from: |
+            ${{ steps.meta.outputs.branch_slug && format('type=registry,ref=ghcr.io/{0}:dev-{1}', github.repository, steps.meta.outputs.branch_slug) || '' }}
+            type=registry,ref=ghcr.io/${{ github.repository }}:stable
+          cache-to: type=inline
 
       # Without this the job would be green whenever the first attempt was
       # skipped-by-continue-on-error and the retry never ran or also failed

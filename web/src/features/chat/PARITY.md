@@ -456,15 +456,15 @@ No @mentions or mode chips exist on the Jinja page.
 
 Ticked only once React /chat renders it through her patterns on AIKit (agreed on #5344, comment 6360908679).
 
-- [ ] Answer action row: Copy, Save as artifact, Make it an agent, thumbs
-- [ ] "How I got this": SQL, filters, documents
-- [ ] Source chips built from what Agnes queried
-- [ ] Files as cards
-- [ ] @ mentions
-- [ ] Ask anywhere (⇧⌘O) with its context chip
-- [ ] Failed answers that read calmly and survive a reload
-- [ ] Her `Composer` theming our `PromptInput`, and `AskPalette`
-- [ ] #5341 (status language) merged; the chat's `StatusMark` uses (shared `web/src/patterns/StatusMark.tsx`, which #5341 edits in place) re-checked after it lands
+- [x] Answer action row: Copy, Save as artifact, Make it an agent, thumbs (React: `AnswerFooter` fills AIKit `AnswerActions` `actions`; hand-off through the same `agnes.newArtifact.draft` and `agnes.agentBuilder.brief` keys the Artifacts and Agents pages read, `answerHandoff.ts`)
+- [x] "How I got this": SQL, filters, documents (React: `AnswerTrail`, steps parsed from the answer's tool calls by `trailSteps.ts`, the port of `chat_answer_trail.js`; SQL in `CodeBlock`, document hits open the citation pane)
+- [x] Source chips built from what Agnes queried (React: `trailSteps.derivedClaims` merged into the declared claims before AIKit `AnswerSources`)
+- [x] Files as cards (React: every composer upload is an AIKit `AttachmentChip` card — `status` for uploading/failed, the PDF conversion `StatusMark` or the file size in `trailing`)
+- [x] @ mentions (React: AIKit `PromptInput` `mentions`; tables from `/api/catalog/tables`, artifacts from `/api/artifacts`, people for admins from `/api/users`; the pick inserts the `@Label [kind:id]` token the Jinja head writes, `mentions.ts`)
+- [x] Ask anywhere (⇧⌘O) with its context chip (React: her `AskPalette` island is already mounted by the rail on `/chat`; the sent question's "About" chip is parsed by `askContextBlock.ts` and drawn as a `ResourceChip` link)
+- [x] Failed answers that read calmly and survive a reload (React: a `turn_failed` history marker becomes a notice in `chatErrorCopy` words with Retry, and live error notices offer Retry too; `chatErrorRetryable` is the Jinja rule)
+- [ ] Her `Composer` theming our `PromptInput`, and `AskPalette` (React: `AskPalette` is in; the composer wraps `PromptInput` in her `AiBeam` ring. Her `Composer` cannot theme `PromptInput`, which has no shell or class hook for her box, ready ring and attachment cards: an AIKit gap, left open)
+- [x] #5341 status language (React: every chat use of `StatusMark`, `Note` and `StateView` was re-checked against #5341 and already uses its words and shapes: conversion marks over `StatusMark`, loading and failure states over `StateView`; the new trail marks a failed step with `StatusMark` tone `failed`)
 
 ## Not ported (decided)
 

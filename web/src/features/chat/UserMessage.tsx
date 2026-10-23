@@ -35,7 +35,12 @@ export const UserMessage = ({
   const blocks = userBlocks(text)
   const echoArtifacts = message.attachedArtifacts ?? []
   const chips =
-    blocks.artifacts.length + echoArtifacts.length + blocks.files.length + (blocks.run ? 1 : 0) > 0
+    blocks.artifacts.length +
+      echoArtifacts.length +
+      blocks.files.length +
+      (blocks.run ? 1 : 0) +
+      (blocks.askContext ? 1 : 0) >
+    0
   return (
     <MessageBubble
       variant="user"

@@ -67,6 +67,35 @@ describe('what the editor writes back', () => {
     opened.editor.destroy()
   })
 
+  const PNG =
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
+
+  it.each([
+    ['inline after text', { src: PNG, alt: 'image' }, false],
+    ['without alt text', { src: PNG }, false],
+    ['in its own paragraph', { src: PNG, alt: 'image' }, true],
+    ['in its own paragraph without alt text', { src: PNG }, true],
+  ])('saves an image inserted %s', (_name, attrs, ownParagraph) => {
+    const opened = open('# Moje dovolená\n\nLetěli jsme letadlem. Je tu horko\n')
+    if ('refusal' in opened) throw new Error(opened.refusal)
+    const chain = opened.editor.chain().focus('end')
+    if (ownParagraph) chain.splitBlock()
+    chain.setImage(attrs).run()
+    const written = serializeBody(opened.editor)
+    expect(written).toContain(`](${PNG})`)
+    expect(writesBackSame(opened.editor, written, () => editorExtensions())).toBe(true)
+    opened.editor.destroy()
+  })
+
+  it('still refuses an image whose address was changed by the write', () => {
+    const opened = open('# T\n\nText\n')
+    if ('refusal' in opened) throw new Error(opened.refusal)
+    opened.editor.chain().focus('end').setImage({ src: PNG, alt: 'a' }).run()
+    const written = serializeBody(opened.editor).replace('iVBOR', 'iVBOS')
+    expect(writesBackSame(opened.editor, written, () => editorExtensions())).toBe(false)
+    opened.editor.destroy()
+  })
+
   it('counts an indentation-only edit in a code block as a change', () => {
     const opened = open('```\na\n```\n')
     if ('refusal' in opened) throw new Error(opened.refusal)
