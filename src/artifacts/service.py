@@ -63,7 +63,7 @@ from sqlalchemy.engine import Connection
 from src.artifacts import auth_header as auth_header_module
 from src.artifacts import covers, ids, usage_telemetry
 from src.artifacts.access_requests import ARTIFACT_BINNED, ARTIFACT_DELETED
-from src.artifacts.builder import BuildError, BuiltDocument, build_from_html, build_from_markdown
+from src.artifacts.builder import BuildError, BuiltDocument, build_from_html, render_markdown
 from src.artifacts.diff import FORMATS as DIFF_FORMATS
 from src.artifacts.diff import DiffError, VersionText, compute_diff
 from src.artifacts.errors import (
@@ -593,7 +593,7 @@ class ArtifactsService:
 
             markdown = content["markdown"]
             web_editor = bool(switch_value("artifact_web_editor"))
-            document = build_from_markdown(markdown, title, slides=web_editor, sized_images=web_editor)
+            document = render_markdown(markdown, title, web_editor=web_editor)
             return document, markdown.encode("utf-8"), "source.md"
         except BuildError as exc:
             raise BuildFailed(str(exc)) from exc
