@@ -120,8 +120,8 @@ export const Composer = ({
         slashTrigger="typed"
         disableSubmit={overCap}
         onPasteFiles={attachments.addFiles}
-        prefix={
-          <>
+        suffix={
+          <div className="tw:flex tw:flex-1 tw:items-center tw:gap-1">
             <PlusMenu
               brand={brand}
               artifacts={canArtifacts}
@@ -140,7 +140,7 @@ export const Composer = ({
               ) : (
                 <Badge color="gray-inverse">{MEMORY_OFF_LABEL}</Badge>
               ))}
-          </>
+          </div>
         }
         attachments={
           attachments.count > 0 || hasContext ? (
