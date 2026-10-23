@@ -941,10 +941,12 @@ to the viewer rather than the owner. When a PAT authenticated the proxied
 request, or a preview credential minted from one, the token carries those
 credential ids (`parent_token_ids`) and is refused as soon as any of them is
 revoked, deleted or expired. When a browser session authenticated it, the
-token carries the session's subject and issue time (`parent_session`); when an MCP
-connector token did, that token's hash (`parent_oauth_token_hash`). Revoking
-the session or the connector token then ends the viewer token too; an in-chat preview credential carries the same claims from
-the credential that requested it. Default mode (`owner`) is unchanged from
+token carries the session's subject, issue time and expiry (`parent_session`);
+when an MCP connector token did, that token's hash
+(`parent_oauth_token_hash`). The viewer token then ends when the session
+expires or is revoked (the revocation check needs Postgres), or when the
+connector token is revoked or expires; an in-chat preview credential carries
+the same claims from the credential that requested it. Default mode (`owner`) is unchanged from
 today's behavior: no such header is ever sent. Switching modes redeploys the
 app (the new
 `AGNES_DATA_IDENTITY` env is baked into the container spec, same as
