@@ -1154,17 +1154,21 @@ def test_neighbors_and_summary_timeouts_are_typed_and_budgeted(pg_env, repo, mon
         blocker.close()
 
 
-def test_library_reads_stop_at_the_configured_timeout(pg_env, repo):
+def test_library_reads_stop_at_the_configured_timeout(pg_env, repo, tmp_path, monkeypatch):
     import sqlalchemy as sa
 
     from app.secrets import _state_dir
+    from src.graph_read_bounds import library_read_bound
     from src.repositories.graph_pg import GraphQueryTimeout
 
     _seed_full_fixture()
     alice = _grant_alice(pg_env)
+    monkeypatch.setenv("STATE_DIR", str(tmp_path / "state"))
     overlay = _state_dir() / "instance.yaml"
     overlay.parent.mkdir(parents=True, exist_ok=True)
     overlay.write_text("graph:\n  library_read_timeout_s: 1\n")
+    with library_read_bound("type map"), repo._engine.connect() as conn:
+        assert conn.execute(sa.text("SHOW statement_timeout")).scalar() == "1s"
 
     blocker = pg_env.connect()
     try:
