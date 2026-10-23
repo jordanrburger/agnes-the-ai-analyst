@@ -15,6 +15,8 @@ export type TileData = components['schemas']['ArtifactQueryResult']
 export type ScheduleRun = components['schemas']['ScheduleRunOut']
 export type InboxItem = components['schemas']['NotificationItem']
 export type AdminSignal = components['schemas']['DashboardSignal']
+export type DayFeed = components['schemas']['DayFeed']
+export type DayFeedKind = 'meetings' | 'tasks'
 
 export type CatalogTable = components['schemas']['CatalogTablesResponse']['tables'][number]
 export type ArtifactRow = components['schemas']['ArtifactListItem']
@@ -36,6 +38,9 @@ export interface HomeSummary {
   connections: Loaded<ConnectionSource[]>
   inbox?: Loaded<InboxItem[]>
   signals?: Loaded<AdminSignal[]>
+  meetings?: Loaded<DayFeed>
+  tasks?: Loaded<DayFeed>
+  retries?: Partial<Record<DayFeedKind, number>>
 }
 
 export interface HomeFeatures {
@@ -95,6 +100,15 @@ export function homeDashboardApi(api: ApiClient, features: HomeFeatures = ALL_FE
     connections: async (): Promise<ConnectionSource[]> =>
       (await retryOnce(() => unwrap(api.GET('/api/me/connections', { params: { query: {} } }))))
         .sources,
+    day: (kind: DayFeedKind, fresh = false): Promise<DayFeed> =>
+      unwrap(
+        api.GET('/api/me/home/day/{kind}', {
+          params: {
+            path: { kind },
+            query: { tz: Intl.DateTimeFormat().resolvedOptions().timeZone, fresh },
+          },
+        }),
+      ),
     updates: async (): Promise<InboxItem[]> =>
       (
         await unwrap(

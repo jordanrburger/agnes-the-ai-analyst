@@ -28,7 +28,7 @@ export function untilText(ms: number): string {
 function meetingFact(meetings: DayItem[], now: Date): LineFact | null {
   const at = now.getTime()
   const spans = meetings.flatMap((item) => {
-    if (item.kind !== 'meeting') return []
+    if (item.kind !== 'meeting' || item.allDay) return []
     const start = toDate(item.start)?.getTime()
     if (start === undefined) return []
     const end = toDate(item.end)?.getTime() ?? start + 30 * MINUTE
