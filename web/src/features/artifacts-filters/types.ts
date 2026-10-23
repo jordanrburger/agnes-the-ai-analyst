@@ -1,6 +1,7 @@
 import type { components, operations } from '../../api/schema'
+import type { DataAppRow } from '../data-apps-index/types'
 
-export type ArtifactRowData = components['schemas']['ArtifactListItem']
+export type ArtifactRowData = components['schemas']['ArtifactListItem'] & { app?: DataAppRow }
 export type ArtifactListPage = components['schemas']['ArtifactListResponse']
 export type Facets = components['schemas']['ArtifactFacetsResponse']
 export type ArtifactWatchData = components['schemas']['ArtifactWatch']

@@ -303,6 +303,24 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="artifacts_apps_merged",
+        purpose="rollout",
+        introduced="2026-10-22",
+        issue=5322,
+        config_keys=("features", "artifacts_apps_merged_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Apps folded into Artifacts: /apps opens Artifacts filtered to apps, the Apps rail row "
+            "hides, and Artifacts lists apps with Kind and Hosting filters. Needs Artifacts and data "
+            "apps on. Off: /apps is its own page and Artifacts lists only pages."
+        ),
+    ),
+    Switch(
         name="chat_data_overview",
         purpose="rollout",
         introduced="2026-10-02",
