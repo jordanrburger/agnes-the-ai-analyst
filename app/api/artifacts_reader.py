@@ -919,7 +919,7 @@ def _version_payload(
         "base_version": row.get("base_version"),
         "source_type": row.get("source_type"),
         "html_bytes": row.get("html_bytes"),
-        "created_at": _version_time(row.get("reserved_at")),
+        "created_at": _version_time(row.get("finalized_at") or row.get("reserved_at")),
         "author": _author_label(row, names or {}) if row.get("author_user_id") else None,
         # Purely informational: does the version list need the "queries
         # changed" badge and its diff link?
