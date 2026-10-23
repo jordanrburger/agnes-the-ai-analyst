@@ -1286,7 +1286,7 @@
 
   async function load() {
     try {
-      const pending = api("/api/chat/sessions?collapse=1");
+      const pending = api(document.documentElement?.dataset?.look === "next" ? "/api/chat/sessions?collapse=1" : "/api/chat/sessions");
       const seen = { at: 0, promise: pending };
       window.agnesSessionsSeen = seen;
       const sessions = await pending.catch((err) => {

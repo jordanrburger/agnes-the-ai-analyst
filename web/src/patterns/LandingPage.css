@@ -1405,7 +1405,7 @@
 }
 
 :root[data-theme='dark'] .landing-artifact__media > img,
-:root[data-theme='dark'] .artifact-cover-image {
+:root[data-look='next'][data-theme='dark'] .artifact-cover-image {
   filter: brightness(0.85);
 }
 

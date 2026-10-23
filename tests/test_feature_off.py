@@ -97,6 +97,17 @@ def test_a_switch_that_is_on_keeps_the_old_answer(tmp_path: Path, monkeypatch: p
     assert "feature_off" not in _client(wallet_dir, monkeypatch, WALLET, PLAIN_USER).get("/wallet").text
 
 
+def test_a_switch_that_is_on_but_cannot_run_keeps_the_old_answer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(spa, "look_next", lambda request: True)
+    monkeypatch.setattr(off_module, "_switch_on", lambda name: name == "issue_reports")
+    monkeypatch.setitem(spa.GUARDS, "issue_reports", lambda: False)
+    route = spa.SpaRoute(path="/reports", spa=True, chrome="app", admin=False, guard="issue_reports")
+    r = _client(tmp_path, monkeypatch, route, ADMIN_USER).get("/reports", follow_redirects=False)
+    assert "feature_off" not in r.text
+
+
 def test_every_off_feature_names_a_switch_with_a_server_config_row() -> None:
     for guard, feature in off_module.FEATURES.items():
         assert off_module.setting_href(feature), guard

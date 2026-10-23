@@ -39,7 +39,12 @@ afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
   window.localStorage.clear()
+  delete document.documentElement.dataset.look
 })
+
+function lookNext() {
+  document.documentElement.dataset.look = 'next'
+}
 
 function activeView() {
   return within(screen.getByRole('navigation', { name: 'Views' })).getByRole('link', {
@@ -680,6 +685,7 @@ describe('ArtifactsFiltersPage', () => {
   })
 
   it('opens the artifact from a click anywhere on its grid card, and toggles the selection instead while selecting', async () => {
+    lookNext()
     window.localStorage.setItem('agnes.artifacts-filters.layout', 'grid')
     const open = vi.spyOn(window, 'open').mockReturnValue(null)
     const user = userEvent.setup()
@@ -706,7 +712,30 @@ describe('ArtifactsFiltersPage', () => {
     open.mockRestore()
   })
 
+  it('keeps the classic grid card, list dates and owner emails without the new look', async () => {
+    window.localStorage.setItem('agnes.artifacts-filters.layout', 'grid')
+    const user = userEvent.setup()
+    mount(
+      { 'GET /api/artifacts': listHandler([artifact('c1', 'Board pack', 'draft')]) },
+      '/artifacts',
+      false,
+      false,
+    )
+    const title = await screen.findByRole('link', { name: /^Board pack/ })
+    const card = title.closest<HTMLElement>('.index-card')!
+    expect(card.closest('.artifact-cards')).toBeNull()
+    expect(card.querySelector('.artifact-card__meta')).toBeNull()
+    expect(within(card).queryByRole('img', { name: 'Page' })).not.toBeInTheDocument()
+    expect(screen.getByRole('searchbox', { name: 'Search artifacts' })).toHaveAttribute(
+      'placeholder',
+      'Search titles and text',
+    )
+    await user.click(screen.getByRole('button', { name: 'New' }))
+    expect(await screen.findByRole('menuitem', { name: 'New artifact' })).toBeInTheDocument()
+  })
+
   it('draws a grid card as a cover and two calm lines, with actions over the cover', async () => {
+    lookNext()
     window.localStorage.setItem('agnes.artifacts-filters.layout', 'grid')
     mount({
       'GET /api/artifacts': listHandler([
@@ -742,6 +771,7 @@ describe('ArtifactsFiltersPage', () => {
   })
 
   it('lists design systems, then document types, then writing styles on the Systems tab', async () => {
+    lookNext()
     const user = userEvent.setup()
     const { history } = mount({
       'GET /api/content-systems': () =>
@@ -842,29 +872,35 @@ describe('ArtifactsFiltersPage', () => {
     expect(await screen.findByText('System 249')).toBeInTheDocument()
   })
 
-  it('an admin imports the worked examples from the Systems tab', async () => {
-    const user = userEvent.setup()
-    let imports = 0
-    mount(
-      {
-        'GET /api/content-systems': () => json({ content_systems: [] }),
-        'POST /api/admin/content-systems/import-examples': () => {
-          imports += 1
-          return json({
-            imported: ['runbook', 'showcase'],
-            updated: [],
-            skipped: [],
-            conflicts: [],
-          })
+  it.each(['next', 'classic'])(
+    'an admin imports the worked examples from the Systems tab on the %s look',
+    async (look) => {
+      if (look === 'next') lookNext()
+      const user = userEvent.setup()
+      let imports = 0
+      mount(
+        {
+          'GET /api/content-systems': () => json({ content_systems: [] }),
+          'POST /api/admin/content-systems/import-examples': () => {
+            imports += 1
+            return json({
+              imported: ['runbook', 'showcase'],
+              updated: [],
+              skipped: [],
+              conflicts: [],
+            })
+          },
         },
-      },
-      '/artifacts?view=content-systems',
-      true,
-    )
-    await user.click(await screen.findByRole('button', { name: 'New' }))
-    await user.click(await screen.findByRole('menuitem', { name: /^Add worked examples/ }))
-    await waitFor(() => expect(imports).toBe(1))
-  })
+        '/artifacts?view=content-systems',
+        true,
+      )
+      await user.click(
+        await screen.findByRole('button', { name: look === 'next' ? 'New' : 'Add examples' }),
+      )
+      await user.click(await screen.findByRole('menuitem', { name: /^Add worked examples/ }))
+      await waitFor(() => expect(imports).toBe(1))
+    },
+  )
 
   it('offers Save as view when only the display of a built-in tab changed', async () => {
     const user = userEvent.setup()

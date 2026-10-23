@@ -1144,12 +1144,6 @@ button.msg-source-chip:focus-visible {
 /* Unverified stays marked, and now carries it in the BORDER rather than in a
    fill plus a shouted word: dashed reads as provisional at a glance, and the
    count says it once for the whole row (.msg-source-flag). */
-.msg-source-chip.is-none {
-  border-style: dashed;
-  background: transparent;
-  color: var(--ds-text-muted);
-  font-family: var(--ds-font-sans, inherit);
-}
 .msg-source-chip.is-unverified {
   border-style: dashed;
   border-color: var(--ds-accent-warn-ink);
@@ -1194,9 +1188,25 @@ a.msg-source-chip.is-link:focus-visible {
    badge repeated inside every unverified chip. No longer inside a chip, so it
    owns its own type and spacing. */
 .msg-source-flag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   font-family: var(--ds-font);
   font-size: var(--text-xs);
   font-weight: var(--font-semibold);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--ds-accent-warn-ink);
+}
+.msg-source-flag svg {
+  width: 12px;
+  height: 12px;
+}
+:root[data-look="next"] .msg-source-flag {
+  gap: 6px;
+  text-transform: none;
+  letter-spacing: normal;
+  color: inherit;
 }
 
 .msg-foot-toggles {
@@ -1273,6 +1283,9 @@ a.msg-source-chip.is-link:focus-visible {
   border-style: dashed;
   color: var(--ds-text-muted);
   font-family: var(--ds-font);
+}
+:root[data-look="next"] .msg-source-chip.is-none {
+  background: transparent;
 }
 .msg-sources.is-assumptions {
   display: block;
@@ -1965,6 +1978,9 @@ pre.code-block-wrap code .hljs-deletion {
   opacity: 0.4;
   animation: cloudchat-thinking 1.2s infinite ease-in-out both;
 }
+.msg-thinking-dot:nth-child(1) { animation-delay: -0.32s; }
+.msg-thinking-dot:nth-child(2) { animation-delay: -0.16s; }
+.msg-thinking-dot:nth-child(3) { animation-delay: 0s; }
 .msg-thinking-orb + .msg-thinking-dot { animation-delay: -0.32s; }
 .msg-thinking-orb + .msg-thinking-dot + .msg-thinking-dot { animation-delay: -0.16s; }
 .msg-thinking-orb { display: none; }
@@ -1976,7 +1992,6 @@ html[data-ui-layout="rail"] .cloud-chat-beam.ai-beam { --ai-beam-radius: 26px; }
 html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden])) .cloud-chat-beam.ai-beam {
   --ai-beam-radius: 28px;
 }
-.msg-thinking-dot:nth-child(3) { animation-delay: 0s; }
 @keyframes cloudchat-thinking {
   0%, 80%, 100% { transform: scale(0.7); opacity: 0.35; }
   40%           { transform: scale(1);   opacity: 1;    }

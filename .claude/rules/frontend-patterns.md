@@ -76,7 +76,8 @@ Import
 `FormPage`. Its renderer is exported from the same module as `ProseBlock`:
 a Markdown block inside another archetype (a README in a `DetailPage`
 section body, for instance) goes through `ProseBlock`, never a second
-`Markdown` call or a sanitiser of its own. `SettingsOverview` and `SettingsArea` are for a large settings surface split into
+`Markdown` call or a sanitiser of its own. Home imports `LandingPage` from `patterns/LandingPage` so other
+pages never load its stylesheet. `SettingsOverview` and `SettingsArea` are for a large settings surface split into
 areas. `SettingsOverview` is the front page: what needs attention, setup progress,
 recent changes, and search
 across every area that can answer a question with a link to the right setting

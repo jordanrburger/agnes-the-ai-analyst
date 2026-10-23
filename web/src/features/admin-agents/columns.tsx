@@ -16,6 +16,7 @@ import {
   type SharingLevel,
 } from '../../patterns/sharing'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
+import { glassEnabled } from '../../patterns/glass/glassLooks'
 import { adminAvatarState } from './avatarState'
 import { NEEDS_OWNER_WORD, STATUS_WORDS, type StatusTone } from '../../patterns/statusWords'
 import { statusFromFacts, statusWordsFor } from '../agents-list/model'
@@ -169,9 +170,15 @@ function AgentCell({
     <div className="tw:flex tw:items-center tw:gap-3">
       <AgentAvatar
         seed={row.id}
-        kind={row.is_default ? 'default' : row.owner_state === 'deactivated' ? 'gone' : 'named'}
+        kind={
+          row.is_default
+            ? 'default'
+            : glassEnabled() && row.owner_state === 'deactivated'
+              ? 'gone'
+              : 'named'
+        }
         size={28}
-        state={adminAvatarState(row)}
+        state={glassEnabled() ? adminAvatarState(row) : undefined}
         look={row.avatar}
       />
       <div className="tw:min-w-0">

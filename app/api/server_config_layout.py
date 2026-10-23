@@ -650,6 +650,16 @@ FIELDS: dict[str, _Field] = {
         "healthy before answering, 0 to 120 seconds. Zero means do not "
         "wait.",
     },
+    "data_apps.query_cache_seconds": {
+        "label": "Reuse app query results for",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "How long a result of a query an app made is reused for the same reader while the "
+        "data it read is unchanged, 0 to 3600 seconds. Zero turns reuse off. A change to a "
+        "reader's access can take this long to apply to a reused result.",
+    },
     "certified_queries.check_time": {
         "label": "Certified query check time",
         "area": "knowledge",

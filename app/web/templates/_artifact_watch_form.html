@@ -14,7 +14,7 @@
   carries fields. Laid out as one `.aw-grid`: labels above fields, full-width
   rows for the long ones, one column on a phone.
 #}
-{% set _aw_btn = None if aw_mode == 'channel' else 'sm' %}
+{% set _aw_btn = None if (aw_mode == 'channel' and look_next()) else 'sm' %}
 {% set _aw_default_instruction = "When an artifact I watch changes, read the change, tell me in two sentences what changed and whether it affects me." %}
 <div class="aw-form" data-aw-form data-aw-mode="{{ aw_mode }}">
   {% if aw_mode in ('watch', 'agent') %}

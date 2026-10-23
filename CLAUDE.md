@@ -109,6 +109,8 @@ structure (a type, a guard in CI) before it becomes another rule —
     `tests/test_switches.py` (registry fields), backlog lint F5, review (whether the feature
     is gated) · [`CONTRIBUTING.md`](CONTRIBUTING.md#new-features-ship-behind-a-rollout-switch),
     [`docs/feature-flags.md`](docs/feature-flags.md#lifecycle-of-a-feature-switch).
+20. **Images come only from private registries** — review ·
+    [`container-images.md`](docs/container-images.md).
 
 ## Where the rules for each area live
 

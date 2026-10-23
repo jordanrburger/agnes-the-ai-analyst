@@ -11,6 +11,7 @@ import {
 } from 'react'
 import { AppLink } from './AppLink'
 import { GooPill } from './Segmented'
+import { useLookNext } from './look'
 import { useNarrow } from './useNarrow'
 
 export interface ViewTab {
@@ -205,8 +206,9 @@ function ViewTabsBody({
   compact = false,
   narrow: narrowProp,
 }: ViewTabsProps) {
+  const lookNext = useLookNext()
   const phone = useNarrow()
-  const narrow = narrowProp ?? phone
+  const narrow = narrowProp ?? (lookNext ? phone : false)
   const router = useRouter({ warn: false })
   const boxRef = useRef<HTMLDivElement | null>(null)
   const rulerRef = useRef<HTMLDivElement | null>(null)
@@ -286,7 +288,7 @@ function ViewTabsBody({
                 {mark(activeId === null && place.id === activePlaceId)}
               </DropdownMenu.Item>
             ))}
-            {onNew && (
+            {onNew && lookNext && (
               <>
                 <DropdownMenu.Separator />
                 <DropdownMenu.Item disabled={newDisabled} onSelect={onNew}>
@@ -308,6 +310,12 @@ function ViewTabsBody({
             <Pencil aria-hidden size={14} />
           </Button>
         )}
+        {onNew && !lookNext && (
+          <Button type="button" variant="invisible" size="small" onClick={onNew}>
+            <Plus aria-hidden size={14} />
+            New view
+          </Button>
+        )}
       </nav>
     )
   }
@@ -321,7 +329,7 @@ function ViewTabsBody({
       <div
         ref={boxRef}
         className="view-slices tw:flex tw:min-w-0 tw:flex-1 tw:items-center tw:overflow-hidden"
-        style={fit.full ? { flexBasis: fit.full } : undefined}
+        style={lookNext && fit.full ? { flexBasis: fit.full } : undefined}
         onKeyDown={(event) => {
           if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return
           const links = [...event.currentTarget.querySelectorAll<HTMLElement>('.tab-strip__item')]
@@ -453,7 +461,7 @@ function ViewTabsBody({
             icon={place.icon}
             label={compact ? place.label : undefined}
             hint={place.hint}
-            place
+            place={lookNext}
             onOpen={placeOpener(place)}
           >
             {compact ? null : place.label}

@@ -160,7 +160,7 @@ def build_chat_rows(app: Any, user: dict, curate: bool = False) -> list[dict]:
     )
     brand_short = get_instance_brand_short()
 
-    heads = _message_heads(repo, [s.id for s in own] + [s.id for s in shared_with_me])
+    heads = _message_heads(repo, [s.id for s in own] + [s.id for s in shared_with_me]) if curate else {}
     rows: list[dict] = []
     seen: set[str] = set()
     for s, owned in [(s, True) for s in own] + [(s, False) for s in shared_with_me]:
@@ -199,7 +199,9 @@ def build_chat_rows(app: Any, user: dict, curate: bool = False) -> list[dict]:
                 "shared": shared,
                 "owned": owned,
                 "status": "|".join(status),
-                "search": " ".join([title, agent_label, SURFACE_LABELS.get(s.surface.value, ""), preview]).lower(),
+                "search": " ".join(
+                    [title, agent_label, SURFACE_LABELS.get(s.surface.value, "")] + ([preview] if curate else [])
+                ).lower(),
                 "last_message_preview": preview,
             }
         )

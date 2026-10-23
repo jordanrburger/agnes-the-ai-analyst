@@ -135,7 +135,7 @@ public enum Vocabulary {
     "Ask \(brandShort)"
   }
   public static let searchGroupGoTo = "Go to"
-  public static let searchGroupPages = "Places"
+  public static let searchGroupPages = "Pages"
   public static let searchGroupChats = "Chats"
   public static let searchGroupAgents = "Agents"
   public static let searchGroupArtifacts = "Artifacts"

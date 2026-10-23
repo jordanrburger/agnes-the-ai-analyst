@@ -221,6 +221,78 @@ def lineage_refusal(tokens_repo: Any, token_ids: Iterable[str]) -> ResolutionRea
     return None
 
 
+SESSION_CLAIM = "parent_session"
+_SHA256_HEX_RE = re.compile(r"[0-9a-f]{64}")
+OAUTH_TOKEN_HASH_CLAIM = "parent_oauth_token_hash"
+
+
+def credential_anchor_claims(payload: Mapping[str, Any], token: str | None) -> dict[str, Any]:
+    claims: dict[str, Any] = {}
+    if payload.get("typ") == "session" and payload.get("iat") is not None and payload.get("sub"):
+        claims[SESSION_CLAIM] = {"sub": payload["sub"], "iat": int(payload["iat"]), "exp": payload.get("exp")}
+    elif SESSION_CLAIM in payload:
+        claims[SESSION_CLAIM] = payload[SESSION_CLAIM]
+    if payload.get("scope") == "mcp-oauth" and token:
+        claims[OAUTH_TOKEN_HASH_CLAIM] = hashlib.sha256(token.encode()).hexdigest()
+    elif OAUTH_TOKEN_HASH_CLAIM in payload:
+        claims[OAUTH_TOKEN_HASH_CLAIM] = payload[OAUTH_TOKEN_HASH_CLAIM]
+    return claims
+
+
+def _is_storable_text(value: Any) -> bool:
+    if not isinstance(value, str) or not value or "\x00" in value:
+        return False
+    try:
+        value.encode()
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def _is_epoch_seconds(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _session_anchor_refusal(user: Mapping[str, Any], session: Any) -> ResolutionReason | None:
+    if not isinstance(session, Mapping):
+        return "invalid_token"
+    sub, iat, exp = session.get("sub"), session.get("iat"), session.get("exp")
+    if not _is_storable_text(sub) or not _is_epoch_seconds(iat) or not _is_epoch_seconds(exp):
+        return "invalid_token"
+    try:
+        issued_at = datetime.fromtimestamp(iat, tz=UTC)
+        expires_at = datetime.fromtimestamp(exp, tz=UTC)
+    except (OverflowError, OSError, ValueError):
+        return "invalid_token"
+    if expires_at <= datetime.now(UTC):
+        return "invalid_token"
+    if sub == user.get("id"):
+        session_user: Mapping[str, Any] | None = user
+    else:
+        from src.repositories import users_repo
+
+        session_user = users_repo().get_by_id(sub)
+    if not session_user or not bool(session_user.get("active", True)):
+        return "session_revoked"
+    return "session_revoked" if session_revoked(dict(session_user), issued_at) else None
+
+
+def credential_anchor_refusal(user: Mapping[str, Any], payload: Mapping[str, Any]) -> ResolutionReason | None:
+    if SESSION_CLAIM in payload:
+        refusal = _session_anchor_refusal(user, payload[SESSION_CLAIM])
+        if refusal:
+            return refusal
+    if OAUTH_TOKEN_HASH_CLAIM in payload:
+        from app.auth.mcp_oauth import access_token_hash_is_live
+
+        oauth_token_hash = payload[OAUTH_TOKEN_HASH_CLAIM]
+        if not isinstance(oauth_token_hash, str) or not _SHA256_HEX_RE.fullmatch(oauth_token_hash):
+            return "invalid_token"
+        if not access_token_hash_is_live(oauth_token_hash):
+            return "invalid_token"
+    return None
+
+
 def _stash_payload(request: Request | None, payload: dict) -> None:
     """Stash the verified JWT payload on ``request.state.token_payload`` so
     `agent_id_from_request` can read claims off the request without
@@ -721,6 +793,9 @@ def resolve_token_to_user(
     parent_refusal = lineage_refusal(tokens_repo, (parent_id,)) if parent_id else None
     if parent_refusal:
         return None, parent_refusal
+    anchor_refusal = credential_anchor_refusal(user, payload)
+    if anchor_refusal:
+        return None, anchor_refusal
 
     if pat_is_expired(record):
         return None, "pat_expired"

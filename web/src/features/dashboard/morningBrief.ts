@@ -1,4 +1,5 @@
-import { keepAcronyms, type BriefItem } from '../../patterns'
+import { keepAcronyms } from '../../patterns'
+import type { BriefItem } from '../../patterns/BriefCard'
 import type { ScheduleRow } from '../agent-schedules/types'
 import type { InboxItem } from './api'
 import { NEEDS_ID, WORK_DONE, reportHeadline } from './model'
