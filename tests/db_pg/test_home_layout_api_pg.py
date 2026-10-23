@@ -78,6 +78,16 @@ def test_stale_base_is_refused(ctx):
     assert c.put(url, json={"layout": {"version": 1, "order": ["new"]}}, headers=admin).status_code == 200
 
 
+def test_stale_base_after_reset_is_refused(ctx):
+    c, admin, _b = ctx
+    url = "/api/me/home/layout"
+    base = c.put(url, json={"layout": {"version": 1, "order": ["needs"]}}, headers=admin).json()["updated_at"]
+    assert c.delete(url, headers=admin).status_code == 204
+    stale = c.put(url, json={"layout": {"version": 1, "order": ["tasks"]}, "if_updated_at": base}, headers=admin)
+    assert stale.status_code == 409 and stale.json()["detail"]["error"] == "layout_conflict"
+    assert c.get(url, headers=admin).json()["layout"] is None
+
+
 def test_agent_credentials_are_refused(ctx):
     c, admin, _b = ctx
     from app.auth.dependencies import get_current_user

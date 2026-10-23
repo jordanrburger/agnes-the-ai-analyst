@@ -15,8 +15,8 @@
   while it stays private, script-free, owned by the person who pinned it and holds only
   the pinned statement (`src/artifacts/owner_only_data.py`); anything else brings the
   normal rules back. Each person can hold 20 live chat-pin artifacts, pinning is rate
-  limited, and removing such a pin moves its artifact to the bin.
+  limited, and removing such a pin moves its artifact to the bin (Undo brings it back).
 - **Your Home arrangement follows your account.** `GET`, `PUT` and `DELETE
   /api/me/home/layout` store it on the server (409 for a save based on an older copy,
-  person credentials only); Home shows this browser's copy at once, then picks up a
+  including one made before a reset; person credentials only); Home shows this browser's copy at once, then picks up a
   newer one. New table `home_layouts` (migration `0385_home_layout`, Postgres only).

@@ -25,19 +25,18 @@ class HomeLayoutsPgRepository:
         self, user_id: str, layout: dict[str, Any], *, if_updated_at: datetime | None = None, guarded: bool = False
     ) -> dict[str, Any] | None:
         params = {"u": user_id, "l": json.dumps(layout), "now": datetime.now(UTC), "base": if_updated_at}
-        if not guarded:
-            conflict = "DO UPDATE SET layout = EXCLUDED.layout, updated_at = EXCLUDED.updated_at"
-        elif if_updated_at is None:
-            conflict = "DO NOTHING"
+        if guarded and if_updated_at is not None:
+            sql = """UPDATE home_layouts SET layout = CAST(:l AS JSONB), updated_at = :now
+                     WHERE user_id = :u AND updated_at <= :base
+                     RETURNING layout, updated_at"""
         else:
             conflict = (
-                "DO UPDATE SET layout = EXCLUDED.layout, updated_at = EXCLUDED.updated_at "
-                "WHERE home_layouts.updated_at <= :base"
+                "DO NOTHING" if guarded else "DO UPDATE SET layout = EXCLUDED.layout, updated_at = EXCLUDED.updated_at"
             )
-        sql = f"""INSERT INTO home_layouts (user_id, layout, updated_at)
-                  VALUES (:u, CAST(:l AS JSONB), :now)
-                  ON CONFLICT (user_id) {conflict}
-                  RETURNING layout, updated_at"""
+            sql = f"""INSERT INTO home_layouts (user_id, layout, updated_at)
+                      VALUES (:u, CAST(:l AS JSONB), :now)
+                      ON CONFLICT (user_id) {conflict}
+                      RETURNING layout, updated_at"""
         with self._engine.begin() as conn:
             row = conn.execute(sa.text(sql), params).mappings().first()
         return None if row is None else {"layout": row["layout"], "updated_at": row["updated_at"]}
