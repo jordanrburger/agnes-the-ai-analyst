@@ -10,12 +10,11 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
-from app.artifacts.edit_entry import EDIT_PROMPT_TEMPLATE
 from fastapi import APIRouter, FastAPI
 from fastapi.templating import Jinja2Templates
 from fastapi.testclient import TestClient
 
+from app.artifacts.edit_entry import EDIT_PROMPT_TEMPLATE
 from app.branding import DEFAULT_BRAND_PATH, _load_cached, brand_spa_tokens_css
 from app.web import spa
 from app.web.spa import (
