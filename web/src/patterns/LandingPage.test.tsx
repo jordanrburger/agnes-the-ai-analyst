@@ -202,7 +202,7 @@ describe('MetricTile anatomy', () => {
         problem={{ text: 'Couldn’t refresh', action: <button type="button">Retry</button> }}
       />,
     )
-    expect(screen.getByText('8.0% vs previous, better than before')).toBeInTheDocument()
+    expect(screen.getByText(/better than before/)).toHaveTextContent(/8\.0% vs previous/)
     expect(screen.getByText('+8.0%')).toHaveAttribute('aria-hidden', 'true')
     expect(screen.getByText('Couldn’t refresh')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
@@ -223,7 +223,7 @@ describe('MetricTile card', () => {
     )
     expect(screen.getByRole('link', { name: 'Revenue' })).toHaveAttribute('href', '/artifacts/a1')
     expect(screen.queryByRole('button', { name: /actions/ })).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Remove Revenue from Home' }))
+    fireEvent.click(screen.getByRole('button', { name: /remove revenue/i }))
     expect(onRemove).toHaveBeenCalledOnce()
   })
 
@@ -239,6 +239,6 @@ describe('MetricTile card', () => {
     )
     expect(screen.getByText('Couldn’t load')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Ask why/ })).toBeNull()
-    expect(screen.getByRole('button', { name: 'Remove Win rate from Home' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /remove win rate/i })).toBeInTheDocument()
   })
 })

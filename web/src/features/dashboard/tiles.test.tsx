@@ -56,14 +56,10 @@ describe('Add a number', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Add a number' }))
     expect(await screen.findByText('€1,200')).toBeInTheDocument()
     expect(await screen.findByText('87')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Revenue MTD, on Home' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    )
-    expect(screen.getByRole('button', { name: 'Open receivables, pin to Home' })).toHaveAttribute(
-      'aria-pressed',
-      'false',
-    )
+    expect(screen.getByRole('button', { name: /^Revenue MTD/, pressed: true })).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: /^Open receivables/, pressed: false }),
+    ).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Finance pulse' })).toBeInTheDocument()
   })
 
@@ -91,7 +87,9 @@ describe('Add a number', () => {
     ])
     renderTiles(vi.fn(), api)
     await userEvent.click(await screen.findByRole('button', { name: /^Add a number/ }))
-    await userEvent.click(await screen.findByRole('button', { name: 'Revenue MTD, on Home' }))
+    await userEvent.click(
+      await screen.findByRole('button', { name: /^Revenue MTD/, pressed: true }),
+    )
     expect(api.unpin).toHaveBeenCalledWith('pin-1')
   })
 
@@ -100,11 +98,11 @@ describe('Add a number', () => {
     renderTiles(vi.fn(), api)
     await userEvent.click(await screen.findByRole('button', { name: 'Add a number' }))
     await userEvent.click(
-      await screen.findByRole('button', { name: 'Open receivables, pin to Home' }),
+      await screen.findByRole('button', { name: /^Open receivables/, pressed: false }),
     )
     expect(api.pin).toHaveBeenCalledWith('a1', 'open_receivables')
     expect(screen.getByRole('dialog')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Done' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /done/i })).toBeInTheDocument()
   })
 })
 
@@ -120,9 +118,9 @@ describe('Your numbers at the pin limit', () => {
       available: true,
     }))
     renderTiles(vi.fn(), client(pins))
-    await userEvent.click(await screen.findByRole('button', { name: 'Edit numbers' }))
-    expect(await screen.findByRole('button', { name: 'Revenue MTD, on Home' })).toBeEnabled()
-    expect(screen.getByRole('button', { name: 'Open receivables, pin to Home' })).toBeDisabled()
+    await userEvent.click(await screen.findByRole('button', { name: /edit numbers/i }))
+    expect(await screen.findByRole('button', { name: /^Revenue MTD/, pressed: true })).toBeEnabled()
+    expect(screen.getByRole('button', { name: /^Open receivables/, pressed: false })).toBeDisabled()
   })
 })
 

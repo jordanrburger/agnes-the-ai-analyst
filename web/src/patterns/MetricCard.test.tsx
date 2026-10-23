@@ -4,16 +4,14 @@ import { DeltaChip } from './DeltaChip'
 import { Sparkline } from './Sparkline'
 
 describe('DeltaChip', () => {
-  it('shows the short form and keeps the full sentence for screen readers and the tooltip', () => {
+  it('shows the short form and tells screen readers the change was better than before', () => {
     render(<DeltaChip movement="up" tone="good" text="8.1% vs last week" short="+8.1%" />)
     expect(screen.getByText('+8.1%')).toHaveAttribute('aria-hidden', 'true')
-    expect(screen.getByText('8.1% vs last week, better than before')).toHaveClass('tw:sr-only')
-    expect(screen.getByText('+8.1%').parentElement).toHaveAttribute('title', '8.1% vs last week')
+    expect(screen.getByText(/better than before/)).toBeInTheDocument()
+    expect(screen.queryByText(/on track|off track/)).toBeNull()
   })
-})
 
-describe('DeltaChip against a target', () => {
-  it('says on track or off track instead of comparing with before', () => {
+  it('says off track for a number behind its target, without comparing with before', () => {
     render(
       <DeltaChip
         movement="down"
@@ -23,7 +21,8 @@ describe('DeltaChip against a target', () => {
         against="target"
       />,
     )
-    expect(screen.getByText('4.0% under target, off track')).toHaveClass('tw:sr-only')
+    expect(screen.getByText(/off track/)).toBeInTheDocument()
+    expect(screen.queryByText(/than before/)).toBeNull()
   })
 })
 

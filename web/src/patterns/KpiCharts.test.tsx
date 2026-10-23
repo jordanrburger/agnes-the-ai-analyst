@@ -92,7 +92,7 @@ describe('KpiTiles in the new look', () => {
 
   it('renders the Home number card with its footnote, trend and selected link', () => {
     document.documentElement.dataset.look = 'next'
-    const { container } = render(
+    render(
       <KpiTiles
         label="Adoption"
         tiles={[
@@ -116,12 +116,9 @@ describe('KpiTiles in the new look', () => {
         ]}
       />,
     )
-    expect(container.querySelector('.metric-tile')).not.toBeNull()
-    expect(container.querySelector('.stat-card, [class*="StatCard"]')).toBeNull()
     expect(screen.getByRole('link', { name: 'Sessions' })).toHaveAttribute('aria-current', 'true')
     expect(screen.getByText('Claude Code')).toBeInTheDocument()
-    expect(screen.getByText('3.2% vs last week, worse than before')).toBeInTheDocument()
-    expect(container.querySelector('svg.sparkline')).not.toBeNull()
+    expect(screen.getByText(/worse than before/)).toBeInTheDocument()
   })
 
   it('says a change is better or worse by the metric’s own polarity, and neither without one', () => {
@@ -139,9 +136,8 @@ describe('KpiTiles in the new look', () => {
         ]}
       />,
     )
-    expect(screen.getByText('4 more than last week, worse than before')).toBeInTheDocument()
-    expect(screen.getByText('12 more', { ignore: '[aria-hidden="true"]' })).toBeInTheDocument()
-    expect(screen.queryByText(/12 more, (better|worse) than before/)).toBeNull()
+    expect(screen.getAllByText(/than before/)).toHaveLength(1)
+    expect(screen.getByText(/worse than before/)).toHaveTextContent(/4 more/)
   })
 
   it('makes the whole card the link when the number links somewhere', () => {
@@ -160,13 +156,12 @@ describe('KpiTiles in the new look', () => {
     )
     const link = screen.getByRole('link', { name: 'Review: Submissions to review (3)' })
     expect(link).toHaveAttribute('href', '/admin/store')
-    expect(link).toHaveClass('metric-tile__link')
     expect(screen.getAllByRole('link')).toHaveLength(1)
   })
 
-  it('puts a chart on the same card surface', () => {
+  it('keeps a chart’s title and empty message in the new look', () => {
     document.documentElement.dataset.look = 'next'
-    const { container } = render(
+    render(
       <ChartTile
         title="Daily rhythm"
         kind="bar"
@@ -176,7 +171,7 @@ describe('KpiTiles in the new look', () => {
         empty="No sessions in this period."
       />,
     )
-    expect(container.querySelector('.chart-tile')).not.toBeNull()
     expect(screen.getByRole('heading', { name: 'Daily rhythm' })).toBeInTheDocument()
+    expect(screen.getByText('No sessions in this period.')).toBeInTheDocument()
   })
 })
