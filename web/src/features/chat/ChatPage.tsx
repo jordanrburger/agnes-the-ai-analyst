@@ -379,7 +379,9 @@ export const ChatPage = ({
   }, [lifecycle, queryClient, topicView])
   const showLanding =
     embeddedAgent === null &&
-    !session.state.items.some((item) => item.kind === 'message' && item.message.role === 'user') &&
+    !session.state.items.some(
+      (item) => item.kind === 'notice' || (item.kind === 'message' && item.message.role === 'user'),
+    ) &&
     !session.topNotice &&
     !session.state.turnInFlight
 
