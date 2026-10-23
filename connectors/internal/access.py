@@ -1454,10 +1454,6 @@ def execute_internal_query(
 ) -> tuple[list[str], list[tuple], bool]:
     """Run a SELECT against per-request-scoped internal views.
 
-    ``unscoped_tables`` names the tables read without the row filter; left out,
-    that is every table for an admin and none otherwise. A statement that names
-    any other table runs with the non-admin guards.
-
     ``timeout_s`` arms the same wall-clock deadline the analytics path uses
     (:func:`src.query_deadline.arm_query_deadline`) on this statement's own
     cursor: past it the statement raises ``duckdb.InterruptException``.
