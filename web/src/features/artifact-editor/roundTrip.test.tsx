@@ -8,6 +8,7 @@ import {
   verifyRoundTrip,
   writesBackSame,
 } from './document'
+import { blockRows, changesOf, codeHunks, compile, segments, splitBlocks } from './compare'
 import { editorExtensions } from './extensions'
 import { detectMode, withMode } from './frontMatter'
 import { locateQuote } from './highlight'
@@ -106,5 +107,60 @@ describe('the document mode in the header', () => {
   it.each(MODES)('$name', ({ input, to, output }) => {
     expect(withMode(input, to)).toBe(output)
     if (output !== null) expect(detectMode(output)).toBe(to)
+  })
+})
+
+describe('comparing my text with a newer version', () => {
+  const mine = '# Plan\n\nIntro\n\n- one\n- two\n\nTail mine\n'
+  const theirs = '# Plan\n\nIntro changed\n\n- one\n- two\n\nTail theirs\n\nExtra\n'
+
+  it('rebuilds my text when nothing is taken and theirs when everything is', () => {
+    const list = segments(mine, theirs)
+    if (!list) throw new Error('no segments')
+    const changes = changesOf(list)
+    expect(changes.length).toBe(2)
+    expect(compile(list, new Set())).toBe(mine)
+    expect(compile(list, new Set(changes.map((change) => change.id)))).toBe(theirs)
+  })
+
+  it('takes only the chosen changes', () => {
+    const list = segments(mine, theirs)
+    if (!list) throw new Error('no segments')
+    const [first] = changesOf(list)
+    const mixed = compile(list, new Set([first?.id ?? -1]))
+    expect(mixed).toContain('Intro changed')
+    expect(mixed).toContain('Tail mine')
+    expect(mixed).not.toContain('Tail theirs')
+  })
+
+  it('lists the changed lines in a unified diff', () => {
+    const hunks = codeHunks(mine, theirs)
+    const lines = (hunks ?? []).flatMap((hunk) => hunk.lines)
+    expect(lines).toContainEqual({ kind: 'removed', text: 'Intro' })
+    expect(lines).toContainEqual({ kind: 'added', text: 'Intro changed' })
+  })
+
+  it('marks blocks that only one side has', () => {
+    const rows = blockRows(splitBlocks(mine), splitBlocks(theirs))
+    expect(rows?.filter((row) => row.kind === 'mine').flatMap((row) => row.blocks)).toContain(
+      'Tail mine',
+    )
+    expect(rows?.filter((row) => row.kind === 'theirs').flatMap((row) => row.blocks)).toEqual(
+      expect.arrayContaining(['Tail theirs', 'Extra']),
+    )
+    expect(rows?.some((row) => row.kind === 'same')).toBe(true)
+  })
+})
+
+describe('headers the server would not read as slides', () => {
+  it('treats anchors, aliases and oversized headers as a plain document', () => {
+    const slides = '---\nagnes:\n  mode: slides\n---\n\n'
+    expect(detectMode(slides)).toBe('slides')
+    expect(detectMode('---\nbase: &b {x: 1}\nagnes:\n  mode: slides\n---\n\n')).toBe('document')
+    expect(detectMode('---\nagnes: {mode: slides, k: *b}\n---\n\n')).toBe('document')
+    expect(detectMode('---\ntitle: "a *b"\nagnes:\n  mode: slides\n---\n\n')).toBe('slides')
+    const padded = `---\nagnes:\n  mode: slides\npad: ${'x'.repeat(5000)}\n---\n\n`
+    expect(detectMode(padded)).toBe('document')
+    expect(withMode(padded, 'slides')).toBeNull()
   })
 })

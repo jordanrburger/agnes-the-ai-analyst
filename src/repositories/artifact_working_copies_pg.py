@@ -7,6 +7,7 @@ from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import IntegrityError
 
 _COLUMNS = (
     "id, owner_user_id, artifact_id, title, markdown, mode, revision, base_version, "
@@ -38,6 +39,18 @@ class ArtifactWorkingCopiesPgRepository:
                 if held:
                     conn.execute(sa.text("SELECT pg_advisory_unlock(hashtextextended(:k, 0))"), key)
                     conn.commit()
+
+    @contextmanager
+    def owner_lock(self, owner_user_id: str) -> Iterator[None]:
+        key = {"k": f"artifact-working-copy-owner:{owner_user_id}"}
+        with self._engine.connect() as conn:
+            conn.execute(sa.text("SELECT pg_advisory_lock(hashtextextended(:k, 0))"), key)
+            conn.commit()
+            try:
+                yield
+            finally:
+                conn.execute(sa.text("SELECT pg_advisory_unlock(hashtextextended(:k, 0))"), key)
+                conn.commit()
 
     def create(
         self,
@@ -88,6 +101,43 @@ class ArtifactWorkingCopiesPgRepository:
                 .first()
             )
         return dict(row) if row else None
+
+    def get_meta(self, working_copy_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(f"SELECT {_LIST_COLUMNS} FROM artifact_working_copies WHERE id = :id"),
+                    {"id": working_copy_id},
+                )
+                .mappings()
+                .first()
+            )
+        return dict(row) if row else None
+
+    def list_unlinked(self, owner_user_id: str) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        f"SELECT {_LIST_COLUMNS} FROM artifact_working_copies "
+                        "WHERE owner_user_id = :owner AND artifact_id IS NULL"
+                    ),
+                    {"owner": owner_user_id},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
+
+    def count_for_owner(self, owner_user_id: str) -> int:
+        with self._engine.connect() as conn:
+            return int(
+                conn.execute(
+                    sa.text("SELECT count(*) FROM artifact_working_copies WHERE owner_user_id = :owner"),
+                    {"owner": owner_user_id},
+                ).scalar()
+                or 0
+            )
 
     def get_for_artifact(self, artifact_id: str, owner_user_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
@@ -145,13 +195,55 @@ class ArtifactWorkingCopiesPgRepository:
                            SET title = :title, markdown = :markdown, mode = :mode,
                                revision = revision + 1, updated_at = CURRENT_TIMESTAMP
                          WHERE id = :id AND owner_user_id = :owner AND revision = :expected
-                        RETURNING {_COLUMNS}
+                        RETURNING {_LIST_COLUMNS}
                         """
                     ),
                     {
                         "id": working_copy_id,
                         "owner": owner_user_id,
                         "expected": expected_revision,
+                        "title": title,
+                        "markdown": markdown,
+                        "mode": mode,
+                    },
+                )
+                .mappings()
+                .first()
+            )
+        return dict(row) if row else None
+
+    def rebase_if_revision(
+        self,
+        working_copy_id: str,
+        owner_user_id: str,
+        *,
+        expected_revision: int,
+        base_version: int,
+        title: str | None = None,
+        markdown: str | None = None,
+        mode: str | None = None,
+    ) -> dict[str, Any] | None:
+        with self._engine.begin() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        f"""
+                        UPDATE artifact_working_copies
+                           SET base_version = :base,
+                               title = COALESCE(:title, title),
+                               markdown = COALESCE(:markdown, markdown),
+                               mode = COALESCE(:mode, mode),
+                               revision = revision + 1,
+                               updated_at = CURRENT_TIMESTAMP
+                         WHERE id = :id AND owner_user_id = :owner AND revision = :expected
+                        RETURNING {_LIST_COLUMNS}
+                        """
+                    ),
+                    {
+                        "id": working_copy_id,
+                        "owner": owner_user_id,
+                        "expected": expected_revision,
+                        "base": base_version,
                         "title": title,
                         "markdown": markdown,
                         "mode": mode,
@@ -171,6 +263,14 @@ class ArtifactWorkingCopiesPgRepository:
         version: int,
         artifact_id: str,
     ) -> dict[str, Any] | None:
+        try:
+            return self._record_publish(working_copy_id, owner_user_id, revision, version, artifact_id)
+        except IntegrityError:
+            return None
+
+    def _record_publish(
+        self, working_copy_id: str, owner_user_id: str, revision: int, version: int, artifact_id: str
+    ) -> dict[str, Any] | None:
         with self._engine.begin() as conn:
             row = (
                 conn.execute(
@@ -178,7 +278,7 @@ class ArtifactWorkingCopiesPgRepository:
                         f"""
                         UPDATE artifact_working_copies
                            SET artifact_id = COALESCE(artifact_id, :aid),
-                               base_version = :version,
+                               base_version = GREATEST(COALESCE(base_version, 0), :version),
                                published_revision = :revision,
                                published_version = :version
                          WHERE id = :id AND owner_user_id = :owner

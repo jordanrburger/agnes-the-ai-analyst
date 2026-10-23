@@ -36,6 +36,16 @@ function parts(frontMatter: string) {
 }
 
 const AGNES_KEY = /^agnes[ \t]*:/
+const SERVER_HEADER_LIMIT = 4096
+const QUOTED = /"(?:[^"\\\n]|\\.)*"|'(?:[^'\n]|'')*'/g
+const ANCHOR_OR_ALIAS = /(?:^[ \t]*(?:-[ \t]+)*|:[ \t]+|[,[{][ \t]*)[&*][^\s,\]}]/
+
+function readsAsPlainMapping(lines: string[]): boolean {
+  if (lines.join('\n').length > SERVER_HEADER_LIMIT) return false
+  return !lines.some((line) =>
+    ANCHOR_OR_ALIAS.test(line.replace(QUOTED, '""').replace(/(?:^|[ \t])#.*$/, '')),
+  )
+}
 
 function agnesRest(line: string): string {
   return line
@@ -107,6 +117,7 @@ export function detectMode(frontMatter: string): EditorMode {
   const found = parts(frontMatter)
   if (!found) return 'document'
   const { lines } = found
+  if (!readsAsPlainMapping(lines)) return 'document'
   const at = lines.findIndex((line) => AGNES_KEY.test(line))
   if (at < 0) return 'document'
   const rest = agnesRest(lines[at] ?? '')
@@ -123,6 +134,7 @@ export function detectMode(frontMatter: string): EditorMode {
 function understood(frontMatter: string): boolean {
   const found = parts(frontMatter)
   if (!found) return true
+  if (!readsAsPlainMapping(found.lines)) return false
   const at = found.lines.findIndex((line) => AGNES_KEY.test(line))
   if (at < 0) return true
   const rest = agnesRest(found.lines[at] ?? '')

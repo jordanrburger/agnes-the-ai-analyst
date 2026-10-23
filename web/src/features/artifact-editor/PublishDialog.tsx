@@ -1,6 +1,6 @@
 import { Button, FormGroup, Label } from '@keboola/design'
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type MutableRefObject } from 'react'
 import { Note } from '../../patterns'
 import { DialogShell } from '../../patterns/DialogShell'
 import {
@@ -20,6 +20,13 @@ function parseKeywords(text: string): string[] {
     .filter(Boolean)
 }
 
+export interface PublishMemo {
+  summary: string
+  keywords: string
+  summaryTouched: boolean
+  keywordsTouched: boolean
+}
+
 export interface PublishTarget {
   id: string
   artifactId: string | null
@@ -31,20 +38,24 @@ export interface PublishTarget {
 export function PublishDialog({
   api,
   target,
+  memo,
   onPublished,
   onKeepEditing,
+  onBehind,
   onClose,
 }: {
   api: EditorApi
   target: PublishTarget
+  memo: MutableRefObject<PublishMemo>
   onPublished: (result: Published) => void
   onKeepEditing: () => void
+  onBehind: (baseDeleted: boolean) => void
   onClose: () => void
 }) {
-  const [summary, setSummary] = useState('')
-  const [keywords, setKeywords] = useState('')
-  const [summaryTouched, setSummaryTouched] = useState(false)
-  const [keywordsTouched, setKeywordsTouched] = useState(false)
+  const [summary, setSummary] = useState(memo.current.summary)
+  const [keywords, setKeywords] = useState(memo.current.keywords)
+  const [summaryTouched, setSummaryTouched] = useState(memo.current.summaryTouched)
+  const [keywordsTouched, setKeywordsTouched] = useState(memo.current.keywordsTouched)
   const [done, setDone] = useState<Published | null>(null)
   const { artifactId, baseVersion } = target
 
@@ -77,6 +88,9 @@ export function PublishDialog({
       setDone(result)
       onPublished(result)
     },
+    onError: (error) => {
+      if (errorCode(error) === 'base_not_head') onBehind(errorBody(error).base_deleted === true)
+    },
     meta: { errorShownInline: true },
   })
 
@@ -108,7 +122,6 @@ export function PublishDialog({
   }
 
   const code = publish.isError ? errorCode(publish.error) : ''
-  const body = publish.isError ? errorBody(publish.error) : {}
   const open = comments.data?.data ?? []
   const already = target.publishedRevision === target.revision
   const error =
@@ -150,31 +163,16 @@ export function PublishDialog({
         </>
       }
     >
-      {code === 'base_not_head' && artifactId && (
-        <Note
-          tone="warn"
-          heading="A newer version exists"
-          actions={[
-            {
-              label: 'Open the newer version',
-              href: `/artifacts/${encodeURIComponent(artifactId)}`,
-              target: '_blank',
-            },
-          ]}
-        >
-          {body.head_version
-            ? `Version ${body.head_version} was published while you were editing. `
-            : ''}
-          Open it side by side. Your working copy is kept.
-        </Note>
-      )}
       {code === 'finalized' && (
         <Note tone="warn" heading="This artifact is final">
           Reopen it as a draft on the artifact page, then publish again.
         </Note>
       )}
       {code === 'publish_in_progress' && (
-        <Note tone="neutral">The last publish is still finishing. Try again in a few seconds.</Note>
+        <Note tone="neutral">
+          The last publish is still finishing. Try again in a few seconds, or change the text a
+          little, which lets you publish it again.
+        </Note>
       )}
       {already && (
         <Note tone="neutral">Already published. Make a change to publish a new version.</Note>
@@ -196,6 +194,7 @@ export function PublishDialog({
           onValueChange={(next) => {
             setSummary(next)
             setSummaryTouched(true)
+            memo.current = { ...memo.current, summary: next, summaryTouched: true }
           }}
         />
       </FormGroup>
@@ -208,6 +207,7 @@ export function PublishDialog({
           onValueChange={(next) => {
             setKeywords(next)
             setKeywordsTouched(true)
+            memo.current = { ...memo.current, keywords: next, keywordsTouched: true }
           }}
         />
       </FormGroup>

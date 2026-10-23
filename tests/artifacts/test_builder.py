@@ -564,3 +564,24 @@ def test_slides_front_matter_accepts_flow_style_and_ignores_unrelated_mode_keys(
         "---\n- agnes\n---\n# A\n",
     ):
         assert _pages(build_from_markdown(text, slides=True).html) == 0
+
+
+def test_slides_front_matter_that_would_blow_the_yaml_parser_is_not_slides():
+    deep = "[" * 5000 + "]" * 5000
+    within_cap = "[" * 2000 + "]" * 2000
+    for text in (
+        f"---\nagnes: {deep}\n---\n# A\n",
+        f"---\nagnes: {within_cap}\n---\n# A\n",
+        "---\nagnes:\n  mode: slides\n  pad: " + "x" * 5000 + "\n---\n# A\n",
+    ):
+        built = build_from_markdown(text, slides=True)
+        assert _pages(built.html) == 0
+
+
+def test_slides_front_matter_with_anchors_aliases_or_merge_keys_is_not_slides():
+    bomb = "a0: &a0 {x: 1}\n" + "".join(f"a{i}: &a{i} {{<<: *a{i - 1}, k{i}: *a{i - 1}}}\n" for i in range(1, 20))
+    for extra in (bomb, "base: &b {mode: slides}\nagnes:\n  <<: *b\n"):
+        text = f"---\nagnes:\n  mode: slides\n{extra}---\n# A\n\n---\n\n# B\n"
+        assert _pages(build_from_markdown(text, slides=True).html) == 0
+    plain = "---\nagnes: {mode: slides}\n---\n# A\n\n---\n\n# B\n"
+    assert author_slide_count(build_from_markdown(plain, slides=True).html) == 2

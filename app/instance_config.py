@@ -3433,6 +3433,8 @@ _ARTIFACTS_LIMIT_DEFAULTS: dict[str, int] = {
     "max_concurrent_streams": 32,
     "max_exports_per_hour": 20,
     "diff_max_bytes": 2097152,
+    "max_working_copies_per_user": 100,
+    "max_working_copy_bytes": 31457280,
     # Live data (wave 2, spec §2.4). `max_rows_per_query` is the instance
     # default a query's own `max_rows` is clamped to; the hard ceiling no
     # setting can raise lives in `src/artifacts/queries.py`.

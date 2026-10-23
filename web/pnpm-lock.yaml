@@ -60,6 +60,9 @@ importers:
       '@tiptap/starter-kit':
         specifier: 3.32.0
         version: 3.32.0
+      diff:
+        specifier: 9.0.0
+        version: 9.0.0
       openapi-fetch:
         specifier: 0.17.0
         version: 0.17.0
