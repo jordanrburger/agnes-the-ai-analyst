@@ -973,8 +973,8 @@ the Postgres side-car) while logged in with `DOCKERHUB_USER`/`DOCKERHUB_TOKEN`,
 as `ci.yml`'s `docker-build` does, because the runner nodes share public IPs
 and anonymous pulls are rate-limited per IP. `build-and-push` always runs on
 `ubuntu-latest`: it pushes a ~1.4 GiB image to GHCR on every branch push, and
-from the cluster that upload is billed as internet egress (~$24 a day), more than
-the GitHub-hosted minutes it uses. `macos-app` stays on `macos-15`,
+from the cluster that upload is billed as internet egress (~$45–50 a day), about
+twice the GitHub-hosted minutes it uses (~$26 a day). `macos-app` stays on `macos-15`,
 and `rollback.yml` stays on `ubuntu-latest` so the path that restores
 `:stable` does not depend on the runner cluster being up. Unsetting the
 variable moves every job back to GitHub-hosted runners.
