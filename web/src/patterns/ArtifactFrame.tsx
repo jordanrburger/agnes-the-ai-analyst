@@ -15,6 +15,7 @@ export interface ArtifactFrameProps {
   openHref?: string | null
   note?: ReactNode
   className?: string
+  bare?: boolean
   style?: CSSProperties
   onState?: (state: ArtifactFrameState) => void
 }
@@ -29,6 +30,7 @@ export function ArtifactFrame({
   openHref,
   note,
   className,
+  bare = false,
   style,
   onState,
 }: ArtifactFrameProps) {
@@ -87,6 +89,7 @@ export function ArtifactFrame({
     <div
       className={['artifact-frame', className].filter(Boolean).join(' ')}
       data-state={state}
+      data-bare={bare ? '' : undefined}
       style={style}
     >
       {src && !stopped && (

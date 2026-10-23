@@ -171,9 +171,7 @@ export function ViewerPage<T>({
               </IconButton>
             </span>
           )}
-          {head.primaryAction && (
-            <span className="viewer-page__wide viewer-page__primary">{head.primaryAction}</span>
-          )}
+          {head.primaryAction && <span className="viewer-page__primary">{head.primaryAction}</span>}
           {head.menu && head.menu.length > 0 && (
             <OverflowMenu label={head.menuLabel ?? 'More actions'} items={head.menu} />
           )}

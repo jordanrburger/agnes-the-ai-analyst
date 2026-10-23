@@ -1,7 +1,6 @@
 import { Badge, Button, DropdownMenu, Tooltip, TooltipProvider } from '@keboola/design'
 import { ChevronDown, Sparkles } from '@keboola/design/icons'
-import { AppLink, KindTile, StatusMark, type OverflowMenuItem } from '../../patterns'
-import { formatTimestamp } from '../../patterns/timeFormat'
+import { AppLink, KindTile, relativeAgo, StatusMark, type OverflowMenuItem } from '../../patterns'
 import type { ArtifactView, VersionRow, ViewerContext } from './api'
 
 export function at(level: string | undefined, required: 'contribute' | 'manage' | 'owner') {
@@ -10,7 +9,7 @@ export function at(level: string | undefined, required: 'contribute' | 'manage' 
 }
 
 export function Marks({ artifact }: { artifact: ArtifactView }) {
-  if (artifact.status === 'trashed') return <StatusMark tone="unavailable" label="In trash" />
+  if (artifact.status === 'trashed') return <StatusMark tone="unavailable" />
   const live = (artifact.data_mode ?? 'none') !== 'none'
   return (
     <>
@@ -55,7 +54,6 @@ export function VersionChip({
         <Button
           type="button"
           variant="secondary"
-          size="small"
           aria-label={`Version ${showing}${showing === head ? ', the current version' : ''}. Pick another version`}
         >
           {fresh && showing === head && (
@@ -69,16 +67,14 @@ export function VersionChip({
       <DropdownMenu.Content align="start">
         {sorted.map((v) => (
           <DropdownMenu.Item key={v.number} onSelect={() => onPick(v.number)}>
-            <span className="tw:flex tw:flex-col">
-              <span className="tw:font-medium">
-                v{v.number}
-                {v.number === head ? ' · current version' : ''}
-                {v.number === showing ? ' · showing' : ''}
-              </span>
-              <span className="tw:text-sm tw:text-muted-foreground">
-                {[v.note?.trim(), v.author_name, versionWhen(v)].filter(Boolean).join(' · ')}
-              </span>
-            </span>
+            {[
+              `v${v.number}${v.number === head ? ' (current)' : ''}`,
+              v.note?.trim(),
+              v.author_name,
+              versionWhen(v),
+            ]
+              .filter(Boolean)
+              .join(' · ')}
           </DropdownMenu.Item>
         ))}
       </DropdownMenu.Content>
@@ -88,7 +84,7 @@ export function VersionChip({
 
 export function versionWhen(v: VersionRow): string {
   const iso = v.finalized_at ?? v.reserved_at ?? null
-  return iso ? formatTimestamp(String(iso), { mode: 'relative' }) : ''
+  return iso ? relativeAgo(String(iso)) : ''
 }
 
 export function AskButton({ href }: { href: string }) {

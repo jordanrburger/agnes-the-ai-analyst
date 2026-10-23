@@ -4,8 +4,6 @@ import type { AccessRequest } from './api'
 
 export interface BannerInput {
   trashed: boolean
-  canRestore: boolean
-  canPurge: boolean
   showing: number | null
   head: number | null
   showingNote?: string | null
@@ -27,9 +25,7 @@ export function Banners(input: BannerInput) {
   if (input.trashed) {
     return (
       <Note tone="danger" heading="In trash">
-        Readers can’t open it at its link.
-        {input.canRestore ? ' Restore brings it back.' : ''}
-        {input.canPurge ? ' Purge permanently is in ⋯.' : ''}
+        Readers can’t open it at its link until it’s restored.
       </Note>
     )
   }
@@ -65,7 +61,7 @@ export function Banners(input: BannerInput) {
       detail: lines,
       action,
       onDismiss: input.onDismissChanges,
-      dismissLabel: 'Got it',
+      dismissLabel: 'Not now',
     })
   }
   if (items.length === 0) return null

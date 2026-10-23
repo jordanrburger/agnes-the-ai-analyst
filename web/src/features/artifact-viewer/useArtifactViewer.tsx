@@ -1,9 +1,10 @@
 import { Button, copyToClipboard } from '@keboola/design'
+import { MessageSquare } from '@keboola/design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
-import { ArtifactFrame, type ViewerPageProps, type ViewerPanel } from '../../patterns'
+import { ArtifactFrame, StateView, type ViewerPageProps, type ViewerPanel } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { embedSrc } from '../artifact-reading/ArtifactReading'
 import { baseline, readSeen, whatChanged, writeSeen, type Seen } from '../artifact-reading/model'
@@ -11,6 +12,7 @@ import { WatchChannelDialog } from '../artifacts-filters/WatchChannelDialog'
 import { ShareDialog } from '../share-dialog/ShareDialog'
 import { viewerApi, VIEWER_KEYS, type ArtifactView, type VersionRow } from './api'
 import { Banners } from './banners'
+import { CommentComposer, CommentsBody, useComments } from './CommentsPanel'
 import { AskButton, Lead, Marks, VersionChip, at, viewerMenu } from './bar'
 import { ConfirmDialog, TextDialog, type ConfirmKind, type ViewerDialog } from './dialogs'
 
@@ -178,7 +180,35 @@ export function useArtifactViewer(
 
   const settingsHref = `/artifacts/${encodeURIComponent(id)}?page=classic#pd-sheet`
   const showingRow = versions.data?.find((v) => v.number === showing)
-  const panels: ViewerPanel[] = []
+  const manage = at(viewer?.level, 'manage')
+  const commentsCtx = {
+    api,
+    id,
+    manage,
+    versions: (versions.data ?? []).map((v) => v.number).sort((a, b) => b - a),
+    head,
+    reviewUrl: data?.review_url ?? null,
+    foldUrl:
+      manage &&
+      data?.share_id &&
+      viewer?.may_start_chat &&
+      data.status !== 'final' &&
+      data.status !== 'trashed'
+        ? `/chat?artifact=${encodeURIComponent(data.share_id)}`
+        : null,
+    onShowVersion: (n: number) => setPicked(n === head ? null : n),
+  }
+  const comments = useComments(commentsCtx)
+  const panels: ViewerPanel[] = [
+    {
+      value: 'comments',
+      label: 'Comments',
+      icon: <MessageSquare aria-hidden size={18} />,
+      count: comments.counts?.open || undefined,
+      body: <CommentsBody ctx={commentsCtx} state={comments} />,
+      footer: <CommentComposer state={comments} head={head} trashed={trashed} />,
+    },
+  ]
 
   const page: ArtifactViewerState['page'] = {
     query: artifact,
@@ -229,8 +259,6 @@ export function useArtifactViewer(
     banners: (a) => (
       <Banners
         trashed={trashed}
-        canRestore={at(a.viewer?.level, 'manage')}
-        canPurge={at(a.viewer?.level, 'owner')}
         showing={showing}
         head={head}
         showingNote={showingRow?.note}
@@ -246,13 +274,21 @@ export function useArtifactViewer(
     ),
     canvas: (a) =>
       trashed || showing === null || !a.url ? (
-        <div className="tw:flex tw:items-center tw:justify-center tw:p-8 tw:text-muted-foreground">
-          {trashed
-            ? 'The preview is hidden while it’s in the trash.'
-            : 'Nothing is published here yet.'}
-        </div>
+        <StateView
+          size="page"
+          state="empty"
+          title={trashed ? 'Hidden while it’s in the trash' : 'Nothing published yet'}
+          message={
+            trashed
+              ? at(a.viewer?.level, 'manage')
+                ? 'Restore it to show it here and at its link again.'
+                : 'The owner or an editor can restore it.'
+              : 'The first version shows here once it’s published.'
+          }
+        />
       ) : (
         <ArtifactFrame
+          bare
           title={`${a.title || 'Untitled artifact'}, version ${showing}`}
           seed={a.id}
           openHref={a.url}

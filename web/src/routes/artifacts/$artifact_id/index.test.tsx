@@ -59,8 +59,16 @@ function mount(level: string, extra: Record<string, unknown> = {}) {
       may_publish: true,
     }),
   )
-  handlers.set(`GET /api/artifacts/${ID}/comments`, () => json({ data: [] }))
   handlers.set('GET /api/artifacts/access-requests', () => json({ data: [] }))
+  handlers.set(`GET /api/artifacts/${ID}/comments`, () =>
+    json({
+      data: [],
+      scope: 'all',
+      counts: { open: 0, addressed: 0, dismissed: 0 },
+      may_comment: true,
+      may_moderate: true,
+    }),
+  )
   handlers.set(`POST /api/artifacts/${ID}/embed-codes`, () => json({ codes: { '2': 'c2' } }))
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -112,6 +120,6 @@ describe('artifact viewer', () => {
     mount('manage', { status: 'trashed' })
     expect(await screen.findByText('In trash', { selector: 'p' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Restore' })).toBeInTheDocument()
-    expect(screen.getByText('The preview is hidden while it’s in the trash.')).toBeInTheDocument()
+    expect(screen.getByText('Hidden while it’s in the trash')).toBeInTheDocument()
   })
 })
