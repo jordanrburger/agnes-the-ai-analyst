@@ -15,6 +15,8 @@ test that says so.
 
 from __future__ import annotations
 
+from datetime import datetime
+
 import pytest
 import sqlalchemy as sa
 from fastapi.testclient import TestClient
@@ -199,6 +201,8 @@ def test_meta_and_versions_report_the_real_rows(client, published):
     assert [row["number"] for row in versions["versions"]] == [2, 1]
     assert versions["versions"][0]["is_head"] is True
     assert versions["versions"][0]["note"] == "added a paragraph"
+    head = published["repo"].get_version(published["artifact"]["id"], 2)
+    assert datetime.fromisoformat(versions["versions"][0]["created_at"]) == head["finalized_at"]
 
 
 def test_meta_exposes_expires_at(client, published):

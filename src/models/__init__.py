@@ -14,6 +14,7 @@ from src.models.admin_queue_notification_state import AdminQueueNotificationStat
 from src.models.agent_notify_outbox import AgentNotifyOutbox
 from src.models.agent_credentials import AgentCredential
 from src.models.agent_execution_profiles import AgentExecutionProfile
+from src.models.agent_avatars import AgentAvatar
 from src.models.agent_pauses import AgentPause
 from src.models.agent_questions import AgentContact, AgentQuestion
 from src.models.agent_tasks import AgentTask, AgentTaskRun
@@ -119,6 +120,8 @@ from src.models.source_access import (
     SourceUserCredential,
 )
 from src.models.group_sync_state import GroupSyncState
+from src.models.home_layouts import HomeLayout
+from src.models.home_pins import HomePin
 from src.models.issue_reports import IssueComment, IssueCommentAttachment, IssueReport
 from src.models.jobs import Job
 from src.models.knowledge import (
@@ -294,6 +297,7 @@ __all__ = [
     "AgentCredential",
     "AgentExecutionProfile",
     "AgentContact",
+    "AgentAvatar",
     "AgentPause",
     "AgentQuestion",
     "AgentTask",
@@ -414,6 +418,8 @@ __all__ = [
     "InstanceTemplate",
     "IssueComment",
     "IssueCommentAttachment",
+    "HomeLayout",
+    "HomePin",
     "IssueReport",
     "Job",
     "KnowledgeDigest",

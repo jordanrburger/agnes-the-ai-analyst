@@ -701,6 +701,19 @@
       toast("success", "Renamed");
     });
 
+    const editBtn = $("pd-edit");
+    if (editBtn) editBtn.addEventListener("click", async function () {
+      setBusy(editBtn, true, "Opening…");
+      try {
+        const res = await postJSON("/api/artifacts/working-copies", { artifact_id: pubId });
+        if (!res.ok) { await window.alertModal(await errorMessage(res, "Could not open the editor")); return; }
+        const copy = await res.json();
+        window.location.assign("/artifacts/edit/" + encodeURIComponent(copy.id));
+      } finally {
+        setBusy(editBtn, false, "Edit");
+      }
+    });
+
     const tagsList = $("pd-tags-list");
     const tagsInput = $("pd-tags-input");
     if (tagsList && tagsInput) {

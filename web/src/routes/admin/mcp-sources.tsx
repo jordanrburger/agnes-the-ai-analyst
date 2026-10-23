@@ -6,7 +6,7 @@ import { ConfirmAction, IndexPage, Note } from '../../patterns'
 import { mcpSourcesApi } from '../../features/mcp-sources/api'
 import { CATALOG_QUERY_KEY, CatalogPanel } from '../../features/mcp-sources/CatalogPanel'
 import { duplicateNames } from '../../features/mcp-sources/duplicates'
-import { EmptyMessage } from '../../features/mcp-sources/EmptyMessage'
+import { emptyMessage } from '../../features/mcp-sources/EmptyMessage'
 import {
   MCP_SOURCE_COLUMNS,
   searchText,
@@ -156,7 +156,7 @@ function MCPSourcesRoute() {
         pinnedActions: true,
         messages: {
           loading: 'Loading MCP sources…',
-          empty: <EmptyMessage onConnect={openCatalog} />,
+          empty: emptyMessage(openCatalog),
           nothingFound: `No matches for "${filter}"`,
           failed: sources.error ? 'Failed to load: ' + sources.error.message : undefined,
         },

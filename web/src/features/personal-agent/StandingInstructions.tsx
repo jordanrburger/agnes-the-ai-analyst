@@ -341,7 +341,7 @@ export function StandingInstructions({
       ) : null}
       <AddInstruction adding={add.isPending} onAdd={(text) => add.mutateAsync(text)} />
       {facts.length === 0 ? (
-        <p>No standing instructions yet.</p>
+        <StateView state="empty" message="No standing instructions yet." />
       ) : (
         <LongList
           rows={facts}

@@ -1,4 +1,4 @@
-import { Button, ToggleGroup } from '@keboola/design'
+import { Button } from '@keboola/design'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 import {
@@ -23,6 +23,7 @@ import {
   type MaskValues,
   type RuleValues,
 } from './policyModel'
+import { Segmented } from '../../patterns/Segmented'
 
 export interface AppliedRules {
   rules: RuleValues[]
@@ -257,7 +258,7 @@ export function PolicyRules({
         }
         end={
           rules.values.length > 1 ? (
-            <ToggleGroup
+            <Segmented
               type="single"
               size="small"
               aria-label="How rules combine"
@@ -265,9 +266,9 @@ export function PolicyRules({
               disabled={locked}
               onValueChange={(value) => value && setCombine(value)}
             >
-              <ToggleGroup.Item value="and">Match all</ToggleGroup.Item>
-              <ToggleGroup.Item value="or">Match any</ToggleGroup.Item>
-            </ToggleGroup>
+              <Segmented.Item value="and">Match all</Segmented.Item>
+              <Segmented.Item value="or">Match any</Segmented.Item>
+            </Segmented>
           ) : null
         }
       >

@@ -1,16 +1,20 @@
 import { AnswerActions, type AnswerVote } from '@keboola/design'
+import { FilePlus, Zap } from '@keboola/design/icons'
 import { useState } from 'react'
 import { toast } from '../../patterns/toast'
+import { handAnswerToArtifact, handQuestionToAgentBuilder } from './answerHandoff'
 
 export type SendFeedback = (turnId: string, vote: AnswerVote, comment?: string) => Promise<boolean>
 
 export const AnswerFooter = ({
   copyText,
+  question,
   turnId,
   onFeedback,
   onAskAgain,
 }: {
   copyText: string
+  question: string
   turnId: string | undefined
   onFeedback: SendFeedback
   onAskAgain: (() => void) | undefined
@@ -28,6 +32,32 @@ export const AnswerFooter = ({
   return (
     <AnswerActions
       copyText={copyText}
+      extraActions={
+        copyText
+          ? [
+              {
+                id: 'artifact',
+                label: 'Save as artifact',
+                icon: <FilePlus />,
+                onSelect: () => {
+                  if (!handAnswerToArtifact(copyText, question)) {
+                    toast.warning("Couldn't hand the answer to the new artifact form.")
+                  }
+                },
+              },
+              {
+                id: 'agent',
+                label: 'Make it an agent',
+                icon: <Zap />,
+                onSelect: () => {
+                  if (!handQuestionToAgentBuilder(question)) {
+                    toast.warning("Couldn't hand the question to the agent builder.")
+                  }
+                },
+              },
+            ]
+          : undefined
+      }
       onCopy={() => toast.success('Message copied')}
       vote={vote}
       onVote={rate}

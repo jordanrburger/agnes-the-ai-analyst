@@ -101,14 +101,14 @@ function mount(overrides: Record<string, Handler> = {}, userId = 'user_1') {
 }
 
 describe('DataAppDetailPage', () => {
-  it('shows a hosted app owner, state, sharing badge and data packages', async () => {
+  it('shows a hosted app owner, no status while it is healthy, and data packages', async () => {
     handlers.set(`GET /api/data-apps/${SLUG}`, () => json(HOSTED_APP))
     mount()
     await screen.findByText('My App')
     expect(screen.getByText('App')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /All apps/ })).toHaveAttribute('href', '/apps')
     expect(screen.getByText('a hosted app')).toBeInTheDocument()
-    expect(screen.getByText('Running')).toBeInTheDocument()
+    expect(document.querySelector('.page-header')).not.toHaveTextContent('Running')
     const band = screen.getByLabelText('At a glance')
     expect(band).toHaveTextContent('Owner')
     expect(band).toHaveTextContent('ada@example.com')
@@ -123,6 +123,37 @@ describe('DataAppDetailPage', () => {
     const aside = screen.getByText('Who sees what').closest('section, div[id]') as HTMLElement
     expect(aside).toHaveTextContent('Who can open it')
     expect(aside).toHaveTextContent('Private')
+  })
+
+  it('offers Open only when the server says the app answers', async () => {
+    handlers.set(`GET /api/data-apps/${SLUG}`, () => json({ ...HOSTED_APP, reachable: false }))
+    const { unmount } = mount()
+    await screen.findByText('My App')
+    expect(screen.queryByRole('link', { name: /Open/ })).not.toBeInTheDocument()
+    unmount()
+    handlers.set(`GET /api/data-apps/${SLUG}`, () => json(HOSTED_APP))
+    mount()
+    expect(await screen.findByRole('link', { name: /Open/ })).toHaveAttribute(
+      'href',
+      'https://my-app.example.com',
+    )
+  })
+
+  it('follows a deploy until the app is up and then shows it as running', async () => {
+    let calls = 0
+    handlers.set(`GET /api/data-apps/${SLUG}`, () => {
+      calls += 1
+      return json({ ...HOSTED_APP, state: calls === 1 ? 'deploying' : 'running' })
+    })
+    handlers.set(`GET /api/data-apps/${SLUG}/readiness`, () =>
+      json({ state: 'running', ready: true }),
+    )
+    mount()
+    await screen.findByText('My App')
+    await waitFor(() => expect(calls).toBeGreaterThan(1))
+    await waitFor(() =>
+      expect(document.querySelector('.page-header')).not.toHaveTextContent('Deploying'),
+    )
   })
 
   it('offers the owner a way to add a missing description and to edit an existing one', async () => {
@@ -155,7 +186,7 @@ describe('DataAppDetailPage', () => {
     mount({}, 'system')
     await screen.findByText('My App')
     expect(screen.getByText('Keboola')).toBeInTheDocument()
-    expect(screen.getByText('Linked')).toBeInTheDocument()
+    expect(document.querySelector('.page-header')).not.toHaveTextContent('Linked')
   })
 
   it('shows the state_detail error as a warning note', async () => {
@@ -165,7 +196,7 @@ describe('DataAppDetailPage', () => {
     mount()
     await screen.findByText('My App')
     expect(screen.getByText('boom').closest('.note')).toHaveClass('note--warn')
-    expect(screen.getByText('Failed')).toBeInTheDocument()
+    expect(screen.getByText('Failed', { selector: '.status-mark__label' })).toBeInTheDocument()
   })
 
   it('does not show a note when there is no error', async () => {

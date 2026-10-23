@@ -8,18 +8,10 @@ import {
   type Column,
   type OverflowMenuItem,
 } from '../../patterns'
-import { STATUS_INK, type StatusTone } from '../../theme/status-ink'
+import { appState } from '../data-app-detail/present'
 import { AppArt } from './appArt'
 import { opensOf, type DataAppRow } from './types'
-
-type BadgeColor = 'green-inverse' | 'blue-inverse' | 'amber-inverse' | 'red' | 'gray-inverse'
-
-const STATE_BADGE_COLOR: Record<string, BadgeColor> = {
-  running: 'green-inverse',
-  deploying: 'blue-inverse',
-  sleeping: 'amber-inverse',
-  error: 'red',
-}
+import { StatusMark } from '../../patterns/StatusMark'
 
 function kindBadge(row: DataAppRow) {
   return row.kind === 'linked' ? (
@@ -29,9 +21,9 @@ function kindBadge(row: DataAppRow) {
   )
 }
 
-function stateBadge(row: DataAppRow) {
+export function stateBadge(row: DataAppRow) {
   if (row.kind === 'linked') return <Muted>—</Muted>
-  return <Badge color={STATE_BADGE_COLOR[row.state] ?? 'gray-inverse'}>{row.state}</Badge>
+  return <StatusMark {...appState(row)} />
 }
 
 function Muted({ children }: { children: string }) {
@@ -92,14 +84,7 @@ export function plainDescription(source: string | null | undefined): string {
 }
 
 export function stateLabel(row: DataAppRow): string {
-  return row.state
-}
-
-export const STATE_TONE: Record<string, StatusTone> = {
-  running: 'success',
-  deploying: 'info',
-  sleeping: 'warning',
-  error: 'destructive',
+  return row.kind === 'linked' ? 'Linked' : appState(row).label
 }
 
 export function dataAppCard(
@@ -154,9 +139,7 @@ export function dataAppCard(
       description={plainDescription(row.effective_description) || undefined}
       detail={
         <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-x-1.5">
-          {row.kind === 'hosted' && (
-            <span style={STATUS_INK[STATE_TONE[row.state] ?? 'neutral']}>{stateLabel(row)}</span>
-          )}
+          {row.kind === 'hosted' && <StatusMark {...appState(row)} />}
           {meta.map((part, index) => (
             <span key={index}>
               {index > 0 || row.kind === 'hosted' ? '· ' : ''}

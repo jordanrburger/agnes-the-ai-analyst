@@ -592,7 +592,8 @@ class ArtifactsService:
             from app.switches import switch_value
 
             markdown = content["markdown"]
-            document = build_from_markdown(markdown, title, slides=bool(switch_value("artifact_web_editor")))
+            web_editor = bool(switch_value("artifact_web_editor"))
+            document = build_from_markdown(markdown, title, slides=web_editor, sized_images=web_editor)
             return document, markdown.encode("utf-8"), "source.md"
         except BuildError as exc:
             raise BuildFailed(str(exc)) from exc
@@ -1958,9 +1959,13 @@ class ArtifactsService:
             if effective_mode == "viewer" and (artifact.get("data_mode") or "none") != "viewer":
                 # Per-reader data hands each reader's rows to this artifact's
                 # script: only an approved author may switch it on.
+                from src.artifacts.owner_only_data import is_chat_pin, owner_only_chat_live_data
                 from src.artifacts.viewer_authors import require_approved_author
 
-                require_approved_author(self._user_id(actor, required=False))
+                if not is_chat_pin(artifact) or not owner_only_chat_live_data(
+                    artifact, self.repo.get_version(artifact_id, artifact.get("head_version") or 0), data_mode="viewer"
+                ):
+                    require_approved_author(self._user_id(actor, required=False))
             if effective_mode == "shared":
                 if not identity:
                     raise InvalidContent(
@@ -1975,7 +1980,15 @@ class ArtifactsService:
         if patch.get("data_mode") == "viewer":
             # Viewer data reaches the author's script; it waits for the
             # head version's security review (src/artifacts/code_review.py).
-            self._request_code_review(artifact_id)
+            from src.artifacts.owner_only_data import is_chat_pin, owner_only_chat_live_data
+
+            if not is_chat_pin(artifact):
+                self._request_code_review(artifact_id)
+            else:
+                fresh = self._require(artifact_id)
+                version = self.repo.get_version(artifact_id, fresh.get("head_version") or 0)
+                if not owner_only_chat_live_data(fresh, version):
+                    self._request_code_review(artifact_id)
         return self.data_settings(artifact_id)
 
     def _check_interval(self, value: Any) -> int:

@@ -250,8 +250,11 @@ def _version_hold(artifact: dict, num: int, repo: Any, *, schedule: bool) -> dic
     version = repo.get_version(str(artifact["id"]), num)
     if version is None or version.get("state") != "live":
         return _hold("pending")
+    from src.artifacts.owner_only_data import owner_only_chat_live_data
     from src.artifacts.viewer_authors import version_author_approved
 
+    if owner_only_chat_live_data(artifact, version):
+        return None
     if not version_author_approved(version):
         return {"state": "author_not_approved", "error": AUTHOR_HOLD[0], "message": AUTHOR_HOLD[1]}
     state = version.get("code_review_state")

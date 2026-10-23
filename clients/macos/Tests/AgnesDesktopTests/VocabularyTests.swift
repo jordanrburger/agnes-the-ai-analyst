@@ -188,6 +188,8 @@ final class VocabularyTests: XCTestCase {
       ["agents.shared_with_you", "desktop_only:library.filter_shared"],
       ["rail.artifacts", "search.group_artifacts"],
       ["desktop_only:desktop.menu_settings", "menu.profile"],
+      ["agents.ready", "agents.status_ready"],
+      ["agents.status_draft", "desktop_only:artifacts.status_draft"],
     ]
 
     for (text, keys) in textToKeys where keys.count > 1 {

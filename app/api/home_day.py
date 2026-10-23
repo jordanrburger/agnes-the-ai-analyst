@@ -1,0 +1,365 @@
+from __future__ import annotations
+
+import logging
+import re
+from datetime import UTC, date, datetime, time, timedelta
+from typing import Any, Literal, NamedTuple
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import BaseModel, Field
+
+from app.api.home_layout import _require_home_dashboard
+from app.api.v2_cache import TTLCache
+from app.auth.dependencies import get_current_user, require_person_credential
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(
+    prefix="/api/me/home",
+    tags=["me-home"],
+    dependencies=[Depends(_require_home_dashboard), Depends(require_person_credential)],
+)
+
+DayKind = Literal["meetings", "tasks"]
+
+SLUG: dict[str, str] = {"meetings": "google-calendar", "tasks": "linear"}
+TOOL: dict[str, str] = {"meetings": "list_events", "tasks": "list_issues"}
+SOURCE_NAME: dict[str, str] = {"meetings": "Google Calendar", "tasks": "Linear"}
+
+MAX_ITEMS = 25
+MAX_PAGES = 4
+OPEN_ISSUE_TYPES = {"triage", "backlog", "unstarted", "started"}
+SKIPPED_EVENT_TYPES = {"workinglocation", "birthday", "outofoffice"}
+
+CALENDAR_URL = "https://calendar.google.com/calendar/r/day"
+LINEAR_HOME = "https://linear.app"
+FALLBACK_URL: dict[str, str] = {"meetings": CALENDAR_URL, "tasks": LINEAR_HOME}
+LINEAR_URL = re.compile(r"^(https://linear\.app/[^/]+)/")
+
+_cache = TTLCache(maxsize=2048, ttl_seconds=120)
+
+
+class DayFeedItem(BaseModel):
+    id: str
+    title: str
+    url: str | None = None
+    start: str | None = Field(default=None, description="Meeting start, ISO 8601 with offset.")
+    end: str | None = None
+    all_day: bool = False
+    join_url: str | None = None
+    context: str | None = None
+    status: Literal["todo", "in_progress"] | None = None
+    due: str | None = None
+    project: str | None = None
+
+
+class DayFeed(BaseModel):
+    state: Literal["ready", "not_connected", "expired", "unavailable", "error"] = Field(
+        description=(
+            "ready: items are the caller's; not_connected / expired: sign in first; "
+            "unavailable: the connection has no readable list tool for the caller; "
+            "error: the upstream call failed (message says so)."
+        )
+    )
+    items: list[DayFeedItem] = []
+    message: str | None = None
+    more_url: str | None = Field(default=None, description="Where the full calendar or issue list lives.")
+
+
+SignIn = Literal["connected", "not_connected", "expired"]
+
+
+def _source_for(user: dict, kind: str) -> tuple[dict | None, SignIn]:
+    from app.services.connection_popularity import source_catalog_entry
+    from app.services.per_user_connections import connection_state_by_source
+    from src.repositories import mcp_sources_repo
+
+    states = connection_state_by_source(user)
+    best: tuple[dict | None, SignIn] = (None, "not_connected")
+    for source in mcp_sources_repo().list_all(enabled_only=True):
+        if source.get("scope") != "per_user" or source["id"] not in states:
+            continue
+        if (source_catalog_entry(source) or {}).get("slug") != SLUG[kind]:
+            continue
+        state = states[source["id"]]
+        if state == "connected":
+            return source, "connected"
+        if state == "expired" or best[0] is None:
+            best = (source, "expired" if state == "expired" else "not_connected")
+    return best
+
+
+def _tool_for(source: dict, kind: str) -> dict | None:
+    from src.repositories import tool_registry_repo
+    from src.repositories.tool_registry import PASSTHROUGH
+
+    return next(
+        (
+            t
+            for t in tool_registry_repo().list_for_source(source["id"])
+            if t.get("original_name") == TOOL[kind] and t.get("mode") == PASSTHROUGH and t.get("enabled", True)
+        ),
+        None,
+    )
+
+
+def _zone(tz: str | None) -> ZoneInfo | None:
+    if not tz:
+        return None
+    try:
+        return ZoneInfo(tz)
+    except (ZoneInfoNotFoundError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail={"error": "unknown_time_zone"}) from exc
+
+
+def _today(zone: ZoneInfo | None) -> date:
+    return datetime.now(zone or UTC).date()
+
+
+def _arguments(kind: str, zone: ZoneInfo | None) -> dict[str, Any]:
+    if kind == "tasks":
+        return {
+            "assignee": "me",
+            "limit": 250,
+            "orderBy": "updatedAt",
+            "fields": [
+                "id",
+                "identifier",
+                "title",
+                "url",
+                "status",
+                "statusType",
+                "priority",
+                "dueDate",
+                "project",
+                "team",
+            ],
+        }
+    zone = zone or ZoneInfo("UTC")
+    day = _today(zone)
+    args: dict[str, Any] = {
+        "startTime": f"{day.isoformat()}T00:00:00",
+        "endTime": f"{(day + timedelta(days=1)).isoformat()}T00:00:00",
+        "orderBy": "startTime",
+        "pageSize": 50,
+        "timeZone": zone.key,
+    }
+    return args
+
+
+def _rows(data: Any, key: str) -> list[dict]:
+    if isinstance(data, dict):
+        data = data.get(key, data.get("items", data.get("nodes")))
+    return [row for row in data if isinstance(row, dict)] if isinstance(data, list) else []
+
+
+def _web(url: Any) -> str | None:
+    return url if isinstance(url, str) and url.startswith(("https://", "http://")) else None
+
+
+def _local_midnight(day: Any, zone: ZoneInfo | None) -> str | None:
+    try:
+        return datetime.combine(date.fromisoformat(str(day)), time(), zone or UTC).isoformat()
+    except ValueError:
+        return None
+
+
+def _instant(stamp: str | None) -> float:
+    try:
+        return datetime.fromisoformat(stamp).timestamp() if stamp else float("inf")
+    except ValueError:
+        return float("inf")
+
+
+def _text(value: Any) -> str | None:
+    if isinstance(value, dict):
+        value = value.get("name") or value.get("displayName") or value.get("title")
+    return str(value).strip() or None if isinstance(value, str | int) else None
+
+
+def parse_meetings(data: Any, zone: ZoneInfo | None = None) -> list[DayFeedItem]:
+    items: list[DayFeedItem] = []
+    for event in _rows(data, "events"):
+        kind = str(event.get("eventType") or "").replace("_", "").lower()
+        if event.get("status") == "cancelled" or kind in SKIPPED_EVENT_TYPES:
+            continue
+        attendees = [a for a in event.get("attendees") or [] if isinstance(a, dict)]
+        me = next((a for a in attendees if a.get("self")), None)
+        if me and me.get("responseStatus") == "declined":
+            continue
+        start, end = event.get("start") or {}, event.get("end") or {}
+        all_day = "dateTime" not in start and "date" in start
+        others = [a for a in attendees if not a.get("self") and not a.get("resource")]
+        organizer = event.get("organizer") or {}
+        context = " · ".join(
+            part
+            for part in (
+                f"{len(others) + 1} people" if len(others) > 1 else None,
+                None if organizer.get("self") else _text(organizer),
+                _text(event.get("location")),
+            )
+            if part
+        )
+        conference = event.get("conferenceData") or {}
+        join = _web(event.get("conferenceUrl")) or _web(event.get("hangoutLink"))
+        join = join or _web((conference.get("videoEntryPoint") or {}).get("uri"))
+        join = join or next(
+            (
+                _web(p.get("uri"))
+                for p in conference.get("entryPoints") or []
+                if isinstance(p, dict) and p.get("entryPointType") == "video"
+            ),
+            None,
+        )
+        items.append(
+            DayFeedItem(
+                id=str(event.get("id") or len(items)),
+                title=_text(event.get("summary")) or "Busy",
+                url=_web(event.get("htmlLink")),
+                start=_local_midnight(start.get("date"), zone) if all_day else start.get("dateTime"),
+                end=_local_midnight(end.get("date"), zone) if all_day else end.get("dateTime"),
+                all_day=all_day,
+                join_url=None if all_day else join,
+                context=context or None,
+            )
+        )
+    items.sort(key=lambda i: (not i.all_day, _instant(i.start)))
+    return items[:MAX_ITEMS]
+
+
+def _priority(issue: dict) -> int:
+    value = issue.get("priority")
+    if isinstance(value, dict):
+        value = value.get("value")
+    return value if isinstance(value, int) and value > 0 else 5
+
+
+def _status_type(issue: dict) -> str:
+    status = issue.get("status")
+    raw = issue.get("statusType") or (status.get("type") if isinstance(status, dict) else None)
+    return str(raw or "").lower()
+
+
+def parse_issues(data: Any) -> list[DayFeedItem]:
+    issues = [i for i in _rows(data, "issues") if _status_type(i) in OPEN_ISSUE_TYPES or not _status_type(i)]
+    issues.sort(key=lambda i: (i.get("dueDate") is None, i.get("dueDate") or "", _priority(i)))
+    items = []
+    for issue in issues[:MAX_ITEMS]:
+        ref = str(issue.get("identifier") or issue.get("id") or "")
+        items.append(
+            DayFeedItem(
+                id=ref,
+                title=_text(issue.get("title")) or ref,
+                url=_web(issue.get("url")),
+                status="in_progress" if _status_type(issue) == "started" else "todo",
+                due=issue.get("dueDate"),
+                project=_text(issue.get("project")) or _text(issue.get("team")),
+                context=ref or None,
+            )
+        )
+    return items
+
+
+def linear_my_issues(items: list[DayFeedItem]) -> str:
+    workspace = next((m.group(1) for i in items if i.url and (m := LINEAR_URL.match(i.url))), None)
+    return f"{workspace}/my-issues/assigned" if workspace else LINEAR_HOME
+
+
+class _Target(NamedTuple):
+    source: dict
+    tool: dict
+
+
+def _target(user: dict, kind: str) -> _Target | DayFeed:
+    from app.api.mcp_policy import user_may_use_tool
+    from app.auth.access import is_user_admin
+
+    source, state = _source_for(user, kind)
+    if source is None or state != "connected":
+        return DayFeed(state="expired" if state == "expired" else "not_connected")
+    tool = _tool_for(source, kind)
+    if tool is None or not (is_user_admin(user["id"]) or user_may_use_tool(tool, user["id"])):
+        return DayFeed(state="unavailable", more_url=FALLBACK_URL[kind])
+    return _Target(source, tool)
+
+
+def _failed(kind: str) -> DayFeed:
+    return DayFeed(
+        state="error", message=f"{SOURCE_NAME[kind]} couldn’t be read right now.", more_url=FALLBACK_URL[kind]
+    )
+
+
+def _readable(data: Any, key: str) -> bool:
+    return isinstance(data, list) or (isinstance(data, dict) and any(k in data for k in (key, "items", "nodes")))
+
+
+def _next_cursor(data: Any) -> str | None:
+    if not isinstance(data, dict):
+        return None
+    page = data.get("pageInfo")
+    info: dict = page if isinstance(page, dict) else data
+    more = info.get("hasNextPage")
+    cursor = info.get("endCursor") or info.get("cursor")
+    return str(cursor) if more and cursor else None
+
+
+async def _read(kind: str, request: Request, user: dict, zone: ZoneInfo | None, target: _Target) -> DayFeed:
+    from app.api.mcp_passthrough import InvokeRequest, invoke_passthrough_tool
+
+    key = "events" if kind == "meetings" else "issues"
+    arguments = _arguments(kind, zone)
+    rows: list[dict] = []
+    for _page in range(MAX_PAGES if kind == "tasks" else 1):
+        try:
+            result = await invoke_passthrough_tool(
+                target.tool["tool_id"], InvokeRequest(arguments=arguments), request, user
+            )
+        except HTTPException as exc:
+            if exc.status_code == 403:
+                return DayFeed(state="expired")
+            if exc.status_code == 404:
+                return DayFeed(state="unavailable", more_url=FALLBACK_URL[kind])
+            logger.info("home %s read failed with %s", kind, exc.status_code)
+            return _failed(kind)
+        if result.is_error or not _readable(result.data, key):
+            logger.info("home %s read returned an error or an unreadable answer", kind)
+            return _failed(kind)
+        rows.extend(_rows(result.data, key))
+        cursor = _next_cursor(result.data)
+        if cursor is None:
+            break
+        arguments = {**arguments, "cursor": cursor}
+    if kind == "meetings":
+        return DayFeed(state="ready", items=parse_meetings(rows, zone), more_url=CALENDAR_URL)
+    items = parse_issues(rows)
+    return DayFeed(state="ready", items=items, more_url=linear_my_issues(items))
+
+
+@router.get("/day/{kind}", response_model=DayFeed)
+async def get_day(
+    kind: DayKind,
+    request: Request,
+    tz: str | None = Query(default=None, description="The viewer's IANA time zone; sets what “today” means."),
+    fresh: bool = Query(default=False, description="Skip the two-minute cache."),
+    user: dict = Depends(get_current_user),
+) -> DayFeed:
+    """Today's meetings (Google Calendar) or the caller's open assigned issues
+    (Linear), read through the caller's own connection with the same grant,
+    sign-in and rate-limit gates as any passthrough tool call."""
+    zone = _zone(tz)
+    target = _target(user, kind)
+    key = f"{user['id']}|{kind}|{zone.key if zone else ''}|{_today(zone).isoformat()}"
+    if isinstance(target, DayFeed):
+        _cache.invalidate(key)
+        return target
+    if not fresh:
+        cached = _cache.get(key)
+        if cached is not None:
+            return cached
+    feed = await _read(kind, request, user, zone, target)
+    if feed.state == "ready":
+        _cache.set(key, feed)
+    else:
+        _cache.invalidate(key)
+    return feed

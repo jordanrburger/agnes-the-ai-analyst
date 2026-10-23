@@ -279,7 +279,6 @@ export function TreePicker({
       <div className="tree-picker__toolbar">
         <SearchInput
           type="search"
-          sizing="medium"
           className="tree-picker__search"
           placeholder={search ? `Search ${noun.other} below here` : `Filter ${noun.other}`}
           aria-label={search ? `Search ${noun.other}` : `Filter ${noun.other}`}

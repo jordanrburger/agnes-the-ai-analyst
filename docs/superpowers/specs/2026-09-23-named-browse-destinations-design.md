@@ -429,7 +429,7 @@ better shared." — before saying plainly what the page holds.
 | URL | switch off | switch on |
 |---|---|---|
 | `/library?section=data_package` | Library, band opened | 302 → `/data-packages` |
-| `/library?section=recipe` | Library, band opened | 302 → `/data-packages#recipes` |
+| `/library?section=recipe` | Library, band opened | 302 → `/data-packages?section=recipe` |
 | `/library?section=memory_domain` | Library, band opened | 302 → `/memory` |
 | `/library?section=skill|plugin|agent` | Library, band opened | 302 → `/marketplace` (clean — the three sections are the whole page, so a `?section=` would only scroll) |
 | `/library?scope=available` | Library, "Not added yet" | 302 → `/marketplace` |

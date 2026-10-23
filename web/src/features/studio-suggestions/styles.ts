@@ -43,8 +43,3 @@ export const ACTIONS: CSSProperties = {
   gap: 'var(--space-2)',
   justifyContent: 'flex-end',
 }
-
-export const STATUS: CSSProperties = {
-  fontSize: 'var(--text-xs)',
-  fontWeight: 'var(--font-semibold)',
-}

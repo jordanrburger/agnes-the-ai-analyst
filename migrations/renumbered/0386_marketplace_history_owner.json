@@ -1,0 +1,9 @@
+{
+  "apply": [
+    "0384_agent_avatars",
+    "0385_agent_avatar_shape",
+    "0386_home_pins",
+    "0387_home_layout"
+  ],
+  "stamp": "0390_marketplace_history_owner"
+}
