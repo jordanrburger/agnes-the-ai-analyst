@@ -7,7 +7,9 @@ from pathlib import Path
 
 import pytest
 
-MODULE_URL = (Path(__file__).resolve().parent.parent / "app" / "web" / "static" / "js" / "chat_pin_home.js").as_uri()
+MODULE_URL = (
+    Path(__file__).resolve().parent.parent / "app" / "web" / "static" / "js" / "chat_answer_trail.js"
+).as_uri()
 
 pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 

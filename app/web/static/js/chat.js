@@ -10,8 +10,17 @@ import {
 import { initChatDashboard, showSuggestionFailure, updateDashboardSuggestions } from "./chat_dashboard.js";
 import { applyInlineIcons, iconEl } from "./chat_icons.js";
 import { loadFoldCommentPrefill } from "./chat_fold_comment.js";
-import { PIN_COPY, pinCandidate, pinFailureCopy, pinToHome } from "./chat_pin_home.js";
-import { derivedClaims, mergeClaims, rowsLabel, stepTitle, trailSteps } from "./chat_answer_trail.js";
+import {
+  PIN_COPY,
+  derivedClaims,
+  mergeClaims,
+  pinCandidate,
+  pinFailureCopy,
+  pinToHome,
+  rowsLabel,
+  stepTitle,
+  trailSteps,
+} from "./chat_answer_trail.js";
 import { askContextHref, splitAskContext } from "./chat_ask_context.js";
 import {
   artifactsFromList,
