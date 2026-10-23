@@ -19,7 +19,7 @@ PAGES = [
 ]
 
 
-def _groups(query: str, **state) -> list[dict]:
+def _groups(query: str, look: str = "", **state) -> list[dict]:
     node = shutil.which("node")
     if not node:
         pytest.skip("node not available")
@@ -27,6 +27,13 @@ def _groups(query: str, **state) -> list[dict]:
     st.update(state)
     script = (
         "global.window = global;\n"
+        + (
+            "global.document = {documentElement: {dataset: {look: "
+            + json.dumps(look)
+            + "}}, getElementById: () => null};\n"
+            if look
+            else ""
+        )
         + SEARCH_JS.read_text(encoding="utf-8")
         + "\nconst out = window.AgnesSearch.buildGroups("
         + json.dumps(query)
@@ -253,10 +260,12 @@ def test_admin_mode_puts_admin_pages_first_among_equal_matches():
         {"label": "People › Tokens", "href": "/admin/tokens", "where": "Admin", "keywords": "", "sub": ""},
         {"label": "Access keys", "href": "/keys", "where": "Page", "keywords": "tokens", "sub": ""},
     ]
-    admin = next(g for g in _groups("tokens", admin=True, pages=pages) if g["label"] == "Places")
-    assert {row["href"]: row["where"] for row in admin["rows"]}["/keys"] == "Go to"
+    admin = next(g for g in _groups("tokens", admin=True, pages=pages) if g["label"] == "Pages")
+    assert {row["href"]: row["where"] for row in admin["rows"]}["/keys"] == "Page"
     assert admin["rows"][0]["href"] == "/admin/tokens"
-    app = next(g for g in _groups("tokens", pages=pages) if g["label"] == "Places")
+    nxt = next(g for g in _groups("tokens", look="next", admin=True, pages=pages) if g["label"] == "Places")
+    assert {row["href"]: row["where"] for row in nxt["rows"]}["/keys"] == "Go to"
+    app = next(g for g in _groups("tokens", pages=pages) if g["label"] == "Pages")
     assert app["rows"][0]["href"] == "/me/profile#tokens"
 
 
@@ -359,5 +368,5 @@ def test_a_group_whose_heading_names_the_kind_drops_the_per_row_tag():
     chats = [{"id": "c1", "title": "Library cleanup", "message_count": 2}]
     groups = {g["label"]: g for g in _groups("library", chats=chats)}
     assert groups["Chats"]["tagless"] is True
-    assert groups["Places"]["tagless"] is False, "pages mix Page, Help, Account and Admin"
+    assert groups["Pages"]["tagless"] is False, "pages mix Page, Help, Account and Admin"
     assert "if (row.where && !group.tagless)" in SEARCH_JS.read_text(encoding="utf-8")
