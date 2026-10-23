@@ -2285,6 +2285,28 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="usage_visible_to_everyone",
+        purpose="rollout",
+        issue=5376,
+        introduced="2026-10-23",
+        config_keys=("features", "usage_visible_to_everyone"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Every signed-in person reads everyone's rows of the usage tables in the agnes-usage package: "
+            "`agnes_sessions`, `agnes_telemetry`, `agnes_turns` and `agnes_llm_calls` (sessions, tools, tokens and "
+            "costs per person), on `agnes query`, the MCP `query` tool, `/api/query`, its dry run and the table "
+            "sample. The audit log, issue reports, extraction and ingest runs, another person's personal-memory LLM "
+            "calls and every transcript stay as they are, and chat agents, channels and service accounts keep their "
+            "own scope. Who sees the tables at all is still the agnes-usage package grant. "
+            "Off: a non-admin reads only their own rows."
+        ),
+    ),
+    Switch(
         name="super_admin",
         purpose="rollout",
         issue=5252,

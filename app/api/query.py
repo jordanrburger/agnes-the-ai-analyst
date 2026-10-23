@@ -39,6 +39,7 @@ from connectors.bigquery.access import (
 )
 from connectors.bigquery.labels import job_labels_for
 from connectors.internal.access import (
+    USAGE_TABLE_IDS,
     InternalAccessError,
     execute_internal_query,
     find_internal_refs,
@@ -991,11 +992,27 @@ def internal_rows_unscoped(user, table_id: str, conn) -> bool:
             and _credential_surface(user) == "all"
             and can_read_audit_log(user["id"], conn)
         )
+    if table_id in USAGE_TABLE_IDS and _usage_visible_to(user):
+        return True
     return is_unrestricted_admin(user, conn)
 
 
 def internal_transcript_derived_withheld(user, conn) -> bool:
     return is_unrestricted_admin(user, conn) and not can_read_transcripts(user["id"], conn)
+
+
+def _usage_visible_to(user) -> bool:
+    from app.switches import switch_value
+    from src.service_accounts import is_service_account, is_system_identity
+
+    return (
+        isinstance(user, dict)
+        and not isinstance(user, PRINCIPAL_TYPES)
+        and bool(user.get("id"))
+        and not is_service_account(user)
+        and not is_system_identity(user)
+        and bool(switch_value("usage_visible_to_everyone"))
+    )
 
 
 def _scoped_internal_refs(user, conn, internal_refs: list[str]) -> list[str]:

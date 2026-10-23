@@ -118,6 +118,7 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
         description=(
             "One row per Claude Code or chat session with activity counters and "
             "summed token usage. You see your own sessions only (an admin sees all from the browser or `agnes init --as-admin`). "
+            "With the `usage_visible_to_everyone` switch on, every signed-in person sees everyone's rows. "
             "Server-side only — query with `agnes query`; there is no local copy."
         ),
         legacy_username_column="username",
@@ -159,8 +160,9 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
         description=(
             "One row per tool/skill/sub-agent/MCP/slash-command event from your own "
             "sessions (an admin sees all users from the browser or `agnes init --as-admin`). No token columns — token usage lives "
-            "in agnes_sessions (per session) and agnes_turns (per turn). Server-side "
-            "only; query with `agnes query`."
+            "in agnes_sessions (per session) and agnes_turns (per turn). With the "
+            "`usage_visible_to_everyone` switch on, every signed-in person sees everyone's rows. "
+            "Server-side only; query with `agnes query`."
         ),
         legacy_username_column="username",
         column_descriptions={
@@ -231,8 +233,9 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "One row per assistant turn with its exact token usage incl. prompt "
             "cache, across Claude Code and every chat surface — your own rows only "
             "(an admin sees all from the browser or `agnes init --as-admin`). The finest token granularity available; sums roll up "
-            "to agnes_sessions. Postgres-backed instances only. Server-side only; "
-            "query with `agnes query`."
+            "to agnes_sessions. With the `usage_visible_to_everyone` switch on, every "
+            "signed-in person sees everyone's rows. Postgres-backed instances only. "
+            "Server-side only; query with `agnes query`."
         ),
         column_descriptions={
             "session_file": "Basename key of the owning session (`<file>.jsonl`; chat turns use `chat-<id>.jsonl`). Join to agnes_sessions.session_file by basename.",
@@ -490,7 +493,9 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
             "four token kinds, the USD cost as priced at write time and the "
             "ids that join it to a chat turn, a worker job or an exported "
             "trace. Your own rows only (an admin sees all from the browser or `agnes init --as-admin`, except the calls made "
-            "for another person's own memory, which only that person sees). "
+            "for another person's own memory, which only that person sees). With the "
+            "`usage_visible_to_everyone` switch on, every signed-in person sees everyone's rows, "
+            "with the same exception. "
             "Postgres-backed instances only. Server-side only; query with `agnes query`."
         ),
         owner_only_rows=_personal_purpose_rows(),
@@ -1028,6 +1033,8 @@ INTERNAL_TABLES: tuple[InternalTable, ...] = (
 )
 
 INTERNAL_TABLES_BY_ID: dict[str, InternalTable] = {t.registry_id: t for t in INTERNAL_TABLES}
+
+USAGE_TABLE_IDS: frozenset[str] = frozenset({"agnes_sessions", "agnes_telemetry", "agnes_turns", "agnes_llm_calls"})
 
 
 def is_internal_table(table_id: str) -> bool:
