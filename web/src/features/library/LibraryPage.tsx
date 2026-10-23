@@ -124,6 +124,11 @@ export interface LibraryView {
 
 const kindGroupKey = (label: string) => `${GROUP_KIND}:${label}`
 
+const DESTINATION_VIEW: Record<LibraryDestinationKey, ViewId> = {
+  data_packages: 'data',
+  memory: 'memory',
+}
+
 function definitionsHint(defs: NonNullable<LibraryPage['definitions']>): string {
   const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
   const parts = [
@@ -196,7 +201,11 @@ export function useLibraryPage({
 
   const sections = useMemo(() => data?.sections ?? [], [data])
   const narrowedPage = data?.narrowed === true
-  const view: ViewId = narrowedPage ? 'all' : entryView(search, sections)
+  const view: ViewId = destination
+    ? DESTINATION_VIEW[destination.key]
+    : narrowedPage
+      ? 'all'
+      : entryView(search, sections)
   const term = search.q ?? ''
   const selection = useMemo(() => selectionOf(search), [search])
 
