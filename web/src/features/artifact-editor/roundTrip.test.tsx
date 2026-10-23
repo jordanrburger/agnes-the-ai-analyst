@@ -151,3 +151,16 @@ describe('comparing my text with a newer version', () => {
     expect(rows?.some((row) => row.kind === 'same')).toBe(true)
   })
 })
+
+describe('headers the server would not read as slides', () => {
+  it('treats anchors, aliases and oversized headers as a plain document', () => {
+    const slides = '---\nagnes:\n  mode: slides\n---\n\n'
+    expect(detectMode(slides)).toBe('slides')
+    expect(detectMode('---\nbase: &b {x: 1}\nagnes:\n  mode: slides\n---\n\n')).toBe('document')
+    expect(detectMode('---\nagnes: {mode: slides, k: *b}\n---\n\n')).toBe('document')
+    expect(detectMode('---\ntitle: "a *b"\nagnes:\n  mode: slides\n---\n\n')).toBe('slides')
+    const padded = `---\nagnes:\n  mode: slides\npad: ${'x'.repeat(5000)}\n---\n\n`
+    expect(detectMode(padded)).toBe('document')
+    expect(withMode(padded, 'slides')).toBeNull()
+  })
+})

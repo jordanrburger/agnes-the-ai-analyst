@@ -147,7 +147,11 @@ export class Autosaver {
       return 'offline'
     }
     this.lastResult = 'failed'
-    this.options.onStatus({ state: 'failed', message: readableError(error, 'Could not save') })
+    const message =
+      errorCode(error) === 'mode_mismatch'
+        ? 'The Document/Slides setting and the document header disagree, so this change is not saved. Switch the mode again, or fix the header.'
+        : readableError(error, 'Could not save')
+    this.options.onStatus({ state: 'failed', message })
     return 'failed'
   }
 }

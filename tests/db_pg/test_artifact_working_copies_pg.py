@@ -657,3 +657,22 @@ def test_a_receipt_that_collides_with_a_linked_copy_is_dropped_instead_of_failin
     twin = env["c"].post(BASE, json={"title": "twin"}, headers=env["owner"]).json()
     assert repo.record_publish(twin["id"], "analyst1", revision=1, version=1, artifact_id=first["artifact_id"]) is None
     assert repo.get(twin["id"])["artifact_id"] is None
+
+
+def test_the_per_person_cap_holds_under_concurrent_creates(env, monkeypatch):
+    from app.instance_config import artifacts_limits
+
+    capped = {**artifacts_limits(), "max_working_copies_per_user": 3}
+    monkeypatch.setattr("app.instance_config.artifacts_limits", lambda: capped)
+    codes: list[int] = []
+    barrier = threading.Barrier(8)
+
+    def attempt(n: int) -> None:
+        barrier.wait()
+        codes.append(env["c"].post(BASE, json={"title": f"t{n}"}, headers=env["owner"]).status_code)
+
+    threads = [threading.Thread(target=attempt, args=(n,)) for n in range(8)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert sorted(codes) == [201] * 3 + [409] * 5
+    assert len(env["c"].get(BASE, headers=env["owner"]).json()["data"]) == 3

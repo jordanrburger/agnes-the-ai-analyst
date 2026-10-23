@@ -1,6 +1,6 @@
 import { Button, ButtonInline } from '@keboola/design'
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { Note, Segmented, StateView } from '../../patterns'
 import { ConfirmAction } from '../../patterns/ConfirmAction'
 import { DialogShell } from '../../patterns/DialogShell'
@@ -103,28 +103,38 @@ export function RebaseDialog({
     return { refusal, large: false as const, list, hunks, rows, changes: changesOf(list) }
   }, [newest.data, mine])
 
+  const onResolvedRef = useRef(onResolved)
+  onResolvedRef.current = onResolved
+
   const rebase = useMutation({
-    mutationFn: (choice: { markdown?: string; title?: string }) => {
+    mutationFn: (choice: {
+      body: { markdown?: string; title?: string }
+      continuePublishing: boolean
+    }) => {
       if (!newest.data) throw new Error('The newest version is not loaded.')
       return api.rebase(copyId, {
         to_version: newest.data.version,
         expected_revision: getRevision(),
-        ...choice,
+        ...choice.body,
       })
     },
+    onSuccess: (saved, choice) =>
+      onResolvedRef.current({
+        saved,
+        markdown: choice.body.markdown ?? null,
+        title: choice.body.title ?? null,
+        continuePublishing: choice.continuePublishing,
+      }),
+    onError: () => setConfirmSwitch(false),
     meta: { errorShownInline: true },
   })
 
   const finish = (choice: { markdown?: string; title?: string }, continuePublishing: boolean) =>
-    rebase.mutate(choice, {
-      onSuccess: (saved) =>
-        onResolved({
-          saved,
-          markdown: choice.markdown ?? null,
-          title: choice.title ?? null,
-          continuePublishing,
-        }),
-    })
+    rebase.mutate({ body: choice, continuePublishing })
+
+  const dismiss = () => {
+    if (!rebase.isPending) onClose()
+  }
 
   const compiled = analysis && !analysis.large ? compile(analysis.list, taken) : null
   const compiledRefusal = compiled === null ? null : prepare(compiled).refusal
@@ -132,6 +142,7 @@ export function RebaseDialog({
   const body = rebase.isError ? errorBody(rebase.error) : {}
   const moved = code === 'base_not_head'
   const stale = code === 'stale_revision'
+  const busy = code === 'publish_in_progress'
   const canTake = analysis !== null && !analysis.refusal && !analysis.large
   const version = newest.data?.version
 
@@ -151,15 +162,20 @@ export function RebaseDialog({
         size="large"
         title="Take parts of the newest version"
         body="For each change, pick the text to use. The result replaces your working copy text, and you can keep editing it before you publish."
-        onDismiss={onClose}
+        onDismiss={dismiss}
         error={
-          rebase.isError && !moved && !stale
+          rebase.isError && !moved && !stale && !busy
             ? readableError(rebase.error, 'Could not apply')
             : undefined
         }
         actions={
           <>
-            <Button type="button" variant="invisible" onClick={() => setView('visual')}>
+            <Button
+              type="button"
+              variant="invisible"
+              disabled={rebase.isPending}
+              onClick={() => setView('visual')}
+            >
               Back
             </Button>
             <Button
@@ -174,8 +190,12 @@ export function RebaseDialog({
         }
       >
         {compiledRefusal && <Note tone="warn">{compiledRefusal}</Note>}
-        {(moved || stale) && (
-          <Moved stale={stale} head={body.head_version} onReload={() => reload()} />
+        {(moved || stale || busy) && (
+          <Moved
+            kind={busy ? 'busy' : stale ? 'stale' : 'moved'}
+            head={body.head_version}
+            onReload={() => reload()}
+          />
         )}
         <PartsPicker
           changes={analysis.changes}
@@ -210,9 +230,9 @@ export function RebaseDialog({
         size="large"
         title={heading}
         body={lead}
-        onDismiss={onClose}
+        onDismiss={dismiss}
         error={
-          rebase.isError && !moved && !stale
+          rebase.isError && !moved && !stale && !busy
             ? readableError(rebase.error, 'Could not apply')
             : undefined
         }
@@ -226,7 +246,7 @@ export function RebaseDialog({
               width: '100%',
             }}
           >
-            <Button type="button" variant="invisible" onClick={onClose}>
+            <Button type="button" variant="invisible" disabled={rebase.isPending} onClick={onClose}>
               Decide later
             </Button>
             <Button
@@ -268,8 +288,12 @@ export function RebaseDialog({
             }
           />
         )}
-        {(moved || stale) && (
-          <Moved stale={stale} head={body.head_version} onReload={() => reload()} />
+        {(moved || stale || busy) && (
+          <Moved
+            kind={busy ? 'busy' : stale ? 'stale' : 'moved'}
+            head={body.head_version}
+            onReload={() => reload()}
+          />
         )}
         {newest.data && newest.data.text === null && (
           <Note tone="neutral">
@@ -296,7 +320,7 @@ export function RebaseDialog({
                 type="single"
                 size="small"
                 aria-label="How to compare"
-                value={view}
+                value={view === 'code' || !analysis.rows ? 'code' : 'visual'}
                 onValueChange={(next) => {
                   if (next === 'visual' || next === 'code') setView(next)
                 }}
@@ -333,7 +357,7 @@ export function RebaseDialog({
         confirmLabel="Discard mine and switch"
         busyLabel="Switching…"
         busy={rebase.isPending}
-        onCancel={() => setConfirmSwitch(false)}
+        onCancel={() => !rebase.isPending && setConfirmSwitch(false)}
         onConfirm={() => {
           if (!newest.data || newest.data.text === null) return
           finish(
@@ -349,16 +373,28 @@ export function RebaseDialog({
   )
 }
 
-function Moved({ stale, head, onReload }: { stale: boolean; head?: number; onReload: () => void }) {
+function Moved({
+  kind,
+  head,
+  onReload,
+}: {
+  kind: 'stale' | 'moved' | 'busy'
+  head?: number
+  onReload: () => void
+}) {
+  const heading = {
+    stale: 'This working copy changed meanwhile',
+    moved: 'Another version was just published',
+    busy: 'Someone is publishing right now',
+  }[kind]
+  const text = {
+    stale: 'It was saved from another tab. Load it again and choose again.',
+    moved: `Version ${head ?? 'newer'} is now the newest. Load it again and choose again.`,
+    busy: 'A new version is still being published. Try again in a moment.',
+  }[kind]
   return (
-    <Note
-      tone="warn"
-      heading={stale ? 'This working copy changed meanwhile' : 'Another version was just published'}
-      action={{ label: 'Load it again', onClick: onReload }}
-    >
-      {stale
-        ? 'It was saved from another tab. Load it again and choose again.'
-        : `Version ${head ?? 'newer'} is now the newest. Load it again and choose again.`}
+    <Note tone="warn" heading={heading} action={{ label: 'Load it again', onClick: onReload }}>
+      {text}
     </Note>
   )
 }

@@ -40,6 +40,18 @@ class ArtifactWorkingCopiesPgRepository:
                     conn.execute(sa.text("SELECT pg_advisory_unlock(hashtextextended(:k, 0))"), key)
                     conn.commit()
 
+    @contextmanager
+    def owner_lock(self, owner_user_id: str) -> Iterator[None]:
+        key = {"k": f"artifact-working-copy-owner:{owner_user_id}"}
+        with self._engine.connect() as conn:
+            conn.execute(sa.text("SELECT pg_advisory_lock(hashtextextended(:k, 0))"), key)
+            conn.commit()
+            try:
+                yield
+            finally:
+                conn.execute(sa.text("SELECT pg_advisory_unlock(hashtextextended(:k, 0))"), key)
+                conn.commit()
+
     def create(
         self,
         *,
@@ -116,16 +128,6 @@ class ArtifactWorkingCopiesPgRepository:
                 .all()
             )
         return [dict(r) for r in rows]
-
-    def count_for_owner(self, owner_user_id: str) -> int:
-        with self._engine.connect() as conn:
-            return int(
-                conn.execute(
-                    sa.text("SELECT count(*) FROM artifact_working_copies WHERE owner_user_id = :owner"),
-                    {"owner": owner_user_id},
-                ).scalar()
-                or 0
-            )
 
     def get_for_artifact(self, artifact_id: str, owner_user_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:

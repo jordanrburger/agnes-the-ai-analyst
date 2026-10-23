@@ -10,9 +10,6 @@ refused here; the exact limits stay the service's. Read from
 ``artifacts_limits()`` on every request so an admin change applies without a
 restart.
 
-A working-copy route (``/api/artifacts/working-copies``) carries one text, so
-its cap is ``3 * min(max_html_bytes, max_working_copy_bytes) + 64 KiB``.
-
 Pure ASGI: rejects on ``Content-Length`` up front, and counts streamed bytes
 for a chunked body with no (or a lying) ``Content-Length``.
 """

@@ -102,9 +102,10 @@ class WorkingCopies:
                 hint="split the document, or raise artifacts.limits.max_working_copy_bytes in /admin/server-config",
             )
 
-    def _check_room(self, user_id: str) -> None:
+    def _check_room(self, user: Any, user_id: str) -> None:
         cap = int(self.artifacts.limits["max_working_copies_per_user"])
-        if self.repo.count_for_owner(user_id) >= cap:
+        held = self.list_mine(user, user_id, limit=cap, cursor=None)
+        if held["has_more"] or len(held["data"]) >= cap:
             raise WorkingCopyLimit(
                 f"you already hold {cap} working copies",
                 hint="delete one you no longer need, or ask an admin to raise artifacts.limits.max_working_copies_per_user",
@@ -234,8 +235,14 @@ class WorkingCopies:
         self, user: Any, user_id: str, *, artifact_id: str | None, title: str | None, mode: str | None
     ) -> tuple[dict, bool, bool]:
         self.require_enabled()
+        with self.repo.owner_lock(user_id):
+            return self._create_locked(user, user_id, artifact_id=artifact_id, title=title, mode=mode)
+
+    def _create_locked(
+        self, user: Any, user_id: str, *, artifact_id: str | None, title: str | None, mode: str | None
+    ) -> tuple[dict, bool, bool]:
         if artifact_id is None:
-            self._check_room(user_id)
+            self._check_room(user, user_id)
             chosen = self._check_mode(mode or "document")
             clean = self._check_title(title or "")
             markdown = SLIDES_FRONT_MATTER if chosen == "slides" else ""
@@ -256,7 +263,7 @@ class WorkingCopies:
         adopted = self._adopt_lost_receipt(user_id, artifact_id)
         if adopted is not None:
             return adopted, False, artifact.get("head_mode") == "pinned"
-        self._check_room(user_id)
+        self._check_room(user, user_id)
         version, pinned = self._seed_version(artifact)
         if version.get("source_type") != "markdown":
             raise NotMarkdownSource(
@@ -438,19 +445,24 @@ class WorkingCopies:
         use_summary = base.get("summary") if summary is OMITTED else summary
         use_keywords = base.get("keywords") if keywords is OMITTED else keywords
         title = row["title"].strip()
-        written = self.artifacts.submit_version(
-            actor={**actor, "level": level},
-            artifact_id=artifact["id"],
-            content={"markdown": markdown},
-            note=None,
-            base_version=int(base_number),
-            title=title if title and title != artifact["title"] else None,
-            design_system_ref=None,
-            summary=use_summary,
-            keywords=use_keywords,
-            require_head=True,
-            publish_token=token,
-        )
+        try:
+            written = self.artifacts.submit_version(
+                actor={**actor, "level": level},
+                artifact_id=artifact["id"],
+                content={"markdown": markdown},
+                note=None,
+                base_version=int(base_number),
+                title=title if title and title != artifact["title"] else None,
+                design_system_ref=None,
+                summary=use_summary,
+                keywords=use_keywords,
+                require_head=True,
+                publish_token=token,
+            )
+        except BaseNotHead:
+            if self._reserved_ahead(artifact["id"]):
+                raise self._in_flight() from None
+            raise
         now_slides = slides_mode(markdown)
         served = self.artifact_repo.get(artifact["id"]) or {}
         if now_slides != was_slides and served.get("head_version") == written.get("number"):
@@ -463,6 +475,16 @@ class WorkingCopies:
             except ArtifactError:
                 log.exception("working copy %s: presentation setting not updated after publish", row["id"])
         return written
+
+    def _reserved_ahead(self, artifact_id: str) -> bool:
+        listed = self.artifact_repo.list_versions(artifact_id, states=("live", "reserved"))
+        live = [int(v["number"]) for v in listed if v["state"] == "live"]
+        numbers = [int(v["number"]) for v in listed]
+        return bool(numbers) and max(numbers) > (max(live) if live else 0)
+
+    @staticmethod
+    def _in_flight() -> PublishInProgress:
+        return PublishInProgress("someone is publishing this artifact right now", hint="try again in a moment")
 
     def _newest_live(self, artifact_id: str) -> dict:
         versions = self.artifact_repo.list_versions(artifact_id, states=("live",))
@@ -490,6 +512,8 @@ class WorkingCopies:
             )
         artifact, _level = self._editable_artifact(user, row["artifact_id"])
         newest = self._newest_live(artifact["id"])
+        if self._reserved_ahead(artifact["id"]):
+            raise self._in_flight()
         if int(to_version) != int(newest["number"]):
             raise BaseNotHead(
                 f"v{newest['number']} is the newest version, not v{to_version}",

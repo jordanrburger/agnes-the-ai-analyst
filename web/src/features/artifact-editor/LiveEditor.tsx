@@ -22,7 +22,7 @@ import {
 import { downloadMarkdown } from './download'
 import { ImageDialog, LinkDialog } from './EditorDialogs'
 import { editorExtensions } from './extensions'
-import { withMode, type EditorMode } from './frontMatter'
+import { detectMode, withMode, type EditorMode } from './frontMatter'
 import { isImageType, prepareImage } from './images'
 import { clearLocal, readLocal, recordKey, writeLocal, type LocalRecord } from './localStore'
 import { PreviewDialog } from './PreviewDialog'
@@ -36,6 +36,8 @@ import { useViewportRest } from './useViewportRest'
 type DialogName = 'link' | 'image' | 'publish' | 'preview' | 'discard' | 'rebase' | null
 
 const PERSIST_MS = 300
+const MODE_DISAGREES =
+  'The Document/Slides setting and the document header disagree, so this change is not saved. Switch the mode again, or fix the header.'
 const UNSAVEABLE =
   'The last change cannot be written as Markdown without altering it. Undo it to keep saving.'
 
@@ -192,6 +194,7 @@ export function LiveEditor({
       revision: copy.revision,
       acknowledged: digest({ markdown: copy.markdown, title: copy.title, mode: copy.mode }),
       validate: (draft) => {
+        if (detectMode(prepare(draft.markdown).frontMatter) !== draft.mode) return MODE_DISAGREES
         if (!editedRef.current) return null
         return writesBackSame(editor, prepare(draft.markdown).body, () => editorExtensions())
           ? null
@@ -405,7 +408,12 @@ export function LiveEditor({
     if (outcome.markdown !== null) {
       const source = prepare(outcome.markdown)
       if (source.refusal) {
-        toast.error(source.refusal)
+        saver.resolve(saved.revision)
+        setRevision(saved.revision)
+        setBaseVersion(saved.base_version ?? null)
+        setBehind(null)
+        setDialog(null)
+        setRefusal(source.refusal)
         return
       }
       const draft: Draft = {
