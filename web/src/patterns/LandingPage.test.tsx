@@ -202,7 +202,7 @@ describe('MetricTile anatomy', () => {
         problem={{ text: 'Couldn’t refresh', action: <button type="button">Retry</button> }}
       />,
     )
-    expect(screen.getByText('8.0% vs previous')).toBeInTheDocument()
+    expect(screen.getByText('8.0% vs previous, better than before')).toBeInTheDocument()
     expect(screen.getByText('+8.0%')).toHaveAttribute('aria-hidden', 'true')
     expect(screen.getByText('Couldn’t refresh')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()

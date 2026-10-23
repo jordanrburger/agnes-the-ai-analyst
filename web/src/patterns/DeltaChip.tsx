@@ -18,16 +18,28 @@ function MovementIcon({ movement }: { movement: DeltaMovement }) {
   return <ArrowRight aria-hidden size={14} />
 }
 
+const TONE_WORDS: Record<DeltaTone, string> = {
+  good: 'better than before',
+  bad: 'worse than before',
+  neutral: '',
+}
+
 export function DeltaChip({ movement, tone = 'neutral', text, short }: DeltaChipProps) {
   const full = typeof text === 'string' ? text : undefined
   const brief = short && short !== full ? short : undefined
+  const verdict = TONE_WORDS[tone]
   return (
     <span className="delta-chip" data-tone={tone} title={full}>
       <MovementIcon movement={movement} />
-      {brief ? (
+      {brief || verdict ? (
         <>
-          <span aria-hidden="true">{brief}</span>
-          <span className="tw:sr-only">{text}</span>
+          <span className={brief ? undefined : 'delta-chip__text'} aria-hidden="true">
+            {brief ?? text}
+          </span>
+          <span className="tw:sr-only">
+            {text}
+            {verdict && `, ${verdict}`}
+          </span>
         </>
       ) : (
         <span className="delta-chip__text">{text}</span>

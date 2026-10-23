@@ -120,14 +120,11 @@ describe('KpiTiles in the new look', () => {
     expect(container.querySelector('.stat-card, [class*="StatCard"]')).toBeNull()
     expect(screen.getByRole('link', { name: 'Sessions' })).toHaveAttribute('aria-current', 'true')
     expect(screen.getByText('Claude Code')).toBeInTheDocument()
-    expect(screen.getByText('3.2% vs last week').closest('.delta-chip')).toHaveAttribute(
-      'data-tone',
-      'bad',
-    )
+    expect(screen.getByText('3.2% vs last week, worse than before')).toBeInTheDocument()
     expect(container.querySelector('svg.sparkline')).not.toBeNull()
   })
 
-  it('colours a change by the metric’s own polarity, neutral when none is given', () => {
+  it('says a change is better or worse by the metric’s own polarity, and neither without one', () => {
     document.documentElement.dataset.look = 'next'
     render(
       <KpiTiles
@@ -142,14 +139,9 @@ describe('KpiTiles in the new look', () => {
         ]}
       />,
     )
-    expect(screen.getByText('4 more than last week').closest('.delta-chip')).toHaveAttribute(
-      'data-tone',
-      'bad',
-    )
-    expect(screen.getByText('12 more').closest('.delta-chip')).toHaveAttribute(
-      'data-tone',
-      'neutral',
-    )
+    expect(screen.getByText('4 more than last week, worse than before')).toBeInTheDocument()
+    expect(screen.getByText('12 more', { ignore: '[aria-hidden="true"]' })).toBeInTheDocument()
+    expect(screen.queryByText(/12 more, (better|worse) than before/)).toBeNull()
   })
 
   it('makes the whole card the link when the number links somewhere', () => {

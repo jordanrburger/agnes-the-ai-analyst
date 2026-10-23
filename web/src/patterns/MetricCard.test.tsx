@@ -7,7 +7,7 @@ describe('DeltaChip', () => {
   it('shows the short form and keeps the full sentence for screen readers and the tooltip', () => {
     render(<DeltaChip movement="up" tone="good" text="8.1% vs last week" short="+8.1%" />)
     expect(screen.getByText('+8.1%')).toHaveAttribute('aria-hidden', 'true')
-    expect(screen.getByText('8.1% vs last week')).toHaveClass('tw:sr-only')
+    expect(screen.getByText('8.1% vs last week, better than before')).toHaveClass('tw:sr-only')
     expect(screen.getByText('+8.1%').parentElement).toHaveAttribute('title', '8.1% vs last week')
   })
 })
