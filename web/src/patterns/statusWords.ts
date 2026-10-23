@@ -10,6 +10,7 @@ export type StatusTone =
   | 'stopped'
   | 'paused'
   | 'draft'
+  | 'unpublished'
   | 'unavailable'
 
 export type StatusColor = 'warning' | 'destructive' | 'info' | 'success' | 'neutral'
@@ -26,6 +27,7 @@ export const STATUS_WORDS: Record<StatusTone, string> = {
   stopped: 'Stopped',
   paused: 'Paused',
   draft: 'Draft',
+  unpublished: 'Unpublished changes',
   unavailable: 'Unavailable',
 }
 
@@ -49,6 +51,7 @@ export const STATUS_COLOR: Record<StatusTone, StatusColor> = {
   stopped: 'neutral',
   paused: 'neutral',
   draft: 'neutral',
+  unpublished: 'neutral',
   unavailable: 'neutral',
 }
 

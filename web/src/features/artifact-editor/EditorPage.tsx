@@ -1,7 +1,7 @@
 import { Button } from '@keboola/design'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import { useMemo } from 'react'
+import { useEffect, useMemo } from 'react'
 import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
 import { StateView } from '../../patterns'
@@ -9,6 +9,8 @@ import { editorApi, KEYS, type WorkingCopy } from './api'
 import { prepare } from './document'
 import { LiveEditor } from './LiveEditor'
 import { RefusedView } from './RefusedView'
+
+const SEED_REVISION = 1
 
 export function EditorPage({
   client,
@@ -66,6 +68,15 @@ function Opened({
   userId: string
 }) {
   const prepared = useMemo(() => prepare(copy.markdown), [copy.markdown])
+  const queryClient = useQueryClient()
+  const discardUnsaved = prepared.refusal !== null && copy.revision === SEED_REVISION
+  useEffect(() => {
+    if (!discardUnsaved) return
+    api
+      .remove(copy.id, SEED_REVISION)
+      .then(() => queryClient.invalidateQueries({ queryKey: KEYS.mine }))
+      .catch(() => undefined)
+  }, [api, copy.id, discardUnsaved, queryClient])
   if (prepared.refusal) return <RefusedView copy={copy} reason={prepared.refusal} />
   return <LiveEditor key={copy.id} api={api} copy={copy} prepared={prepared} userId={userId} />
 }

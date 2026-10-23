@@ -1,10 +1,9 @@
 import { Button } from '@keboola/design'
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { ApiClient } from '../../api/client'
-import { ListSearch } from '../../patterns'
+import { ListSearch, Timestamp } from '../../patterns'
 import { ConfirmAction } from '../../patterns/ConfirmAction'
-import { dateTime } from '../../patterns/moment'
 import { matchesAllTerms, QUICK_FILTER_THRESHOLD } from '../../patterns/quickFilter'
 import { toast } from '../../patterns/toast'
 import { editorApi, KEYS, readableError, type WorkingCopySummary } from './api'
@@ -22,19 +21,47 @@ export async function startWriting(client: ApiClient): Promise<void> {
   }
 }
 
-export function WorkingCopiesSection({ client }: { client: ApiClient }) {
+export function useMyWorkingCopies(client: ApiClient, enabled = true, fetchAll = false) {
   const api = useMemo(() => editorApi(client), [client])
-  const queryClient = useQueryClient()
-  const [asking, setAsking] = useState<WorkingCopySummary | null>(null)
-  const [showAll, setShowAll] = useState(false)
-  const [term, setTerm] = useState('')
   const list = useInfiniteQuery({
     queryKey: KEYS.mine,
     queryFn: ({ pageParam }) => api.mine(pageParam),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => (last.has_more ? (last.next_cursor ?? undefined) : undefined),
     retry: false,
+    enabled,
   })
+  const { hasNextPage, isFetchingNextPage, fetchNextPage } = list
+  const { isFetchNextPageError } = list
+  useEffect(() => {
+    if (fetchAll && hasNextPage && !isFetchingNextPage && !isFetchNextPageError)
+      void fetchNextPage()
+  }, [fetchAll, hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage])
+  return list
+}
+
+export function hasUnpublishedChanges(copy: WorkingCopySummary): boolean {
+  if (copy.access_lost) return false
+  return copy.published_revision == null || copy.revision > copy.published_revision
+}
+
+export function unpublishedArtifactIds(
+  pages: readonly { data: readonly WorkingCopySummary[] }[] | undefined,
+): ReadonlySet<string> {
+  const ids = new Set<string>()
+  for (const page of pages ?? [])
+    for (const copy of page.data)
+      if (copy.artifact_id && hasUnpublishedChanges(copy)) ids.add(copy.artifact_id)
+  return ids
+}
+
+export function WorkingCopiesSection({ client }: { client: ApiClient }) {
+  const api = useMemo(() => editorApi(client), [client])
+  const queryClient = useQueryClient()
+  const [asking, setAsking] = useState<WorkingCopySummary | null>(null)
+  const [showAll, setShowAll] = useState(false)
+  const [term, setTerm] = useState('')
+  const list = useMyWorkingCopies(client)
   const remove = useMutation({
     mutationFn: (id: string) => api.remove(id),
     onSuccess: () => {
@@ -43,7 +70,9 @@ export function WorkingCopiesSection({ client }: { client: ApiClient }) {
     },
     meta: { errorShownInline: true },
   })
-  const all = list.data?.pages.flatMap((page) => page.data) ?? []
+  const all = (list.data?.pages.flatMap((page) => page.data) ?? []).filter(
+    (row) => row.access_lost || hasUnpublishedChanges(row),
+  )
   if (all.length === 0) return null
   const filtering = term.trim() !== ''
   const rows = filtering
@@ -61,10 +90,10 @@ export function WorkingCopiesSection({ client }: { client: ApiClient }) {
       }}
     >
       <h2 id="working-copies-heading" style={{ margin: 0, fontSize: 15, fontWeight: 600 }}>
-        My working copies
+        Open in the editor, not published
       </h2>
       <p style={{ margin: '2px 0 8px', fontSize: 13, color: 'var(--ds-text-muted)' }}>
-        Only you can see these. They are not published until you publish them.
+        Changes you made in the editor. Nobody else sees them until you publish.
       </p>
       {(all.length > QUICK_FILTER_THRESHOLD || list.hasNextPage) && (
         <div style={{ margin: '0 0 8px' }}>
@@ -95,11 +124,9 @@ export function WorkingCopiesSection({ client }: { client: ApiClient }) {
               </strong>
               <span style={{ marginLeft: 8, fontSize: 13, color: 'var(--ds-text-muted)' }}>
                 {row.access_lost
-                  ? 'Only deleting is possible'
-                  : row.artifact_id
-                    ? 'Edit of a published artifact'
-                    : 'New document'}{' '}
-                · saved {dateTime(row.updated_at)}
+                  ? 'Only deleting is possible · last saved '
+                  : `${row.artifact_id ? 'Unpublished changes' : 'New page, never published'} · last saved `}
+                <Timestamp value={row.updated_at} mode="relative" />
               </span>
             </span>
             {!row.access_lost && (
@@ -126,7 +153,11 @@ export function WorkingCopiesSection({ client }: { client: ApiClient }) {
           disabled={list.isFetchingNextPage}
           onClick={() => void list.fetchNextPage()}
         >
-          {list.isFetchingNextPage ? 'Loading…' : 'Load more'}
+          {list.isFetchingNextPage
+            ? 'Loading…'
+            : list.isFetchNextPageError
+              ? 'Could not load the rest. Retry'
+              : 'Load more'}
         </Button>
       )}
       {!filtering && rows.length > VISIBLE && (
