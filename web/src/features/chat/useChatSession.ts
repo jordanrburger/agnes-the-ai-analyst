@@ -3,6 +3,17 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'r
 import type { ClientFrame, ServerFrame } from '../../api/chatFrames'
 import type { ApiClient } from '../../api/client'
 import { toast } from '../../patterns/toast'
+import { artifactLabel } from './artifactPick'
+import {
+  composeText,
+  EMPTY_TAKEN,
+  needsCarry,
+  matchUpload,
+  settleUploads,
+  stripLines,
+  toStash,
+  type TakenAttachments,
+} from './attachments'
 import { browserSocket, chatApi, errorCode, errorStatus, type HistoryPage } from './api'
 import {
   chatErrorCopy,
@@ -17,6 +28,8 @@ import {
   undeliveredCopy,
   withDetail,
 } from './errorCopy'
+import { EMPTY_CONTEXT, isEmptyContext, type ComposerContext } from './composerContext'
+import { quoteOf } from './contextSelection'
 import { historyFingerprint } from './fingerprint'
 import type { Journeys } from './journeys'
 import {
@@ -27,7 +40,7 @@ import {
   type TranscriptState,
 } from './model'
 import { readPending, settleAgainstRows, updatePending, writePending } from './pendingSubmits'
-import { redirectToSignIn, stashDraftForSignIn } from './signIn'
+import { NO_EXTRAS, redirectToSignIn, stashDraftForSignIn, type SignInExtras } from './signIn'
 import {
   createChatStream,
   type ChatStream,
@@ -36,6 +49,7 @@ import {
   type StreamStatus,
 } from './stream'
 import { transcriptReducer } from './transcriptReducer'
+import { uploadsApi, type UploadsApi } from './uploadsApi'
 import {
   stopEntries,
   TURN_COPY,
@@ -71,8 +85,14 @@ export interface ChatSessionOptions {
   onCreated: (chatId: string) => void
   onLeave: () => void
   onRestoreDraft: (text: string) => void
-  onResubmitted: (text: string) => void
+  onResubmitted: (text: string, taken: TakenAttachments, context: ComposerContext) => void
   draftText: () => string
+  composerAttachments: () => TakenAttachments
+  onRestoreAttachments: (taken: TakenAttachments) => void
+  memoryOff: () => boolean
+  pickedAgent: () => string | null
+  onAgentRefused: () => void
+  onRestoreContext: (taken: ComposerContext) => void
   openSocket?: OpenSocket
 }
 
@@ -86,7 +106,10 @@ export interface ChatSession {
   hasOlder: boolean
   toolsNote: ToolsSnapshot | null
   loadOlder: () => void
-  send: (text: string) => void
+  send: (text: string, taken?: TakenAttachments, context?: ComposerContext) => void
+  localExchange: (text: string, reply: string) => void
+  ensureChat: () => Promise<string>
+  currentChatId: () => string | null
   resend: (clientMsgId: string) => string
   discard: (clientMsgId: string) => void
   stop: () => void
@@ -149,6 +172,18 @@ const lineFor = (status: StreamStatus): StatusLine | null | undefined => {
   return status.phase === 'open' ? null : undefined
 }
 
+const carryUploads = async (api: UploadsApi, extras: TakenAttachments, chatId: string) => {
+  const wanted = extras.uploads.filter((item) => needsCarry(item, chatId))
+  if (wanted.length === 0) return
+  const rows = await api.list()
+  const matched = wanted.map((item) => {
+    const row = matchUpload(rows, item)
+    if (!row) throw new Error(`upload ${item.uploadName} not found`)
+    return row
+  })
+  await Promise.all(matched.map((row) => api.attach(row.id, chatId)))
+}
+
 export const useChatSession = ({
   api,
   chatId,
@@ -162,9 +197,19 @@ export const useChatSession = ({
   onRestoreDraft,
   onResubmitted,
   draftText,
+  composerAttachments,
+  onRestoreAttachments,
+  memoryOff,
+  pickedAgent,
+  onAgentRefused,
+  onRestoreContext,
   openSocket = browserSocket,
 }: ChatSessionOptions): ChatSession => {
   const client = useMemo(() => chatApi(api), [api])
+  const uploads = useMemo(() => uploadsApi(api), [api])
+  const submitExtras = useRef(new Map<string, TakenAttachments>())
+  const submitContext = useRef(new Map<string, ComposerContext>())
+  const creating = useRef<Promise<string> | null>(null)
   const queryClient = useQueryClient()
   const [state, dispatch] = useReducer(transcriptReducer, emptyTranscript)
   const [phase, setPhase] = useState<StreamPhase>('idle')
@@ -188,6 +233,12 @@ export const useChatSession = ({
     onRestoreDraft,
     onResubmitted,
     draftText,
+    composerAttachments,
+    onRestoreAttachments,
+    memoryOff,
+    pickedAgent,
+    onAgentRefused,
+    onRestoreContext,
   })
   const created = useRef<string | null>(null)
   const carried = useRef<ChatNotice | null>(null)
@@ -216,6 +267,12 @@ export const useChatSession = ({
       onRestoreDraft,
       onResubmitted,
       draftText,
+      composerAttachments,
+      onRestoreAttachments,
+      memoryOff,
+      pickedAgent,
+      onAgentRefused,
+      onRestoreContext,
     }
   })
 
@@ -229,9 +286,13 @@ export const useChatSession = ({
   )
 
   const expire = useCallback(
-    (lost: readonly string[] = []) => {
+    (lost: readonly string[] = [], extras: SignInExtras = NO_EXTRAS) => {
       queryClient.removeQueries({ queryKey: ['chat', 'history'] })
-      stashDraftForSignIn(live.current.chatId, [...lost, live.current.draftText()])
+      const composer = live.current.composerAttachments()
+      stashDraftForSignIn(live.current.chatId, [...lost, live.current.draftText()], {
+        attachments: [...toStash(composer.uploads), ...extras.attachments],
+        artifacts: [...composer.artifacts, ...extras.artifacts],
+      })
       setLine({ text: SESSION_EXPIRED_COPY, tone: 'error' })
       redirectToSignIn()
     },
@@ -239,10 +300,10 @@ export const useChatSession = ({
   )
 
   const handleAccess = useCallback(
-    (error: unknown, lost: readonly string[] = []) => {
+    (error: unknown, lost: readonly string[] = [], extras: SignInExtras = NO_EXTRAS) => {
       const status = errorStatus(error)
       if (status === 401) {
-        expire(lost)
+        expire(lost, extras)
         return true
       }
       if (status === 403) {
@@ -401,6 +462,22 @@ export const useChatSession = ({
     onFrame: (_frame: ServerFrame) => {},
   })
 
+  const giveBack = (clientMsgId: string) => {
+    const extras = submitExtras.current.get(clientMsgId)
+    if (extras) live.current.onRestoreAttachments(extras)
+    const context = submitContext.current.get(clientMsgId)
+    if (context) live.current.onRestoreContext(context)
+  }
+
+  const giveBackRefused = (clientMsgId: string) => {
+    const typed = stripLines(
+      messageText(live.current.state, clientMsgId),
+      submitExtras.current.get(clientMsgId)?.uploads ?? [],
+    )
+    if (typed) live.current.onRestoreDraft(typed)
+    giveBack(clientMsgId)
+  }
+
   const [{ stream, watcher }] = useState(() => {
     const holder: { stream: ChatStream | null } = { stream: null }
     const noteStops = (entries: StopEntry[]) => holder.stream?.noteStops(entries)
@@ -471,7 +548,11 @@ export const useChatSession = ({
         if (note)
           handlers.current.notice({ tone: 'warn', text: undeliveredCopy(live.current.brand) })
         const last = submits[submits.length - 1]
-        if (last) live.current.onRestoreDraft(last.text)
+        if (last) {
+          const extras = submitExtras.current.get(last.clientMsgId) ?? EMPTY_TAKEN
+          live.current.onRestoreDraft(stripLines(last.text, extras.uploads))
+        }
+        for (const submit of submits) giveBack(submit.clientMsgId)
         live.current.journeys.cancel('chat_first_token')
       },
       onSendFailure: (copy) => setLine({ text: copy, tone: 'error' }),
@@ -519,12 +600,21 @@ export const useChatSession = ({
         if (id && frame.client_msg_id) {
           const done = frame.client_msg_id
           updatePending(id, (list) => list.filter((s) => s.id !== done))
+          if (frame.type === 'user_message_ack') {
+            submitExtras.current.delete(done)
+            submitContext.current.delete(done)
+          } else giveBackRefused(done)
         }
         break
       case 'error':
         if (id && frame.client_msg_id) {
           const done = frame.client_msg_id
           updatePending(id, (list) => list.filter((s) => s.id !== done))
+          if (/^artifact/i.test(frame.kind)) giveBackRefused(done)
+          else if (frame.persisted !== false) {
+            submitExtras.current.delete(done)
+            submitContext.current.delete(done)
+          }
         }
         live.current.journeys.cancel('chat_first_token')
         break
@@ -700,54 +790,89 @@ export const useChatSession = ({
     historyFailure,
   ])
 
-  const sendRef = useRef<(text: string) => void>(() => {})
+  const sendRef = useRef<
+    (text: string, taken?: TakenAttachments, context?: ComposerContext) => void
+  >(() => {})
+
+  const createChat = useCallback(async (): Promise<string> => {
+    const agent = fallbackAgent.current ?? live.current.pickedAgent() ?? undefined
+    const session = await live.current.client.create(agent, !agent && live.current.memoryOff())
+    fallbackAgent.current = null
+    const id = session.id
+    created.current = id
+    live.current.chatId = id
+    setToolsNotes((prev) => ({ ...prev, [session.id]: session }))
+    live.current.journeys.end('chat_new')
+    live.current.onCreated(id)
+    await stream.open(id, session.ws_url)
+    return id
+  }, [stream])
+
+  const ensureChat = useCallback((): Promise<string> => {
+    const known = live.current.chatId
+    if (known) return Promise.resolve(known)
+    creating.current ??= createChat().finally(() => {
+      creating.current = null
+    })
+    return creating.current
+  }, [createChat])
+
+  const currentChatId = useCallback(() => live.current.chatId, [])
 
   const deliver = useCallback(
-    async (clientMsgId: string, text: string) => {
-      let id = live.current.chatId
-      if (!id) {
-        try {
-          const agent = fallbackAgent.current ?? undefined
-          const session = await live.current.client.create(agent)
-          fallbackAgent.current = null
-          id = session.id
-          created.current = id
-          live.current.chatId = id
-          setToolsNotes((prev) => ({ ...prev, [session.id]: session }))
-          live.current.journeys.end('chat_new')
-          live.current.onCreated(id)
-          await stream.open(id, session.ws_url)
-        } catch (error: unknown) {
-          dispatch({ type: 'discard', clientMsgId })
-          dispatch({ type: 'undelivered', clientMsgIds: [clientMsgId] })
-          dispatch({ type: 'discard', clientMsgId })
-          live.current.journeys.cancel('chat_first_token')
-          if (handleAccess(error, [text])) return
-          const b = live.current.brand
-          const message = errorMessage(error)
-          const code = errorCode(error)
-          const refusal = refusalCopy(b, errorStatus(error), code, message)
-          setLine({
-            text: chatErrorCopy(b, message, code || 'session_create_failed'),
-            tone: 'error',
-          })
-          live.current.onRestoreDraft(text)
-          const noteId = `create-${clientMsgId}`
-          notice({
-            id: noteId,
-            tone: refusal.tone,
-            text: refusal.text,
-            action: {
-              label: 'Try again',
-              run: () => {
-                dispatch({ type: 'dropNotice', id: noteId })
-                live.current.onResubmitted(text)
-                sendRef.current(text)
-              },
-            },
-          })
+    async (
+      clientMsgId: string,
+      text: string,
+      extras: TakenAttachments,
+      context: ComposerContext = EMPTY_CONTEXT,
+    ) => {
+      let id: string
+      try {
+        id = await ensureChat()
+        await carryUploads(uploads, extras, id)
+      } catch (error: unknown) {
+        const typed = stripLines(text, extras.uploads)
+        dispatch({ type: 'discard', clientMsgId })
+        dispatch({ type: 'undelivered', clientMsgIds: [clientMsgId] })
+        dispatch({ type: 'discard', clientMsgId })
+        live.current.journeys.cancel('chat_first_token')
+        submitExtras.current.delete(clientMsgId)
+        const stash = {
+          attachments: toStash(extras.uploads),
+          artifacts: extras.artifacts,
+        }
+        if (handleAccess(error, [typed], stash)) return
+        live.current.onRestoreAttachments(extras)
+        live.current.onRestoreContext(context)
+        if (errorStatus(error) === 404 && errorCode(error) === 'agent_not_found') {
+          live.current.onRestoreDraft(typed)
+          live.current.onAgentRefused()
           return
         }
+        const b = live.current.brand
+        const message = errorMessage(error)
+        const code = errorCode(error)
+        const refusal = refusalCopy(b, errorStatus(error), code, message)
+        setLine({
+          text: chatErrorCopy(b, message, code || 'session_create_failed'),
+          tone: 'error',
+        })
+        live.current.onRestoreDraft(typed)
+        const noteId = `create-${clientMsgId}`
+        notice({
+          id: noteId,
+          tone: refusal.tone,
+          text: refusal.text,
+          action: {
+            label: 'Try again',
+            run: () => {
+              dispatch({ type: 'dropNotice', id: noteId })
+              live.current.onResubmitted(typed, extras, context)
+              sendRef.current(typed, extras, context)
+            },
+          },
+        })
+        return
       }
       updatePending(id, (list) => [
         ...list.filter((s) => s.id !== clientMsgId),
@@ -758,17 +883,68 @@ export const useChatSession = ({
           unsent: false,
         },
       ])
-      await stream.send(clientMsgId, text)
+      await stream.send(clientMsgId, text, extras.artifacts, {
+        ...(context.selection ? { selection: context.selection } : {}),
+        ...(context.run ? { runId: context.run.runId } : {}),
+      })
     },
-    [stream, handleAccess, notice],
+    [stream, handleAccess, notice, ensureChat, uploads],
   )
 
   const send = useCallback(
-    (text: string) => {
+    (
+      text: string,
+      taken: TakenAttachments = EMPTY_TAKEN,
+      context: ComposerContext = EMPTY_CONTEXT,
+    ) => {
       const clientMsgId = newClientMsgId()
       live.current.journeys.start('chat_first_token')
-      dispatch({ type: 'send', clientMsgId, text, at: new Date().toISOString() })
-      deliver(clientMsgId, text).catch(() => {})
+      const begin = (body: string, extras: TakenAttachments) => {
+        if (extras.uploads.length > 0 || extras.artifacts.length > 0)
+          submitExtras.current.set(clientMsgId, extras)
+        if (!isEmptyContext(context)) submitContext.current.set(clientMsgId, context)
+        dispatch({
+          type: 'send',
+          clientMsgId,
+          text: body,
+          at: new Date().toISOString(),
+          artifacts: extras.artifacts.map(artifactLabel),
+          ...(context.selection ? { quote: quoteOf(context.selection) } : {}),
+        })
+        deliver(clientMsgId, body, extras, context).catch(() => {})
+      }
+      if (taken.uploads.length === 0) {
+        begin(text, taken)
+        return
+      }
+      settleUploads(taken.uploads).then(
+        ({ ready, failed }) => {
+          for (const item of taken.uploads) {
+            if (item.previewUrl) URL.revokeObjectURL(item.previewUrl)
+          }
+          const body = composeText(text, ready)
+          const nothingToSend = !body && taken.artifacts.length === 0
+          if (failed.length > 0) {
+            const subject =
+              failed.length === 1
+                ? `${failed[0]?.uploadName ?? 'The file'} didn't`
+                : `${failed.length} attachments didn't`
+            toast.error(
+              `${subject} upload — ${nothingToSend ? 'nothing was sent.' : 'sending without it.'}`,
+              { timeout: 6000 },
+            )
+          }
+          if (nothingToSend) {
+            live.current.journeys.cancel('chat_first_token')
+            live.current.onRestoreAttachments({ uploads: failed, artifacts: [] })
+            live.current.onRestoreContext(context)
+            if (text) live.current.onRestoreDraft(text)
+            return
+          }
+          begin(body, { uploads: ready, artifacts: taken.artifacts })
+        },
+        () => live.current.journeys.cancel('chat_first_token'),
+      )
     },
     [deliver],
   )
@@ -781,8 +957,11 @@ export const useChatSession = ({
     (clientMsgId: string) => {
       const text = messageText(live.current.state, clientMsgId)
       if (!text) return ''
+      const extras = submitExtras.current.get(clientMsgId) ?? EMPTY_TAKEN
+      const context = submitContext.current.get(clientMsgId) ?? EMPTY_CONTEXT
       dispatch({ type: 'resend', clientMsgId })
-      deliver(clientMsgId, text).catch(() => {})
+      deliver(clientMsgId, text, extras, context).catch(() => {})
+      live.current.onResubmitted(stripLines(text, extras.uploads), extras, context)
       return text
     },
     [deliver],
@@ -791,6 +970,8 @@ export const useChatSession = ({
   const discard = useCallback((clientMsgId: string) => {
     const id = live.current.chatId
     if (id) updatePending(id, (list) => list.filter((s) => s.id !== clientMsgId))
+    submitExtras.current.delete(clientMsgId)
+    submitContext.current.delete(clientMsgId)
     dispatch({ type: 'discard', clientMsgId })
   }, [])
 
@@ -861,6 +1042,16 @@ export const useChatSession = ({
     })
   }, [])
 
+  const localExchange = useCallback((text: string, reply: string) => {
+    dispatch({
+      type: 'localExchange',
+      clientMsgId: newClientMsgId(),
+      text,
+      reply,
+      at: new Date().toISOString(),
+    })
+  }, [])
+
   return {
     state,
     phase,
@@ -869,9 +1060,12 @@ export const useChatSession = ({
     revalidating,
     topNotice,
     hasOlder: cursor !== null,
+    localExchange,
     toolsNote: chatId ? (toolsNotes[chatId] ?? null) : null,
     loadOlder,
     send,
+    ensureChat,
+    currentChatId,
     resend,
     discard,
     stop,
