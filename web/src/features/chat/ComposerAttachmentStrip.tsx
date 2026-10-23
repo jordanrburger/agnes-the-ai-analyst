@@ -1,6 +1,7 @@
 import { AttachmentChip } from '@keboola/design'
 import { artifactLabel, overCapLabel } from './artifactPick'
 import type { ComposerAttachments } from './useComposerAttachments'
+import { ConversionMark } from './ConversionMark'
 import { conversionLabel } from './uploadConversion'
 
 export const ComposerAttachmentStrip = ({ attachments }: { attachments: ComposerAttachments }) => {
@@ -16,7 +17,7 @@ export const ComposerAttachmentStrip = ({ attachments }: { attachments: Composer
             status={item.status}
             error={item.error ?? undefined}
             thumbnailUrl={item.previewUrl ?? undefined}
-            trailing={badge ? <span className="tw:text-[10px]">{badge}</span> : undefined}
+            trailing={badge ? <ConversionMark status={item.conversion} /> : undefined}
             onRemove={() => attachments.remove(item.id)}
           />
         )

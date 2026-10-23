@@ -1,4 +1,4 @@
-import { Badge, Button, SearchInput } from '@keboola/design'
+import { Button, SearchInput } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { DialogShell, QUICK_FILTER_THRESHOLD, StateView, matchesAllTerms } from '../../patterns'
@@ -7,7 +7,7 @@ import type { SessionRow } from './api'
 import type { UploadRow } from './attachments'
 import { requestErrorCopy } from './errorCopy'
 import type { ComposerAttachments } from './useComposerAttachments'
-import { conversionLabel } from './uploadConversion'
+import { ConversionMark } from './ConversionMark'
 import type { UploadsApi } from './uploadsApi'
 
 const originOf = (row: UploadRow, sessions: readonly SessionRow[]) => {
@@ -98,13 +98,12 @@ export const PreviousUploadsDialog = ({
       <ul className="tw:flex tw:flex-col tw:gap-2">
         {rows.map((row) => {
           const already = chatId !== null && row.visible_chat_ids.includes(chatId)
-          const badge = conversionLabel(row.conversion)
           return (
             <li key={row.id} className="tw:flex tw:items-center tw:justify-between tw:gap-3">
               <span className="tw:flex tw:min-w-0 tw:flex-col">
                 <span className="tw:flex tw:items-center tw:gap-2">
                   <span className="tw:truncate">{row.filename}</span>
-                  {badge && <Badge>{badge}</Badge>}
+                  <ConversionMark status={row.conversion} />
                 </span>
                 <span className="tw:text-xs tw:text-muted-foreground">
                   {metaOf(row, chatId, sessions)}

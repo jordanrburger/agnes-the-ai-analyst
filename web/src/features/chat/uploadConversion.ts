@@ -1,3 +1,4 @@
+import type { StatusTone } from '../../patterns/statusWords'
 import type { UploadRow } from './attachments'
 
 const CONVERSION_LABELS: Readonly<Record<string, string>> = {
@@ -10,8 +11,24 @@ const CONVERSION_LABELS: Readonly<Record<string, string>> = {
 
 const CONVERTIBLE = /\.(docx?|pptx?|potx|odt|odp|rtf)$/i
 
+const CONVERSION_TONES: Readonly<Record<string, StatusTone>> = {
+  pending: 'running',
+  ready: 'ready',
+  failed: 'failed',
+  refused: 'needs-you',
+  unavailable: 'needs-you',
+}
+
 export const conversionLabel = (status: string | null | undefined) =>
   status ? (CONVERSION_LABELS[status] ?? null) : null
+
+export const conversionMark = (
+  status: string | null | undefined,
+): { tone: StatusTone; label: string } | null => {
+  const label = conversionLabel(status)
+  const tone = status ? CONVERSION_TONES[status] : undefined
+  return label && tone ? { tone, label } : null
+}
 
 export const isConvertible = (name: string) => CONVERTIBLE.test(name)
 
