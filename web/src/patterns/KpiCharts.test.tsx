@@ -100,7 +100,7 @@ describe('KpiTiles in the new look', () => {
             label: 'Sessions',
             value: '7,921',
             footnote: 'Claude Code',
-            trend: { direction: 'down', text: '3.2% vs last week' },
+            trend: { direction: 'down', text: '3.2% vs last week', goodWhen: 'up' },
             spark: {
               data: [
                 { d: 'a', n: 3 },
@@ -125,6 +125,31 @@ describe('KpiTiles in the new look', () => {
       'bad',
     )
     expect(container.querySelector('svg.sparkline')).not.toBeNull()
+  })
+
+  it('colours a change by the metric’s own polarity, neutral when none is given', () => {
+    document.documentElement.dataset.look = 'next'
+    render(
+      <KpiTiles
+        label="Health"
+        tiles={[
+          {
+            label: 'Tool errors',
+            value: '17',
+            trend: { direction: 'up', text: '4 more than last week', goodWhen: 'down' },
+          },
+          { label: 'Sessions', value: '210', trend: { direction: 'up', text: '12 more' } },
+        ]}
+      />,
+    )
+    expect(screen.getByText('4 more than last week').closest('.delta-chip')).toHaveAttribute(
+      'data-tone',
+      'bad',
+    )
+    expect(screen.getByText('12 more').closest('.delta-chip')).toHaveAttribute(
+      'data-tone',
+      'neutral',
+    )
   })
 
   it('makes the whole card the link when the number links somewhere', () => {

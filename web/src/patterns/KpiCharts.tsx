@@ -17,7 +17,7 @@ export interface KpiTile {
   label: string
   value: ReactNode
   footnote?: ReactNode
-  trend?: { direction: 'up' | 'down' | 'flat'; text: ReactNode }
+  trend?: { direction: 'up' | 'down' | 'flat'; text: ReactNode; goodWhen?: 'up' | 'down' }
   spark?: { data: ChartDatum[]; xKey: string; dataKey: string; name: string }
   href?: string
   current?: boolean
@@ -30,7 +30,10 @@ export interface KpiTilesProps {
   columns?: 2 | 3 | 4
 }
 
-const TREND_TONE = { up: 'good', down: 'bad', flat: 'neutral' } as const
+function trendTone(trend: NonNullable<KpiTile['trend']>): 'good' | 'bad' | 'neutral' {
+  if (!trend.goodWhen || trend.direction === 'flat') return 'neutral'
+  return trend.direction === trend.goodWhen ? 'good' : 'bad'
+}
 
 function sparkValues(spark: NonNullable<KpiTile['spark']>): number[] {
   return spark.data.map((row) => Number(row[spark.dataKey])).filter((v) => Number.isFinite(v))
@@ -59,7 +62,7 @@ function KpiCards({
             tile.trend
               ? {
                   movement: tile.trend.direction,
-                  tone: TREND_TONE[tile.trend.direction],
+                  tone: trendTone(tile.trend),
                   text: tile.trend.text,
                 }
               : undefined
