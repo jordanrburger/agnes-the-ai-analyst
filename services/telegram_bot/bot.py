@@ -33,7 +33,13 @@ from .sender import (
     send_photo,
 )
 from .status import get_notification_status, get_script_buttons
-from .storage import create_verification_code, get_chat_id, get_username_by_chat_id, username_to_email
+from .storage import (
+    create_verification_code,
+    get_chat_id,
+    get_linked_user_id,
+    get_username_by_chat_id,
+    username_to_email,
+)
 from .test_report import generate_test_report
 
 # Load instance branding for bot messages
@@ -79,8 +85,8 @@ def _audit_user_id(username: str) -> str:
         return email
 
 
-def _audit(username: str, **kwargs) -> None:
-    log_safe(user_id=_audit_user_id(username), **kwargs)
+def _audit(chat_id: int, username: str, **kwargs) -> None:
+    log_safe(user_id=get_linked_user_id(chat_id) or _audit_user_id(username), **kwargs)
 
 
 async def _cmd_start(chat_id: int) -> None:
@@ -210,6 +216,7 @@ async def handle_message(message: dict) -> None:
     if linked_username:
         await asyncio.to_thread(
             _audit,
+            chat_id,
             linked_username,
             action="telegram.message",
             resource=f"chat:{chat_id}",
@@ -266,6 +273,7 @@ async def handle_callback_query(callback_query: dict) -> None:
     # declares — must never be exempt.
     await asyncio.to_thread(
         _audit,
+        chat_id,
         username,
         action="telegram.script_run",
         resource=f"script:{script_name}",

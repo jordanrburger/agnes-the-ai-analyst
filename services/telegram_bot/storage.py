@@ -61,6 +61,15 @@ def get_username_by_chat_id(chat_id: int, domain_suffix: str) -> str | None:
     return email_to_username(user["email"], domain_suffix)
 
 
+def get_linked_user_id(chat_id: int) -> str | None:
+    from src.repositories import notifications_telegram_repo
+
+    if chat_id <= 0:
+        return None
+    link = notifications_telegram_repo().get_by_chat_id(chat_id)
+    return link["user_id"] if link else None
+
+
 def _generate_code() -> str:
     """Generate a cryptographically random numeric verification code.
 
