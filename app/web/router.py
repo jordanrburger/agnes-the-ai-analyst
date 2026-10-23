@@ -8095,6 +8095,7 @@ def _chat_page_render(request: Request, user: dict, conn: duckdb.DuckDBPyConnect
     ctx["web_journey_metrics"] = _web_journey_metrics_enabled()
     ctx["artifact_reader_origin"] = _chat_artifact_reader_origin()
     ctx["artifact_public_links"] = _artifact_public_links_enabled()
+    ctx["chat_pin_to_home"] = _chat_pin_to_home_enabled()
     ctx["voice_presence"] = _voice_enabled()
     ctx["voice_state"] = _voice_page_state() if ctx["voice_presence"] else {"available": False, "ready": False}
     _lap("ctx_rest")
@@ -8115,6 +8116,17 @@ def _chat_inline_open(request: Request, user: dict) -> dict | None:
     from app.web.chat_inline_open import inline_agent_open
 
     return inline_agent_open(request, user, agent_ref)
+
+
+def _chat_pin_to_home_enabled() -> bool:
+    from app.instance_config import artifacts_config, get_home_dashboard_enabled
+    from src.repositories import use_pg
+
+    try:
+        return bool(get_home_dashboard_enabled() and artifacts_config().get("enabled") and use_pg())
+    except Exception:
+        logger.warning("chat: could not resolve Pin to Home availability", exc_info=True)
+        return False
 
 
 def _artifact_public_links_enabled() -> bool:

@@ -1948,9 +1948,13 @@ class ArtifactsService:
             if effective_mode == "viewer" and (artifact.get("data_mode") or "none") != "viewer":
                 # Per-reader data hands each reader's rows to this artifact's
                 # script: only an approved author may switch it on.
+                from src.artifacts.owner_only_data import owner_only_chat_live_data
                 from src.artifacts.viewer_authors import require_approved_author
 
-                require_approved_author(self._user_id(actor, required=False))
+                if not owner_only_chat_live_data(
+                    artifact, self.repo.get_version(artifact_id, artifact.get("head_version") or 0), data_mode="viewer"
+                ):
+                    require_approved_author(self._user_id(actor, required=False))
             if effective_mode == "shared":
                 if not identity:
                     raise InvalidContent(
@@ -1965,7 +1969,11 @@ class ArtifactsService:
         if patch.get("data_mode") == "viewer":
             # Viewer data reaches the author's script; it waits for the
             # head version's security review (src/artifacts/code_review.py).
-            self._request_code_review(artifact_id)
+            from src.artifacts.owner_only_data import owner_only_chat_live_data
+
+            fresh = self._require(artifact_id)
+            if not owner_only_chat_live_data(fresh, self.repo.get_version(artifact_id, fresh.get("head_version") or 0)):
+                self._request_code_review(artifact_id)
         return self.data_settings(artifact_id)
 
     def _check_interval(self, value: Any) -> int:

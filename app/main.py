@@ -773,6 +773,8 @@ from app.api.glossary import router as glossary_router
 from app.api.graph import legacy_router as graph_legacy_router
 from app.api.graph import router as graph_router
 from app.api.health import router as health_router
+from app.api.home_layout import router as home_layout_router
+from app.api.home_pins import router as home_pins_router
 from app.api.initial_workspace import router as initial_workspace_router
 from app.api.issues import router as issues_router
 from app.api.jira_webhooks import router as jira_webhooks_router
@@ -4029,6 +4031,8 @@ def create_app() -> FastAPI:
     app.include_router(admin_chat_router)
     app.include_router(notifications_ws_router)
     app.include_router(notifications_inbox_router)
+    app.include_router(home_pins_router)
+    app.include_router(home_layout_router)
     app.include_router(broker_router)
     app.include_router(kai_router)
 

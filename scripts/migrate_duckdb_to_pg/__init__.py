@@ -111,6 +111,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "agent_execution_profiles": ["agent_id"],
     "agent_pauses": ["agent_id"],
     "agent_avatars": ["agent_id"],
+    "home_layouts": ["user_id"],
     "agent_contacts": ["agent_id", "user_id"],
     "agent_task_runs": ["run_id"],
     "agent_tool_approvals": ["agent_id", "grant_key"],
