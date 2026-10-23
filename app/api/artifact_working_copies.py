@@ -1,0 +1,285 @@
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from datetime import datetime
+from typing import Any, Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
+
+from app.artifacts import access as pub_access
+from app.artifacts.access import human_id
+from app.auth.dependencies import get_current_user
+from src.artifacts.errors import ArtifactError
+from src.artifacts.service import reader_urls_for
+from src.artifacts.working_copies import OMITTED, WorkingCopies, working_copies
+from src.audit_helpers import log_safe
+
+router = APIRouter(
+    prefix="/api/artifacts/working-copies",
+    tags=["artifacts"],
+    dependencies=[Depends(pub_access.require_artifacts_enabled)],
+)
+
+
+class WorkingCopyOut(BaseModel):
+    id: str
+    artifact_id: str | None = None
+    title: str
+    markdown: str
+    mode: Literal["document", "slides"]
+    revision: int
+    base_version: int | None = None
+    published_revision: int | None = None
+    published_version: int | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class WorkingCopyCreated(WorkingCopyOut):
+    pinned: bool = Field(
+        default=False,
+        description="True when the artifact's link serves a pinned version, so the text was taken from the newest live one.",
+    )
+
+
+class WorkingCopySummary(BaseModel):
+    id: str
+    artifact_id: str | None = None
+    title: str
+    mode: Literal["document", "slides"]
+    revision: int
+    base_version: int | None = None
+    published_revision: int | None = None
+    published_version: int | None = None
+    size_bytes: int
+    created_at: datetime
+    updated_at: datetime
+
+
+class WorkingCopiesResponse(BaseModel):
+    data: list[WorkingCopySummary]
+    has_more: bool
+    next_cursor: str | None = None
+
+
+class WorkingCopyCreate(BaseModel):
+    artifact_id: str | None = Field(
+        default=None,
+        max_length=200,
+        description="Open this artifact's Markdown source for editing. Omitted: start a new document.",
+    )
+    title: str | None = Field(default=None, max_length=500)
+    mode: Literal["document", "slides"] | None = None
+
+
+class WorkingCopyUpdate(BaseModel):
+    markdown: str
+    title: str = Field(max_length=500)
+    mode: Literal["document", "slides"]
+    expected_revision: int = Field(ge=1)
+
+
+class WorkingCopyPublish(BaseModel):
+    revision: int = Field(ge=1)
+    summary: str | None = Field(default=None, max_length=4000)
+    keywords: list[str] | None = Field(default=None, max_length=200)
+
+
+class WorkingCopyPublished(BaseModel):
+    artifact_id: str
+    version: int
+    url: str | None = None
+    share_id: str | None = None
+    head_version: int | None = None
+    pinned: bool
+
+
+class WorkingCopyPreview(BaseModel):
+    revision: int = Field(ge=1)
+
+
+class WorkingCopyPreviewCode(BaseModel):
+    url: str
+    expires_in: int
+
+
+def _person(user: Any = Depends(get_current_user)) -> tuple[Any, str]:
+    return user, pub_access.require_person(user)
+
+
+def _wc() -> WorkingCopies:
+    from src.repositories import artifacts_repo
+
+    artifacts_repo()
+    return working_copies()
+
+
+def _run(call: Callable[[], Any]) -> Any:
+    from src.artifacts.store import ArtifactsStoreUnavailable
+
+    try:
+        return call()
+    except ArtifactError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.as_dict()) from exc
+    except ArtifactsStoreUnavailable as exc:
+        raise HTTPException(status_code=503, detail={"error": "storage_unavailable", "message": str(exc)}) from exc
+
+
+@router.post("", status_code=201, response_model=WorkingCopyCreated)
+def create_working_copy(
+    body: WorkingCopyCreate,
+    response: Response,
+    who: tuple[Any, str] = Depends(_person),
+    svc: WorkingCopies = Depends(_wc),
+) -> dict:
+    user, user_id = who
+    row, created, pinned = _run(
+        lambda: svc.create(user, user_id, artifact_id=body.artifact_id, title=body.title, mode=body.mode)
+    )
+    if not created:
+        response.status_code = 200
+    else:
+        log_safe(
+            user_id=user_id,
+            action="artifact.working_copy.create",
+            resource=row["id"],
+            params={"artifact_id": row["artifact_id"], "mode": row["mode"]},
+        )
+    return {**row, "pinned": pinned}
+
+
+@router.get("", response_model=WorkingCopiesResponse)
+def list_working_copies(
+    limit: int = Query(default=50, ge=1, le=100),
+    cursor: str | None = Query(default=None, max_length=300),
+    who: tuple[Any, str] = Depends(_person),
+    svc: WorkingCopies = Depends(_wc),
+) -> dict:
+    user, user_id = who
+    return _run(lambda: svc.list_mine(user, user_id, limit=limit, cursor=cursor))
+
+
+@router.get("/{working_copy_id}", response_model=WorkingCopyOut)
+def get_working_copy(
+    working_copy_id: str, who: tuple[Any, str] = Depends(_person), svc: WorkingCopies = Depends(_wc)
+) -> dict:
+    user, user_id = who
+    return _run(lambda: svc.get(user, user_id, working_copy_id))
+
+
+@router.put("/{working_copy_id}", response_model=WorkingCopyOut)
+def save_working_copy(
+    working_copy_id: str,
+    body: WorkingCopyUpdate,
+    who: tuple[Any, str] = Depends(_person),
+    svc: WorkingCopies = Depends(_wc),
+) -> dict:
+    user, user_id = who
+    return _run(
+        lambda: svc.update(
+            user,
+            user_id,
+            working_copy_id,
+            markdown=body.markdown,
+            title=body.title,
+            mode=body.mode,
+            expected_revision=body.expected_revision,
+        )
+    )
+
+
+@router.delete("/{working_copy_id}", status_code=204)
+def delete_working_copy(
+    working_copy_id: str, who: tuple[Any, str] = Depends(_person), svc: WorkingCopies = Depends(_wc)
+) -> Response:
+    _user, user_id = who
+    row = _run(lambda: svc.delete(user_id, working_copy_id))
+    log_safe(
+        user_id=user_id,
+        action="artifact.working_copy.delete",
+        resource=working_copy_id,
+        params={"artifact_id": row["artifact_id"], "revision": row["revision"]},
+    )
+    return Response(status_code=204)
+
+
+@router.post("/{working_copy_id}/publish", response_model=WorkingCopyPublished)
+def publish_working_copy(
+    working_copy_id: str,
+    body: WorkingCopyPublish,
+    who: tuple[Any, str] = Depends(_person),
+    svc: WorkingCopies = Depends(_wc),
+) -> dict:
+    user, user_id = who
+    result = _run(
+        lambda: svc.publish(
+            user,
+            user_id,
+            working_copy_id,
+            revision=body.revision,
+            summary=body.summary if "summary" in body.model_fields_set else OMITTED,
+            keywords=body.keywords if "keywords" in body.model_fields_set else OMITTED,
+        )
+    )
+    artifact, version = result["artifact"], result["version"]
+    log_safe(
+        user_id=user_id,
+        action="artifact.working_copy.publish",
+        resource=str(artifact.get("id") or version["artifact_id"]),
+        params={"working_copy_id": working_copy_id, "version": version["number"], "revision": body.revision},
+    )
+    urls = reader_urls_for(artifact, svc.config) if artifact else {}
+    return {
+        "artifact_id": version["artifact_id"],
+        "version": int(version["number"]),
+        "url": urls.get("url"),
+        "share_id": artifact.get("share_id"),
+        "head_version": artifact.get("head_version"),
+        "pinned": result["pinned"],
+    }
+
+
+@router.post("/{working_copy_id}/preview-code", response_model=WorkingCopyPreviewCode)
+def mint_preview_code(
+    working_copy_id: str,
+    body: WorkingCopyPreview,
+    request: Request,
+    who: tuple[Any, str] = Depends(_person),
+    svc: WorkingCopies = Depends(_wc),
+) -> Response:
+    from app import instance_config
+    from app.artifacts.headers import main_origin
+    from app.artifacts.reader_auth import EMBED_CODE_TTL_SECONDS, origin_binding
+    from app.coordination.factory import coordination
+    from src.artifacts.secrets import new_handoff_code, preview_code_key
+
+    _user, user_id = who
+    row = _run(lambda: svc.preview_source(who[0], user_id, working_copy_id, body.revision))
+    config = instance_config.artifacts_config()
+    host = (config.get("host") or "").strip().lower().rstrip(".")
+    if not config.get("enabled") or not host:
+        raise HTTPException(status_code=404, detail={"error": "artifacts_disabled"})
+    binding = origin_binding(request, human_id(who[0]))
+    if binding is None:
+        raise HTTPException(status_code=403, detail={"error": "preview_codes_interactive_only"})
+    code = new_handoff_code()
+    payload = {
+        "working_copy_id": row["id"],
+        "revision": int(row["revision"]),
+        "user_id": user_id,
+        "host": host,
+        "parent": main_origin(),
+        "binding": binding,
+    }
+    coordination().kv_set(preview_code_key(code), json.dumps(payload), ttl_s=EMBED_CODE_TTL_SECONDS)
+    log_safe(
+        user_id=user_id,
+        action="artifact.working_copy.preview_code",
+        resource=working_copy_id,
+        params={"revision": int(row["revision"])},
+    )
+    url = f"{instance_config.artifacts_origin(host)}/w/{row['id']}/preview?c={code}"
+    return JSONResponse({"url": url, "expires_in": EMBED_CODE_TTL_SECONDS}, headers={"cache-control": "no-store"})

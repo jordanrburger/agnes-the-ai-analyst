@@ -206,7 +206,6 @@ slack-socket = [
     { name = "slack-sdk" },
 ]
 telegram = [
-    { name = "aiohttp" },
     { name = "matplotlib" },
 ]
 
@@ -237,7 +236,6 @@ requires-dist = [
     { name = "adbc-driver-snowflake", marker = "extra == 'server'", specifier = ">=1.0.0" },
     { name = "aiohttp", marker = "extra == 'dev'", specifier = ">=3.14.3" },
     { name = "aiohttp", marker = "extra == 'slack-socket'", specifier = ">=3.14.3" },
-    { name = "aiohttp", marker = "extra == 'telegram'", specifier = ">=3.14.3" },
     { name = "alembic", marker = "extra == 'server'", specifier = ">=1.13" },
     { name = "anthropic", extras = ["vertex"], specifier = ">=0.30.0" },
     { name = "argon2-cffi", marker = "extra == 'server'", specifier = ">=23.1.0" },

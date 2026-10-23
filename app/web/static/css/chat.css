@@ -3952,18 +3952,6 @@ html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden]
   display: inline-flex;
   font-size: var(--text-xs);
 }
-.cloud-chat-conversion-badge[data-conversion="ready"] {
-  border-color: var(--ds-accent-success-line);
-  background: var(--ds-accent-success-bg);
-  color: var(--ds-accent-success-ink);
-}
-.cloud-chat-conversion-badge[data-conversion="failed"],
-.cloud-chat-conversion-badge[data-conversion="refused"],
-.cloud-chat-conversion-badge[data-conversion="unavailable"] {
-  border-color: var(--ds-accent-warn-line);
-  background: var(--ds-accent-warn-bg);
-  color: var(--ds-accent-warn-ink);
-}
 .cloud-chat-existing-upload-use {
   flex: 0 0 auto;
   white-space: nowrap;

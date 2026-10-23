@@ -58,6 +58,7 @@ from src.models.artifacts import (
     ArtifactWatch,
     ArtifactWatchChannel,
     ArtifactWebhook,
+    ArtifactWorkingCopy,
     PersonalAgentSetting,
 )
 from src.models.audit import AuditLog
@@ -327,6 +328,7 @@ __all__ = [
     "ArtifactUserGrant",
     "ArtifactUserTag",
     "ArtifactVersion",
+    "ArtifactWorkingCopy",
     "ArtifactWatch",
     "ArtifactWatchChannel",
     "ArtifactWebhook",
