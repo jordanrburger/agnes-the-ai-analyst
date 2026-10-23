@@ -6302,6 +6302,7 @@ to populate it from yet — do not key a cache or a refresh trigger on this
 field ever being non-empty.
 
 - /api/chat/citation
+- /api/chat/landing — `GET`. The chat empty state for the caller, the same data the Jinja `/chat` renders: `admin_notice`, `admin_setup` and `connect_options` (an admin on an instance with no company tables), `home_returning`, `home_offer_tools`, `home_no_reach`, `chat_capabilities` (`tables_total`, `null` when unreadable, and `is_admin`), and `chat_agent_reach` keyed by agent slug (`__default__` is the plain chat): what each agent reaches, its skills, its starter questions (`{{blank}}` marks a word the reader fills in), its `state` and connection issues. `?preview=` is the local-dev render preview and is ignored elsewhere.
 - /api/chat/overview — `GET`. The `/chats` page payload: the caller's own
   conversations (archived included) and the co-drive conversations shared
   with them, each with its agent, surface and lifecycle state, plus the

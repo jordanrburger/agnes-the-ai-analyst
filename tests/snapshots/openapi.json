@@ -146390,6 +146390,24 @@
         "operationId": "get_landing_api_chat_landing_get",
         "parameters": [
           {
+            "description": "Local-dev render preview (member, empty, newcomer); inert elsewhere.",
+            "in": "query",
+            "name": "preview",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Local-dev render preview (member, empty, newcomer); inert elsewhere.",
+              "title": "Preview"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,

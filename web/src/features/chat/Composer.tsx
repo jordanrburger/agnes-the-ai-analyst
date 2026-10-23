@@ -51,7 +51,7 @@ const placeholderFor = (
   waitingOn: ComposerProps['waitingOn'],
   idle: string | null | undefined,
 ) => {
-  if (readOnly) return 'This conversation is read-only'
+  if (readOnly) return idle || 'This conversation is read-only'
   if (paused) return PAUSED_PLACEHOLDER
   if (waitingOn === 'question') return 'Pick an answer above…'
   if (waitingOn === 'approval') return 'Pick an option above…'

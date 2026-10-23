@@ -14,7 +14,8 @@ export type SharedAgentReach = components['schemas']['AgentReachResponse']
 export const DEFAULT_REACH_KEY = '__default__'
 
 export const landingApi = (api: ApiClient) => ({
-  landing: (): Promise<Landing> => unwrap(api.GET('/api/chat/landing')),
+  landing: (preview: string | null): Promise<Landing> =>
+    unwrap(api.GET('/api/chat/landing', { params: { query: preview ? { preview } : {} } })),
   journey: (): Promise<Journey> => unwrap(api.GET('/api/chat/journey')),
   patchJourney: (body: JourneyPatch): Promise<Journey> =>
     unwrap(api.PUT('/api/chat/journey', { body })),

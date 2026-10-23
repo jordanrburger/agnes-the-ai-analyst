@@ -2845,10 +2845,12 @@ async def get_suggestions(
 @router.get("/landing", response_model=ChatLanding)
 def get_landing(
     request: Request,
+    preview: str | None = Query(None, description="Local-dev render preview (member, empty, newcomer); inert elsewhere."),
     user: dict = Depends(require_chat_access),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """The chat's empty state for the caller, keyed per agent slug (`__default__` is the plain chat)."""
+    del preview
     _reject_restricted_principal(user, "read the chat landing")
     from app.web.router import _chat_landing
     from src.request_memo import request_memo

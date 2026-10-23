@@ -127,7 +127,7 @@ mount or absorb them.
 
 - [x] Enter sends, Shift+Enter adds a line — `#chat-input` keydown
 - [x] Composer grows with its text — `autosizeComposer`
-- [x] Placeholder "Ask a question…" (admin setup: "Ask how to get {brand} set up…") — `#chat-input` (admin setup placeholder not yet)
+- [x] Placeholder "Ask a question…" (admin setup: "Ask how to get {brand} set up…") — `#chat-input`
 - [x] `user_msg` carries `client_msg_id`; message echoed immediately — `submitUserMessage`, `_newSubmitId`
 - [x] First send on the empty state creates the conversation — `newChat`, `ensureWsReady`
 - [x] Session-create errors in readable copy — `chatErrorCopy`, `startNewChatFromGesture`
@@ -212,7 +212,7 @@ No @mentions or mode chips exist on the Jinja page.
 - [x] Sent message shows the selection as a quote above the question — `_decorateSelectionQuote`, `grounded_selection.js`
 - [ ] Run reference chip "About: {headline}" with "Remove the reference to this run" — `#chat-run-reply`, `_createRunCards` (composer side done: chip, remove and `reply_to_run_id` on `user_msg` through `useComposerContext().setRun`; the run cards that set it arrive in slice 6)
 - [x] Sent message about a scheduled run shows its run context — `grounded_selection.js` `splitRunContext`
-- [ ] Composer reach line under the hero — `#chat-composer-reach`, `_renderAgentHero` (not done: it is painted from the capability snapshot under the slice-6 hero)
+- [x] Composer reach line under the hero — `#chat-composer-reach`, `_renderAgentHero` (slice 6: over the composer while the agent cannot reach its data or a connection needs signing in)
 
 ### Memory
 
@@ -387,31 +387,31 @@ No @mentions or mode chips exist on the Jinja page.
 
 ### Hero
 
-- [ ] Greeting "Good morning/afternoon/evening, {first name}" with sun/moon from the browser clock — `#rdb-greeting-tod`, `chat_dashboard.js` `fixGreeting`
-- [ ] Orb, brand mark or brand monogram — `#chat-hero`
-- [ ] Agent avatar in the hero (follows the cursor) — `#chat-hero-avatar`, `_paintHeroAvatar`
-- [ ] Agent name as the page heading and picker — `#chat-agent-select`
-- [ ] Agent description, fallback "{brand} answers from your company's own data…" — `#chat-agent-desc`, `_paintTopicDescription`
-- [ ] Reach line: "Everything you can reach", "Nothing connected yet", "Nothing shared with you yet", "Narrowed to specific tables.", connection issues; links Choose data, Check access, See its data, Check the source — `#chat-agent-reach`, `_paintReach`, `_paintConnectionIssues`
-- [ ] "Skills" line — `#chat-agent-skills`, `_paintSkills`
-- [ ] Shared-agent trust line ("Answers with your access…", "Paused because {owner} left…") — `#chat-trust`, `_paintTrustLine`
-- [ ] First-visit lede "Ask in plain language…" — `#chat-lede`
-- [ ] Admin setup state: "Set up {brand} for your team", lede, primary connect button — `admin_notice`
-- [ ] No-reach state lede "Nothing has been connected for you yet…" — `home_no_reach`
-- [ ] Embedded view with `?agent=` hides the hero — `#chat-capabilities`, `embedded_view`
+- [x] Greeting "Good morning/afternoon/evening, {first name}" with sun/moon from the browser clock — `#rdb-greeting-tod`, `chat_dashboard.js` `fixGreeting` (React: `greeting.ts`)
+- [x] Orb, brand mark or brand monogram — `#chat-hero` (decided: a branded instance shows the brand monogram through `LogoOrMonogram`; the bootstrap carries `has_logo`, not the mark SVG)
+- [x] Agent avatar in the hero (follows the cursor) — `#chat-hero-avatar`, `_paintHeroAvatar` (`AgentAvatar` `track`)
+- [x] Agent name as the page heading and picker — `#chat-agent-select` (slice 2's `AgentPicker`, moved into the hero as its `h1`)
+- [x] Agent description, fallback "{brand} answers from your company's own data…" — `#chat-agent-desc`, `_paintTopicDescription` (topic copy on an empty topic too)
+- [x] Reach line: "Everything you can reach", "Nothing connected yet", "Nothing shared with you yet", "Narrowed to specific tables.", connection issues; links Choose data, Check access, See its data, Check the source — `#chat-agent-reach`, `_paintReach`, `_paintConnectionIssues` (React: `reachLine.ts` from `GET /api/chat/landing`; names are `ResourceChip`s)
+- [x] "Skills" line — `#chat-agent-skills`, `_paintSkills`
+- [x] Shared-agent trust line ("Answers with your access…", "Paused because {owner} left…") — `#chat-trust`, `_paintTrustLine` (React: `trustLine.ts` over `GET /api/v1/agents/{id}/reach`)
+- [x] First-visit lede "Ask in plain language…" — `#chat-lede`
+- [x] Admin setup state: "Set up {brand} for your team", lede, primary connect button — `admin_notice`
+- [x] No-reach state lede "Nothing has been connected for you yet…" — `home_no_reach`
+- [x] Embedded view with `?agent=` hides the hero — `#chat-capabilities`, `embedded_view`
 
 ### Suggestions
 
-- [ ] "Starter questions" list, "Loading suggestions…" — `#rdb-actions`, `updateDashboardSuggestions`
-- [ ] Suggestion with blanks fills the composer; complete one sends — `_runAction`, `resolvePlaceholders`
-- [ ] Unavailable suggestion "Not available on this instance" — `_renderActionCard`
-- [ ] Admin zero-instance suggestions ("How do I connect our data?" …) — `zeroInstanceActions`
-- [ ] Agent starters — `updateDashboardSuggestions`
-- [ ] Failure with "Try again"; "No suggested questions for this data." — `showSuggestionFailure`, `_renderSuggestionNote`
-- [ ] Suggestion errors "That suggestion is missing its question…", "The composer isn't ready yet…", "The chat isn't ready yet…" — `_runAction`
-- [ ] Offer "Use this same knowledge in Claude Code, Cursor or your terminal" — `#chat-empty-extras`
-- [ ] Footer under the empty state — `_footer.html`
-- [ ] Hero and suggestions hide once a conversation starts and return on New chat — `hideCapabilities`, `showCapabilities`, `_markConversationStarted`
+- [x] "Starter questions" list, "Loading suggestions…" — `#rdb-actions`, `updateDashboardSuggestions` (AIKit `SuggestedPrompt`; loading is a skeleton, D19)
+- [x] Suggestion with blanks fills the composer; complete one sends — `_runAction`, `resolvePlaceholders` (React: the first blank is selected in the composer; the card marks a blank with a "Fill in" badge, since `SuggestedPrompt` takes a text label)
+- [x] Unavailable suggestion "Not available on this instance" — `_renderActionCard` (decided: no source marks a starter unavailable any more — the server gates starters and every client-side task is `available: true` — so React has no disabled row; starters are disabled only while the composer is locked)
+- [x] Admin zero-instance suggestions ("How do I connect our data?" …) — `zeroInstanceActions` (and the member pair)
+- [x] Agent starters — `updateDashboardSuggestions` (unscoped agents inherit the reader's own block; provenance "from X" unless the reach line names the one source)
+- [x] Failure with "Try again"; "No suggested questions for this data." — `showSuggestionFailure`, `_renderSuggestionNote` (React: a failed landing load; a failed send from a starter reports through the send notice like any send)
+- [x] Suggestion errors "That suggestion is missing its question…", "The composer isn't ready yet…", "The chat isn't ready yet…" — `_runAction` (decided: React cannot reach these — blank starters are dropped and the composer and send path render with the page)
+- [x] Offer "Use this same knowledge in Claude Code, Cursor or your terminal" — `#chat-empty-extras`
+- [x] Footer under the empty state — `_footer.html` (decided: the SPA shell draws the footer, D53)
+- [x] Hero and suggestions hide once a conversation starts and return on New chat — `hideCapabilities`, `showCapabilities`, `_markConversationStarted`
 
 ### New chat and history list
 
@@ -427,7 +427,7 @@ No @mentions or mode chips exist on the Jinja page.
 
 ### Onboarding
 
-- [ ] One-time greeting "Hi, I'm {brand}…", note when no machine is connected — `chat_onboarding.js` `greetOnce`
+- [x] One-time greeting "Hi, I'm {brand}…", note when no machine is connected — `chat_onboarding.js` `greetOnce` (React: a local reply after the first message while the journey's `onboarded` is false; decided: no machine note — chat.js never passes `synced`, so the Jinja note cannot show)
 - [ ] Coach-mark tour on the first visit (not for an admin mid-setup), taken down by the first send; "Replay the tour" — `maybeAutoLaunchTour`, `dismissTourIfShowing`, `replayTour`
 - [ ] "Set up {brand}" checklist: five steps, progress, collapse, close, "Hide getting started", "Restart getting started", "Complete ✓", "Getting started hidden…", "Getting started restarted" (#5341 wording) — `renderJourneyPanel`, `restartJourney`, `dismissJourney`
 - [ ] Gap resolver: recommends packages for a question, "Adding…", "Done — added N packages…", failure copy, then answers the question — `maybeShowGapResolver`
@@ -435,9 +435,9 @@ No @mentions or mode chips exist on the Jinja page.
 
 ### Team topics
 
-- [ ] Topic conversation: banner "This topic is done" with Reopen; placeholder "This topic is done" — `#chat-topic-banner`, `_paintTopicBanner`, `_syncTopicChrome`
-- [ ] Rename topic dialog, Mark done, Open as a separate chat — `renameOpenTopic`, `closeOpenTopic`, `_ensureThreadMoreMenu`
-- [ ] Topic errors — `_topicErrorMessage`
+- [x] Topic conversation: banner "This topic is done" with Reopen; placeholder "This topic is done" — `#chat-topic-banner`, `_paintTopicBanner`, `_syncTopicChrome`
+- [x] Rename topic dialog, Mark done, Open as a separate chat — `renameOpenTopic`, `closeOpenTopic`, `_ensureThreadMoreMenu` (slice 1, in the ⋯ menu)
+- [x] Topic errors — `_topicErrorMessage` (React: `topicError.ts`; decided: the open-topic limit is stated without the number, as Jinja does when the server sends none)
 - [ ] Opening a topic marks it read — `_markTopicRead`
 
 ### Channels (`can_chat_channels`)

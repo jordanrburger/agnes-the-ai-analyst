@@ -66,12 +66,14 @@ export const useLanding = ({
   api,
   brand,
   viewerName,
+  preview,
   agent,
   topic,
 }: {
   api: ApiClient
   brand: string
   viewerName: string | undefined
+  preview: string | null
   agent: PickerAgent | undefined
   topic: LandingTopic | null
 }) => {
@@ -79,8 +81,8 @@ export const useLanding = ({
   const queryClient = useQueryClient()
   const [hour] = useState(() => new Date().getHours())
   const landing = useQuery({
-    queryKey: ['chat', 'landing'],
-    queryFn: () => client.landing(),
+    queryKey: ['chat', 'landing', preview],
+    queryFn: () => client.landing(preview),
     staleTime: 60_000,
     retry: false,
     meta: { errorShownInline: true },

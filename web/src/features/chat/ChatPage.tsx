@@ -25,6 +25,7 @@ import { StarterList } from './StarterList'
 import type { Starter } from './starters'
 import { ThreadHeader, type ThreadAgent } from './ThreadHeader'
 import { ToolsNote } from './ToolsNote'
+import { topicErrorMessage } from './topicError'
 import { copyTranscript } from './transcriptExport'
 import { lastUserText } from './transcriptReducer'
 import { Transcript } from './Transcript'
@@ -52,6 +53,7 @@ export interface ChatPageProps {
   chatId: string | null
   brand: string
   branded: boolean
+  preview: string | null
   viewer: { name: string | undefined; email: string | undefined }
   embeddedAgent: string | null
   journeyMetrics: boolean
@@ -71,6 +73,7 @@ export const ChatPage = ({
   chatId,
   brand,
   branded,
+  preview,
   viewer,
   embeddedAgent,
   journeyMetrics,
@@ -332,6 +335,7 @@ export const ChatPage = ({
     api,
     brand,
     viewerName: viewer.name,
+    preview,
     agent: landingAgent,
     topic: isTopic ? { closed: topicClosed } : null,
   })
@@ -389,8 +393,13 @@ export const ChatPage = ({
                   patchTopic.mutate(
                     { closed: true },
                     {
-                      onError: () =>
-                        toast.warning('The topic could not be marked done. Try again.'),
+                      onError: (error) =>
+                        toast.warning(
+                          topicErrorMessage(
+                            error,
+                            'The topic could not be marked done. Try again.',
+                          ),
+                        ),
                     },
                   ),
               },
@@ -468,8 +477,13 @@ export const ChatPage = ({
                         patchTopic.mutate(
                           { closed: false },
                           {
-                            onError: () =>
-                              toast.warning('The topic could not be reopened. Try again.'),
+                            onError: (error) =>
+                              toast.warning(
+                                topicErrorMessage(
+                                  error,
+                                  'The topic could not be reopened. Try again.',
+                                ),
+                              ),
                           },
                         )
                       }
@@ -594,7 +608,9 @@ export const ChatPage = ({
             mediaUpload={mediaUpload}
             canArtifacts={canArtifacts.data === true}
             dragActive={drop.isDragActive}
-            idlePlaceholder={showLanding ? landing.view.placeholder : null}
+            idlePlaceholder={
+              topicClosed ? 'This topic is done' : showLanding ? landing.view.placeholder : null
+            }
           />
           {chatId && (
             <SessionFilesPanel
@@ -612,7 +628,10 @@ export const ChatPage = ({
                 patchTopic.mutate(
                   { title: next },
                   {
-                    onError: () => toast.warning('The topic could not be renamed. Try again.'),
+                    onError: (error) =>
+                      toast.warning(
+                        topicErrorMessage(error, 'The topic could not be renamed. Try again.'),
+                      ),
                   },
                 )
               }

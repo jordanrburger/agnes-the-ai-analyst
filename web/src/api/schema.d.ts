@@ -98416,7 +98416,10 @@ export interface operations {
     };
     get_landing_api_chat_landing_get: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Local-dev render preview (member, empty, newcomer); inert elsewhere. */
+                preview?: string | null;
+            };
             header?: {
                 authorization?: string | null;
             };
