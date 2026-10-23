@@ -9,6 +9,7 @@ import { ReadMore } from '../../patterns/ReadMore'
 import { ResourceChip, type ResourceChipLogo } from '../../patterns/ResourceChip'
 import { SectionFailed } from '../../patterns/SectionEmpty'
 import { SidePanel, SidePanelSection } from '../../patterns/SidePanel'
+import { toast } from '../../patterns/toast'
 import { askInChat, type ChatAbout } from '../../patterns/askHandoff'
 import { McpIcon, mcpLogoSrc } from '../mcp-sources/McpIcon'
 import type { DayBrief, homeDashboardApi } from './api'
@@ -301,9 +302,21 @@ function DayPanel({
   const [refreshing, setRefreshing] = useState(false)
   const refresh = () => {
     setRefreshing(true)
-    queryClient
-      .fetchQuery({ queryKey: key, queryFn: () => ask(true), staleTime: 0 })
-      .catch(() => undefined)
+    ask(true)
+      .then((next) => {
+        if (next.state === 'ready') queryClient.setQueryData(key, next)
+        else
+          toast.error(
+            next.message ?? 'The brief couldn’t be prepared again. The earlier one is kept.',
+          )
+      })
+      .catch((error: unknown) =>
+        toast.error(
+          error instanceof ApiError && error.status === 429
+            ? 'That’s a lot of briefs in a minute. Try again shortly.'
+            : 'The brief couldn’t be prepared again. The earlier one is kept.',
+        ),
+      )
       .finally(() => setRefreshing(false))
   }
   const fact = item.kind === 'meeting' ? meetingFact(item, now) : taskFact(item, now)

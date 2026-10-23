@@ -80,7 +80,7 @@ def test_a_meeting_brief_cites_its_sources_and_is_kept_for_the_day(client, monke
     numbers = [{"label": "New MRR", "value": "1.63M", "change": "-5.6%"}]
     with patch("app.api.mcp_passthrough.invoke_passthrough_tool", new=_upstream):
         r = c.post("/api/me/home/day/brief", headers=h, json={"kind": "meeting", "id": "sync", "numbers": numbers})
-        again = c.post("/api/me/home/day/brief", headers=h, json={"kind": "meeting", "id": "sync"})
+        again = c.post("/api/me/home/day/brief", headers=h, json={"kind": "meeting", "id": "sync", "numbers": numbers})
     body = r.json()
     assert r.status_code == 200 and body["state"] == "ready"
     assert [b["sources"] for b in body["bullets"]] == [["previous", "issue:TEAG-641"]]

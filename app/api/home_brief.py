@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 from datetime import UTC, datetime, timedelta
@@ -187,7 +188,11 @@ async def _previous(request: Request, user: dict, meeting: DayFeedItem, zone: Zo
         return None
     if result.is_error:
         return None
-    earlier = [m for m in home_day.parse_meetings(result.data, zone) if m.title == meeting.title and not m.all_day]
+    earlier = [
+        m
+        for m in home_day.parse_meetings(result.data, zone)
+        if m.id != meeting.id and m.title == meeting.title and not m.all_day and (m.start or "") < meeting.start
+    ]
     return max(earlier, key=lambda m: m.start or "", default=None)
 
 
@@ -227,13 +232,17 @@ async def day_brief(body: BriefRequest, request: Request, user: dict = Depends(g
     from src.observability import llm_context
 
     zone = home_day._zone(body.tz)
-    key = f"{user['id']}|{body.kind}|{body.id}|{home_day._today(zone).isoformat()}"
+    own_kind, other_kind = ("meetings", "tasks") if body.kind == "meeting" else ("tasks", "meetings")
+    target = home_day._target(user, own_kind)
+    if isinstance(target, DayFeed):
+        return _feed_state(target)
+    numbers = hashlib.sha256(json.dumps([n.model_dump() for n in body.numbers]).encode()).hexdigest()[:16]
+    key = f"{user['id']}|{body.kind}|{body.id}|{home_day._today(zone).isoformat()}|{numbers}"
     if not body.fresh:
         cached = _briefs.get(key)
         if cached is not None:
             return cached
     _rate_limit(str(user["id"]))
-    own_kind, other_kind = ("meetings", "tasks") if body.kind == "meeting" else ("tasks", "meetings")
     feed = await home_day.day_feed(own_kind, request, user, zone)
     if feed.state != "ready":
         return _feed_state(feed)

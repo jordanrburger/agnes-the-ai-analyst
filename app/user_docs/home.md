@@ -15,6 +15,16 @@ requires: home_dashboard
 - **Your day**: the agents that need an action from you, each with the action first (Answer, Allow tool, Reconnect, Retry), and the things waiting in your [Inbox](/inbox).
 - **Today**: with Google Calendar connected, the rest of today's meetings, all-day events first, with **Join** shortly before a meeting that has a call link. Meetings you declined and ones that have ended drop out. **Calendar** opens the full day.
 - **Tasks**: with Linear connected, your open issues, due soonest first. **All issues** opens your list in Linear. Both lists read through your own connection, so they show only what you can see there. When a read fails the card says so with **Retry**; when your sign-in has expired it asks you to sign in again.
+- Each meeting or issue row carries at most one fact, such as **Starts in 10 min**, **Overdue** or **In the 15:00 meeting** (the issue comes up in one of today's meetings).
+
+## A meeting or issue up close
+
+Click a meeting or an issue to open it in a panel beside Home (the whole screen on a phone). It shows who is invited and where, or the issue's status, due date, project and labels, then the agenda or the issue text.
+
+- **Prepare a brief** writes two to four short points for you: what changed since the last time this meeting happened, related issues, today's meetings that mention the issue, and your pinned numbers. Each point names where it came from, and you can open the source. When there is nothing new, the brief says so.
+- A brief is prepared only when you ask, reads only your own connections, and only you see it. It is kept for the rest of the day; **Refresh** prepares it again and shows when it was prepared.
+- **Prepare** on a meeting row opens the panel and starts the brief. Solo and all-day meetings have no brief.
+- **Ask in chat** opens a chat about the meeting or issue, with the brief included. **Open in Calendar** or **Open in Linear** goes to the original, and **Join** appears shortly before a meeting with a call link.
 - **From your agents**: the latest report of each of your schedules from the last seven days, as one headline sentence.
 - **Your numbers**: the numbers you pinned, each with its value, change, trend and how fresh it is.
 - **Recent chats and artifacts** to pick up where you left off.
