@@ -456,7 +456,7 @@ Ask for the form you need and {{ brand }} delivers it in one of these ways:
 
 Each message also has a copy button, and code blocks can be copied on their
 own. A chart {{ brand }} draws always appears as a picture, even when it
-writes the chart out as SVG code. To get that SVG source, copy the message.
+writes the chart out as code. To get that source, copy the message.
 
 ## Artifacts in a conversation
 

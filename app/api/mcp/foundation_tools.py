@@ -7949,7 +7949,7 @@ def register_foundation_tools(
         a chart, a report or any other output, this tool cannot deliver it —
         the sandbox filesystem is not the user's computer, and neither is any
         path you can name here. Return the result IN your reply instead:
-        inline `<svg>` for a chart, a ```mermaid fence for a diagram, a
+        a ```flint fence for a chart, a ```mermaid fence for a diagram, a
         markdown table for figures. Naming a path is never delivery.
 
         Observed on a live instance: an agent that had written a chart to

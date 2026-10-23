@@ -334,12 +334,12 @@ confirm it.
 #: wholesale. ``tests/test_chat_general_question_rails.py`` pins all three.
 #:
 #: TODO: inline ``<svg>`` renders only in the web chat. ``agnes chat`` prints
-#: it as markup and a Slack thread posts it as text. That already held for
-#: the chart exception in :data:`FILE_DELIVERY_RAILS` and for the template's
+#: it as markup and a Slack thread posts it as text. The same holds for the
+#: ```flint chart fence in :data:`FILE_DELIVERY_RAILS` and for the template's
 #: Charts section, which serve the same surfaces, so making pictures alone
 #: surface-aware would leave the visual kinds disagreeing. It wants one change
 #: across all of them: tell the agent its surface, or have the text clients
-#: save an inline SVG to a file and print the path.
+#: save the picture to a file and print the path.
 GENERAL_QUESTION_RAILS = """
 
 ---
@@ -469,8 +469,8 @@ Only the deliverable goes in `outputs/`. Helper scripts, build scripts and
 scratch files you write to produce it belong in `/tmp`; anything in `outputs/`
 is handed to the user as a download.
 
-A **chart** is the one exception: it belongs inside your reply as inline SVG,
-not in `outputs/` — a picture the user has to open in another window is not an
+A **chart** is the one exception: it belongs inside your reply as a ```flint
+fenced block (see the Charts section), not in `outputs/` — a picture the user has to open in another window is not an
 answer.
 
 **Photos, screenshots and other image files** (PNG, JPEG, WebP, GIF) saved
@@ -478,7 +478,7 @@ under `outputs/` are shown automatically in web chat as a gallery of
 thumbnails, so to show one just save it there — you do not need to open it
 yourself to deliver it, and never claim the chat cannot show photos. Other
 surfaces do not draw that gallery, so name the files you saved. Charts stay
-inline SVG. Before you inspect many images yourself, downscale them first (for
+inline as ```flint blocks. Before you inspect many images yourself, downscale them first (for
 example with Pillow to at most 1024 px on the long side, or one contact sheet)
 and look at only a few at a time — the sandbox has limited memory.
 
