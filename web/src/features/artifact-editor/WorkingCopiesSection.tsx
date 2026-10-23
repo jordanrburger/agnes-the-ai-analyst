@@ -1,6 +1,6 @@
 import { Button } from '@keboola/design'
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { ListSearch, Timestamp } from '../../patterns'
 import { ConfirmAction } from '../../patterns/ConfirmAction'
@@ -23,7 +23,7 @@ export async function startWriting(client: ApiClient): Promise<void> {
 
 export function useMyWorkingCopies(client: ApiClient, enabled = true) {
   const api = useMemo(() => editorApi(client), [client])
-  return useInfiniteQuery({
+  const list = useInfiniteQuery({
     queryKey: KEYS.mine,
     queryFn: ({ pageParam }) => api.mine(pageParam),
     initialPageParam: undefined as string | undefined,
@@ -31,6 +31,16 @@ export function useMyWorkingCopies(client: ApiClient, enabled = true) {
     retry: false,
     enabled,
   })
+  const { hasNextPage, isFetchingNextPage, fetchNextPage } = list
+  useEffect(() => {
+    if (hasNextPage && !isFetchingNextPage) void fetchNextPage()
+  }, [hasNextPage, isFetchingNextPage, fetchNextPage])
+  return list
+}
+
+export function hasUnpublishedChanges(copy: WorkingCopySummary): boolean {
+  if (copy.access_lost) return false
+  return copy.published_revision == null || copy.revision > copy.published_revision
 }
 
 export function unpublishedArtifactIds(
@@ -39,7 +49,7 @@ export function unpublishedArtifactIds(
   const ids = new Set<string>()
   for (const page of pages ?? [])
     for (const copy of page.data)
-      if (copy.artifact_id && !copy.access_lost) ids.add(copy.artifact_id)
+      if (copy.artifact_id && hasUnpublishedChanges(copy)) ids.add(copy.artifact_id)
   return ids
 }
 
@@ -58,7 +68,9 @@ export function WorkingCopiesSection({ client }: { client: ApiClient }) {
     },
     meta: { errorShownInline: true },
   })
-  const all = list.data?.pages.flatMap((page) => page.data) ?? []
+  const all = (list.data?.pages.flatMap((page) => page.data) ?? []).filter(
+    (row) => row.access_lost || hasUnpublishedChanges(row),
+  )
   if (all.length === 0) return null
   const filtering = term.trim() !== ''
   const rows = filtering
@@ -110,9 +122,9 @@ export function WorkingCopiesSection({ client }: { client: ApiClient }) {
               </strong>
               <span style={{ marginLeft: 8, fontSize: 13, color: 'var(--ds-text-muted)' }}>
                 {row.access_lost
-                  ? 'Only deleting is possible · saved '
+                  ? 'Only deleting is possible · last saved '
                   : `${row.artifact_id ? 'Unpublished changes' : 'New page, never published'} · last saved `}
-                <Timestamp value={row.updated_at} mode={row.access_lost ? 'absolute' : 'relative'} />
+                <Timestamp value={row.updated_at} mode="relative" />
               </span>
             </span>
             {!row.access_lost && (
