@@ -20,6 +20,7 @@ from starlette.websockets import WebSocketState
 
 from app.api.chat_models import (
     ChatCost,
+    ChatLanding,
     ChatMessage,
     ChatSessionRow,
     ChatSessionsPage,
@@ -2864,6 +2865,23 @@ async def get_suggestions(
 
     auth = build_auth_context(user, request=request, conn=conn)
     return build_suggestions(auth, _chat_capability_snapshot(conn, user))
+
+
+@router.get("/landing", response_model=ChatLanding)
+def get_landing(
+    request: Request,
+    preview: str | None = Query(None, description="Local-dev render preview (member, empty, newcomer); inert elsewhere."),
+    user: dict = Depends(require_chat_access),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """The chat's empty state for the caller, keyed per agent slug (`__default__` is the plain chat)."""
+    del preview
+    _reject_restricted_principal(user, "read the chat landing")
+    from app.web.router import _chat_landing
+    from src.request_memo import request_memo
+
+    with request_memo():
+        return _chat_landing(request, user, conn)
 
 
 class JourneyUpdateBody(BaseModel):

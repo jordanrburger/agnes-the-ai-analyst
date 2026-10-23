@@ -42,6 +42,7 @@ export interface ComposerProps {
   mediaUpload: MediaUpload | undefined
   canArtifacts: boolean
   dragActive: boolean
+  idlePlaceholder?: string | null
   call?: ReactNode
 }
 
@@ -49,12 +50,13 @@ const placeholderFor = (
   readOnly: boolean,
   paused: boolean,
   waitingOn: ComposerProps['waitingOn'],
+  idle: string | null | undefined,
 ) => {
-  if (readOnly) return 'This conversation is read-only'
+  if (readOnly) return idle || 'This conversation is read-only'
   if (paused) return PAUSED_PLACEHOLDER
   if (waitingOn === 'question') return 'Pick an answer above…'
   if (waitingOn === 'approval') return 'Pick an option above…'
-  return 'Ask a question…'
+  return idle || 'Ask a question…'
 }
 
 export const Composer = ({
@@ -83,6 +85,7 @@ export const Composer = ({
   mediaUpload,
   canArtifacts,
   dragActive,
+  idlePlaceholder,
   call,
 }: ComposerProps) => {
   const [dialog, setDialog] = useState<UploadAction | null>(null)
@@ -157,7 +160,7 @@ export const Composer = ({
           ) : undefined
         }
         history={history}
-        placeholder={placeholderFor(readOnly, paused, waitingOn)}
+        placeholder={placeholderFor(readOnly, paused, waitingOn, idlePlaceholder)}
         aria-label="Message"
         autoFocus
       />

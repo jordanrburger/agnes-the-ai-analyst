@@ -4099,6 +4099,12 @@ _EXEMPT: dict[str, str] = {
         "with the page's filter tallies; no new agent-reachable data, so no "
         "separate CLI/MCP surface"
     ),
+    "/api/chat/landing": (
+        "read model for the web chat's empty state — the setup notice, reach "
+        "and starter questions the /chat page already renders for the caller; "
+        "the analyst-facing questions are served by /api/chat/suggestions and "
+        "the chat_suggestions MCP tool, so no separate CLI/MCP surface"
+    ),
     "/api/chat/journey": (
         "chat-driven onboarding backend foundation — internal state read/write "
         "for the in-chat onboarding UI (a follow-up task), self-scoped to the "

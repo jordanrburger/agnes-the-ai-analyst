@@ -15582,6 +15582,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/chat/landing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Landing
+         * @description The chat's empty state for the caller, keyed per agent slug (`__default__` is the plain chat).
+         */
+        get: operations["get_landing_api_chat_landing_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/chat/overview": {
         parameters: {
             query?: never;
@@ -40334,6 +40354,31 @@ export interface components {
             n: number;
         };
         /**
+         * ChatLanding
+         * @description What the chat's empty state shows: the setup notice, the reader's reach and each agent's starters.
+         */
+        ChatLanding: {
+            admin_notice: components["schemas"]["LandingAdminNotice"] | null;
+            admin_setup: components["schemas"]["LandingAdminSetup"] | null;
+            /** Chat Agent Reach */
+            chat_agent_reach: {
+                [key: string]: components["schemas"]["LandingAgentReach"];
+            };
+            chat_capabilities: components["schemas"]["LandingCapabilities"];
+            /** Connect Options */
+            connect_options: components["schemas"]["LandingConnectOption"][];
+            /** Home No Reach */
+            home_no_reach: boolean;
+            /** Home Offer Tools */
+            home_offer_tools: boolean;
+            /** Home Returning */
+            home_returning: boolean;
+            /** Landing Role */
+            landing_role: string;
+            /** Landing State */
+            landing_state: string;
+        };
+        /**
          * ChatLlmRuntime
          * @description The last classified LLM-credential failure chat hit at runtime.
          */
@@ -49307,6 +49352,108 @@ export interface components {
         KnowledgeDigestRef: {
             /** Id */
             id: string;
+        };
+        /** LandingAdminNotice */
+        LandingAdminNotice: {
+            /** Cta */
+            cta: string;
+            /** Href */
+            href: string;
+        };
+        /** LandingAdminSetup */
+        LandingAdminSetup: {
+            /** Complete */
+            complete: boolean;
+            /** Done */
+            done: number;
+            /** Total */
+            total: number;
+        };
+        /** LandingAgentReach */
+        LandingAgentReach: {
+            /**
+             * Blocked
+             * @default 0
+             */
+            blocked: number;
+            /**
+             * Connection Issues
+             * @default []
+             */
+            connection_issues: components["schemas"]["LandingConnectionIssue"][];
+            /** Reach */
+            reach: components["schemas"]["LandingReachItem"][];
+            /**
+             * Reach More
+             * @default 0
+             */
+            reach_more: number;
+            /**
+             * Scoped
+             * @default false
+             */
+            scoped: boolean;
+            /** Skills */
+            skills: string[];
+            /**
+             * Skills More
+             * @default 0
+             */
+            skills_more: number;
+            /** Starters */
+            starters: components["schemas"]["LandingStarter"][];
+            /** State */
+            state?: string | null;
+        };
+        /** LandingCapabilities */
+        LandingCapabilities: {
+            /** Is Admin */
+            is_admin: boolean;
+            /** Tables Total */
+            tables_total: number | null;
+        };
+        /** LandingConnectOption */
+        LandingConnectOption: {
+            /** Href */
+            href: string;
+            /** Label */
+            label: string;
+            /** Primary */
+            primary: boolean;
+        };
+        /** LandingConnectionIssue */
+        LandingConnectionIssue: {
+            /** Href */
+            href: string;
+            /** Name */
+            name: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "expired" | "not_connected";
+        };
+        /** LandingReachItem */
+        LandingReachItem: {
+            /** Kind */
+            kind: string;
+            /** Name */
+            name: string;
+            /** Status */
+            status: string;
+        };
+        /** LandingStarter */
+        LandingStarter: {
+            source?: components["schemas"]["LandingStarterSource"] | null;
+            /** Text */
+            text: string;
+        };
+        /** LandingStarterSource */
+        LandingStarterSource: {
+            /** Kind */
+            kind: string;
+            /** Name */
+            name: string;
         };
         /** LastDeposit */
         LastDeposit: {
@@ -98668,6 +98815,54 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["JourneyState"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_landing_api_chat_landing_get: {
+        parameters: {
+            query?: {
+                /** @description Local-dev render preview (member, empty, newcomer); inert elsewhere. */
+                preview?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatLanding"];
                 };
             };
             /** @description Not authenticated */

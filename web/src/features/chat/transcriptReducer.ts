@@ -46,6 +46,7 @@ export type TranscriptAction =
       quote?: string
     }
   | { type: 'localExchange'; clientMsgId: string; text: string; reply: string; at: string }
+  | { type: 'localReply'; id: string; text: string; at: string }
   | { type: 'resend'; clientMsgId: string }
   | { type: 'discard'; clientMsgId: string }
   | { type: 'undelivered'; clientMsgIds: readonly string[] }
@@ -957,6 +958,19 @@ export const transcriptReducer = (
             id: `local-reply-${action.clientMsgId}`,
             role: 'assistant',
             parts: [{ type: 'text', text: action.reply }],
+            createdAt: action.at,
+          }),
+        ],
+      }
+    case 'localReply':
+      return {
+        ...state,
+        items: [
+          ...state.items,
+          messageItem({
+            id: `local-reply-${action.id}`,
+            role: 'assistant',
+            parts: [{ type: 'text', text: action.text }],
             createdAt: action.at,
           }),
         ],

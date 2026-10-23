@@ -2,7 +2,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { ChatPage } from '../features/chat/ChatPage'
 import type { DiscussSearch } from '../features/chat/discussLink'
 
-type ChatSearch = DiscussSearch
+type ChatSearch = DiscussSearch & { preview?: string }
 
 const KEYS: readonly (keyof ChatSearch)[] = [
   'session',
@@ -14,6 +14,7 @@ const KEYS: readonly (keyof ChatSearch)[] = [
   'action_preview',
   'action',
   'q',
+  'preview',
 ]
 
 const text = (value: unknown) => (typeof value === 'string' && value ? value : undefined)
@@ -34,7 +35,7 @@ export const Route = createFileRoute('/chat')({
 function ChatRoute() {
   const { api, bootstrap, embedded } = Route.useRouteContext()
   const search = Route.useSearch()
-  const { session, agent } = search
+  const { session, agent, preview } = search
   const navigate = Route.useNavigate()
   const { user, instance } = bootstrap
   return (
@@ -42,6 +43,8 @@ function ChatRoute() {
       api={api}
       chatId={session ?? null}
       brand={instance.brand_short ?? instance.brand}
+      branded={instance.has_logo ?? false}
+      landingPreview={preview ?? null}
       viewer={{ name: user.name ?? undefined, email: user.email ?? undefined }}
       embeddedAgent={embedded === true ? (agent ?? null) : null}
       link={search}

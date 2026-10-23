@@ -249,6 +249,77 @@ class ChatSuggestions(BaseModel):
     items: list[Suggestion]
 
 
+class LandingAdminNotice(BaseModel):
+    cta: str
+    href: str
+
+
+class LandingAdminSetup(BaseModel):
+    done: int
+    total: int
+    complete: bool
+
+
+class LandingConnectOption(BaseModel):
+    label: str
+    href: str
+    primary: bool
+
+
+class LandingCapabilities(BaseModel):
+    tables_total: int | None
+    is_admin: bool
+
+
+class LandingReachItem(BaseModel):
+    kind: str
+    name: str
+    status: str
+
+
+class LandingStarterSource(BaseModel):
+    kind: str
+    name: str
+
+
+class LandingStarter(BaseModel):
+    text: str
+    source: LandingStarterSource | None = None
+
+
+class LandingConnectionIssue(BaseModel):
+    name: str
+    state: Literal["expired", "not_connected"]
+    href: str
+
+
+class LandingAgentReach(BaseModel):
+    reach: list[LandingReachItem]
+    skills: list[str]
+    starters: list[LandingStarter]
+    blocked: int = 0
+    reach_more: int = 0
+    skills_more: int = 0
+    scoped: bool = False
+    state: str | None = None
+    connection_issues: list[LandingConnectionIssue] = []
+
+
+class ChatLanding(BaseModel):
+    """What the chat's empty state shows: the setup notice, the reader's reach and each agent's starters."""
+
+    admin_notice: LandingAdminNotice | None
+    admin_setup: LandingAdminSetup | None
+    connect_options: list[LandingConnectOption]
+    home_returning: bool
+    home_offer_tools: bool
+    home_no_reach: bool
+    chat_capabilities: LandingCapabilities
+    chat_agent_reach: dict[str, LandingAgentReach]
+    landing_role: str
+    landing_state: str
+
+
 class JourneyState(BaseModel):
     """The caller's onboarding milestones and their count of successful answers."""
 
