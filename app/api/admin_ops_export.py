@@ -69,10 +69,12 @@ def run_ops_export(
 def setup_ops_export(
     body: OpsExportSetupBody, user: dict = Depends(require_admin), _repo: Any = Depends(repo_dependency)
 ) -> dict:
-    """Configure the export by hand: write the destination settings and the
-    Storage token, mark the instance provisioned and queue the first run. An
-    explicit `ops_export.enabled: false` is never overwritten (`409
-    opted_out`)."""
+    """Configure the export by hand, once: write the destination settings and
+    the Storage token, mark the instance provisioned and queue the first run.
+    An explicit `ops_export.enabled: false` is never overwritten (`409
+    opted_out`), and a provisioned instance refuses it (`409
+    already_provisioned`): the destination is then changed only by the
+    operator's provisioning call."""
     try:
         result = provision.provision(
             endpoint=body.endpoint,
@@ -80,6 +82,7 @@ def setup_ops_export(
             instance_slug=body.instance_slug,
             token=body.token,
             interval_hours=body.interval_hours,
+            require_unprovisioned=True,
         )
     except provision.Refused as exc:
         raise _refusal(exc) from exc
@@ -122,8 +125,5 @@ def clear_ops_export_token(user: dict = Depends(require_admin), _repo: Any = Dep
     """Delete the Storage token and switch the export off. Clearing the token is
     the opt-out: `ops_export.enabled` is written as `false`, and no later
     provisioning turns it back on."""
-    from src.repositories import system_secrets_repo
-
-    system_secrets_repo().delete(settings.VAULT_TOKEN)
-    provision.write_settings({"enabled": False}, enable_if_unset=False)
+    provision.clear_token()
     log_safe(user_id=user["id"], action="ops_export.token.clear", resource=settings.VAULT_TOKEN, params={})

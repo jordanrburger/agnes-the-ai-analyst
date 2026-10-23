@@ -1719,7 +1719,7 @@ status`. It needs the Postgres app-state backend.
 
 Every event is one JSON log line with a stable `message`, `logger=src.ops_export`
 and low-cardinality fields: `ops_export_push_ok`, `ops_export_push_failed`
-(`table`, `http_status`, `error_class`, `tables_failed`, `paused`),
+(`table`, `http_status`, `error_class`, `reason`, `tables_failed`, `paused`),
 `ops_export_table_failed`, `ops_export_table_missing`, `ops_export_tick` (every
 hourly check of a provisioned instance, with its `state`), `ops_export_disabled`
 (the instance opted out: switch off or token cleared), `ops_export_skipped`,

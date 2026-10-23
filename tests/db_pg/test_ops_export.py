@@ -13,6 +13,7 @@ from cryptography.fernet import Fernet
 
 from app.instance_config import reset_cache
 from app.secrets_vault import _reset_ephemeral_key_for_tests
+from app.worker.kinds import _run_ops_export
 from src.ops_export import runner
 
 pytestmark = pytest.mark.pg_only
@@ -143,7 +144,7 @@ def test_provision_then_run_replaces_daily_window_and_upserts_snapshot(env):
     assert response.status_code == 200, response.text
     assert response.json()["enabled_by_provision"] is True
 
-    result = runner.tick(force=True)
+    result = _run_ops_export({"force": True, "trigger": "provision"})
     assert result["status"] == "ok"
 
     assert env.storage.order("actions_daily") == ["describe", "delete", "import"]
@@ -212,3 +213,46 @@ def test_a_failing_table_does_not_stop_the_others_and_keeps_its_watermark(env):
     assert failed["last_success_at"] == first
     assert status["tables"]["users_summary"]["status"] == "ok"
     assert status["tables"]["users_summary"]["last_success_at"] != first
+
+
+def test_the_destination_is_fixed_once_provisioned(env):
+    from src.repositories import ops_export_repo
+
+    assert _provision(env).status_code == 200
+    assert runner.tick(force=True)["status"] == "ok"
+    calls_before = len(env.storage.calls)
+
+    refused = env.c.post(
+        "/api/admin/server-config",
+        json={"sections": {"ops_export": {"instance_slug": "another-instance"}}},
+        headers=env.admin,
+    )
+    assert refused.status_code == 409
+    assert refused.json()["detail"]["error"] == "ops_export_destination_locked"
+    assert env.c.post(f"{ADMIN}/setup", json=_body(), headers=env.admin).json()["detail"]["error"] == (
+        "already_provisioned"
+    )
+
+    from app.api.admin import _load_raw_overlay, _overlay_write_lock, _write_overlay_sections
+    from app.secrets import _state_dir
+
+    with _overlay_write_lock:
+        _write_overlay_sections(_state_dir() / "instance.yaml", {"ops_export": {"instance_slug": "another-instance"}})
+    reset_cache()
+    assert _load_raw_overlay()["ops_export"]["instance_slug"] == "another-instance"
+    result = runner.tick(force=True)
+    assert result["status"] == "failing" and result["reason"] == "slug_mismatch"
+    assert len(env.storage.calls) == calls_before
+    assert ops_export_repo().state()["provisioned_slug"] == "test-instance"
+
+
+def test_a_second_run_is_refused_while_a_claim_is_held(env):
+    from src.repositories import ops_export_repo
+
+    assert _provision(env).status_code == 200
+    repo = ops_export_repo()
+    assert repo.claim_run("another-runner", now=datetime.now(UTC), ttl_s=600)
+    assert runner.tick(force=True)["status"] == "running"
+    assert env.storage.calls == []
+    repo.release_run("another-runner")
+    assert runner.tick(force=True)["status"] == "ok"

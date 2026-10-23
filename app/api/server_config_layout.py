@@ -916,21 +916,21 @@ FIELDS: dict[str, _Field] = {
         "group": "Ops export",
         "tier": "advanced",
         "help": "The https address of the Storage connection host, https://connection.<stack>. "
-        "Only Keboola stack hosts are accepted.",
+        "Only Keboola stack hosts are accepted. Fixed once the export is provisioned.",
     },
     "ops_export.bucket": {
         "label": "Storage bucket",
         "area": "integrations",
         "group": "Ops export",
         "tier": "advanced",
-        "help": "The bucket id the tables live in, for example in.c-<name>.",
+        "help": "The bucket id the tables live in, for example in.c-<name>. Fixed once the export is provisioned.",
     },
     "ops_export.instance_slug": {
         "label": "Name in the export",
         "area": "integrations",
         "group": "Ops export",
         "tier": "advanced",
-        "help": "The name every exported row carries: lower-case letters, digits and hyphens.",
+        "help": "The name every exported row carries: lower-case letters, digits and hyphens. Fixed once the export is provisioned.",
     },
     "ops_export.interval_hours": {
         "label": "Export every",

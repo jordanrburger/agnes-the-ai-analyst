@@ -5281,10 +5281,12 @@ export interface paths {
         put?: never;
         /**
          * Setup Ops Export
-         * @description Configure the export by hand: write the destination settings and the
-         *     Storage token, mark the instance provisioned and queue the first run. An
-         *     explicit `ops_export.enabled: false` is never overwritten (`409
-         *     opted_out`).
+         * @description Configure the export by hand, once: write the destination settings and
+         *     the Storage token, mark the instance provisioned and queue the first run.
+         *     An explicit `ops_export.enabled: false` is never overwritten (`409
+         *     opted_out`), and a provisioned instance refuses it (`409
+         *     already_provisioned`): the destination is then changed only by the
+         *     operator's provisioning call.
          */
         post: operations["setup_ops_export_api_admin_ops_export_setup_post"];
         delete?: never;

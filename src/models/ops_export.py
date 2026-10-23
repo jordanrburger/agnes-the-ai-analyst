@@ -15,6 +15,9 @@ class OpsExportState(Base):
 
     id: Mapped[str] = mapped_column(String, primary_key=True)
     provisioned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    provisioned_slug: Mapped[str | None] = mapped_column(String, nullable=True)
+    run_claim_holder: Mapped[str | None] = mapped_column(String, nullable=True)
+    run_claim_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_success_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_error_class: Mapped[str | None] = mapped_column(String, nullable=True)

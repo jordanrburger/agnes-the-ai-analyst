@@ -832,17 +832,15 @@ def _product_events_schedules() -> "tuple[str, str] | None":
 
 def _ops_export_schedule() -> "str | None":
     try:
-        from src.ops_export import settings
-        from src.repositories import ops_export_repo, system_secrets_repo, use_pg
+        from src.repositories import ops_export_repo, use_pg
 
         if not use_pg():
             return None
         provisioned = ops_export_repo().state().get("provisioned_at") is not None
-        armed = settings.enabled() and system_secrets_repo().has(settings.VAULT_TOKEN)
     except Exception:
         logger.exception("scheduler: could not read the ops export state; no ops-export row")
         return None
-    return "every 1h" if provisioned or armed else None
+    return "every 1h" if provisioned else None
 
 
 def _session_topics_schedule() -> "str | None":

@@ -66,8 +66,9 @@ agnes admin ops-export token clear
   same. The operator's provisioning never turns an export back on that an
   administrator switched off or whose token an administrator cleared; turning it
   on again is an administrator's decision.
-- `setup` configures a destination by hand on an instance the operator cannot
-  reach.
+- `setup` configures a destination by hand, once, on an instance the operator
+  cannot reach. The Storage address, bucket and the name the instance uses are
+  fixed afterwards: only the operator's provisioning call changes them.
 
 The export needs the Postgres app-state backend. On an instance that does not run
 it, turning the export on sends nothing.

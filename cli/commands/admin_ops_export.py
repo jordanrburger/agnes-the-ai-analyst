@@ -155,7 +155,9 @@ def setup(
     """Configure the ops export by hand on this instance.
 
     `POST /api/admin/ops-export/setup`: the by-hand twin of the operator's
-    provisioning call. Writes the destination settings and the token, marks the
+    provisioning call, usable once (an instance that is already provisioned
+    answers `already_provisioned`; only the operator's provisioning call
+    re-points it). Writes the destination settings and the token, marks the
     instance provisioned and queues the first run. It turns the export on only
     when `ops_export.enabled` was never set; an explicit `false` is kept
     (exit 1, `opted_out`). The token is read from `--token-file`, a hidden

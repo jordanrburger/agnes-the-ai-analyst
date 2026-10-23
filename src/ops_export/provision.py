@@ -57,20 +57,24 @@ def store_token(token: str) -> None:
         raise Refused(409, "vault_key_not_configured", VAULT_KEY_HINT) from exc
 
 
-def write_settings(values: dict[str, Any], *, enable_if_unset: bool) -> bool:
-    from app.instance_config import reset_cache
-    from app.instance_overlay import overlay_write_lock, write_overlay_sections
+def _overlay_path() -> Any:
     from app.secrets import _state_dir
 
-    config_path = _state_dir() / "instance.yaml"
-    config_path.parent.mkdir(parents=True, exist_ok=True)
-    with overlay_write_lock:
-        patch = dict(values)
-        enabled_by_provision = enable_if_unset and settings.explicit_enabled() is None
-        if enabled_by_provision:
-            patch["enabled"] = True
-        write_overlay_sections(config_path, {settings.SECTION: patch})
-        reset_cache()
+    path = _state_dir() / "instance.yaml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def _write_overlay_locked(values: dict[str, Any], *, enable_if_unset: bool) -> bool:
+    from app.instance_config import reset_cache
+    from app.instance_overlay import write_overlay_sections
+
+    patch = dict(values)
+    enabled_by_provision = enable_if_unset and settings.explicit_enabled() is None
+    if enabled_by_provision:
+        patch["enabled"] = True
+    write_overlay_sections(_overlay_path(), {settings.SECTION: patch})
+    reset_cache()
     return enabled_by_provision
 
 
@@ -81,19 +85,37 @@ def provision(
     instance_slug: str,
     token: str,
     interval_hours: int | None = None,
+    require_unprovisioned: bool = False,
     now: datetime | None = None,
 ) -> dict[str, Any]:
+    from app.instance_overlay import overlay_write_lock
     from src.repositories import jobs_repo, ops_export_repo
 
     validate_destination(endpoint, bucket, instance_slug)
-    if settings.explicit_enabled() is False:
-        raise Refused(409, "opted_out", "ops_export.enabled is false on this instance")
     repo = ops_export_repo()
-    store_token(token)
     values: dict[str, Any] = {"endpoint": endpoint.strip(), "bucket": bucket, "instance_slug": instance_slug}
     if interval_hours is not None:
         values["interval_hours"] = interval_hours
-    enabled_by_provision = write_settings(values, enable_if_unset=True)
-    repo.set_state(provisioned_at=now or datetime.now(UTC))
+    with overlay_write_lock:
+        if settings.explicit_enabled() is False:
+            raise Refused(409, "opted_out", "ops_export.enabled is false on this instance")
+        if require_unprovisioned and repo.state().get("provisioned_at") is not None:
+            raise Refused(
+                409,
+                "already_provisioned",
+                "the destination is fixed once provisioned; the operator's provisioning call re-points it",
+            )
+        store_token(token)
+        enabled_by_provision = _write_overlay_locked(values, enable_if_unset=True)
+        repo.set_state(provisioned_at=now or datetime.now(UTC), provisioned_slug=instance_slug)
     job = jobs_repo().enqueue(JOB_KIND, {"force": True, "trigger": "provision"}, idempotency_key=ENQUEUE_KEY_PROVISION)
     return {"enabled_by_provision": enabled_by_provision, "job_id": str(job["id"]) if job else None}
+
+
+def clear_token() -> None:
+    from app.instance_overlay import overlay_write_lock
+    from src.repositories import system_secrets_repo
+
+    with overlay_write_lock:
+        _write_overlay_locked({"enabled": False}, enable_if_unset=False)
+        system_secrets_repo().delete(settings.VAULT_TOKEN)

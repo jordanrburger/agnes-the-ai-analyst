@@ -13,8 +13,7 @@ from src.ops_export.client import StorageClient, StorageError, TableMissing
 
 logger = logging.getLogger("src.ops_export")
 
-LEASE_NAME = "ops-export"
-LEASE_TTL_S = 1800
+CLAIM_TTL_S = 1800
 MAX_WINDOW_DAYS = 90
 BACKOFF_BASE_S = 3600
 BACKOFF_MAX_S = 12 * 3600
@@ -135,10 +134,13 @@ def _run_tables(
     state: dict[str, Any],
     days_override: int | None,
     run_id: str,
+    holder: str,
 ) -> RunTotals:
     totals = RunTotals()
     known = state.get("tables") or {}
     for table in tables:
+        if not repo.claim_run(holder, now=datetime.now(UTC), ttl_s=CLAIM_TTL_S):
+            raise StorageError("claim", "claim_lost")
         previous = known.get(table) or {}
         outcome: dict[str, Any]
         try:
@@ -242,6 +244,10 @@ def tick(
         _emit(logging.INFO, "ops_export_skipped", instance=slug, reason="not_configured")
         return {"status": "skipped", "reason": "not_configured"}
 
+    if not provisioned:
+        _emit(logging.INFO, "ops_export_skipped", instance=slug, reason="not_provisioned")
+        return {"status": "skipped", "reason": "not_provisioned"}
+
     overdue_after = cfg["interval_hours"] + OVERDUE_GRACE_H
     if last_success_age is not None and last_success_age > overdue_after:
         _emit(
@@ -252,11 +258,15 @@ def tick(
             last_error_class=state.get("last_error_class"),
         )
 
+    connection_host = import_host = ""
+    refusal: str | None
     try:
         connection_host, import_host = settings.storage_hosts(cfg["endpoint"])
         refusal = None if settings.valid_bucket(cfg["bucket"]) and settings.valid_slug(slug) else "invalid_destination"
     except settings.EndpointRefused:
         refusal = "endpoint_refused"
+    if refusal is None and state.get("provisioned_slug") != slug:
+        refusal = "slug_mismatch"
     if refusal is not None:
         _emit(
             logging.ERROR,
@@ -269,6 +279,7 @@ def tick(
             http_status=None,
             attempt=0,
             error_class=refusal,
+            reason=refusal,
             tables_failed=0,
             paused=bool(state.get("paused")),
         )
@@ -278,20 +289,11 @@ def tick(
     if not force and due is not None and now < due:
         return finish("paused" if state.get("paused") else "not_due", next_due_at=due.isoformat())
 
-    from app.coordination.base import CoordinationUnavailable
-    from app.coordination.factory import coordination
-    from app.coordination.leases import default_holder_id
-
-    holder = default_holder_id()
-    held = False
+    holder = uuid4().hex
+    if not repo.claim_run(holder, now=now, ttl_s=CLAIM_TTL_S):
+        return finish("running")
     try:
-        if not coordination().lease_acquire(LEASE_NAME, holder, ttl_s=LEASE_TTL_S):
-            return finish("running")
-        held = True
-    except CoordinationUnavailable:
-        logger.warning("ops export: coordination backend unavailable; proceeding unserialized")
-    try:
-        return _run(
+        result = _run(
             repo=repo,
             cfg=cfg,
             state=state,
@@ -300,13 +302,18 @@ def tick(
             now=now,
             days=days,
             trigger=trigger,
+            holder=holder,
         )
+        _emit(
+            logging.INFO,
+            "ops_export_tick",
+            instance=slug,
+            state=result["status"],
+            last_success_age_h=_age_h(now if result["status"] == "ok" else state.get("last_success_at"), now),
+        )
+        return result
     finally:
-        if held:
-            try:
-                coordination().lease_release(LEASE_NAME, holder)
-            except CoordinationUnavailable:
-                pass
+        repo.release_run(holder)
 
 
 def _run(
@@ -319,6 +326,7 @@ def _run(
     now: datetime,
     days: int | None,
     trigger: str,
+    holder: str,
 ) -> dict[str, Any]:
     from src.audit_helpers import log_safe
 
@@ -337,6 +345,7 @@ def _run(
         state=state,
         days_override=days,
         run_id=run_id,
+        holder=holder,
     )
     totals.skipped = totals.missing + skipped_recent
     duration_ms = int((time.monotonic() - started) * 1000)

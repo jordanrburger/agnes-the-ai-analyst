@@ -2221,6 +2221,33 @@ def _validate_product_events_section(sections: dict[str, dict[str, Any]]) -> Non
             )
 
 
+def _refuse_locked_ops_export_destination(patch: dict[str, Any], ops_settings: Any) -> None:
+    from src.repositories import ops_export_repo, use_pg
+
+    touched = [key for key in ops_settings.LOCKED_KEYS if key in patch]
+    if not touched or not use_pg():
+        return
+    if ops_export_repo().state().get("provisioned_at") is None:
+        return
+    current = ops_settings.settings()
+    for key in touched:
+        proposed = str(patch[key] or "").strip()
+        if key == "instance_slug":
+            proposed = proposed.lower()
+        if proposed != current[key]:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error": "ops_export_destination_locked",
+                    "field": f"ops_export.{key}",
+                    "message": (
+                        f"ops_export.{key} is fixed once the export is provisioned; the operator's "
+                        "provisioning call is the only way to change it"
+                    ),
+                },
+            )
+
+
 def _validate_ops_export_section(sections: dict[str, dict[str, Any]]) -> None:
     if "ops_export" not in sections:
         return
@@ -2241,6 +2268,7 @@ def _validate_ops_export_section(sections: dict[str, dict[str, Any]]) -> None:
     for key in ("endpoint", "bucket", "instance_slug"):
         if patch.get(key) is not None and not isinstance(patch[key], str):
             raise HTTPException(status_code=422, detail=f"ops_export.{key} must be a string")
+    _refuse_locked_ops_export_destination(patch, ops_settings)
     endpoint = (patch.get("endpoint") or "").strip()
     if endpoint:
         try:
@@ -4525,21 +4553,21 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": "",
             "hint": (
                 "The https address of the Storage API's connection host, `https://connection.<stack>`; only "
-                "Keboola stack hosts are accepted. Empty = nothing is sent. The Storage token goes in the "
-                "vault (`agnes admin ops-export token`), never in a field here."
+                "Keboola stack hosts are accepted. Set by provisioning and fixed afterwards. The Storage token "
+                "goes in the vault (`agnes admin ops-export token`), never in a field here."
             ),
         },
         "bucket": {
             "kind": "string",
             "default": "",
-            "hint": "The Storage bucket id the tables live in, for example `in.c-<name>`. Read on every run.",
+            "hint": "The Storage bucket id the tables live in, for example `in.c-<name>`. Set by provisioning and fixed afterwards.",
         },
         "instance_slug": {
             "kind": "string",
             "default": "",
             "hint": (
                 "The name every exported row carries: lower-case letters, digits and hyphens. Set by "
-                "provisioning; the export does not run without it."
+                "provisioning and fixed afterwards; the export refuses to run when it no longer matches."
             ),
         },
         "interval_hours": {

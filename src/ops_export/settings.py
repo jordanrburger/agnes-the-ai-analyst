@@ -28,7 +28,8 @@ DEFAULTS: dict[str, Any] = {
     **{key: spec[0] for key, spec in INT_SETTINGS.items()},
 }
 
-EDITABLE_KEYS = ("enabled", "endpoint", "bucket", "instance_slug", "include_recent", *INT_SETTINGS)
+LOCKED_KEYS = ("endpoint", "bucket", "instance_slug")
+EDITABLE_KEYS = ("enabled", "include_recent", *LOCKED_KEYS, *INT_SETTINGS)
 
 
 class EndpointRefused(ValueError):

@@ -354,6 +354,7 @@ turning `maintainer_ops` off does not stop it.
   whichever instance name they carry: treat the token as a credential for the
   whole bucket, and never give a token for a bucket shared with other
   organizations to an instance operated by someone else.
+- **Destination is fixed.** `ops_export.endpoint`, `bucket` and `instance_slug` are written only by the operator's provisioning call (or, once, by `agnes admin ops-export setup` on an instance nobody can provision); afterwards a server-config save that changes them answers `409`, and the job refuses to run when the overlay's slug differs from the one recorded at provisioning. The delete window of a daily table is `instance = <slug>`, so this keeps an admin of one instance from deleting or overwriting another instance's rows. The residual risk is the token itself: it can write any instance name in its bucket by design, so only the instance-side path is closed.
 - **Provisioning.** The operator's provisioning call presents the instance's
   `AGNES_BOOTSTRAP_TOKEN` (the same operator secret as the bootstrap escape
   hatch, compared in constant time) to `POST /auth/ops-export/provision`. It

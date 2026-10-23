@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import date
+from datetime import date, datetime, timedelta
 from typing import Any
 
 import sqlalchemy as sa
@@ -14,6 +14,7 @@ _VIEW_RE = re.compile(r"^ops_[a-z0-9_]{1,56}$")
 
 _STATE_COLUMNS = (
     "provisioned_at",
+    "provisioned_slug",
     "last_attempt_at",
     "last_success_at",
     "last_error_class",
@@ -46,6 +47,7 @@ class OpsExportPgRepository:
         if row is None:
             return {
                 "provisioned_at": None,
+                "provisioned_slug": None,
                 "last_attempt_at": None,
                 "last_success_at": None,
                 "last_error_class": None,
@@ -83,6 +85,32 @@ class OpsExportPgRepository:
             )
         return self.state()
 
+    def claim_run(self, holder: str, *, now: datetime, ttl_s: int) -> bool:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("INSERT INTO ops_export_state (id) VALUES (:id) ON CONFLICT (id) DO NOTHING"),
+                {"id": _STATE_ID},
+            )
+            claimed = conn.execute(
+                sa.text(
+                    "UPDATE ops_export_state SET run_claim_holder = :holder, run_claim_until = :until "
+                    "WHERE id = :id AND (run_claim_until IS NULL OR run_claim_until < :now OR run_claim_holder = :holder) "
+                    "RETURNING id"
+                ),
+                {"id": _STATE_ID, "holder": holder, "now": now, "until": now + timedelta(seconds=int(ttl_s))},
+            ).first()
+        return claimed is not None
+
+    def release_run(self, holder: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "UPDATE ops_export_state SET run_claim_holder = NULL, run_claim_until = NULL "
+                    "WHERE id = :id AND run_claim_holder = :holder"
+                ),
+                {"id": _STATE_ID, "holder": holder},
+            )
+
     def record_table(self, table: str, outcome: dict[str, Any]) -> None:
         with self._engine.begin() as conn:
             conn.execute(
@@ -105,7 +133,9 @@ class OpsExportPgRepository:
             ).all()
         return [r[0] for r in rows if _VIEW_RE.fullmatch(r[0])]
 
-    def read_view(self, view: str, *, since_day: date | None = None) -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
+    def read_view(
+        self, view: str, *, since_day: date | None = None
+    ) -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
         if view not in self.ops_views():
             raise ValueError("not an ops view")
         with self._engine.connect() as conn:
