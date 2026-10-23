@@ -8,7 +8,8 @@
   report) before the usual ones. Sections: Needs you (the Inbox's items and agents that
   need an action), Today (meetings and agent runs), Tasks from Linear, New for you and
   Recent artifacts, each with a calm empty line. Connect Google Calendar and Connect
-  Linear are tiles. A quiet Home shows Start here with up to four first steps. Customize
+  Linear are tiles; once connected, Today and Tasks say so, and meetings and issues are
+  not listed yet. A quiet Home shows Start here with up to four first steps. Customize
   arranges sections in place (drag, Half or Full, hide, Add section, two starting
   layouts) with Undo; the layout is kept in this browser. A section with something
   failed or a meeting about to start moves up for the day, with Keep my order. Off,

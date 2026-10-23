@@ -23,7 +23,7 @@ const meta = {
   args: {
     logo: calendar,
     name: 'Google Calendar',
-    value: 'See today’s meetings and join calls from Home',
+    value: 'Connect your calendar so your agents can use it',
     href: '#connect',
   },
 } satisfies Meta<typeof ConnectTile>
@@ -44,7 +44,7 @@ export const InCards: Story = {
         <ConnectTile
           logo={calendar}
           name="Google Calendar"
-          value="See today’s meetings and join calls from Home"
+          value="Connect your calendar so your agents can use it"
           href="#calendar"
         />
       </LandingCard>
@@ -52,7 +52,7 @@ export const InCards: Story = {
         <ConnectTile
           logo={linear}
           name="Linear"
-          value="See your open issues and what’s due from Home"
+          value="Connect Linear so your agents can use it"
           href="#linear"
           expired
         />

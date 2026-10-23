@@ -236,8 +236,8 @@ export function upcomingItems(items: DayItem[], now: Date = new Date()): DayItem
 }
 
 export const DAY_EMPTY: Record<DayKind, string> = {
-  meeting: 'Nothing today.',
-  task: 'Nothing today.',
+  meeting: 'Connected. Your meetings will show here soon.',
+  task: 'Connected. Your issues will show here soon.',
   agent: 'Nothing needs you. Your agents are running fine.',
 }
 
@@ -259,11 +259,6 @@ export const TODAY_EMPTY: EmptyCopy = {
 export const TODAY_NOTHING_ON: EmptyCopy = {
   title: 'Today shows nothing yet',
   line: 'Turn on meetings or agent runs in Customize.',
-}
-
-export const TASKS_EMPTY: EmptyCopy = {
-  title: 'No open tasks',
-  line: 'Linear issues assigned to you show up here.',
 }
 
 export const DAY_HEADING: Record<DayKind, string> = {
