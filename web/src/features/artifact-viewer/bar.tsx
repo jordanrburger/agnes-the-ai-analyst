@@ -8,6 +8,14 @@ export function at(level: string | undefined, required: 'contribute' | 'manage' 
   return order.indexOf(level ?? '') >= order.indexOf(required)
 }
 
+export function readerHides(
+  artifact: Pick<ArtifactView, 'reader_menu_hidden'> | null | undefined,
+  level: string | undefined,
+): ReadonlySet<string> {
+  if (!artifact || at(level, 'manage')) return new Set()
+  return new Set(artifact.reader_menu_hidden ?? [])
+}
+
 export function Marks({ artifact }: { artifact: ArtifactView }) {
   if (artifact.status === 'trashed') return <StatusMark tone="unavailable" />
   const live = (artifact.data_mode ?? 'none') !== 'none'
@@ -123,20 +131,28 @@ export function viewerMenu(
   const manage = at(level, 'manage')
   const owner = at(level, 'owner')
   const trashed = artifact.status === 'trashed'
+  const hides = readerHides(artifact, level)
   const items: OverflowMenuItem[] = []
   if (artifact.url && !trashed) {
     items.push({ label: 'Open in new tab', href: artifact.url, external: true })
-    items.push({ label: 'Copy link', onSelect: () => on.copy(artifact.url!, 'Link') })
-    items.push({
-      label: 'Copy review link',
-      onSelect: () => on.copy(artifact.review_url ?? artifact.url!, 'Review link'),
-    })
-    items.push({
-      label: 'Copy presentation link',
-      onSelect: () => on.copy(`${artifact.url}#present`, 'Presentation link'),
-    })
-    if (artifact.raw_url)
-      items.push({ label: 'Copy raw link', onSelect: () => on.copy(artifact.raw_url!, 'Raw link') })
+    if (!hides.has('copy_link')) {
+      items.push({ label: 'Copy link', onSelect: () => on.copy(artifact.url!, 'Link') })
+      if (!hides.has('comment'))
+        items.push({
+          label: 'Copy review link',
+          onSelect: () => on.copy(artifact.review_url ?? artifact.url!, 'Review link'),
+        })
+      if (!hides.has('present') && artifact.presentation !== 'off')
+        items.push({
+          label: 'Copy presentation link',
+          onSelect: () => on.copy(`${artifact.url}#present`, 'Presentation link'),
+        })
+      if (artifact.raw_url)
+        items.push({
+          label: 'Copy raw link',
+          onSelect: () => on.copy(artifact.raw_url!, 'Raw link'),
+        })
+    }
   }
   if (!trashed) items.push({ label: 'Watch…', onSelect: on.watch, separator: items.length > 0 })
   items.push({ label: 'Settings…', onSelect: on.settings, separator: trashed && items.length > 0 })

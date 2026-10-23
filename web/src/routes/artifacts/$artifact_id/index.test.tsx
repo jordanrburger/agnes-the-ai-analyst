@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { render, screen } from '@testing-library/react'
+import { cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../../api/client'
@@ -114,6 +114,23 @@ describe('artifact viewer', () => {
     expect(await screen.findByRole('menuitem', { name: 'Watch…' })).toBeInTheDocument()
     expect(screen.queryByRole('menuitem', { name: 'Rename…' })).not.toBeInTheDocument()
     expect(screen.queryByRole('menuitem', { name: 'Move to trash' })).not.toBeInTheDocument()
+  })
+
+  it('follows the author’s reader shortcuts for a reader, never for an editor', async () => {
+    const hidden = { reader_menu_hidden: ['present', 'versions', 'copy_link'] }
+    const user = userEvent.setup()
+    mount('read', hidden)
+    await screen.findByRole('heading', { name: 'Q3 revenue review' })
+    expect(screen.queryByRole('button', { name: /^Present/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Versions' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'More actions' }))
+    expect(await screen.findByRole('menuitem', { name: 'Watch…' })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: 'Copy link' })).not.toBeInTheDocument()
+    cleanup()
+    mount('manage', hidden)
+    await screen.findByRole('heading', { name: 'Q3 revenue review' })
+    expect(screen.getByRole('button', { name: /^Present/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Versions' })).toBeInTheDocument()
   })
 
   it('shows a trashed artifact with Restore and its preview hidden', async () => {

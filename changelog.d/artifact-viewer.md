@@ -12,6 +12,8 @@
   expand button; ← and → step through the list), and watching asks one question, "Tell me when this
   changes?", with the channel, agent, URL and timing under More options. A preview whose version content
   can't be read shows the cover and an Open button. With the switch off, the artifact page and the
-  Artifacts list behave as before. The versions list (`GET /api/artifacts/{id}/versions`, CLI, MCP)
+  Artifacts list behave as before. Readers see the shortcuts the author left on under For readers
+  (Present, Versions, Comments, Ask Agnes, copy links); editors always see all of them, and
+  presentation turned off hides Present for everyone. The versions list (`GET /api/artifacts/{id}/versions`, CLI, MCP)
   now names each version's author in `author_name`, and `embed-codes` takes `purpose: "view"` for the
   viewer's frame, which carries live data and counts as a read.

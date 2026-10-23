@@ -340,7 +340,10 @@ export function ReadersSection({ draft, set, ctx }: SectionProps & { ctx: Settin
             ))}
           </div>
         ))}
-        <p className={HINT}>Hiding a shortcut does not restrict access through its URL.</p>
+        <p className={HINT}>
+          Readers who open it in Agnes see the same shortcuts; editors always see all of them.
+          Hiding a shortcut does not restrict access through its URL.
+        </p>
       </div>
     </SidePanelSection>
   )

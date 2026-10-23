@@ -17,7 +17,7 @@ import { CompareDialog, VersionsBody } from './VersionsPanel'
 import { SHEET_TARGETS, SettingsSheet } from './settings/SettingsSheet'
 import { DecisionsBody } from './DecisionsPanel'
 import { DetailsBody } from './DetailsPanel'
-import { AskButton, Lead, Marks, VersionChip, at, viewerMenu } from './bar'
+import { AskButton, Lead, Marks, VersionChip, at, readerHides, viewerMenu } from './bar'
 import { ConfirmDialog, TextDialog, type ConfirmKind, type ViewerDialog } from './dialogs'
 
 function storage(): Storage | null {
@@ -212,6 +212,7 @@ export function useArtifactViewer(
 
   const showingRow = versions.data?.find((v) => v.number === showing)
   const manage = at(viewer?.level, 'manage')
+  const hides = readerHides(data, viewer?.level)
   const commentsCtx = {
     api,
     id,
@@ -242,7 +243,7 @@ export function useArtifactViewer(
     onView: (n: number) => setPicked(n === head ? null : n),
     onCompare: (from: number, to: number) => setComparing({ from, to }),
   }
-  const panels: ViewerPanel[] = [
+  const allPanels: ViewerPanel[] = [
     {
       value: 'comments',
       label: 'Comments',
@@ -302,6 +303,11 @@ export function useArtifactViewer(
         ]
       : []),
   ]
+  const panels = allPanels.filter(
+    (p) =>
+      !(p.value === 'comments' && hides.has('comment')) &&
+      !(p.value === 'versions' && hides.has('versions')),
+  )
 
   const page: ArtifactViewerState['page'] = {
     query: artifact,
@@ -316,21 +322,26 @@ export function useArtifactViewer(
       marks: (
         <>
           <Marks artifact={a} />
-          <VersionChip
-            versions={versions.data ?? []}
-            head={head}
-            showing={showing}
-            fresh={!!changes && changes.items.length > 0}
-            onPick={(n) => {
-              setPicked(n === head ? null : n)
-              setHighlight(false)
-            }}
-          />
+          {!hides.has('versions') && (
+            <VersionChip
+              versions={versions.data ?? []}
+              head={head}
+              showing={showing}
+              fresh={!!changes && changes.items.length > 0}
+              onPick={(n) => {
+                setPicked(n === head ? null : n)
+                setHighlight(false)
+              }}
+            />
+          )}
         </>
       ),
       secondaryAction:
-        a.viewer?.ask_url && !trashed ? <AskButton href={a.viewer.ask_url} /> : undefined,
-      present: !trashed && head !== null && !!a.url,
+        a.viewer?.ask_url && !trashed && !hides.has('chat') ? (
+          <AskButton href={a.viewer.ask_url} />
+        ) : undefined,
+      present:
+        !trashed && head !== null && !!a.url && a.presentation !== 'off' && !hides.has('present'),
       primaryAction: trashed ? (
         at(a.viewer?.level, 'manage') ? (
           <Button onClick={() => setDialog({ kind: 'confirm', action: 'restore' })}>Restore</Button>
