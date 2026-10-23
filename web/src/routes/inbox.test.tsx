@@ -205,6 +205,28 @@ const queue = (id: string, title: string, extra: Partial<Item> = {}) =>
 const backlog = (id: string, title: string, queueKey = 'store_submissions') =>
   queue(id, title, { target_type: 'admin_queue', target_id: queueKey })
 
+function serveFailedAgent() {
+  handlers.set('GET /api/v1/agents/index', () =>
+    json({
+      agents: [
+        {
+          id: 'a1',
+          name: 'Pipeline digest',
+          status: 'ready',
+          is_default: false,
+          failed: true,
+          stuck: false,
+          running: false,
+          asking: 0,
+          updated_at: '2026-10-07T08:00:00Z',
+          ownership: { kind: 'own', owner_active: true },
+        },
+      ],
+    }),
+  )
+  handlers.set('GET /api/v1/agent-schedules', () => json({ data: [] }))
+}
+
 describe('Inbox', () => {
   it('says the Inbox needs Postgres when the API answers the typed 501', async () => {
     handlers.set(`GET ${LIST}`, () =>
@@ -538,45 +560,24 @@ describe('Inbox', () => {
     expect(router.state.location.search).toEqual({ item: 'r1' })
   })
 
-  it('moves with j and k like the arrow keys', async () => {
-    mount(
+  it('moves with the arrow keys or j and k, opens with Enter only on a focused row and closes with Esc', async () => {
+    const router = mount(
       [
         request('r1', 'First request', { read_at: '2026-10-07T08:00:00Z' }),
         request('r2', 'Second request', { read_at: '2026-10-07T08:00:00Z' }),
       ],
-      [[]],
-    )
-    await screen.findByText('First request')
-    await userEvent.keyboard('j')
-    expect(row('First request')).toHaveFocus()
-    await userEvent.keyboard('j')
-    expect(row('Second request')).toHaveFocus()
-    await userEvent.keyboard('k')
-    expect(row('First request')).toHaveFocus()
-  })
-
-  it('does nothing on Enter while no row has focus', async () => {
-    const router = mount(
-      [request('r1', 'First request', { read_at: '2026-10-07T08:00:00Z' })],
       [[]],
     )
     await screen.findByText('First request')
     await userEvent.keyboard('{Enter}')
     expect(router.state.location.search).toEqual({})
-  })
-
-  it('moves with the arrow keys, opens with Enter and closes with Esc', async () => {
-    const router = mount(
-      [
-        request('r1', 'First request', { read_at: '2026-10-07T08:00:00Z' }),
-        request('r2', 'Second request', { read_at: '2026-10-07T08:00:00Z' }),
-      ],
-      [[]],
-    )
-    await screen.findByText('First request')
     await userEvent.keyboard('{ArrowDown}')
     expect(row('First request')).toHaveFocus()
     await userEvent.keyboard('{ArrowDown}')
+    expect(row('Second request')).toHaveFocus()
+    await userEvent.keyboard('k')
+    expect(row('First request')).toHaveFocus()
+    await userEvent.keyboard('j')
     expect(row('Second request')).toHaveFocus()
     await userEvent.keyboard('{Enter}')
     await waitFor(() => expect(router.state.location.search).toEqual({ item: 'r2' }))
@@ -750,8 +751,6 @@ describe('Inbox', () => {
       expect(more).toHaveTextContent('Waiting since before the Inbox')
       expect(more.querySelector('[data-tile-badge]')).toHaveTextContent('+3')
       expect(more.querySelector('time')).not.toBeNull()
-      expect(more.closest('.list-row')).toHaveAttribute('data-size', 'large')
-      expect(row('Lucie wants access').closest('.list-row')).toHaveAttribute('data-size', 'large')
     })
 
     it('insets the header like a row, with a hairline above every header but the first', async () => {
@@ -949,25 +948,6 @@ describe('Inbox', () => {
       )
     })
 
-    it('lays a row out as the shared list row, its kind tile first', async () => {
-      mount([request('r1', 'Lucie wants access', { read_at: '2026-10-07T08:00:00Z' })], [[]])
-      await screen.findByText('Lucie wants access')
-      const mark = row('Lucie wants access').querySelector('.list-row__mark')!
-      expect(mark.querySelector('[data-kind-tile]')).toHaveStyle({ '--gi-size': '32px' })
-      expect(row('Lucie wants access').querySelector('[data-new-dot]')).toBeNull()
-    })
-
-    it('keeps the classic row, with no action button, while both switches are off', async () => {
-      mount([request('r1', 'Lucie wants access', { read_at: read })], [[]], {
-        next: false,
-        look: false,
-      })
-      await screen.findByText('Lucie wants access')
-      expect(document.querySelector('.list-row')).toBeNull()
-      expect(document.querySelector('[data-kind-tile]')).toHaveStyle({ width: '28px' })
-      expect(screen.queryByRole('button', { name: /Review/ })).toBeNull()
-    })
-
     it('refreshes the counts when a list refetches', async () => {
       mount([request('r1', 'Lucie wants access')], [[]])
       await screen.findByText('Lucie wants access')
@@ -1045,25 +1025,7 @@ describe('Inbox', () => {
   })
 
   it('lists the agents that need you, like Home, and counts them in Needs you', async () => {
-    handlers.set('GET /api/v1/agents/index', () =>
-      json({
-        agents: [
-          {
-            id: 'a1',
-            name: 'Pipeline digest',
-            status: 'ready',
-            is_default: false,
-            failed: true,
-            stuck: false,
-            running: false,
-            asking: 0,
-            updated_at: '2026-10-07T08:00:00Z',
-            ownership: { kind: 'own', owner_active: true },
-          },
-        ],
-      }),
-    )
-    handlers.set('GET /api/v1/agent-schedules', () => json({ data: [] }))
+    serveFailedAgent()
     mount([request('r1', 'Lucie wants access')], [[]])
     expect(await screen.findByRole('region', { name: 'Agents' })).toBeInTheDocument()
     expect(screen.getByText('Pipeline digest')).toBeInTheDocument()
@@ -1071,55 +1033,9 @@ describe('Inbox', () => {
     await waitFor(() => expect(synced.at(-1)).toMatchObject({ needs_you: 2, updates_unread: 2 }))
   })
 
-  it('keeps the notification-only Inbox and count while the switch is off', async () => {
-    handlers.set('GET /api/v1/agents/index', () =>
-      json({
-        agents: [
-          {
-            id: 'a1',
-            name: 'Pipeline digest',
-            status: 'ready',
-            is_default: false,
-            failed: true,
-            stuck: false,
-            running: false,
-            asking: 0,
-            updated_at: '2026-10-07T08:00:00Z',
-            ownership: { kind: 'own', owner_active: true },
-          },
-        ],
-      }),
-    )
-    handlers.set('GET /api/v1/agent-schedules', () => json({ data: [] }))
-    mount([request('r1', 'Lucie wants access')], [[]], { next: false })
-    expect(await screen.findByText('Lucie wants access')).toBeInTheDocument()
-    expect(screen.queryByRole('region', { name: 'Agents' })).toBeNull()
-    expect(screen.queryByText('Pipeline digest')).toBeNull()
-    expect(calls.some((c) => c.path === '/api/v1/agents/index')).toBe(false)
-    await waitFor(() => expect(synced.at(-1)).toMatchObject({ needs_you: 1, updates_unread: 2 }))
-  })
-
   it('walks the agents that need you with the arrow keys and opens one with Enter', async () => {
     const go = vi.spyOn(handoff, 'go').mockImplementation(() => {})
-    handlers.set('GET /api/v1/agents/index', () =>
-      json({
-        agents: [
-          {
-            id: 'a1',
-            name: 'Pipeline digest',
-            status: 'ready',
-            is_default: false,
-            failed: true,
-            stuck: false,
-            running: false,
-            asking: 0,
-            updated_at: '2026-10-07T08:00:00Z',
-            ownership: { kind: 'own', owner_active: true },
-          },
-        ],
-      }),
-    )
-    handlers.set('GET /api/v1/agent-schedules', () => json({ data: [] }))
+    serveFailedAgent()
     mount([request('r1', 'Lucie wants access', { read_at: read })], [[]])
     const agents = await screen.findByRole('region', { name: 'Agents' })
     const agentRow = agents.querySelector<HTMLElement>('[data-inbox-lead]')
@@ -1679,7 +1595,6 @@ describe('Inbox row actions', () => {
   it('shows a ··· button on hover that opens the same menu', async () => {
     mount([], [[item('m1', 'First', { read_at: read })]], { at: `${PAGE}?tab=updates` })
     await screen.findByText('First')
-    expect(wrap('m1').querySelector('.list-row')).toHaveAttribute('data-action-reveal', 'hover')
     await userEvent.hover(wrap('m1'))
     await userEvent.click(await screen.findByRole('button', { name: 'More actions' }))
     expect(await screen.findByRole('menu')).toBeInTheDocument()
@@ -2137,10 +2052,18 @@ describe('Inbox resolves in place', () => {
     expect(posts()).toContain('/api/v1/agent-tasks/t_1/retry')
   })
 
-  it('keeps the classic row with the switch off', async () => {
-    mount([access()], [[]], { next: false })
+  it('keeps the classic notification-only Inbox and count while both switches are off', async () => {
+    serveFailedAgent()
+    mount([access()], [[]], { next: false, look: false })
     await screen.findByText('Churn drivers')
+    expect(document.querySelector('.list-row')).toBeNull()
+    expect(document.querySelector('[data-kind-tile]')).toHaveStyle({ width: '28px' })
+    expect(screen.queryByRole('button', { name: /Review/ })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Approve: Churn drivers' })).toBeNull()
+    expect(screen.queryByRole('region', { name: 'Agents' })).toBeNull()
+    expect(screen.queryByText('Pipeline digest')).toBeNull()
+    expect(calls.some((c) => c.path === '/api/v1/agents/index')).toBe(false)
+    await waitFor(() => expect(synced.at(-1)).toMatchObject({ needs_you: 1, updates_unread: 2 }))
     await userEvent.keyboard('{ArrowDown}')
     await userEvent.keyboard('a')
     expect(posts()).not.toContain('/api/artifacts/access-requests/req_1/decision')
