@@ -350,6 +350,15 @@ def _plugins_named_redirect(request: Request, _user: dict[str, Any] | None) -> s
     return "/marketplace"
 
 
+def _named_destination_redirect(library_band: str) -> Callable[[Request, dict[str, Any] | None], str | None]:
+    def resolve(_request: Request, _user: dict[str, Any] | None) -> str | None:
+        from app.instance_config import get_named_browse_destinations_enabled
+
+        return None if get_named_browse_destinations_enabled() else library_band
+
+    return resolve
+
+
 _METRIC_CATALOG_CARRIED: Final = ("q", "model", "no_model", "domain", "source", "from_chat")
 
 
@@ -462,6 +471,8 @@ REDIRECTS: dict[str, Callable[[Request, dict[str, Any] | None], str | None]] = {
     "agents_builder": _agents_builder_redirect,
     "library_named": _library_named_redirect,
     "plugins_named": _plugins_named_redirect,
+    "data_packages_named": _named_destination_redirect("/library?section=data_package"),
+    "memory_named": _named_destination_redirect("/library?section=memory_domain"),
     "semantic_layer_tabs": _semantic_layer_redirect,
 }
 _SHELL_TEMPLATES: Final = {
@@ -1443,7 +1454,7 @@ def build_bootstrap(
         bootstrap["chat_return"] = {"href": chat_return["href"], "label": chat_return["label"]}
     if uid is not None and route.path.startswith("/settings/"):
         bootstrap["settings"] = _settings_flags(request, user)
-    if route.guard == "artifacts":
+    if route.guard in ("artifacts", "chat"):
         bootstrap["artifacts"] = _artifact_settings()
     if route.path == "/me/personal-agent" and conversations_enabled():
         bootstrap["agent_conversations"] = True

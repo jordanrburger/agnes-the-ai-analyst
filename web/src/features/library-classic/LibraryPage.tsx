@@ -37,6 +37,7 @@ import {
   TABLE_CLASS,
 } from './columns'
 import { DraftsGroup } from './DraftsGroup'
+import { destinationEmpty, destinationSubtitle } from './destination'
 import { emptyMessage } from './emptyStates'
 import { ADMIN_VISIBLE, buildFacets, entrySearchText, matchesTerm } from './facets'
 import { useFolderRows } from './FolderRows'
@@ -67,6 +68,7 @@ import {
   isPairTarget,
   sectionInfo,
   type Entry,
+  type LibraryDestinationKey,
   type LibraryPage,
   type ViewId,
 } from './types'
@@ -112,6 +114,7 @@ export interface UseLibraryArgs {
   branded?: boolean
   instanceName: string
   onSearch: (next: (previous: LibrarySearch) => LibrarySearch) => void
+  destination?: { key: LibraryDestinationKey; path: string; title: string }
 }
 
 export interface LibraryView {
@@ -120,6 +123,11 @@ export interface LibraryView {
 }
 
 const kindGroupKey = (label: string) => `${GROUP_KIND}:${label}`
+
+const DESTINATION_VIEW: Record<LibraryDestinationKey, ViewId> = {
+  data_packages: 'data',
+  memory: 'memory',
+}
 
 function definitionsHint(defs: NonNullable<LibraryPage['definitions']>): string {
   const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
@@ -139,12 +147,16 @@ export function useLibraryPage({
   branded,
   instanceName,
   onSearch,
+  destination,
 }: UseLibraryArgs): LibraryView {
   const client = useMemo(() => libraryApi(api), [api])
   const queryClient = useQueryClient()
-  const query = useQuery({ queryKey: KEYS.page, queryFn: client.page })
+  const query = useQuery({
+    queryKey: KEYS.page(destination?.key),
+    queryFn: () => client.page(destination?.key),
+  })
   const data = query.data
-  const actions = useLibraryActions(client)
+  const actions = useLibraryActions(client, destination?.key)
   const narrow = useNarrow()
 
   const [layout, setLayout] = useState<DisplayLayout>(() =>
@@ -185,7 +197,11 @@ export function useLibraryPage({
 
   const sections = useMemo(() => data?.sections ?? [], [data])
   const narrowedPage = data?.narrowed === true
-  const view: ViewId = narrowedPage ? 'all' : entryView(search, sections)
+  const view: ViewId = destination
+    ? DESTINATION_VIEW[destination.key]
+    : narrowedPage
+      ? 'all'
+      : entryView(search, sections)
   const term = search.q ?? ''
   const selection = useMemo(() => selectionOf(search), [search])
 
@@ -360,7 +376,7 @@ export function useLibraryPage({
     onMove: (entry: Entry) => setDialog({ type: 'move', files: [entry] }),
     onCopyLink: copyLink,
     onDetails: (entry: Entry) => change({ sel: entry.key }),
-    detailsHref: (entry: Entry) => viewHref({ ...search, view, sel: entry.key }),
+    detailsHref: (entry: Entry) => viewHref({ ...search, view, sel: entry.key }, destination?.path),
   }
 
   const { rowProps, dropKey } = useRowDnd({
@@ -514,58 +530,60 @@ export function useLibraryPage({
         change({ view: id as ViewId, sel: undefined })
       }
     },
-    saved: {
-      views: store.views.map((v) => ({
-        id: v.id,
-        name: v.name,
-        description: v.description,
-        lede: `A view you saved, starting from ${VIEW_LABELS[v.search.view ?? 'all']}.`,
-        href: viewHref({ ...(drafts.draftSearch(v.id) ?? v.search), v: v.id }),
-      })),
-      changedIds: drafts.changedIds,
-      changed: drafts.viewChanged,
-      note: moreElsewhere > 0 ? `${moreElsewhere} more in All` : null,
-      onCreate: (draft) => {
-        const { view: created, stored } = store.create(draft, effectiveSearch, drafts.display)
-        drafts.leaveView()
-        const next = { ...created.search, v: created.id, q: search.q }
-        onSearch(() => next)
-        toastStored(stored, created.name)
-      },
-      onUpdate: (id, draft) => {
-        if (draft && id !== activeSaved?.id) {
-          store.update(id, draft)
-          return
-        }
-        store.update(id, { ...draft, search: effectiveSearch, display: drafts.display })
-        drafts.clearDraft(id)
-        onSearch((previous) => ({ ...previous, v: id }))
-        toast.success(`Saved the view “${draft?.name ?? activeSaved?.name ?? ''}”`)
-      },
-      onReset: () => {
-        if (!activeSaved) return
-        drafts.clearDraft(activeSaved.id)
-        const base = { ...activeSaved.search, v: activeSaved.id, q: search.q }
-        onSearch(() => base)
-      },
-      onDelete: (id) => {
-        const removed = store.views.find((v) => v.id === id)
-        if (!removed) return
-        const index = store.views.indexOf(removed)
-        store.remove(id)
-        drafts.clearDraft(id)
-        if (search.v === id) onSearch(() => ({ view: removed.search.view ?? view }))
-        toast.success(`Deleted the view “${removed.name}”`, {
-          action: {
-            label: 'Undo',
-            onClick: () => {
-              store.restore(removed, index)
-              onSearch(() => ({ ...removed.search, v: removed.id }))
-            },
+    saved: destination
+      ? undefined
+      : {
+          views: store.views.map((v) => ({
+            id: v.id,
+            name: v.name,
+            description: v.description,
+            lede: `A view you saved, starting from ${VIEW_LABELS[v.search.view ?? 'all']}.`,
+            href: viewHref({ ...(drafts.draftSearch(v.id) ?? v.search), v: v.id }),
+          })),
+          changedIds: drafts.changedIds,
+          changed: drafts.viewChanged,
+          note: moreElsewhere > 0 ? `${moreElsewhere} more in All` : null,
+          onCreate: (draft) => {
+            const { view: created, stored } = store.create(draft, effectiveSearch, drafts.display)
+            drafts.leaveView()
+            const next = { ...created.search, v: created.id, q: search.q }
+            onSearch(() => next)
+            toastStored(stored, created.name)
           },
-        })
-      },
-    },
+          onUpdate: (id, draft) => {
+            if (draft && id !== activeSaved?.id) {
+              store.update(id, draft)
+              return
+            }
+            store.update(id, { ...draft, search: effectiveSearch, display: drafts.display })
+            drafts.clearDraft(id)
+            onSearch((previous) => ({ ...previous, v: id }))
+            toast.success(`Saved the view “${draft?.name ?? activeSaved?.name ?? ''}”`)
+          },
+          onReset: () => {
+            if (!activeSaved) return
+            drafts.clearDraft(activeSaved.id)
+            const base = { ...activeSaved.search, v: activeSaved.id, q: search.q }
+            onSearch(() => base)
+          },
+          onDelete: (id) => {
+            const removed = store.views.find((v) => v.id === id)
+            if (!removed) return
+            const index = store.views.indexOf(removed)
+            store.remove(id)
+            drafts.clearDraft(id)
+            if (search.v === id) onSearch(() => ({ view: removed.search.view ?? view }))
+            toast.success(`Deleted the view “${removed.name}”`, {
+              action: {
+                label: 'Undo',
+                onClick: () => {
+                  store.restore(removed, index)
+                  onSearch(() => ({ ...removed.search, v: removed.id }))
+                },
+              },
+            })
+          },
+        },
   }
 
   const connectNote =
@@ -596,11 +614,20 @@ export function useLibraryPage({
 
   const selected = lookup(search.sel)
 
-  const primaryAction = addMenu(data, setDialog, view)
+  const named = data?.destination ?? null
+  const menu = addMenu(data, setDialog, view)
+  const primaryAction = named && menu && 'menu' in menu ? { ...menu, label: named.add_label } : menu
+  const noun = destination ? destination.title.toLowerCase() : 'the library'
   const page: IndexPageBase & IndexPageSingle<Entry> = {
-    header: narrowedPage
-      ? { title: 'Library', subtitle: data?.lede, count: 'auto' }
-      : { title: 'Library' },
+    header: destination
+      ? {
+          title: named?.h1 ?? destination.title,
+          subtitle: destinationSubtitle(data),
+          count: 'auto',
+        }
+      : narrowedPage
+        ? { title: 'Library', subtitle: data?.lede, count: 'auto' }
+        : { title: 'Library' },
     primaryAction,
     secondaryAction: newFolderAction(data, setDialog, narrowedPage ? 'files' : view),
     viewsModel,
@@ -612,14 +639,14 @@ export function useLibraryPage({
     ),
     query: { data: viewEntries, isPending: query.isPending, isError: query.isError },
     search: {
-      label: 'Search the library',
-      placeholder: 'Search the library…',
+      label: `Search ${noun}`,
+      placeholder: `Search ${noun}…`,
       value: term,
       onChange: (q) => change({ q: q === '' ? undefined : q }),
       searchText: entrySearchText,
     },
     facets: {
-      label: 'Filter the library',
+      label: `Filter ${noun}`,
       list: facetList,
       selection,
       noun: 'item',
@@ -658,17 +685,21 @@ export function useLibraryPage({
       onCollapsedChange: setCollapsed,
       footer: connectNote,
       messages: {
-        loading: 'Loading the library',
-        empty: emptyMessage({
-          data,
-          isAdmin: user.isAdmin,
-          emptyLibrary,
-          openDialog,
-          headerUploads: offersUpload(primaryAction),
-        }),
+        loading: `Loading ${noun}`,
+        empty:
+          destinationEmpty(data, emptyLibrary, user.isAdmin, primaryAction !== undefined) ??
+          emptyMessage({
+            data,
+            isAdmin: user.isAdmin,
+            emptyLibrary,
+            openDialog,
+            headerUploads: offersUpload(primaryAction),
+          }),
         failed: (
           <>
-            The library could not be loaded.{' '}
+            {destination
+              ? `${destination.title} could not be loaded.`
+              : 'The library could not be loaded.'}{' '}
             <Button
               type="button"
               variant="secondary"
