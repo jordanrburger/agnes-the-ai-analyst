@@ -17,7 +17,7 @@ from collections.abc import Callable, Iterator, Mapping
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Literal, NamedTuple, Self
+from typing import Any, Literal, NamedTuple
 
 import duckdb
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
@@ -39,6 +39,10 @@ from app.auth.access import require_admin, require_admin_all_surface
 from app.auth.dependencies import _get_db
 from app.config_env_refs import SECRET_KEY_PATTERNS, refused_env_refs
 from app.coordination import CoordinationUnavailable
+from app.instance_overlay import deep_merge as _deep_merge
+from app.instance_overlay import load_raw_overlay as _load_raw_overlay
+from app.instance_overlay import overlay_write_lock as _overlay_write_lock
+from app.instance_overlay import write_overlay_sections as _write_overlay_sections
 from app.marketplace_server.git_backend import GIT_CACHE_DEFAULT_MAX_MB
 from app.services.admin_queue_notify import refreshes_admin_queue
 from app.services.admin_tables_overview import AdminTablesOverview, build_admin_tables_overview
@@ -102,49 +106,6 @@ from src.wallet.settings import AUTHORIZATION_CEILING_ERROR, valid_authorization
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
-
-class _OverlayWriteLock:
-    def __init__(self) -> None:
-        self._thread_lock = threading.Lock()
-        self._fd: int | None = None
-
-    def locked(self) -> bool:
-        return self._thread_lock.locked()
-
-    def __enter__(self) -> Self:
-        import fcntl
-
-        from app.secrets import _state_dir
-
-        self._thread_lock.acquire()
-        try:
-            lock_path = _state_dir() / "instance.yaml.lock"
-            lock_path.parent.mkdir(parents=True, exist_ok=True)
-            fd = os.open(str(lock_path), os.O_RDWR | os.O_CREAT, 0o600)
-            try:
-                fcntl.flock(fd, fcntl.LOCK_EX)
-            except BaseException:
-                os.close(fd)
-                raise
-            self._fd = fd
-        except BaseException:
-            self._thread_lock.release()
-            raise
-        return self
-
-    def __exit__(self, *exc: object) -> None:
-        import fcntl
-
-        fd, self._fd = self._fd, None
-        try:
-            if fd is not None:
-                fcntl.flock(fd, fcntl.LOCK_UN)
-                os.close(fd)
-        finally:
-            self._thread_lock.release()
-
-
-_overlay_write_lock = _OverlayWriteLock()
 
 _processor_run_locks: dict[str, threading.Lock] = {}
 _processor_run_locks_mutex = threading.Lock()
@@ -7992,24 +7953,6 @@ def _diff_dicts(before: dict, after: dict, path: str = "") -> list[dict[str, Any
     return changes
 
 
-def _deep_merge(base: dict, patch: dict) -> dict:
-    """Merge `patch` into `base` recursively, returning a new dict."""
-    out = dict(base)
-    for key, value in patch.items():
-        if value is None:
-            out.pop(key, None)
-        elif isinstance(value, dict):
-            current = out.get(key)
-            merged = _deep_merge(current if isinstance(current, dict) else {}, value)
-            if merged or not value:
-                out[key] = merged
-            else:
-                out.pop(key, None)
-        else:
-            out[key] = value
-    return out
-
-
 def _load_current_instance_yaml() -> dict:
     """Return the editor's view of instance.yaml — deep-merge of static +
     overlay via ``app.instance_config.load_instance_config``.
@@ -8214,32 +8157,6 @@ def _export_scrub(
             out_list.append(item)
         return out_list
     return value
-
-
-def _load_raw_overlay() -> dict:
-    """Read `instance.yaml` straight off disk — no static-config merge, no
-    `${VAR}` resolution. This is the literal file `POST /server-config`
-    writes and `agnes admin config apply` re-produces; `_load_current_
-    instance_yaml()` (used by GET /server-config) is the wrong source here
-    because it merges in the static file's defaults and resolves every env
-    reference to its runtime value.
-    """
-    import yaml
-
-    from app.secrets import _state_dir
-
-    overlay_path = _state_dir() / "instance.yaml"
-    if not overlay_path.exists():
-        return {}
-    try:
-        data = yaml.safe_load(overlay_path.read_text())
-    except Exception as e:
-        logger.exception("server-config/overlay: refusing to read corrupt overlay at %s", overlay_path)
-        raise HTTPException(
-            status_code=500,
-            detail=f"cannot read the instance.yaml overlay at {overlay_path}: {e}",
-        ) from e
-    return data if isinstance(data, dict) else {}
 
 
 _REPOINT_SAMPLE_SIZE = 5
@@ -8955,62 +8872,6 @@ async def get_server_config_history(
         params={"view": "history", "area": area},
     )
     return response
-
-
-def _write_overlay_sections(config_path: Path, sections: dict[str, dict[str, Any]]) -> None:
-    """Deep-merge ``sections`` into the writable overlay file and replace it
-    atomically (0600). The caller holds ``_overlay_write_lock`` and has
-    already validated every section; shared by ``POST /server-config`` and
-    the dedicated single-key toggles (e.g. ``PUT /api/admin/artifacts/
-    summaries``) so both write the overlay exactly the same way."""
-    import yaml
-
-    overlay_payload: dict[str, Any] = {}
-    if config_path.exists():
-        try:
-            overlay_payload = yaml.safe_load(config_path.read_text()) or {}
-        except Exception as e:
-            # A corrupt overlay used to be silently replaced — that masked
-            # disk corruption / partial writes / hand-edits and dropped
-            # every previously-saved section on the next save. Refuse and
-            # surface so the operator can investigate.
-            logger.exception("server-config: refusing to overwrite corrupt overlay at %s", config_path)
-            raise HTTPException(
-                status_code=500,
-                detail=f"refusing to overwrite corrupt overlay at {config_path} ({e}); "
-                "back up and remove the file, or fix it by hand",
-            ) from e
-    for section, patch in sections.items():
-        # Deep-merge the patch into the existing overlay slot (or static-
-        # backed `before` if overlay had nothing for this section). This
-        # preserves any unrelated keys the operator didn't touch in this
-        # request — e.g. patching `email.smtp_host` doesn't blow away the
-        # `email.smtp_password: ${SMTP_PASSWORD}` reference.
-        existing = overlay_payload.get(section)
-        if not isinstance(existing, dict):
-            existing = {}
-        merged = _deep_merge(existing, patch)
-        if merged or not patch:
-            overlay_payload[section] = merged
-        else:
-            overlay_payload.pop(section, None)
-
-    # Atomic via tmp + os.replace so two concurrent admin saves can't
-    # interleave bytes and produce corrupt YAML (especially harmful since
-    # auth.* is editable here — half-written file → operator lockout).
-    tmp_path = config_path.with_suffix(config_path.suffix + ".tmp")
-    tmp_path.write_text(yaml.dump(overlay_payload, default_flow_style=False, sort_keys=False))
-    # 0600 BEFORE the rename, not after: os.replace is atomic, so the
-    # file is never observable at the umask default this way. instance.yaml
-    # holds the Postgres URL (password inline) and any operator-set
-    # connector credentials, yet it was landing world-readable on the data
-    # volume — which several non-root containers mount — while the
-    # equivalent /opt/agnes/.env is 0600. The app and the state applier
-    # both run as uid 999, the file's owner, so nothing legitimate loses
-    # access. Mirrors src/db_state_machine.py::write_backend_state and
-    # scripts/ops/agnes-state-applier.sh, which already do this.
-    os.chmod(tmp_path, 0o600)
-    os.replace(tmp_path, config_path)
 
 
 _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
@@ -19462,7 +19323,9 @@ def _rejection_rows(rows: Any) -> list[RejectionRow]:
             RejectionRow(
                 doc_id=row.get("doc_id"),
                 reason=row.get("reason"),
-                doc=RejectionDoc(name=doc.get("name"), collection=doc.get("collection")) if isinstance(doc, dict) else None,
+                doc=RejectionDoc(name=doc.get("name"), collection=doc.get("collection"))
+                if isinstance(doc, dict)
+                else None,
             )
         )
     return out
