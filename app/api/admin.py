@@ -5845,8 +5845,9 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "int",
             "default": LIBRARY_READ_TIMEOUT_S_DEFAULT,
             "hint": (
-                "Seconds the Library's graph type map and facets may run before the database cancels "
-                "them and the caller gets a timeout error. Applies on the next request."
+                "Seconds each Library graph query (the type map's node count, its edge count, and the "
+                "facets query, each separately) may run before the database cancels it and the caller "
+                "gets a timeout error. Applies on the next request."
             ),
         },
     },
