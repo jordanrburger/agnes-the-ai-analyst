@@ -144,6 +144,15 @@ describe('setAgnesEntry', () => {
     expect(setAgnesEntry(made ?? '', 'width', null)).toBe('')
   })
 
+  it('round-trips values with quotes and backslashes', () => {
+    const value = { body: 'A "Quoted" \\ Font' }
+    const next = setAgnesEntry(block, 'font', value)
+    expect(next).not.toBe(null)
+    expect(readAgnesEntry(next ?? '', 'font')).toEqual(value)
+    const single = "---\nagnes:\n  width: 'it''s wide'\n---\n\n"
+    expect(readAgnesEntry(single, 'width')).toBe("it's wide")
+  })
+
   it('refuses a header it does not understand and keeps the mode toggle output', () => {
     expect(setAgnesEntry('---\nagnes: &a {mode: slides}\n---\n\n', 'width', '1')).toBe(null)
     expect(withMode('', 'slides')).toBe('---\nagnes:\n  mode: slides\n---\n\n')
