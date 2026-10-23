@@ -7102,10 +7102,11 @@ fell back to an unfiltered traversal that returned every relationship type
 the node had. Triple-surface with `agnes graph type-map` and the
 `graph_type_map` MCP tool.
 
-`type-map` and `facets` each run under `graph.library_read_timeout_s`
-(instance.yaml, default `20`, read on every call). A count or facet query that
-outlives it is cancelled by Postgres and answers `504 {"reason":
-"graph_library_timeout", "hint": ...}`; the MCP tools raise the hint as the
+`graph.library_read_timeout_s` (instance.yaml, seconds, default `20`, read on
+every call) bounds each statement of `type-map` (its node count and its edge
+count separately) and of `facets`. A statement that outlives it is cancelled by
+Postgres and the request answers `504` with `{"detail": {"reason":
+"graph_library_timeout", "hint": ...}}`; the MCP tools raise the hint as the
 tool error.
 
 Every successful ingest batch also persists a copy of its run report to
