@@ -36,10 +36,19 @@ def context_for(owner_user_id: str, query_key: str) -> dict[str, str]:
     return {"source": CHAT_PIN_SOURCE, "user_id": str(owner_user_id), "query_key": query_key}
 
 
+def is_chat_pin(artifact: dict) -> bool:
+    context = artifact.get("created_by_context")
+    return isinstance(context, dict) and context.get("source") == CHAT_PIN_SOURCE
+
+
 def owner_only_chat_live_data(artifact: dict, version: dict | None, *, data_mode: str | None = None) -> bool:
+    from app.instance_config import get_home_dashboard_enabled
+
     context = artifact.get("created_by_context")
     owner = artifact.get("owner_user_id")
     if not isinstance(context, dict) or context.get("source") != CHAT_PIN_SOURCE or not owner:
+        return False
+    if not get_home_dashboard_enabled():
         return False
     if str(context.get("user_id") or "") != str(owner):
         return False
@@ -111,6 +120,7 @@ __all__ = [
     "CHAT_PIN_SOURCE",
     "clean_title",
     "context_for",
+    "is_chat_pin",
     "owner_only_chat_live_data",
     "placeholder_html",
     "query_key_of",

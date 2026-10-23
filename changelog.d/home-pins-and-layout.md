@@ -13,8 +13,9 @@
   artifact for that query and pins it (`POST /api/me/home/pins/from-query`, people only).
   Such an artifact is exempt from live-data author approval and the security hold only
   while it stays private, script-free, owned by the person who pinned it and holds only
-  the pinned statement (`src/artifacts/owner_only_data.py`); anything else brings the
-  normal rules back. Each person can hold 20 live chat-pin artifacts, pinning is rate
+  the pinned statement (`src/artifacts/owner_only_data.py`) and the `home_dashboard`
+  switch is on; anything else brings the normal rules back. The chat starters read pins
+  only while pinning to Home is available. Each person can hold 20 live chat-pin artifacts, pinning is rate
   limited, and removing such a pin moves its artifact to the bin (Undo brings it back).
 - **Your Home arrangement follows your account.** `GET`, `PUT` and `DELETE
   /api/me/home/layout` store it on the server (409 for a save based on an older copy,

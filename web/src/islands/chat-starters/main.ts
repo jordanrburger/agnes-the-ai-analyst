@@ -28,9 +28,12 @@ async function livePins(client: ReturnType<typeof homeDashboardApi>): Promise<Ho
   )
 }
 
-export async function chatStarters(client = homeDashboardApi(createApiClient(''))) {
+export async function chatStarters(
+  client = homeDashboardApi(createApiClient('')),
+  withPins = document.body.dataset.pinHome === '1',
+) {
   const [pins, schedules, chats, generic] = await Promise.all([
-    livePins(client),
+    withPins ? livePins(client) : [],
     client.schedules().catch(() => null),
     recentChats().catch(() => []),
     client.suggestions().catch(() => []),
