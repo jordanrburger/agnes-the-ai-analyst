@@ -1,33 +1,25 @@
-import { mergeAttributes, type AnyExtension } from '@tiptap/core'
-import { Image } from '@tiptap/extension-image'
+import type { AnyExtension } from '@tiptap/core'
 import { Table, TableCell, TableHeader, TableRow, TableView } from '@tiptap/extension-table'
 import { TaskItem } from '@tiptap/extension-task-item'
 import { TaskList } from '@tiptap/extension-task-list'
+import { Paragraph } from '@tiptap/extension-paragraph'
 import { Markdown } from '@tiptap/markdown'
 import { StarterKit } from '@tiptap/starter-kit'
 import { EditorStyle } from './editorStyle'
 import { QuoteHighlight } from './highlight'
 import type { EditorMode } from './frontMatter'
 import { OpaqueBlock } from './opaqueBlock'
+import { IMAGE_DATA_URL, ResizableImage } from './resizableImage'
 
-export const IMAGE_DATA_URL = /^data:image\/(?:png|jpeg|gif|webp);base64,/i
+export { IMAGE_DATA_URL }
 
-const IMAGE_STYLE = 'max-width:100%;height:auto;border-radius:var(--ds-radius-sm)'
-const INERT_IMAGE_STYLE =
-  'display:inline-block;padding:.25rem .5rem;border-radius:var(--ds-radius-sm);background:var(--ds-surface-sunken);color:var(--ds-text-muted);font-size:.8125rem'
-
-const SafeImage = Image.extend({
-  renderHTML({ node, HTMLAttributes }) {
-    const src = String(node.attrs.src ?? '')
-    if (IMAGE_DATA_URL.test(src)) {
-      return ['img', mergeAttributes(HTMLAttributes, { style: IMAGE_STYLE })]
+const BlockSafeParagraph = Paragraph.extend({
+  parseMarkdown(token, helpers) {
+    const tokens = token.tokens ?? []
+    if (tokens.length === 1 && tokens[0]?.type === 'image') {
+      return helpers.createNode('paragraph', undefined, helpers.parseInline(tokens))
     }
-    const alt = String(node.attrs.alt ?? '').trim()
-    return [
-      'span',
-      { style: INERT_IMAGE_STYLE },
-      `Image from another site, not shown${alt ? `: ${alt}` : ''}`,
-    ]
+    return this.parent?.(token, helpers) ?? helpers.createNode('paragraph', undefined, [])
   },
 })
 
@@ -58,10 +50,12 @@ export function editorExtensions({ getMode }: ExtensionOptions = {}): AnyExtensi
     StarterKit.configure({
       underline: false,
       gapcursor: false,
+      paragraph: false,
       heading: { levels: [1, 2, 3, 4, 5, 6] },
       link: { openOnClick: false, autolink: false, linkOnPaste: true },
     }),
     Markdown,
+    BlockSafeParagraph,
     Table.configure({
       View: FullWidthTableView,
       HTMLAttributes: { style: 'table-layout:fixed;border-collapse:collapse' },
@@ -71,7 +65,7 @@ export function editorExtensions({ getMode }: ExtensionOptions = {}): AnyExtensi
     TableCell.extend({ content: 'paragraph' }),
     TaskList,
     TaskItem.configure({ nested: true }),
-    SafeImage.configure({ allowBase64: true, inline: true }),
+    ResizableImage.configure({ allowBase64: true, inline: true }),
     OpaqueBlock,
     QuoteHighlight,
     EditorStyle.configure({ getMode: getMode ?? (() => 'document') }),

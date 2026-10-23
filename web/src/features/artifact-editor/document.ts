@@ -1,6 +1,7 @@
 import { Editor, type AnyExtension, type JSONContent } from '@tiptap/core'
 import { collapseBlankRuns, tidyProse, findRefusal, REFUSAL_ROUND_TRIP } from './guard'
 import { splitFrontMatter } from './frontMatter'
+import { protectSizeLookalikes, restoreSizeLookalikes } from './resizableImage'
 
 export interface Prepared {
   frontMatter: string
@@ -68,7 +69,15 @@ const TEXT_BLOCKS = new Set(['paragraph', 'heading'])
 function withPlainImages(node: JSONContent): JSONContent {
   if (node.type === 'image') {
     const attrs = node.attrs ?? {}
-    return { ...node, attrs: { ...attrs, alt: attrs.alt ?? '', title: attrs.title ?? '' } }
+    return {
+      ...node,
+      attrs: {
+        ...attrs,
+        alt: attrs.alt ?? '',
+        title: attrs.title ?? '',
+        width: attrs.width ?? null,
+      },
+    }
   }
   if (!node.content) return node
   const wrap = !TEXT_BLOCKS.has(String(node.type)) && node.type !== 'codeBlock'
@@ -94,7 +103,9 @@ export function contentKey(editor: Editor): string {
 export function serializeBody(editor: Editor): string {
   const manager = editor.markdown
   if (!manager) throw new Error('The Markdown extension is not loaded')
-  const markdown = manager.serialize(withoutEmptyParagraphs(editor.getJSON()))
+  const markdown = restoreSizeLookalikes(
+    manager.serialize(protectSizeLookalikes(withoutEmptyParagraphs(editor.getJSON()))),
+  )
   const trimmed = tidyProse(collapseBlankRuns(markdown.replace(/^\n+/, '').replace(/\s+$/, '')))
   return trimmed ? `${trimmed}\n` : ''
 }
