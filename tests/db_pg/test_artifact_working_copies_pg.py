@@ -623,3 +623,37 @@ def test_a_working_copy_has_its_own_size_cap_and_the_body_is_refused_before_it_i
     flood = _save(env, wc, markdown="x" * 200_000)
     assert flood.status_code == 413
     assert flood.json()["detail"]["message"].startswith("request body is over")
+
+
+def test_opening_the_artifact_after_a_lost_receipt_returns_the_same_copy_without_a_duplicate(env):
+    from src.repositories import artifact_working_copies_repo
+
+    wc = _new(env)
+    first = _publish(env, wc).json()
+    repo = artifact_working_copies_repo()
+    with repo.engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE artifact_working_copies SET artifact_id = NULL, base_version = NULL, "
+                "published_revision = NULL, published_version = NULL WHERE id = :id"
+            ),
+            {"id": wc["id"]},
+        )
+    opened = env["c"].post(BASE, json={"artifact_id": first["artifact_id"]}, headers=env["owner"])
+    assert opened.status_code == 200, opened.text
+    assert opened.json()["id"] == wc["id"] and opened.json()["base_version"] == 1
+    assert len(env["c"].get(BASE, headers=env["owner"]).json()["data"]) == 1
+    edited = _save(env, opened.json(), markdown="# Plan\n\nsecond").json()
+    again = _publish(env, edited)
+    assert again.status_code == 200 and again.json()["version"] == 2
+
+
+def test_a_receipt_that_collides_with_a_linked_copy_is_dropped_instead_of_failing(env):
+    from src.repositories import artifact_working_copies_repo
+
+    wc = _new(env)
+    first = _publish(env, wc).json()
+    repo = artifact_working_copies_repo()
+    twin = env["c"].post(BASE, json={"title": "twin"}, headers=env["owner"]).json()
+    assert repo.record_publish(twin["id"], "analyst1", revision=1, version=1, artifact_id=first["artifact_id"]) is None
+    assert repo.get(twin["id"])["artifact_id"] is None

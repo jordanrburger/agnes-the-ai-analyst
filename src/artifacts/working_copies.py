@@ -212,6 +212,24 @@ class WorkingCopies:
         head = next((v for v in versions if int(v["number"]) == int(artifact["head_version"])), newest)
         return head, False
 
+    def _adopt_lost_receipt(self, user_id: str, artifact_id: str) -> dict | None:
+        unlinked = {row["id"] for row in self.repo.list_unlinked(user_id)}
+        if not unlinked:
+            return None
+        for version in self.artifact_repo.list_versions(artifact_id, states=("live",)):
+            parts = str(version.get("publish_token") or "").split(":")
+            if len(parts) != 3 or parts[0] != "wc" or parts[1] not in unlinked:
+                continue
+            try:
+                revision = int(parts[2])
+            except ValueError:
+                continue
+            self.repo.record_publish(
+                parts[1], user_id, revision=revision, version=int(version["number"]), artifact_id=artifact_id
+            )
+            return self.repo.get_for_artifact(artifact_id, user_id)
+        return None
+
     def create(
         self, user: Any, user_id: str, *, artifact_id: str | None, title: str | None, mode: str | None
     ) -> tuple[dict, bool, bool]:
@@ -235,6 +253,9 @@ class WorkingCopies:
         existing = self.repo.get_for_artifact(artifact_id, user_id)
         if existing is not None:
             return existing, False, artifact.get("head_mode") == "pinned"
+        adopted = self._adopt_lost_receipt(user_id, artifact_id)
+        if adopted is not None:
+            return adopted, False, artifact.get("head_mode") == "pinned"
         self._check_room(user_id)
         version, pinned = self._seed_version(artifact)
         if version.get("source_type") != "markdown":

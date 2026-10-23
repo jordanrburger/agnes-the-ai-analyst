@@ -7,6 +7,7 @@ from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import IntegrityError
 
 _COLUMNS = (
     "id, owner_user_id, artifact_id, title, markdown, mode, revision, base_version, "
@@ -100,6 +101,21 @@ class ArtifactWorkingCopiesPgRepository:
                 .first()
             )
         return dict(row) if row else None
+
+    def list_unlinked(self, owner_user_id: str) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        f"SELECT {_LIST_COLUMNS} FROM artifact_working_copies "
+                        "WHERE owner_user_id = :owner AND artifact_id IS NULL"
+                    ),
+                    {"owner": owner_user_id},
+                )
+                .mappings()
+                .all()
+            )
+        return [dict(r) for r in rows]
 
     def count_for_owner(self, owner_user_id: str) -> int:
         with self._engine.connect() as conn:
@@ -234,6 +250,14 @@ class ArtifactWorkingCopiesPgRepository:
         revision: int,
         version: int,
         artifact_id: str,
+    ) -> dict[str, Any] | None:
+        try:
+            return self._record_publish(working_copy_id, owner_user_id, revision, version, artifact_id)
+        except IntegrityError:
+            return None
+
+    def _record_publish(
+        self, working_copy_id: str, owner_user_id: str, revision: int, version: int, artifact_id: str
     ) -> dict[str, Any] | None:
         with self._engine.begin() as conn:
             row = (
