@@ -1918,12 +1918,14 @@
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
-.metric-gallery__more {
-  padding-top: 26px;
-}
-
-.metric-gallery__more > .metric-tile-add {
-  flex: 1;
+.metric-gallery__ask {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background: var(--ds-state-selected-bg);
+  color: var(--ds-state-selected-ink);
 }
 
 .metric-gallery__cell {
@@ -1966,9 +1968,5 @@
 
   .metric-gallery__cards[data-count] {
     grid-template-columns: minmax(0, 1fr);
-  }
-
-  .metric-gallery__more {
-    padding-top: 0;
   }
 }

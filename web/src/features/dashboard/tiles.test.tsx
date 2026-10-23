@@ -115,19 +115,17 @@ describe('the Add numbers gallery layout', () => {
     items: Array.from({ length: n }, (_, i) => ({ artifact_id: id, query_name: `q${i}` })),
   })
 
-  it('fills every row of three, keeping the ask card last', () => {
+  it('keeps every card one column wide and lets small groups share a row', () => {
     const placed = packed(
       [group('revenue', 2), group('pipeline', 2), group('support', 2), group('churn', 1)].map(
         (g) => g as unknown as Parameters<typeof packed>[0][number],
       ),
-      true,
     )
-    expect(placed.map((p) => [p.group?.id ?? 'ask', p.span])).toEqual([
+    expect(placed.map((p) => [p.group.id, p.span])).toEqual([
       ['revenue', 2],
       ['churn', 1],
-      ['pipeline', 3],
+      ['pipeline', 2],
       ['support', 2],
-      ['ask', 1],
     ])
   })
 })

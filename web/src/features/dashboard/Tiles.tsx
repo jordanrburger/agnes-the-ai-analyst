@@ -10,8 +10,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ApiError } from '../../api/errors'
 import { apiErrorCode, humanError } from '../../api/errorMessages'
-import { AppLink, DialogShell, StateView, matchesAllTerms } from '../../patterns'
-import { CtaTile } from '../../patterns/ConnectTile'
+import { AppLink, DialogShell, ListRow, StateView, matchesAllTerms } from '../../patterns'
 import { LandingArrange } from '../../patterns/LandingArrange'
 import { LandingSection } from '../../patterns/LandingPage'
 import {
@@ -339,36 +338,24 @@ function groupCandidates(rows: TileCandidate[], rank: Map<string, number>): Cand
 const GALLERY_COLUMNS = 3
 
 interface Placed {
-  group: CandidateGroup | null
+  group: CandidateGroup
   span: number
 }
 
-export function packed(groups: CandidateGroup[], tail: boolean): Placed[] {
+export function packed(groups: CandidateGroup[]): Placed[] {
   const rest = [...groups]
-  const rows: Placed[][] = []
+  const out: Placed[] = []
   while (rest.length > 0) {
-    const row: Placed[] = []
     let room = GALLERY_COLUMNS
     for (let i = 0; i < rest.length && room > 0;) {
       const span = Math.min(rest[i]!.items.length, GALLERY_COLUMNS)
-      if (span <= room || room === GALLERY_COLUMNS) {
-        row.push({ group: rest.splice(i, 1)[0]!, span: Math.min(span, room) })
-        room -= Math.min(span, room)
+      if (span <= room) {
+        out.push({ group: rest.splice(i, 1)[0]!, span })
+        room -= span
       } else i += 1
     }
-    rows.push(row)
   }
-  if (tail) {
-    const last = rows.at(-1)
-    const used = last?.reduce((sum, p) => sum + p.span, 0) ?? GALLERY_COLUMNS
-    if (last && used < GALLERY_COLUMNS) last.push({ group: null, span: 1 })
-    else rows.push([{ group: null, span: 1 }])
-  }
-  for (const row of rows) {
-    const used = row.reduce((sum, p) => sum + p.span, 0)
-    row[row.length - 1]!.span += GALLERY_COLUMNS - used
-  }
-  return rows.flat()
+  return out
 }
 
 function openingRank(rows: TileCandidate[]): Map<string, number> {
@@ -459,11 +446,14 @@ export function AddTileDialog({
   const subject = term.trim()
   const track =
     onTrack && !atLimit ? (
-      <CtaTile
-        className="metric-tile-add metric-gallery__track"
-        mark={<Sparkles size={18} />}
+      <ListRow
+        mark={
+          <span className="metric-gallery__ask" aria-hidden="true">
+            <Sparkles size={16} />
+          </span>
+        }
         title={subject ? `Ask ${brand} to track “${subject}”…` : `Ask ${brand} to track a number…`}
-        hint="Describe it and it gets built with live data you can pin here"
+        sub="Describe it and it gets built with live data you can pin here"
         onClick={() => {
           setHanding(subject ? `Track ${subject} for me` : 'Track  for me')
           onClose()
@@ -508,6 +498,7 @@ export function AddTileDialog({
           placeholder="Search numbers and artifacts"
           onCommit={setTerm}
         />
+        {track}
         {candidates.isPending ? (
           <StateView state="loading" message="Finding numbers you can pin…" />
         ) : candidates.isError ? (
@@ -521,51 +512,36 @@ export function AddTileDialog({
           <StateView state="nothing_found" message="Nothing matches your search." />
         ) : (
           <div className="metric-gallery__groups">
-            {packed(groups, Boolean(track)).map(({ group, span }) =>
-              group ? (
-                <section
-                  key={group.id}
-                  className="metric-gallery__group"
-                  aria-label={group.title}
-                  data-span={span}
-                >
-                  <h3 className="metric-gallery__heading" title={group.title}>
-                    {group.title}
-                  </h3>
-                  <div
-                    className="metric-gallery__cards"
-                    role="group"
-                    aria-label={group.title}
-                    data-count={Math.min(group.items.length, GALLERY_COLUMNS)}
-                  >
-                    {group.items.map((c) => (
-                      <CandidateCard
-                        key={candidateKey(c)}
-                        client={client}
-                        candidate={c}
-                        pressed={pressedOf(c)}
-                        busy={Boolean(pending(c))}
-                        disabled={atLimit}
-                        onToggle={() => toggle(c)}
-                      />
-                    ))}
-                  </div>
-                </section>
-              ) : (
+            {packed(groups).map(({ group, span }) => (
+              <section
+                key={group.id}
+                className="metric-gallery__group"
+                aria-label={group.title}
+                data-span={span}
+              >
+                <h3 className="metric-gallery__heading" title={group.title}>
+                  {group.title}
+                </h3>
                 <div
-                  key="track"
-                  className="metric-gallery__group metric-gallery__more"
-                  data-span={span}
+                  className="metric-gallery__cards"
+                  role="group"
+                  aria-label={group.title}
+                  data-count={span}
                 >
-                  {track}
+                  {group.items.map((c) => (
+                    <CandidateCard
+                      key={candidateKey(c)}
+                      client={client}
+                      candidate={c}
+                      pressed={pressedOf(c)}
+                      busy={Boolean(pending(c))}
+                      disabled={atLimit}
+                      onToggle={() => toggle(c)}
+                    />
+                  ))}
                 </div>
-              ),
-            )}
-          </div>
-        )}
-        {track && candidates.isSuccess && groups.length === 0 && (
-          <div className="metric-gallery__groups">
-            <div className="metric-gallery__group metric-gallery__more">{track}</div>
+              </section>
+            ))}
           </div>
         )}
       </div>
