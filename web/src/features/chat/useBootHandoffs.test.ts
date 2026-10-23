@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { agentLinkOutcome } from './useAgentLink'
+import { ApiError } from '../../api/errors'
+import { agentLinkOutcome, openMainConversation } from './useAgentLink'
 import {
   HOME_FILES_MISSING_COPY,
   HOME_FILES_PARTIAL_COPY,
@@ -27,5 +28,31 @@ describe('boot hand-offs', () => {
     expect(agentLinkOutcome('sales', agents)).toEqual({ kind: 'open', href: '/agents?open=sales' })
     expect(agentLinkOutcome('main', agents)).toEqual({ kind: 'none' })
     expect(agentLinkOutcome('ghost', agents)).toEqual({ kind: 'pick', id: null, key: 'ghost' })
+    expect(agentLinkOutcome('sales', agents, true)).toEqual({ kind: 'main' })
+  })
+})
+
+describe('opening the main conversation from a link', () => {
+  const failing = (status: number, code: string) =>
+    new ApiError(String(status), status, [], { detail: code })
+  const clientWith = (
+    get: () => Promise<{ session_id: string }>,
+    post: () => Promise<{ session_id: string }>,
+  ) => ({ mainConversation: get, ensureMainConversation: post })
+
+  it('creates the conversation when there is none yet', async () => {
+    const client = clientWith(
+      () => Promise.reject(failing(404, 'conversation_not_found')),
+      () => Promise.resolve({ session_id: 's2' }),
+    )
+    await expect(openMainConversation(client, 'sales')).resolves.toBe('s2')
+  })
+
+  it('falls back to a plain chat when conversations are disabled', async () => {
+    const client = clientWith(
+      () => Promise.reject(failing(409, 'agent_conversations_disabled')),
+      () => Promise.reject(new Error('unused')),
+    )
+    await expect(openMainConversation(client, 'sales')).resolves.toBeNull()
   })
 })

@@ -1,7 +1,9 @@
 import { useEffect, useRef } from 'react'
-import type { PickerAgent } from './api'
+import { toast } from '../../patterns/toast'
+import { errorCode, errorStatus, type chatApi, type PickerAgent } from './api'
 
 export type AgentLinkOutcome =
+  | { kind: 'main' }
   | { kind: 'open'; href: string }
   | { kind: 'pick'; id: string | null; key: string | null }
   | { kind: 'none' }
@@ -9,29 +11,87 @@ export type AgentLinkOutcome =
 export const agentLinkOutcome = (
   ref: string,
   agents: readonly PickerAgent[] | undefined,
+  conversations = false,
 ): AgentLinkOutcome => {
+  if (conversations) return { kind: 'main' }
   const named = agents?.find((a) => a.id === ref) ?? agents?.find((a) => a.slug === ref)
   if (!named) return { kind: 'pick', id: null, key: ref }
   if (named.is_default === true) return { kind: 'none' }
   return { kind: 'open', href: `/agents?open=${encodeURIComponent(ref)}` }
 }
 
+export interface MainConversationClient {
+  mainConversation: (ref: string) => Promise<{ session_id: string }>
+  ensureMainConversation: (ref: string) => Promise<{ session_id: string }>
+}
+
+export const openMainConversation = async (
+  client: MainConversationClient,
+  ref: string,
+): Promise<string | null> => {
+  try {
+    return (await client.mainConversation(ref)).session_id
+  } catch (error) {
+    if (errorStatus(error) === 404 && errorCode(error) === 'conversation_not_found') {
+      return (await client.ensureMainConversation(ref)).session_id
+    }
+    if (errorStatus(error) === 409 && errorCode(error) === 'agent_conversations_disabled') {
+      return null
+    }
+    throw error
+  }
+}
+
+export const MAIN_CONVERSATION_FAILED_COPY = "Couldn't open the conversation with this agent."
+
 export interface AgentLinkOptions {
   agentRef: string | null
   settled: boolean
   agents: readonly PickerAgent[] | undefined
+  conversations: boolean
+  client: ReturnType<typeof chatApi>
   pick: (id: string | null, key: string | null) => void
   clear: () => void
+  open: (sessionId: string) => void
 }
 
-export const useAgentLink = ({ agentRef, settled, agents, pick, clear }: AgentLinkOptions) => {
+export const useAgentLink = ({
+  agentRef,
+  settled,
+  agents,
+  conversations,
+  client,
+  pick,
+  clear,
+  open,
+}: AgentLinkOptions) => {
   const done = useRef(false)
   useEffect(() => {
-    if (!agentRef || !settled || done.current) return
+    if (!agentRef || done.current) return
+    if (!conversations && !settled) return
     done.current = true
-    clear()
-    const outcome = agentLinkOutcome(agentRef, agents)
-    if (outcome.kind === 'open') window.location.assign(outcome.href)
-    else if (outcome.kind === 'pick') pick(outcome.id, outcome.key)
-  }, [agentRef, settled, agents, pick, clear])
+    const fallback = () => {
+      const outcome = agentLinkOutcome(agentRef, agents)
+      if (outcome.kind === 'open') window.location.assign(outcome.href)
+      else if (outcome.kind === 'pick') pick(outcome.id, outcome.key)
+    }
+    if (!conversations) {
+      clear()
+      fallback()
+      return
+    }
+    openMainConversation(client, agentRef).then(
+      (sessionId) => {
+        if (sessionId) open(sessionId)
+        else {
+          clear()
+          pick(null, agentRef)
+        }
+      },
+      () => {
+        clear()
+        toast.error(MAIN_CONVERSATION_FAILED_COPY)
+      },
+    )
+  }, [agentRef, settled, agents, conversations, client, pick, clear, open])
 }

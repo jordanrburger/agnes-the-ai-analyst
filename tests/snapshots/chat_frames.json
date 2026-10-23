@@ -3141,6 +3141,21 @@
         "additionalProperties": false,
         "description": "A prompt; ``selection`` is the artifact passage it is about, owner socket only.",
         "properties": {
+          "about": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/JsonValue"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "About"
+          },
           "artifacts": {
             "anyOf": [
               {

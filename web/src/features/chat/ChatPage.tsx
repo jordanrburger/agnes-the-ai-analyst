@@ -118,6 +118,7 @@ export interface ChatPageProps {
   landingPreview: string | null
   viewer: { name: string | undefined; email: string | undefined }
   embeddedAgent: string | null
+  agentConversations: boolean
   link: DiscussSearch
   readerOrigin: string
   publicLinks: boolean
@@ -147,6 +148,7 @@ export const ChatPage = ({
   landingPreview,
   viewer,
   embeddedAgent,
+  agentConversations,
   link,
   readerOrigin,
   publicLinks,
@@ -735,8 +737,11 @@ export const ChatPage = ({
     agentRef: linkedAgent,
     settled: !agents.isPending,
     agents: agents.data,
+    conversations: agentConversations,
+    client,
     pick: agentPick.pick,
     clear: onClearAgent,
+    open: onCreated,
   })
 
   const lastQuestion = history[history.length - 1]

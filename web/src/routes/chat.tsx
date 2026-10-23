@@ -77,6 +77,7 @@ function ChatRoute() {
       landingPreview={preview ?? null}
       viewer={{ name: user.name ?? undefined, email: user.email ?? undefined }}
       embeddedAgent={embedded === true ? (agent ?? null) : null}
+      agentConversations={bootstrap.agent_conversations === true}
       link={search}
       readerOrigin={bootstrap.artifacts?.origin ?? ''}
       publicLinks={bootstrap.artifacts?.public_links ?? true}

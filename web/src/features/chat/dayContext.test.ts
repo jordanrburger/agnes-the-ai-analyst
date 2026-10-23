@@ -7,7 +7,9 @@ describe('day context chip', () => {
     expect(
       dayChip({ kind: 'issue', key: 'A-1', title: 'Fix it', url: 'https://tracker.example/A-1' }),
     ).toEqual({ kind: 'issue', label: 'A-1 · Fix it', url: 'https://tracker.example/A-1' })
-    expect(dayChip({ kind: 'issue', title: 'Fix it', url: 'http://tracker.example' }).url).toBeNull()
+    expect(
+      dayChip({ kind: 'issue', title: 'Fix it', url: 'http://tracker.example' }).url,
+    ).toBeNull()
   })
 
   it('adds the start time of a timed meeting but not of an all-day one', () => {

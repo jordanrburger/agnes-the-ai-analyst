@@ -76,7 +76,7 @@ export const useBootHandoffs = (options: BootHandoffsOptions) => {
     if (!newChat) return
     const tool = takeHomeTool()
     if (!tool) return
-    if (tool.draft && !value &&!ask?.text) setValue(tool.draft)
+    if (tool.draft && !value && !ask?.text) setValue(tool.draft)
     latest.current.openTool(tool.tool)
   }, [ready])
 }
