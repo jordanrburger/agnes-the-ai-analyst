@@ -126,3 +126,10 @@ def test_business_acronyms_stay_uppercase_in_titles():
     assert humanize_name("q3-nps-kpi-review") == "Q3 NPS KPI Review"
     assert keep_acronyms("Campaign Roi Readout") == "Campaign ROI Readout"
     assert display_name("arr-bridge") == "ARR bridge"
+
+
+def test_a_title_someone_typed_keeps_its_casing_on_the_queue_card():
+    from app.services.admin_queue_notify import _submission_card
+
+    assert _submission_card({"id": "e1", "title": "Kpi review", "status": "pending"})["title"] == "Kpi review"
+    assert _submission_card({"id": "e2", "name": "kpi-review", "status": "pending"})["title"] == "KPI review"
