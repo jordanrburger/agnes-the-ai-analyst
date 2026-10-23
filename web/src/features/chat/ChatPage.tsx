@@ -676,11 +676,16 @@ export const ChatPage = ({
     const results = await Promise.allSettled(
       picks.map((pick) => stack.subscribe(pick.resource_type, pick.id)),
     )
+    if (!results.some((result) => result.status === 'fulfilled')) {
+      toast.error("Couldn't add those packages to your Stack. Try again.")
+      return false
+    }
     await stack.markStackSetup()
     landing.stackDone()
     setGap(null)
     session.localReply(gapDone(results.filter((r) => r.status === 'fulfilled').length))
     submit(question, true)
+    return true
   }
 
   const pickStarter = (starter: Starter) => {

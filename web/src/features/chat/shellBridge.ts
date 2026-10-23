@@ -47,7 +47,12 @@ export const loadTour = async (): Promise<Tour | null> => {
   }
 }
 
+let tourDismissed = false
+
+export const tourWasDismissed = () => tourDismissed
+
 export const dismissTourIfShowing = () => {
+  tourDismissed = true
   if (!document.querySelector('.tour-overlay')) return
   void loadTour().then((tour) => tour?.dismissActiveTour())
 }

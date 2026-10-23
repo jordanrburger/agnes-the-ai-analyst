@@ -84,7 +84,9 @@ export const ThreadHead = ({
         busy={busy}
         onCancel={() => setConfirming(false)}
         onConfirm={() => {
-          void onSetClosed(true).then(() => setConfirming(false))
+          void onSetClosed(true).then((ok) => {
+            if (ok) setConfirming(false)
+          })
         }}
       />
     </div>

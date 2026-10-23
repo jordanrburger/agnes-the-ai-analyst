@@ -28,4 +28,12 @@ export const useReleaseEmpty = ({
     }
     current.current = { chatId, releasable }
   }, [chatId, releasable])
+
+  useEffect(
+    () => () => {
+      const leaving = current.current
+      if (leaving.chatId && leaving.releasable) releaseRef.current(leaving.chatId)
+    },
+    [],
+  )
 }

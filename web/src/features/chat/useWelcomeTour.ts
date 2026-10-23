@@ -1,5 +1,5 @@
 import { useEffect, useRef, type RefObject } from 'react'
-import { loadTour, onboardingEnabled, WELCOME_TOUR } from './shellBridge'
+import { loadTour, onboardingEnabled, tourWasDismissed, WELCOME_TOUR } from './shellBridge'
 
 const COMPOSER_ANCHOR = 'chat-input'
 
@@ -20,6 +20,8 @@ export const useWelcomeTour = ({
   useEffect(() => {
     if (!eligible || launched.current || !onboardingEnabled()) return
     launched.current = true
-    void loadTour().then((tour) => tour?.autoLaunchTour(WELCOME_TOUR))
+    void loadTour().then((tour) => {
+      if (!tourWasDismissed()) tour?.autoLaunchTour(WELCOME_TOUR)
+    })
   }, [eligible])
 }
