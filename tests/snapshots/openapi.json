@@ -63178,6 +63178,361 @@
         "title": "OpenQuestionWordingOut",
         "type": "object"
       },
+      "OpsExportRunAccepted": {
+        "properties": {
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id"
+        ],
+        "title": "OpsExportRunAccepted",
+        "type": "object"
+      },
+      "OpsExportSetupBody": {
+        "properties": {
+          "bucket": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Bucket",
+            "type": "string"
+          },
+          "endpoint": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Endpoint",
+            "type": "string"
+          },
+          "instance_slug": {
+            "maxLength": 63,
+            "minLength": 1,
+            "title": "Instance Slug",
+            "type": "string"
+          },
+          "interval_hours": {
+            "anyOf": [
+              {
+                "maximum": 168.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interval Hours"
+          },
+          "token": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "endpoint",
+          "bucket",
+          "instance_slug",
+          "token"
+        ],
+        "title": "OpsExportSetupBody",
+        "type": "object"
+      },
+      "OpsExportSetupResult": {
+        "properties": {
+          "enabled_by_provision": {
+            "title": "Enabled By Provision",
+            "type": "boolean"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
+          "status": {
+            "$ref": "#/components/schemas/OpsExportStatus"
+          }
+        },
+        "required": [
+          "enabled_by_provision",
+          "job_id",
+          "status"
+        ],
+        "title": "OpsExportSetupResult",
+        "type": "object"
+      },
+      "OpsExportStatus": {
+        "properties": {
+          "bucket": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bucket"
+          },
+          "consecutive_failures": {
+            "title": "Consecutive Failures",
+            "type": "integer"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "endpoint_host": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Endpoint Host"
+          },
+          "include_recent": {
+            "title": "Include Recent",
+            "type": "boolean"
+          },
+          "instance": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instance"
+          },
+          "interval_hours": {
+            "title": "Interval Hours",
+            "type": "integer"
+          },
+          "last_attempt_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Attempt At"
+          },
+          "last_error_class": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error Class"
+          },
+          "last_success_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Success At"
+          },
+          "next_due_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Due At"
+          },
+          "paused": {
+            "title": "Paused",
+            "type": "boolean"
+          },
+          "provisioned_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provisioned At"
+          },
+          "state": {
+            "enum": [
+              "disabled",
+              "not_configured",
+              "paused",
+              "failing",
+              "ok",
+              "pending"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "tables": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/OpsExportTableStatus"
+            },
+            "title": "Tables",
+            "type": "object"
+          },
+          "token_set": {
+            "title": "Token Set",
+            "type": "boolean"
+          },
+          "window_days": {
+            "title": "Window Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "enabled",
+          "state",
+          "provisioned_at",
+          "endpoint_host",
+          "bucket",
+          "instance",
+          "token_set",
+          "include_recent",
+          "interval_hours",
+          "window_days",
+          "last_attempt_at",
+          "last_success_at",
+          "last_error_class",
+          "consecutive_failures",
+          "paused",
+          "next_due_at",
+          "tables"
+        ],
+        "title": "OpsExportStatus",
+        "type": "object"
+      },
+      "OpsExportTableStatus": {
+        "properties": {
+          "error_class": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Class"
+          },
+          "http_status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Http Status"
+          },
+          "last_success_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Success At"
+          },
+          "rows": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rows"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Step"
+          }
+        },
+        "title": "OpsExportTableStatus",
+        "type": "object"
+      },
+      "OpsExportTokenBody": {
+        "properties": {
+          "value": {
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value"
+        ],
+        "title": "OpsExportTokenBody",
+        "type": "object"
+      },
+      "OpsExportTokenPresence": {
+        "properties": {
+          "has_value": {
+            "title": "Has Value",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "has_value"
+        ],
+        "title": "OpsExportTokenPresence",
+        "type": "object"
+      },
       "OtlpExportStatus": {
         "properties": {
           "content_export": {
@@ -117962,6 +118317,362 @@
         "summary": "Ontology Dry Run",
         "tags": [
           "ontology"
+        ]
+      }
+    },
+    "/api/admin/ops-export/runs": {
+      "post": {
+        "description": "Queue an export run now, ignoring the schedule. `days` widens the window\nre-sent for the daily tables (1 to 90); without it each table's own\nwindow applies.",
+        "operationId": "run_ops_export_api_admin_ops_export_runs_post",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 90,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Days"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsExportRunAccepted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run Ops Export",
+        "tags": [
+          "ops-export"
+        ]
+      }
+    },
+    "/api/admin/ops-export/setup": {
+      "post": {
+        "description": "Configure the export by hand, once: write the destination settings and\nthe Storage token, mark the instance provisioned and queue the first run.\nAn explicit `ops_export.enabled: false` is never overwritten (`409\nopted_out`), and a provisioned instance refuses it (`409\nalready_provisioned`): the destination is then changed only by the\noperator's provisioning call.",
+        "operationId": "setup_ops_export_api_admin_ops_export_setup_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpsExportSetupBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsExportSetupResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Setup Ops Export",
+        "tags": [
+          "ops-export"
+        ]
+      }
+    },
+    "/api/admin/ops-export/status": {
+      "get": {
+        "description": "Export health: whether the export is on, the Storage host it writes to\n(never the token), the last attempt and success, the failure streak and\nthe outcome of each table.",
+        "operationId": "ops_export_status_api_admin_ops_export_status_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsExportStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Ops Export Status",
+        "tags": [
+          "ops-export"
+        ]
+      }
+    },
+    "/api/admin/ops-export/token": {
+      "delete": {
+        "description": "Delete the Storage token and switch the export off. Clearing the token is\nthe opt-out: `ops_export.enabled` is written as `false`, and no later\nprovisioning turns it back on.",
+        "operationId": "clear_ops_export_token_api_admin_ops_export_token_delete",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Clear Ops Export Token",
+        "tags": [
+          "ops-export"
+        ]
+      },
+      "get": {
+        "description": "Presence only, never a value.",
+        "operationId": "get_ops_export_token_api_admin_ops_export_token_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsExportTokenPresence"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Ops Export Token",
+        "tags": [
+          "ops-export"
+        ]
+      },
+      "put": {
+        "description": "Store or rotate the Storage token in the vault. Write-only: the value is\nnever returned or audited.",
+        "operationId": "set_ops_export_token_api_admin_ops_export_token_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpsExportTokenBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Ops Export Token",
+        "tags": [
+          "ops-export"
         ]
       }
     },
@@ -198492,6 +199203,48 @@
           }
         },
         "summary": "Microsoft Login",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/auth/ops-export/provision": {
+      "post": {
+        "description": "Configure the ops export on this instance, authenticated by the\ninstance's `X-Bootstrap-Token` (the same operator secret as the bootstrap\nescape hatch). Creates no account and no session. It writes the destination\nsettings and the Storage token, marks the instance provisioned and queues\nthe first run; `ops_export.enabled` is set to true only when the instance\nhas never stated a value, so an admin's `false` is never overwritten\n(`409 opted_out`).",
+        "operationId": "ops_export_provision_auth_ops_export_provision_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpsExportSetupBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsExportSetupResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Ops Export Provision",
         "tags": [
           "auth"
         ]

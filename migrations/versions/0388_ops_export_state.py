@@ -1,7 +1,7 @@
 """ops_export_state: provisioning marker, run outcome and per-table watermarks of the ops export
 
-Revision ID: 0384_ops_export_state
-Revises: 0383_artifact_working_copies
+Revision ID: 0388_ops_export_state
+Revises: 0387_home_layout
 Create Date: 2026-10-23
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB
 
-revision: str = "0384_ops_export_state"
-down_revision: str | Sequence[str] | None = "0383_artifact_working_copies"
+revision: str = "0388_ops_export_state"
+down_revision: str | Sequence[str] | None = "0387_home_layout"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
