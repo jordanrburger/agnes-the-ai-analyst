@@ -54,11 +54,20 @@ export const personMentions = (
     .filter((u) => u.email && !u.email.endsWith('@system.local'))
     .map((u) => ({ kind: 'person', id: u.email, label: u.name || u.email }))
 
+const fold = (text: string) =>
+  text
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .toLowerCase()
+
 const matches = (item: MentionItem, needle: string) =>
-  !needle || item.label.toLowerCase().includes(needle) || item.id.toLowerCase().includes(needle)
+  !needle ||
+  item.kind !== 'table' ||
+  fold(item.label).includes(needle) ||
+  fold(item.id).includes(needle)
 
 export const mentionCommands = (items: readonly MentionItem[], query = ''): PromptCommand[] => {
-  const needle = query.trim().toLowerCase()
+  const needle = fold(query.trim())
   const counts: Record<MentionKind, number> = { table: 0, artifact: 0, person: 0 }
   return items.flatMap((item) => {
     if (!matches(item, needle)) return []
