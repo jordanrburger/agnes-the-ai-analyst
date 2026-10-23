@@ -54,11 +54,7 @@ export const personMentions = (
     .filter((u) => u.email && !u.email.endsWith('@system.local'))
     .map((u) => ({ kind: 'person', id: u.email, label: u.name || u.email }))
 
-const fold = (text: string) =>
-  text
-    .normalize('NFD')
-    .replace(/\p{M}/gu, '')
-    .toLowerCase()
+const fold = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
 
 const matches = (item: MentionItem, needle: string) =>
   !needle ||
