@@ -14282,7 +14282,7 @@ function showThinkingPlaceholder() {
   thinkingEl.classList.add("is-thinking");
   const body = thinkingEl.querySelector(".msg-body");
   body.innerHTML =
-    '<span class="msg-thinking-orb" data-thinking-orb="thinking" aria-hidden="true"></span>' +
+    (_lookNext() ? '<span class="msg-thinking-orb" data-thinking-orb="thinking" aria-hidden="true"></span>' : "") +
     '<span class="msg-thinking-dot"></span>' +
     '<span class="msg-thinking-dot"></span>' +
     '<span class="msg-thinking-dot"></span>' +
