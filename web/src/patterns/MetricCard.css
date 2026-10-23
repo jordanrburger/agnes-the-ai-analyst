@@ -88,7 +88,7 @@
   color: var(--ds-text-muted);
 }
 
-.metric-tile[data-link]:hover {
+.metric-tile[data-link]:not([data-pressed]):hover {
   border-color: color-mix(in srgb, var(--ds-ai-blue) 22%, var(--ds-border));
   box-shadow: var(--ds-shadow-md);
 }
@@ -122,21 +122,15 @@
   line-height: 1.4;
 }
 
-.metric-tile[data-pressed] {
-  border-color: var(--ds-primary);
-  box-shadow: 0 0 0 1px var(--ds-primary);
-}
-
-.metric-tile[data-pressed]:hover {
-  border-color: var(--ds-primary);
-  box-shadow:
-    0 0 0 1px var(--ds-primary),
-    var(--ds-shadow-md);
+.metric-tile[data-pressed],
+.metric-tile[data-pressed][data-link]:hover {
+  border-color: var(--ds-state-selected-line);
+  box-shadow: 0 0 0 1px var(--ds-state-selected-line);
 }
 
 .metric-tile[data-disabled] {
   cursor: default;
-  opacity: 0.6;
+  opacity: var(--ds-disabled-opacity);
 }
 
 .metric-tile__mark {

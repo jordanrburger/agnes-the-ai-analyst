@@ -643,7 +643,9 @@
 
 .metric-tile-add:not([data-inert]):hover {
   border: 0;
-  background: color-mix(in srgb, var(--ds-primary) 9%, var(--ds-surface));
+  background:
+    linear-gradient(var(--ds-state-hover), var(--ds-state-hover)),
+    color-mix(in srgb, var(--ds-primary) 5%, var(--ds-surface));
 }
 
 .metric-tile-add .cta-tile__mark {
