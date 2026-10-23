@@ -59,8 +59,8 @@ id, or the reader link — pass whatever the user gave you.
 A rerun of a report is a new version of the same artifact, not a new
 artifact. Search first:
 `artifact_list(q="q3 revenue")` / `agnes artifact list "q3 revenue"`. It
-searches every artifact you can read (title, owner, your tags, the current
-summary and keywords and the text of the current version: a hit in the
+searches every artifact you can read (title, owner, your labels, the current
+summary and tags and the text of the current version: a hit in the
 body comes back ranked with a `search_snippet`); narrow with `view="mine"`, `owner=`, `keyword=`,
 `tag=`, `status=`, `has_live_data=True`, page with `limit`/`offset`.
 
@@ -124,15 +124,20 @@ Policy blocks every external host:
   workers, no forms that submit to a server (a form only calls `Agnes.respond`, see *Feedback form*), no iframes.
 - Keep it responsive and readable in dark mode (`prefers-color-scheme`).
 
-### Title, summary, keywords
+### Title, summary, tags (keywords)
 
 Send on every create AND every update:
 
 - `summary` — one or two sentences: what the document is and who it is
   for (max 2000 characters). The artifacts list shows it and search matches
   it. A new version inherits no summary.
-- `keywords` — 3-8 short search terms (max 20, each max 40 characters,
-  stored lower-case).
+- `keywords` — the artifact's public **tags**, seen and filtered by
+  everyone: put the tracker id the work belongs to (for example
+  `feat-123`) and 3-8 short topic words (max 20, each max 40 characters,
+  stored lower-case). Omitted on a new version, the current tags carry
+  over; `[]` removes them. Change tags without a new version with
+  `artifact_set_summary(keywords=[...])` / `agnes artifact summary <id>
+  --keywords a,b`. These are not your private labels (`artifact_tag`).
 - `title` — or give the document a `<title>` / first `<h1>` (Markdown:
   front-matter `title:` or the first heading), which is used when `title`
   is omitted.

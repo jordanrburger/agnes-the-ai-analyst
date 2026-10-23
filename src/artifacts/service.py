@@ -1351,6 +1351,7 @@ class ArtifactsService:
         writing_style = self.resolve_writing_style_ref(
             RefChange.of(writing_style_ref), base, self.content_system_viewer(actor)
         )
+        keywords = checked["keywords"]
         built = checked["built"]
         manifest = checked["queries"]
         if manifest is None:
@@ -1379,7 +1380,7 @@ class ArtifactsService:
             queries=manifest,
             actions=sealed_actions,
             summary=checked["summary"],
-            keywords=checked["keywords"],
+            keywords=keywords if keywords is not None else self._inherited_keywords(artifact, base),
             rename_to=title.strip() if title is not None else None,
             require_head=require_head,
             publish_token=publish_token,
@@ -3816,6 +3817,12 @@ class ArtifactsService:
         if base_version is None:
             raise InvalidContent("base_version is required", hint="send the version number you started from")
         return self._require_version(artifact_id, int(base_version), servable=True)
+
+    def _inherited_keywords(self, artifact: dict, base: dict) -> list[str] | None:
+        head_number = artifact.get("head_version")
+        head = self.repo.get_version(artifact["id"], int(head_number)) if head_number is not None else None
+        source = head if head is not None else base
+        return list(source.get("keywords") or []) or None
 
     def _design_systems_for(self, change: RefChange, base: dict | None = None) -> Any:
         if change.kind == "replace" or (change.kind == "omitted" and base and base.get("design_system_ref")):

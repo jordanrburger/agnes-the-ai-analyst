@@ -10,6 +10,7 @@ export type Grouping = 'none' | 'kind' | 'status' | 'owner' | 'agent' | 'access'
 export const PROPERTIES = [
   'status',
   'made_by',
+  'topics',
   'tags',
   'access',
   'summary',
@@ -22,7 +23,8 @@ export type Property = (typeof PROPERTIES)[number]
 
 export const PROPERTY_LABELS: Record<Property, string> = {
   status: 'Status',
-  tags: 'Tags',
+  topics: 'Tags',
+  tags: 'My labels',
   summary: 'Summary',
   marks: 'Marks',
   made_by: 'Made by',
@@ -60,7 +62,7 @@ const GROUPINGS: { value: Grouping; label: string }[] = [
   { value: 'status', label: 'Status' },
   { value: 'owner', label: 'Owner' },
   { value: 'agent', label: 'Agent' },
-  { value: 'tags', label: 'Tags' },
+  { value: 'tags', label: 'My labels' },
   { value: 'access', label: 'Access' },
   { value: 'edited', label: 'Last edited' },
 ]

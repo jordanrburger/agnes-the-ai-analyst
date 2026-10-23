@@ -38,6 +38,7 @@ const ICON = 14
 export interface RowContext {
   me: string | null
   activeTags?: readonly string[]
+  activeTopics?: readonly string[]
   show?: (property: Property) => boolean
   watchPendingId?: string | null
   checked: ReadonlySet<string>
@@ -155,12 +156,16 @@ export function rowFlags(row: ArtifactRowData, me: string | null, now = new Date
   return flags
 }
 
-export function rowTags(row: ArtifactRowData, active: readonly string[] = []): ReactNode[] {
-  const all = row.my_tags ?? []
+export function rowTags(
+  row: ArtifactRowData,
+  active: readonly string[] = [],
+  source: 'mine' | 'public' = 'mine',
+): ReactNode[] {
+  const all = (source === 'public' ? row.all_topics : row.my_tags) ?? []
   const tags = [...all.filter((t) => active.includes(t)), ...all.filter((t) => !active.includes(t))]
   const out: ReactNode[] = tags.slice(0, 2).map((tag) => (
     <Badge
-      key={`tag:${tag}`}
+      key={`${source}:${tag}`}
       variant="tag"
       color={active.includes(tag) ? 'blue-inverse' : 'gray-inverse'}
     >
@@ -170,7 +175,7 @@ export function rowTags(row: ArtifactRowData, active: readonly string[] = []): R
   if (tags.length > 2)
     out.push(
       <span
-        key="tags-more"
+        key={`${source}-more`}
         className="tw:text-xs"
         style={{ color: T.textMuted }}
         title={tags.slice(2).join(', ')}
@@ -299,7 +304,10 @@ function SummaryLine({ row }: { row: ArtifactRowData }) {
 }
 
 function NameCell({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
-  const tags = seen(ctx, 'tags') ? rowTags(row, ctx.activeTags) : []
+  const tags = [
+    ...(seen(ctx, 'topics') ? rowTags(row, ctx.activeTopics, 'public') : []),
+    ...(seen(ctx, 'tags') ? rowTags(row, ctx.activeTags) : []),
+  ]
   const summary = seen(ctx, 'summary') && Boolean(row.search_snippet || row.head_summary)
   if (!ctx.kinds)
     return (
@@ -543,7 +551,7 @@ export function RowMenu({ row, ctx }: { row: ArtifactRowData; ctx: RowContext })
         )}
         {!trashed && !app && (
           <DropdownMenu.Item asChild>
-            <a href={ctx.detailsHref(row, 'pd-tags')}>Edit tags…</a>
+            <a href={ctx.detailsHref(row, 'pd-tags')}>Edit my labels…</a>
           </DropdownMenu.Item>
         )}
         {row.capabilities?.share === true &&
@@ -826,7 +834,10 @@ function CoverCard({
       : []),
   ]
   const flags = seen(ctx, 'marks') ? rowFlags(row, ctx.me) : []
-  const tags = seen(ctx, 'tags') ? rowTags(row, ctx.activeTags) : []
+  const tags = [
+    ...(seen(ctx, 'topics') ? rowTags(row, ctx.activeTopics, 'public') : []),
+    ...(seen(ctx, 'tags') ? rowTags(row, ctx.activeTags) : []),
+  ]
   return (
     <div className="artifact-card" data-selecting={ctx.checked.size > 0 ? '' : undefined}>
       <GridPreview row={row} ctx={ctx} preview={preview} />
@@ -868,7 +879,10 @@ export function ArtifactCard({
   const created = dateText(row.created_at, undefined, ctx.look).label
   const agent = row.created_by_agent_name
   const flags = seen(ctx, 'marks') ? rowFlags(row, ctx.me) : []
-  const tags = seen(ctx, 'tags') ? rowTags(row, ctx.activeTags) : []
+  const tags = [
+    ...(seen(ctx, 'topics') ? rowTags(row, ctx.activeTopics, 'public') : []),
+    ...(seen(ctx, 'tags') ? rowTags(row, ctx.activeTags) : []),
+  ]
   const stateShown = seen(ctx, 'status') && statusMark(row) !== null
   const meta = [
     seen(ctx, 'made_by')

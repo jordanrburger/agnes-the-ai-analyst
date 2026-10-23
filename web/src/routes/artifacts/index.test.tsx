@@ -483,14 +483,14 @@ describe('ArtifactsFiltersPage', () => {
     await screen.findByText('Plain one')
     await user.click(screen.getByRole('checkbox', { name: 'Select Plain one' }))
     const bar = await screen.findByRole('region', { name: 'Selected artifacts' })
-    await user.click(within(bar).getByRole('button', { name: 'Add tag…' }))
-    const input = await screen.findByPlaceholderText('Find or create a tag')
+    await user.click(within(bar).getByRole('button', { name: 'Add my label…' }))
+    const input = await screen.findByPlaceholderText('Find or create a label')
     await waitFor(() => expect(document.activeElement).toBe(input))
     await user.keyboard('to-r{Enter}')
     await waitFor(() => expect(tagCalls).toEqual([{ add: ['to-read'] }]))
   }, 20_000)
 
-  it('links Details, Edit tags and Share from the row menu to the artifact page', async () => {
+  it('links Details, Edit my labels and Share from the row menu to the artifact page', async () => {
     const user = userEvent.setup()
     mount(
       {
@@ -509,7 +509,7 @@ describe('ArtifactsFiltersPage', () => {
     const href = details.getAttribute('href') ?? ''
     expect(href).toMatch(/^\/artifacts\/d9\?return=/)
     expect(decodeURIComponent(href)).not.toContain('sel=')
-    expect(screen.getByRole('menuitem', { name: 'Edit tags…' })).toHaveAttribute(
+    expect(screen.getByRole('menuitem', { name: 'Edit my labels…' })).toHaveAttribute(
       'href',
       `${href}#pd-tags`,
     )
@@ -637,7 +637,7 @@ describe('ArtifactsFiltersPage', () => {
     expect(within(bar).queryByRole('button', { name: 'Mark as final' })).not.toBeInTheDocument()
     expect(within(bar).queryByRole('button', { name: 'Move to trash' })).not.toBeInTheDocument()
     expect(within(bar).getByRole('button', { name: 'Watch' })).toBeEnabled()
-    expect(within(bar).getByRole('button', { name: 'Add tag…' })).toBeEnabled()
+    expect(within(bar).getByRole('button', { name: 'Add my label…' })).toBeEnabled()
   })
 
   it('starts as a grid on every tab and remembers a switch to the list everywhere', async () => {
@@ -896,10 +896,10 @@ describe('ArtifactsFiltersPage', () => {
     await screen.findByText('Both tags')
     expect(screen.queryByText('Board only')).not.toBeInTheDocument()
     expect(
-      screen.getByRole('button', { name: /Edit filter — Tags, all of: board, q3/ }),
+      screen.getByRole('button', { name: /Edit filter — My labels, all of: board, q3/ }),
     ).toBeInTheDocument()
     await waitFor(() => expect(listRequests().at(-1)?.get('tag')).toBe('board'))
-    await user.click(screen.getByRole('button', { name: /Edit filter — Tags/ }))
+    await user.click(screen.getByRole('button', { name: /Edit filter — My labels/ }))
     await user.click(await screen.findByRole('radio', { name: 'Any' }))
     expect(await screen.findByText('Board only')).toBeInTheDocument()
     expect(screen.getByText('Q3 only')).toBeInTheDocument()
@@ -917,7 +917,7 @@ describe('ArtifactsFiltersPage', () => {
     await screen.findByText('Board one')
     await user.keyboard('f')
     const menu = await screen.findByRole('menu', { name: 'Filter artifacts' })
-    await user.click(within(menu).getByRole('button', { name: /^Tags/ }))
+    await user.click(within(menu).getByRole('button', { name: /^My labels/ }))
     await user.click(await within(menu).findByRole('radio', { name: 'Any' }))
     await waitFor(() => expect(within(menu).getByRole('radio', { name: 'Any' })).toBeChecked())
     await user.click(within(menu).getByRole('checkbox', { name: /board/ }))
@@ -1146,7 +1146,7 @@ describe('ArtifactsFiltersPage', () => {
     const form = screen.getByRole('region', { name: 'New view' })
     const card = screen.getByRole('region', { name: 'New view' })
     expect(
-      within(card).getByRole('button', { name: 'Edit filter — Topic: pricing' }),
+      within(card).getByRole('button', { name: 'Edit filter — Tags: pricing' }),
     ).toBeInTheDocument()
     await user.type(within(form).getByRole('textbox', { name: 'View name' }), 'Pricing work')
     await user.click(within(form).getByRole('button', { name: 'Create view' }))
@@ -1168,7 +1168,7 @@ describe('ArtifactsFiltersPage', () => {
     expect(within(second).getByRole('alert')).toHaveTextContent('You already have a view called')
     expect(within(second).getByRole('button', { name: 'Create view' })).toBeDisabled()
     await user.click(within(second).getByRole('button', { name: 'Cancel' }))
-    await user.click(screen.getByRole('button', { name: 'Clear Topic filter' }))
+    await user.click(screen.getByRole('button', { name: 'Clear Tags filter' }))
     expect(await screen.findByRole('button', { name: 'Save view' })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Reset' }))
     await waitFor(() => expect(history.location.search).toContain('topic=pricing'))

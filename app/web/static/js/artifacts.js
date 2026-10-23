@@ -1601,6 +1601,38 @@
       });
     }
 
+    const tagsEditBtn = $("pd-public-tags-edit");
+    const tagsForm = $("pd-public-tags-form");
+    if (tagsEditBtn && tagsForm) {
+      tagsEditBtn.addEventListener("click", function () {
+        tagsForm.hidden = false;
+        tagsEditBtn.hidden = true;
+        $("pd-public-tags-input").focus();
+      });
+      $("pd-public-tags-cancel").addEventListener("click", function () {
+        tagsForm.hidden = true;
+        tagsEditBtn.hidden = false;
+      });
+      const saveTagsBtn = $("pd-public-tags-save");
+      saveTagsBtn.addEventListener("click", async function () {
+        const keywords = $("pd-public-tags-input").value.split(",")
+          .map(function (k) { return k.trim(); })
+          .filter(function (k) { return k; });
+        setBusy(saveTagsBtn, true, "Saving…");
+        try {
+          const res = await patchJSON(
+            base + "/versions/" + encodeURIComponent(tagsEditBtn.dataset.version) + "/summary",
+            { keywords: keywords }
+          );
+          if (!res.ok) { await window.alertModal(await errorMessage(res, "Could not save the tags")); return; }
+          toast("success", "Tags saved");
+          await reload();
+        } finally {
+          setBusy(saveTagsBtn, false, "Save tags");
+        }
+      });
+    }
+
     // Trash / restore / purge.
     const trashBtn = $("pd-trash");
     if (trashBtn) trashBtn.addEventListener("click", function () {

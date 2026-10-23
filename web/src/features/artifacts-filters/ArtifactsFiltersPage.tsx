@@ -126,6 +126,7 @@ import {
   PLACE_TITLES,
   SORT_LABELS,
   clearFilters,
+  splitValues,
   tagsOf,
   isFiltered,
   isSentToMe,
@@ -916,7 +917,7 @@ export function ArtifactsFiltersPage({
         final: 'Marked as final',
         draft: 'Reopened as draft',
         watch: 'Watching',
-        tag: `Tagged “${tag ?? ''}”`,
+        tag: `Labelled “${tag ?? ''}”`,
         trash: 'Moved to trash',
         restore: done.length === 1 ? 'Restored as a draft' : 'Restored as drafts',
       }[action]
@@ -986,6 +987,7 @@ export function ArtifactsFiltersPage({
   const ctx: RowContext = {
     me,
     activeTags: selectedTags,
+    activeTopics: splitValues(search.topic),
     show: (property) => shows(display, property, lookNext ? layout : 'list'),
     checked,
     onCheck: (row, on) =>
@@ -1488,7 +1490,7 @@ export function ArtifactsFiltersPage({
                       size="small"
                       disabled={bulk.isPending || !canBulk('tag')}
                     >
-                      Add tag…
+                      Add my label…
                     </Button>
                   }
                 />
@@ -1593,7 +1595,7 @@ export function ArtifactsFiltersPage({
                     size="small"
                     disabled={bulk.isPending || !canBulk('tag')}
                   >
-                    Add tag…
+                    Add my label…
                   </Button>
                 }
               />
