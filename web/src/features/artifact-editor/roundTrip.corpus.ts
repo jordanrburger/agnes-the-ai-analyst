@@ -83,6 +83,11 @@ export const KEPT: Kept[] = [
     output: 'a  \nb\n',
   },
   {
+    name: 'HTML inside a code span with several backticks is plain text',
+    input: '``a <b> ` c`` end\n',
+    output: '``a <b> ` c`` end\n',
+  },
+  {
     name: 'an ampersand is written plainly',
     input: 'Fish & chips R&D &amp; x\n\n`a &amp; b` and &amp;copy; and a < b <3\n',
     output: 'Fish & chips R&D & x\n\n`a &amp; b` and &amp;copy; and a < b <3\n',
@@ -111,6 +116,8 @@ export const KEPT: Kept[] = [
 
 export const REFUSED: { name: string; input: string }[] = [
   { name: 'inline HTML', input: 'a <b>x</b> b\n' },
+  { name: 'HTML after a code span with more backticks', input: '``a`b`` then <b>x</b>\n' },
+  { name: 'HTML after a multi-line code span', input: '`a\nb` then <i>x</i>\n' },
   { name: 'a line break tag', input: 'a<br>b\n' },
   { name: 'a named character code', input: 'caf&eacute;\n' },
   { name: 'a footnote', input: 'x[^1]\n\n[^1]: note\n' },
@@ -161,6 +168,18 @@ export const MODES: Mode[] = [
     input: '---\nagnes: {mode: slides}\n---\n\n',
     to: 'document',
     output: '---\nagnes: {mode: document}\n---\n\n',
+  },
+  {
+    name: 'leaves a nested mode alone and adds the real one',
+    input: '---\nagnes:\n  other:\n    mode: slides\n---\n\n',
+    to: 'slides',
+    output: '---\nagnes:\n  mode: slides\n  other:\n    mode: slides\n---\n\n',
+  },
+  {
+    name: 'adds the mode to a one-line form with other keys',
+    input: '---\nagnes: {other: 1}\n---\n\n',
+    to: 'slides',
+    output: '---\nagnes: {other: 1, mode: slides}\n---\n\n',
   },
   {
     name: 'refuses a form it cannot edit safely',

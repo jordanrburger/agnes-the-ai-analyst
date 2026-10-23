@@ -14,7 +14,51 @@ const HTML_TAG = /<\/?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?\/?>|<!--|<![A-Za-z]|<\?
 const ENTITY = /&(?!(?:amp|lt|gt);)(?:#\d+|#[xX][0-9a-fA-F]+|[A-Za-z][A-Za-z0-9]*);/
 const FOOTNOTE_DEFINITION = /^[ \t]{0,3}\[\^[^\]\s]+\]:/m
 const BLANK = /^[ \t]*$/
-const CODE_SPAN = /(`+)[\s\S]*?[^`]\1(?!`)|(`+)\2/g
+
+function codeSpans(text: string): [number, number][] {
+  const spans: [number, number][] = []
+  let i = 0
+  while (i < text.length) {
+    if (text[i] !== '`') {
+      i += 1
+      continue
+    }
+    let run = 1
+    while (text[i + run] === '`') run += 1
+    let j = i + run
+    let end = -1
+    while (j < text.length) {
+      if (text[j] !== '`') {
+        j += 1
+        continue
+      }
+      let close = 1
+      while (text[j + close] === '`') close += 1
+      if (close === run) {
+        end = j + close
+        break
+      }
+      j += close
+    }
+    if (end < 0) {
+      i += run
+    } else {
+      spans.push([i, end])
+      i = end
+    }
+  }
+  return spans
+}
+
+function withoutCodeSpans(text: string): string {
+  let result = ''
+  let last = 0
+  for (const [from, to] of codeSpans(text)) {
+    result += `${text.slice(last, from)} `
+    last = to
+  }
+  return result + text.slice(last)
+}
 
 function isClosingFence(line: string, mark: string, length: number): boolean {
   const match = FENCE.exec(line)
@@ -102,10 +146,9 @@ export function proseOf(body: string): string {
 function outsideCodeSpans(line: string, fn: (text: string) => string): string {
   let result = ''
   let last = 0
-  for (const match of line.matchAll(CODE_SPAN)) {
-    const at = match.index ?? 0
-    result += fn(line.slice(last, at)) + match[0]
-    last = at + match[0].length
+  for (const [from, to] of codeSpans(line)) {
+    result += fn(line.slice(last, from)) + line.slice(from, to)
+    last = to
   }
   return result + fn(line.slice(last))
 }
@@ -123,7 +166,9 @@ export function tidyProse(markdown: string): string {
 
 export function findRefusal(body: string): string | null {
   const text = proseOf(body)
-    .replace(CODE_SPAN, ' ')
+    .split(/\n[ \t]*\n/)
+    .map(withoutCodeSpans)
+    .join('\n\n')
     .replace(/\\[<&]/g, ' ')
   if (HTML_TAG.test(text.replace(AUTOLINK, ' '))) return REFUSAL_HTML
   if (ENTITY.test(text)) return REFUSAL_ENTITY

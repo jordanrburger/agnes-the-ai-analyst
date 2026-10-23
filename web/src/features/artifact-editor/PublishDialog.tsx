@@ -43,7 +43,8 @@ export function PublishDialog({
 }) {
   const [summary, setSummary] = useState('')
   const [keywords, setKeywords] = useState('')
-  const [touched, setTouched] = useState(false)
+  const [summaryTouched, setSummaryTouched] = useState(false)
+  const [keywordsTouched, setKeywordsTouched] = useState(false)
   const [done, setDone] = useState<Published | null>(null)
   const { artifactId, baseVersion } = target
 
@@ -60,16 +61,17 @@ export function PublishDialog({
   })
 
   useEffect(() => {
-    if (touched || !base.data) return
-    setSummary(base.data.summary ?? '')
-    setKeywords((base.data.keywords ?? []).join(', '))
-  }, [base.data, touched])
+    if (!base.data) return
+    if (!summaryTouched) setSummary(base.data.summary ?? '')
+    if (!keywordsTouched) setKeywords((base.data.keywords ?? []).join(', '))
+  }, [base.data, summaryTouched, keywordsTouched])
 
   const publish = useMutation({
     mutationFn: () =>
       api.publish(target.id, {
         revision: target.revision,
-        ...(touched ? { summary, keywords: parseKeywords(keywords) } : {}),
+        ...(summaryTouched ? { summary } : {}),
+        ...(keywordsTouched ? { keywords: parseKeywords(keywords) } : {}),
       }),
     onSuccess: (result) => {
       setDone(result)
@@ -193,7 +195,7 @@ export function PublishDialog({
           value={summary}
           onValueChange={(next) => {
             setSummary(next)
-            setTouched(true)
+            setSummaryTouched(true)
           }}
         />
       </FormGroup>
@@ -205,7 +207,7 @@ export function PublishDialog({
           autoComplete="off"
           onValueChange={(next) => {
             setKeywords(next)
-            setTouched(true)
+            setKeywordsTouched(true)
           }}
         />
       </FormGroup>

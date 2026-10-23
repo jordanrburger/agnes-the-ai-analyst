@@ -35,34 +35,98 @@ function parts(frontMatter: string) {
   }
 }
 
+const AGNES_KEY = /^agnes[ \t]*:/
+
+function agnesRest(line: string): string {
+  return line
+    .replace(AGNES_KEY, '')
+    .replace(/^[ \t]*#.*$/, '')
+    .trim()
+}
+
+function flowPairs(rest: string): string[] | null {
+  if (!rest.startsWith('{') || !rest.endsWith('}')) return null
+  const inner = rest.slice(1, -1)
+  const pairs: string[] = []
+  let depth = 0
+  let quote = ''
+  let current = ''
+  for (const char of inner) {
+    if (quote) {
+      if (char === quote) quote = ''
+    } else if (char === '"' || char === "'") {
+      quote = char
+    } else if (char === '{' || char === '[') {
+      depth += 1
+    } else if (char === '}' || char === ']') {
+      depth -= 1
+      if (depth < 0) return null
+    } else if (char === ',' && depth === 0) {
+      pairs.push(current.trim())
+      current = ''
+      continue
+    }
+    current += char
+  }
+  if (depth !== 0 || quote) return null
+  if (current.trim()) pairs.push(current.trim())
+  return pairs
+}
+
+function pairKey(pair: string): string {
+  const colon = pair.indexOf(':')
+  return colon < 0 ? '' : unquote(pair.slice(0, colon))
+}
+
+function pairValue(pair: string): string {
+  return unquote(pair.slice(pair.indexOf(':') + 1))
+}
+
+interface Block {
+  indent: string
+  modeAt: number
+}
+
+function blockOf(lines: string[], at: number): Block | null {
+  let indent = ''
+  let modeAt = -1
+  for (let i = at + 1; i < lines.length; i += 1) {
+    const line = lines[i] ?? ''
+    if (line.trim() === '' || line.trim().startsWith('#')) continue
+    const lead = /^[ \t]*/.exec(line)?.[0] ?? ''
+    if (lead === '') break
+    if (lead.includes('\t')) return null
+    if (indent === '') indent = lead
+    if (lead.length < indent.length) return null
+    if (lead === indent && /^ +(?:mode|"mode"|'mode')[ \t]*:/.test(line)) modeAt = i
+  }
+  return { indent: indent || '  ', modeAt }
+}
+
 export function detectMode(frontMatter: string): EditorMode {
   const found = parts(frontMatter)
   if (!found) return 'document'
   const { lines } = found
-  const at = lines.findIndex((line) => /^agnes[ \t]*:/.test(line))
+  const at = lines.findIndex((line) => AGNES_KEY.test(line))
   if (at < 0) return 'document'
-  const rest = (lines[at] ?? '').replace(/^agnes[ \t]*:/, '').trim()
+  const rest = agnesRest(lines[at] ?? '')
   if (rest) {
-    const flow = /^\{\s*mode\s*:\s*([^,}]*?)\s*(?:,[^}]*)?\}$/.exec(rest)
-    return flow && unquote(flow[1] ?? '') === 'slides' ? 'slides' : 'document'
+    const pairs = flowPairs(rest)
+    const pair = pairs?.find((candidate) => pairKey(candidate) === 'mode')
+    return pair && pairValue(pair) === 'slides' ? 'slides' : 'document'
   }
-  for (let i = at + 1; i < lines.length; i += 1) {
-    const line = lines[i] ?? ''
-    if (line.trim() === '') continue
-    if (!/^[ \t]/.test(line)) break
-    const child = /^[ \t]+mode[ \t]*:(.*)$/.exec(line)
-    if (child) return unquote(child[1] ?? '') === 'slides' ? 'slides' : 'document'
-  }
-  return 'document'
+  const block = blockOf(lines, at)
+  if (!block || block.modeAt < 0) return 'document'
+  return pairValue((lines[block.modeAt] ?? '').trim()) === 'slides' ? 'slides' : 'document'
 }
 
 function understood(frontMatter: string): boolean {
   const found = parts(frontMatter)
   if (!found) return true
-  const line = found.lines.find((candidate) => /^agnes[ \t]*:/.test(candidate))
-  if (line === undefined) return true
-  const rest = line.replace(/^agnes[ \t]*:/, '').trim()
-  return rest === '' || /^\{\s*mode\s*:[^,}]*\}$/.test(rest)
+  const at = found.lines.findIndex((line) => AGNES_KEY.test(line))
+  if (at < 0) return true
+  const rest = agnesRest(found.lines[at] ?? '')
+  return rest ? flowPairs(rest) !== null : blockOf(found.lines, at) !== null
 }
 
 export function withMode(frontMatter: string, mode: EditorMode): string | null {
@@ -73,31 +137,24 @@ export function withMode(frontMatter: string, mode: EditorMode): string | null {
   const found = parts(frontMatter)
   if (!found) return null
   const { open, lines, close, tail, eol } = found
-  const at = lines.findIndex((line) => /^agnes[ \t]*:/.test(line))
+  const at = lines.findIndex((line) => AGNES_KEY.test(line))
   const next = [...lines]
   if (at < 0) {
     next.push('agnes:', `  mode: ${mode}`)
   } else {
-    const rest = (lines[at] ?? '').replace(/^agnes[ \t]*:/, '').trim()
+    const rest = agnesRest(lines[at] ?? '')
     if (rest) {
-      if (!/^\{\s*mode\s*:[^,}]*\}$/.test(rest)) return null
-      next[at] = `agnes: {mode: ${mode}}`
+      const pairs = flowPairs(rest)
+      if (!pairs) return null
+      const index = pairs.findIndex((candidate) => pairKey(candidate) === 'mode')
+      if (index >= 0) pairs[index] = `mode: ${mode}`
+      else pairs.push(`mode: ${mode}`)
+      next[at] = `agnes: {${pairs.join(', ')}}`
     } else {
-      let modeAt = -1
-      let indent = '  '
-      for (let i = at + 1; i < lines.length; i += 1) {
-        const line = lines[i] ?? ''
-        if (line.trim() === '') continue
-        if (!/^[ \t]/.test(line)) break
-        indent = /^[ \t]+/.exec(line)?.[0] ?? indent
-        if (modeAt < 0 && /^[ \t]+mode[ \t]*:/.test(line)) modeAt = i
-      }
-      if (modeAt >= 0) {
-        const lead = /^[ \t]+/.exec(lines[modeAt] ?? '')?.[0] ?? indent
-        next[modeAt] = `${lead}mode: ${mode}`
-      } else {
-        next.splice(at + 1, 0, `${indent}mode: ${mode}`)
-      }
+      const block = blockOf(lines, at)
+      if (!block) return null
+      if (block.modeAt >= 0) next[block.modeAt] = `${block.indent}mode: ${mode}`
+      else next.splice(at + 1, 0, `${block.indent}mode: ${mode}`)
     }
   }
   const rebuilt = open + next.join(eol) + close + tail

@@ -128,7 +128,7 @@ prefer to start from scratch.
 
 Where your administrator has turned on the browser editor, you can write a
 Markdown document, or edit one you published, without leaving {{ brand }}. At
-[Artifacts](/artifacts), choose **New** → **Write a document**. On the page
+[Artifacts](/artifacts), choose **New** → **New artifact**, then **Write it myself**. On the page
 of an artifact written in Markdown, choose **Edit**; you need to be an Editor of
 it.
 
