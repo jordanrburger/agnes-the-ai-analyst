@@ -11,7 +11,7 @@ export const GapResolverCard = ({
 }: {
   candidates: readonly StackCandidate[]
   seed: string
-  onAdd: (picks: readonly StackCandidate[]) => Promise<void>
+  onAdd: (picks: readonly StackCandidate[]) => Promise<boolean>
 }) => {
   const [picked, setPicked] = useState<ReadonlySet<string>>(
     () => new Set(candidates.map((c) => c.id)),
@@ -49,7 +49,9 @@ export const GapResolverCard = ({
           disabled={adding || picked.size === 0}
           onClick={() => {
             setAdding(true)
-            void onAdd(candidates.filter((c) => picked.has(c.id)))
+            void onAdd(candidates.filter((c) => picked.has(c.id))).then((added) => {
+              if (!added) setAdding(false)
+            })
           }}
         >
           {adding ? 'Adding…' : 'Add & answer my question'}

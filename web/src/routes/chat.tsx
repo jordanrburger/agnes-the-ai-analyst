@@ -1,4 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router'
+import { useCallback } from 'react'
 import { ChannelScreen } from '../features/chat/ChannelScreen'
 import { ChatPage } from '../features/chat/ChatPage'
 import type { DiscussSearch } from '../features/chat/discussLink'
@@ -41,6 +42,16 @@ function ChatRoute() {
   const { session, agent, preview, channel, channel_thread: thread } = search
   const navigate = Route.useNavigate()
   const { user, instance } = bootstrap
+  const onThreadChange = useCallback(
+    (id: string | null) => {
+      if ((id ?? undefined) === thread) return
+      void navigate({
+        search: { ...(channel ? { channel } : {}), ...(id ? { channel_thread: id } : {}) },
+        replace: true,
+      })
+    },
+    [channel, thread, navigate],
+  )
   if (channel || thread) {
     return (
       <ChannelScreen
@@ -49,12 +60,7 @@ function ChatRoute() {
         threadId={thread ?? null}
         viewerEmail={user.email ?? undefined}
         brand={instance.brand_short ?? instance.brand}
-        onThreadChange={(id) =>
-          void navigate({
-            search: { ...(channel ? { channel } : {}), ...(id ? { channel_thread: id } : {}) },
-            replace: true,
-          })
-        }
+        onThreadChange={onThreadChange}
         onLeave={() => void navigate({ search: {} })}
       />
     )
