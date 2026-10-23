@@ -461,6 +461,8 @@ data*.
 | `max_concurrent_streams` | 32 |
 | `max_exports_per_hour` | 20 |
 | `diff_max_bytes` | 2 MiB (`2097152`) |
+| `max_working_copies_per_user` (web editor) | 100 |
+| `max_working_copy_bytes` (web editor) | 30 MiB (`31457280`) |
 | `max_webhooks_per_artifact` | 5 |
 | `max_watch_channels_per_user` | 20 |
 | `max_webhook_tests_per_hour` | 20 |

@@ -1093,6 +1093,7 @@ POSTURE: dict[str, str] = {
     "DELETE /api/artifacts/working-copies/{working_copy_id}": "artifact.working_copy.delete",
     "POST /api/artifacts/working-copies/{working_copy_id}/publish": "artifact.working_copy.publish",
     "POST /api/artifacts/working-copies/{working_copy_id}/preview-code": "artifact.working_copy.preview_code",
+    "POST /api/artifacts/working-copies/{working_copy_id}/rebase": "artifact.working_copy.rebase",
     # Live data (Task 4, wave 2 spec §2.1/§2.3).
     "PUT /api/artifacts/{artifact_id}/data-settings": "artifact.data_settings.update",
     "POST /api/artifacts/{artifact_id}/data/refresh": "artifact.data.refresh",

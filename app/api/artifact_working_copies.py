@@ -38,6 +38,19 @@ class WorkingCopyOut(BaseModel):
     updated_at: datetime
 
 
+class WorkingCopySaved(BaseModel):
+    id: str
+    artifact_id: str | None = None
+    title: str
+    mode: Literal["document", "slides"]
+    revision: int
+    base_version: int | None = None
+    published_revision: int | None = None
+    published_version: int | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
 class WorkingCopyCreated(WorkingCopyOut):
     pinned: bool = Field(
         default=False,
@@ -80,6 +93,16 @@ class WorkingCopyUpdate(BaseModel):
     title: str = Field(max_length=500)
     mode: Literal["document", "slides"]
     expected_revision: int = Field(ge=1)
+
+
+class WorkingCopyRebase(BaseModel):
+    to_version: int = Field(ge=1, description="Must be the artifact's newest live version.")
+    expected_revision: int = Field(ge=1)
+    markdown: str | None = Field(
+        default=None,
+        description="Replaces the working copy's text. Omitted: the text is kept as it is.",
+    )
+    title: str | None = Field(default=None, max_length=500)
 
 
 class WorkingCopyPublish(BaseModel):
@@ -170,7 +193,7 @@ def get_working_copy(
     return _run(lambda: svc.get(user, user_id, working_copy_id))
 
 
-@router.put("/{working_copy_id}", response_model=WorkingCopyOut)
+@router.put("/{working_copy_id}", response_model=WorkingCopySaved)
 def save_working_copy(
     working_copy_id: str,
     body: WorkingCopyUpdate,
@@ -189,6 +212,39 @@ def save_working_copy(
             expected_revision=body.expected_revision,
         )
     )
+
+
+@router.post("/{working_copy_id}/rebase", response_model=WorkingCopySaved)
+def rebase_working_copy(
+    working_copy_id: str,
+    body: WorkingCopyRebase,
+    who: tuple[Any, str] = Depends(_person),
+    svc: WorkingCopies = Depends(_wc),
+) -> dict:
+    user, user_id = who
+    row = _run(
+        lambda: svc.rebase(
+            user,
+            user_id,
+            working_copy_id,
+            to_version=body.to_version,
+            expected_revision=body.expected_revision,
+            markdown=body.markdown if "markdown" in body.model_fields_set and body.markdown is not None else OMITTED,
+            title=body.title if "title" in body.model_fields_set and body.title is not None else OMITTED,
+        )
+    )
+    log_safe(
+        user_id=user_id,
+        action="artifact.working_copy.rebase",
+        resource=working_copy_id,
+        params={
+            "artifact_id": row["artifact_id"],
+            "to_version": body.to_version,
+            "revision": row["revision"],
+            "replaced_text": body.markdown is not None,
+        },
+    )
+    return row
 
 
 @router.delete("/{working_copy_id}", status_code=204)

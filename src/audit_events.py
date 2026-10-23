@@ -3356,6 +3356,11 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A working copy revision was published as an artifact version (or a retry returned the version it already made).",
     ),
+    "artifact.working_copy.rebase": AuditEvent(
+        "artifact.working_copy.rebase",
+        "mutation",
+        "A working copy was moved onto the artifact's newest version, optionally with its text replaced, so it can be published on top.",
+    ),
     "artifact.working_copy.preview_code": AuditEvent(
         "artifact.working_copy.preview_code",
         "auth",

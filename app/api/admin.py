@@ -1196,12 +1196,19 @@ _ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset(
         "max_result_bytes",
         "action_approval_ttl_seconds",
         "action_call_max_bytes",
+        "max_working_copies_per_user",
+        "max_working_copy_bytes",
     }
 )
 
 _ARTIFACTS_ACTION_LIMIT_RANGES: dict[str, tuple[int, int]] = {
     "action_approval_ttl_seconds": (30, 3600),
     "action_call_max_bytes": (1024, 262144),
+}
+
+_ARTIFACTS_WORKING_COPY_LIMIT_RANGES: dict[str, tuple[int, int]] = {
+    "max_working_copies_per_user": (1, 10000),
+    "max_working_copy_bytes": (1024, 104857600),
 }
 
 _ARTIFACTS_VIEWER_QUERY_CONCURRENCY_RANGES: dict[str, tuple[int, int]] = {
@@ -1474,6 +1481,7 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
         for field, (low, high) in {
             **_ARTIFACTS_VIEWER_QUERY_CONCURRENCY_RANGES,
             **_ARTIFACTS_ACTION_LIMIT_RANGES,
+            **_ARTIFACTS_WORKING_COPY_LIMIT_RANGES,
         }.items():
             value = limits.get(field)
             if value is not None and (
@@ -3078,6 +3086,8 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "artifacts.limits.max_filtered_* caps on reader-filtered runs, "
         "artifacts.limits.viewer_results_per_query, artifacts.limits.max_rows_per_query "
         "and artifacts.limits.max_result_bytes (live-data query caps) and "
+        "artifacts.limits.max_working_copies_per_user and artifacts.limits.max_working_copy_bytes "
+        "(web editor working-copy caps) and "
         "artifacts.reports.* (the recommended report design and content system); the artifacts switch "
         "stays locked, artifacts.limits.viewer_query_concurrency_* (parallel reader-refresh queries) are "
         "editable too, and _validate_artifacts_section refuses everything else"
@@ -3138,6 +3148,8 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("limits", "viewer_results_per_query"),
         ("limits", "max_rows_per_query"),
         ("limits", "max_result_bytes"),
+        ("limits", "max_working_copies_per_user"),
+        ("limits", "max_working_copy_bytes"),
         ("reports", "recommended_design_system"),
         ("reports", "recommended_content_system"),
         ("follows", "max_per_user"),
@@ -5066,6 +5078,22 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "default": 5,
                     "hint": (
                         "Recent per-reader results of each query that stay inspectable by id (1 to 50). Read per call."
+                    ),
+                },
+                "max_working_copies_per_user": {
+                    "kind": "int",
+                    "default": 100,
+                    "hint": (
+                        "Most web-editor working copies one person may hold at once (1 to 10000). A person at the "
+                        "cap deletes one before starting another. Read per call."
+                    ),
+                },
+                "max_working_copy_bytes": {
+                    "kind": "int",
+                    "default": 31457280,
+                    "hint": (
+                        "Largest Markdown text of one working copy, in bytes (1024 to 104857600). A save over it "
+                        "is refused; the built page is still held to max_html_bytes. Read per call."
                     ),
                 },
                 "max_rows_per_query": {

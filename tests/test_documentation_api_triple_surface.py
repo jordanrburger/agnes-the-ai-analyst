@@ -4426,6 +4426,12 @@ _EXEMPT: dict[str, str] = {
         "publishes one saved revision of that draft, retry-safe through a publish token. Agents and scripts publish a new version with artifact_update, which already takes the "
         "Markdown and a base version, so there is nothing for a CLI or MCP tool to wrap"
     ),
+    "/api/artifacts/working-copies/{working_copy_id}/rebase": (
+        "web editor only: a private working copy is a browser draft saved as the person types, "
+        "moves one draft onto the artifact's newest version when a newer one was published meanwhile, optionally replacing its text, "
+        "so the editor's conflict choices can publish it on top. Agents and scripts publish a new version with artifact_update, which already takes the "
+        "Markdown and a base version, so there is nothing for a CLI or MCP tool to wrap"
+    ),
     "/api/artifacts/working-copies/{working_copy_id}/preview-code": (
         "web editor only: a private working copy is a browser draft saved as the person types, "
         "mints the single-use code that lets the reader host render one saved revision in the editor's preview frame. Agents and scripts publish a new version with artifact_update, which already takes the "

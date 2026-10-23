@@ -89,6 +89,28 @@ class ArtifactWorkingCopiesPgRepository:
             )
         return dict(row) if row else None
 
+    def get_meta(self, working_copy_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(f"SELECT {_LIST_COLUMNS} FROM artifact_working_copies WHERE id = :id"),
+                    {"id": working_copy_id},
+                )
+                .mappings()
+                .first()
+            )
+        return dict(row) if row else None
+
+    def count_for_owner(self, owner_user_id: str) -> int:
+        with self._engine.connect() as conn:
+            return int(
+                conn.execute(
+                    sa.text("SELECT count(*) FROM artifact_working_copies WHERE owner_user_id = :owner"),
+                    {"owner": owner_user_id},
+                ).scalar()
+                or 0
+            )
+
     def get_for_artifact(self, artifact_id: str, owner_user_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
             row = (
@@ -145,13 +167,55 @@ class ArtifactWorkingCopiesPgRepository:
                            SET title = :title, markdown = :markdown, mode = :mode,
                                revision = revision + 1, updated_at = CURRENT_TIMESTAMP
                          WHERE id = :id AND owner_user_id = :owner AND revision = :expected
-                        RETURNING {_COLUMNS}
+                        RETURNING {_LIST_COLUMNS}
                         """
                     ),
                     {
                         "id": working_copy_id,
                         "owner": owner_user_id,
                         "expected": expected_revision,
+                        "title": title,
+                        "markdown": markdown,
+                        "mode": mode,
+                    },
+                )
+                .mappings()
+                .first()
+            )
+        return dict(row) if row else None
+
+    def rebase_if_revision(
+        self,
+        working_copy_id: str,
+        owner_user_id: str,
+        *,
+        expected_revision: int,
+        base_version: int,
+        title: str | None = None,
+        markdown: str | None = None,
+        mode: str | None = None,
+    ) -> dict[str, Any] | None:
+        with self._engine.begin() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        f"""
+                        UPDATE artifact_working_copies
+                           SET base_version = :base,
+                               title = COALESCE(:title, title),
+                               markdown = COALESCE(:markdown, markdown),
+                               mode = COALESCE(:mode, mode),
+                               revision = revision + 1,
+                               updated_at = CURRENT_TIMESTAMP
+                         WHERE id = :id AND owner_user_id = :owner AND revision = :expected
+                        RETURNING {_LIST_COLUMNS}
+                        """
+                    ),
+                    {
+                        "id": working_copy_id,
+                        "owner": owner_user_id,
+                        "expected": expected_revision,
+                        "base": base_version,
                         "title": title,
                         "markdown": markdown,
                         "mode": mode,

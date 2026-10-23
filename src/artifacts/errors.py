@@ -251,7 +251,6 @@ class BaseNotHead(_Coded):
 
 
 class StaleRevision(_Coded):
-
     CODE = "stale_revision"
     STATUS = 409
 
@@ -260,7 +259,6 @@ class StaleRevision(_Coded):
 
 
 class PublishInProgress(_Coded):
-
     CODE = "publish_in_progress"
     STATUS = 409
 
@@ -270,13 +268,17 @@ class WorkingCopyNotFound(_Coded):
     STATUS = 404
 
 
+class WorkingCopyLimit(_Coded):
+    CODE = "working_copy_limit"
+    STATUS = 409
+
+
 class EditorDisabled(_Coded):
     CODE = "artifact_web_editor_disabled"
     STATUS = 404
 
 
 class NotMarkdownSource(_Coded):
-
     CODE = "source_not_markdown"
     STATUS = 409
 

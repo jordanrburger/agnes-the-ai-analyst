@@ -1007,6 +1007,22 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "How many recent per-reader results of each query stay inspectable by id, 1 to 50.",
     },
+    "artifacts.limits.max_working_copies_per_user": {
+        "label": "Working copies per person",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many web-editor working copies one person may hold at once, 1 to 10,000. Someone at the "
+        "cap deletes one before starting another.",
+    },
+    "artifacts.limits.max_working_copy_bytes": {
+        "label": "Largest working copy",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "The most Markdown text, in bytes, one web-editor working copy may hold, 1 KiB to 100 MiB. "
+        "The published page is still held to the HTML size cap.",
+    },
     "artifacts.limits.max_rows_per_query": {
         "label": "Rows per live-data query",
         "area": "server",

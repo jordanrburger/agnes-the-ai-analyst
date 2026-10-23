@@ -11,6 +11,7 @@ from src.artifacts import ids
 from src.artifacts.builder import slides_mode
 from src.artifacts.errors import (
     ArtifactError,
+    BaseNotHead,
     EditorDisabled,
     Finalized,
     InsufficientLevel,
@@ -22,6 +23,7 @@ from src.artifacts.errors import (
     PublishInProgress,
     StaleRevision,
     TooLarge,
+    WorkingCopyLimit,
     WorkingCopyNotFound,
 )
 from src.artifacts.service import ArtifactsService
@@ -87,13 +89,25 @@ class WorkingCopies:
                 hint="ask an admin to turn on features.artifact_web_editor",
             )
 
+    def _copy_limit(self) -> int:
+        limits = self.artifacts.limits
+        return min(int(limits["max_html_bytes"]), int(limits["max_working_copy_bytes"]))
+
     def _check_size(self, markdown: str) -> None:
-        limit = int(self.artifacts.limits["max_html_bytes"])
+        limit = self._copy_limit()
         size = len(markdown.encode("utf-8"))
         if size > limit:
             raise TooLarge(
                 f"the document is {size} bytes, over the {limit} byte limit",
-                hint="split the document, or raise artifacts.limits.max_html_bytes in /admin/server-config",
+                hint="split the document, or raise artifacts.limits.max_working_copy_bytes in /admin/server-config",
+            )
+
+    def _check_room(self, user_id: str) -> None:
+        cap = int(self.artifacts.limits["max_working_copies_per_user"])
+        if self.repo.count_for_owner(user_id) >= cap:
+            raise WorkingCopyLimit(
+                f"you already hold {cap} working copies",
+                hint="delete one you no longer need, or ask an admin to raise artifacts.limits.max_working_copies_per_user",
             )
 
     @staticmethod
@@ -111,16 +125,16 @@ class WorkingCopies:
             raise InvalidContent(f"mode must be one of {', '.join(MODES)}")
         return str(mode)
 
-    def owned(self, user_id: str, working_copy_id: str) -> dict:
-        row = self.repo.get(working_copy_id)
+    def owned(self, user_id: str, working_copy_id: str, *, body: bool = False) -> dict:
+        row = self.repo.get(working_copy_id) if body else self.repo.get_meta(working_copy_id)
         if row is None or row["owner_user_id"] != user_id:
             raise WorkingCopyNotFound("no such working copy")
         return row
 
-    def readable(self, user: Any, user_id: str, working_copy_id: str) -> dict:
+    def readable(self, user: Any, user_id: str, working_copy_id: str, *, body: bool = False) -> dict:
         from app.artifacts.access import effective_level
 
-        row = self.owned(user_id, working_copy_id)
+        row = self.owned(user_id, working_copy_id, body=body)
         if row["artifact_id"] is not None:
             artifact = self.artifact_repo.get(row["artifact_id"])
             if artifact is None or effective_level(user, artifact) is None:
@@ -157,7 +171,7 @@ class WorkingCopies:
         return {"data": data, "has_more": has_more, "next_cursor": next_cursor}
 
     def get(self, user: Any, user_id: str, working_copy_id: str) -> dict:
-        return self.readable(user, user_id, working_copy_id)
+        return self.readable(user, user_id, working_copy_id, body=True)
 
     def delete(self, user_id: str, working_copy_id: str) -> dict:
         self.require_enabled()
@@ -203,6 +217,7 @@ class WorkingCopies:
     ) -> tuple[dict, bool, bool]:
         self.require_enabled()
         if artifact_id is None:
+            self._check_room(user_id)
             chosen = self._check_mode(mode or "document")
             clean = self._check_title(title or "")
             markdown = SLIDES_FRONT_MATTER if chosen == "slides" else ""
@@ -220,6 +235,7 @@ class WorkingCopies:
         existing = self.repo.get_for_artifact(artifact_id, user_id)
         if existing is not None:
             return existing, False, artifact.get("head_mode") == "pinned"
+        self._check_room(user_id)
         version, pinned = self._seed_version(artifact)
         if version.get("source_type") != "markdown":
             raise NotMarkdownSource(
@@ -291,7 +307,7 @@ class WorkingCopies:
         if version["state"] != "live":
             raise PublishInProgress(
                 "an earlier publish of this revision has not finished",
-                hint="retry in a few seconds",
+                hint="retry in a few seconds, or edit the document, which lets you publish it again",
             )
         recorded = self.repo.record_publish(
             row["id"], user_id, revision=revision, version=int(version["number"]), artifact_id=version["artifact_id"]
@@ -324,7 +340,8 @@ class WorkingCopies:
             prior = self.artifact_repo.find_version_by_publish_token(token)
             if prior is not None:
                 return self._receipt(user_id, row, revision, prior)
-            row = self._reconcile(user, user_id, self.readable(user, user_id, working_copy_id))
+            self._reconcile(user, user_id, self.readable(user, user_id, working_copy_id))
+            row = self.readable(user, user_id, working_copy_id, body=True)
             if int(row["revision"]) != int(revision):
                 raise StaleRevision(
                     f"the working copy is at revision {row['revision']}, not {revision}",
@@ -389,7 +406,12 @@ class WorkingCopies:
         base_number = row["base_version"]
         base = self.artifact_repo.get_version(artifact["id"], int(base_number)) if base_number is not None else None
         if base is None:
-            raise NotFound("the version this working copy was taken from no longer exists")
+            newest = self._newest_live(artifact["id"])
+            raise BaseNotHead(
+                f"the version this working copy was taken from (v{base_number}) no longer exists",
+                hint="open the newest version and choose how to carry your changes over",
+                extra={"head_version": newest["number"], "base_version": base_number, "base_deleted": True},
+            )
         stored_base = self.artifacts.read_source(artifact["id"], int(base_number))
         was_slides = slides_mode(stored_base[1] if stored_base else "")
         use_summary = base.get("summary") if summary is OMITTED else summary
@@ -420,6 +442,67 @@ class WorkingCopies:
             except ArtifactError:
                 log.exception("working copy %s: presentation setting not updated after publish", row["id"])
         return written
+
+    def _newest_live(self, artifact_id: str) -> dict:
+        versions = self.artifact_repo.list_versions(artifact_id, states=("live",))
+        if not versions:
+            raise NotFound("this artifact has no live version")
+        return max(versions, key=lambda v: int(v["number"]))
+
+    def rebase(
+        self,
+        user: Any,
+        user_id: str,
+        working_copy_id: str,
+        *,
+        to_version: int,
+        expected_revision: int,
+        markdown: Any = OMITTED,
+        title: Any = OMITTED,
+    ) -> dict:
+        self.require_enabled()
+        row = self.readable(user, user_id, working_copy_id)
+        if row["artifact_id"] is None:
+            raise InvalidState(
+                "this working copy has not been published yet, so there is no newer version to move onto",
+                hint="publish it first",
+            )
+        artifact, _level = self._editable_artifact(user, row["artifact_id"])
+        newest = self._newest_live(artifact["id"])
+        if int(to_version) != int(newest["number"]):
+            raise BaseNotHead(
+                f"v{newest['number']} is the newest version, not v{to_version}",
+                hint="load the newest version again and choose how to carry your changes over",
+                extra={"head_version": int(newest["number"]), "base_version": row["base_version"]},
+            )
+        new_markdown: str | None = None
+        new_mode: str | None = None
+        if markdown is not OMITTED:
+            if not isinstance(markdown, str):
+                raise InvalidContent("markdown must be text")
+            self._check_size(markdown)
+            new_markdown = markdown
+            new_mode = mode_of(markdown)
+        new_title: str | None = None
+        if title is not OMITTED:
+            new_title = self._check_title(title)
+        updated = self.repo.rebase_if_revision(
+            working_copy_id,
+            user_id,
+            expected_revision=int(expected_revision),
+            base_version=int(newest["number"]),
+            title=new_title,
+            markdown=new_markdown,
+            mode=new_mode,
+        )
+        if updated is None:
+            latest = self.readable(user, user_id, working_copy_id)
+            raise StaleRevision(
+                f"the working copy is at revision {latest['revision']}, not {expected_revision}",
+                hint="reload the working copy and choose again",
+                extra={"current_revision": latest["revision"]},
+            )
+        return updated
 
     def preview_source(self, user: Any, user_id: str, working_copy_id: str, revision: int) -> dict:
         self.require_enabled()
