@@ -88,6 +88,7 @@ def world(tmp_path, monkeypatch, pg_engine):
         upstream=upstream,
         browser_token=create_access_token("owner1", "owner@test.com"),
         pg_engine=pg_engine,
+        monkeypatch=monkeypatch,
     )
 
 
@@ -246,14 +247,19 @@ def _browser_session(world) -> tuple[str, object]:
 
 
 def _expiring_browser_session(world) -> tuple[str, object]:
-    import time
-    from datetime import timedelta
+    from datetime import UTC, datetime, timedelta
 
+    from app.auth import pat_resolver
     from app.auth.jwt import create_access_token
 
-    token = create_access_token("owner1", "owner@test.com", expires_delta=timedelta(seconds=3))
-    expires_at = time.time() + 3
-    return token, lambda: time.sleep(max(0.0, expires_at - time.time()) + 1)
+    token = create_access_token("owner1", "owner@test.com", expires_delta=timedelta(minutes=1))
+
+    class _AfterSessionExpiry(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.now(tz or UTC) + timedelta(minutes=2)
+
+    return token, lambda: world.monkeypatch.setattr(pat_resolver, "datetime", _AfterSessionExpiry)
 
 
 def _mcp_oauth(world) -> tuple[str, object]:
