@@ -85,8 +85,8 @@
     align-items: center;
     gap: 6px;
     margin: 0 0 10px;
-    font-size: 13px;
-    font-weight: 600;
+    font-size: var(--fs-13, 13px);
+    font-weight: var(--fw-600, 600);
     color: var(--ds-text-secondary);
     text-decoration: none;
 }
@@ -100,8 +100,8 @@ button.apg-back {
     background: none;
     padding: 0;
     font: inherit;
-    font-size: 13px;
-    font-weight: 600;
+    font-size: var(--fs-13, 13px);
+    font-weight: var(--fw-600, 600);
     cursor: pointer;
 }
 .apg-back:hover { color: var(--ds-primary); }
@@ -131,14 +131,14 @@ button.apg-back {
     background: var(--ds-surface);
     border: 1px solid var(--ds-border);
     border-radius: var(--ds-radius-btn);
-    font-size: 13px;
+    font-size: var(--fs-13, 13px);
     line-height: 1.45;
     color: var(--ds-text-secondary);
 }
 .apg-strip[hidden] { display: none; }
 .apg-strip b,
-.apg-strip strong { color: var(--ds-text-primary); font-weight: 600; }
-.apg-strip code { font-size: 12px; }
+.apg-strip strong { color: var(--ds-text-primary); font-weight: var(--fw-600, 600); }
+.apg-strip code { font-size: var(--fs-12, 12px); }
 
 /* The SENTENCE is the strip's flexible child, and its basis is ZERO. Without
    that, a long sentence wraps BELOW its own leading glyph, leaving the glyph
@@ -168,8 +168,8 @@ button.apg-back {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    font-size: 11px;
-    font-weight: 800;
+    font-size: var(--fs-11, 11px);
+    font-weight: var(--fw-800, 800);
     background: var(--ds-accent-info-bg);
     color: var(--ds-accent-info-ink);
 }
@@ -182,7 +182,7 @@ button.apg-back {
     gap: 12px;
     flex: 0 0 auto;
 }
-.apg-strip__end a { font-size: 12.5px; font-weight: 600; }
+.apg-strip__end a { font-size: var(--fs-12-5, 12.5px); font-weight: var(--fw-600, 600); }
 
 /* Two states worth tinting, in the accent vocabulary the `.flash` family
    and the status pills already use — so "needs attention" reads the same
@@ -229,20 +229,20 @@ button.apg-back {
 }
 .apg-sechead__title {
     margin: 0;
-    font-size: 15px;
-    font-weight: 600;
+    font-size: var(--fs-15, 15px);
+    font-weight: var(--fw-600, 600);
     color: var(--ds-text-primary);
 }
 /* The count is METADATA about the list, not a metric: quiet, tabular so
    it doesn't jitter as it updates, and never in a box of its own. */
 .apg-sechead__count {
-    font-size: 13px;
+    font-size: var(--fs-13, 13px);
     color: var(--ds-text-muted);
     font-variant-numeric: tabular-nums;
 }
 /* A qualification of the number ("25 of 300") stands one shade in front
    of it — it is the part a reader must not skim past. */
-.apg-sechead__count b { color: var(--ds-text-secondary); font-weight: 600; }
+.apg-sechead__count b { color: var(--ds-text-secondary); font-weight: var(--fw-600, 600); }
 .apg-sechead__end {
     margin-left: auto;
     display: flex;
@@ -260,7 +260,7 @@ button.apg-back {
 .apg-sechead:has(+ .apg-sec-desc) { margin-bottom: 4px; }
 .apg-sec-desc {
     margin: 0 0 14px;
-    font-size: 13px;
+    font-size: var(--fs-13, 13px);
     line-height: 1.5;
     color: var(--ds-text-secondary);
     max-width: 68ch;
@@ -285,10 +285,10 @@ button.apg-back {
    churn with no visible change; this is the rule a new one should take. */
 .apg-timerange { display: inline-flex; flex-direction: column; gap: 2px; }
 .apg-timerange__label {
-    font-size: 11px;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.4px;
+    font-size: var(--fs-11, 11px);
+    font-weight: var(--fw-600, 600);
+    text-transform: var(--tt-label, uppercase);
+    letter-spacing: var(--ls-label, 0.4px);
     color: var(--ds-text-secondary);
 }
 
@@ -347,8 +347,8 @@ button.apg-back {
     background: var(--ds-surface);
     color: var(--ds-text-secondary);
     font: inherit;
-    font-size: 12.5px;
-    font-weight: 600;
+    font-size: var(--fs-12-5, 12.5px);
+    font-weight: var(--fw-600, 600);
     line-height: 1.4;
     cursor: pointer;
 }
@@ -388,8 +388,8 @@ button.apg-back {
     border-radius: 8px;
     background: none;
     font: inherit;
-    font-size: 13.5px;
-    font-weight: 500;
+    font-size: var(--fs-13-5, 13.5px);
+    font-weight: var(--fw-500, 500);
     color: var(--ds-text-primary);
     text-align: left;
     text-decoration: none;
@@ -410,8 +410,8 @@ button.apg-back {
 .apg-menu__item .note {
     margin-left: auto;
     padding-left: 16px;
-    font-size: 11.5px;
-    font-weight: 600;
+    font-size: var(--fs-11-5, 11.5px);
+    font-weight: var(--fw-600, 600);
     color: var(--ds-text-muted);
 }
 .apg-menu__item--danger { color: var(--ds-accent-danger-ink); }
@@ -424,7 +424,7 @@ button.apg-back {
    does not own. Says where the control lives instead of a dead item. */
 .apg-menu__note {
     padding: 6px 10px 4px;
-    font-size: 11.5px;
+    font-size: var(--fs-11-5, 11.5px);
     line-height: 1.45;
     color: var(--ds-text-muted);
     white-space: normal;
@@ -435,7 +435,7 @@ button.apg-back {
    place the reader is standing when they wonder. */
 .apg-foot {
     margin-top: 16px;
-    font-size: 12.5px;
+    font-size: var(--fs-12-5, 12.5px);
     color: var(--ds-text-secondary);
 }
 
@@ -465,7 +465,7 @@ button.apg-back {
     display: flex;
     align-items: center;
     color: var(--ds-text-muted);
-    font-size: 13px;
+    font-size: var(--fs-13, 13px);
     user-select: none;
 }
 /* Where the pipeline ends and a lens that merely belongs to the section
@@ -515,8 +515,8 @@ button.apg-back {
     border-radius: var(--ds-radius-btn);
     cursor: pointer;
     font: inherit;
-    font-size: 13.5px;
-    font-weight: 600;
+    font-size: var(--fs-13-5, 13.5px);
+    font-weight: var(--fw-600, 600);
     color: var(--ds-text-secondary);
     text-align: left;
 }
@@ -533,8 +533,8 @@ button.apg-back {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    font-size: 15px;
-    font-weight: 700;
+    font-size: var(--fs-15, 15px);
+    font-weight: var(--fw-700, 700);
     background: var(--ds-surface-sunken);
     color: var(--ds-text-secondary);
 }

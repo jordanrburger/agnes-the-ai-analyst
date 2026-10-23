@@ -6546,6 +6546,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "results reach the model unchanged. Takes effect on the next tool call."
             ),
         },
+        "new_look": {
+            "kind": "select",
+            "options": ["off", "preview", "on"],
+            "default": "off",
+            "hint": (
+                "The new look. off (default): nobody gets it. preview: a person opts in per "
+                "browser with ?look=next. on: everyone gets it; ?look=current takes one browser "
+                "back. Takes effect on the next page load."
+            ),
+        },
         "agent_artifact_reach": {
             "kind": "bool",
             "default": _flag_default("features", "agent_artifact_reach", False),

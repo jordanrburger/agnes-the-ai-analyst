@@ -616,7 +616,7 @@
     "tests/test_ui_vocabulary_contract.py": 2,
     "tests/test_view_as_readonly.py": 2,
     "tests/test_web_admin_group_drawer.py": 4,
-    "tests/test_web_admin_nav.py": 12,
+    "tests/test_web_admin_nav.py": 11,
     "tests/test_web_catalog_nav_and_wording.py": 1,
     "tests/test_web_chats_page.py": 1,
     "tests/test_web_data_apps.py": 1,
@@ -625,7 +625,7 @@
     "tests/test_web_library_toolbar.py": 4,
     "tests/test_web_nav_user_parity.py": 2,
     "tests/test_web_package_builder_connect_source.py": 1,
-    "tests/test_web_package_one_write_surface.py": 4,
+    "tests/test_web_package_one_write_surface.py": 3,
     "tests/test_web_skill_builder_save_path.py": 8,
     "tests/test_web_studio.py": 2
   },
