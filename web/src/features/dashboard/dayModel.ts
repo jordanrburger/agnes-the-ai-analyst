@@ -235,9 +235,7 @@ export function upcomingItems(items: DayItem[], now: Date = new Date()): DayItem
   })
 }
 
-export const DAY_EMPTY: Record<DayKind, string> = {
-  meeting: 'Connected. Your meetings will show here soon.',
-  task: 'Connected. Your issues will show here soon.',
+export const DAY_EMPTY: Record<'agent', string> = {
   agent: 'Nothing needs you. Your agents are running fine.',
 }
 

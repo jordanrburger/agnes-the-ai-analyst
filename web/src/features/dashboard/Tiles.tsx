@@ -286,7 +286,11 @@ function CandidateValue({ client, candidate }: { client: Client; candidate: Tile
         </>
       ) : (
         <span className="metric-candidate__none">
-          {waitsForApproval(apiErrorCode(data.error)) ? 'Waiting for approval' : 'No value yet'}
+          {waitsForApproval(apiErrorCode(data.error))
+            ? 'Waiting for approval'
+            : state?.kind === 'unavailable' && state.title === tileBlocked(undefined).title
+              ? 'Couldn’t load'
+              : 'No value yet'}
         </span>
       )}
     </span>
@@ -316,6 +320,7 @@ export function AddTileDialog({
     queryFn: client.candidates,
     enabled: open,
   })
+  const pins = useQuery({ queryKey: PINS_KEY, queryFn: client.pins, enabled: open })
   const pin = useMutation({
     mutationFn: (c: TileCandidate) => client.pin(c.artifact_id, c.query_name),
     onSuccess: (_, c) => {
@@ -326,6 +331,24 @@ export function AddTileDialog({
     },
     onError: () => toast.error('Could not pin this number. Try again.'),
   })
+  const unpin = useMutation({
+    mutationFn: (id: string) => client.unpin(id),
+    onSuccess: (_, id) => {
+      const gone = pins.data?.pins.find((p) => p.id === id)
+      void queryClient.invalidateQueries({ queryKey: PINS_KEY })
+      void queryClient.invalidateQueries({ queryKey: CANDIDATES_KEY })
+      if (gone) toast(`Removed “${tileLabel(gone.query_name, gone.query_description)}” from Home`)
+    },
+    onError: () => toast.error('Could not remove this number. Try again.'),
+  })
+  const pinIdOf = (c: TileCandidate) =>
+    pins.data?.pins.find((p) => p.artifact_id === c.artifact_id && p.query_name === c.query_name)
+      ?.id
+  const busy = (c: TileCandidate) =>
+    (pin.isPending &&
+      pin.variables?.artifact_id === c.artifact_id &&
+      pin.variables.query_name === c.query_name) ||
+    (unpin.isPending && unpin.variables === pinIdOf(c))
   const shown = useMemo(
     () =>
       (candidates.data ?? [])
@@ -402,38 +425,55 @@ export function AddTileDialog({
             {track}
           </>
         ) : (
-          <div className="tw:flex tw:flex-col tw:gap-1">
-            {shown.map((c) => (
-              <ListRow
-                key={`${c.artifact_id}:${c.query_name}`}
-                title={tileLabel(c.query_name, c.description)}
-                sub={[
-                  c.artifact_title ?? 'Artifact',
-                  c.description !== tileLabel(c.query_name, c.description) && c.description,
-                ]
-                  .filter(Boolean)
-                  .join(' · ')}
-                trailing={<CandidateValue client={client} candidate={c} />}
-                action={
-                  c.pinned ? (
-                    <span className="metric-candidate__on">
-                      <Check size={14} aria-hidden />
-                      On Home
-                    </span>
-                  ) : (
-                    <Button
-                      variant="secondary"
-                      size="small"
-                      aria-label={`Pin ${tileLabel(c.query_name, c.description)} to Home`}
-                      disabled={full || pin.isPending}
-                      onClick={() => pin.mutate(c)}
-                    >
-                      Pin
-                    </Button>
-                  )
-                }
-              />
-            ))}
+          <div className="metric-candidates">
+            {shown.map((c) => {
+              const label = tileLabel(c.query_name, c.description)
+              const pinId = c.pinned ? pinIdOf(c) : undefined
+              return (
+                <ListRow
+                  key={`${c.artifact_id}:${c.query_name}`}
+                  interactive={false}
+                  title={label}
+                  sub={
+                    <>
+                      {c.pinned && (
+                        <span className="metric-candidate__on">
+                          <Check size={12} aria-hidden />
+                          On Home
+                        </span>
+                      )}
+                      {[c.artifact_title ?? 'Artifact', c.description !== label && c.description]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </>
+                  }
+                  trailing={<CandidateValue client={client} candidate={c} />}
+                  action={
+                    c.pinned ? (
+                      <Button
+                        variant="invisible"
+                        size="small"
+                        aria-label={`Remove ${label} from Home`}
+                        disabled={!pinId || busy(c)}
+                        onClick={() => pinId && unpin.mutate(pinId)}
+                      >
+                        Unpin
+                      </Button>
+                    ) : (
+                      <Button
+                        variant="secondary"
+                        size="small"
+                        aria-label={`Pin ${label} to Home`}
+                        disabled={full || busy(c)}
+                        onClick={() => pin.mutate(c)}
+                      >
+                        Pin
+                      </Button>
+                    )
+                  }
+                />
+              )
+            })}
             {track && <div className="metric-candidate__track">{track}</div>}
           </div>
         )}

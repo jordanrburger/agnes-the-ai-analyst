@@ -24,9 +24,10 @@ const candidates = [
   },
 ]
 
-function client(): Client {
+function client(pins: object[] = []): Client {
   return {
-    pins: vi.fn().mockResolvedValue({ pins: [], limit: 8 }),
+    pins: vi.fn().mockResolvedValue({ pins, limit: 8 }),
+    unpin: vi.fn().mockResolvedValue(undefined),
     candidates: vi.fn().mockResolvedValue(candidates),
     tileData: vi.fn().mockImplementation((_id: string, name: string) =>
       Promise.resolve({
@@ -38,11 +39,11 @@ function client(): Client {
   } as unknown as Client
 }
 
-function renderTiles(onTrack = vi.fn()) {
+function renderTiles(onTrack = vi.fn(), api: Client = client()) {
   const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={queries}>
-      <Tiles client={client()} brand="Agnes" onTrack={onTrack} />
+      <Tiles client={api} brand="Agnes" onTrack={onTrack} />
     </QueryClientProvider>,
   )
   return onTrack
@@ -66,5 +67,25 @@ describe('Add a number', () => {
       await screen.findByRole('button', { name: /Ask Agnes to track “churn rate”/ }),
     )
     expect(onTrack).toHaveBeenCalledWith('Track churn rate for me')
+  })
+
+  it('unpins a number that is already on Home from the same list', async () => {
+    const api = client([
+      {
+        id: 'pin-1',
+        artifact_id: 'a1',
+        query_name: 'revenue_mtd',
+        query_description: 'Revenue MTD',
+        artifact_title: 'Finance pulse',
+        position: 0,
+        available: true,
+      },
+    ])
+    renderTiles(vi.fn(), api)
+    await userEvent.click(await screen.findByRole('button', { name: /^Add a number/ }))
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Remove Revenue MTD from Home' }),
+    )
+    expect(api.unpin).toHaveBeenCalledWith('pin-1')
   })
 })
