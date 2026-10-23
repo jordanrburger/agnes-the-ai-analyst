@@ -33,6 +33,7 @@ import { IndexLayoutContext } from './indexLayout'
 import type { IndexViewsModel, SetViewEditor, ViewEditor } from './indexViews'
 import { focusActiveTab } from './indexViews'
 import { LoadMoreOnScroll } from './LoadMoreOnScroll'
+import { useLookNext } from './look'
 import { clearLabel, NothingFound } from './NothingFound'
 import { usePaneHost } from './PaneHost'
 import { isStateMessage, StateView, type StateMessage, type ViewState } from './StateView'
@@ -271,6 +272,7 @@ export function SingleList<T>({
   )
   const [reveal, setReveal] = useState<{ key: string; count: number }>({ key: '', count: 0 })
   const [askDraft, setAskDraft] = useState<string | null>(null)
+  const lookNext = useLookNext()
   const { all, state, term, display } = model
   const clearAll = () => {
     if (search && term !== '') {
@@ -349,7 +351,8 @@ export function SingleList<T>({
     setAskDraft(null)
     search?.onChange(text)
   })
-  const placeholder = search?.placeholder && layout.narrow ? 'Search' : search?.placeholder
+  const placeholder =
+    lookNext && search?.placeholder && layout.narrow ? 'Search' : search?.placeholder
   const rawSearchNode = search ? (
     server ? (
       <div className="fbar__search" role="search">
@@ -561,7 +564,19 @@ export function SingleList<T>({
         : viewsModel
           ? viewBar
           : facets &&
-            model.narrowed && (
+            model.narrowed &&
+            (!lookNext ? (
+              <div className="tw:mb-3 tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-x-4 tw:gap-y-2">
+                <FacetChipRow facets={facets} menu={menu} />
+                {facets.noun && (
+                  <span className="fbar__count" role="status" aria-live="polite">
+                    {state === 'loading'
+                      ? ''
+                      : countText(model.rows.length, query.total ?? all.length, facets.noun)}
+                  </span>
+                )}
+              </div>
+            ) : (
               <AppliedFilters
                 chips={<FacetChipRow facets={facets} menu={menu} />}
                 hasChips={applied > 0}
@@ -573,7 +588,7 @@ export function SingleList<T>({
                   ) : null
                 }
               />
-            )}
+            ))}
       {single.beforeBody}
       {emptyLike ? (
         <div className="index-state">

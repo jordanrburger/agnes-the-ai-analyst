@@ -3670,6 +3670,123 @@
         "title": "AdminAgentsInventory",
         "type": "object"
       },
+      "AdminAppRow": {
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "data_identity": {
+            "title": "Data Identity",
+            "type": "string"
+          },
+          "idle_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Idle Days"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "last_deploy_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Deploy At"
+          },
+          "last_request_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Request At"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "opens_total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Opens Total"
+          },
+          "opens_unique": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Opens Unique"
+          },
+          "owner_email": {
+            "title": "Owner Email",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "tables": {
+            "default": 0,
+            "title": "Tables",
+            "type": "integer"
+          },
+          "usage_tracking": {
+            "default": false,
+            "title": "Usage Tracking",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "slug",
+          "name",
+          "kind",
+          "state",
+          "owner_email",
+          "data_identity"
+        ],
+        "title": "AdminAppRow",
+        "type": "object"
+      },
       "AdminChatSession": {
         "properties": {
           "crash_count": {
@@ -4160,6 +4277,27 @@
           "user_id"
         ],
         "title": "AdminTokenItem",
+        "type": "object"
+      },
+      "AdminUsageResponse": {
+        "properties": {
+          "apps": {
+            "items": {
+              "$ref": "#/components/schemas/AdminAppRow"
+            },
+            "title": "Apps",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "apps",
+          "total"
+        ],
+        "title": "AdminUsageResponse",
         "type": "object"
       },
       "AdoptionDay": {
@@ -30528,6 +30666,11 @@
             ],
             "title": "Visibility",
             "type": "string"
+          },
+          "visible_as_admin": {
+            "default": false,
+            "title": "Visible As Admin",
+            "type": "boolean"
           }
         },
         "required": [
@@ -31295,6 +31438,11 @@
               }
             ],
             "title": "Visibility"
+          },
+          "visible_as_admin": {
+            "default": false,
+            "title": "Visible As Admin",
+            "type": "boolean"
           }
         },
         "required": [
@@ -42906,6 +43054,159 @@
           "source"
         ],
         "title": "FundingView",
+        "type": "object"
+      },
+      "GcCandidate": {
+        "properties": {
+          "idle_days": {
+            "title": "Idle Days",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "owner_email": {
+            "title": "Owner Email",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "tables": {
+            "default": 0,
+            "title": "Tables",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "slug",
+          "name",
+          "owner_email",
+          "state",
+          "idle_days"
+        ],
+        "title": "GcCandidate",
+        "type": "object"
+      },
+      "GcRequest": {
+        "properties": {
+          "confirm": {
+            "default": false,
+            "title": "Confirm",
+            "type": "boolean"
+          },
+          "delete_tables": {
+            "default": false,
+            "title": "Delete Tables",
+            "type": "boolean"
+          },
+          "dry_run": {
+            "default": true,
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "idle_days": {
+            "default": 90,
+            "maximum": 3650.0,
+            "minimum": 7.0,
+            "title": "Idle Days",
+            "type": "integer"
+          },
+          "slugs": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 25,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slugs"
+          }
+        },
+        "title": "GcRequest",
+        "type": "object"
+      },
+      "GcResponse": {
+        "properties": {
+          "candidates": {
+            "items": {
+              "$ref": "#/components/schemas/GcCandidate"
+            },
+            "title": "Candidates",
+            "type": "array"
+          },
+          "delete_tables": {
+            "default": false,
+            "title": "Delete Tables",
+            "type": "boolean"
+          },
+          "deleted": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Deleted",
+            "type": "array"
+          },
+          "dry_run": {
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "failed": {
+            "items": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "title": "Failed",
+            "type": "array"
+          },
+          "idle_days": {
+            "title": "Idle Days",
+            "type": "integer"
+          },
+          "remaining": {
+            "default": 0,
+            "title": "Remaining",
+            "type": "integer"
+          },
+          "skipped": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Skipped",
+            "type": "array"
+          },
+          "tables_deleted": {
+            "default": 0,
+            "title": "Tables Deleted",
+            "type": "integer"
+          },
+          "tables_kept": {
+            "default": 0,
+            "title": "Tables Kept",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "dry_run",
+          "idle_days",
+          "candidates",
+          "deleted",
+          "failed"
+        ],
+        "title": "GcResponse",
         "type": "object"
       },
       "GoneExtraction": {
@@ -91187,6 +91488,69 @@
         "title": "TransferOwnershipBody",
         "type": "object"
       },
+      "TransferRequest": {
+        "properties": {
+          "confirm_owner_data_access": {
+            "default": false,
+            "title": "Confirm Owner Data Access",
+            "type": "boolean"
+          },
+          "to": {
+            "maxLength": 320,
+            "minLength": 3,
+            "title": "To",
+            "type": "string"
+          }
+        },
+        "required": [
+          "to"
+        ],
+        "title": "TransferRequest",
+        "type": "object"
+      },
+      "TransferResponse": {
+        "properties": {
+          "drafts_moved": {
+            "title": "Drafts Moved",
+            "type": "integer"
+          },
+          "new_owner_can_deploy": {
+            "title": "New Owner Can Deploy",
+            "type": "boolean"
+          },
+          "new_owner_email": {
+            "title": "New Owner Email",
+            "type": "string"
+          },
+          "notice": {
+            "title": "Notice",
+            "type": "string"
+          },
+          "previous_owner_email": {
+            "title": "Previous Owner Email",
+            "type": "string"
+          },
+          "redeploy_required": {
+            "title": "Redeploy Required",
+            "type": "boolean"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "previous_owner_email",
+          "new_owner_email",
+          "drafts_moved",
+          "redeploy_required",
+          "new_owner_can_deploy",
+          "notice"
+        ],
+        "title": "TransferResponse",
+        "type": "object"
+      },
       "TriggerDeliveryListResponse": {
         "properties": {
           "data": {
@@ -104865,6 +105229,200 @@
         "summary": "Set Data App Files Secret",
         "tags": [
           "admin-data-app-files-secrets"
+        ]
+      }
+    },
+    "/api/admin/data-apps/gc": {
+      "post": {
+        "operationId": "collect_idle_data_apps_api_admin_data_apps_gc_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GcRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GcResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Collect Idle Data Apps",
+        "tags": [
+          "admin-data-apps"
+        ]
+      }
+    },
+    "/api/admin/data-apps/usage": {
+      "get": {
+        "operationId": "admin_data_apps_usage_api_admin_data_apps_usage_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminUsageResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Admin Data Apps Usage",
+        "tags": [
+          "admin-data-apps"
+        ]
+      }
+    },
+    "/api/admin/data-apps/{slug}/transfer-ownership": {
+      "post": {
+        "operationId": "transfer_data_app_ownership_api_admin_data_apps__slug__transfer_ownership_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TransferRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransferResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Transfer Data App Ownership",
+        "tags": [
+          "admin-data-apps"
         ]
       }
     },
@@ -149130,6 +149688,22 @@
             }
           },
           {
+            "in": "query",
+            "name": "view",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "View"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -149475,7 +150049,7 @@
     },
     "/api/data-apps/{slug}": {
       "delete": {
-        "description": "Runner stop + service-token revoke + registry row delete.\n\n204 No Content, no body (project convention \u2014 see\n``tests/test_api_design_rules.py::test_delete_returns_204``). The git\nrepo directory under ``${DATA_DIR}/apps/git/<slug>.git`` is\nintentionally left on disk \u2014 deletion is a registry-only operation;\nthat fact is recorded in the audit log params, not the response body.\nThe RUNTIME config dir (``${DATA_DIR}/apps/<slug>``, holding the\n``config.json`` apps-runner wrote \u2014 see ``_resolve_host_path`` in\n``services/apps_runner/api.py``) is different: it carries the\nnow-revoked service JWT in plaintext, so it's removed best-effort as\nhygiene rather than kept like the git repo.\n\nCascades to any live drafts: a prod app's drafts share its git repo and\nreference its id as ``parent_app_id``, so deleting the parent without\ntearing them down first would leave orphaned draft rows/branches/\ncontainers behind. Each draft is torn down via the same\n``_teardown_draft`` helper ``delete_draft`` uses, BEFORE this app's own\nteardown. (Drafts can't themselves have drafts \u2014 ``create_draft``\nrejects ``parent_is_draft`` \u2014 so this loop is a no-op when ``row`` is\nitself a draft \u2014 which can't happen anyway, see below.)\n\nA draft ``slug`` is rejected outright (400 ``use_draft_delete_route``)\nrather than falling through to this function's own teardown below,\nwhich \u2014 unlike ``_teardown_draft`` \u2014 never deletes the draft's branch\non the PARENT's repo; going through here would silently orphan it.\n``DELETE /{slug}/drafts/{draft_slug}`` is the only path that tears a\ndraft down correctly.",
+        "description": "Runner stop + service-token revoke + registry row delete.\n\n204 No Content, no body (project convention \u2014 see\n``tests/test_api_design_rules.py::test_delete_returns_204``). The git\nrepo directory under ``${DATA_DIR}/apps/git/<slug>.git`` is\nintentionally left on disk \u2014 deletion is a registry-only operation;\nthat fact is recorded in the audit log params, not the response body.\nThe RUNTIME config dir (``${DATA_DIR}/apps/<slug>``, holding the\n``config.json`` apps-runner wrote \u2014 see ``_resolve_host_path`` in\n``services/apps_runner/api.py``) is different: it carries the\nnow-revoked service JWT in plaintext, so it's removed best-effort as\nhygiene rather than kept like the git repo.\n\nCascades to any live drafts: a prod app's drafts share its git repo and\nreference its id as ``parent_app_id``, so deleting the parent without\ntearing them down first would leave orphaned draft rows/branches/\ncontainers behind. Each draft is torn down via the same\n``_teardown_draft`` helper ``delete_draft`` uses, BEFORE this app's own\nteardown. (Drafts can't themselves have drafts \u2014 ``create_draft``\nrejects ``parent_is_draft`` \u2014 so this loop is a no-op when ``row`` is\nitself a draft \u2014 which can't happen anyway, see below.)\n\nA draft ``slug`` is rejected outright (400 ``use_draft_delete_route``)\nrather than falling through to this function's own teardown below,\nwhich \u2014 unlike ``_teardown_draft`` \u2014 never deletes the draft's branch\non the PARENT's repo; going through here would silently orphan it.\n``DELETE /{slug}/drafts/{draft_slug}`` is the only path that tears a\ndraft down correctly.\n\n``delete_tables=false`` keeps the app-owned tables: their data and\ndeclarations stay in the catalog as orphans an admin can still read and\npurge, so deleting the app does not delete what it collected.",
         "operationId": "delete_data_app_api_data_apps__slug__delete",
         "parameters": [
           {
@@ -149485,6 +150059,16 @@
             "schema": {
               "title": "Slug",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "delete_tables",
+            "required": false,
+            "schema": {
+              "default": true,
+              "title": "Delete Tables",
+              "type": "boolean"
             }
           },
           {

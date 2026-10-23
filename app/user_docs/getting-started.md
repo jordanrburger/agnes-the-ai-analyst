@@ -100,8 +100,7 @@ its address.
 | [Inbox](/inbox) | Everything waiting for you: requests for your approval, finished agent runs and other notifications. |
 | [Agents](/agents) | Build named, focused assistants over the data and knowledge you have. Only shown when your instance has agents turned on. |
 | [Artifacts](/artifacts) | Pages, dashboards and documents published from {{ brand }} at a stable link you can share. Only shown when your instance has artifacts turned on. |
-| [Library](/library) | What {{ brand }} knows: data packages, documents and files, memory and definitions, including what others have shared with you, and the place to add more. **Definitions**, your organization's official metric definitions and glossary, opens from here. |
-| [Plugins](/plugins) | What {{ brand }} can do: connections to your other tools, skills and plugins. Sign in to a connection, add a skill to your agents or build your own. |
+| [Library](/library) | Everything you can use or already use — data packages, documents and files, knowledge, skills and plugins, and what others have shared with you — and the place to add more. **Definitions**, your organization's official metric definitions and glossary, opens from here. |
 | [Chats](/chats) | Every conversation you have had, listed under **Chats** in the navigation: search, pin, rename, archive or delete them. |
 
 [How {{ brand }} works](/how-it-works) and [What's new](/whats-new) are in the

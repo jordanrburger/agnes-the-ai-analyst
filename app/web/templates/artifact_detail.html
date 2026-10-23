@@ -506,9 +506,10 @@
   </div>
 </div>
 
+{% set _as_page = look_next() or artifacts_apps_merged_enabled() %}
 {% call detail.hero(
-     kind='page', glyph='page', name=pub.title, compact=True,
-     type_label='Page', menu=_menu|trim,
+     kind='page' if _as_page else 'file', glyph='page' if _as_page else 'doc', name=pub.title, compact=True,
+     type_label='Page' if _as_page else 'Artifact', menu=_menu|trim,
      description='A self-contained document at a stable link, with numbered versions and comments.',
      meta=_meta, owner_name=owner_label,
      crumbs=[{'href': list_href or '/artifacts', 'label': 'Artifacts', 'back': True}]) %}

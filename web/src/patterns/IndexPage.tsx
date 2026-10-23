@@ -324,6 +324,7 @@ export function PrimaryActionButton({ action }: { action: PrimaryAction }) {
 function SharedToolbarRow({ toolbar }: { toolbar: SharedToolbar }) {
   const menu = useFacetMenu()
   const narrow = useNarrow()
+  const lookNext = useLookNext()
   const { search, facets, sections, display, flat } = toolbar
   const merged = mergeFacets(sections)
   if (!search && !facets && !display && !flat) return null
@@ -361,12 +362,15 @@ function SharedToolbarRow({ toolbar }: { toolbar: SharedToolbar }) {
         {flat && <FlatDisplay flat={flat} />}
         {display}
       </div>
-      {shared && (
-        <AppliedFilters
-          chips={<FacetChipRow facets={shared} menu={menu} />}
-          hasChips={appliedCount(selection) > 0}
-        />
-      )}
+      {shared &&
+        (lookNext ? (
+          <AppliedFilters
+            chips={<FacetChipRow facets={shared} menu={menu} />}
+            hasChips={appliedCount(selection) > 0}
+          />
+        ) : (
+          appliedCount(selection) > 0 && <FacetChipRow facets={shared} menu={menu} />
+        ))}
     </>
   )
 }

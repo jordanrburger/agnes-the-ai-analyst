@@ -1222,7 +1222,25 @@
     padding: 8px 4px; background: none; border: 0;
     border-bottom: 1px solid var(--ds-border-light); cursor: pointer;
   }
+
+  .ax-caps { display: flex; align-items: center; gap: 12px; padding: 8px 12px; margin: 0 0 12px; border: 1px solid var(--ds-border-light); border-radius: var(--ds-radius-card, 10px); background: var(--ds-surface); }
+  .ax-caps__txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; font-size: 13px; }
+  .ax-caps__txt span { color: var(--ds-text-secondary); font-size: 12px; }
+  .ax-caps__tog { width: 36px; height: 20px; border-radius: 20px; border: 0; background: var(--ds-border); position: relative; cursor: pointer; flex: none; }
+  .ax-caps__tog::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: left .12s; }
+  .ax-caps__tog.is-on { background: var(--ds-success, #1d7a4b); }
+  .ax-caps__tog.is-on::after { left: 18px; }
+  .ax-caps__tog:focus-visible { outline: 2px solid var(--ds-primary); outline-offset: 2px; }
+  .ax-cap-panel { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 12px; margin: 0 0 14px; border: 1px solid var(--ds-primary); border-radius: var(--ds-radius-card, 10px); background: var(--ds-surface); font-size: 13px; }
+  .ax-cap-panel__lbl { font-weight: 600; margin-right: 4px; }
+  .ax-cap-panel__none { color: var(--ds-text-secondary); }
+  .ax-cap-panel__x { margin-left: auto; text-decoration: none; color: var(--ds-text-secondary); font-size: 18px; line-height: 1; }
+  .ax-cap-chip { font: inherit; font-size: 12px; padding: 3px 11px; border-radius: 99px; border: 1px solid var(--ds-border); background: var(--ds-surface); color: var(--ds-text-primary); cursor: pointer; }
+  .ax-cap-chip.is-on { background: var(--ds-state-selected-bg, #e6efff); border-color: var(--ds-primary); color: var(--ds-primary); font-weight: 600; }
+  .ax-cap-chip:focus-visible { outline: 2px solid var(--ds-primary); outline-offset: 2px; }
   .ax-pk-r:hover { background: var(--ds-surface-dim); }
+  .ax-pk-r .ax-r__kd { min-width: 0; max-width: 100%; }
+  .ax-pk-r .ax-r__kd > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .ax-pk-r__box {
     width: 16px; height: 16px; border: 1px solid var(--ds-border);
     border-radius: 3px; display: grid; place-items: center;
@@ -2989,6 +3007,7 @@
        shape is the same before and after, so nothing jumps. `aria-busy`
        and the visually-hidden line are what a screen reader gets, since
        the bars themselves say nothing. #}
+    <div id="ax-cap-panel" hidden></div>
     <div id="ax-groups" aria-busy="true">
       <div class="ax-skel" role="status">
         <span class="ax-skel__say">Loading groups…</span>

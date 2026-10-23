@@ -6,7 +6,7 @@ Describe a dashboard, form or internal tool in chat, and Agnes builds it, hosts 
 
 > **Status:** Admin turns on [data_apps]
 
-**Requires:** set up by your operator (the apps runner and a separate web address for apps) · a **Data app authoring** grant to build apps · Postgres app-state for Viewer mode and app-owned tables
+**Requires:** set up by your operator (the apps runner and a separate web address for apps) · a **Build apps** grant to build apps · Postgres app-state for Viewer mode and app-owned tables
 
 ## Why it matters {#why}
 
@@ -116,7 +116,7 @@ link from its page.
 | Who | What they decide |
 |---|---|
 | **Operator** | Turns data apps on: runs the apps runner and gives apps their own web address. Sets instance limits, by default 3 apps per person and 30 minutes before an idle app sleeps. |
-| **Admin** | Grants **Data app authoring** to the groups that may build apps (admins have it automatically). Sees and manages all apps. |
+| **Admin** | Grants **Build apps** to the groups that may build apps (admins have it automatically). Sees and manages all apps. |
 | **Author** | Creates, previews, publishes, stops and deletes their own apps; shares them; chooses Owner or Viewer mode. |
 | **Viewer** | Opens apps shared with them. Needs no building permission. |
 
@@ -188,7 +188,7 @@ admins. Schemas only grow; a type change or a removed column is refused.
 ### Example: deploy an app and share it per viewer
 
 **Prerequisites.** Data apps are on with an apps domain configured; you have
-**Data app authoring**; you are signed in with the CLI
+**Build apps**; you are signed in with the CLI
 (`agnes auth login --server https://<your-agnes>`); app code in the
 `keboola-config/` layout.
 

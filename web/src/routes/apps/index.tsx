@@ -101,7 +101,6 @@ function AppsIndexRoute() {
   const rows = useMemo(() => (inScope ? sortApps(inScope, sort) : undefined), [inScope, sort])
   const selection: FacetSelection = {
     state: splitList(search.state),
-    kind: splitList(search.kind),
   }
   const update = (patch: Partial<AppsSearch>, replace = false) =>
     void navigate({
@@ -165,19 +164,16 @@ function AppsIndexRoute() {
         label: 'Filter apps',
         noun: 'app',
         list: [
-          { key: 'state', label: 'State', values: (row: DataAppRow) => [stateLabel(row)] },
           {
-            key: 'kind',
-            label: 'Type',
-            values: (row: DataAppRow) => [row.kind],
-            options: ['hosted', 'linked'],
+            key: 'state',
+            label: 'State',
+            values: (row: DataAppRow) => (row.kind === 'linked' ? [] : [stateLabel(row)]),
           },
         ],
         selection,
         onChange: (next: FacetSelection) =>
           update({
             state: (next.state ?? []).join(',') || undefined,
-            kind: (next.kind ?? []).join(',') || undefined,
           }),
       }}
       display={

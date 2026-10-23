@@ -1890,6 +1890,7 @@ def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
         raise HTTPException(status_code=422, detail="data_apps must be an object")
     bounds = {
         "deploy_wait_seconds": (0, 120),
+        "query_cache_seconds": (0, 3600),
         "host_memory_reserve_bytes": (0, 2**63 - 1),
         "credential_refresh_days": (1, MAX_PAT_TTL_DAYS - 1),
         "credential_expiry_warning_days": (1, MAX_PAT_TTL_DAYS - 1),
@@ -1901,7 +1902,7 @@ def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
             status_code=422,
             detail=(
                 f"data_apps.{unknown[0]} cannot be changed here; only data_apps.object_store.*, "
-                "data_apps.deploy_wait_seconds, data_apps.credential_refresh_days, "
+                "data_apps.deploy_wait_seconds, data_apps.query_cache_seconds, data_apps.credential_refresh_days, "
                 "data_apps.credential_expiry_warning_days, data_apps.files_max_*, data_apps.deployments_keep and "
                 "data_apps.host_memory_reserve_bytes are. "
                 "The rest of data_apps is set in instance.yaml or by the deployment."
@@ -3108,6 +3109,7 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("files_max_total_bytes_per_app",),
         ("deployments_keep",),
         ("deploy_wait_seconds",),
+        ("query_cache_seconds",),
         ("host_memory_reserve_bytes",),
     ),
     "artifacts": (
@@ -4320,6 +4322,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "answering (0-120; 0 = do not wait). Serving in time answers running; still "
                 "starting answers 202 deploying; a container that exits answers 502. Read fresh "
                 "on every deploy, so a save applies without a restart."
+            ),
+        },
+        "query_cache_seconds": {
+            "kind": "int",
+            "default": 60,
+            "hint": (
+                "Seconds an app's query result is reused while the data it read is unchanged "
+                "(0-3600; 0 = off). Applies to queries an app makes, per reader, and merges identical "
+                "queries running at the same time. A change to a reader's access can take this long to "
+                "apply to a reused result. Read on every query, so a save applies without a restart."
             ),
         },
         "deployments_keep": {
