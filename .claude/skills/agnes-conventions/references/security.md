@@ -146,7 +146,7 @@ Two layers, always both:
 
 Applies to curator plugin names (`src/marketplace_asset_mirror.py` does the
 `relative_to` containment) and any
-caller-supplied path opened by a service (Telegram `send_photo`).
+caller-supplied path opened by a service.
 
 ## 7. Secrets never on argv or in URLs (F7, F13, F14)
 
