@@ -21,8 +21,10 @@ into it. For a document people read and comment on, an
 
 An app's name can be up to 100 characters and cannot be empty; its description can be up to 500 characters. The slugs `detail` and `git` are reserved.
 
+The description can use Markdown (bold, italics, links, lists); headings show as bold text, images are not shown, and the Apps page cards show the text without formatting.
+
 A good description is how people and agents find an app: search on the Apps page, or
-ask your agent, which searches names and descriptions. An app's card shows a picture drawn from its name; its owner can replace it with a
+ask your agent, which searches names and descriptions. The Apps page has tabs for **Hosted** apps, which {{ brand }} runs, and **Linked** apps, which only point to somewhere else, and each card carries a small Hosted or Linked mark. An app's card shows a picture drawn from its name; its owner can replace it with a
 cover image under **Cover image** on the app's page. Click a card to see a summary
 of the app in a side panel, and its owner can open **Settings** from there for logs,
 deployments and secrets. Open [Apps](/apps) to find the apps you own and the ones shared with you. The
@@ -36,7 +38,8 @@ Anyone can **use** an app that has been shared with them. **Building**
 (creating, deploying and changing hosted apps) is a separate permission that
 your admins grant; admins have it automatically. If {{ brand }} tells you
 that you are not allowed to create an app, ask an admin for data-app
-authoring access.
+authoring access. Admins give it to a group in [Access](/admin/access) under
+**Grant access**, item **Build apps**.
 
 ## Building an app with {{ brand }}
 
@@ -120,6 +123,7 @@ open** only lets people use the app; **Can edit** lets them build it.
 | Change who can open it | yes | yes | yes | no |
 | Add or remove collaborators | yes | yes | yes | no |
 | Change the data identity (whose data the app reads) | yes | yes | no | no |
+| Change the data packages the app is built on, while it reads the owner's data | yes | yes | no | no |
 
 A collaborator's name does not replace the owner's: the app still belongs to
 its owner, who is shown as the owner. Apps you collaborate on appear under
@@ -163,6 +167,11 @@ store your admin has not set up, says so instead of showing an error. Someone th
 app is only shared with sees the app's details but none of these tabs, and a
 linked app (below) has no tabs because nothing runs here.
 
+An admin's list shows every app on the instance, with owner and state; the ones
+the admin sees only because they are an admin carry a "Visible as admin" mark.
+`agnes app list --view mine` and `--view shared` narrow it to the apps the admin
+owns, collaborates on or was given access to.
+
 ## Collecting data: app-owned tables
 
 A form or survey app can save what people submit into its own tables.
@@ -177,9 +186,26 @@ A table cannot be deleted while it is a member of a data package: the delete
 is refused and names the packages you can see. Ask a package manager to remove
 the table from those packages first, then delete it.
 
+An admin can add a collected table to a data package, so it can be shared with
+groups like any other table. It is a server-only table: people who receive the
+package query it on the server, and `agnes pull` does not copy it to laptops.
+The app writes the table, so its columns can change under the package.
+
 Deleting an app also deletes the tables it collected, so you can later create an app with the same
 name and start fresh. If a table cannot be removed because it is in a data package, it stays until
 you remove it from the package.
+
+## Query speed
+
+When an app runs the same query again for the same reader while the data it reads is
+unchanged, {{ brand }} reuses the earlier result, and identical queries that arrive at
+the same time share one run. A reused result is never shown to a different reader, and
+it is dropped as soon as a table the query reads changes. Queries over tables that
+live at the source (live queries) are not reused, only shared while running. An admin sets
+how long a result is kept in [Server config](/admin/server-config) under Data apps
+(`query_cache_seconds`, default 60 seconds, 0 turns it off). A change to a reader's access
+can take that long to apply to a result that was already reused. Queries from the CLI and
+from chat are not affected.
 
 ## Storing files: images and documents
 

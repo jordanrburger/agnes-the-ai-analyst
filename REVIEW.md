@@ -6,7 +6,7 @@ every pull request) and for humans. The project conventions live in
 [`CONTRIBUTING.md`](CONTRIBUTING.md); this file names the rules a review must
 check on every diff and what counts as a violation.
 
-Report every violation in sections 1-6 below as a **bug**, with the `file:line`
+Report every violation in sections 1-6 and 8 below as a **bug**, with the `file:line`
 of the added line. Each one blocks the merge. Section 7 is advice: post it as a
 suggestion, never as a bug. Judge only lines the pull request adds or
 changes — never flag code the diff does not touch.
@@ -271,3 +271,35 @@ test; a test updated because the expected outcome of its use case changed on
 purpose; basic coverage of a new feature; a new case in an existing contract
 or parametrized test that fits an exception; a `tests/remote` test for a confirmed RC finding; a detector test
 for `scripts/verify_syncmap.py`.
+
+## 8. Container images come from our private registries
+
+**Rule.** Every image a component, instance, CI job, test harness or
+development environment pulls comes from `agnes-upstream`, `agnes-releases` or
+another private Keboola Artifact Registry repository, and a bumped version
+becomes available there without a person copying it (preferred: the
+keboola/agnes-fleet release and platform manifests). A public image is allowed
+only on a branch before the merge; a manual copy needs the approval of the
+person the author works for.
+Full text: [`CONTRIBUTING.md` → "Container images come from our private registries"](CONTRIBUTING.md#container-images-come-from-our-private-registries),
+details: [`docs/container-images.md`](docs/container-images.md).
+
+**Flag** an added or changed line that:
+
+- references an image on a public registry — `ghcr.io/...`, a bare Docker Hub
+  name (`postgres:16-alpine`, `redis:7-alpine`) or `docker.io/...`, `gcr.io/...`,
+  `quay.io/...`, a public ACR — in a compose file, a Terraform variable
+  default, a startup or host script, a `FROM` line, a workflow, or code that
+  pulls an image at runtime, including as a `${VAR:-default}` fallback;
+- adds or bumps a private image reference without the pull request
+  description naming the mechanism that makes that version available in the
+  registry (a fleet manifest, the app build, or a copy workflow with a check);
+- relies on a manual copy without the approval recorded in the pull request
+  description and a row in the register in `docs/container-images.md`.
+
+**Do not flag:**
+
+- documentation that tells an on-prem customer how to point the image
+  overrides at their own registry;
+- a reference listed in `docs/container-images.md` → *References that still
+  break the rule* that the diff does not touch.

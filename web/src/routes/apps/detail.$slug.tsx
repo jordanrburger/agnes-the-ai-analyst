@@ -48,7 +48,7 @@ function DataAppDetailRoute() {
     queryKey: READINESS_QUERY_KEY(slug),
     queryFn: () => client.readiness(slug),
     enabled: deploying,
-    refetchInterval: deploying ? 4000 : false,
+    refetchInterval: 4000,
   })
 
   useEffect(() => {

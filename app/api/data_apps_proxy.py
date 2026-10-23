@@ -49,6 +49,7 @@ import asyncio
 import logging
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
+from typing import Any
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket
@@ -72,10 +73,10 @@ from app.api.data_apps import (
     same_origin_serving_allowed,
     try_acquire_op_lease,
 )
-from app.auth.data_app_viewer import VIEWER_HEADER_PREFIX, build_viewer_headers, viewer_via
-from app.auth.dependencies import _get_db, get_current_user
+from app.auth.data_app_viewer import VIEWER_HEADER_PREFIX, build_viewer_headers, viewer_credential_claims, viewer_via
+from app.auth.dependencies import _get_db, get_current_user, request_credential_token
 from app.auth.jwt import verify_token
-from app.auth.pat_resolver import DATA_APP_PREVIEW_SCOPE_PREFIX, resolve_token_to_user, revocable_lineage
+from app.auth.pat_resolver import DATA_APP_PREVIEW_SCOPE_PREFIX, resolve_token_to_user
 from app.auth.rate_limit import limiter as _rate_limiter
 from app.auth.session_binding import request_chat_session_id
 from app.coordination.base import CoordinationUnavailable
@@ -231,9 +232,7 @@ def _get_row_or_404(slug: str) -> dict:
     return row
 
 
-def _resolve_proxy_caller(
-    request: Request, slug: str, conn: object | None
-) -> tuple[dict | None, bool, tuple[str, ...]]:
+def _resolve_proxy_caller(request: Request, slug: str, conn: object | None) -> tuple[dict | None, bool, dict[str, Any]]:
     """Resolve who's allowed to view ``/apps/<slug>/...``.
 
     A ``data-app-preview:<slug>`` scoped
@@ -288,13 +287,14 @@ def _resolve_proxy_caller(
             continue
         user, _reason = resolve_token_to_user(conn, token, request, allow_data_app_preview_scope=True)
         if user:
-            return user, True, revocable_lineage(payload)
+            return user, True, viewer_credential_claims(payload, token)
 
     try:
         user = get_current_user(request=request, authorization=auth_header, conn=conn)
-        return user, False, revocable_lineage(getattr(request.state, "token_payload", None) or {})
     except HTTPException:
-        return None, False, ()
+        return None, False, {}
+    authenticated_payload = getattr(request.state, "token_payload", None) or {}
+    return user, False, viewer_credential_claims(authenticated_payload, request_credential_token(request))
 
 
 def _touch(app_row: dict) -> None:
@@ -905,7 +905,7 @@ async def proxy_app(slug: str, path: str, request: Request, conn=Depends(_get_db
     # (get_current_user + resolve_token_to_user), which would otherwise
     # serialize every proxied request behind one blocking lookup (503s under
     # load on Postgres) — same run_in_threadpool discipline as the runner calls.
-    user, via_preview, lineage = await run_in_threadpool(_resolve_proxy_caller, request, slug, conn)
+    user, via_preview, credential_claims = await run_in_threadpool(_resolve_proxy_caller, request, slug, conn)
     if user is None:
         raise HTTPException(status_code=401, detail=MISSING_AUTH_HEADER_DETAIL)
     if not via_preview and not _can_view(user, row):
@@ -938,7 +938,7 @@ async def proxy_app(slug: str, path: str, request: Request, conn=Depends(_get_db
             user,
             viewer_via(user, via_preview),
             request_chat_session_id(request, user),
-            lineage,
+            credential_claims,
         )
         try:
             response = await _proxy(request, slug, path, viewer_headers)
@@ -1015,7 +1015,7 @@ async def proxy_app(slug: str, path: str, request: Request, conn=Depends(_get_db
     return _not_running_response(slug, state, accepts_json)
 
 
-def _ws_resolve_caller(websocket: WebSocket, slug: str) -> tuple[dict | None, bool, tuple[str, ...]]:
+def _ws_resolve_caller(websocket: WebSocket, slug: str) -> tuple[dict | None, bool, dict[str, Any]]:
     """Resolve the caller for a WS handshake through the exact same
     resolution as the HTTP proxy (:func:`_resolve_proxy_caller`) — preview
     token first with the same slug-scoping, then the normal
@@ -1045,7 +1045,7 @@ async def proxy_ws(websocket: WebSocket, slug: str, path: str):
         await websocket.close(code=4404, reason="data_apps_disabled")
         return
 
-    user, via_preview, lineage = _ws_resolve_caller(websocket, slug)
+    user, via_preview, credential_claims = _ws_resolve_caller(websocket, slug)
     if user is None:
         await websocket.close(code=4403, reason="forbidden")
         return
@@ -1086,7 +1086,7 @@ async def proxy_ws(websocket: WebSocket, slug: str, path: str):
             user,
             viewer_via(user, via_preview),
             request_chat_session_id(websocket, user),
-            lineage,
+            credential_claims,
         )
     except SourceAccessRefusal as refusal:
         await websocket.close(code=4403, reason=refusal.reason)

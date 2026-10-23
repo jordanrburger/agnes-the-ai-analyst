@@ -4,6 +4,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { DialogShell } from '../../patterns/DialogShell'
+import { InfoTip } from '../../patterns/IconButton'
 import { toast } from '../../patterns/toast'
 import { dataAppDetailApi } from './api'
 import { DETAIL_QUERY_KEY } from './keys'
@@ -46,7 +47,7 @@ export function DescriptionDialog({
     <DialogShell
       open={open}
       title="Edit description"
-      body="A short summary of what the app is for. People and agents search it to find the app."
+      body="A short summary of what the app is for. People and agents search it to find the app. You can format it with Markdown."
       initialFocusId="app-description-text"
       error={save.isError ? humanError(save.error) : undefined}
       onDismiss={onClose}
@@ -67,7 +68,14 @@ export function DescriptionDialog({
       }
     >
       <FormGroup>
-        <Label htmlFor="app-description-text">Description</Label>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <Label htmlFor="app-description-text">Description (Markdown)</Label>
+          <InfoTip label="How Markdown works here">
+            Write plain text or Markdown: **bold**, *italic*, [a link](https://example.com), and
+            lists with - . Headings show as bold text, images are not shown, and the app list shows
+            the text without formatting.
+          </InfoTip>
+        </div>
         <Textarea
           id="app-description-text"
           value={text}
