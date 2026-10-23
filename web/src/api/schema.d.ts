@@ -23751,10 +23751,6 @@ export interface paths {
          * Preview Metric Approval
          * @description Prefill an approval contract from the metric row so the approver can review and edit it.
          *
-         *     With ``draft=true`` the time column, predicates, dimensions and grains are taken
-         *     from the query instead of the metric row, so the preview validates the draft the
-         *     approver is editing.
-         *
          *     ``definition_hash`` is the hash of the prefilled contract; ``metric_definition_hash``
          *     covers the metric row alone and is accepted as ``expected_definition_hash`` when the
          *     contract is edited before approving. Prefilled predicates come from the metric's
@@ -23762,7 +23758,14 @@ export interface paths {
          */
         get: operations["preview_metric_approval_api_metric_approvals__metric_id__preview_get"];
         put?: never;
-        post?: never;
+        /**
+         * Preview Metric Approval Draft
+         * @description Validate the contract draft being edited (time column, conversion, predicates, dimensions, grains) against the metric.
+         *
+         *     Same response as the GET preview, but the draft in the body replaces the
+         *     metric row's values. Nothing is saved.
+         */
+        post: operations["preview_metric_approval_draft_api_metric_approvals__metric_id__preview_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -56316,6 +56319,22 @@ export interface components {
             ok: boolean;
             /** Type */
             type: string;
+        };
+        /** PreviewDraft */
+        PreviewDraft: {
+            /** Dimensions */
+            dimensions?: string[];
+            /** Grains */
+            grains?: string[];
+            /** Required Predicates */
+            required_predicates?: string[];
+            /**
+             * Time Column
+             * @default
+             */
+            time_column: string;
+            /** Time Column Cast */
+            time_column_cast?: ("DATE" | "TIMESTAMP") | null;
         };
         /**
          * PreviewFieldIssue
@@ -116113,11 +116132,6 @@ export interface operations {
         parameters: {
             query?: {
                 time_column_cast?: string | null;
-                draft?: boolean;
-                time_column?: string;
-                required_predicates?: string[];
-                dimensions?: string[];
-                grains?: string[];
             };
             header?: {
                 authorization?: string | null;
@@ -116128,6 +116142,57 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalPreview"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_metric_approval_draft_api_metric_approvals__metric_id__preview_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                metric_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreviewDraft"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

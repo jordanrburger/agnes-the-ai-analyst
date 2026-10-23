@@ -145,7 +145,7 @@ export function ApprovalEditor({
     let current = true
     const timer = setTimeout(() => {
       client
-        .preview(metric.id, JSON.parse(timeCheckKey) as ContractFields)
+        .previewDraft(metric.id, JSON.parse(timeCheckKey) as ContractFields)
         .then((fresh) => {
           if (!current) return
           setDraftFindings(fresh.findings)

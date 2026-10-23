@@ -253,10 +253,9 @@ def test_preview_validates_the_draft_time_column_not_the_metric_row(approvals_en
     row_preview = client.get(f"/api/metric-approvals/{METRIC_ID}/preview", headers=_h(admin_token)).json()
     assert row_preview["eligible"] is False
 
-    draft_preview = client.get(
+    draft_preview = client.post(
         f"/api/metric-approvals/{METRIC_ID}/preview",
-        params={
-            "draft": "true",
+        json={
             "time_column": "billed_on",
             "time_column_cast": "DATE",
             "required_predicates": ["status = 'active'"],

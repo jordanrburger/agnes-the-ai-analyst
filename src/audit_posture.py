@@ -2061,6 +2061,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/metrics": "exempt:ui_support",
     "GET /api/metrics/{metric_id:path}": "exempt:ui_support",
     "GET /api/metric-approvals/{metric_id:path}/preview": "exempt:ui_support",
+    "POST /api/metric-approvals/{metric_id:path}/preview": "exempt:ui_support",
     "GET /api/certification-requests/suggestions": "exempt:ui_support",
     "GET /api/certification-requests/prefill": "exempt:ui_support",
     "GET /api/admin/certification-requests": "exempt:ui_support",
