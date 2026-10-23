@@ -3979,12 +3979,13 @@ _LEGACY_ROLE_TO_CORE_KEY = {
 SYSTEM_ADMIN_GROUP = "Admin"
 SYSTEM_EVERYONE_GROUP = "Everyone"
 SYSTEM_SUPER_ADMIN_GROUP = "Super Admin"
+SYSTEM_ADMIN_GROUP_DESCRIPTION = "System: full access to all data and admin actions"
 
 # Seed copy for the two hardcoded system groups. Names are referenced from
 # app.auth.access (admin short-circuit) and the OAuth callback (default
 # Everyone membership for new users); changing them is a breaking change.
 _SYSTEM_GROUPS_SEED = [
-    (SYSTEM_ADMIN_GROUP, "System: full access to all data and admin actions"),
+    (SYSTEM_ADMIN_GROUP, SYSTEM_ADMIN_GROUP_DESCRIPTION),
     (SYSTEM_EVERYONE_GROUP, "System: default group every user is implicitly a member of"),
 ]
 

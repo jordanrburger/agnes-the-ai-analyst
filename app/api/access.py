@@ -32,6 +32,7 @@ from app.auth.super_admin import (
     SUPER_ADMIN_MEMBERSHIP_SOURCE,
     SuperAdminGroupUnavailable,
     add_super_admin_member,
+    group_display_description,
     group_display_name,
     guard_membership_change,
     guard_protected_group,
@@ -47,6 +48,7 @@ from app.auth.super_admin import (
     protected_group_ids,
     remove_super_admin_member,
     require_super_admin,
+    super_admin_count,
     super_admin_status,
 )
 from app.resource_types import ResourceType, list_resource_types
@@ -468,7 +470,7 @@ def access_overview(
                 "name": g["name"],
                 "display_name": _display_name(g),
                 "super_admin_only": g["id"] in locked_ids,
-                "description": g.get("description"),
+                "description": group_display_description(g),
                 "is_system": bool(g.get("is_system", False)),
                 "created_by": g.get("created_by"),
                 # Same origin / google-management surface as `/api/admin/groups`
@@ -483,7 +485,7 @@ def access_overview(
                 # came into being. Same `str()` projection as the single-group
                 # payload below, so both spell a timestamp the same way.
                 "created_at": str(g["created_at"]) if g.get("created_at") else None,
-                "member_count": members_repo.count_members(g["id"]),
+                "member_count": _member_count(g, members_repo),
                 "grant_count": grants_repo.count_for_group(g["id"]),
                 # Who is actually in the group, so the UI can report the reach
                 # of a bundle held by SEVERAL groups as a distinct union
@@ -905,6 +907,12 @@ def _display_name(g: dict) -> str:
     return google_group_display_name(g["name"], _derive_origin(g))
 
 
+def _member_count(g: dict, members_repo) -> int:
+    if is_super_admin_group(g):
+        return super_admin_count()
+    return members_repo.count_members(g["id"])
+
+
 def _hidden_from_viewer(g: dict, viewer_super: bool) -> bool:
     return not viewer_super and is_super_admin_group(g)
 
@@ -924,12 +932,12 @@ def _group_to_response(
     return GroupResponse(
         id=g["id"],
         name=g["name"],
-        description=g.get("description"),
+        description=group_display_description(g),
         is_system=bool(g.get("is_system", False)),
         origin=_derive_origin(g),
         created_at=str(g["created_at"]) if g.get("created_at") else None,
         created_by=g.get("created_by"),
-        member_count=members_repo.count_members(g["id"]),
+        member_count=_member_count(g, members_repo),
         grant_count=grants_repo.count_for_group(g["id"]),
         is_google_managed=_is_google_managed(g),
         mapped_email=_mapped_email(g),

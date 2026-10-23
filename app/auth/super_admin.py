@@ -10,7 +10,7 @@ from app.auth.access import has_explicit_grant, is_user_admin, require_admin
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.session_principal import PRINCIPAL_TYPES
 from app.resource_types import ResourceType
-from src.db import SYSTEM_ADMIN_GROUP, SYSTEM_SUPER_ADMIN_GROUP
+from src.db import SYSTEM_ADMIN_GROUP, SYSTEM_ADMIN_GROUP_DESCRIPTION, SYSTEM_SUPER_ADMIN_GROUP
 from src.repositories import use_pg
 
 logger = logging.getLogger(__name__)
@@ -27,6 +27,10 @@ _PROTECTED_GROUP_NAMES = frozenset(name.casefold() for name in (SYSTEM_ADMIN_GRO
 _MODE_ON_GROUP_LABELS = {SYSTEM_ADMIN_GROUP: "Content admin", SYSTEM_SUPER_ADMIN_GROUP: "Super admin"}
 SUPER_ADMIN_MEMBERSHIP_SOURCE = "super_admin"
 SUPER_ADMIN_GROUP_DESCRIPTION = "System: super admins"
+CONTENT_ADMIN_GROUP_DESCRIPTION = (
+    "System: admin actions and all data; transcripts and the audit log need a right from a super admin, "
+    "and server configuration is read-only"
+)
 _SUPER_ADMIN_MEMBERSHIP_SOURCES = frozenset({SUPER_ADMIN_MEMBERSHIP_SOURCE, "system_seed", "cli_break_glass"})
 _refusals_logged: set[str] = set()
 
@@ -194,6 +198,18 @@ def group_display_name(group: dict) -> str:
     return name
 
 
+def group_display_description(group: dict) -> str | None:
+    description = group.get("description")
+    if (
+        group.get("is_system")
+        and group.get("name") == SYSTEM_ADMIN_GROUP
+        and description == SYSTEM_ADMIN_GROUP_DESCRIPTION
+        and super_admin_mode()
+    ):
+        return CONTENT_ADMIN_GROUP_DESCRIPTION
+    return description
+
+
 def _is_restricted(user: Any) -> bool:
     return isinstance(user, PRINCIPAL_TYPES) or not isinstance(user, dict) or bool(user.get("admin_gate_closed"))
 
@@ -346,6 +362,11 @@ def list_super_admin_members() -> list[dict]:
 
     rows = user_group_members_repo().list_members_for_group(group["id"])
     return [row for row in rows if row.get("source") in _SUPER_ADMIN_MEMBERSHIP_SOURCES]
+
+
+def super_admin_count() -> int:
+    members = {str(row["email"]).strip().lower() for row in list_super_admin_members()}
+    return len(members | listed_super_admin_emails())
 
 
 def add_super_admin_member(user_id: str, source: str, added_by: str | None) -> bool:

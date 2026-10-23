@@ -4225,6 +4225,16 @@ def create_app() -> FastAPI:
         "broken",
     )
 
+    _RIGHT_REFUSAL_COPY: dict[str, str] = {
+        "transcript_access_required": (
+            "It needs Transcript access, which only a super admin grants. Ask one of them if your work needs it."
+        ),
+        "audit_log_access_required": (
+            "It needs Audit log access, which only a super admin grants. Ask one of them if your work needs it."
+        ),
+        "super_admin_required": "Only a super admin can open or change this.",
+    }
+
     def _wants_html(request) -> bool:
         """True when the client looks like a browser (non-API path, explicit html).
 
@@ -4295,6 +4305,8 @@ def create_app() -> FastAPI:
         from app.web.router import templates as _web_templates
 
         title, explain, tone = _ERROR_COPY.get(code, _ERROR_COPY_FALLBACK)
+        if code == 403 and isinstance(message, str) and message in _RIGHT_REFUSAL_COPY:
+            explain = _RIGHT_REFUSAL_COPY[message]
         user = await _resolve_error_user(request)
         # A non-admin opening an admin entity URL (a teammate copied their
         # own address bar) used to dead-end on a generic 403 — but the
