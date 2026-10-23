@@ -137,7 +137,13 @@ function Summary({ ctx }: { ctx: DetailsContext }) {
   return (
     <SidePanelSection
       title="Summary"
-      description={ctx.head ? `v${ctx.head}` : undefined}
+      description={
+        !editing && !a.head_summary && !(a.head_keywords?.length ?? 0)
+          ? 'No summary yet. One or two sentences help the list and search describe it.'
+          : ctx.head
+            ? `v${ctx.head}`
+            : undefined
+      }
       end={
         canEdit && !editing ? (
           <Button variant="secondary" size="small" onClick={() => setEditing(true)}>
@@ -189,16 +195,11 @@ function Summary({ ctx }: { ctx: DetailsContext }) {
             </Button>
           </div>
         </div>
-      ) : (
+      ) : a.head_summary || (a.head_keywords?.length ?? 0) > 0 ? (
         <div className="tw:flex tw:flex-col tw:gap-2">
-          {a.head_summary ? (
+          {a.head_summary && (
             <ProseInline
               source={`${a.head_summary}${a.head_summary_source === 'llm' ? ' *(written by the assistant)*' : ''}`}
-            />
-          ) : (
-            <StateView
-              state="empty"
-              message="No summary yet. One or two sentences help the list and search describe it."
             />
           )}
           {(a.head_keywords?.length ?? 0) > 0 && (
@@ -211,7 +212,7 @@ function Summary({ ctx }: { ctx: DetailsContext }) {
             </div>
           )}
         </div>
-      )}
+      ) : null}
     </SidePanelSection>
   )
 }
@@ -287,6 +288,11 @@ function Related({ ctx }: { ctx: DetailsContext }) {
   return (
     <SidePanelSection
       title="Related"
+      description={
+        links.isSuccess && groups.every((g) => g.rows.length === 0)
+          ? 'Nothing linked to or from it yet.'
+          : undefined
+      }
       end={
         canChange ? (
           <Button variant="secondary" size="small" onClick={() => setPicking(true)}>
@@ -299,9 +305,7 @@ function Related({ ctx }: { ctx: DetailsContext }) {
         <StateView state="loading" message="Loading links…" />
       ) : links.isError ? (
         <StateView state="failed" message="Could not load the links." />
-      ) : groups.every((g) => g.rows.length === 0) ? (
-        <StateView state="empty" message="Nothing linked to or from it yet." />
-      ) : (
+      ) : groups.every((g) => g.rows.length === 0) ? null : (
         <div className="tw:flex tw:flex-col tw:gap-3">
           {groups
             .filter((g) => g.rows.length > 0)
