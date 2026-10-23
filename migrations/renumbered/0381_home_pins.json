@@ -1,0 +1,8 @@
+{
+  "apply": [
+    "0379_agnes_ops_views",
+    "0380_knowledge_repository_index",
+    "0381_user_comment_emails"
+  ],
+  "stamp": "0386_home_pins"
+}

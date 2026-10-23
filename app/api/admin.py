@@ -1211,12 +1211,19 @@ _ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset(
         "max_result_bytes",
         "action_approval_ttl_seconds",
         "action_call_max_bytes",
+        "max_working_copies_per_user",
+        "max_working_copy_bytes",
     }
 )
 
 _ARTIFACTS_ACTION_LIMIT_RANGES: dict[str, tuple[int, int]] = {
     "action_approval_ttl_seconds": (30, 3600),
     "action_call_max_bytes": (1024, 262144),
+}
+
+_ARTIFACTS_WORKING_COPY_LIMIT_RANGES: dict[str, tuple[int, int]] = {
+    "max_working_copies_per_user": (1, 10000),
+    "max_working_copy_bytes": (1024, 104857600),
 }
 
 _ARTIFACTS_VIEWER_QUERY_CONCURRENCY_RANGES: dict[str, tuple[int, int]] = {
@@ -1489,6 +1496,7 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
         for field, (low, high) in {
             **_ARTIFACTS_VIEWER_QUERY_CONCURRENCY_RANGES,
             **_ARTIFACTS_ACTION_LIMIT_RANGES,
+            **_ARTIFACTS_WORKING_COPY_LIMIT_RANGES,
         }.items():
             value = limits.get(field)
             if value is not None and (
@@ -3093,6 +3101,8 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "artifacts.limits.max_filtered_* caps on reader-filtered runs, "
         "artifacts.limits.viewer_results_per_query, artifacts.limits.max_rows_per_query "
         "and artifacts.limits.max_result_bytes (live-data query caps) and "
+        "artifacts.limits.max_working_copies_per_user and artifacts.limits.max_working_copy_bytes "
+        "(web editor working-copy caps) and "
         "artifacts.reports.* (the recommended report design and content system); the artifacts switch "
         "stays locked, artifacts.limits.viewer_query_concurrency_* (parallel reader-refresh queries) are "
         "editable too, and _validate_artifacts_section refuses everything else"
@@ -3153,6 +3163,8 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("limits", "viewer_results_per_query"),
         ("limits", "max_rows_per_query"),
         ("limits", "max_result_bytes"),
+        ("limits", "max_working_copies_per_user"),
+        ("limits", "max_working_copy_bytes"),
         ("reports", "recommended_design_system"),
         ("reports", "recommended_content_system"),
         ("follows", "max_per_user"),
@@ -5083,6 +5095,22 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "Recent per-reader results of each query that stay inspectable by id (1 to 50). Read per call."
                     ),
                 },
+                "max_working_copies_per_user": {
+                    "kind": "int",
+                    "default": 100,
+                    "hint": (
+                        "Most web-editor working copies one person may hold at once (1 to 10000). A person at the "
+                        "cap deletes one before starting another. Read per call."
+                    ),
+                },
+                "max_working_copy_bytes": {
+                    "kind": "int",
+                    "default": 31457280,
+                    "hint": (
+                        "Largest Markdown text of one working copy, in bytes (1024 to 104857600). A save over it "
+                        "is refused; the built page is still held to max_html_bytes. Read per call."
+                    ),
+                },
                 "max_rows_per_query": {
                     "kind": "int",
                     "default": 5000,
@@ -6319,6 +6347,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "GET /api/v1/agents/{id}/panel answers 404 agent_panel_disabled. Read on every request."
             ),
         },
+        "agent_glass_avatars_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "agent_glass_avatars_enabled", False),
+            "hint": (
+                "Glass-bot avatars for named agents: a body colour and shape that identify the agent, "
+                "picked so an owner's agents are easy to tell apart. "
+                "Owners can change the look or ask Agnes to choose again. OFF by default. "
+                "OFF: the avatar routes answer 404 and agents keep today's single-colour avatar. Choices "
+                "are stored only on a Postgres-backed instance. Read on every request."
+            ),
+        },
         "chat_channels_enabled": {
             "kind": "bool",
             "default": _flag_default("features", "chat_channels_enabled", False),
@@ -6582,6 +6621,25 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "results reach the model unchanged. Takes effect on the next tool call."
             ),
         },
+        "home_dashboard_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "home_dashboard_enabled", False),
+            "hint": (
+                "The Home page at /dashboard: what needs you, your agents' results, "
+                "recent chats and a calendar card, with a Home item in the rail. "
+                "OFF by default: /dashboard redirects to Chat (or the Library "
+                "without a chat grant). Hides UI only."
+            ),
+        },
+        "library_knowledge_map": {
+            "kind": "bool",
+            "default": _flag_default("features", "library_knowledge_map", False),
+            "hint": (
+                "A 'What Agnes knows' map of the Knowledge Graph at the top of the "
+                "Library, with a panel per entity and the documents behind it. Needs "
+                "the graph on. OFF by default. Hides UI only."
+            ),
+        },
         "new_look": {
             "kind": "select",
             "options": ["off", "preview", "on"],
@@ -6598,6 +6656,23 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Apps listed inside Artifacts with Kind and Hosting filters; /apps opens that list "
                 "and the Apps sidebar row hides. OFF by default: Apps keeps its own page."
+            ),
+        },
+        "plugins_destination_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "plugins_destination_enabled", False),
+            "hint": (
+                "A Plugins page for skills, plugins and connections, with the Library keeping data "
+                "and knowledge. OFF by default: the Library keeps all of them and /plugins is not "
+                "reachable."
+            ),
+        },
+        "agents_inbox_next_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "agents_inbox_next_enabled", False),
+            "hint": (
+                "Inbox items resolved in place with Undo and keyboard keys, a Today digest of agent "
+                "runs, and one-click fixes on failed runs. OFF by default."
             ),
         },
         "agent_artifact_reach": {
@@ -18477,6 +18552,13 @@ async def admin_override_store_submission(
             # Re-read after promotion so attribution picks up the
             # new version's name/type if a rename was bundled in.
             entity_row = ents_repo.get(entity_id) or entity_row
+    if target_version_no == 1:
+        from app.api.store import add_for_author
+
+        try:
+            add_for_author(entity_id)
+        except Exception:
+            logger.exception("admin override: could not add %s for its author", entity_id)
 
     # v46: attribution lookup is live — the next UsageProcessor tick
     # preloads the newly-approved entity by name.
@@ -18689,6 +18771,13 @@ def _rescan_under_claim(
         entity_row = ents.get(entity_id) or {}
         if target_n is not None and target_n > int(entity_row.get("version_no") or 0):
             promote_to_version(entity_id, target_n, ents)
+        if target_n == 1:
+            from app.api.store import add_for_author
+
+            try:
+                add_for_author(entity_id)
+            except Exception:
+                logger.exception("admin rescan: could not add %s for its author", entity_id)
         # v46: attribution lookup is live — no explicit refresh needed.
     audit_repo().log(
         user_id=user["id"],

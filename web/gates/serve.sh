@@ -334,7 +334,8 @@ reset_data() {
     exit 1
   fi
   rm -rf "$DATA"
-  mkdir -p "$DATA"
+  mkdir -p "$DATA/state"
+  printf 'features:\n  plugins_destination_enabled: true\n' >"$DATA/state/instance.yaml"
   echo "$PORT" >"$DATA/$DATA_MARKER"
 }
 

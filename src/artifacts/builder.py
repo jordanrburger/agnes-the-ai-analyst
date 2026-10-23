@@ -374,13 +374,26 @@ def _render_markdown_body(md_text: str) -> str:
     return make_markdown().render(md_text)
 
 
+_SLIDES_FRONT_MATTER_MAX_CHARS = 4096
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _has_anchor_or_alias(block: str) -> bool:
+    for token in yaml.scan(block, Loader=yaml.SafeLoader):
+        if isinstance(token, (yaml.AnchorToken, yaml.AliasToken)):
+            return True
+    return False
+
+
 def slides_mode(md_text: str) -> bool:
     block = _front_matter_block(md_text)
-    if block is None:
+    if block is None or len(block) > _SLIDES_FRONT_MATTER_MAX_CHARS:
         return False
     try:
-        data = yaml.safe_load(block)
-    except yaml.YAMLError:
+        if _has_anchor_or_alias(block):
+            return False
+        data = yaml.load(block, Loader=_YAML_LOADER)
+    except (yaml.YAMLError, RecursionError):
         return False
     if not isinstance(data, dict):
         return False

@@ -57,6 +57,7 @@ from app.chat.agent_conversations import conversations_enabled
 from app.instance_config import (
     feature_enabled_with_legacy,
     get_agent_profiles_enabled,
+    get_agents_inbox_next_enabled,
     get_agnes_features_enabled,
     get_artifacts_apps_merged_enabled,
     get_contribute_skill_enabled,
@@ -70,6 +71,7 @@ from app.instance_config import (
     get_mcp_connector_ui_enabled,
     get_metric_governance_enabled,
     get_news_enabled,
+    get_plugins_destination_enabled,
     get_privacy_policy_url,
     get_store_moderation_enabled,
     get_studio_enabled,
@@ -286,6 +288,47 @@ def _connections_when_named(request: Request) -> str | None:
     return "/settings/connections" + (f"?{urlencode(params)}" if params else "")
 
 
+_PLUGIN_TABS: Final = {"skill": "skills", "plugin": "plugins", "mcp_source": "connections"}
+_CARRIED_PARAMS: Final = ("sel", "new", "q", *_CONNECT_RESULT_PARAMS)
+
+
+def _store_entity_type(entity_id: str) -> str:
+    try:
+        from src.repositories import store_entities_repo
+
+        entity = store_entities_repo().get(entity_id)
+    except Exception:
+        log.debug("could not resolve /library?new=%s to a store entity", entity_id, exc_info=True)
+        return ""
+    return str((entity or {}).get("type") or "")
+
+
+def _moved_out_of_library(request: Request) -> str | None:
+    query = request.query_params
+    view = query.get("view") or ""
+    section = query.get("section") or ""
+    selected_kind = (query.get("sel") or "").split(":", 1)[0]
+    if view == "apps" or section == "data_app" or selected_kind == "data_app":
+        return "/apps"
+    params: dict[str, str] = {}
+    if view in _PLUGIN_TABS.values():
+        params["view"] = view
+    elif section in _PLUGIN_TABS:
+        params["view"] = _PLUGIN_TABS[section]
+    elif selected_kind in _PLUGIN_TABS:
+        params["view"] = _PLUGIN_TABS[selected_kind]
+    elif query.get("scope") == "available":
+        params["view"], params["avail"] = "skills", "Not added"
+    elif query.get("scope") == "mine" or query.get("stack") == "in_stack" or view in ("agents", "capabilities"):
+        params["view"], params["avail"] = "skills", "Added,Always on"
+    elif query.get("new") and (kind := _store_entity_type(query["new"])) in ("skill", "plugin"):
+        params["view"] = _PLUGIN_TABS[kind]
+    else:
+        return None
+    params.update({key: query[key] for key in _CARRIED_PARAMS if query.get(key)})
+    return "/plugins?" + urlencode(params)
+
+
 def _library_named_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
     from app.instance_config import get_named_browse_destinations_enabled
     from app.web.router import _agent_template_redirect, _library_redirect_when_named
@@ -294,12 +337,36 @@ def _library_named_redirect(request: Request, _user: dict[str, Any] | None) -> s
     if template is not None:
         return template.headers["location"]
     if not get_named_browse_destinations_enabled():
-        return None
+        return _moved_out_of_library(request) if get_plugins_destination_enabled() else None
     connections = _connections_when_named(request)
     if connections is not None:
         return connections
     redirect = _library_redirect_when_named(request)
     return redirect.headers["location"] if redirect is not None else None
+
+
+def _plugins_in_library(request: Request) -> str:
+    query = request.query_params
+    view = {"skills": "skills", "plugins": "skills", "connections": "connections"}.get(query.get("view") or "")
+    params = {"view": view} if view else {}
+    params.update({key: query[key] for key in ("sel", "q") if query.get(key)})
+    return "/library" + (f"?{urlencode(params)}" if params else "")
+
+
+def _plugins_named_redirect(request: Request, _user: dict[str, Any] | None) -> str | None:
+    from app.instance_config import get_named_browse_destinations_enabled
+
+    if not get_named_browse_destinations_enabled():
+        return None if get_plugins_destination_enabled() else _plugins_in_library(request)
+    query = request.query_params
+    selected = query.get("sel") or ""
+    if selected.startswith("mcp_source:") or query.get("view") == "connections":
+        params: dict[str, str] = {}
+        if selected.startswith("mcp_source:"):
+            params["source"] = selected.removeprefix("mcp_source:")
+        params.update({key: query[key] for key in _CONNECT_RESULT_PARAMS if query.get(key)})
+        return "/settings/connections" + (f"?{urlencode(params)}" if params else "")
+    return "/marketplace"
 
 
 def _named_destination_redirect(library_band: str) -> Callable[[Request, dict[str, Any] | None], str | None]:
@@ -364,6 +431,18 @@ def _password_setup_redirect(request: Request, _user: dict[str, Any] | None) -> 
     return None
 
 
+def _home_dashboard_redirect(request: Request, user: dict[str, Any] | None) -> str | None:
+    from app.auth.access import has_explicit_grant
+    from app.instance_config import get_home_dashboard_enabled
+    from app.resource_types import ResourceType
+
+    if get_home_dashboard_enabled() or not isinstance(user, dict):
+        return None
+    chat_cfg = getattr(request.app.state, "chat_config", None)
+    can_chat = bool(chat_cfg and chat_cfg.enabled and has_explicit_grant(user["id"], ResourceType.CHAT.value, "chat"))
+    return "/chat" if can_chat else "/library"
+
+
 def _instance_initialized_redirect(_request: Request, _user: dict[str, Any] | None) -> str | None:
     """`/login` once the instance is initialized — the setup wizard serves only an empty instance."""
     try:
@@ -423,6 +502,8 @@ REDIRECTS: dict[str, Callable[[Request, dict[str, Any] | None], str | None]] = {
     "agents_builder": _agents_builder_redirect,
     "chat_conversation": _chat_conversation_redirect,
     "library_named": _library_named_redirect,
+    "plugins_named": _plugins_named_redirect,
+    "home_dashboard": _home_dashboard_redirect,
     "data_packages_named": _named_destination_redirect("/library?section=data_package"),
     "memory_named": _named_destination_redirect("/library?section=memory_domain"),
     "semantic_layer_tabs": _semantic_layer_redirect,
@@ -1219,6 +1300,9 @@ ISLAND_ENTRIES: Final = frozenset(
         "src/islands/share-request-review/main.tsx",
         "src/islands/share-dialog/main.tsx",
         "src/islands/agent-avatar/main.ts",
+        "src/islands/thinking-orb/main.tsx",
+        "src/islands/ask-anywhere/main.ts",
+        "src/islands/chat-starters/main.ts",
         "src/islands/decision-panel/main.tsx",
         "src/islands/transcript-items/main.tsx",
         "src/islands/run-cards/main.tsx",
@@ -1404,6 +1488,12 @@ def build_bootstrap(
         "route": route.path,
         "routes": [_route_entry(r, siblings or {}) for r in routes],
     }
+    switches = {
+        "plugins_destination": get_plugins_destination_enabled(),
+        "agents_inbox_next": get_agents_inbox_next_enabled(),
+    }
+    if any(switches.values()):
+        bootstrap["switches"] = switches
     if off_page:
         bootstrap["feature_off"] = dict(off_page)
     if chat_return:
@@ -1412,6 +1502,8 @@ def build_bootstrap(
         bootstrap["settings"] = _settings_flags(request, user)
     if route.guard in ("artifacts", "artifact_web_editor", "chat"):
         bootstrap["artifacts"] = _artifact_settings()
+    if route.path == "/dashboard":
+        bootstrap["home"] = _home_features()
     if route.path == "/me/personal-agent" and conversations_enabled():
         bootstrap["agent_conversations"] = True
     if route.path == "/me/personal-agent" and _standing_instructions_enabled():
@@ -1432,6 +1524,16 @@ def build_bootstrap(
     if route.guard == "password_change" and uid is not None:
         bootstrap["password"] = {"has_password": has_password(str(uid))}
     return bootstrap
+
+
+def _home_features() -> dict[str, bool]:
+    def safe(check: Callable[[], bool]) -> bool:
+        try:
+            return bool(check())
+        except Exception:
+            return False
+
+    return {"artifacts": safe(_artifacts_available), "agents": safe(get_agent_profiles_enabled)}
 
 
 def _memory_review_roles(user: dict[str, Any]) -> dict[str, bool]:

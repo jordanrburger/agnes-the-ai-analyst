@@ -577,6 +577,7 @@ class LibraryPageResponse(BaseModel):
     connected: bool
     show_unverified_trust: bool
     entity_facets: list[LibraryPageEntityFacet]
+    knowledge_map: bool
     add_menu: LibraryPageAddMenu
     narrowed: bool
     lede: str
@@ -655,7 +656,11 @@ def _build_library_page(
     conn: duckdb.DuckDBPyConnection,
     named: LibraryDestinationKey | None = None,
 ) -> dict:
-    from app.instance_config import get_agent_profiles_enabled, get_named_browse_destinations_enabled
+    from app.instance_config import (
+        get_agent_profiles_enabled,
+        get_library_knowledge_map_enabled,
+        get_named_browse_destinations_enabled,
+    )
     from app.web.browse_destinations import DESTINATIONS, LIBRARY_NARROW
 
     if named is not None:
@@ -694,6 +699,7 @@ def _build_library_page(
         "connected": _has_connected_tools(user),
         "show_unverified_trust": show_unverified_trust(),
         "entity_facets": [{"key": key, "label": label} for _t, key, label in _entity_facet_spec()],
+        "knowledge_map": get_library_knowledge_map_enabled(),
         "add_menu": add_menu_flags(
             is_admin=page.auth.is_admin,
             destination=destination,

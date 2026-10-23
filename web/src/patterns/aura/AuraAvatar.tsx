@@ -1,8 +1,30 @@
-import { createElement, useEffect, useId, useRef, type CSSProperties, type ReactNode } from 'react'
+import {
+  createElement,
+  useEffect,
+  useId,
+  useRef,
+  useSyncExternalStore,
+  type CSSProperties,
+  type ReactNode,
+} from 'react'
 import { auraClass, auraVars, type AuraState } from './auraColors'
 import { avatarTree, type SvgNode } from './avatarSvg'
 import { followCursor } from './auraGaze'
+import {
+  GLASS_TONE,
+  glassEnabled,
+  hasLook,
+  lookFor,
+  refreshLooks,
+  looksVersion,
+  subscribeLooks,
+  type LookHint,
+} from '../glass/glassLooks'
+import { gelSupported } from '../gel/engine'
+import { GelCanvas } from '../gel/GelCanvas'
+import { GEL_COLOR, gelCalm, gelShapeIndex, gelStateFor } from '../gel/gelLook'
 import './aura.css'
+import '../gel/gel.css'
 
 export type { AuraState }
 
@@ -21,6 +43,7 @@ export function AuraAvatar({
   glow = false,
   flat = false,
   outline = false,
+  look: lookOverride,
 }: {
   seed: string
   size?: number
@@ -31,23 +54,47 @@ export function AuraAvatar({
   glow?: boolean
   flat?: boolean
   outline?: boolean
+  look?: LookHint | null
 }) {
   const uid = `av${useId().replace(/[^a-zA-Z0-9]/g, '')}`
-  const style = { ...auraVars(seed, size, agnes), width: size, height: size } as CSSProperties
+  useSyncExternalStore(subscribeLooks, looksVersion, looksVersion)
+  const look = !agnes && glassEnabled() && gelSupported() ? lookFor(seed, lookOverride) : null
+  const vars = auraVars(seed, size, agnes)
+  if (look) {
+    vars['--a-main'] = GLASS_TONE[look.colour].main
+    vars['--a-light'] = GLASS_TONE[look.colour].light
+  }
+  const style = { ...vars, width: size, height: size } as CSSProperties
   const ref = useRef<HTMLSpanElement>(null)
   useEffect(() => {
-    if (track && ref.current) return followCursor(ref.current)
-  }, [track])
+    if (track && !look && ref.current) return followCursor(ref.current)
+  }, [track, look])
+  const unknown = Boolean(look) && !lookOverride?.accessory && !hasLook(seed)
+  useEffect(() => {
+    if (unknown) void refreshLooks()
+  }, [unknown])
   return (
     <span
       ref={ref}
-      className={`${auraClass(state, size, { agnes, awake })}${track ? ' aura--hero' : ''}${glow ? ' aura--glow' : ''}${flat ? ' aura--flat' : ''}${outline ? ' aura--outline' : ''}`}
+      className={`${auraClass(state, size, { agnes, awake })}${look ? ' aura--gel' : ''}${track ? ' aura--hero' : ''}${glow ? ' aura--glow' : ''}${flat ? ' aura--flat' : ''}${outline ? ' aura--outline' : ''}`}
       style={style}
+      data-glass-look={look ? look.colour : undefined}
       aria-hidden
     >
-      <svg className="aura-svg" viewBox="0 0 100 100">
-        {draw(avatarTree(seed, uid, { agnes, state, size, outline }))}
-      </svg>
+      {look ? (
+        <GelCanvas
+          color={GEL_COLOR[look.colour][0]}
+          color2={GEL_COLOR[look.colour][1]}
+          shape={gelShapeIndex(look.shape)}
+          state={gelStateFor(state, { draft: outline })}
+          size={size}
+          calm={gelCalm(size, track || awake)}
+        />
+      ) : (
+        <svg className="aura-svg" viewBox="0 0 100 100">
+          {draw(avatarTree(seed, uid, { agnes, state, size, outline }))}
+        </svg>
+      )}
     </span>
   )
 }

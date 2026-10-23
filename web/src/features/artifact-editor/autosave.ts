@@ -11,7 +11,7 @@ export interface SaveStatus {
 export type FlushResult = 'saved' | 'offline' | 'failed' | 'conflict'
 
 export function digest(draft: Draft): string {
-  const text = JSON.stringify([draft.title, draft.mode, draft.markdown])
+  const text = JSON.stringify([draft.title, draft.markdown])
   let h1 = 0xdeadbeef
   let h2 = 0x41c6ce57
   for (let i = 0; i < text.length; i += 1) {
@@ -74,6 +74,12 @@ export class Autosaver {
     this.clearTimers()
     if (this.blocked) return 'conflict'
     return this.run()
+  }
+
+  markConflict(): void {
+    this.clearTimers()
+    this.blocked = true
+    this.options.onStatus({ state: 'conflict' })
   }
 
   resolve(revision: number, acknowledged?: string): void {
@@ -147,7 +153,8 @@ export class Autosaver {
       return 'offline'
     }
     this.lastResult = 'failed'
-    this.options.onStatus({ state: 'failed', message: readableError(error, 'Could not save') })
+    const message = readableError(error, 'Could not save')
+    this.options.onStatus({ state: 'failed', message })
     return 'failed'
   }
 }

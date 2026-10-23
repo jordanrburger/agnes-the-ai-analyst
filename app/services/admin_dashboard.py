@@ -165,6 +165,8 @@ def resolve_needs_fixing(*, force: bool = False) -> list[ResolvedSignal]:
 
 
 def needs_fixing_if_cached() -> list[ResolvedSignal] | None:
+    if _cache_value is None or (time.monotonic() - _cache_at) >= _ZONE_FIXING_TTL_SECONDS:
+        return None
     return _cache_value
 
 

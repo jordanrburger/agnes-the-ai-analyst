@@ -30,11 +30,11 @@ import {
   ModelsEmpty,
   JumpButtons,
   nothingFoundMessage,
-  TAB_LABELS,
   TERM_COLUMNS,
   TermDetail,
   TermsEmpty,
   modelCard,
+  useTabLabels,
 } from '../../features/semantic-layer/parts'
 import {
   LAYER_SORTS,
@@ -76,6 +76,7 @@ function SemanticLayerRoute() {
   const search = validateSearch(Route.useSearch())
   const navigate = Route.useNavigate()
   const { api, bootstrap } = Route.useRouteContext()
+  const tabLabels = useTabLabels()
   const client = useMemo(() => semanticLayerApi(api), [api])
   const [selection, setSelection] = useState<FacetSelection>({})
   const [openKey, setOpenKey] = useState<string | null>(null)
@@ -144,8 +145,11 @@ function SemanticLayerRoute() {
     tab: t,
     count: counts?.[t] ?? 0,
   }))
-  const nothingFound = nothingFoundMessage(others)
-  const jumps = others.length > 0 ? <JumpButtons others={others} onJump={openTab} /> : undefined
+  const nothingFound = nothingFoundMessage(others, tabLabels)
+  const jumps =
+    others.length > 0 ? (
+      <JumpButtons others={others} onJump={openTab} labels={tabLabels} />
+    ) : undefined
   const sortControl = (
     <LayerSortControl
       value={sort}
@@ -161,7 +165,7 @@ function SemanticLayerRoute() {
   const sections =
     tab === 'models' ? (
       <IndexSection
-        title={TAB_LABELS.models}
+        title={tabLabels.models}
         query={query(lists?.models)}
         search={searchProps(modelSearchText)}
         facets={
@@ -190,7 +194,7 @@ function SemanticLayerRoute() {
       />
     ) : tab === 'all_metrics' ? (
       <IndexSection
-        title={TAB_LABELS.all_metrics}
+        title={tabLabels.all_metrics}
         query={query(lists?.metrics)}
         search={searchProps(metricSearchText)}
         facets={
@@ -214,7 +218,7 @@ function SemanticLayerRoute() {
       />
     ) : (
       <IndexSection
-        title={TAB_LABELS.all_glossary}
+        title={tabLabels.all_glossary}
         meta={data?.glossary_count_label}
         query={query(lists?.glossary)}
         search={searchProps(termSearchText)}
@@ -256,7 +260,7 @@ function SemanticLayerRoute() {
         <>
           <FilterTabs
             label="Definitions"
-            tabs={LAYER_TABS.map((t) => ({ value: t, label: TAB_LABELS[t], count: counts?.[t] }))}
+            tabs={LAYER_TABS.map((t) => ({ value: t, label: tabLabels[t], count: counts?.[t] }))}
             value={tab}
             onChange={(value) => {
               const next = LAYER_TABS.find((t) => t === value)

@@ -3188,8 +3188,15 @@ published.
   `UPDATE ... WHERE revision = :expected RETURNING`: of two writers with the
   same expected revision exactly one wins and the other gets `409
   stale_revision` with the current revision. The Markdown is capped at
-  `artifacts.limits.max_html_bytes` UTF-8 bytes; the built HTML is capped again
-  by the publish.
+  `min(artifacts.limits.max_working_copy_bytes, artifacts.limits.max_html_bytes)`
+  UTF-8 bytes (`413 too_large`); the built HTML is capped again by the publish.
+  The body is refused with `413` before it is parsed once it is over
+  `3 * that cap + 64 KiB` (`ArtifactsBodyLimitMiddleware`, path prefix
+  `/api/artifacts/working-copies`). A person holds at most
+  `artifacts.limits.max_working_copies_per_user` copies (`409
+  working_copy_limit` on create). Ownership and access checks read the row
+  without its Markdown, and the `PUT` answer omits the text (the client holds it);
+  only `GET /{id}` returns it.
 - **Open an artifact** (`POST` with `artifact_id`): needs Editor level, a
   head that is Markdown-source, and an artifact that is neither Final (`409
   finalized`) nor trashed. The text is the stored `source.md` of the head; for
@@ -3208,7 +3215,20 @@ published.
   concurrent publishes of the same copy. The receipt never touches `markdown` or
   `revision`, so a later autosave is not overwritten. A newer version than the
   working copy's base answers `409 base_not_head` and the working copy is
-  kept.
+  kept. A base version that was deleted answers the same code with
+  `base_deleted: true`.
+- **Behind the newest version**: `POST .../rebase {to_version, expected_revision,
+  markdown?, title?}` moves `base_version` onto the artifact's newest live
+  version (`to_version` must equal it, else `409 base_not_head` with
+  `head_version`), optionally replacing the text (the mode follows the new
+  text's front matter) and the title, and bumps the revision in the same
+  compare-and-set as autosave (`409 stale_revision`). It needs the same Editor
+  level as publishing and an artifact that is not Final or trashed. The editor
+  offers it as three choices next to a visual and a Markdown comparison of the
+  newest version with the copy: switch to the new version (text replaced),
+  take parts of it (the picked changes compiled into the text), or publish
+  the copy on top (text kept, base moved). The newest version's Markdown is read
+  through `GET /api/artifacts/{id}/content?representation=source`.
 - **Preview**: `POST .../preview-code {revision}` mints a single-use 120 s code
   in the coordination store (its own `artifacts:wc-preview:` key prefix),
   bound to the caller's credential, the reader host, the main origin, the
@@ -3219,7 +3239,7 @@ published.
   level and revision when the code is spent.
 - **Switch off**: create, save, publish and preview-code answer `404
   artifact_web_editor_disabled`; the owner's list and read stay open so no one
-  loses their text. Audit: `artifact.working_copy.create|delete|publish|preview_code`;
+  loses their text. Audit: `artifact.working_copy.create|delete|publish|rebase|preview_code`;
   autosave is `exempt:noise`.
 
 ## Design systems
@@ -5301,6 +5321,9 @@ the table below except the form response cap, are set in
 |---|---|
 | built HTML per version (and a stored Markdown source) | 30 MiB (`max_html_bytes`) |
 | request body of a write to `/api/artifacts` | `6 × max_html_bytes + 1 MiB` (html + source, allowing for JSON-escaped non-ASCII), refused with `413 too_large` before it is read |
+| working copies per person (`max_working_copies_per_user`) | 100 |
+| Markdown of one working copy (`max_working_copy_bytes`, never above `max_html_bytes`) | 30 MiB |
+| request body of a write to `/api/artifacts/working-copies` | `3 × the working copy cap + 64 KiB`, refused with `413 too_large` before it is read |
 | versions per artifact per actor per day | 200 |
 | comments + replies per artifact per actor per hour | 100 |
 | versions per artifact | 50 |

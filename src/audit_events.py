@@ -1741,6 +1741,17 @@ CATALOG: dict[str, AuditEvent] = {
         "agent.admin_tokens_revoke", "mutation", "An admin revoked every live agent token of another user's agent."
     ),
     "agent.update": AuditEvent("agent.update", "mutation", "An agent profile's configuration was updated."),
+    "agent.avatar.set": AuditEvent(
+        "agent.avatar.set", "mutation", "An agent's owner chose its avatar colour or accessory by hand."
+    ),
+    "agent.avatar.reset": AuditEvent(
+        "agent.avatar.reset", "mutation", "An agent's owner cleared the hand-picked avatar so Agnes chooses it again."
+    ),
+    "home.layout.save": AuditEvent("home.layout.save", "mutation", "A person saved how their Home is arranged."),
+    "home.layout.reset": AuditEvent("home.layout.reset", "mutation", "A person reset their Home to the default arrangement."),
+    "home.pin.add": AuditEvent("home.pin.add", "mutation", "A person pinned a live-data query to their Home."),
+    "home.pin.remove": AuditEvent("home.pin.remove", "mutation", "A person removed a pin from their Home."),
+    "home.pin.reorder": AuditEvent("home.pin.reorder", "mutation", "A person changed the order of their Home pins."),
     "agent.save_template": AuditEvent(
         "agent.save_template", "mutation", "An agent profile was saved as a reusable agent template."
     ),
@@ -3355,6 +3366,11 @@ CATALOG: dict[str, AuditEvent] = {
         "artifact.working_copy.publish",
         "mutation",
         "A working copy revision was published as an artifact version (or a retry returned the version it already made).",
+    ),
+    "artifact.working_copy.rebase": AuditEvent(
+        "artifact.working_copy.rebase",
+        "mutation",
+        "A working copy was moved onto the artifact's newest version, optionally with its text replaced, so it can be published on top.",
     ),
     "artifact.working_copy.preview_code": AuditEvent(
         "artifact.working_copy.preview_code",

@@ -1007,6 +1007,22 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "How many recent per-reader results of each query stay inspectable by id, 1 to 50.",
     },
+    "artifacts.limits.max_working_copies_per_user": {
+        "label": "Working copies per person",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many web-editor working copies one person may hold at once, 1 to 10,000. Someone at the "
+        "cap deletes one before starting another.",
+    },
+    "artifacts.limits.max_working_copy_bytes": {
+        "label": "Largest working copy",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "The most Markdown text, in bytes, one web-editor working copy may hold, 1 KiB to 100 MiB. "
+        "The published page is still held to the HTML size cap.",
+    },
     "artifacts.limits.max_rows_per_query": {
         "label": "Rows per live-data query",
         "area": "server",
@@ -1825,6 +1841,14 @@ FIELDS: dict[str, _Field] = {
         "control": "toggle",
         "essential": 20,
     },
+    "features.home_dashboard_enabled": {
+        "label": "Home page",
+        "area": "look",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "A Home page with what needs each person, their meetings and their agents' results. Off: people land in Chat.",
+        "control": "toggle",
+    },
     "features.new_look": {
         "label": "New look",
         "area": "look",
@@ -1840,6 +1864,30 @@ FIELDS: dict[str, _Field] = {
         "group": "Optional pages",
         "tier": "advanced",
         "help": "Lists apps in Artifacts with Kind and Hosting filters. Off: Apps keeps its own page.",
+        "control": "toggle",
+    },
+    "features.plugins_destination_enabled": {
+        "label": "Plugins page",
+        "area": "look",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "Skills, plugins and connections get their own page; the Library keeps data and knowledge.",
+        "control": "toggle",
+    },
+    "features.agents_inbox_next_enabled": {
+        "label": "Resolve in Inbox",
+        "area": "look",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "Approve, retry and fix from the Inbox with Undo, plus a Today digest of agent runs.",
+        "control": "toggle",
+    },
+    "features.library_knowledge_map": {
+        "label": "Knowledge map in Library",
+        "area": "knowledge",
+        "group": "Library",
+        "tier": "advanced",
+        "help": "A map of what Agnes knows at the top of the Library. Needs the Knowledge Graph on.",
         "control": "toggle",
     },
     "features.news_enabled": {
@@ -3726,6 +3774,13 @@ FIELDS: dict[str, _Field] = {
         "group": "AI",
         "tier": "advanced",
         "help": "A team keeps one conversation with one agent that uses only data every member may read. Needs agent conversations. Off by default.",
+    },
+    "features.agent_glass_avatars_enabled": {
+        "label": "Show glass-bot avatars for agents",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Each agent gets a glass bot with its own colour and shape, and its owner can change it. Choices are saved only on a Postgres-backed instance. Off by default.",
     },
     "features.agent_panel_enabled": {
         "label": "Show the agent panel",

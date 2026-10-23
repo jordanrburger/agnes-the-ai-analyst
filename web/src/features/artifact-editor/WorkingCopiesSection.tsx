@@ -88,20 +88,30 @@ export function WorkingCopiesSection({ client }: { client: ApiClient }) {
             style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}
           >
             <span style={{ flex: '1 1 200px', minWidth: 0 }}>
-              <strong style={{ fontWeight: 500 }}>{row.title || 'Untitled document'}</strong>
+              <strong style={{ fontWeight: 500 }}>
+                {row.access_lost
+                  ? 'Working copy of an artifact you can no longer open'
+                  : row.title || 'Untitled document'}
+              </strong>
               <span style={{ marginLeft: 8, fontSize: 13, color: 'var(--ds-text-muted)' }}>
-                {row.artifact_id ? 'Edit of a published artifact' : 'New document'} · saved{' '}
-                {dateTime(row.updated_at)}
+                {row.access_lost
+                  ? 'Only deleting is possible'
+                  : row.artifact_id
+                    ? 'Edit of a published artifact'
+                    : 'New document'}{' '}
+                · saved {dateTime(row.updated_at)}
               </span>
             </span>
-            <Button
-              type="button"
-              variant="secondary"
-              size="small"
-              onClick={() => window.location.assign(editorPath(row.id))}
-            >
-              Open
-            </Button>
+            {!row.access_lost && (
+              <Button
+                type="button"
+                variant="secondary"
+                size="small"
+                onClick={() => window.location.assign(editorPath(row.id))}
+              >
+                Open
+              </Button>
+            )}
             <Button type="button" variant="invisible" size="small" onClick={() => setAsking(row)}>
               Discard
             </Button>
