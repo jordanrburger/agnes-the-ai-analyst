@@ -162,7 +162,7 @@ function MyConnectionsRoute() {
     <IndexPage<ToolItem>
       nav={settingsNav(bootstrap, 'connections')}
       header={{
-        ...(lookNext ? {} : { eyebrow: 'Settings' }),
+        eyebrow: lookNext ? undefined : 'Settings',
         title: 'Connections',
         subtitle: `Connect your work accounts so ${brand} can help you with email, meetings and your team's tools. Each connection uses your own account.`,
       }}
