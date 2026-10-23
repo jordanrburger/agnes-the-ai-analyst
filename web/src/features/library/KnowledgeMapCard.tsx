@@ -145,8 +145,8 @@ export function KnowledgeMapCard({
 function facetFilter(subject: GraphSubject): { param: FacetParam; value: string } | null {
   const param = FACET_OF_TYPE[subject.type]
   if (!param) return null
-  const alias = subject.aliases?.find((a) => a.startsWith(`${subject.type}:`))
-  return alias ? { param, value: alias } : null
+  const alias = subject.aliases?.[0]
+  return alias ? { param, value: alias.replace(/\|/g, ' ') } : null
 }
 
 interface ExplorerArgs {
@@ -158,6 +158,7 @@ interface ExplorerArgs {
   onSelect: (id: string | null) => void
   onOpenClaim: (claimId: string | null) => void
   onShowInLibrary: (param: FacetParam, value: string) => void
+  canShowInLibrary: (param: FacetParam, value: string) => boolean
   onClose: () => void
 }
 
@@ -170,6 +171,7 @@ export function KnowledgeExplorer({
   onSelect,
   onOpenClaim,
   onShowInLibrary,
+  canShowInLibrary,
   onClose,
 }: ExplorerArgs) {
   const overview = knowledge.overview.data
@@ -178,7 +180,8 @@ export function KnowledgeExplorer({
     ? (neighbourhood?.subjects.get(entityId) ?? overview?.subjects.get(entityId))
     : undefined
   const claim = claimId ? knowledge.claims.data?.find((c) => c.id === claimId) : undefined
-  const filter = subject ? facetFilter(subject) : null
+  const candidate = subject ? facetFilter(subject) : null
+  const filter = candidate && canShowInLibrary(candidate.param, candidate.value) ? candidate : null
 
   const panels: KnowledgeMapPanel[] = []
   if (entityId) {

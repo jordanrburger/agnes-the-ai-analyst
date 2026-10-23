@@ -19,7 +19,8 @@
   switch (#5315, off by default; needs the graph on).** It shows the entities and
   relationships found in the documents you can read, coloured by type, with a panel per
   entity listing its connections and the documents behind it, and opens full screen in
-  3D.
+  3D. Entities with no relationships still appear, and an entity's Show in Library
+  button only shows when Library items are tagged with it.
 
 ### Internal
 - `StatusLabel` and `theme/status-ink.ts` are removed; the Library draws states with
