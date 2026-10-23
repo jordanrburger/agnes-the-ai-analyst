@@ -52,6 +52,8 @@
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "remark-breaks": "4.0.0",
+    "thinking-orbs": "0.3.2",
+    "voice-glow": "0.3.0",
     "zod": "4.6.5"
   },
   "devDependencies": {

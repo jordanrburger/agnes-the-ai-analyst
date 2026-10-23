@@ -884,6 +884,7 @@ class TestADanglingGrantIsVisibleInstanceWide:
             "const esc = (s) => String(s ?? '');"
             "const renderIdentity = () => {};"
             "const paintBucketBoxes = () => {};"
+            "const capsStripHtml = () => '';"
             "const findWrap = mk();"
             "const selectedGroup = 'g1';"
             "const scopeSelected = false;"

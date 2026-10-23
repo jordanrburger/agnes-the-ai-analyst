@@ -14,6 +14,7 @@ const domTestsInTs = [
   'src/islands/agent-avatar/main.test.ts',
   'src/features/library/library.test.ts',
   'src/patterns/savedViews.test.ts',
+  'src/patterns/askHandoff.test.ts',
 ]
 
 export default defineConfig({

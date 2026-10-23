@@ -216,6 +216,7 @@
         .map((a) => ({
           key: "agent:" + a.id,
           icon: "agent",
+          avatar: a.id,
           title: a.name || a.slug || "Agent",
           sub: a.description || "",
           where: "Agent",
@@ -303,6 +304,7 @@
     library: '<path d="M5 4v16M9.5 6v14M14 6v14M17.2 6.4l3.6 13.2"/>',
     data: '<ellipse cx="12" cy="6" rx="7" ry="2.8"/><path d="M5 6v12c0 1.5 3.1 2.8 7 2.8s7-1.3 7-2.8V6"/>',
   };
+  const SHARED_ICONS = { chat: "chat", agent: "agents", artifact: "artifacts", library: "library", data: "data" };
 
   let chats = [];
   let libraryPages = [];
@@ -421,7 +423,25 @@
     });
   }
 
-  function icon(name) {
+  function icon(row) {
+    const name = row.icon;
+    const next = document.documentElement.dataset.look === "next";
+    if (next && row.avatar) {
+      const avatar = document.createElement("span");
+      avatar.className = "agnes-search-row-ico agnes-search-row-avatar";
+      avatar.setAttribute("aria-hidden", "true");
+      avatar.dataset.agentAvatarSize = "16";
+      avatar.dataset.agentAvatar = row.avatar;
+      return avatar;
+    }
+    const shared = next && SHARED_ICONS[name] && window.AgnesIconSvg && window.AgnesIconSvg[SHARED_ICONS[name]];
+    if (shared) {
+      const holder = document.createElement("span");
+      holder.innerHTML = shared;
+      const svg = holder.firstElementChild;
+      svg.classList.add("agnes-search-row-ico");
+      return svg;
+    }
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     svg.setAttribute("class", "agnes-search-row-ico");
     svg.setAttribute("viewBox", "0 0 24 24");
@@ -479,7 +499,7 @@
         el.setAttribute("role", "option");
         el.setAttribute("aria-selected", "false");
         el.tabIndex = -1;
-        el.appendChild(icon(row.icon));
+        el.appendChild(icon(row));
         const main = document.createElement("span");
         main.className = "agnes-search-row-main";
         if (row.kicker) {

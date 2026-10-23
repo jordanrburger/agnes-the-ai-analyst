@@ -202,6 +202,12 @@ const pageCss = ['ImportDeclaration', 'ImportExpression'].map((node) => ({
 
 const nativeElementFiles = Object.keys(baseline.native_elements)
 
+const MOTION_LIBRARIES = ['thinking-orbs', 'voice-glow'].map((name) => ({
+  name,
+  message:
+    'Motion goes through web/src/patterns/motion (AiBeam, ThinkingOrb, VoiceGlow, useAvatarLife): tokens, reduced motion and the new-look gate live there (D54).',
+}))
+
 export default defineConfig([
   {
     ignores: [
@@ -244,6 +250,7 @@ export default defineConfig([
               message:
                 'Toasts go through `toast` from web/src/patterns/toast; the one Toaster is mounted by the shell (#3333).',
             },
+            ...MOTION_LIBRARIES,
           ],
         },
       ],
@@ -256,6 +263,12 @@ export default defineConfig([
             'window.appToast is the Jinja pages’ toast; React code uses `toast` from web/src/patterns/toast (#3333).',
         },
       ],
+    },
+  },
+  {
+    files: ['src/patterns/motion/**/*.{ts,tsx}'],
+    rules: {
+      '@typescript-eslint/no-restricted-imports': 'off',
     },
   },
   {

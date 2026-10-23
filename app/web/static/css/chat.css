@@ -3222,9 +3222,20 @@ summary.cloud-chat-tool-head::-webkit-details-marker { display: none; }
   font-size: var(--text-xs);
   line-height: 1.6;
   letter-spacing: 0.02em;
-  text-transform: uppercase;
+  text-transform: var(--tt-label, uppercase);
   pointer-events: none;
   user-select: none;
+}
+
+:root[data-look="next"] .cloud-chat-paused-badge {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: inherit;
+  line-height: inherit;
+  letter-spacing: normal;
+  text-transform: none;
 }
 
 .cloud-chat-shell.is-mini .cloud-chat-paused-badge {
@@ -3815,7 +3826,6 @@ html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden]
 .cloud-chat-plus-menu-item-text {
   flex: 1 1 auto;
   min-width: 0;
-  /* Stack label over hint — both are inline <span>s in the markup. */
   display: flex;
   flex-direction: column;
 }
@@ -3831,7 +3841,6 @@ html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden]
   margin-top: 2px;
   line-height: 1.3;
 }
-
 /* ============================================================ upload dialog
    A lightweight modal overlay for each upload action.  Uses a backdrop
    <div> + a centered panel inside a fixed-position host.  Shares the same
@@ -7136,7 +7145,6 @@ span.cloud-chat-cite-ref.is-dead {
 .cloud-chat-cite-verdict svg { width: 13px; height: 13px; flex: 0 0 auto; margin-top: 1px; }
 .cloud-chat-cite-verdict.is-ok { color: var(--ds-text-muted); }
 .cloud-chat-cite-verdict.is-unverified { color: var(--ds-accent-warn-ink); }
-
 /* A table's columns. Two columns of text, not a data table: the panel is
    narrow and the answer to "what is in here" is the names. */
 .cloud-chat-cite-cols {

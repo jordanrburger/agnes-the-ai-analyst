@@ -1,7 +1,7 @@
 """artifact_working_copies and artifact_versions.publish_token: private editor drafts and publish idempotency
 
-Revision ID: 0382_artifact_working_copies
-Revises: 0381_user_comment_emails
+Revision ID: 0383_artifact_working_copies
+Revises: 0382_usage_events_file_idx
 Create Date: 2026-10-22
 """
 
@@ -13,8 +13,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0382_artifact_working_copies"
-down_revision: str | Sequence[str] | None = "0381_user_comment_emails"
+revision: str = "0383_artifact_working_copies"
+down_revision: str | Sequence[str] | None = "0382_usage_events_file_idx"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

@@ -31,6 +31,7 @@ function page(opts) {
   const listeners = {};
   const doc = {
     readyState: "loading", visibilityState: opts.hidden ? "hidden" : "visible",
+    documentElement: { dataset: {} },
     getElementById: (id) => nodes[id] || null,
     createElement: () => el(null),
     addEventListener: (name, fn) => { (listeners["doc:" + name] = listeners["doc:" + name] || []).push(fn); },
