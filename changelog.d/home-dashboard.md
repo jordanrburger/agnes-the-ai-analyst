@@ -12,13 +12,14 @@
   arranges sections in place (drag, Half or Full, hide, Add section, two starting
   layouts) with Undo; the layout is kept in this browser. A section with something
   failed or a meeting about to start moves up for the day, with Keep my order. Off,
-  `/dashboard` redirects to Chat (or the Library without a chat grant).
+  `/dashboard` redirects to Chat (or the Library without a chat grant). Someone without
+  any data yet sees an Ask-for-access page instead, unless something still waits on them.
 - **The plain chat's empty state suggests Home's starter questions**, picked by the same
   rules; someone new gets two gentle first questions.
 - `GET /api/v1/agent-schedules?include_last_success=true` adds each schedule's newest
   succeeded run, and `GET /api/notifications/unread-count` adds `agents_need_you` and
   `admin_signals`, so Home reads one needs-you list. Connecting a tool from Home returns
-  to Home.
+  to Home; a failed connect opens Settings → Connections with the reason and Retry.
 
 ### Internal
 - Landing patterns `LandingPage`, `LandingArrange`, `BriefCard`, `FactLine`, `StartHere`,
