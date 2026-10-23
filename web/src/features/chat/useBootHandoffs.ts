@@ -8,10 +8,17 @@ export const HOME_FILES_MISSING_COPY = 'The files from Home did not arrive. Atta
 export const HOME_FILES_PARTIAL_COPY =
   'Some files from Home could not be attached. Attach the rest here.'
 
-export const homeFilesCopy = (added: number, expected: number) => {
-  if (added >= expected) return null
-  return added === 0 ? HOME_FILES_MISSING_COPY : HOME_FILES_PARTIAL_COPY
+export type HomeFilesShortfall = 'none' | 'missing' | 'partial'
+
+export const homeFilesShortfall = (added: number, expected: number): HomeFilesShortfall => {
+  if (added >= expected) return 'none'
+  return added === 0 ? 'missing' : 'partial'
 }
+
+const SHORTFALL_COPY = {
+  missing: HOME_FILES_MISSING_COPY,
+  partial: HOME_FILES_PARTIAL_COPY,
+} as const
 
 export const seededDraft = (question: string, draft: string) =>
   startsWithQuestion(draft, question) ? null : withLinkedQuestion(question, draft)
@@ -20,6 +27,7 @@ export interface BootHandoffsOptions {
   chatId: string | null
   ready: boolean
   question: string | undefined
+  holdQuestion: boolean
   value: string
   setValue: (text: string) => void
   setAbout: (about: HomeAbout | null) => void
@@ -42,8 +50,10 @@ export const useBootHandoffs = (options: BootHandoffsOptions) => {
   useEffect(() => {
     if (!ready || done.current) return
     done.current = true
-    const { chatId, question, value, setValue, setAbout, clearQuestion, focus } = latest.current
+    const { chatId, question, holdQuestion, value, setValue, setAbout, clearQuestion, focus } =
+      latest.current
     const newChat = chatId === null
+    if (question && holdQuestion) return
     if (question) {
       const next = value ? seededDraft(question, value) : question
       if (next !== null) setValue(next)
@@ -60,8 +70,8 @@ export const useBootHandoffs = (options: BootHandoffsOptions) => {
         void takeHomeFiles().then((files) => {
           const { addFiles, submit } = latest.current
           const added = files.length > 0 ? addFiles(files) : 0
-          const copy = homeFilesCopy(added, ask.files)
-          if (copy) toast.warning(copy, { timeout: 6000 })
+          const shortfall = homeFilesShortfall(added, ask.files)
+          if (shortfall !== 'none') toast.warning(SHORTFALL_COPY[shortfall], { timeout: 6000 })
           if (!autoSend) return
           if (ask.text) setValue(ask.text)
           if (added > 0 || ask.text) {

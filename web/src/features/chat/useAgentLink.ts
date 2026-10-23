@@ -12,12 +12,14 @@ export const agentLinkOutcome = (
   ref: string,
   agents: readonly PickerAgent[] | undefined,
   conversations = false,
+  question = '',
 ): AgentLinkOutcome => {
   if (conversations) return { kind: 'main' }
   const named = agents?.find((a) => a.id === ref) ?? agents?.find((a) => a.slug === ref)
   if (!named) return { kind: 'pick', id: null, key: ref }
   if (named.is_default === true) return { kind: 'none' }
-  return { kind: 'open', href: `/agents?open=${encodeURIComponent(ref)}` }
+  const ask = question ? `&ask=${encodeURIComponent(question)}` : ''
+  return { kind: 'open', href: `/agents?open=${encodeURIComponent(ref)}${ask}` }
 }
 
 export interface MainConversationClient {
@@ -46,6 +48,7 @@ export const MAIN_CONVERSATION_FAILED_COPY = "Couldn't open the conversation wit
 
 export interface AgentLinkOptions {
   agentRef: string | null
+  question: string | undefined
   settled: boolean
   agents: readonly PickerAgent[] | undefined
   conversations: boolean
@@ -53,10 +56,13 @@ export interface AgentLinkOptions {
   pick: (id: string | null, key: string | null) => void
   clear: () => void
   open: (sessionId: string) => void
+  seedHere: (question: string) => void
+  seedIn: (sessionId: string, question: string) => void
 }
 
 export const useAgentLink = ({
   agentRef,
+  question,
   settled,
   agents,
   conversations,
@@ -64,6 +70,8 @@ export const useAgentLink = ({
   pick,
   clear,
   open,
+  seedHere,
+  seedIn,
 }: AgentLinkOptions) => {
   const done = useRef(false)
   useEffect(() => {
@@ -71,9 +79,13 @@ export const useAgentLink = ({
     if (!conversations && !settled) return
     done.current = true
     const fallback = () => {
-      const outcome = agentLinkOutcome(agentRef, agents)
-      if (outcome.kind === 'open') window.location.assign(outcome.href)
-      else if (outcome.kind === 'pick') pick(outcome.id, outcome.key)
+      const outcome = agentLinkOutcome(agentRef, agents, false, question)
+      if (outcome.kind === 'open') {
+        window.location.assign(outcome.href)
+        return
+      }
+      if (outcome.kind === 'pick') pick(outcome.id, outcome.key)
+      if (question) seedHere(question)
     }
     if (!conversations) {
       clear()
@@ -82,16 +94,32 @@ export const useAgentLink = ({
     }
     openMainConversation(client, agentRef).then(
       (sessionId) => {
-        if (sessionId) open(sessionId)
-        else {
+        if (sessionId) {
+          if (question) seedIn(sessionId, question)
+          open(sessionId)
+        } else {
           clear()
           pick(null, agentRef)
+          if (question) seedHere(question)
         }
       },
       () => {
         clear()
+        if (question) seedHere(question)
         toast.error(MAIN_CONVERSATION_FAILED_COPY)
       },
     )
-  }, [agentRef, settled, agents, conversations, client, pick, clear, open])
+  }, [
+    agentRef,
+    question,
+    settled,
+    agents,
+    conversations,
+    client,
+    pick,
+    clear,
+    open,
+    seedHere,
+    seedIn,
+  ])
 }

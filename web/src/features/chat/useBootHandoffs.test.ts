@@ -1,18 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { ApiError } from '../../api/errors'
 import { agentLinkOutcome, openMainConversation } from './useAgentLink'
-import {
-  HOME_FILES_MISSING_COPY,
-  HOME_FILES_PARTIAL_COPY,
-  homeFilesCopy,
-  seededDraft,
-} from './useBootHandoffs'
+import { homeFilesShortfall, seededDraft } from './useBootHandoffs'
 
 describe('boot hand-offs', () => {
   it('warns when fewer files arrive than Home counted', () => {
-    expect(homeFilesCopy(2, 2)).toBeNull()
-    expect(homeFilesCopy(1, 2)).toBe(HOME_FILES_PARTIAL_COPY)
-    expect(homeFilesCopy(0, 2)).toBe(HOME_FILES_MISSING_COPY)
+    expect(homeFilesShortfall(2, 2)).toBe('none')
+    expect(homeFilesShortfall(1, 2)).toBe('partial')
+    expect(homeFilesShortfall(0, 2)).toBe('missing')
   })
 
   it('puts a seeded question above a draft once and never twice', () => {
@@ -26,6 +21,10 @@ describe('boot hand-offs', () => {
       { id: 'a2', slug: 'main', is_default: true },
     ]
     expect(agentLinkOutcome('sales', agents)).toEqual({ kind: 'open', href: '/agents?open=sales' })
+    expect(agentLinkOutcome('sales', agents, false, 'Why?')).toEqual({
+      kind: 'open',
+      href: '/agents?open=sales&ask=Why%3F',
+    })
     expect(agentLinkOutcome('main', agents)).toEqual({ kind: 'none' })
     expect(agentLinkOutcome('ghost', agents)).toEqual({ kind: 'pick', id: null, key: 'ghost' })
     expect(agentLinkOutcome('sales', agents, true)).toEqual({ kind: 'main' })

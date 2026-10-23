@@ -56,7 +56,7 @@ import { agentStartMessage, chatErrorCopy } from './errorCopy'
 import { acceptBody, type ComposerSeed } from './nextActions'
 import { useAgentLink } from './useAgentLink'
 import { useAgentPick, type AgentPick } from './useAgentPick'
-import { useBootHandoffs } from './useBootHandoffs'
+import { seededDraft, useBootHandoffs } from './useBootHandoffs'
 import { chatApi, errorCode, errorStatus } from './api'
 import { addSubject, runAddCommand } from './addCommand'
 import { Composer } from './Composer'
@@ -78,7 +78,7 @@ import { Transcript } from './Transcript'
 import { useChatSession } from './useChatSession'
 import { useComposerAttachments, type ComposerAttachments } from './useComposerAttachments'
 import { useComposerContext } from './useComposerContext'
-import { useComposerDraft } from './useComposerDraft'
+import { seedComposerDraft, useComposerDraft } from './useComposerDraft'
 import { useArtifactDock } from './useArtifactDock'
 import { useDiscussPrefill } from './useDiscussPrefill'
 import { useDiscussStart } from './useDiscussStart'
@@ -716,10 +716,15 @@ export const ChatPage = ({
     if (action !== 'artifact' && attachments.refuseIfCoDrive()) return
     setTool(action)
   }
+  const linkedAgent =
+    embeddedAgent === null && chatId === null && !link.artifact && !link.action_preview
+      ? (link.agent ?? null)
+      : null
   useBootHandoffs({
     chatId,
     ready: !session.loading,
     question: link.q,
+    holdQuestion: linkedAgent !== null,
     value: draft.value,
     setValue: setDraft,
     setAbout: composerContext.setAbout,
@@ -729,12 +734,9 @@ export const ChatPage = ({
     clearQuestion: onClearQuestion,
     focus: () => textareaRef.current?.focus(),
   })
-  const linkedAgent =
-    embeddedAgent === null && chatId === null && !link.artifact && !link.action_preview
-      ? (link.agent ?? null)
-      : null
   useAgentLink({
     agentRef: linkedAgent,
+    question: link.q,
     settled: !agents.isPending,
     agents: agents.data,
     conversations: agentConversations,
@@ -742,6 +744,12 @@ export const ChatPage = ({
     pick: agentPick.pick,
     clear: onClearAgent,
     open: onCreated,
+    seedHere: (question) => {
+      const next = draft.value ? seededDraft(question, draft.value) : question
+      if (next !== null) setDraft(next)
+      textareaRef.current?.focus()
+    },
+    seedIn: (sessionId, question) => seedComposerDraft(viewer.email ?? '', sessionId, question),
   })
 
   const lastQuestion = history[history.length - 1]
