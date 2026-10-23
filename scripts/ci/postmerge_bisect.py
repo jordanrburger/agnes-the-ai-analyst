@@ -31,6 +31,8 @@ DEFAULT_OWNER = "jhvlk-keb"
 QUARANTINE_FILE = "tests/quarantine.json"
 STATE_ARTIFACT = "postmerge-state"
 JUNIT_ARTIFACT_PREFIX = "nightly-junit-"
+ADOPTABLE_BRANCH = "main"
+ADOPTABLE_EVENTS = frozenset({"workflow_dispatch", "schedule"})
 STATE_RED = "red"
 STATE_GREEN = "green"
 STATE_UNKNOWN = "unknown"
@@ -867,8 +869,17 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
 
 def cmd_adopt(args: argparse.Namespace) -> int:
     run = _gh_json("api", f"repos/{args.repo}/actions/runs/{args.run_id}")
-    if not isinstance(run, dict) or run.get("path", "").split("/")[-1].split("@")[0] != CI_WORKFLOW or run.get("status") != "completed":
-        print(f"::error::run {args.run_id} is not a completed {CI_WORKFLOW} run")
+    if (
+        not isinstance(run, dict)
+        or run.get("path", "").split("/")[-1].split("@")[0] != CI_WORKFLOW
+        or run.get("status") != "completed"
+        or run.get("head_branch") != ADOPTABLE_BRANCH
+        or run.get("event") not in ADOPTABLE_EVENTS
+    ):
+        print(
+            f"::error::run {args.run_id} is not a completed {CI_WORKFLOW} full-suite run on {ADOPTABLE_BRANCH} "
+            f"(event {'/'.join(sorted(ADOPTABLE_EVENTS))})"
+        )
         return USAGE_ERROR_EXIT_CODE
     _output(
         {
