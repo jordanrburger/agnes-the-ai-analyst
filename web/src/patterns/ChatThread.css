@@ -166,6 +166,7 @@
 }
 
 .chat-thread-header {
+  container-type: inline-size;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -206,6 +207,17 @@
   flex: none;
   align-items: center;
   gap: 4px;
+}
+
+@container (max-width: 560px) {
+  .chat-thread-header__label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
 }
 
 .chat-agent-chip {

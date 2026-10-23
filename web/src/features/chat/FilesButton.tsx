@@ -21,7 +21,7 @@ export const FilesButton = ({
     onClick={onClick}
   >
     <File aria-hidden />
-    Files
+    <span className="chat-thread-header__label">Files</span>
     {count > 0 && <Badge color="gray-inverse">{count}</Badge>}
   </Button>
 )

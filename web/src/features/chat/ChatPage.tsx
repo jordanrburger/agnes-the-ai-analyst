@@ -192,6 +192,9 @@ export const ChatPage = ({
     queryFn: () => client.agents(),
     staleTime: 60_000,
   })
+  const embeddedProfile = embeddedAgent
+    ? agents.data?.find((a) => a.id === embeddedAgent || a.slug === embeddedAgent)
+    : undefined
   const row = sessions.data?.find((s) => s.id === chatId)
   const rowThread = row?.agent_thread
   const lookupThread = row
@@ -284,7 +287,7 @@ export const ChatPage = ({
     composerAttachments: () => attachmentsRef.current?.snapshot() ?? EMPTY_TAKEN,
     onRestoreAttachments: (taken) => attachmentsRef.current?.restore(taken),
     memoryOff: () => memoryRef.current?.wantsOff() ?? false,
-    pickedAgent: () => agentPickRef.current?.key ?? null,
+    pickedAgent: () => agentPickRef.current?.key ?? embeddedAgent,
     onAgentRefused: () => agentPickRef.current?.refuse(),
     onRestoreContext: (taken) => contextRestore.current(taken),
     onFrame: (frame) => {
@@ -333,12 +336,19 @@ export const ChatPage = ({
     (a) => a.id === (row?.agent_id ?? railRow?.agent_id ?? topic.data?.agent_id),
   )
   const paused = isAgentPaused(pickerAgent)
-  const isDefault = row?.agent_is_default ?? railRow?.is_default ?? true
+  const isDefault =
+    row?.agent_is_default ??
+    railRow?.is_default ??
+    (embeddedProfile ? embeddedProfile.is_default === true : true)
   const agent: ThreadAgent = {
-    seed: row?.agent_id ?? railRow?.agent_id ?? brand,
+    seed: row?.agent_id ?? railRow?.agent_id ?? embeddedProfile?.id ?? brand,
     label: isDefault
       ? brand
-      : (row?.agent_name ?? row?.agent_label ?? railRow?.agent_name ?? brand),
+      : (row?.agent_name ??
+        row?.agent_label ??
+        railRow?.agent_name ??
+        embeddedProfile?.name ??
+        brand),
     isDefault,
   }
   const title = session.state.title ?? topic.data?.title ?? row?.title ?? 'Untitled chat'
@@ -620,6 +630,15 @@ export const ChatPage = ({
     !session.state.turnInFlight &&
     runCards.views.length === 0
 
+  const embeddedGreeting = chatId === null ? (embeddedProfile?.greeting?.trim() ?? '') : ''
+  const greetedFor = useRef<string | null>(null)
+  const localReply = session.localReply
+  useEffect(() => {
+    if (!embeddedGreeting || !embeddedAgent || greetedFor.current === embeddedAgent) return
+    greetedFor.current = embeddedAgent
+    localReply(embeddedGreeting)
+  }, [embeddedAgent, embeddedGreeting, localReply])
+
   const [gap, setGap] = useState<{
     chatKey: string | null
     question: string
@@ -807,10 +826,11 @@ export const ChatPage = ({
             </>
           }
         >
-          {chatId && (
+          {(chatId || embeddedProfile) && (
             <div className="tw:px-4 tw:pt-4">
               <ThreadHeader
-                title={title}
+                title={chatId && !embeddedAgent ? title : agent.label}
+                showChip={chatId !== null && !embeddedAgent}
                 agent={agent}
                 artifactBound={isArtifactBound(row)}
                 shared={sharedAgentLine(pickerAgent)}
@@ -819,29 +839,32 @@ export const ChatPage = ({
                 menu={menu}
                 onOpenAgent={panelAgent ? () => sidePane.open('agent') : null}
                 secondaryAction={
-                  <>
-                    {panelAgent && (
-                      <AgentPanelButton
-                        open={sidePane.isOpen('agent')}
-                        onClick={() => sidePane.set('agent', !sidePane.isOpen('agent'))}
+                  chatId ? (
+                    <>
+                      {panelAgent && (
+                        <AgentPanelButton
+                          open={sidePane.isOpen('agent')}
+                          onClick={() => sidePane.set('agent', !sidePane.isOpen('agent'))}
+                        />
+                      )}
+                      <FilesButton
+                        count={files.count}
+                        open={sidePane.isOpen('files')}
+                        onClick={() => sidePane.set('files', !sidePane.isOpen('files'))}
                       />
-                    )}
-                    <FilesButton
-                      count={files.count}
-                      open={sidePane.isOpen('files')}
-                      onClick={() => sidePane.set('files', !sidePane.isOpen('files'))}
-                    />
-                    <Button
-                      variant="invisible"
-                      size="small"
-                      onClick={() =>
-                        void copyTranscript(client, chatId, title, agent.label, newestFirst)
-                      }
-                    >
-                      <Copy aria-hidden />
-                      Copy transcript
-                    </Button>
-                  </>
+                      <Button
+                        variant="invisible"
+                        size="small"
+                        aria-label="Copy transcript"
+                        onClick={() =>
+                          void copyTranscript(client, chatId, title, agent.label, newestFirst)
+                        }
+                      >
+                        <Copy aria-hidden />
+                        <span className="chat-thread-header__label">Copy transcript</span>
+                      </Button>
+                    </>
+                  ) : undefined
                 }
               />
             </div>

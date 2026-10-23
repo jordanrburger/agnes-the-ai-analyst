@@ -23,6 +23,7 @@ export const ThreadHeader = ({
   menu,
   secondaryAction,
   onOpenAgent,
+  showChip = true,
 }: {
   title: string
   agent: ThreadAgent
@@ -33,11 +34,12 @@ export const ThreadHeader = ({
   menu: OverflowMenuItem[]
   secondaryAction?: ReactNode
   onOpenAgent?: (() => void) | null
+  showChip?: boolean
 }) => (
   <ChatThreadHeader
     title={title}
     chip={
-      artifactBound ? (
+      !showChip ? undefined : artifactBound ? (
         <Tooltip tooltip={ARTIFACT_BOUND_HINT}>
           <Badge color="gray-inverse">{ARTIFACT_BOUND_LABEL}</Badge>
         </Tooltip>
