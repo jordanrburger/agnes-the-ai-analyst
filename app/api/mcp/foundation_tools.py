@@ -6103,7 +6103,9 @@ def register_foundation_tools(
                 e = await c.get(f"{root}/events", params={"since": events_since}, headers=headers_fn(), timeout=30)
                 _raise_for_status_with_detail(e)
                 result["events"] = [_taxonomy_event_aggregate(ev) for ev in e.json().get("events", [])]
-        return ensure_output_size(result, "admin_session_taxonomy", hint="pass `level` to narrow the tree, or `node_id` to read one node")
+        return ensure_output_size(
+            result, "admin_session_taxonomy", hint="pass `level` to narrow the tree, or `node_id` to read one node"
+        )
 
     @tool(read_only=True)
     async def admin_store_lint_findings(include_dismissed: bool = False) -> dict:
@@ -10944,8 +10946,9 @@ def register_foundation_tools(
                               characters). ALWAYS send it: it is what the
                               artifacts list shows under the title and what
                               search matches.
-            keywords:        A few lower-case search terms (at most 20, each
-                              at most 40 characters).
+            keywords:        The artifact's public tags, lower-case (at most 20,
+                              each at most 40 characters): a tracker id such
+                              as ``feat-123`` and a few topic words.
             content_system:  The content system the document follows, as
                               ``agnes/<slug>@<n>`` or ``<store item id>@<n>``
                               (see ``content_system_list``). It is recorded
@@ -11099,8 +11102,11 @@ def register_foundation_tools(
                               artifacts list shows under the title and what
                               search matches. A new version
                               inherits no summary from the previous one.
-            keywords:        A few lower-case search terms (at most 20, each
-                              at most 40 characters).
+            keywords:        The artifact's public tags, lower-case (at most 20,
+                              each at most 40 characters): a tracker id such
+                              as ``feat-123`` and a few topic words.
+                              Omitted, a new version keeps the current
+                              tags; ``[]`` clears them.
             require_head:    Refuse with ``409 base_not_head`` (its
                               ``head_version`` names the current head) when
                               ``base_version`` is no longer the latest
@@ -11219,17 +11225,17 @@ def register_foundation_tools(
                     reachable through one of your groups, a Commenter/Editor
                     role or instance-wide visibility), ``"all"`` (both,
                     default), ``"instance"`` (every artifact — admins only).
-            q:      Search title, owner name/email, your own tags, the
-                    current version's summary and keywords and the text of
+            q:      Search title, owner name/email, your own labels, the
+                    current version's summary and tags and the text of
                     the current document. Ranked by relevance; each row then
                     carries ``search_snippet`` (an HTML-escaped excerpt with
                     the matches in ``<mark>``).
-            tag:    Only artifacts carrying this one of your private tags
+            tag:    Only artifacts carrying this one of your private labels
                     (see ``artifact_tag``).
             offset: Skip this many rows — page with ``limit``/``offset``
                     against the returned ``total``.
             keyword: Only artifacts whose current version carries this
-                    keyword.
+                    public tag (keyword).
             owner:  Only artifacts owned by exactly this user id
                     (``owner_user_id`` from a row) — unlike ``q``, an exact
                     match, not a substring search of the owner's name/email.
@@ -11338,21 +11344,22 @@ def register_foundation_tools(
         remove: list[str] | None = None,
         tags: list[str] | None = None,
     ) -> dict:
-        """Set YOUR private tags on an artifact you can read — labels only you see.
+        """Set YOUR private labels (My labels) on an artifact you can read — only you see them.
 
-        Tags are personal folders for keeping many artifacts in order; the
-        owner and other readers never see yours. A tag is trimmed and
-        lower-cased, 1-40 characters, at most 20 per artifact.
+        Labels are personal folders for keeping many artifacts in order; the
+        owner and other readers never see yours. They are not the public tags
+        (``keywords``; set those with ``artifact_set_summary``). A label is
+        trimmed and lower-cased, 1-40 characters, at most 20 per artifact.
 
         Args:
             artifact_id: The artifact's id (from ``artifact_list``), share id, or reader link.
-            add:            Tags to add to your current set.
-            remove:         Tags to remove from your current set.
+            add:            Labels to add to your current set.
+            remove:         Labels to remove from your current set.
             tags:           Replace your whole set with exactly these
                             (``add``/``remove`` then apply on top). Pass
                             ``[]`` to clear.
 
-        Returns ``{"artifact_id", "tags": [...]}`` — your resulting set.
+        Returns ``{"artifact_id", "tags": [...]}`` — your resulting label set.
         Filter by one with ``artifact_list(tag=...)``. Mirrors
         ``PUT /api/artifacts/{id}/tags`` and ``agnes artifact tag``.
         """
@@ -11378,7 +11385,7 @@ def register_foundation_tools(
         keywords: list[str] | None = None,
         clear_summary: bool = False,
     ) -> dict:
-        """Set or change one version's summary and keywords after publishing.
+        """Set or change one version's summary and keywords (the public tags) after publishing.
 
         For the version's own author or a manager of the artifact. Only the
         fields you pass change. Use it when a version went out without a
@@ -11389,8 +11396,10 @@ def register_foundation_tools(
             number:         The version to edit; omit for the current head
                             (``head_version`` from ``artifact_get``).
             summary:        One or two plain sentences (max 2000 characters).
-            keywords:       Replaces the version's keywords (at most 20, each
-                            at most 40 characters; lower-cased). ``[]`` clears.
+            keywords:       Replaces the version's keywords, the artifact's public
+                            tags when it is the head (at most 20, each at most
+                            40 characters; lower-cased), without a new
+                            version. ``[]`` clears.
             clear_summary:  Remove the summary instead of setting one.
 
         Returns the updated version row, including ``summary``, ``keywords``

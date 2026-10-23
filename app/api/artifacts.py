@@ -431,7 +431,7 @@ def _normalized_keyword_or_400(keyword: str) -> str:
     from src.artifacts.topics import normalize_topic
 
     try:
-        normalized = normalize_keywords([keyword]) or []
+        normalized = normalize_keywords([keyword], allow_generic=True) or []
     except ArtifactError as exc:
         raise _translate(exc) from exc
     topic = normalize_topic(normalized[0]) if normalized else None

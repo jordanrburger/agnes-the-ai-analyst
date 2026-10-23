@@ -20,7 +20,15 @@ export function splitFrontMatter(markdown: string): SplitDocument {
 
 function unquote(value: string): string {
   const trimmed = value.replace(/\s+#.*$/, '').trim()
-  return trimmed.replace(/^(['"])(.*)\1$/, '$2')
+  if (/^"(?:[^"\\]|\\.)*"$/.test(trimmed)) {
+    try {
+      return JSON.parse(trimmed) as string
+    } catch {
+      return trimmed.slice(1, -1)
+    }
+  }
+  if (/^'(?:[^']|'')*'$/.test(trimmed)) return trimmed.slice(1, -1).replace(/''/g, "'")
+  return trimmed
 }
 
 function parts(frontMatter: string) {
