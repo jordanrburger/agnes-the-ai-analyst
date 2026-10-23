@@ -3,11 +3,7 @@ import { ChannelScreen } from '../features/chat/ChannelScreen'
 import { ChatPage } from '../features/chat/ChatPage'
 import type { DiscussSearch } from '../features/chat/discussLink'
 
-type ChatSearch = DiscussSearch & {
-  preview?: string
-  channel?: string
-  channel_thread?: string
-}
+type ChatSearch = DiscussSearch & { preview?: string; channel?: string; channel_thread?: string }
 
 const KEYS: readonly (keyof ChatSearch)[] = [
   'session',

@@ -1001,7 +1001,9 @@ export const ChatPage = ({
               runCards={runCards.views}
               artifactCards={{ artifacts: artifactsClient, origin: readerOrigin }}
               fileChips={
-                chatId ? { chatId, saves, onPreview: openPreview, delivered: files.delivered } : null
+                chatId
+                  ? { chatId, saves, onPreview: openPreview, delivered: files.delivered }
+                  : null
               }
               decisionHandlers={{
                 brand,
