@@ -144,6 +144,35 @@ source the customer chooses to connect (BigQuery, Snowflake, Databricks,
 Keboola) — its SDK lives in `connectors/<name>/` — and the Terraform module
 under `infra/`, which is the managed-cloud path by definition.
 
+## Container images come from our private registries
+
+Every container image any component, instance, CI job, test harness or
+development environment pulls comes from a private registry Keboola controls:
+`agnes-upstream` for Agnes app builds, `agnes-releases` for everything a fleet
+release or platform runs, or another private Keboola Artifact Registry
+repository. That covers compose services and overlays, Terraform module
+defaults, startup and host scripts, images the app pulls at runtime (data-app
+runtimes, sandboxes) and `FROM` stages. A public registry — `ghcr.io/keboola/*`,
+Docker Hub, `gcr.io`, a public ACR — is not a place Agnes pulls from, including
+as a fallback default.
+
+- **During development** a branch may use a public image temporarily, when no
+  private copy exists yet. The pull request description says so.
+- **Before the merge to `main`** every reference the pull request adds or
+  bumps points at a private registry, and an automatic mechanism makes the
+  version the code names available there, so that raising the version in code
+  is enough. The preferred mechanism is the fleet's release and platform
+  manifests in keboola/agnes-fleet: they name each image by source and digest,
+  and the pull request that adds the manifest checks it and its merge copies it
+  into `agnes-releases`. The pull request description names the mechanism for
+  each image.
+- **A manual copy** is the exception: only with the explicit approval of the
+  person you work for, recorded in the pull request description, following
+  the documented procedure and listed in its register.
+
+Registries, mechanisms, the manual-copy procedure and the references still to
+migrate: [`docs/container-images.md`](docs/container-images.md).
+
 ## No comments in code
 
 Code explains itself: clear names, small well-named functions, explicit
