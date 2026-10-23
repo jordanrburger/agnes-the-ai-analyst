@@ -12,6 +12,7 @@ import { dataAppDetailApi } from './api'
 import { CollaboratorsEditor } from './collaborators'
 import { DETAIL_QUERY_KEY, LOGS_QUERY_KEY, SHARING_QUERY_KEYS } from './keys'
 import { canOpenApp } from '../artifacts-filters/appRows'
+import { useLookNext } from '../../patterns/look'
 import type { DataAppDetail } from './types'
 
 export interface DataAppHeaderActions {
@@ -39,6 +40,7 @@ export function useDataAppHeaderActions(
   const [confirmingDelete, setConfirmingDelete] = useState(false)
   const [typedSlug, setTypedSlug] = useState('')
   const navigate = useNavigate()
+  const lookNext = useLookNext()
   const invalidate = () =>
     Promise.all([
       queryClient.invalidateQueries({ queryKey: DETAIL_QUERY_KEY(slug) }),
@@ -100,7 +102,9 @@ export function useDataAppHeaderActions(
   }
 
   if (!canManage)
-    return { primaryAction: openButton('primary'), menu: [copyLinkItem], dialog: null }
+    return lookNext
+      ? { primaryAction: openButton('primary'), menu: [copyLinkItem], dialog: null }
+      : { secondaryAction, menu: [copyLinkItem], dialog: null }
 
   const canOwn = app.my_role === undefined || app.my_role === 'owner' || app.my_role === 'admin'
   const shareItem: OverflowMenuItem = { label: 'Share…', onSelect: () => setSharing(true) }

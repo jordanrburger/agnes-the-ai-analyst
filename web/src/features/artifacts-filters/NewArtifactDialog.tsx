@@ -11,9 +11,10 @@ import {
 } from '@keboola/design'
 import { Upload } from '@keboola/design/icons'
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { useRef, useState } from 'react'
+import { useContext, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import type { DesignSystemRow } from './DesignSystems'
+import { PageWordsContext } from './Menus'
 import {
   contentSystemItems,
   createErrorMessage,
@@ -128,6 +129,7 @@ function NewArtifactForm({
   onCreated: (artifact: CreatedArtifact) => void
 }) {
   const api = newArtifactApi(client)
+  const pages = useContext(PageWordsContext)
   const [mode, setMode] = useState<Mode>('upload')
   const [file, setFile] = useState<File | null>(null)
   const [markdown, setMarkdown] = useState('')
@@ -198,7 +200,7 @@ function NewArtifactForm({
   return (
     <>
       <Modal.Header description="Upload an HTML or Markdown file, or paste Markdown directly.">
-        New page
+        {pages ? 'New page' : 'New artifact'}
       </Modal.Header>
       <Modal.Body>
         <div className="tw:flex tw:flex-col tw:gap-4">

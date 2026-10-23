@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { detailBackFor } from '../../bootstrap'
 import { DetailPage, Note } from '../../patterns'
+import { useLookNext } from '../../patterns/look'
 import { useFormSections } from '../../patterns/FormPage'
 import { StateView } from '../../patterns/StateView'
 import { dataAppDetailApi } from '../../features/data-app-detail/api'
@@ -57,11 +58,14 @@ function DataAppDetailRoute() {
     }
   }, [deploying, readiness.data, queryClient, slug])
 
+  const lookNext = useLookNext()
   useEffect(() => {
     if (query.data) {
-      document.title = `${query.data.name} — ${bootstrap.instance.name}`
+      document.title = lookNext
+        ? `${query.data.name} — ${bootstrap.instance.name}`
+        : `${query.data.name} — Apps — ${bootstrap.instance.name}`
     }
-  }, [query.data, bootstrap.instance.name])
+  }, [query.data, bootstrap.instance.name, lookNext])
 
   const canManage =
     query.data !== undefined &&

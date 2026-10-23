@@ -235,7 +235,13 @@ function editedBucket(iso: string | null | undefined, now: Date): string {
   return 'Over 30 days ago'
 }
 
-function keysOf(row: ArtifactRowData, group: Grouping, me: string | null, now: Date): string[] {
+function keysOf(
+  row: ArtifactRowData,
+  group: Grouping,
+  me: string | null,
+  now: Date,
+  readable: boolean,
+): string[] {
   switch (group) {
     case 'kind':
       return [kindOf(row)]
@@ -245,7 +251,7 @@ function keysOf(row: ArtifactRowData, group: Grouping, me: string | null, now: D
           (row.app ? (isUnpublished(row.app) ? NOT_PUBLISHED : 'Running') : 'Draft'),
       ]
     case 'owner':
-      return [ownerName(row, me)]
+      return [ownerName(row, me, readable)]
     case 'agent':
       return [row.created_by_agent_name || NO_AGENT]
     case 'access':
@@ -280,11 +286,12 @@ export function groupRows(
   me: string | null,
   first: readonly string[] = [],
   now = new Date(),
+  readable = false,
 ): RowGroup[] | undefined {
   if (group === 'none') return undefined
   const byKey = new Map<string, ArtifactRowData[]>()
   for (const row of rows)
-    for (const key of keysOf(row, group, me, now)) {
+    for (const key of keysOf(row, group, me, now, readable)) {
       const list = byKey.get(key)
       if (list) list.push(row)
       else byKey.set(key, [row])
@@ -310,6 +317,8 @@ export function ArtifactDisplayMenu({
   layout,
   search,
   compact = false,
+  kinds = false,
+  cards = false,
   onChange,
   onLayout,
   onPatch,
@@ -318,6 +327,8 @@ export function ArtifactDisplayMenu({
   layout: Layout
   search: FiltersSearch
   compact?: boolean
+  kinds?: boolean
+  cards?: boolean
   onChange: (next: DisplayPrefs) => void
   onLayout: (next: Layout) => void
   onPatch: (next: Partial<FiltersSearch>) => void
@@ -336,7 +347,7 @@ export function ArtifactDisplayMenu({
         },
       }}
       grouping={{
-        items: GROUPINGS,
+        items: kinds ? GROUPINGS : GROUPINGS.filter((g) => g.value !== 'kind'),
         value: prefs.group,
         onChange: (next) => {
           const group = GROUPINGS.find((g) => g.value === next)?.value
@@ -350,8 +361,13 @@ export function ArtifactDisplayMenu({
           label: PROPERTY_LABELS[key],
           hint: PROPERTY_HINTS[key],
         })),
-        shown: PROPERTIES.filter((p) => shows(prefs, p, layout)),
-        onChange: (shown) => onChange(withShown(prefs, shown, layout)),
+        shown: PROPERTIES.filter((p) => shows(prefs, p, cards ? layout : 'list')),
+        onChange: (shown) =>
+          onChange(
+            cards
+              ? withShown(prefs, shown, layout)
+              : { ...prefs, hidden: PROPERTIES.filter((p) => !shown.includes(p)) },
+          ),
       }}
       changed={!isDefaultDisplay(prefs) || sortChanged}
       onReset={() => {
