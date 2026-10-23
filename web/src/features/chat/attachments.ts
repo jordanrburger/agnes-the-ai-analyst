@@ -19,6 +19,7 @@ export interface Attachment {
   deliveryWarning: string | null
   previewUrl: string | null
   settled: Promise<Attachment> | null
+  file: File | null
 }
 
 export interface ReadyAttachment extends Attachment {
@@ -172,6 +173,7 @@ export const readyAttachment = (
   deliveryWarning: null,
   previewUrl: null,
   settled: null,
+  file: null,
   ...fields,
 })
 

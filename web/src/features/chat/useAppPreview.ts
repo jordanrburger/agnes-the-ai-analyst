@@ -73,11 +73,17 @@ export const useAppPreview = (
       sidePane.open('app')
       const target = directive.url ? sameOriginUrl(directive.url, window.location.origin) : null
       if (!target) return
-      const grant = client.previewGrant(directive.slug).catch(() => undefined)
-      void grant.then(() => {
-        if (token.current !== mine) return
-        setState((current) => (current ? { ...current, url: target } : current))
-      })
+      client.previewGrant(directive.slug).then(
+        () => {
+          if (token.current !== mine) return
+          setState((current) => (current ? { ...current, url: target } : current))
+        },
+        () => {
+          if (token.current !== mine) return
+          const error = previewErrorMessage(undefined)
+          setState((current) => (current ? { ...current, error } : current))
+        },
+      )
     },
     [client, sidePane],
   )

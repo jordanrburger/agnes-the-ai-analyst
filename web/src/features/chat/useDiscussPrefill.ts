@@ -55,11 +55,13 @@ export const useDiscussPrefill = ({
   focus,
 }: PrefillOptions) => {
   const pending = useRef<Job | null>(null)
+  const [version, setVersion] = useState(0)
   const [fold, setFold] = useState<FoldNote | null>(null)
   const [action, setAction] = useState<ActionNoteState | null>(null)
 
   const queue = (spec: PrefillSpec, gen: number) => {
     pending.current = { spec, gen }
+    setVersion((current) => current + 1)
   }
 
   useEffect(() => {
@@ -87,7 +89,7 @@ export const useDiscussPrefill = ({
     if (spec.kind === 'action') {
       setAction({ chatId: spec.chatId, label: spec.label, agent: spec.agent })
     }
-  }, [chatId, ready, hasTurns, turnInFlight, value, skipStarter, setValue, focus, touched])
+  }, [chatId, ready, hasTurns, turnInFlight, value, skipStarter, setValue, focus, touched, version])
 
   const foldLabel =
     fold && fold.chatId === chatId && fold.gen === touched.current && value.trim() === fold.text
