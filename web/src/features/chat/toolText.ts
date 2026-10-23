@@ -56,9 +56,16 @@ const parseJson = (text: string): JsonValue | undefined => {
   }
 }
 
-export const unwrapped = (result: JsonValue): JsonValue => {
+const unwrapOnce = (result: JsonValue): JsonValue => {
   const text = typeof result === 'string' ? result : envelopeText(result)
   return text === null ? result : (parseJson(text) ?? text)
+}
+
+export const unwrapped = (result: JsonValue): JsonValue => {
+  const first = unwrapOnce(result)
+  return typeof result === 'string' && first !== result && envelopeText(first) !== null
+    ? unwrapOnce(first)
+    : first
 }
 
 const resultString = (result: JsonValue | undefined): string => {

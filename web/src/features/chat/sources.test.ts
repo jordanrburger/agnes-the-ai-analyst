@@ -41,4 +41,11 @@ describe('sources', () => {
       url: '/apps/s/',
     })
   })
+
+  it('reads a preview directive out of an MCP envelope sent as a JSON string', () => {
+    const envelope = JSON.stringify({
+      content: [{ type: 'text', text: '{"render":"data_app_preview_refresh","slug":"s"}' }],
+    })
+    expect(directiveOf(envelope)).toEqual({ render: 'data_app_preview_refresh', slug: 's' })
+  })
 })
