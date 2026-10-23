@@ -403,6 +403,18 @@ def _password_setup_redirect(request: Request, _user: dict[str, Any] | None) -> 
     return None
 
 
+def _home_dashboard_redirect(request: Request, user: dict[str, Any] | None) -> str | None:
+    from app.auth.access import has_explicit_grant
+    from app.instance_config import get_home_dashboard_enabled
+    from app.resource_types import ResourceType
+
+    if get_home_dashboard_enabled() or not isinstance(user, dict):
+        return None
+    chat_cfg = getattr(request.app.state, "chat_config", None)
+    can_chat = bool(chat_cfg and chat_cfg.enabled and has_explicit_grant(user["id"], ResourceType.CHAT.value, "chat"))
+    return "/chat" if can_chat else "/library"
+
+
 def _instance_initialized_redirect(_request: Request, _user: dict[str, Any] | None) -> str | None:
     """`/login` once the instance is initialized — the setup wizard serves only an empty instance."""
     try:
@@ -462,6 +474,7 @@ REDIRECTS: dict[str, Callable[[Request, dict[str, Any] | None], str | None]] = {
     "agents_builder": _agents_builder_redirect,
     "library_named": _library_named_redirect,
     "plugins_named": _plugins_named_redirect,
+    "home_dashboard": _home_dashboard_redirect,
     "semantic_layer_tabs": _semantic_layer_redirect,
 }
 _SHELL_TEMPLATES: Final = {
@@ -1249,6 +1262,7 @@ ISLAND_ENTRIES: Final = frozenset(
         "src/islands/agent-avatar/main.ts",
         "src/islands/thinking-orb/main.tsx",
         "src/islands/ask-anywhere/main.ts",
+        "src/islands/chat-starters/main.ts",
         "src/islands/decision-panel/main.tsx",
         "src/islands/transcript-items/main.tsx",
         "src/islands/run-cards/main.tsx",
@@ -1447,6 +1461,8 @@ def build_bootstrap(
         bootstrap["settings"] = _settings_flags(request, user)
     if route.guard == "artifacts":
         bootstrap["artifacts"] = _artifact_settings()
+    if route.path == "/dashboard":
+        bootstrap["home"] = _home_features()
     if route.path == "/me/personal-agent" and conversations_enabled():
         bootstrap["agent_conversations"] = True
     if route.path == "/me/personal-agent" and _standing_instructions_enabled():
@@ -1464,6 +1480,16 @@ def build_bootstrap(
     if route.guard == "password_change" and uid is not None:
         bootstrap["password"] = {"has_password": has_password(str(uid))}
     return bootstrap
+
+
+def _home_features() -> dict[str, bool]:
+    def safe(check: Callable[[], bool]) -> bool:
+        try:
+            return bool(check())
+        except Exception:
+            return False
+
+    return {"artifacts": safe(_artifacts_available), "agents": safe(get_agent_profiles_enabled)}
 
 
 def _memory_review_roles(user: dict[str, Any]) -> dict[str, bool]:

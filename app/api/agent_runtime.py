@@ -2240,6 +2240,14 @@ class ScheduleRowOut(BaseModel):
     last_run_at: str | None = None
     last_job_id: str | None = None
     last_run: ScheduleRunOut | None = None
+    last_success: ScheduleRunOut | None = Field(
+        default=None,
+        description="The schedule's newest succeeded run, only when `include_last_success` is set.",
+    )
+    previous_success: ScheduleRunOut | None = Field(
+        default=None,
+        description="The succeeded run before `last_success`, only when `include_last_success` is set.",
+    )
     attention_count: int
     attention_run_ids: list[str]
     attention_summary: AttentionSummaryOut | None = None
@@ -2257,6 +2265,10 @@ class OwnerSchedulesOut(BaseModel):
 @router.get("/agent-schedules", response_model=OwnerSchedulesOut)
 async def list_owner_schedules(
     user: dict = Depends(get_current_user),
+    include_last_success: bool = Query(
+        False,
+        description="Also return each schedule's newest succeeded run as `last_success` and the one before it as `previous_success`.",
+    ),
 ) -> dict:
     """Every schedule you own, across every agent — the activity view's read.
 
@@ -2282,7 +2294,7 @@ async def list_owner_schedules(
     except Exception:
         logger.exception("agent-schedules: reading per-user connections failed")
         connections = None
-    result = owner_schedules(user["id"], connections=connections)
+    result = owner_schedules(user["id"], connections=connections, with_last_success=include_last_success)
     # No re-serialisation: `owner_schedules` already hands back wire-ready rows
     # (timestamps as strings, the run narrowed to what a listing shows). It did
     # not always, and the page — which consumes the same rows and does NOT run

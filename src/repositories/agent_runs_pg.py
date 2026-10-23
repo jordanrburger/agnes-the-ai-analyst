@@ -1634,6 +1634,34 @@ class AgentRunsPgRepository:
             )
         return {r["trigger_ref"]: _decode(r) for r in rows}
 
+    def recent_succeeded_for_triggers(
+        self, trigger_kind: str, trigger_refs: list[str], per: int = 2
+    ) -> dict[str, list[dict[str, Any]]]:
+        refs = [r for r in dict.fromkeys(trigger_refs) if r]
+        if not refs:
+            return {}
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        f"SELECT {_COLS} FROM ("
+                        f"SELECT {_COLS}, ROW_NUMBER() OVER ("
+                        "PARTITION BY trigger_ref ORDER BY finished_at DESC, id DESC) AS rn "
+                        "FROM agent_runs "
+                        "WHERE trigger_kind = :trigger_kind AND trigger_ref IN :refs "
+                        "AND status = 'succeeded' AND finished_at IS NOT NULL"
+                        ") ranked WHERE rn <= :per ORDER BY trigger_ref, rn"
+                    ).bindparams(sa.bindparam("refs", expanding=True)),
+                    {"trigger_kind": trigger_kind, "refs": refs, "per": per},
+                )
+                .mappings()
+                .all()
+            )
+        out: dict[str, list[dict[str, Any]]] = {}
+        for r in rows:
+            out.setdefault(r["trigger_ref"], []).append(_decode(r))
+        return out
+
     def newest_attention_by_schedule(self, owner_user_id: str) -> dict[str, dict[str, Any]]:
         """The newest asking run of EVERY schedule that has one, keyed by
         schedule id — the same predicate as :meth:`list_attention_for_owner`,

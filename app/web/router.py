@@ -39,6 +39,7 @@ from app.instance_config import (
     get_custom_scripts,
     get_hidden_login_features,
     get_home_automode_visibility,
+    get_home_dashboard_enabled,
     get_home_route,
     get_instance_brand,
     get_instance_brand_short,
@@ -786,6 +787,7 @@ def _journey_rail(user_id: object) -> object:
 
 templates.env.globals["journey_rail"] = _journey_rail
 templates.env.globals["data_apps_enabled"] = _data_apps_nav_enabled
+templates.env.globals["home_dashboard_enabled"] = get_home_dashboard_enabled
 templates.env.globals["look_mode"] = look_mode
 templates.env.globals["plugins_destination_enabled"] = get_plugins_destination_enabled
 templates.env.globals["artifacts_apps_merged_enabled"] = get_artifacts_apps_merged_enabled
@@ -1604,46 +1606,6 @@ def _compute_data_stats() -> dict:
         "remote_tables": 0,
         "local_tables": total_tables,
     }
-
-
-@router.get("/dashboard", response_class=HTMLResponse)
-async def dashboard(
-    request: Request,
-    user: dict = Depends(get_current_user),
-):
-    # A REDIRECT, not a page. Deliberately a comment and not a docstring: a
-    # handler docstring becomes the endpoint's public OpenAPI `description`
-    # (tests/snapshots/openapi.json), and this is internal rationale.
-    #
-    # The Dashboard IS Chat's pre-conversation state — /chat with no active
-    # conversation renders the greeting, composer, activity panels and guided
-    # task starters (chat.html's empty-state blocks) — so this 302s there and
-    # the two surfaces can never drift apart.
-    #
-    # It used to fall through to a historical table-inventory render for the
-    # topnav chrome. That chrome was retired in Wave 0 (2026-08), which made
-    # the layout test above it unconditionally true and the 53-line body below
-    # it unreachable; both are gone, along with the `dashboard.html` template
-    # that had no other renderer.
-    #
-    # `can_chat` mirrors the rail nav's own predicate exactly (see
-    # _build_context: chat enabled AND has_explicit_grant) so the LANDING and
-    # the NAV agree. The dashboard exists to start Agnes conversations, so
-    # without a chat grant it would be a dead shell — those users 302 to the
-    # Library instead. That landing used to be My Stack, but /stack is no
-    # longer a rail destination (#1088), so grant-less callers would have
-    # landed on a surface the rail neither links to nor highlights, with the
-    # rail logo (href = home_route = /dashboard) bouncing them right back to
-    # it. The Library is the nearest thing to a data-estate home that IS in
-    # the nav. has_explicit_grant is stricter than /chat's own can_access
-    # guard, so the /chat redirect is loop-safe. 302 (not 308) so a later
-    # grant flip isn't cached permanently by the browser.
-    from app.auth.access import has_explicit_grant
-    from app.resource_types import ResourceType
-
-    chat_cfg = getattr(request.app.state, "chat_config", None)
-    can_chat = bool(chat_cfg and chat_cfg.enabled and has_explicit_grant(user["id"], ResourceType.CHAT.value, "chat"))
-    return RedirectResponse(url="/chat" if can_chat else "/library", status_code=302)
 
 
 def _time_of_day_greeting(hour: int | None = None) -> str:

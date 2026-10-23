@@ -1229,6 +1229,12 @@ def get_news_enabled() -> bool:
     return feature_enabled("features", "news_enabled", env_var="AGNES_NEWS_ENABLED", default=False)
 
 
+def get_home_dashboard_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("home_dashboard"))
+
+
 def get_artifacts_apps_merged_enabled() -> bool:
     from app.switches import switch_value
 

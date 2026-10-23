@@ -241,6 +241,49 @@ def bell_counts(user_id: str) -> dict[str, int]:
         return dict(_EMPTY_BELL)
 
 
+def agent_attention_count(user_id: str) -> int:
+    from app.instance_config import get_agent_profiles_enabled
+
+    if not get_agent_profiles_enabled():
+        return 0
+    try:
+        from src.repositories import RequiresPostgresBackend, agent_runs_repo
+
+        return int(agent_runs_repo().count_attention_for_owner(user_id))
+    except RequiresPostgresBackend:
+        logger.debug("agent attention count needs the Postgres backend")
+        return 0
+    except Exception:
+        logger.warning("agent attention count failed for %s", user_id, exc_info=True)
+        return 0
+
+
+def admin_signal_count(user: dict | None, *, wait: bool = True) -> int:
+    if not user:
+        return 0
+    try:
+        from app.auth.access import is_admin_session
+
+        if not is_admin_session(user):
+            return 0
+        from app.services.admin_dashboard import needs_fixing_if_cached, resolve_needs_fixing
+
+        signals = resolve_needs_fixing() if wait else needs_fixing_if_cached()
+    except Exception:
+        logger.warning("admin signal count failed for %s", user.get("id"), exc_info=True)
+        return 0
+    return sum(1 for s in signals or [] if s.failed or s.count > 0)
+
+
+def with_agents(counts: dict[str, int], agents: int, signals: int = 0) -> dict[str, int]:
+    return {
+        **counts,
+        "needs_you": int(counts.get("needs_you") or 0) + agents + signals,
+        "agents_need_you": agents,
+        "admin_signals": signals,
+    }
+
+
 def capped_count(count: int) -> str:
     return str(count) if count < BELL_COUNT_CAP + 1 else f"{BELL_COUNT_CAP}+"
 

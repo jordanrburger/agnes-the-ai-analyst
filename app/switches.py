@@ -305,6 +305,24 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="home_dashboard",
+        purpose="rollout",
+        introduced="2026-10-21",
+        issue=5313,
+        config_keys=("features", "home_dashboard_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The Home page at /dashboard (what needs you, your agents' results, recent chats, "
+            "a calendar card) and its rail item above New chat. Off: /dashboard keeps "
+            "redirecting to Chat, or to the Library without a chat grant. Hides UI only."
+        ),
+    ),
+    Switch(
         name="library_knowledge_map",
         purpose="rollout",
         introduced="2026-10-22",

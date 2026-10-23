@@ -603,6 +603,12 @@ auth:
 #                                    # Independent of `instance.theme`: set each one
 #                                    # directly. Env override:
 #                                    # AGNES_STACK_AUTO_MEMBERSHIP.
+#
+#   home_dashboard_enabled: true     # Home at /dashboard: what needs you, your
+#                                    # agents' results, recent chats and a calendar
+#                                    # card, with a Home rail item. Off (default),
+#                                    # /dashboard redirects to Chat as before.
+#
 #   agent_glass_avatars_enabled: true  # Glass-bot looks for named agents, chosen
 #                                    # by Agnes and changeable by the owner.
 #                                    # Off (default): agents keep today's avatar.

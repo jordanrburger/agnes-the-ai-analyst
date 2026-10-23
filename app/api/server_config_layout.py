@@ -1806,6 +1806,14 @@ FIELDS: dict[str, _Field] = {
         "control": "toggle",
         "essential": 20,
     },
+    "features.home_dashboard_enabled": {
+        "label": "Home page",
+        "area": "look",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "A Home page with what needs each person, their meetings and their agents' results. Off: people land in Chat.",
+        "control": "toggle",
+    },
     "features.new_look": {
         "label": "New look",
         "area": "look",

@@ -10,7 +10,7 @@ from pydantic import BaseModel
 
 from app.auth.dependencies import require_session_or_user_pat
 from app.middleware.frame_embedding import frame_url_for
-from app.notifications import NEEDS_YOU_KINDS, inbox_reason, needs_you
+from app.notifications import NEEDS_YOU_KINDS, admin_signal_count, agent_attention_count, inbox_reason, needs_you
 from app.services.admin_queue_notify import ROLLED_UP_QUEUE_KEYS
 
 Section = Literal["needs_you", "updates"]
@@ -50,6 +50,8 @@ class UnreadCount(BaseModel):
     needs_you: int = 0
     needs_you_new: int = 0
     updates_unread: int = 0
+    agents_need_you: int = 0
+    admin_signals: int = 0
 
 
 class MarkedRead(BaseModel):
@@ -162,7 +164,8 @@ def unread_count(user: dict = Depends(_caller), repo: Any = Depends(_repo)) -> U
     ``count`` is every unread, unhandled notification. ``needs_you`` is how
     many items still wait on you, read or not, and ``needs_you_new`` how many
     of those arrived or came back since you last called ``POST /seen``. ``updates_unread`` counts unread
-    items that ask nothing of you.
+    items that ask nothing of you. ``agents_need_you`` and, for an admin, ``admin_signals`` are the
+    agent runs and admin checks waiting on you; the Inbox badge adds both to ``needs_you``.
     """
     counts = repo.counts(user["id"], sorted(NEEDS_YOU_KINDS), sorted(ROLLED_UP_QUEUE_KEYS))
     return UnreadCount(
@@ -170,6 +173,8 @@ def unread_count(user: dict = Depends(_caller), repo: Any = Depends(_repo)) -> U
         needs_you=counts["needs_you"],
         needs_you_new=counts["needs_you_new"],
         updates_unread=counts["updates_unread"],
+        agents_need_you=agent_attention_count(user["id"]),
+        admin_signals=admin_signal_count(user),
     )
 
 
