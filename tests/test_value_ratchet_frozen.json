@@ -161,7 +161,6 @@
     "tests/test_chat_starter_readiness.py": 1,
     "tests/test_chat_turn_context.py": 1,
     "tests/test_chat_turn_status.py": 4,
-    "tests/test_chat_upload_bubble_chip.py": 1,
     "tests/test_chat_uploads.py": 3,
     "tests/test_ci_scope.py": 3,
     "tests/test_cli_admin.py": 2,
