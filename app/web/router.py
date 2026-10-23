@@ -977,6 +977,27 @@ def _admin_nav_attention_hints(ctx) -> dict[str, str]:
 
 
 templates.env.globals["admin_nav_attention_hints"] = _admin_nav_attention_hints
+
+
+@jinja2.pass_context
+def _agent_avatar_looks_json(ctx) -> str:
+    try:
+        from app.agent_looks import avatars_enabled, looks_payload_for_user
+
+        session = ctx.get("session")
+        user = session.get("user") if session else None
+        if not user or not avatars_enabled():
+            return ""
+        from app.auth.view_as import active_ticket
+
+        raw = _json.dumps(looks_payload_for_user(user, write=active_ticket() is None), separators=(",", ":"))
+        return raw.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+    except Exception:
+        logger.warning("rail: agent avatar looks unavailable", exc_info=True)
+        return ""
+
+
+templates.env.globals["agent_avatar_looks_json"] = _agent_avatar_looks_json
 # Tier two — the per-section tab strip (`_admin_tabs.html`). A global for the
 # same reason the rest are: the partial is included from a page's own content
 # block, so it must resolve regardless of which context builder that page uses.

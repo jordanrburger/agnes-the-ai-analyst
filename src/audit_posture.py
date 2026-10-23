@@ -527,6 +527,8 @@ POSTURE: dict[str, str] = {
     "POST /api/v1/agents/{agent_id}/tokens": "agent.token_create",
     "PUT /api/v1/agents/{agent_id}": "agent.update",
     "PUT /api/v1/agents/{agent_id}/scope": "agent.scope_update",
+    "PUT /api/v1/agents/{agent_id}/avatar": "agent.avatar.set",
+    "DELETE /api/v1/agents/{agent_id}/avatar": "agent.avatar.reset",
     "PUT /api/v1/agents/{agent_id}/instruction-artifact": "agent.instructions.bind_artifact",
     "DELETE /api/v1/agents/{agent_id}/instruction-artifact": "agent.instructions.unbind_artifact",
     "PUT /api/v1/agents/{agent_id}/voice-settings": "agent.voice_settings.update",
@@ -1679,6 +1681,7 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.agents_admin --
     "GET /api/v1/agents": "exempt:self",
     "GET /api/v1/agents/index": "exempt:self",
+    "GET /api/v1/agents/avatar-looks": "exempt:ui_support",
     "GET /api/v1/agent-templates": "exempt:ui_support",
     "GET /api/v1/agent-templates/{template_id}": "exempt:ui_support",
     "GET /api/v1/agents/{agent_id}": "exempt:self",

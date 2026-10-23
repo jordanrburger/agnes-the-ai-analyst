@@ -1741,6 +1741,12 @@ CATALOG: dict[str, AuditEvent] = {
         "agent.admin_tokens_revoke", "mutation", "An admin revoked every live agent token of another user's agent."
     ),
     "agent.update": AuditEvent("agent.update", "mutation", "An agent profile's configuration was updated."),
+    "agent.avatar.set": AuditEvent(
+        "agent.avatar.set", "mutation", "An agent's owner chose its avatar colour or accessory by hand."
+    ),
+    "agent.avatar.reset": AuditEvent(
+        "agent.avatar.reset", "mutation", "An agent's owner cleared the hand-picked avatar so Agnes chooses it again."
+    ),
     "agent.save_template": AuditEvent(
         "agent.save_template", "mutation", "An agent profile was saved as a reusable agent template."
     ),

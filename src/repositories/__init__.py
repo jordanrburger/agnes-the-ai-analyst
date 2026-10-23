@@ -325,6 +325,7 @@ __all__ = [
     # Per-agent execution profiles (0151_agent_execution_profiles) — Postgres-only
     "agent_execution_profiles_repo",
     "agent_pauses_repo",
+    "agent_avatars_repo",
     "agent_questions_repo",
     "agent_tasks_repo",
     # Credentials an agent holds in its own right (0148_agent_credentials) — Postgres-only
@@ -1293,6 +1294,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "agent_pauses": {
         PG: ("src.repositories.agent_pauses_pg", "AgentPausesPgRepository"),
+    },
+    "agent_avatars": {
+        PG: ("src.repositories.agent_avatars_pg", "AgentAvatarsPgRepository"),
     },
     "agent_tasks": {
         PG: ("src.repositories.agent_tasks_pg", "AgentTasksPgRepository"),
@@ -2339,6 +2343,10 @@ def push_deliveries_repo() -> Any:
 
 def agent_pauses_repo() -> Any:
     return _build("agent_pauses")
+
+
+def agent_avatars_repo() -> Any:
+    return _build("agent_avatars")
 
 
 def agent_tasks_repo() -> Any:

@@ -30,7 +30,9 @@ import re
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_serializer
+
+from app.agent_looks import AgentAvatarLook, avatars_enabled, looks_for_agents
 
 logger = logging.getLogger(__name__)
 
@@ -164,6 +166,17 @@ class AdminAgentRow(BaseModel):
     last_failure: AdminAgentFailure | None = Field(
         default=None, description="Why the newest unhandled failed run failed, while `failed` is set."
     )
+    avatar: AgentAvatarLook | None = Field(
+        default=None,
+        description="The agent's glass-bot look. Present only while the avatar switch is on.",
+    )
+
+    @model_serializer(mode="wrap")
+    def _omit_unset_avatar(self, handler):
+        data = handler(self)
+        if "avatar" not in self.model_fields_set:
+            data.pop("avatar", None)
+        return data
 
 
 class AdminAgentsInventory(BaseModel):
@@ -568,6 +581,12 @@ def build_inventory() -> Dict[str, Any]:
     failures = _last_failures(sorted(runs.failed))
     attachment_names: Dict[str, Dict[str, str]] | None = None
     owner_sign_ins: Dict[str, set[str]] | None = None
+    looks: Dict[str, Dict[str, str]] = {}
+    if avatars_enabled():
+        try:
+            looks = looks_for_agents(raw_rows, allow_ai=False)
+        except Exception:
+            logger.warning("admin agents: avatars unavailable", exc_info=True)
     rows: List[Dict[str, Any]] = []
     for raw in raw_rows:
         knowledge, plugins = _hydrate_builder_axes(
@@ -630,6 +649,7 @@ def build_inventory() -> Dict[str, Any]:
         rows.append(
             {
                 "id": raw["id"],
+                **({"avatar": looks.get(str(raw["id"]))} if looks else {}),
                 "name": raw.get("name") or raw["id"],
                 "slug": raw.get("slug"),
                 "role": raw.get("role") or "",

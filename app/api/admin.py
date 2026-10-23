@@ -6283,6 +6283,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "GET /api/v1/agents/{id}/panel answers 404 agent_panel_disabled. Read on every request."
             ),
         },
+        "agent_glass_avatars_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "agent_glass_avatars_enabled", False),
+            "hint": (
+                "Glass-bot avatars for named agents: a body colour that identifies the agent and an "
+                "accessory that shows its role, chosen from its name, role, description, instructions "
+                "and attached plugins and knowledge. A model call refines the choice when a credential "
+                "is available. Owners can change the look or ask Agnes to choose again. OFF by default. "
+                "OFF: the avatar routes answer 404 and agents keep today's single-colour avatar. Choices "
+                "are stored only on a Postgres-backed instance. Read on every request."
+            ),
+        },
         "chat_channels_enabled": {
             "kind": "bool",
             "default": _flag_default("features", "chat_channels_enabled", False),

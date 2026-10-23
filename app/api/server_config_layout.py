@@ -3715,6 +3715,13 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "A team keeps one conversation with one agent that uses only data every member may read. Needs agent conversations. Off by default.",
     },
+    "features.agent_glass_avatars_enabled": {
+        "label": "Show role avatars for agents",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Each agent gets a coloured bot with an accessory that matches what it does, and its owner can change it. Choices are saved only on a Postgres-backed instance. Off by default.",
+    },
     "features.agent_panel_enabled": {
         "label": "Show the agent panel",
         "area": "server",

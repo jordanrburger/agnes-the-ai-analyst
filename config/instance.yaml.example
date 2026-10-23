@@ -603,6 +603,10 @@ auth:
 #                                    # Independent of `instance.theme`: set each one
 #                                    # directly. Env override:
 #                                    # AGNES_STACK_AUTO_MEMBERSHIP.
+#   agent_glass_avatars_enabled: true  # Glass-bot looks for named agents, chosen
+#                                    # by Agnes and changeable by the owner.
+#                                    # Off (default): agents keep today's avatar.
+#
 #   library_knowledge_map: true      # "What Agnes knows" map at the top of the
 #                                    # Library's All view. Needs graph on.
 #                                    # Off (default): no map.
