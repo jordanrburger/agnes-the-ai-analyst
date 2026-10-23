@@ -5,7 +5,7 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0389_artifact_editor_assist_spend"
+revision: str = "0389_artifact_assist_spend"
 down_revision: str | Sequence[str] | None = "0388_ops_export_state"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
