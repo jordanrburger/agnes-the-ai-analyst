@@ -268,7 +268,7 @@ class ArtifactWorkingCopiesPgRepository:
                         f"""
                         UPDATE artifact_working_copies
                            SET artifact_id = COALESCE(artifact_id, :aid),
-                               base_version = :version,
+                               base_version = GREATEST(COALESCE(base_version, 0), :version),
                                published_revision = :revision,
                                published_version = :version
                          WHERE id = :id AND owner_user_id = :owner

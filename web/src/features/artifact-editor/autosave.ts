@@ -76,6 +76,12 @@ export class Autosaver {
     return this.run()
   }
 
+  markConflict(): void {
+    this.clearTimers()
+    this.blocked = true
+    this.options.onStatus({ state: 'conflict' })
+  }
+
   resolve(revision: number, acknowledged?: string): void {
     this.revisionNow = revision
     if (acknowledged !== undefined) this.ackKey = acknowledged

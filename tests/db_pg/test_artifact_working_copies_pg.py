@@ -676,3 +676,19 @@ def test_the_per_person_cap_holds_under_concurrent_creates(env, monkeypatch):
     [t.join() for t in threads]
     assert sorted(codes) == [201] * 3 + [409] * 5
     assert len(env["c"].get(BASE, headers=env["owner"]).json()["data"]) == 3
+
+
+def test_replaying_a_publish_never_moves_the_base_back_after_a_rebase(env):
+    c, owner = env["c"], env["owner"]
+    pub = c.post("/api/artifacts", json={"markdown": "# Memo\n\nv1"}, headers=owner).json()
+    wc = c.post(BASE, json={"artifact_id": pub["id"]}, headers=owner).json()
+    saved = _save(env, wc, markdown="# Memo\n\nmine").json()
+    assert _publish(env, saved).json()["version"] == 2
+    newer = c.post(
+        f"/api/artifacts/{pub['id']}/versions", json={"markdown": "# Memo\n\nv3", "base_version": 2}, headers=owner
+    )
+    assert newer.status_code == 201
+    assert _rebase(env, saved, 3).status_code == 200
+    replay = _publish(env, saved)
+    assert replay.status_code == 200 and replay.json()["version"] == 2
+    assert c.get(f"{BASE}/{wc['id']}", headers=owner).json()["base_version"] == 3

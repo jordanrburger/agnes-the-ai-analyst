@@ -45,6 +45,7 @@ export function RebaseDialog({
   mine: mineDraft,
   getRevision,
   onResolved,
+  onStale,
   onClose,
 }: {
   api: EditorApi
@@ -55,6 +56,7 @@ export function RebaseDialog({
   mine: { markdown: string; title: string }
   getRevision: () => number
   onResolved: (outcome: RebaseOutcome) => void
+  onStale: () => void
   onClose: () => void
 }) {
   const mine = useMemo(() => normalizeText(mineDraft.markdown), [mineDraft.markdown])
@@ -194,7 +196,7 @@ export function RebaseDialog({
           <Moved
             kind={busy ? 'busy' : stale ? 'stale' : 'moved'}
             head={body.head_version}
-            onReload={() => reload()}
+            onReload={() => (stale ? onStale() : reload())}
           />
         )}
         <PartsPicker
@@ -269,7 +271,7 @@ export function RebaseDialog({
               type="button"
               variant="primary"
               disabled={rebase.isPending || !newest.data}
-              onClick={() => finish({}, reason === 'publish')}
+              onClick={() => finish({}, true)}
             >
               {rebase.isPending ? 'Applying…' : 'Publish mine on top'}
             </Button>
@@ -292,7 +294,7 @@ export function RebaseDialog({
           <Moved
             kind={busy ? 'busy' : stale ? 'stale' : 'moved'}
             head={body.head_version}
-            onReload={() => reload()}
+            onReload={() => (stale ? onStale() : reload())}
           />
         )}
         {newest.data && newest.data.text === null && (
@@ -388,12 +390,19 @@ function Moved({
     busy: 'Someone is publishing right now',
   }[kind]
   const text = {
-    stale: 'It was saved from another tab. Load it again and choose again.',
+    stale: 'It was saved from another tab. Pick which text to keep first, then come back here.',
     moved: `Version ${head ?? 'newer'} is now the newest. Load it again and choose again.`,
     busy: 'A new version is still being published. Try again in a moment.',
   }[kind]
   return (
-    <Note tone="warn" heading={heading} action={{ label: 'Load it again', onClick: onReload }}>
+    <Note
+      tone="warn"
+      heading={heading}
+      action={{
+        label: kind === 'stale' ? 'Choose between the two texts' : 'Load it again',
+        onClick: onReload,
+      }}
+    >
       {text}
     </Note>
   )

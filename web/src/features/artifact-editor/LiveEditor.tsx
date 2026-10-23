@@ -723,6 +723,11 @@ export function LiveEditor({
           mine={mineSnapshot}
           getRevision={() => saverRef.current?.revision ?? revision}
           onResolved={(outcome) => void rebased(outcome)}
+          onStale={() => {
+            saverRef.current?.markConflict()
+            setConflictHidden(false)
+            setDialog(null)
+          }}
           onClose={() => setDialog(null)}
         />
       )}
