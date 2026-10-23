@@ -970,7 +970,7 @@ html[data-look="next"] .rail:not(.rail-icon-mode) .rail-admin-group__link.on:fir
     color: var(--ds-accent-info-ink);
 }
 
-:root[data-look="next"][data-palette="next"][data-theme="dark"] [data-logo="image"] {
+:root[data-look="next"][data-palette="next"][data-theme="dark"] [data-logo="image"]:not([data-logo-plate="dark"]) {
     background: #eceef3 !important;
     border-color: transparent !important;
 }
