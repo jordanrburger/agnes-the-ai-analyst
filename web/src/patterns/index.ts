@@ -450,7 +450,9 @@ export {
   ChatFootPanel,
   ChatFootToggle,
   ChatFootToggles,
+  ChatStarterChips,
   ChatSuggestions,
   ChatThreadHeader,
+  type ChatStarterChip,
   type ChatThreadAgent,
 } from './ChatThread'

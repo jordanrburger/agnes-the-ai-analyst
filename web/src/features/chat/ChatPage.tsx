@@ -776,6 +776,51 @@ export const ChatPage = ({
       ]
     : []
 
+  const composer = (
+    <Composer
+      value={draft.value}
+      onValueChange={setDraft}
+      onSend={submit}
+      onStop={session.stop}
+      onFocus={session.prewarm}
+      onEscape={shortcuts.arm}
+      textareaRef={textareaRef}
+      streaming={session.state.turnInFlight}
+      busy={busy}
+      readOnly={readOnly}
+      paused={paused}
+      waitingOn={waitingOn(session.state)}
+      history={history}
+      api={api}
+      canMentionPeople={admin}
+      brand={brand}
+      chatId={chatId}
+      sessions={sessions.data ?? []}
+      attachments={attachments}
+      context={composerContext}
+      memory={memory}
+      memoryNotes={userMemory?.notes ?? 0}
+      slash={slash}
+      mediaUpload={mediaUpload}
+      canArtifacts={canArtifacts.data === true}
+      dragActive={drop.isDragActive}
+      idlePlaceholder={
+        topicClosed ? 'This topic is done' : showLanding ? landing.view.placeholder : null
+      }
+      call={
+        target ? (
+          <CallButton
+            name={target.name}
+            disabled={voiceCall.view !== null && voiceCall.view.phase !== 'ended'}
+            onCall={() =>
+              voiceCall.start(target.slug, target.name, hasTurns && chatId ? chatId : null)
+            }
+          />
+        ) : undefined
+      }
+    />
+  )
+
   return (
     <div
       {...drop.getRootProps({ ref: viewport.ref })}
@@ -981,7 +1026,7 @@ export const ChatPage = ({
             </div>
           )}
           {showLanding ? (
-            <div className="tw:min-h-0 tw:flex-1 tw:overflow-y-auto">
+            <div className="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:overflow-y-auto">
               <ChatLanding
                 view={landing.view}
                 brand={brand}
@@ -1000,6 +1045,16 @@ export const ChatPage = ({
                       onPick={(choice) => agentPick.pick(choice.id, choice.key)}
                     />
                   )
+                }
+                composer={
+                  <>
+                    {landing.view.composerNote && (
+                      <div className="tw:flex tw:justify-center tw:pb-2">
+                        <ReachLineView line={landing.view.composerNote} />
+                      </div>
+                    )}
+                    {composer}
+                  </>
                 }
                 starters={
                   <StarterList
@@ -1083,11 +1138,6 @@ export const ChatPage = ({
               <ChatNotice tone={session.line.tone}>{session.line.text}</ChatNotice>
             </div>
           )}
-          {showLanding && landing.view.composerNote && (
-            <div className="tw:mx-auto tw:flex tw:w-full tw:max-w-4xl tw:justify-center tw:px-4 tw:pb-2">
-              <ReachLineView line={landing.view.composerNote} />
-            </div>
-          )}
           {earlier && (
             <div className="tw:mx-auto tw:w-full tw:max-w-4xl tw:px-4 tw:pb-2">
               <EarlierConversationBar
@@ -1100,48 +1150,7 @@ export const ChatPage = ({
             </div>
           )}
           <VoiceCallBar voice={voiceCall} />
-          <Composer
-            value={draft.value}
-            onValueChange={setDraft}
-            onSend={submit}
-            onStop={session.stop}
-            onFocus={session.prewarm}
-            onEscape={shortcuts.arm}
-            textareaRef={textareaRef}
-            streaming={session.state.turnInFlight}
-            busy={busy}
-            readOnly={readOnly}
-            paused={paused}
-            waitingOn={waitingOn(session.state)}
-            history={history}
-            api={api}
-            canMentionPeople={admin}
-            brand={brand}
-            chatId={chatId}
-            sessions={sessions.data ?? []}
-            attachments={attachments}
-            context={composerContext}
-            memory={memory}
-            memoryNotes={userMemory?.notes ?? 0}
-            slash={slash}
-            mediaUpload={mediaUpload}
-            canArtifacts={canArtifacts.data === true}
-            dragActive={drop.isDragActive}
-            idlePlaceholder={
-              topicClosed ? 'This topic is done' : showLanding ? landing.view.placeholder : null
-            }
-            call={
-              target ? (
-                <CallButton
-                  name={target.name}
-                  disabled={voiceCall.view !== null && voiceCall.view.phase !== 'ended'}
-                  onCall={() =>
-                    voiceCall.start(target.slug, target.name, hasTurns && chatId ? chatId : null)
-                  }
-                />
-              ) : undefined
-            }
-          />
+          {!showLanding && composer}
           {preview && <FilePreviewDialog target={preview} onClose={() => setPreview(null)} />}
           {renaming && (
             <RenameTopicDialog

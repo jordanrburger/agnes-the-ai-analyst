@@ -123,6 +123,7 @@ export const Composer = ({
             onValueChange('')
           }}
           onAbort={onStop}
+          variant="inline"
           shellClassName={composerShellClass}
           onFocusChange={setFocused}
           textareaRef={textareaRef}
@@ -141,8 +142,8 @@ export const Composer = ({
           mentionsEmptyText={mentions.loading ? 'Loading…' : 'Nothing you can see matches'}
           disableSubmit={overCap}
           onPasteFiles={attachments.addFiles}
-          suffix={
-            <div className="tw:flex tw:flex-1 tw:items-center tw:gap-1">
+          prefix={
+            <div className="tw:flex tw:items-center tw:gap-1">
               <PlusMenu
                 brand={brand}
                 artifacts={canArtifacts}

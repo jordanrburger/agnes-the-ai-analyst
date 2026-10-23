@@ -1,4 +1,4 @@
-import { ArrowRight, ChevronDown } from '@keboola/design/icons'
+import { ArrowRight, ChevronDown, MessageCircle } from '@keboola/design/icons'
 import type { ReactNode } from 'react'
 import { AgentAvatar } from './AgentAvatar'
 import { OverflowMenu, type OverflowMenuItem } from './OverflowMenu'
@@ -184,5 +184,43 @@ export function ChatThreadHeader({
         </div>
       )}
     </header>
+  )
+}
+
+export interface ChatStarterChip {
+  id: string
+  label: string
+  reason?: string
+  trailing?: ReactNode
+  ariaLabel?: string
+}
+
+export function ChatStarterChips({
+  items,
+  disabled,
+  onPick,
+}: {
+  items: readonly ChatStarterChip[]
+  disabled?: boolean
+  onPick: (id: string) => void
+}) {
+  return (
+    <div className="chat-starters">
+      {items.map((item) => (
+        <button
+          key={item.id}
+          type="button"
+          className="chat-starter"
+          aria-label={item.ariaLabel}
+          disabled={disabled}
+          onClick={() => onPick(item.id)}
+        >
+          <MessageCircle aria-hidden />
+          <span className="chat-starter__label">{item.label}</span>
+          {item.reason && <span className="chat-starter__reason">{item.reason}</span>}
+          {item.trailing}
+        </button>
+      ))}
+    </div>
   )
 }
