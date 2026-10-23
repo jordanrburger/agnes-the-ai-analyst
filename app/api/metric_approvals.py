@@ -356,16 +356,26 @@ class PreviewDraft(BaseModel):
         return value
 
 
-def _build_preview(
+def _managed_metric(
     metric_id: str,
-    time_column_cast: str | None,
-    draft: PreviewDraft | None,
-    user: dict,
-    conn: duckdb.DuckDBPyConnection,
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ) -> dict[str, Any]:
     metric = _load_metric(metric_id)
     owner = metric_owners_repo().get(metric_id)
     _authorize(user, metric, owner, conn)
+    return {"metric": metric, "owner": owner, "user": user}
+
+
+def _build_preview(
+    metric_id: str,
+    time_column_cast: str | None,
+    draft: PreviewDraft | None,
+    managed: dict[str, Any],
+) -> dict[str, Any]:
+    metric = managed["metric"]
+    owner = managed["owner"]
+    user = managed["user"]
     table = metric_table(metric)
     prefilled = prefill_contract(metric, table["id"] if table else None, time_column_cast)
     if draft is not None:
@@ -408,8 +418,7 @@ def _build_preview(
 def preview_metric_approval(
     metric_id: str,
     time_column_cast: str | None = Query(default=None, pattern="^(DATE|TIMESTAMP)$"),
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+    managed: dict[str, Any] = Depends(_managed_metric),
 ):
     """Prefill an approval contract from the metric row so the approver can review and edit it.
 
@@ -418,22 +427,21 @@ def preview_metric_approval(
     contract is edited before approving. Prefilled predicates come from the metric's
     ``filters`` and must be compared with ``canonical_sql`` before approving.
     """
-    return _build_preview(metric_id, time_column_cast, None, user, conn)
+    return _build_preview(metric_id, time_column_cast, None, managed)
 
 
 @router.post("/api/metric-approvals/{metric_id:path}/preview", response_model=ApprovalPreview)
 def preview_metric_approval_draft(
     metric_id: str,
     body: PreviewDraft,
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+    managed: dict[str, Any] = Depends(_managed_metric),
 ):
     """Validate the contract draft being edited (time column, conversion, predicates, dimensions, grains) against the metric.
 
     Same response as the GET preview, but the draft in the body replaces the
     metric row's values. Nothing is saved.
     """
-    return _build_preview(metric_id, body.time_column_cast, body, user, conn)
+    return _build_preview(metric_id, body.time_column_cast, body, managed)
 
 
 @router.put("/api/metric-approvals/{metric_id:path}/policy", response_model=ApprovalBlock)
