@@ -171,7 +171,7 @@ class LlmCallsPgRepository:
                     sa.text(
                         "SELECT COUNT(*) AS calls, "
                         "COALESCE(SUM(cost_usd), 0) AS cost_usd, "
-                        "COALESCE(BOOL_AND(status = 'ok' AND "
+                        "COALESCE(BOOL_AND("
                         "(input_tokens + output_tokens + cache_read_tokens + cache_creation_tokens) > 0), FALSE) "
                         "AS complete FROM llm_calls WHERE turn_id = :turn_id"
                     ),

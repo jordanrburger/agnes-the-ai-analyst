@@ -272,3 +272,25 @@ def test_a_turn_with_a_lost_ledger_row_stays_charged(state_backend, seeded_app_b
         llm_ledger._attempts[turn] += 2
     assert spend.finish(turn, submitted=True, uncertain=False) == "unknown"
     assert artifact_editor_assist_spend_repo().get(turn)["state"] == "unknown"
+
+
+def test_a_truncated_attempt_with_recorded_usage_still_lets_the_turn_settle(state_backend, seeded_app_both):
+    from src.repositories import artifact_editor_assist_spend_repo
+
+    turn = spend.reserve(USER, "wc-truncated", "claude-sonnet-5-5", Decimal("0.10"))
+    for status, tokens in (("error", 150), ("ok", 250)):
+        record_call(
+            build_record(
+                kind="generation",
+                context=current_llm_context().merged(turn_id=turn, user_id=USER, workload="artifacts"),
+                provider="anthropic",
+                upstream="anthropic",
+                model_requested="claude-sonnet-5-5",
+                model_response=None,
+                usage={"input_tokens": 100, "output_tokens": tokens},
+                latency_ms=1,
+                status=status,
+            )
+        )
+    assert spend.finish(turn, submitted=True, uncertain=False) == "settled"
+    assert artifact_editor_assist_spend_repo().get(turn)["state"] == "settled"
