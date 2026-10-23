@@ -16,6 +16,8 @@ from typing import TYPE_CHECKING, Any
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+from src.db_pg import exceeded_statement_bound
+
 if TYPE_CHECKING:
     from src.sharepoint_access.scope import ReadScope
 
@@ -37,7 +39,6 @@ _SELECT_CC_NO_EMBED = ", ".join(f"cc.{c}" for c in _SELECT_NO_EMBED.split(", "))
 _STATEMENT_TIMEOUT_MS = 5_000
 _ALL_TERMS_TIMEOUT_MS = 35_000
 _ANY_TERM_TIMEOUT_MS = 10_000
-_QUERY_CANCELED = "57014"
 
 # Ranking cap for ``search_candidates`` (P1 perf fix, 2026-09 — see that
 # method's docstring for the live finding). A plain multiplier + floor, not
@@ -76,11 +77,6 @@ _MAX_FTS_TERMS = 8
 
 
 logger = logging.getLogger(__name__)
-
-
-def _sqlstate(exc: sa.exc.DBAPIError) -> str | None:
-    orig = exc.orig
-    return getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
 
 
 def _without_stop_words(terms: list[str]) -> list[str]:
@@ -609,31 +605,52 @@ class CorpusChunksPgRepository:
             terms = _without_stop_words(terms)
             if not terms:
                 return out
-            started = time.monotonic()
-            try:
-                conn.execute(sa.text(f"SET LOCAL statement_timeout = {_ANY_TERM_TIMEOUT_MS}"))
-                out.extend(
-                    self._any_term_candidates(
-                        conn,
-                        scope,
-                        terms,
-                        limit=limit - len(out),
-                        rank_cap=rank_cap,
-                        exclude_ids=[str(r["id"]) for r in out],
-                        path_prefix=path_prefix,
-                    )
+            out.extend(
+                self._any_term_candidates_within_budget(
+                    conn,
+                    scope,
+                    terms,
+                    limit=limit - len(out),
+                    rank_cap=rank_cap,
+                    exclude_ids=[str(r["id"]) for r in out],
+                    path_prefix=path_prefix,
                 )
-            except sa.exc.OperationalError as exc:
-                if _sqlstate(exc) != _QUERY_CANCELED:
-                    raise
-                conn.rollback()
-                logger.warning(
-                    "any-term top-up timed out after %.1fs (terms=%d, all-terms rows=%d); returning the all-terms rows",
-                    time.monotonic() - started,
-                    len(terms),
-                    len(out),
-                )
+            )
         return out
+
+    def _any_term_candidates_within_budget(
+        self,
+        conn: Any,
+        scope: ReadScope,
+        terms: list[str],
+        *,
+        limit: int,
+        rank_cap: int,
+        exclude_ids: list[str],
+        path_prefix: str | None,
+    ) -> list[dict[str, Any]]:
+        started = time.monotonic()
+        try:
+            conn.execute(sa.text(f"SET LOCAL statement_timeout = {_ANY_TERM_TIMEOUT_MS}"))
+            return self._any_term_candidates(
+                conn,
+                scope,
+                terms,
+                limit=limit,
+                rank_cap=rank_cap,
+                exclude_ids=exclude_ids,
+                path_prefix=path_prefix,
+            )
+        except sa.exc.OperationalError as exc:
+            if not exceeded_statement_bound(exc):
+                raise
+            conn.rollback()
+            logger.warning(
+                "any-term top-up timed out after %.1fs (terms=%d); returning the all-terms rows",
+                time.monotonic() - started,
+                len(terms),
+            )
+            return []
 
     @staticmethod
     def _path_prefix_clause(scope: ReadScope, path_prefix: str | None, *, alias: str) -> tuple[str, dict[str, Any]]:
