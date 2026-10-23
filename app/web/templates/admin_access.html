@@ -618,24 +618,7 @@
     font-family: inherit;
     line-height: 1;
   }
-  /* `.ax-chips` — the row of badges that stood between the picker and the
-     panel — is gone with the badges. The two rules that remain further down
-     (`margin`, `[hidden]`) belong to the FILTER toolbar's chip row, which
-     shares the class name and gets its layout from `.fbar-chips`. */
-  .ax-chip {
-    display: inline-flex; align-items: center; gap: 6px;
-    font-size: var(--fs-12, 12px); font-weight: var(--fw-700, 700); padding: 3px 10px;
-    border-radius: var(--ds-radius-pill); border: 1px solid transparent;
-  }
-  .ax-chip::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
-  .ax-chip.ok { background: var(--ds-accent-success-bg); color: var(--ds-accent-success-ink); border-color: var(--ds-accent-success-line); }
-  .ax-chip.no { background: var(--ds-accent-danger-bg); color: var(--ds-accent-danger-ink); border-color: var(--ds-accent-danger-line); }
-  .ax-chip.info { background: var(--ds-accent-info-bg); color: var(--ds-accent-info-ink); }
-  /* A grant whose target no longer exists. It used to render through the
-     ok-chip path with a raw id as its "name" — a green false positive in
-     the one lens built for compliance questions. */
-  .ax-chip.warn { background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-ink); border-color: var(--ds-accent-warn-line); }
-  :root[data-look="next"] :is(.ax-r, .ax-preview) .status-mark { font-size: var(--fs-12, 12px); font-weight: var(--fw-600, 600); }
+  .ax-r .status-mark, .ax-preview .status-mark { font-size: var(--fs-12, 12px); font-weight: var(--fw-600, 600); }
   /* Row names that ARE somewhere: quiet in place, honest on hover. */
   .ax-name__link { color: inherit; text-decoration: none; }
   .ax-name__link:hover { color: var(--ds-primary); text-decoration: underline; text-underline-offset: 2px; }
@@ -1726,19 +1709,12 @@
      said in the row's own meta rather than needing the row opened. */
   .ax-gs--bb.is-nobody .ax-gs__reach { color: var(--ds-accent-warn-ink, #92590a); }
   .ax-gs__wait {
-    flex: none; font-size: var(--fs-11-5, 11.5px); font-weight: var(--fw-600, 600); white-space: nowrap;
-    padding: 1px 8px; border-radius: var(--ds-radius-pill);
-    background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-ink);
-  }
-  :root[data-look="next"] .ax-gs__wait {
-    display: inline-flex; font-size: var(--fs-12, 12px); font-weight: inherit;
-    padding: 0; border-radius: 0; background: none; color: inherit;
+    flex: none; display: inline-flex; font-size: var(--fs-12, 12px); white-space: nowrap;
   }
   .ax-nobody .ax-gs__wait { margin: 0 6px; }
-  button.ax-gs__wait { border: 0; font-family: inherit; line-height: inherit; cursor: pointer; }
-  button.ax-gs__wait:hover { filter: brightness(.96); text-decoration: underline; }
+  button.ax-gs__wait { border: 0; background: none; padding: 0; font-family: inherit; line-height: inherit; cursor: pointer; }
+  button.ax-gs__wait:hover { text-decoration: underline; }
   button.ax-gs__wait:focus-visible { outline: 2px solid var(--ds-primary); outline-offset: 2px; }
-  .ax-chip--inline { font-size: var(--fs-11, 11px); padding: 1px 8px; vertical-align: 1px; }
 
   /* A bundle's rows name AUDIENCES, so the kind column has nothing to put in
      it — the kind belongs to the bundle, and is in its row above. */
