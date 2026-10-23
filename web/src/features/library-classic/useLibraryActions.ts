@@ -2,7 +2,14 @@ import { displayName } from './display'
 import { toast } from '../../patterns/toast'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { KEYS, type LibraryClient } from './api'
-import { AVAILABLE, IN_STACK, type Entry, type LibraryPage, type LibraryRow } from './types'
+import {
+  AVAILABLE,
+  IN_STACK,
+  type Entry,
+  type LibraryDestinationKey,
+  type LibraryPage,
+  type LibraryRow,
+} from './types'
 
 export function withStackState(row: LibraryRow, next: boolean): LibraryRow {
   const access = row.access as {
@@ -66,21 +73,25 @@ export interface LibraryActions {
   stackPending: boolean
 }
 
-export function useLibraryActions(client: LibraryClient): LibraryActions {
+export function useLibraryActions(
+  client: LibraryClient,
+  destination?: LibraryDestinationKey,
+): LibraryActions {
   const queryClient = useQueryClient()
+  const pageKey = KEYS.page(destination)
   const refresh = () => queryClient.invalidateQueries({ queryKey: KEYS.all })
 
   const stack = useMutation({
     mutationFn: ({ entry, next }: { entry: Entry; next: boolean }) =>
       client.setMembership(entry.kind, entry.id, next),
     onMutate: async ({ entry, next }) => {
-      await queryClient.cancelQueries({ queryKey: KEYS.page })
-      queryClient.setQueryData<LibraryPage | undefined>(KEYS.page, (page) =>
+      await queryClient.cancelQueries({ queryKey: pageKey })
+      queryClient.setQueryData<LibraryPage | undefined>(pageKey, (page) =>
         withMembership(page, entry.key, next),
       )
     },
     onError: (error, { entry, next }) => {
-      queryClient.setQueryData<LibraryPage | undefined>(KEYS.page, (page) =>
+      queryClient.setQueryData<LibraryPage | undefined>(pageKey, (page) =>
         withMembership(page, entry.key, !next),
       )
       toast.error(

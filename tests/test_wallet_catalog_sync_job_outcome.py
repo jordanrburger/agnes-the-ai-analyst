@@ -126,7 +126,13 @@ def test_worker_runtime_records_the_failed_refresh_end_to_end(worker_env, handle
     failures_before = _failure_count()
 
     finalized = _job_reached(repo, job["id"], status="failed")
-    asyncio.run(_run_and_cancel(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.5, until=finalized))
+
+    def finalized_and_counted():
+        return finalized() and _failure_count() == failures_before + 1.0
+
+    asyncio.run(
+        _run_and_cancel(worker_loop(worker_id="test-worker", poll_interval_s=0.05), 0.5, until=finalized_and_counted)
+    )
 
     row = repo.get(job["id"])
     assert row["status"] == "failed"

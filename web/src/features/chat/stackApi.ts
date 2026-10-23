@@ -26,7 +26,8 @@ export const stackApi = (api: ApiClient) => ({
     ),
   markStackSetup: async (): Promise<void> => {
     try {
-      await api.PUT('/api/chat/journey', { body: { stack_setup_done: true } })
+      const { error } = await api.PUT('/api/chat/journey', { body: { stack_setup_done: true } })
+      if (error !== undefined) return
     } catch {
       return
     }

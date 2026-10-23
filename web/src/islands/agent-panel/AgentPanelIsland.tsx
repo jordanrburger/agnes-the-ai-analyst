@@ -92,7 +92,7 @@ export function AgentPanelIsland({ mount, api }: { mount: HTMLElement; api: Pane
   )
 }
 
-function PanelBody({
+export function PanelBody({
   api,
   target,
   docked,

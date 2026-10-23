@@ -374,51 +374,60 @@ describe('Library page', () => {
       ).toBe(true),
     )
   })
+})
 
-  it('turns a typed sentence into the Files slice and an owner filter on Enter', async () => {
-    sections = () => [
-      section('files', 'knowledge', 'Files', 'library', [
-        folder,
-        row('doc2', 'Board notes', 'files', {
-          owner_label: 'dana.kral@example.com',
-          ownership: 'shared_with_me',
-        }),
-      ]),
-      memory(),
-    ]
-    const router = mount('/library')
-    await screen.findByText('Board notes')
-    const box = screen.getByPlaceholderText('Ask or search, e.g. files Dana added this week')
-    await userEvent.type(box, 'files from dana{Enter}')
-    await waitFor(() =>
-      expect(router.state.location.search).toMatchObject({
-        view: 'files',
-        owner: 'dana.kral@example.com',
-      }),
-    )
-    expect(router.state.location.search).not.toHaveProperty('q')
-    expect(screen.queryByText('Finance policies')).not.toBeInTheDocument()
-  })
+describe('Ask or search box', () => {
+  it.each([
+    {
+      surface: 'Library',
+      path: '/library',
+      seed: () => [
+        section('files', 'knowledge', 'Files', 'library', [
+          folder,
+          row('doc2', 'Board notes', 'files', {
+            owner_label: 'dana.kral@example.com',
+            ownership: 'shared_with_me',
+          }),
+        ]),
+        memory(),
+      ],
+      ready: 'Board notes',
+      placeholder: 'Ask or search, e.g. files Dana added this week',
+      typed: 'files from dana',
+      expected: { view: 'files', owner: 'dana.kral@example.com' },
+      hidden: 'Finance policies',
+    },
+    {
+      surface: 'Plugins',
+      path: '/plugins',
+      seed: () => [
+        ...fullSections(),
+        section('skill', 'capabilities', 'Skills', 'skill', [
+          skill(),
+          row('s2', 'Renewal prep', 'skill', { type_key: 'skill', file_id: '', ownership: 'mine' }),
+        ]),
+      ],
+      ready: 'Churn analysis',
+      placeholder: 'Ask or search, e.g. skills I made',
+      typed: 'skills I made',
+      expected: { view: 'skills', owner: 'You' },
+      hidden: 'Weekly digest',
+    },
+  ])(
+    '$surface turns a typed sentence into a slice and an owner filter on Enter',
+    async ({ path, seed, ready, placeholder, typed, expected, hidden }) => {
+      sections = seed
+      const router = mount(path)
+      await screen.findByText(ready)
+      await userEvent.type(screen.getByPlaceholderText(placeholder), `${typed}{Enter}`)
+      await waitFor(() => expect(router.state.location.search).toMatchObject(expected))
+      expect(router.state.location.search).not.toHaveProperty('q')
+      expect(screen.queryByText(hidden)).not.toBeInTheDocument()
+    },
+  )
 })
 
 describe('Plugins page', () => {
-  it('turns a typed sentence into the Skills slice and your own items on Enter', async () => {
-    sections = () => [
-      ...fullSections(),
-      section('skill', 'capabilities', 'Skills', 'skill', [
-        skill(),
-        row('s2', 'Renewal prep', 'skill', { type_key: 'skill', file_id: '', ownership: 'mine' }),
-      ]),
-    ]
-    const router = mount('/plugins')
-    await screen.findByText('Churn analysis')
-    const box = screen.getByPlaceholderText('Ask or search, e.g. skills I made')
-    await userEvent.type(box, 'skills I made{Enter}')
-    await waitFor(() =>
-      expect(router.state.location.search).toMatchObject({ view: 'skills', owner: 'You' }),
-    )
-  })
-
   it('opens on All with every kind grouped, and the slice narrows to one kind', async () => {
     sections = () => [
       ...fullSections(),

@@ -412,7 +412,9 @@ describe('chat stream: cancel', () => {
   })
 
   it('says Stop could not be sent when the cancel request fails', async () => {
-    const t = await connected({ cancelTurns: vi.fn(async () => Promise.reject(new Error('down'))) })
+    const t = await connected({
+      cancelTurns: vi.fn(async () => Promise.reject(new Error('down'))),
+    })
     t.drop(CLOSE.normal)
     t.stream.stop()
     await flush()

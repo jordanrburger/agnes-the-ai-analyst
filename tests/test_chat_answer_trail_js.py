@@ -110,31 +110,24 @@ def test_steps_are_read_from_the_turns_tool_calls_in_order():
     out = _run(
         f"""
 const steps = trailSteps({json.dumps(PARTS)});
-console.log(JSON.stringify(steps.map((s) => [s.kind, stepTitle(s), s.kind === "query" ? rowsLabel(s) : null])));
-"""
-    )
-    assert out == [
-        ["metric", "Read the ARR definition", None],
-        ["query", "Queried deals_closed", "2 rows returned"],
-        ["search", "Searched documents for “discount approval”", None],
-        ["query", "Queried broken_table", "Didn't run"],
-    ]
-
-
-def test_derived_sources_skip_failed_calls_and_merge_with_declared_ones_once():
-    out = _run(
-        f"""
-const derived = derivedClaims(trailSteps({json.dumps(PARTS)}));
+const derived = derivedClaims(steps);
 const merged = mergeClaims(
   [{{kind: "table", ref: "DEALS_CLOSED", verified: true}}, {{kind: "assumption", ref: "won only"}}],
   derived,
 );
 console.log(JSON.stringify({{
+  steps: steps.map((s) => [s.kind, stepTitle(s), s.kind === "query" ? rowsLabel(s) : null]),
   derived: derived.map((c) => [c.kind, c.ref, c.verified, c.derived]),
   merged: merged.map((c) => [c.kind, c.ref, !!c.derived]),
 }}));
 """
     )
+    assert out["steps"] == [
+        ["metric", "Read the ARR definition", None],
+        ["query", "Queried deals_closed", "2 rows returned"],
+        ["search", "Searched documents for “discount approval”", None],
+        ["query", "Queried broken_table", "Didn't run"],
+    ]
     assert out["derived"] == [
         ["metric", "revenue/arr", True, True],
         ["table", "deals_closed", True, True],

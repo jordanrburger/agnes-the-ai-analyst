@@ -190,19 +190,18 @@ describe('IndexBody lone header', () => {
     expect(screen.getByText('Alpha')).toBeInTheDocument()
   })
 
-  it('keeps the header row once another column is on', () => {
-    render(body({ hideLoneHeader: true }))
-    expect(screen.getByRole('columnheader', { name: 'Owner' })).toBeInTheDocument()
-  })
-
-  it('keeps the header row when it carries select all', () => {
-    render(
-      body({
-        hideLoneHeader: true,
+  it.each<[string, Partial<IndexBodyProps<Row>>, string]>([
+    ['once another column is on', {}, 'Owner'],
+    [
+      'when it carries select all',
+      {
         compact: true,
         selection: { selected: new Set(), onChange: () => {}, label: (r) => `Select ${r.name}` },
-      }),
-    )
-    expect(screen.getByRole('columnheader', { name: 'Name' })).toBeInTheDocument()
+      },
+      'Name',
+    ],
+  ])('keeps the header row %s', (_case, props, header) => {
+    render(body({ hideLoneHeader: true, ...props }))
+    expect(screen.getByRole('columnheader', { name: header })).toBeInTheDocument()
   })
 })
