@@ -38,10 +38,7 @@ function proposalWidget(text: string): HTMLElement {
   return box
 }
 
-function follow(
-  target: Target,
-  transaction: Transaction,
-): Target {
+function follow(target: Target, transaction: Transaction): Target {
   let { from, to, valid } = target
   for (const map of transaction.mapping.maps) {
     let overlap = false

@@ -170,7 +170,7 @@ function create(): AssistantStore {
         return
       }
       const id = nextId()
-      const revision = ctx.snapshot().revision
+      const revision = ctx.getRevision()
       clearTarget(ctx.editor)
       beginTarget(ctx, { id, kind: reading.kind, from: reading.from, to: reading.to })
       abort()
