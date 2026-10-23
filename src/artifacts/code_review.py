@@ -212,10 +212,6 @@ def viewer_hold(artifact: dict, number: Any, repo: Any = None, *, schedule: bool
     """``None`` when ``viewer`` data may flow to version ``number``'s page;
     otherwise ``{"state", "error", "message"}`` describing why it is held.
 
-    One exemption, decided by ``src/artifacts/owner_only_data.py``: an
-    owner-only, script-free, chat-pinned artifact skips both gates below
-    while it stays that way.
-
     Two gates, both re-checked on every call: the version's publisher is an
     approved live-data author RIGHT NOW (``src/artifacts/viewer_authors.py``
     — removal from the group holds the data at once), and only an

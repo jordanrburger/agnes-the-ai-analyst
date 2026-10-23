@@ -190,6 +190,8 @@ def create_pin(
     svc: Any = Depends(_service),
 ) -> HomePin:
     pub = artifacts_repo().get(body.artifact_id)
+    if pub is not None and pub.get("status") == "trashed":
+        pub = _restore_chat_pin(svc, user, pub)
     if pub is None or pub.get("status") == "trashed" or pub_access.effective_level(user, pub) is None:
         raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
     if (pub.get("data_mode") or "none") not in ("shared", "viewer"):
@@ -243,6 +245,23 @@ def _trash_if_chat_pin(svc: Any, user: Any, uid: str, artifact_id: str, repo: An
         svc.trash(actor=_actor(user), artifact_id=artifact_id)
     except ArtifactError:
         return
+
+
+def _restore_chat_pin(svc: Any, user: Any, pub: dict) -> dict:
+    from src.artifacts import owner_only_data as exempt
+
+    artifacts = artifacts_repo()
+    uid = human_id(user)
+    if str(pub.get("owner_user_id")) != uid or artifacts.count_chat_pins(uid) >= CHAT_PIN_ARTIFACT_LIMIT:
+        return pub
+    version = artifacts.get_version(pub["id"], pub["head_version"])
+    if not exempt.owner_only_chat_live_data({**pub, "status": "draft"}, version):
+        return pub
+    try:
+        svc.restore(actor=_actor(user), artifact_id=pub["id"])
+    except ArtifactError:
+        return pub
+    return artifacts.get(pub["id"]) or pub
 
 
 def _normalized_sql(sql: str) -> str:
@@ -318,15 +337,16 @@ def create_pin_from_query(
                     "message": f"at most {CHAT_PIN_ARTIFACT_LIMIT} numbers pinned from chat; remove one first",
                 },
             )
-        result = run_catalog_query(sql, user=user, max_rows=2, timeout_s=60, http_request=request)
-        if not _single_number(result):
-            raise HTTPException(
-                status_code=422,
-                detail={
-                    "error": "not_a_single_number",
-                    "message": "only a result of one row and one number can be pinned",
-                },
-            )
+    result = run_catalog_query(sql, user=user, max_rows=2, timeout_s=60, http_request=request)
+    if not _single_number(result):
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "not_a_single_number",
+                "message": "only a result of one row and one number can be pinned",
+            },
+        )
+    if pub is None:
         title = exempt.clean_title(body.title)
         actor = {**_actor(user), "context": exempt.context_for(uid, query_key)}
         try:

@@ -52,7 +52,7 @@ def owner_only_chat_live_data(artifact: dict, version: dict | None, *, data_mode
         return False
     if artifact.get("status") != "draft":
         return False
-    if version is not None and not _version_is_placeholder(version, str(owner), str(context.get("query_key") or "")):
+    if version is None or not _version_is_placeholder(version, str(owner), str(context.get("query_key") or "")):
         return False
     return not _has_any_share(str(artifact["id"]))
 

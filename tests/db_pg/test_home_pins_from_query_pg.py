@@ -317,6 +317,38 @@ def test_deleting_the_pin_trashes_its_unshared_chat_artifact(ctx):
     assert again.status_code == 201 and again.json()["artifact_id"] != pin["artifact_id"]
 
 
+def test_undo_after_removing_a_chat_pin_restores_it(ctx):
+    c, tok = ctx
+    pin = _pin(c, tok).json()
+    assert c.delete(f"/api/me/home/pins/{pin['id']}", headers=tok).status_code == 204
+    from src.repositories import artifacts_repo
+
+    back = c.post("/api/me/home/pins", json={"artifact_id": pin["artifact_id"], "query_name": "value"}, headers=tok)
+    assert back.status_code == 201 and back.json()["artifact_id"] == pin["artifact_id"]
+    assert artifacts_repo().get(pin["artifact_id"])["status"] == "draft"
+    assert _data(c, tok, pin["artifact_id"]).status_code == 200
+
+
+def test_another_person_cannot_restore_a_trashed_chat_pin(ctx):
+    c, tok = ctx
+    pin = _pin(c, tok).json()
+    assert c.delete(f"/api/me/home/pins/{pin['id']}", headers=tok).status_code == 204
+    other = _other_user()
+    r = c.post("/api/me/home/pins", json={"artifact_id": pin["artifact_id"], "query_name": "value"}, headers=other)
+    assert r.status_code == 404
+    from src.repositories import artifacts_repo
+
+    assert artifacts_repo().get(pin["artifact_id"])["status"] == "trashed"
+
+
+def test_pinning_again_revalidates_the_number(ctx, monkeypatch):
+    c, tok = ctx
+    assert _pin(c, tok).status_code == 201
+    monkeypatch.setattr("app.api.home_pins._single_number", lambda result: False)
+    r = _pin(c, tok)
+    assert r.status_code == 422 and r.json()["detail"]["error"] == "not_a_single_number"
+
+
 def test_deleting_the_pin_keeps_a_shared_artifact(ctx):
     c, tok = ctx
     pin = _pin(c, tok).json()
@@ -410,6 +442,7 @@ def test_a_second_person_has_no_access_to_the_exempt_artifact(ctx):
     assert _data(c, other, aid).status_code == 404
     assert c.get(f"/api/artifacts/{aid}", headers=other).status_code == 404
     assert owner_only_data.owner_only_chat_live_data(art, artifacts_repo().get_version(aid, art["head_version"]))
+    assert owner_only_data.owner_only_chat_live_data(art, None) is False
 
 
 def test_a_new_version_with_other_sql_loses_the_exemption(ctx):
