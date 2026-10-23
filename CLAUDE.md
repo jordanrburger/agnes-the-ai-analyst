@@ -163,6 +163,7 @@ Read the linked file before changing the area.
 | Wait, act or escalate on your own PR (a hook runs it after `git push` and `gh pr create\|ready\|merge`) | [`pr-next-step`](.claude/skills/pr-next-step/SKILL.md): `python3 scripts/dev/pr_next_step.py <N>`, `--watch` in the background on WAIT; a merge-queue ejection: [`merge-queue-babysit`](.claude/skills/merge-queue-babysit/SKILL.md) |
 | Find out why PRs are stuck | [`stale-pr-sweep`](.claude/skills/stale-pr-sweep/SKILL.md): `python3 scripts/dev/stale_pr_sweep.py` (`--post` comments each author) |
 | Query real Agnes data (any instance) | read `cli/skills/agnes-data-querying.md` before the first query (discovery first, snapshots for remote tables) |
+| Run a query against an instance's production database (Postgres app-state, DuckDB) | [`querying-production-db.md`](docs/runbooks/querying-production-db.md): `EXPLAIN` first (never `EXPLAIN ANALYZE`, it runs the query), read-only transaction, `statement_timeout` |
 
 Agents live in `.claude/agents/`, commands in `.claude/commands/`, skills in
 `.claude/skills/`. A PostToolUse hook, `scripts/post-edit-quality.sh`, runs
