@@ -105,24 +105,6 @@ def _create_agent(client, token: str, name: str) -> str:
 
 
 
-def test_admin_activity_kpi_cards_wrap_inside_the_viewport(open_page, seeded_app):
-    page = open_page("/_legacy/admin/activity", PHONE, seeded_app["admin_token"])
-    page.wait_for_function("document.getElementById('kpi-events').textContent.trim() !== '—'")
-
-    assert page.evaluate(_SCROLL_OVERFLOW) <= 0
-    rects = page.evaluate(
-        """() => [...document.querySelectorAll('.obs-kpi')].map(card => {
-            const box = card.getBoundingClientRect();
-            return {left: box.left, right: box.right, top: box.top};
-        })"""
-    )
-    assert len(rects) == 4
-    assert all(r["right"] <= PHONE["width"] for r in rects)
-    assert len({round(r["top"]) for r in rects}) >= 2
-
-
-
-
 def test_agent_builder_header_and_section_summary_fit_the_phone(open_page, seeded_app):
     client = seeded_app["client"]
     token = seeded_app["analyst_token"]

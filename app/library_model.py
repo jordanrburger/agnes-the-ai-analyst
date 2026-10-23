@@ -296,31 +296,6 @@ def _library_row_base(
     }
 
 
-def _library_type_map(user: dict) -> list[dict]:
-    """Node types with caller-scoped counts for the Knowledge tab's head.
-
-    Fails soft on every axis, because this is a decoration on a page that
-    must render without it: the `facts` feature can be off, the app-state
-    backend can be DuckDB (the facts repo is PG-only under the A3 ratchet),
-    and the graph can simply be empty. Any of those renders the Library
-    exactly as it does today, with no type map — never a 500 on the
-    caller's main inventory page.
-    """
-    try:
-        from app.instance_config import feature_enabled_with_legacy
-
-        if not feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False):
-            return []
-        from src.repositories import graph_repo
-        from src.sharepoint_access.scope import read_scope_for_request
-
-        counts = graph_repo().count_visible_nodes_by_type(read_scope_for_request(user))
-    except Exception:
-        logger.debug("library: type map unavailable", exc_info=True)
-        return []
-    return [{"type": t, "count": n} for t, n in counts.items()]
-
-
 def library_file_href(slug: str, file_id: str) -> str:
     """The Library's own per-file detail page path.
 

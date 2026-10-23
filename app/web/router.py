@@ -73,7 +73,6 @@ from app.library_model import (
     _AGENT_HAS_TOOLTIP,
     _human_size,
     _library_child_row,
-    _library_type_map,
 )
 from app.library_page import (  # noqa: F401
     _ENTITY_FACET_LABELS,
@@ -104,7 +103,6 @@ from src.repositories import (
     file_corpora_repo,
     memory_domains_repo,
     metric_repo,
-    news_template_repo,
     resource_grants_repo,
     semantic_model_repo,
     store_entities_repo,
@@ -1793,32 +1791,6 @@ async def activity_alias(request: Request):
     return RedirectResponse(url="/me/activity", status_code=302)
 
 
-@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/news", response_class=HTMLResponse, include_in_schema=False)
-@router.get("/admin/news", response_class=HTMLResponse)
-def admin_news_editor(
-    request: Request,
-    user: dict = Depends(require_admin),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """Admin authoring surface — current published banner, draft editor,
-    versions table. JS hits the /api/admin/news/* endpoints for the
-    write paths."""
-    if not get_news_enabled():
-        return RedirectResponse("/", status_code=302)
-
-    repo = news_template_repo()
-    ctx = _build_context(
-        request,
-        user=user,
-        conn=conn,
-        is_admin=True,
-        news_current=repo.get_current_published(),
-        news_draft=repo.get_active_draft(),
-        news_versions=repo.list_versions(limit=50),
-    )
-    return templates.TemplateResponse(request, "admin/news_editor.html", ctx)
-
-
 # ── Unified catalog-card normalizers ─────────────────────────────────
 # Adapt an entry dict -> the single `c` contract consumed by the reusable
 # catalog_card() macro (templates/macros/_catalog_card.html) and its JS
@@ -2864,8 +2836,15 @@ async def agents_page(
         ),
         report_actions_enabled=_report_actions_enabled(),
         standing_instructions_enabled=_standing_instructions_enabled(),
+        agent_artifact_reach=_agent_artifact_reach_enabled(),
     )
     return templates.TemplateResponse(request, "agents.html", ctx)
+
+
+def _agent_artifact_reach_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("agent_artifact_reach"))
 
 
 def _standing_instructions_enabled() -> bool:
@@ -4545,19 +4524,6 @@ async def activity_center_redirect():
     return RedirectResponse(url="/admin/activity", status_code=308)
 
 
-@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/activity", response_class=HTMLResponse, include_in_schema=False)
-@router.get("/admin/activity", response_class=HTMLResponse)
-async def admin_activity(
-    request: Request,
-    user: dict = Depends(require_admin),
-):
-    """Unified observability page — KPI cards, faceted filter bar, full
-    audit_log table with sort/search/saved-views. All data loads
-    client-side from /api/admin/observability/* + /api/admin/activity."""
-    ctx = _build_context(request, user=user)
-    return templates.TemplateResponse(request, "activity_center.html", ctx)
-
-
 _WEB_CSRF_COOKIE = "web_csrf"
 
 
@@ -5458,41 +5424,6 @@ async def marketplace_flea_agent_detail(
     )
 
 
-@router.get(f"{LEGACY_MIRROR_PREFIX}/admin", response_class=HTMLResponse, include_in_schema=False)
-@router.get("/admin", response_class=HTMLResponse)
-async def admin_hub(
-    request: Request,
-    user: dict = Depends(require_admin),
-):
-    """Admin dashboard — what needs the admin's attention, on landing.
-
-    This page used to be a card grid of every /admin/* surface. Once the
-    grouped sidebar shipped (`admin_nav.py`) the grid became a second copy of
-    the navigation rendered beside the first, answering "where do I go" for a
-    question the column already answered better. The sidebar is now the only
-    admin navigation (the three API-doc links the grid carried moved into it
-    as `ADMIN_NAV_DOCS`), and this page answers "what needs me?" instead.
-
-    Only the "Needs you" zone — approval queues, all COUNT-shaped — resolves
-    here. "Needs fixing" reads the unbounded audit/history tables and is
-    fetched after first paint from /api/admin/dashboard/signals, so an
-    instance with a large audit log doesn't pay for it on every render. Row
-    inventory: `app/web/admin_signals.py`.
-    """
-    from app.services.admin_dashboard import resolve_journey, resolve_needs_you
-
-    ctx = _build_context(
-        request,
-        user=user,
-        needs_you=resolve_needs_you(),
-        # Setup path + People/Data/Access gap cards — the "where am I, what's
-        # next" layer in front of the two signal zones. Resolved inline: every
-        # count is a cheap repo read (see resolve_journey's docstring).
-        journey=resolve_journey(),
-    )
-    return templates.TemplateResponse(request, "admin_hub.html", ctx)
-
-
 @router.get("/admin/linked-apps/new")
 async def admin_linked_apps_builder(
     request: Request,
@@ -5502,31 +5433,6 @@ async def admin_linked_apps_builder(
     more — publishing apps is picking a connected server and reading its list
     — so this lands on the page that does it."""
     return RedirectResponse("/admin/linked-apps", status_code=302)
-
-
-@router.get(
-    f"{LEGACY_MIRROR_PREFIX}/admin/mcp-sources/new",
-    response_class=HTMLResponse,
-    include_in_schema=False,
-)
-async def admin_mcp_builder(
-    request: Request,
-    user: dict = Depends(require_admin),
-):
-    """Connect a tool server, in the same builder shell the other four use.
-
-    /admin/mcp-sources stays the LIST. What moved here is the create path,
-    which was the least builder-shaped surface in the product: a modal with
-    eleven fields, then a second page to introspect, curate the tools and grant
-    them — an order the admin was expected to know, with no way to find out
-    whether the server was even reachable until step three.
-
-    It suits the shell better than it looks. The procedure is fixed, so the
-    conversation sequences work and reports what the server said rather than
-    inventing anything; the exact values still arrive by paste, into fields,
-    because a URL and an env var name are values from another system.
-    """
-    return templates.TemplateResponse(request, "admin_mcp_builder.html", _build_context(request, user=user))
 
 
 @router.get("/admin/mcp-sources/{source_id}/edit", response_class=HTMLResponse)
@@ -6022,29 +5928,6 @@ def _sync_cycle_minutes_for_display(default_seconds: int = 15 * 60) -> int:
     if seconds <= 0:
         seconds = default_seconds
     return max(1, seconds // 60)
-
-
-@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/extraction", response_class=HTMLResponse, include_in_schema=False)
-@router.get("/admin/extraction", response_class=HTMLResponse)
-async def admin_extraction_fleet_page(
-    request: Request,
-    user: dict = Depends(require_admin),
-):
-    """The SharePoint extraction fleet dashboard (2026-09-02): one screen for
-    an operator running several connections' crawl + facts passes at once —
-    is it on pace, is anything stuck, what is it costing.
-
-    Off-nav (see ``ADMIN_NAV_OFFNAV`` in ``app/web/admin_nav.py``), reached
-    from a source card's extraction status on ``/admin/data-sources`` — the
-    same posture ``/admin/sync`` and ``/admin/semantic-layer`` already take.
-    Shell-only: the table is fetched client-side from
-    ``GET /api/admin/sharepoint/extraction/runs`` (PG-only — a DuckDB-backed
-    instance gets the typed ``501`` explained inline rather than a page that
-    silently renders empty, the same posture ``/admin/semantic-layer`` takes
-    for its own PG-only report).
-    """
-    ctx = _build_context(request, user=user)
-    return templates.TemplateResponse(request, "admin_extraction.html", ctx)
 
 
 @router.get(f"{LEGACY_MIRROR_PREFIX}/admin/data-sources", response_class=HTMLResponse, include_in_schema=False)
@@ -7489,41 +7372,6 @@ async def admin_semantic_layer_page(
     return templates.TemplateResponse(request, "admin_semantic_layer.html", ctx)
 
 
-@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/ontology", response_class=HTMLResponse, include_in_schema=False)
-@router.get("/admin/ontology", response_class=HTMLResponse)
-async def admin_ontology_page(
-    request: Request,
-    user: dict = Depends(require_admin),
-):
-    """Ontology builder (fact-graph-over-Collections §13.2) — a semantic
-    model authored through the shared builder shell: Create | Preview left,
-    numbered sections right, the right panel the source of truth, Save the
-    only write. Zero new navigation (spec §13.2) — the only entry point is
-    the link on ``/admin/semantic-layer``; this route carries no admin-nav
-    entry of its own.
-
-    When the ``facts`` flag is off, or the active backend is DuckDB (drafts
-    are PG-only, A3 ratchet — the builder cannot persist a draft without
-    Postgres), renders an explanatory empty state instead of 404ing, same
-    posture as ``/apps`` when ``data_apps`` is disabled.
-    """
-    from app.instance_config import feature_enabled_with_legacy
-    from src.repositories import use_pg
-
-    ctx = _build_context(request, user=user)
-    ctx["facts_enabled"] = feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False)
-    ctx["pg_backend"] = use_pg()
-    #: What the extraction pass actually produced, on the page of the person who
-    #: configured it. It used to head the Library, where it answered a question
-    #: no analyst was asking — a reader there wants their documents, and the
-    #: node-type counts describe what was pulled OUT of documents. Here it is
-    #: the answer to "did the crawl work, and what did it find", next to the
-    #: controls that would fix a bad number. Static chips: this page has no
-    #: filter for them to drive.
-    ctx["library_type_map"] = _library_type_map(user)
-    return templates.TemplateResponse(request, "ontology_builder.html", ctx)
-
-
 @router.get(
     f"{LEGACY_MIRROR_PREFIX}/admin/users",
     response_class=HTMLResponse,
@@ -7593,48 +7441,6 @@ def admin_user_detail_page(
     return templates.TemplateResponse(request, "admin_user_detail.html", ctx)
 
 
-@router.get(
-    f"{LEGACY_MIRROR_PREFIX}/admin/agents",
-    response_class=HTMLResponse,
-    include_in_schema=False,
-)
-@router.get("/admin/agents", response_class=HTMLResponse)
-def admin_agents_page(
-    request: Request,
-    user: dict = Depends(require_admin),
-):
-    """Every agent on the instance, whoever owns it — Content → Agents
-    (TCRD-282 / TCRD-283 item 5).
-
-    `/agents` lists the CALLER's agents; `agent` has long been a grantable
-    `ResourceType`, so an admin could grant what they could not list, and a
-    leaver's agents — with the agent PATs minted for them — were invisible.
-    Server-rendered from one batched projection
-    (`app.services.admin_agents_inventory.build_inventory`); the two admin
-    actions the rows offer live in `app/api/admin_agents.py`.
-
-    Reading other people's agents is new admin reach, so the route declares
-    a real audit action (`admin.agents_browse`) rather than an exemption.
-    Not gated on the agent-profiles toggle: a disabled instance still holds
-    seeded default agents and their tokens, and governance must reach them.
-
-    Plain ``def``, not ``async def`` — the inventory is a stack of synchronous
-    repository reads with zero ``await``s, so FastAPI offloads it to the worker
-    pool instead of blocking the event loop (Tier-1 convention,
-    `tests/test_event_loop_offload_guard.py`).
-    """
-    from app.services.admin_agents_inventory import REACH_FACETS, build_inventory, reach_words
-
-    ctx = _build_context(
-        request,
-        user=user,
-        inventory=build_inventory(),
-        reach_words=reach_words,
-        reach_facets=list(REACH_FACETS.values()),
-    )
-    return templates.TemplateResponse(request, "admin_agents.html", ctx)
-
-
 @router.get("/admin/usage")
 async def admin_usage_redirect(_user: dict = Depends(require_admin)):
     """Legacy URL — 308 to /admin/telemetry. The page was renamed in the
@@ -7685,44 +7491,6 @@ async def admin_session_analysis_page(
     door."""
     ctx = _build_context(request, user=user)
     return templates.TemplateResponse(request, "admin_session_analysis.html", ctx)
-
-
-@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/adoption", response_class=HTMLResponse, include_in_schema=False)
-@router.get("/admin/adoption", response_class=HTMLResponse)
-async def admin_adoption_page(
-    request: Request,
-    user: dict = Depends(require_admin),
-):
-    """Adoption dashboard — system-wide KPI cards (24h/7d/30d), 30-day
-    daily trend charts, top skills, and a users-by-activity list. A shell;
-    data loads client-side from /api/admin/adoption/*."""
-    ctx = _build_context(request, user=user)
-    return templates.TemplateResponse(request, "admin_adoption.html", ctx)
-
-
-@router.get(
-    f"{LEGACY_MIRROR_PREFIX}/admin/adoption/users/{{user_id}}", response_class=HTMLResponse, include_in_schema=False
-)
-@router.get("/admin/adoption/users/{user_id}", response_class=HTMLResponse)
-def admin_adoption_user_page(
-    user_id: str,
-    request: Request,
-    user: dict = Depends(require_admin),
-):
-    """Per-user adoption drill-down. Resolves the target user (404 if
-    unknown) and renders a shell; data loads from
-    /api/admin/adoption/users/{id}/*."""
-    target = users_repo().get_by_id(user_id)
-    if not target:
-        raise HTTPException(status_code=404, detail="User not found")
-    ctx = _build_context(
-        request,
-        user=user,
-        target_user_id=user_id,
-        target_user_email=target.get("email") or "",
-        target_user_name=target.get("name") or "",
-    )
-    return templates.TemplateResponse(request, "admin_adoption_user.html", ctx)
 
 
 @router.get(
@@ -7914,47 +7682,6 @@ async def admin_grants_redirect(request: Request, user: dict = Depends(require_a
     return RedirectResponse(url=target, status_code=308)
 
 
-@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/linked-apps", response_class=HTMLResponse, include_in_schema=False)
-@router.get("/admin/linked-apps", response_class=HTMLResponse)
-async def admin_linked_apps_page(
-    request: Request,
-    user: dict = Depends(require_admin),
-    source: str | None = None,
-):
-    """Publish apps from a tool server that is already connected.
-
-    The other half of the MCP builder's apps section, and a different errand:
-    there you are connecting a server and its apps are the obvious next move;
-    here the server was connected weeks ago and today's job starts from the
-    app list. Routing that through the connection form would ask an admin to
-    re-answer questions they answered once.
-
-    It is the same panel in both places (``linked_apps_panel.js``), so "what
-    does reading the list write" cannot have two answers. What the retired
-    wizard did wrong is not repeated: the source is CHOSEN from a list rather
-    than detected by elimination, and the empty state hands off to the builder
-    instead of saying "register one first, then come back".
-
-    ``?source=`` preselects a server — how the builder's "publish these
-    elsewhere" link and a return trip from connecting one land on the right
-    row instead of an empty picker.
-    """
-    if not _data_apps_nav_enabled():
-        raise HTTPException(
-            status_code=404,
-            detail={
-                "code": "data_apps_disabled",
-                "message": (
-                    "Linked apps are switched off on this instance. Turn on data_apps.enabled "
-                    "in Instance settings, then come back."
-                ),
-            },
-        )
-    ctx = _build_context(request, user=user)
-    ctx["prefer_source_id"] = source
-    return templates.TemplateResponse(request, "admin_linked_apps.html", ctx)
-
-
 @router.get("/admin/initial-workspace", response_class=HTMLResponse)
 async def admin_initial_workspace_page(
     request: Request,
@@ -7977,55 +7704,6 @@ async def admin_initial_workspace_page(
     belt-and-braces rather than the only check.
     """
     return RedirectResponse(url="/admin/prompts?tab=repo", status_code=308)
-
-
-# ── Inbound MCP source admin (RFC keboola/agnes-the-ai-analyst#461) ──
-#
-# Shell-only routes — every dynamic bit is fetched client-side from the
-# REST API under /api/admin/mcp-sources and /api/admin/mcp-tools (built in
-# parallel; contract pinned in the RFC §5). Keeping the server side this
-# thin means a contract drift only requires touching the templates' JS.
-@router.get(
-    f"{LEGACY_MIRROR_PREFIX}/admin/mcp-sources/{{source_id}}",
-    response_class=HTMLResponse,
-    include_in_schema=False,
-)
-@router.get("/admin/mcp-sources/{source_id}", response_class=HTMLResponse)
-async def admin_mcp_source_detail_page(
-    source_id: str,
-    request: Request,
-    user: dict = Depends(require_admin),
-):
-    """Detail page for a single MCP source — config, introspect, curation."""
-    from app.api.mcp_oauth_connect import admin_connect_error_message
-
-    connect_error = admin_connect_error_message(request.query_params.get("connect_error") or "")
-    just_connected = False
-    if request.query_params.get("connected"):
-        from src.repositories import mcp_user_oauth_tokens_repo
-
-        just_connected = mcp_user_oauth_tokens_repo().get(source_id, user["id"]) is not None
-    from src import mcp_source_health
-    from src.repositories import mcp_sources_repo
-
-    found = mcp_sources_repo().get(source_id)
-    if found is None:
-        ctx = _build_context(request, user=user, source_id=source_id, source_missing=True)
-        return templates.TemplateResponse(request, "admin_mcp_source_detail.html", ctx, status_code=404)
-    health = mcp_source_health.health_fields([source_id])[source_id]
-    row = found
-    created_at = row.get("created_at")
-    ctx = _build_context(
-        request,
-        user=user,
-        source_id=source_id,
-        connect_error=connect_error,
-        just_connected=just_connected,
-        last_check=health["last_check"],
-        created_by=health["created_by"],
-        created_at=created_at.isoformat() if hasattr(created_at, "isoformat") else created_at,
-    )
-    return templates.TemplateResponse(request, "admin_mcp_source_detail.html", ctx)
 
 
 # Scheduler-driven admin actions audited by app/api/admin.py and
@@ -8510,39 +8188,6 @@ async def admin_scheduler_runs_redirect(_user: dict = Depends(require_admin)):
     pre-filtered view.
     """
     return RedirectResponse(url="/admin/activity?source=scheduler", status_code=308)
-
-
-@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/prompts", response_class=HTMLResponse, include_in_schema=False)
-@router.get("/admin/prompts", response_class=HTMLResponse)
-async def admin_prompts_page(
-    request: Request,
-    user: dict = Depends(require_admin),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """Unified admin page for managed prompts (#622): two cards (install +
-    workspace), each with a Git⇄Editor source toggle, a CodeMirror editor for
-    editor mode, and a repo-path bind field for git mode. All dynamic state is
-    fetched client-side from /api/admin/prompts/{kind}; the route only needs to
-    know whether an IWT repo is registered so the git toggle can be disabled
-    when there's nothing to bind to.
-
-    ``tab`` picks which of the two panes renders — the prompt cards, or the
-    Initial Workspace Template repo that used to be /admin/initial-workspace.
-    Resolved here rather than in the browser so each tab is a real URL and
-    only the active pane's markup and script reach the page (see the template's
-    `block page` comment). Anything other than ``repo`` is the prompt cards,
-    so a stale or hand-typed ``?tab=`` lands on the default rather than an
-    empty page.
-    """
-    from src.initial_workspace import is_configured
-
-    ctx = _build_context(
-        request,
-        user=user,
-        iwt_configured=is_configured(),
-        tab="repo" if request.query_params.get("tab") == "repo" else "prompts",
-    )
-    return templates.TemplateResponse(request, "admin_prompts.html", ctx)
 
 
 @router.get("/admin/agent-prompt", response_class=HTMLResponse)

@@ -148,6 +148,58 @@ DATA_APP_PROMPT_PREFIXES = (
     "agnes app stop",
 )
 
+ARTIFACT_WRITE_PROMPT_PREFIXES = (
+    "agnes artifact create",
+    "agnes artifact update",
+    "agnes artifact delete-version",
+    "agnes artifact head",
+    "agnes artifact channel test",
+    "agnes artifact tag",
+    "agnes artifact comment",
+    "agnes artifact comment-status",
+    "agnes artifact share",
+    "agnes artifact link add",
+    "agnes artifact link remove",
+    "agnes artifact cover set",
+    "agnes artifact cover clear",
+    "agnes artifact visibility",
+    "agnes artifact password",
+    "agnes artifact rotate-link",
+    "agnes artifact trash",
+    "agnes artifact restore",
+    "agnes artifact purge",
+    "agnes artifact webhook add",
+    "agnes artifact webhook remove",
+    "agnes artifact webhook test",
+    "agnes artifact channel add",
+    "agnes artifact channel update",
+    "agnes artifact channel remove",
+    "agnes artifact watch add",
+    "agnes artifact watch remove",
+    "agnes artifact follow add",
+    "agnes artifact follow remove",
+    "agnes artifact decision add",
+    "agnes artifact decision update",
+    "agnes artifact decision delete",
+    "agnes artifact decision suggest",
+    "agnes artifact access-requests approve",
+    "agnes artifact access-requests decline",
+)
+
+ARTIFACT_FLAG_GATED_PREFIXES = (
+    ("agnes artifact data", ("--refresh",)),
+    ("agnes artifact code-review", ("--rerun",)),
+)
+
+ARTIFACT_READ_ONLY_OPTIONS = ("--json", "--scope", "--version", "--suggest")
+
+ARTIFACT_SETTINGS_PREFIXES = (
+    "agnes artifact settings",
+    "agnes artifact summary",
+    "agnes artifact data-settings",
+    "agnes artifact follow settings",
+)
+
 # Semantic-layer mutations. Same rationale as DATA_APP_PROMPT_PREFIXES above —
 # parity with app/chat/runner.py::ApprovalGate, which gates every non-read-only
 # MCP semantic tool (apply_semantic_model, semantic_model_coverage_tag/untag,
@@ -382,6 +434,40 @@ _OPERATOR_CHARS = frozenset(";&|\n")
 
 def _is_operator(tok: str) -> bool:
     return bool(tok) and all(c in _OPERATOR_CHARS for c in tok)
+
+
+def _strip_agnes_profile(toks: list[str]) -> list[str]:
+    if not toks or toks[0] != "agnes":
+        return toks
+    out = [toks[0]]
+    i = 1
+    while i < len(toks):
+        tok = toks[i]
+        if tok == "--":
+            out.extend(toks[i:])
+            break
+        if tok == "--profile":
+            i += 2
+            continue
+        if tok.startswith("--profile="):
+            i += 1
+            continue
+        out.append(tok)
+        i += 1
+    return out
+
+
+def _artifact_write_requested(text: str, toks: list[str]) -> bool:
+    if any(_matches_prefix_word(text, p) for p in ARTIFACT_WRITE_PROMPT_PREFIXES):
+        return True
+    options = [t.lower().split("=", 1)[0] for t in toks if t.startswith("--")]
+    for prefix, flags in ARTIFACT_FLAG_GATED_PREFIXES:
+        if _matches_prefix_word(text, prefix) and any(o in flags for o in options):
+            return True
+    for prefix in ARTIFACT_SETTINGS_PREFIXES:
+        if _matches_prefix_word(text, prefix) and any(o not in ARTIFACT_READ_ONLY_OPTIONS for o in options):
+            return True
+    return False
 
 
 def _matches_prefix_word(text: str, prefix: str) -> bool:
@@ -1069,7 +1155,7 @@ def _scan(cmd: str) -> list[tuple[str, str]]:
     workdir = _workdir()
     resolved_so_far: list[str] = []
     for seg in _split_segments(cmd):
-        toks = _unwrap(_tokens(seg))
+        toks = _strip_agnes_profile(_unwrap(_tokens(seg)))
         unwrapped_lower = " ".join(toks).lower()
 
         # Env reconnaissance — seen through wrappers (``env``/``printenv``
@@ -1142,6 +1228,14 @@ def _scan(cmd: str) -> list[tuple[str, str]]:
                 (
                     "ask",
                     "This command creates, changes or tears down a hosted data app; confirm before running.",
+                )
+            )
+
+        if _artifact_write_requested(unwrapped_lower, toks):
+            verdicts.append(
+                (
+                    "ask",
+                    "This command writes to an artifact (a comment, a version, sharing or settings); confirm before running.",
                 )
             )
 

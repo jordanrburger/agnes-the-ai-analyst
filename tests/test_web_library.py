@@ -104,22 +104,6 @@ def _seed_app(seeded_app, slug: str, name: str, monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# The type map is NOT on this page. It counts what extraction pulled OUT of
-# documents — a setup question, asked by whoever configured the crawl — and it
-# now lives on /admin/ontology, beside the controls that fix a bad number. Its
-# new contract needs a graph, so it needs Postgres: tests/db_pg/test_graph_ui.py.
-# ---------------------------------------------------------------------------
-
-
-def test_the_type_map_helper_fails_soft_on_every_axis():
-    """Facts off, DuckDB backend, or an empty graph all return [] — the
-    Library must not 500 because a decoration is unavailable."""
-    from app.web.router import _library_type_map
-
-    assert _library_type_map({"id": "nobody", "email": "nobody@test.com"}) == []
-
-
-# ---------------------------------------------------------------------------
 # Why the caller has a granted row
 # ---------------------------------------------------------------------------
 

@@ -1,5 +1,11 @@
 import type { ClientFrame, ServerFrame } from '../../api/chatFrames'
-import { QUIESCE_COPY, RECONNECT_FAILED_COPY, SESSION_READ_ONLY_COPY } from './errorCopy'
+import { errorStatus, type TurnCancel, type TurnStatus } from './api'
+import {
+  QUIESCE_COPY,
+  RECONNECT_FAILED_COPY,
+  SEND_FAILURE_COPY,
+  SESSION_READ_ONLY_COPY,
+} from './errorCopy'
 import {
   encodeClientFrame,
   frameSeq,
@@ -7,6 +13,16 @@ import {
   parseServerFrame,
   withLastSeq,
 } from './frames'
+import {
+  createStopLine,
+  socketStopCopy,
+  stopEntries,
+  stopEntryFromDecision,
+  stopPollDelay,
+  stopSignalCopy,
+  STOP_COPY,
+  type StopEntry,
+} from './turnStatus'
 
 export const RECONNECT_MAX_ATTEMPTS = 3
 export const HEARTBEAT_INTERVAL_MS = 20_000
@@ -55,7 +71,13 @@ export type OpenSocket = (url: string, handlers: SocketHandlers) => SocketLike
 export interface Ticket {
   wsUrl: string
   turnInFlight: boolean
+  turnStatus?: TurnStatus
 }
+
+export type StopTone = 'info' | 'warn' | 'error'
+
+const FATAL_STATUSES: ReadonlySet<number> = new Set([401, 403, 404])
+export const isFatalStatus = (error: unknown) => FATAL_STATUSES.has(errorStatus(error))
 
 export interface UndeliveredSubmit {
   clientMsgId: string
@@ -65,12 +87,19 @@ export interface UndeliveredSubmit {
 export interface StreamDeps {
   openSocket: OpenSocket
   mintTicket: (chatId: string) => Promise<Ticket>
-  cancelTurns: (chatId: string, turnIds: string[]) => Promise<void>
+  cancelTurns: (chatId: string, turnIds: string[]) => Promise<TurnCancel>
+  turnStatus: (chatId: string, turnIds: string[]) => Promise<TurnStatus>
+  trackedTurnIds: (chatId: string) => string[]
   isTurnInFlight: () => boolean
   onFrame: (frame: ServerFrame) => void
   onFullRefresh: () => void
   onStatus: (status: StreamStatus) => void
-  onUndelivered: (submits: UndeliveredSubmit[]) => void
+  onUndelivered: (submits: UndeliveredSubmit[], note: boolean) => void
+  onSendFailure: (copy: string) => void
+  onStopCopy: (copy: string, tone: StopTone) => void
+  onTicket: (chatId: string, ticket: Ticket) => void
+  onOpenFailure: (error: unknown) => void
+  onRefused: (error: unknown) => void
   onTurn: (inFlight: boolean) => void
   onReadOnly: (message: string) => void
 }
@@ -116,6 +145,9 @@ export const createChatStream = (deps: StreamDeps) => {
   let stopTimer: ReturnType<typeof setTimeout> | null = null
   let quiesce: { startedAt: number; attempt: number } | null = null
   let readOnly = false
+  let revoked = false
+  let stopLine = createStopLine()
+  let stopPoll: ReturnType<typeof setTimeout> | null = null
   let lastTurnId: string | null = null
   const pending = new Map<string, string>()
 
@@ -131,11 +163,22 @@ export const createChatStream = (deps: StreamDeps) => {
     stopTimer = null
   }
 
-  const restorePending = () => {
+  const restorePending = (note: boolean) => {
     if (pending.size === 0) return
     const submits = [...pending].map(([clientMsgId, text]) => ({ clientMsgId, text }))
     pending.clear()
-    deps.onUndelivered(submits)
+    deps.onUndelivered(submits, note)
+  }
+
+  const clearStopPoll = () => {
+    if (stopPoll !== null) clearTimeout(stopPoll)
+    stopPoll = null
+  }
+
+  const giveUp = () => {
+    status('failed', RECONNECT_FAILED_COPY)
+    deps.onTurn(false)
+    restorePending(true)
   }
 
   const teardown = () => {
@@ -169,9 +212,7 @@ export const createChatStream = (deps: StreamDeps) => {
 
   const scheduleReconnect = (id: string) => {
     if (attempts >= RECONNECT_MAX_ATTEMPTS) {
-      status('failed', RECONNECT_FAILED_COPY)
-      deps.onTurn(false)
-      restorePending()
+      giveUp()
       return
     }
     const delay = reconnectDelay(attempts)
@@ -186,9 +227,7 @@ export const createChatStream = (deps: StreamDeps) => {
     const delay = quiesceDelay(quiesce.startedAt, now, quiesce.attempt)
     if (delay === null) {
       quiesce = null
-      status('failed', RECONNECT_FAILED_COPY)
-      deps.onTurn(false)
-      restorePending()
+      giveUp()
       return
     }
     quiesce.attempt += 1
@@ -207,9 +246,10 @@ export const createChatStream = (deps: StreamDeps) => {
           if (at !== gen || chatId !== id || live) return
           connect(id, ticket)
         },
-        () => {
+        (error: unknown) => {
           if (at !== gen || chatId !== id) return
-          onMintFailure()
+          if (isFatalStatus(error)) giveUp()
+          else onMintFailure()
         },
       )
     }, delay)
@@ -217,18 +257,21 @@ export const createChatStream = (deps: StreamDeps) => {
 
   const handleClose = (id: string, code: number, reason: string) => {
     if (chatId !== id) return
+    if (revoked) {
+      status('closed')
+      deps.onTurn(false)
+      return
+    }
     switch (closeAction(code, reason, readOnly)) {
       case 'read_only':
         markReadOnly(SESSION_READ_ONLY_COPY)
         return
       case 'rejected':
-        status('failed', RECONNECT_FAILED_COPY)
-        deps.onTurn(false)
-        restorePending()
+        giveUp()
         return
       case 'shutting_down':
         status('closed')
-        restorePending()
+        restorePending(true)
         return
       case 'quiesce_retry':
         scheduleQuiesce(id, reason)
@@ -248,7 +291,7 @@ export const createChatStream = (deps: StreamDeps) => {
     teardown()
     status('readOnly', message)
     deps.onTurn(false)
-    restorePending()
+    restorePending(false)
     deps.onReadOnly(message)
   }
 
@@ -273,12 +316,16 @@ export const createChatStream = (deps: StreamDeps) => {
         deps.onFullRefresh()
         return
       case 'user_message_ack':
+        settleSubmit(frame.client_msg_id)
+        break
       case 'user_message_nack':
         settleSubmit(frame.client_msg_id)
+        if (frame.reason === 'agent_access') revoked = true
         break
       case 'error':
         settleSubmit(frame.client_msg_id)
         if (frame.kind === 'session_plugins_changed') readOnly = true
+        if (frame.kind === 'agent_access') revoked = true
         break
       case 'assistant_message':
         attempts = 0
@@ -287,12 +334,16 @@ export const createChatStream = (deps: StreamDeps) => {
       case 'done':
         clearStop()
         break
-      case 'cancel_result':
+      case 'cancel_result': {
         clearStop()
         if (frame.outcome === 'no_runner' || frame.outcome === 'turn_changed') {
           cancelOverHttp(current.chatId)
+          break
         }
+        const copy = socketStopCopy(frame.outcome)
+        if (copy) deps.onStopCopy(copy, frame.outcome === 'published' ? 'info' : 'warn')
         break
+      }
     }
     deps.onFrame(frame)
   }
@@ -318,6 +369,7 @@ export const createChatStream = (deps: StreamDeps) => {
 
   const connect = (id: string, ticket: Ticket) => {
     teardown()
+    deps.onTicket(id, ticket)
     if (pending.size === 0) deps.onTurn(ticket.turnInFlight)
     let resolveReady: (ok: boolean) => void = () => {}
     const ready = new Promise<boolean>((resolve) => {
@@ -361,7 +413,7 @@ export const createChatStream = (deps: StreamDeps) => {
     live = current
   }
 
-  const open = async (id: string, wsUrl?: string): Promise<void> => {
+  const open = async (id: string, wsUrl?: string, report = true): Promise<void> => {
     gen += 1
     clearRetry()
     clearStop()
@@ -369,55 +421,139 @@ export const createChatStream = (deps: StreamDeps) => {
       lastSeq = undefined
       lastTurnId = null
       readOnly = false
+      revoked = false
+      stopLine = createStopLine()
+      clearStopPoll()
       pending.clear()
       quiesce = null
     }
     attempts = 0
     chatId = id
-    if (readOnly) return
+    if (readOnly || revoked) return
     status('connecting')
     const at = gen
     try {
       const ticket = wsUrl ? { wsUrl, turnInFlight: false } : await deps.mintTicket(id)
       if (at !== gen || chatId !== id) return
       connect(id, ticket)
-    } catch {
+    } catch (error: unknown) {
       if (at !== gen || chatId !== id) return
-      scheduleReconnect(id)
+      status('closed')
+      if (report) deps.onOpenFailure(error)
     }
   }
 
-  const ensureReady = async (): Promise<Live | null> => {
-    if (!chatId || readOnly) return null
+  const ensureReady = async (): Promise<Live | string | null> => {
+    if (!chatId || readOnly || revoked) return null
     if (!live) {
       attempts = 0
-      await open(chatId)
+      await open(chatId, undefined, false)
     }
     const current = live
-    if (!current) return null
+    if (!current) return SEND_FAILURE_COPY.droppedBeforeReady
     const ok = await Promise.race([
       current.ready,
-      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), READY_TIMEOUT_MS)),
+      new Promise<boolean | null>((resolve) => setTimeout(() => resolve(null), READY_TIMEOUT_MS)),
     ])
-    return ok && live === current ? current : null
+    if (ok === null) return SEND_FAILURE_COPY.notReady('server-ready timeout 30 s')
+    return ok && live === current && current.socket.isOpen()
+      ? current
+      : SEND_FAILURE_COPY.droppedBeforeReady
+  }
+
+  const failSend = (clientMsgId: string, text: string, copy: string | null) => {
+    if (!pending.delete(clientMsgId)) return false
+    if (copy) deps.onSendFailure(copy)
+    deps.onUndelivered([{ clientMsgId, text }], false)
+    return false
   }
 
   const send = async (clientMsgId: string, text: string): Promise<boolean> => {
     pending.set(clientMsgId, text)
     const current = await ensureReady()
-    if (!current || !pending.has(clientMsgId)) {
-      if (pending.delete(clientMsgId)) deps.onUndelivered([{ clientMsgId, text }])
-      return false
+    if (current === null || typeof current === 'string' || !pending.has(clientMsgId)) {
+      return failSend(clientMsgId, text, typeof current === 'string' ? current : null)
     }
-    const frame: ClientFrame = { type: 'user_msg', text, client_msg_id: clientMsgId }
-    current.socket.send(encodeClientFrame(frame))
+    try {
+      current.socket.send(
+        encodeClientFrame({
+          type: 'user_msg',
+          text,
+          client_msg_id: clientMsgId,
+        } satisfies ClientFrame),
+      )
+    } catch {
+      return failSend(clientMsgId, text, SEND_FAILURE_COPY.droppedBeforeSend)
+    }
     return true
   }
 
+  const pollStop = (id: string, ids: string[], startedAt: number, attempt: number) => {
+    clearStopPoll()
+    const delay = stopPollDelay(startedAt, Date.now(), attempt)
+    if (delay === null) return
+    stopPoll = setTimeout(() => {
+      stopPoll = null
+      if (chatId !== id) return
+      deps.turnStatus(id, ids).then(
+        (st) => {
+          if (chatId !== id) return
+          const copy = stopLine.merge(stopEntries(st.turns ?? []))
+          if (copy) deps.onStopCopy(copy, 'info')
+          if (stopLine.hasRequested(ids)) pollStop(id, ids, startedAt, attempt + 1)
+        },
+        (error: unknown) => {
+          if (chatId === id && !isFatalStatus(error)) pollStop(id, ids, startedAt, attempt + 1)
+        },
+      )
+    }, delay)
+  }
+
+  const noteStops = (entries: readonly StopEntry[]) => {
+    const copy = stopLine.merge(entries)
+    if (copy) deps.onStopCopy(copy, 'info')
+  }
+
+  const stopTargets = (id: string) => {
+    const ids = new Set(deps.trackedTurnIds(id))
+    if (lastTurnId) ids.add(lastTurnId)
+    return [...ids].slice(0, 8)
+  }
+
+  const sendFrame = (frame: ClientFrame): boolean => {
+    const current = live
+    if (!current || !current.socket.isOpen()) return false
+    try {
+      current.socket.send(encodeClientFrame(frame))
+      return true
+    } catch {
+      return false
+    }
+  }
+
   const cancelOverHttp = (id: string) => {
-    deps
-      .cancelTurns(id, lastTurnId ? [lastTurnId] : [])
-      .catch(() => status('failed', RECONNECT_FAILED_COPY))
+    deps.cancelTurns(id, stopTargets(id)).then(
+      (response) => {
+        if (chatId !== id) return
+        const entries = response.turns.flatMap((t) => {
+          const entry = t.state === 'not_found' ? null : stopEntryFromDecision(t)
+          return entry ? [entry] : []
+        })
+        if (entries.length === 0) {
+          deps.onStopCopy(stopSignalCopy(response.signal), 'warn')
+          return
+        }
+        stopLine.follow(entries.map((e) => e.turn_id))
+        noteStops(entries)
+        const requested = entries.filter((e) => e.stop === 'requested').map((e) => e.turn_id)
+        if (requested.length > 0) pollStop(id, requested, Date.now(), 0)
+      },
+      (error: unknown) => {
+        if (chatId !== id) return
+        if (isFatalStatus(error)) deps.onRefused(error)
+        else deps.onStopCopy(STOP_COPY.failed, 'error')
+      },
+    )
   }
 
   const stop = () => {
@@ -440,6 +576,7 @@ export const createChatStream = (deps: StreamDeps) => {
     gen += 1
     clearRetry()
     clearStop()
+    clearStopPoll()
     chatId = null
     teardown()
   }
@@ -449,6 +586,9 @@ export const createChatStream = (deps: StreamDeps) => {
     send,
     stop,
     close,
+    noteStops,
+    sendFrame,
+    isLive: () => live !== null && live.socket.isOpen(),
     pendingCount: () => pending.size,
     lastSeq: () => lastSeq,
   }

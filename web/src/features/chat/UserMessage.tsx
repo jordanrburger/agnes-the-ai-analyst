@@ -1,6 +1,9 @@
-import { Avatar, ButtonInline, MessageBubble } from '@keboola/design'
+import { Avatar, ButtonInline, ClipboardButton, MessageBubble } from '@keboola/design'
 import type { ChatMessage } from './model'
+import { OriginalText } from './OriginalText'
 import { messageText } from './segments'
+import { SentAttachments } from './SentAttachments'
+import { userBlocks } from './userBlocks'
 
 const COLLAPSE_AFTER_PX = 320
 
@@ -23,6 +26,9 @@ export const UserMessage = ({
   const clientMsgId = message.clientMsgId
   const failed = message.status === 'failed' && clientMsgId !== undefined
   const fromSomeoneElse = message.senderEmail !== undefined && message.senderEmail !== viewer.email
+  const text = messageText(message.parts)
+  const blocks = userBlocks(text)
+  const chips = blocks.artifacts.length + blocks.files.length + (blocks.run ? 1 : 0) > 0
   return (
     <MessageBubble
       variant="user"
@@ -32,6 +38,7 @@ export const UserMessage = ({
       onRetry={failed ? () => onRetry(clientMsgId) : undefined}
       author={fromSomeoneElse ? message.senderEmail : undefined}
       collapseAfterPx={COLLAPSE_AFTER_PX}
+      quote={blocks.quote ?? undefined}
       avatar={
         <Avatar
           size={24}
@@ -45,10 +52,16 @@ export const UserMessage = ({
           <ButtonInline color="link" onClick={() => onDiscard(clientMsgId)}>
             Discard
           </ButtonInline>
-        ) : undefined
+        ) : (
+          <ClipboardButton text={text} tooltip="Copy message" size="icon-xs" variant="invisible" />
+        )
       }
     >
-      <span className="tw:whitespace-pre-wrap">{messageText(message.parts)}</span>
+      <div className="tw:flex tw:flex-col tw:gap-2">
+        {chips && <SentAttachments blocks={blocks} />}
+        {blocks.question && <span className="tw:whitespace-pre-wrap">{blocks.question}</span>}
+        {blocks.rewritten && <OriginalText text={text} />}
+      </div>
     </MessageBubble>
   )
 }

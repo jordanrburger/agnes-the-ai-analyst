@@ -21,6 +21,7 @@ from src.repositories import (
     users_repo,
 )
 from src.service_accounts import (
+    ProtectedIdentityError,
     ServiceAccountAdminGroupForbidden,
     ServiceAccountInteractiveLoginError,
 )
@@ -4529,6 +4530,30 @@ def create_app() -> FastAPI:
             content={
                 "detail": str(exc),
                 "error": "service_account_admin_forbidden",
+            },
+        )
+
+    @app.exception_handler(ProtectedIdentityError)
+    async def _protected_identity_handler(request, exc: ProtectedIdentityError):
+        from src import audit_helpers
+
+        actor_id, _email = audit_helpers.identity_for_audit(getattr(request.state, "user", None))
+        route = request.scope.get("route")
+        audit_helpers.log_safe(
+            user_id=actor_id,
+            action="identity.protected_refused",
+            resource=f"user:{exc.user_id}",
+            params={
+                "attempted": exc.action,
+                "route": f"{request.method} {getattr(route, 'path', None) or request.url.path}",
+            },
+        )
+        return JSONResponse(
+            status_code=409,
+            content={
+                "detail": "This account is a protected identity managed by the instance operator; "
+                "the change was refused. Contact your operator.",
+                "error": "protected_identity",
             },
         )
 

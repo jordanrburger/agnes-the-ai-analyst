@@ -261,7 +261,7 @@ def can_access_table(
         if _row and (_row.get("source_type") or "") == "collection":
             from app.auth.access import can_access_collection
 
-            if can_access_collection(user_id, _row.get("bucket") or "", conn):
+            if can_access_collection(user_id, _row.get("bucket") or "", conn, admin_sees_all=False):
                 return True
 
         # App-owned tables (hosted data apps declaring/appending rows, #E):
@@ -444,7 +444,7 @@ def get_accessible_tables(
         from app.auth.access import accessible_collection_ids as _acc_cols
         from app.auth.access import owned_data_app_ids as _owned_apps
 
-        allowed_corpora = _acc_cols(user, conn)  # None == admin (returned above)
+        allowed_corpora = _acc_cols(user, conn, admin_sees_all=False)
         # A full-surface admin returned `None` above, so an admin who gets
         # here holds a stack-scoped PAT: ownership must still count for them
         # (`admin_sees_all=False`), or the sentinel would collapse to "no

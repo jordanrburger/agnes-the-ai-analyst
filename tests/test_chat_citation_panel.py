@@ -392,6 +392,11 @@ def test_a_table_outside_every_package_the_caller_holds_is_a_denial(seeded_app):
     assert allowed["status"] == "ok"
     assert allowed["title"] == "salaries"
 
+    from tests.test_api_catalog_table_detail import _stack_surface_pat
+
+    stack_admin = _cite(c, _stack_surface_pat("admin1", "admin@test.com"), "table", "salaries")
+    assert stack_admin.status_code == 403
+
 
 def test_a_table_that_is_not_registered_says_so(seeded_app):
     body = _cite(seeded_app["client"], seeded_app["admin_token"], "table", "not_a_table").json()

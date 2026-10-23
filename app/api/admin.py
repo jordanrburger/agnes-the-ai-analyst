@@ -6526,6 +6526,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "results reach the model unchanged. Takes effect on the next tool call."
             ),
         },
+        "agent_artifact_reach": {
+            "kind": "bool",
+            "default": _flag_default("features", "agent_artifact_reach", False),
+            "hint": (
+                "Let an agent profile read and comment on every artifact its owner can reach, not only the "
+                "ones it published. OFF by default. Takes effect on the next request."
+            ),
+        },
         "chat_data_overview": {
             "kind": "bool",
             "default": _flag_default("features", "chat_data_overview", False),

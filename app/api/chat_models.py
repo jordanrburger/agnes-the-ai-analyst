@@ -365,6 +365,17 @@ class AgentQuestionCard(BaseModel):
     answered_late: bool
 
 
+class StandingInstructionEvent(BaseModel):
+    """A standing instruction this user message added, changed or removed."""
+
+    instruction_id: str
+    revision_id: str
+    action: Literal["add", "update", "remove"]
+    text: str
+    undone: bool
+    undoable: bool
+
+
 class ChatMessage(BaseModel):
     """One persisted message; ``sources``, ``files`` and ``artifacts`` ride assistant rows only."""
 
@@ -381,6 +392,7 @@ class ChatMessage(BaseModel):
     files: list[MessageFile] | None = None
     agent_question: AgentQuestionCard | None = None
     artifacts: list[ConversationArtifact] | None = None
+    standing_instruction_events: list[StandingInstructionEvent] | None = None
 
 
 class MessagesPage(BaseModel):

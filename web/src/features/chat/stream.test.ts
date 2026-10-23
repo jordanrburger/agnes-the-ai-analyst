@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ServerFrame } from '../../api/chatFrames'
+import type { TurnCancel, TurnStatus } from './api'
 import { QUIESCE_COPY, RECONNECT_FAILED_COPY, SESSION_READ_ONLY_COPY } from './errorCopy'
+import { STOP_COPY } from './turnStatus'
 import {
   CLOSE,
   createChatStream,
@@ -44,7 +46,18 @@ const setup = (overrides: Partial<StreamDeps> = {}) => {
       minted += 1
       return { wsUrl: `/api/chat/sessions/c1/stream?ticket=t${minted}`, turnInFlight: false }
     }),
-    cancelTurns: vi.fn(async () => {}),
+    cancelTurns: vi.fn(async (): Promise<TurnCancel> => ({
+      durable: false,
+      poll_url: '',
+      turns: [],
+    })),
+    turnStatus: vi.fn(async (): Promise<TurnStatus> => ({ state: 'idle' })),
+    trackedTurnIds: () => [],
+    onSendFailure: vi.fn(),
+    onStopCopy: vi.fn(),
+    onTicket: vi.fn(),
+    onOpenFailure: vi.fn(),
+    onRefused: vi.fn(),
     isTurnInFlight: () => false,
     onFrame: (frame: ServerFrame) => frames.push(frame),
     onFullRefresh: vi.fn(),
@@ -121,7 +134,7 @@ describe('chat stream: connect and send', () => {
     const sent = t.stream.send('m1', 'hello')
     await vi.advanceTimersByTimeAsync(30_000)
     expect(await sent).toBe(false)
-    expect(t.deps.onUndelivered).toHaveBeenCalledWith([{ clientMsgId: 'm1', text: 'hello' }])
+    expect(t.deps.onUndelivered).toHaveBeenCalledWith([{ clientMsgId: 'm1', text: 'hello' }], false)
   })
 
   it('reconnects before sending when the socket is gone', async () => {
@@ -200,7 +213,10 @@ describe('chat stream: background reconnect', () => {
       t.drop(1006)
     }
     expect(t.statuses.at(-1)).toEqual({ phase: 'failed', message: RECONNECT_FAILED_COPY })
-    expect(t.deps.onUndelivered).toHaveBeenCalledWith([{ clientMsgId: 'm1', text: 'pending' }])
+    expect(t.deps.onUndelivered).toHaveBeenCalledWith(
+      [{ clientMsgId: 'm1', text: 'pending' }],
+      true,
+    )
     await vi.advanceTimersByTimeAsync(60_000)
     expect(t.sockets).toHaveLength(4)
   })
@@ -257,7 +273,7 @@ describe('chat stream: close codes', () => {
       const t = await connected()
       await t.stream.send('m1', 'kept')
       t.drop(code)
-      expect(t.deps.onUndelivered).toHaveBeenCalledWith([{ clientMsgId: 'm1', text: 'kept' }])
+      expect(t.deps.onUndelivered).toHaveBeenCalledWith([{ clientMsgId: 'm1', text: 'kept' }], true)
       expect(t.statuses.at(-1)).toEqual({ phase: 'failed', message: RECONNECT_FAILED_COPY })
       await vi.advanceTimersByTimeAsync(60_000)
       expect(t.sockets).toHaveLength(1)
@@ -269,7 +285,10 @@ describe('chat stream: close codes', () => {
     await t.stream.send('m1', 'keep me')
     t.drop(CLOSE.shuttingDown)
     expect(t.phase()).toBe('closed')
-    expect(t.deps.onUndelivered).toHaveBeenCalledWith([{ clientMsgId: 'm1', text: 'keep me' }])
+    expect(t.deps.onUndelivered).toHaveBeenCalledWith(
+      [{ clientMsgId: 'm1', text: 'keep me' }],
+      true,
+    )
     await vi.advanceTimersByTimeAsync(60_000)
     expect(t.sockets).toHaveLength(1)
   })
@@ -360,5 +379,43 @@ describe('chat stream: cancel', () => {
     t.drop(CLOSE.normal)
     t.stream.stop()
     expect(t.deps.cancelTurns).toHaveBeenCalledWith('c1', [])
+  })
+
+  it('polls a durable stop until the server confirms it', async () => {
+    const t = await connected({
+      cancelTurns: vi.fn(async (): Promise<TurnCancel> => ({
+        durable: true,
+        poll_url: '',
+        turns: [{ turn_id: 'turn-7', state: 'requested' }],
+      })),
+      turnStatus: vi.fn(async (): Promise<TurnStatus> => ({
+        state: 'idle',
+        turns: [
+          {
+            turn_id: 'turn-7',
+            state: 'stopped',
+            exec_state: 'ended',
+            evidence: '',
+            seq: 1,
+            stop: 'confirmed',
+          },
+        ],
+      })),
+    })
+    t.drop(CLOSE.normal)
+    t.stream.stop()
+    await flush()
+    expect(t.deps.onStopCopy).toHaveBeenLastCalledWith(STOP_COPY.requested, 'info')
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(t.deps.turnStatus).toHaveBeenCalledWith('c1', ['turn-7'])
+    expect(t.deps.onStopCopy).toHaveBeenLastCalledWith(STOP_COPY.confirmed, 'info')
+  })
+
+  it('says Stop could not be sent when the cancel request fails', async () => {
+    const t = await connected({ cancelTurns: vi.fn(async () => Promise.reject(new Error('down'))) })
+    t.drop(CLOSE.normal)
+    t.stream.stop()
+    await flush()
+    expect(t.deps.onStopCopy).toHaveBeenLastCalledWith(STOP_COPY.failed, 'error')
   })
 })

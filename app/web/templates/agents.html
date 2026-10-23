@@ -408,6 +408,7 @@
 
 <script type="application/json" id="ag-action-config">{{ {'report_actions': (true if report_actions_enabled is defined and report_actions_enabled else false)} | tojson }}</script>
 {% if standing_instructions_enabled is defined and standing_instructions_enabled %}<script type="application/json" id="ag-standing-config">true</script>{% endif %}
+{% if agent_artifact_reach is defined and agent_artifact_reach %}<script type="application/json" id="ag-artifact-reach-config">true</script>{% endif %}
 <script type="application/json" id="ag-voice-config">{{ {'available': (voice_state.available if voice_state is defined and voice_state else false), 'ready': (voice_state.ready if voice_state is defined and voice_state else false), 'worklet_url': static_url('js/voice_worklet.js')} | tojson }}</script>
 <script type="application/json" id="ag-viewer">{{ {'is_admin': (true if (session and session.user and session.user.is_admin) else false), 'chat_enabled': (true if chat_enabled else false), 'can_chat': (true if can_chat_here else false), 'builder_only': (true if builder_only else false)} | tojson }}</script>
 
@@ -503,6 +504,7 @@
   }
   watchBounceToasts();
   var STANDING_ON = !!document.getElementById('ag-standing-config');
+  var ARTIFACT_REACH_ON = !!document.getElementById('ag-artifact-reach-config');
   var standing = null;
   var standingGen = 0;
   var STANDING_MESSAGES = {
@@ -2083,18 +2085,24 @@
      could be: it lists only what is actually attached. The full pool lives one
      click away behind the header "+", because the intended way to fill this in
      is to say so in the conversation. */
+  function artifactReachNote() {
+    return ARTIFACT_REACH_ON
+      ? '<div class="ag-note">This agent can read every artifact you can open, and comment where comments are open.</div>'
+      : '';
+  }
+
   function knowledgeBody(a) {
     var attached = KNOWLEDGE.filter(function (k) { return a.knowledge.indexOf(k.id) >= 0; });
     var unknown = a.knowledge.filter(function (id) {
       return !KNOWLEDGE.some(function (k) { return k.id === id; });
     });
     if (!attached.length && !unknown.length) {
-      return dataGapHtml(a) + emptySlot('knowledge',
+      return dataGapHtml(a) + artifactReachNote() + emptySlot('knowledge',
         'Nothing grounded yet.',
         'Say what it should know — “ground it in our sales data” — and the builder attaches it. Or add one by hand.',
         'Add data, memory or files');
     }
-    return dataGapHtml(a) + '<div class="ag-rows">' +
+    return dataGapHtml(a) + artifactReachNote() + '<div class="ag-rows">' +
         attached.map(function (k) { return knowledgeRow(a, k, 'attached'); }).join('') +
         unknown.map(function (id) { return unknownKnowledgeRow(id, a); }).join('') +
       '</div>' +

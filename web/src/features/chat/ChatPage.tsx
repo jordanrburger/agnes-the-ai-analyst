@@ -1,61 +1,269 @@
-import { ChatNotice } from '@keboola/design'
-import { useQuery } from '@tanstack/react-query'
-import { useMemo } from 'react'
+import { Button, ChatNotice } from '@keboola/design'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { StateView } from '../../patterns'
-import { chatApi } from './api'
+import type { OverflowMenuItem } from '../../patterns/OverflowMenu'
+import { toast } from '../../patterns/toast'
+import { isAgentPaused, isArtifactBound, pausedLine, sharedAgentLine } from './agentIdentity'
+import type { SendFeedback } from './AnswerFooter'
+import { chatApi, errorStatus } from './api'
 import { Composer } from './Composer'
-import type { StreamStatus } from './stream'
+import { createJourneys } from './journeys'
+import { RenameTopicDialog } from './RenameTopicDialog'
+import { SessionFilesPanel } from './SessionFilesPanel'
 import { ThreadHeader, type ThreadAgent } from './ThreadHeader'
+import { ToolsNote } from './ToolsNote'
+import { copyTranscript } from './transcriptExport'
 import { lastUserText } from './transcriptReducer'
 import { Transcript } from './Transcript'
 import { useChatSession } from './useChatSession'
 import { useComposerDraft } from './useComposerDraft'
+import { useComposerShortcuts } from './useComposerShortcuts'
+import { useIdlePrefetch } from './useIdlePrefetch'
 import { useViewportRest } from './useViewportRest'
+import { AutoNoted } from './AutoNoted'
+import { flushDeletes } from './userNotes'
+import type { Bootstrap } from '../../bootstrap'
+import { waitingOn } from './waitingOn'
+
+type UserMemory = NonNullable<Bootstrap['user_memory']>
 
 export interface ChatPageProps {
   api: ApiClient
   chatId: string | null
   brand: string
   viewer: { name: string | undefined; email: string | undefined }
+  embeddedAgent: string | null
+  journeyMetrics: boolean
+  userMemory: UserMemory | undefined
   onCreated: (chatId: string) => void
+  onNewChat: () => void
 }
 
-const BUSY_PHASES: ReadonlySet<StreamStatus['phase']> = new Set([
-  'connecting',
-  'reconnecting',
-  'quiescing',
-])
+const BUSY_PHASES: ReadonlySet<string> = new Set(['connecting', 'reconnecting', 'quiescing'])
 
-const statusTone = (status: StreamStatus) =>
-  status.phase === 'failed' ? 'error' : status.phase === 'readOnly' ? 'warn' : 'info'
-
-export const ChatPage = ({ api, chatId, brand, viewer, onCreated }: ChatPageProps) => {
+export const ChatPage = ({
+  api,
+  chatId,
+  brand,
+  viewer,
+  embeddedAgent,
+  journeyMetrics,
+  userMemory,
+  onCreated,
+  onNewChat,
+}: ChatPageProps) => {
+  const client = useMemo(() => chatApi(api), [api])
+  const queryClient = useQueryClient()
+  const [journeys] = useState(() => createJourneys(client.journeys, journeyMetrics))
   const draft = useComposerDraft(viewer.email ?? '', chatId)
   const viewport = useViewportRest()
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null)
+  const [renaming, setRenaming] = useState(false)
+  const [filesOpen, setFilesOpen] = useState(false)
+  const opened = useRef<string | null>(chatId)
+  const createdHere = useRef<string | null>(null)
+
+  const sessions = useQuery({
+    queryKey: ['chat', 'sessions'],
+    queryFn: () => client.sessions(),
+  })
+  const agents = useQuery({
+    queryKey: ['chat', 'agents', 'picker'],
+    queryFn: () => client.agents(),
+    staleTime: 60_000,
+  })
+  const row = sessions.data?.find((s) => s.id === chatId)
+  const rowThread = row?.agent_thread
+  const lookupThread = row
+    ? rowThread === 'main' || rowThread === 'topic'
+    : chatId !== null && !sessions.isPending
+  const rail = useQuery({
+    queryKey: ['chat', 'rail'],
+    queryFn: () => client.rail(),
+    enabled: chatId !== null && lookupThread,
+    staleTime: 60_000,
+    retry: false,
+    meta: { errorShownInline: true },
+  })
+  const railRow = rail.data?.find((r) => r.session_id === chatId)
+  const topic = useQuery({
+    queryKey: ['chat', 'topic', chatId],
+    queryFn: () => client.topic(chatId ?? ''),
+    enabled: chatId !== null && lookupThread && !rail.isPending && !railRow,
+    retry: false,
+    meta: { errorShownInline: true },
+  })
+  const threadKind = row ? rowThread : railRow ? 'main' : topic.data?.kind
+  const isTopic = threadKind === 'topic'
+  const threadKnown =
+    row !== undefined ||
+    (!sessions.isPending && !rail.isPending && (railRow !== undefined || !topic.isPending))
+  const newestFirst = threadKind === 'main' || threadKind === 'topic'
+  const personal = railRow?.is_personal_agent === true
+  const patchTopic = useMutation({
+    mutationFn: (body: { title?: string; closed?: boolean }) =>
+      client.patchTopic(chatId ?? '', body),
+    onSuccess: (view) => {
+      queryClient.setQueryData(['chat', 'topic', chatId], view)
+      void queryClient.invalidateQueries({ queryKey: ['chat', 'sessions'] })
+    },
+    meta: { errorShownInline: true },
+  })
+
+  useLayoutEffect(() => {
+    if (chatId && chatId !== opened.current && chatId !== createdHere.current) {
+      journeys.start('chat_open')
+    }
+    opened.current = chatId
+  }, [chatId, journeys])
+
+  useEffect(() => () => flushDeletes(false), [chatId])
+
+  useEffect(() => {
+    const onHide = () => flushDeletes(true)
+    window.addEventListener('pagehide', onHide)
+    return () => window.removeEventListener('pagehide', onHide)
+  }, [])
+
+  useEffect(() => {
+    journeys.start('chat_load', 0)
+    const onHide = () => {
+      if (document.hidden) journeys.abandon()
+    }
+    document.addEventListener('visibilitychange', onHide)
+    window.addEventListener('pagehide', journeys.abandon)
+    return () => {
+      document.removeEventListener('visibilitychange', onHide)
+      window.removeEventListener('pagehide', journeys.abandon)
+    }
+  }, [journeys])
+
   const session = useChatSession({
     api,
     chatId,
     brand,
-    onCreated,
+    viewerEmail: viewer.email,
+    newestFirst: threadKnown ? newestFirst : null,
+    embeddedAgent,
+    journeys,
+    onCreated: (id) => {
+      createdHere.current = id
+      draft.claim(id)
+      onCreated(id)
+    },
+    onLeave: onNewChat,
     onRestoreDraft: draft.restore,
+    onResubmitted: (text) => {
+      if (draft.value.trim() === text.trim()) draft.setValue('')
+    },
+    draftText: () => draft.value,
   })
-  const sessions = useQuery({
-    queryKey: ['chat', 'sessions'],
-    queryFn: () => chatApi(api).sessions(),
-  })
-  const row = sessions.data?.find((s) => s.id === chatId)
-  const isDefault = row?.agent_is_default ?? true
+
+  useEffect(() => {
+    if (!session.loading) journeys.end('chat_load')
+  }, [session.loading, journeys])
+
+  const pickerAgent = agents.data?.find(
+    (a) => a.id === (row?.agent_id ?? railRow?.agent_id ?? topic.data?.agent_id),
+  )
+  const paused = isAgentPaused(pickerAgent)
+  const isDefault = row?.agent_is_default ?? railRow?.is_default ?? true
   const agent: ThreadAgent = {
-    seed: row?.agent_id ?? brand,
-    label: isDefault ? brand : (row?.agent_name ?? row?.agent_label ?? brand),
+    seed: row?.agent_id ?? railRow?.agent_id ?? brand,
+    label: isDefault
+      ? brand
+      : (row?.agent_name ?? row?.agent_label ?? railRow?.agent_name ?? brand),
     isDefault,
   }
-  const title = session.state.title ?? row?.title ?? 'Untitled chat'
+  const title = session.state.title ?? topic.data?.title ?? row?.title ?? 'Untitled chat'
+  const topicClosed = isTopic && !!topic.data?.closed_at
   const history = useMemo(() => lastUserText(session.state), [session.state])
-  const { status } = session
-  const busy = chatId !== null && BUSY_PHASES.has(status.phase)
-  const showStatus = status.message && status.phase !== 'readOnly'
+  const busy = chatId !== null && BUSY_PHASES.has(session.phase)
+  const readOnly = session.state.readOnly || topicClosed
+
+  useIdlePrefetch({
+    client,
+    chatId,
+    sessions: sessions.data,
+    ready: !session.loading,
+    quiet: () => !draft.value.trim() && !session.state.turnInFlight,
+  })
+
+  const startNewChat = useCallback(() => {
+    journeys.start('chat_new')
+    onNewChat()
+  }, [journeys, onNewChat])
+
+  const shortcuts = useComposerShortcuts({
+    textareaRef,
+    canArm: () => !draft.value && !readOnly && !paused,
+    onNewChat: startNewChat,
+  })
+
+  const feedback: SendFeedback = async (turnId, verdict, comment) => {
+    if (!chatId) return false
+    try {
+      await client.feedback(chatId, turnId, verdict, comment)
+      return true
+    } catch (error: unknown) {
+      toast.warning(
+        errorStatus(error) === 501
+          ? 'Feedback needs the Postgres app-state backend.'
+          : "Couldn't send feedback.",
+      )
+      return false
+    }
+  }
+
+  const lastQuestion = history[history.length - 1]
+  const askAgain = lastQuestion && !readOnly ? () => session.send(lastQuestion) : null
+
+  const agentId = row?.agent_id ?? railRow?.agent_id ?? topic.data?.agent_id ?? undefined
+  const menu: OverflowMenuItem[] = chatId
+    ? [
+        { label: 'Session files', onSelect: () => setFilesOpen(true), keepFocus: true },
+        {
+          label: 'Copy transcript',
+          onSelect: () => void copyTranscript(client, chatId, title, agent.label, newestFirst),
+        },
+        ...(isTopic && !topicClosed
+          ? [
+              { label: 'Rename topic', onSelect: () => setRenaming(true), keepFocus: true },
+              {
+                label: 'Mark done',
+                onSelect: () =>
+                  patchTopic.mutate(
+                    { closed: true },
+                    {
+                      onError: () =>
+                        toast.warning('The topic could not be marked done. Try again.'),
+                    },
+                  ),
+              },
+            ]
+          : []),
+        ...(threadKind === 'main' && agentId
+          ? [
+              {
+                label: 'Open as a separate chat',
+                onSelect: () => {
+                  client.create(agentId).then(
+                    (created) => onCreated(created.id),
+                    () => toast.error('Could not start a chat with that agent.'),
+                  )
+                },
+              },
+            ]
+          : []),
+        ...(personal
+          ? [{ label: 'Agent settings', href: '/me/personal-agent' }]
+          : agentId && !isDefault
+            ? [{ label: 'Agent panel', href: `/agents?open=${encodeURIComponent(agentId)}` }]
+            : []),
+      ]
+    : []
 
   return (
     <div
@@ -63,43 +271,140 @@ export const ChatPage = ({ api, chatId, brand, viewer, onCreated }: ChatPageProp
       style={{ height: viewport.height }}
       className="tw:flex tw:min-h-0 tw:flex-col tw:overflow-hidden"
     >
-      {session.loadError ? (
-        <StateView state="not_found" message={session.loadError} />
-      ) : session.loading ? (
+      {session.loading ? (
         <StateView state="loading" message="Loading conversation…" />
       ) : (
         <>
           {chatId && (
             <div className="tw:px-4 tw:pt-4">
-              <ThreadHeader title={title} agent={agent} />
+              <ThreadHeader
+                title={title}
+                agent={agent}
+                artifactBound={isArtifactBound(row)}
+                shared={sharedAgentLine(pickerAgent)}
+                menu={menu}
+              />
+            </div>
+          )}
+          {chatId && (
+            <div className="tw:mx-auto tw:flex tw:w-full tw:max-w-4xl tw:flex-col tw:gap-2 tw:px-4 tw:pt-2 tw:empty:hidden">
+              <ToolsNote
+                key={chatId}
+                chatId={chatId}
+                snapshot={session.toolsNote}
+                isDefaultAgent={isDefault}
+              />
+              {paused && pickerAgent && (
+                <ChatNotice tone="warn">{pausedLine(pickerAgent)}</ChatNotice>
+              )}
+              {topicClosed && (
+                <ChatNotice
+                  tone="info"
+                  action={
+                    <Button
+                      variant="secondary"
+                      size="small"
+                      onClick={() =>
+                        patchTopic.mutate(
+                          { closed: false },
+                          {
+                            onError: () =>
+                              toast.warning('The topic could not be reopened. Try again.'),
+                          },
+                        )
+                      }
+                    >
+                      Reopen
+                    </Button>
+                  }
+                >
+                  This topic is done
+                </ChatNotice>
+              )}
             </div>
           )}
           <Transcript
+            chatKey={chatId}
             state={session.state}
             identity={{ seed: agent.seed, isDefault: agent.isDefault }}
             viewer={viewer}
+            topNotice={session.topNotice}
+            revalidating={session.revalidating}
+            hasOlder={session.hasOlder}
+            onOlder={session.loadOlder}
             onRetry={(clientMsgId) => {
               const text = session.resend(clientMsgId)
               if (text && draft.value.trim() === text.trim()) draft.setValue('')
             }}
             onDiscard={session.discard}
-            onContinue={session.state.readOnly ? null : () => session.send('continue')}
+            onContinue={readOnly ? null : () => session.send('continue')}
+            onFeedback={feedback}
+            onAskAgain={askAgain}
+            notes={{ client, chatId, agentId: agentId ?? null }}
+            decisionHandlers={{
+              brand,
+              client,
+              memory: userMemory?.on === true,
+              onApproval: session.decide,
+              onAnswer: session.answer,
+              onDismiss: session.dismissQuestion,
+            }}
           />
-          {showStatus && (
+          {!chatId && userMemory?.on && userMemory.agent_id && userMemory.auto_noted.length > 0 && (
             <div className="tw:mx-auto tw:w-full tw:max-w-4xl tw:px-4 tw:pb-2">
-              <ChatNotice tone={statusTone(status)}>{status.message}</ChatNotice>
+              <AutoNoted
+                notes={userMemory.auto_noted}
+                agentId={userMemory.agent_id}
+                client={client}
+              />
+            </div>
+          )}
+          {session.line && (
+            <div className="tw:mx-auto tw:w-full tw:max-w-4xl tw:px-4 tw:pb-2">
+              <ChatNotice tone={session.line.tone}>{session.line.text}</ChatNotice>
             </div>
           )}
           <Composer
             value={draft.value}
             onValueChange={draft.setValue}
-            onSend={session.send}
+            onSend={(text) => {
+              flushDeletes(false)
+              session.send(text)
+            }}
             onStop={session.stop}
+            onFocus={session.prewarm}
+            onEscape={shortcuts.arm}
+            textareaRef={textareaRef}
             streaming={session.state.turnInFlight}
             busy={busy}
-            readOnly={session.state.readOnly}
+            readOnly={readOnly}
+            paused={paused}
+            waitingOn={waitingOn(session.state)}
             history={history}
           />
+          {chatId && (
+            <SessionFilesPanel
+              client={client}
+              chatId={chatId}
+              open={filesOpen}
+              onOpenChange={setFilesOpen}
+            />
+          )}
+          {renaming && (
+            <RenameTopicDialog
+              open
+              title={title}
+              onRename={(next) =>
+                patchTopic.mutate(
+                  { title: next },
+                  {
+                    onError: () => toast.warning('The topic could not be renamed. Try again.'),
+                  },
+                )
+              }
+              onClose={() => setRenaming(false)}
+            />
+          )}
         </>
       )}
     </div>

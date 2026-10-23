@@ -21748,6 +21748,20 @@
               }
             ]
           },
+          "standing_instruction_events": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/StandingInstructionEvent"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Standing Instruction Events"
+          },
           "tool_calls": {
             "anyOf": [
               {
@@ -83350,6 +83364,50 @@
         "title": "StaleExtraction",
         "type": "object"
       },
+      "StandingInstructionEvent": {
+        "description": "A standing instruction this user message added, changed or removed.",
+        "properties": {
+          "action": {
+            "enum": [
+              "add",
+              "update",
+              "remove"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "instruction_id": {
+            "title": "Instruction Id",
+            "type": "string"
+          },
+          "revision_id": {
+            "title": "Revision Id",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "undoable": {
+            "title": "Undoable",
+            "type": "boolean"
+          },
+          "undone": {
+            "title": "Undone",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "instruction_id",
+          "revision_id",
+          "action",
+          "text",
+          "undone",
+          "undoable"
+        ],
+        "title": "StandingInstructionEvent",
+        "type": "object"
+      },
       "StatsRebuildRequest": {
         "additionalProperties": false,
         "properties": {
@@ -97902,56 +97960,6 @@
         ]
       }
     },
-    "/admin": {
-      "get": {
-        "description": "Admin dashboard \u2014 what needs the admin's attention, on landing.\n\nThis page used to be a card grid of every /admin/* surface. Once the\ngrouped sidebar shipped (`admin_nav.py`) the grid became a second copy of\nthe navigation rendered beside the first, answering \"where do I go\" for a\nquestion the column already answered better. The sidebar is now the only\nadmin navigation (the three API-doc links the grid carried moved into it\nas `ADMIN_NAV_DOCS`), and this page answers \"what needs me?\" instead.\n\nOnly the \"Needs you\" zone \u2014 approval queues, all COUNT-shaped \u2014 resolves\nhere. \"Needs fixing\" reads the unbounded audit/history tables and is\nfetched after first paint from /api/admin/dashboard/signals, so an\ninstance with a large audit log doesn't pay for it on every render. Row\ninventory: `app/web/admin_signals.py`.",
-        "operationId": "admin_hub_admin_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Hub",
-        "tags": [
-          "web"
-        ]
-      }
-    },
     "/admin/access": {
       "get": {
         "description": "The Access surface \u2014 the third leg of People \u2192 Data \u2192 Access, and\nthe ONE place a group is edited.\n\nThis URL has had four lives. It was a standalone grant matrix; it was\nretired into the group detail page's Access tab (``resource_grants``\nkeys on ``group_id``, so the group's own page looked like where the\neditor belonged); it came back as a two-pane workspace beside that tab;\nand it is now the only one of the three left standing.\n\nThe consolidation is the point. A group is one object with two sides \u2014\nan audience, and a bundle of what that audience can use \u2014 and the\nproduct had grown FOUR editors over that one object: this page, the\ngroup list, the group detail page, and the create drawer's own copies\nof both panes. Four surfaces, one pair of tables\n(``user_group_members``, ``resource_grants``), and every one of them\nfree to drift from the others.\n\nSo this page absorbed what the other three uniquely had, rather than\ndropping it:\n\n  * the list's origin pill and member/grant counts \u2192 the selector rows;\n    its description, created date, rename and delete \u2192 the pane header\n  * the detail page's full roster, with each member's origin and the\n    rule that only admin-added membership can be removed here \u2192 the\n    audience block's \"Show all N\"; its resource filter and its\n    ``#table:`` deep link \u2192 the pane's filter and ``?resource=``\n  * the drawer keeps the one job nothing else does (naming a group)\n    and lost its duplicate people/access steps\n\nWhat stays elsewhere is only the TRANSPOSE \u2014 a resource's Share panel\n(which groups get this package) and a person's memberships on their own\npage. Those answer different questions; they are not second copies of\nthis one.\n\n``?group=<id>`` selects that group \u2014 the shape ``/admin/groups/{id}``\nnow redirects to. ``?by=resource`` and ``?resource=table:<id>`` (how\n/admin/tables' \"Manage access\" arrives) 308 to /admin/access/resources.",
@@ -98002,165 +98010,6 @@
         ]
       }
     },
-    "/admin/activity": {
-      "get": {
-        "description": "Unified observability page \u2014 KPI cards, faceted filter bar, full\naudit_log table with sort/search/saved-views. All data loads\nclient-side from /api/admin/observability/* + /api/admin/activity.",
-        "operationId": "admin_activity_admin_activity_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Activity",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/admin/adoption": {
-      "get": {
-        "description": "Adoption dashboard \u2014 system-wide KPI cards (24h/7d/30d), 30-day\ndaily trend charts, top skills, and a users-by-activity list. A shell;\ndata loads client-side from /api/admin/adoption/*.",
-        "operationId": "admin_adoption_page_admin_adoption_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Adoption Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/admin/adoption/users/{user_id}": {
-      "get": {
-        "description": "Per-user adoption drill-down. Resolves the target user (404 if\nunknown) and renders a shell; data loads from\n/api/admin/adoption/users/{id}/*.",
-        "operationId": "admin_adoption_user_page_admin_adoption_users__user_id__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "user_id",
-            "required": true,
-            "schema": {
-              "title": "User Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Adoption User Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
     "/admin/agent-prompt": {
       "get": {
         "description": "Superseded by /admin/prompts (#622). 308 keeps bookmarks alive.",
@@ -98178,56 +98027,6 @@
           }
         },
         "summary": "Admin Agent Prompt Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/admin/agents": {
-      "get": {
-        "description": "Every agent on the instance, whoever owns it \u2014 Content \u2192 Agents\n(TCRD-282 / TCRD-283 item 5).\n\n`/agents` lists the CALLER's agents; `agent` has long been a grantable\n`ResourceType`, so an admin could grant what they could not list, and a\nleaver's agents \u2014 with the agent PATs minted for them \u2014 were invisible.\nServer-rendered from one batched projection\n(`app.services.admin_agents_inventory.build_inventory`); the two admin\nactions the rows offer live in `app/api/admin_agents.py`.\n\nReading other people's agents is new admin reach, so the route declares\na real audit action (`admin.agents_browse`) rather than an exemption.\nNot gated on the agent-profiles toggle: a disabled instance still holds\nseeded default agents and their tokens, and governance must reach them.\n\nPlain ``def``, not ``async def`` \u2014 the inventory is a stack of synchronous\nrepository reads with zero ``await``s, so FastAPI offloads it to the worker\npool instead of blocking the event loop (Tier-1 convention,\n`tests/test_event_loop_offload_guard.py`).",
-        "operationId": "admin_agents_page_admin_agents_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Agents Page",
         "tags": [
           "web"
         ]
@@ -98872,56 +98671,6 @@
         ]
       }
     },
-    "/admin/extraction": {
-      "get": {
-        "description": "The SharePoint extraction fleet dashboard (2026-09-02): one screen for\nan operator running several connections' crawl + facts passes at once \u2014\nis it on pace, is anything stuck, what is it costing.\n\nOff-nav (see ``ADMIN_NAV_OFFNAV`` in ``app/web/admin_nav.py``), reached\nfrom a source card's extraction status on ``/admin/data-sources`` \u2014 the\nsame posture ``/admin/sync`` and ``/admin/semantic-layer`` already take.\nShell-only: the table is fetched client-side from\n``GET /api/admin/sharepoint/extraction/runs`` (PG-only \u2014 a DuckDB-backed\ninstance gets the typed ``501`` explained inline rather than a page that\nsilently renders empty, the same posture ``/admin/semantic-layer`` takes\nfor its own PG-only report).",
-        "operationId": "admin_extraction_fleet_page_admin_extraction_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Extraction Fleet Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
     "/admin/grants": {
       "get": {
         "description": "Backward-compat redirect for the page's oldest URL.\n\nCarries ``?group=`` through, which the Access page reads to preselect a\ngroup. Keeps the admin gate the destination has, so a non-admin gets 403\nhere rather than a 308 naming an internal URL.",
@@ -99131,72 +98880,6 @@
         ]
       }
     },
-    "/admin/linked-apps": {
-      "get": {
-        "description": "Publish apps from a tool server that is already connected.\n\nThe other half of the MCP builder's apps section, and a different errand:\nthere you are connecting a server and its apps are the obvious next move;\nhere the server was connected weeks ago and today's job starts from the\napp list. Routing that through the connection form would ask an admin to\nre-answer questions they answered once.\n\nIt is the same panel in both places (``linked_apps_panel.js``), so \"what\ndoes reading the list write\" cannot have two answers. What the retired\nwizard did wrong is not repeated: the source is CHOSEN from a list rather\nthan detected by elimination, and the empty state hands off to the builder\ninstead of saying \"register one first, then come back\".\n\n``?source=`` preselects a server \u2014 how the builder's \"publish these\nelsewhere\" link and a return trip from connecting one land on the right\nrow instead of an empty picker.",
-        "operationId": "admin_linked_apps_page_admin_linked_apps_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "source",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Source"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Linked Apps Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
     "/admin/linked-apps/new": {
       "get": {
         "description": "The old \"new linked app\" path. There is no separate create step any\nmore \u2014 publishing apps is picking a connected server and reading its list\n\u2014 so this lands on the page that does it.",
@@ -99240,65 +98923,6 @@
           }
         },
         "summary": "Admin Linked Apps Builder",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/admin/mcp-sources/{source_id}": {
-      "get": {
-        "description": "Detail page for a single MCP source \u2014 config, introspect, curation.",
-        "operationId": "admin_mcp_source_detail_page_admin_mcp_sources__source_id__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "source_id",
-            "required": true,
-            "schema": {
-              "title": "Source Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Mcp Source Detail Page",
         "tags": [
           "web"
         ]
@@ -99358,156 +98982,6 @@
           }
         },
         "summary": "Admin Mcp Builder Edit",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/admin/news": {
-      "get": {
-        "description": "Admin authoring surface \u2014 current published banner, draft editor,\nversions table. JS hits the /api/admin/news/* endpoints for the\nwrite paths.",
-        "operationId": "admin_news_editor_admin_news_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin News Editor",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/admin/ontology": {
-      "get": {
-        "description": "Ontology builder (fact-graph-over-Collections \u00a713.2) \u2014 a semantic\nmodel authored through the shared builder shell: Create | Preview left,\nnumbered sections right, the right panel the source of truth, Save the\nonly write. Zero new navigation (spec \u00a713.2) \u2014 the only entry point is\nthe link on ``/admin/semantic-layer``; this route carries no admin-nav\nentry of its own.\n\nWhen the ``facts`` flag is off, or the active backend is DuckDB (drafts\nare PG-only, A3 ratchet \u2014 the builder cannot persist a draft without\nPostgres), renders an explanatory empty state instead of 404ing, same\nposture as ``/apps`` when ``data_apps`` is disabled.",
-        "operationId": "admin_ontology_page_admin_ontology_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Ontology Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/admin/prompts": {
-      "get": {
-        "description": "Unified admin page for managed prompts (#622): two cards (install +\nworkspace), each with a Git\u21c4Editor source toggle, a CodeMirror editor for\neditor mode, and a repo-path bind field for git mode. All dynamic state is\nfetched client-side from /api/admin/prompts/{kind}; the route only needs to\nknow whether an IWT repo is registered so the git toggle can be disabled\nwhen there's nothing to bind to.\n\n``tab`` picks which of the two panes renders \u2014 the prompt cards, or the\nInitial Workspace Template repo that used to be /admin/initial-workspace.\nResolved here rather than in the browser so each tab is a real URL and\nonly the active pane's markup and script reach the page (see the template's\n`block page` comment). Anything other than ``repo`` is the prompt cards,\nso a stale or hand-typed ``?tab=`` lands on the default rather than an\nempty page.",
-        "operationId": "admin_prompts_page_admin_prompts_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Prompts Page",
         "tags": [
           "web"
         ]

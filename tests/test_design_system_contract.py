@@ -232,7 +232,6 @@ _NO_RAW_HEX_TEMPLATES = (
     # (marketplace_plugin_detail.html is intentionally excluded — its dark
     # hero + terminal-mock retain fixed hex by design.)
     "memory_domain_detail.html",
-    "activity_center.html",
 )
 
 
@@ -1351,7 +1350,6 @@ _NATIVE_DIALOG_ALLOWLIST: set[str] = {
     # reach control collapsed to Off / Available: the native dialog it was
     # grandfathered for lived in the Off-to-Everyone transition, which went
     # with `marketplace_plugins.is_system`.
-    "admin_mcp_source_detail.html",
     "admin_tables.html",
     "agents.html",
     "agents_legacy.html",

@@ -1,18 +1,38 @@
 import { JumpToLatest, ThinkingIndicator } from '@keboola/design'
+import { Fragment, useLayoutEffect, useMemo, useRef } from 'react'
 import { activityLabel } from './activityLabel'
+import type { SendFeedback } from './AnswerFooter'
 import { AssistantMessage, type AssistantIdentity } from './AssistantMessage'
-import type { TranscriptState } from './model'
+import type { DecisionHandlers } from './DecisionView'
+import type { ChatNotice, TranscriptItem, TranscriptState } from './model'
 import { NoticeRow } from './NoticeRow'
+import type { NotesContext } from './notesContext'
+import { standingByMessage } from './standing'
+import { StandingLine } from './StandingLine'
+import { useProgressive } from './useProgressive'
 import { useStickToBottom } from './useStickToBottom'
+import { waitingOn } from './waitingOn'
 import { UserMessage, type Viewer } from './UserMessage'
 
+const OLDER_TRIGGER_PX = 160
+const OVERFLOW_SLACK_PX = 40
+
 export interface TranscriptProps {
+  chatKey: string | null
   state: TranscriptState
   identity: AssistantIdentity
   viewer: Viewer
+  topNotice: ChatNotice | null
+  revalidating: boolean
+  hasOlder: boolean
+  onOlder: () => void
   onRetry: (clientMsgId: string) => void
   onDiscard: (clientMsgId: string) => void
   onContinue: (() => void) | null
+  onFeedback: SendFeedback
+  onAskAgain: (() => void) | null
+  decisionHandlers: DecisionHandlers
+  notes: NotesContext
 }
 
 const isAnswering = (state: TranscriptState) => {
@@ -26,43 +46,121 @@ const isAnswering = (state: TranscriptState) => {
   )
 }
 
+const lastIndexOf = (items: readonly TranscriptItem[], role: 'user' | 'assistant') => {
+  for (let i = items.length - 1; i >= 0; i -= 1) {
+    const item = items[i]
+    if (item?.kind === 'message' && item.message.role === role) return i
+  }
+  return -1
+}
+
+const itemKey = (item: TranscriptItem | undefined) =>
+  item ? (item.kind === 'notice' ? item.notice.id : item.message.id) : ''
+
 export const Transcript = ({
+  chatKey,
   state,
   identity,
   viewer,
+  topNotice,
+  revalidating,
+  hasOlder,
+  onOlder,
   onRetry,
   onDiscard,
   onContinue,
+  onFeedback,
+  onAskAgain,
+  decisionHandlers,
+  notes,
 }: TranscriptProps) => {
+  const standing = useMemo(
+    () => standingByMessage(state.items, state.liveStanding),
+    [state.items, state.liveStanding],
+  )
   const sent = state.items.filter((i) => i.kind === 'message' && i.message.role === 'user').length
   const { ref, atBottom, onScroll, jump } = useStickToBottom(state, sent)
-  const thinking = state.turnInFlight && !isAnswering(state)
+  const { hidden, flush } = useProgressive(state.items.length, chatKey)
+  const thinking = state.turnInFlight && !isAnswering(state) && waitingOn(state) === null
+  const shown = state.items.slice(hidden)
+  const lastUser = lastIndexOf(state.items, 'user')
+  const lastAnswer = lastIndexOf(state.items, 'assistant')
+  const anchor = useRef({ first: '', height: 0 })
+
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const first = itemKey(shown[0])
+    const before = anchor.current
+    if (before.first && first !== before.first && !atBottom) {
+      el.scrollTop += el.scrollHeight - before.height
+    }
+    anchor.current = { first, height: el.scrollHeight }
+  })
+
+  const nearTop = () => {
+    const el = ref.current
+    if (!el) return false
+    return el.scrollTop < OLDER_TRIGGER_PX || el.scrollHeight <= el.clientHeight + OVERFLOW_SLACK_PX
+  }
+
+  useLayoutEffect(() => {
+    if (hidden === 0 && hasOlder && nearTop()) onOlder()
+  })
+
   return (
     <div className="tw:relative tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:overflow-hidden">
       <div
         ref={ref}
-        onScroll={onScroll}
-        className="tw:relative tw:flex-1 tw:overflow-y-auto tw:px-4 tw:py-6"
+        onScroll={() => {
+          onScroll()
+          if (!nearTop()) return
+          if (hidden > 0) flush()
+          else if (hasOlder) onOlder()
+        }}
+        className={`tw:relative tw:flex-1 tw:overflow-y-auto tw:px-4 tw:py-6 tw:transition-opacity ${revalidating ? 'tw:opacity-70' : ''}`}
         role="log"
         aria-live="polite"
         aria-label="Messages"
+        aria-busy={revalidating || hidden > 0}
+        inert={revalidating}
       >
         <div className="tw:mx-auto tw:flex tw:max-w-4xl tw:flex-col tw:gap-6">
-          {state.items.map((item) => {
+          {topNotice && <NoticeRow notice={topNotice} onContinue={null} />}
+          {shown.map((item, offset) => {
+            const index = offset + hidden
             if (item.kind === 'notice') {
-              return <NoticeRow key={item.notice.id} notice={item.notice} onContinue={onContinue} />
+              return (
+                <NoticeRow
+                  key={item.notice.id}
+                  notice={item.notice}
+                  onContinue={index > lastUser ? onContinue : null}
+                />
+              )
             }
             const { message } = item
             return message.role === 'user' ? (
-              <UserMessage
+              <Fragment key={message.id}>
+                <UserMessage
+                  message={message}
+                  viewer={viewer}
+                  onRetry={onRetry}
+                  onDiscard={onDiscard}
+                />
+                {(standing.get(message.persistedId ?? message.id) ?? []).map((event) => (
+                  <StandingLine key={event.revisionId} event={event} context={notes} />
+                ))}
+              </Fragment>
+            ) : (
+              <AssistantMessage
                 key={message.id}
                 message={message}
-                viewer={viewer}
-                onRetry={onRetry}
-                onDiscard={onDiscard}
+                identity={identity}
+                onFeedback={onFeedback}
+                onAskAgain={index === lastAnswer && onAskAgain ? onAskAgain : undefined}
+                decisions={state.decisions}
+                decisionHandlers={decisionHandlers}
               />
-            ) : (
-              <AssistantMessage key={message.id} message={message} identity={identity} />
             )
           })}
           {thinking && <ThinkingIndicator label={activityLabel(state.activity)} />}

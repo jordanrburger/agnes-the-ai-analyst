@@ -88,6 +88,7 @@ from app.web.router import (
     _personal_agent_conversation_agent_id,
     _set_web_csrf_cookie,
     _static_url,
+    _web_journey_metrics_enabled,
     access_view_target,
     instance_initialized,
     templates,
@@ -1325,6 +1326,10 @@ def build_bootstrap(
         bootstrap["agent_conversations"] = True
     if route.path == "/me/personal-agent" and _standing_instructions_enabled():
         bootstrap["standing_instructions"] = True
+    if route.guard == "chat" and _web_journey_metrics_enabled():
+        bootstrap["web_journey_metrics"] = True
+    if route.guard == "chat" and uid is not None:
+        bootstrap["user_memory"] = _chat_user_memory(user)
     if get_news_enabled():
         bootstrap["news"] = True
     if _graph_enabled():
@@ -1344,6 +1349,13 @@ def _memory_review_roles(user: dict[str, Any]) -> dict[str, bool]:
 
 def _graph_enabled() -> bool:
     return feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False)
+
+
+def _chat_user_memory(user: dict) -> dict[str, Any]:
+    from app.chat.user_memory import composer_state
+    from src.source_access.principal import is_view_as
+
+    return composer_state(str(user["id"]), user.get("email"), viewing_as=is_view_as(user))
 
 
 def _standing_instructions_enabled() -> bool:

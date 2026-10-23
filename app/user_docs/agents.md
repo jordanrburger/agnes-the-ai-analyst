@@ -25,6 +25,18 @@ Two rules hold for every agent:
   directly are not narrowed by what you attach. A collection you attach
   brings the tables made from spreadsheets and CSV files uploaded to it. Any
   other data you can see in chat but did not attach is out of its reach.
+- **It reads and comments on the artifacts you can open.** Artifacts you own,
+  that were shared with you or your groups, or that everyone on the instance
+  can see are readable by your agent, and it can comment on them after you
+  approve the comment, as long as comments are open on that artifact. When
+  someone else runs a shared agent, only the artifacts both of you can open
+  are in reach, and its comments are posted under the name of the person
+  running it. In Slack and team channels the agent does not reach artifacts.
+  Live data that depends on who is looking stays unavailable to it; shared
+  snapshots can be read. It never edits an artifact it did not publish
+  itself. An agent that has no limits set already runs with your own
+  sign-in, unchanged. This applies once your administrator turns on agents'
+  artifact reach.
 - **Outside its scope it says it cannot help**, rather than guessing from
   data it was not given.
 

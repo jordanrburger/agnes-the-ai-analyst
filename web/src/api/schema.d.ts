@@ -72,39 +72,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/admin": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Admin Hub
-         * @description Admin dashboard — what needs the admin's attention, on landing.
-         *
-         *     This page used to be a card grid of every /admin/* surface. Once the
-         *     grouped sidebar shipped (`admin_nav.py`) the grid became a second copy of
-         *     the navigation rendered beside the first, answering "where do I go" for a
-         *     question the column already answered better. The sidebar is now the only
-         *     admin navigation (the three API-doc links the grid carried moved into it
-         *     as `ADMIN_NAV_DOCS`), and this page answers "what needs me?" instead.
-         *
-         *     Only the "Needs you" zone — approval queues, all COUNT-shaped — resolves
-         *     here. "Needs fixing" reads the unbounded audit/history tables and is
-         *     fetched after first paint from /api/admin/dashboard/signals, so an
-         *     instance with a large audit log doesn't pay for it on every render. Row
-         *     inventory: `app/web/admin_signals.py`.
-         */
-        get: operations["admin_hub_admin_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/admin/access": {
         parameters: {
             query?: never;
@@ -161,72 +128,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/admin/activity": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Admin Activity
-         * @description Unified observability page — KPI cards, faceted filter bar, full
-         *     audit_log table with sort/search/saved-views. All data loads
-         *     client-side from /api/admin/observability/* + /api/admin/activity.
-         */
-        get: operations["admin_activity_admin_activity_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/admin/adoption": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Admin Adoption Page
-         * @description Adoption dashboard — system-wide KPI cards (24h/7d/30d), 30-day
-         *     daily trend charts, top skills, and a users-by-activity list. A shell;
-         *     data loads client-side from /api/admin/adoption/*.
-         */
-        get: operations["admin_adoption_page_admin_adoption_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/admin/adoption/users/{user_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Admin Adoption User Page
-         * @description Per-user adoption drill-down. Resolves the target user (404 if
-         *     unknown) and renders a shell; data loads from
-         *     /api/admin/adoption/users/{id}/*.
-         */
-        get: operations["admin_adoption_user_page_admin_adoption_users__user_id__get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/admin/agent-prompt": {
         parameters: {
             query?: never;
@@ -239,44 +140,6 @@ export interface paths {
          * @description Superseded by /admin/prompts (#622). 308 keeps bookmarks alive.
          */
         get: operations["admin_agent_prompt_page_admin_agent_prompt_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/admin/agents": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Admin Agents Page
-         * @description Every agent on the instance, whoever owns it — Content → Agents
-         *     (TCRD-282 / TCRD-283 item 5).
-         *
-         *     `/agents` lists the CALLER's agents; `agent` has long been a grantable
-         *     `ResourceType`, so an admin could grant what they could not list, and a
-         *     leaver's agents — with the agent PATs minted for them — were invisible.
-         *     Server-rendered from one batched projection
-         *     (`app.services.admin_agents_inventory.build_inventory`); the two admin
-         *     actions the rows offer live in `app/api/admin_agents.py`.
-         *
-         *     Reading other people's agents is new admin reach, so the route declares
-         *     a real audit action (`admin.agents_browse`) rather than an exemption.
-         *     Not gated on the agent-profiles toggle: a disabled instance still holds
-         *     seeded default agents and their tokens, and governance must reach them.
-         *
-         *     Plain ``def``, not ``async def`` — the inventory is a stack of synchronous
-         *     repository reads with zero ``await``s, so FastAPI offloads it to the worker
-         *     pool instead of blocking the event loop (Tier-1 convention,
-         *     `tests/test_event_loop_offload_guard.py`).
-         */
-        get: operations["admin_agents_page_admin_agents_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -621,37 +484,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/admin/extraction": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Admin Extraction Fleet Page
-         * @description The SharePoint extraction fleet dashboard (2026-09-02): one screen for
-         *     an operator running several connections' crawl + facts passes at once —
-         *     is it on pace, is anything stuck, what is it costing.
-         *
-         *     Off-nav (see ``ADMIN_NAV_OFFNAV`` in ``app/web/admin_nav.py``), reached
-         *     from a source card's extraction status on ``/admin/data-sources`` — the
-         *     same posture ``/admin/sync`` and ``/admin/semantic-layer`` already take.
-         *     Shell-only: the table is fetched client-side from
-         *     ``GET /api/admin/sharepoint/extraction/runs`` (PG-only — a DuckDB-backed
-         *     instance gets the typed ``501`` explained inline rather than a page that
-         *     silently renders empty, the same posture ``/admin/semantic-layer`` takes
-         *     for its own PG-only report).
-         */
-        get: operations["admin_extraction_fleet_page_admin_extraction_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/admin/grants": {
         parameters: {
             query?: never;
@@ -776,42 +608,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/admin/linked-apps": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Admin Linked Apps Page
-         * @description Publish apps from a tool server that is already connected.
-         *
-         *     The other half of the MCP builder's apps section, and a different errand:
-         *     there you are connecting a server and its apps are the obvious next move;
-         *     here the server was connected weeks ago and today's job starts from the
-         *     app list. Routing that through the connection form would ask an admin to
-         *     re-answer questions they answered once.
-         *
-         *     It is the same panel in both places (``linked_apps_panel.js``), so "what
-         *     does reading the list write" cannot have two answers. What the retired
-         *     wizard did wrong is not repeated: the source is CHOSEN from a list rather
-         *     than detected by elimination, and the empty state hands off to the builder
-         *     instead of saying "register one first, then come back".
-         *
-         *     ``?source=`` preselects a server — how the builder's "publish these
-         *     elsewhere" link and a return trip from connecting one land on the right
-         *     row instead of an empty picker.
-         */
-        get: operations["admin_linked_apps_page_admin_linked_apps_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/admin/linked-apps/new": {
         parameters: {
             query?: never;
@@ -826,26 +622,6 @@ export interface paths {
          *     — so this lands on the page that does it.
          */
         get: operations["admin_linked_apps_builder_admin_linked_apps_new_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/admin/mcp-sources/{source_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Admin Mcp Source Detail Page
-         * @description Detail page for a single MCP source — config, introspect, curation.
-         */
-        get: operations["admin_mcp_source_detail_page_admin_mcp_sources__source_id__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -873,91 +649,6 @@ export interface paths {
          *     here is the part the builder created, so it is edited where it was made.
          */
         get: operations["admin_mcp_builder_edit_admin_mcp_sources__source_id__edit_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/admin/news": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Admin News Editor
-         * @description Admin authoring surface — current published banner, draft editor,
-         *     versions table. JS hits the /api/admin/news/* endpoints for the
-         *     write paths.
-         */
-        get: operations["admin_news_editor_admin_news_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/admin/ontology": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Admin Ontology Page
-         * @description Ontology builder (fact-graph-over-Collections §13.2) — a semantic
-         *     model authored through the shared builder shell: Create | Preview left,
-         *     numbered sections right, the right panel the source of truth, Save the
-         *     only write. Zero new navigation (spec §13.2) — the only entry point is
-         *     the link on ``/admin/semantic-layer``; this route carries no admin-nav
-         *     entry of its own.
-         *
-         *     When the ``facts`` flag is off, or the active backend is DuckDB (drafts
-         *     are PG-only, A3 ratchet — the builder cannot persist a draft without
-         *     Postgres), renders an explanatory empty state instead of 404ing, same
-         *     posture as ``/apps`` when ``data_apps`` is disabled.
-         */
-        get: operations["admin_ontology_page_admin_ontology_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/admin/prompts": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Admin Prompts Page
-         * @description Unified admin page for managed prompts (#622): two cards (install +
-         *     workspace), each with a Git⇄Editor source toggle, a CodeMirror editor for
-         *     editor mode, and a repo-path bind field for git mode. All dynamic state is
-         *     fetched client-side from /api/admin/prompts/{kind}; the route only needs to
-         *     know whether an IWT repo is registered so the git toggle can be disabled
-         *     when there's nothing to bind to.
-         *
-         *     ``tab`` picks which of the two panes renders — the prompt cards, or the
-         *     Initial Workspace Template repo that used to be /admin/initial-workspace.
-         *     Resolved here rather than in the browser so each tab is a real URL and
-         *     only the active pane's markup and script reach the page (see the template's
-         *     `block page` comment). Anything other than ``repo`` is the prompt cards,
-         *     so a stale or hand-typed ``?tab=`` lands on the default rather than an
-         *     empty page.
-         */
-        get: operations["admin_prompts_page_admin_prompts_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -40451,6 +40142,8 @@ export interface components {
             /** Sender Email */
             sender_email?: string | null;
             sources?: components["schemas"]["MessageSources"] | null;
+            /** Standing Instruction Events */
+            standing_instruction_events?: components["schemas"]["StandingInstructionEvent"][] | null;
             /** Tool Calls */
             tool_calls?: components["schemas"]["StoredToolCall"][] | null;
             /** Turn Id */
@@ -61677,6 +61370,27 @@ export interface components {
              */
             state: "stale";
         };
+        /**
+         * StandingInstructionEvent
+         * @description A standing instruction this user message added, changed or removed.
+         */
+        StandingInstructionEvent: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "add" | "update" | "remove";
+            /** Instruction Id */
+            instruction_id: string;
+            /** Revision Id */
+            revision_id: string;
+            /** Text */
+            text: string;
+            /** Undoable */
+            undoable: boolean;
+            /** Undone */
+            undone: boolean;
+        };
         /** StatsRebuildRequest */
         StatsRebuildRequest: {
             /** Corpus Ids */
@@ -66244,37 +65958,6 @@ export interface operations {
             };
         };
     };
-    admin_hub_admin_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     admin_access_page_admin_access_get: {
         parameters: {
             query?: never;
@@ -66282,101 +65965,6 @@ export interface operations {
                 authorization?: string | null;
             };
             path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    admin_activity_admin_activity_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    admin_adoption_page_admin_adoption_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    admin_adoption_user_page_admin_adoption_users__user_id__get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                user_id: string;
-            };
             cookie?: never;
         };
         requestBody?: never;
@@ -66417,37 +66005,6 @@ export interface operations {
                 };
                 content: {
                     "text/html": string;
-                };
-            };
-        };
-    };
-    admin_agents_page_admin_agents_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -66828,37 +66385,6 @@ export interface operations {
             };
         };
     };
-    admin_extraction_fleet_page_admin_extraction_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     admin_grants_redirect_admin_grants_get: {
         parameters: {
             query?: never;
@@ -66985,39 +66511,6 @@ export interface operations {
             };
         };
     };
-    admin_linked_apps_page_admin_linked_apps_get: {
-        parameters: {
-            query?: {
-                source?: string | null;
-            };
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     admin_linked_apps_builder_admin_linked_apps_new_get: {
         parameters: {
             query?: never;
@@ -67049,39 +66542,6 @@ export interface operations {
             };
         };
     };
-    admin_mcp_source_detail_page_admin_mcp_sources__source_id__get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                source_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     admin_mcp_builder_edit_admin_mcp_sources__source_id__edit_get: {
         parameters: {
             query?: never;
@@ -67091,99 +66551,6 @@ export interface operations {
             path: {
                 source_id: string;
             };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    admin_news_editor_admin_news_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    admin_ontology_page_admin_ontology_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    admin_prompts_page_admin_prompts_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
             cookie?: never;
         };
         requestBody?: never;
