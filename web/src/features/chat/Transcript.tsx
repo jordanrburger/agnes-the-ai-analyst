@@ -2,7 +2,12 @@ import { JumpToLatest, ThinkingIndicator } from '@keboola/design'
 import { Fragment, useLayoutEffect, useMemo, useRef } from 'react'
 import { activityLabel } from './activityLabel'
 import type { SendFeedback } from './AnswerFooter'
-import { AssistantMessage, type AssistantIdentity, type Suggest } from './AssistantMessage'
+import {
+  AssistantMessage,
+  type ArtifactCards,
+  type AssistantIdentity,
+  type Suggest,
+} from './AssistantMessage'
 import type { DecisionHandlers } from './DecisionView'
 import type { ChatNotice, TranscriptItem, TranscriptState } from './model'
 import { NoticeRow } from './NoticeRow'
@@ -34,6 +39,7 @@ export interface TranscriptProps {
   decisionHandlers: DecisionHandlers
   notes: NotesContext
   suggest: Suggest | null
+  artifactCards: ArtifactCards | null
 }
 
 const isAnswering = (state: TranscriptState) => {
@@ -75,6 +81,7 @@ export const Transcript = ({
   decisionHandlers,
   notes,
   suggest,
+  artifactCards,
 }: TranscriptProps) => {
   const standing = useMemo(
     () => standingByMessage(state.items, state.liveStanding),
@@ -165,6 +172,7 @@ export const Transcript = ({
                 decisions={state.decisions}
                 decisionHandlers={decisionHandlers}
                 suggest={index === lastAnswer && index > lastUser && suggest ? suggest : undefined}
+                artifactCards={artifactCards ?? undefined}
               />
             )
           })}

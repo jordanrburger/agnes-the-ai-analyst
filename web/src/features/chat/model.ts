@@ -5,6 +5,7 @@ export type HistoryMessage = components['schemas']['ChatMessage']
 export type ReissuedTicket = components['schemas']['ReissuedTicket']
 export type CreatedSession = components['schemas']['CreatedSession']
 export type AgentQuestion = components['schemas']['AgentQuestionCard']
+export type ConversationArtifact = components['schemas']['ConversationArtifact']
 export interface LiveStanding extends StoredStanding {
   messageId: string
 }
@@ -140,6 +141,8 @@ export interface TranscriptState {
   readOnly: boolean
   decisions: Readonly<Record<string, DecisionCard>>
   liveStanding: readonly LiveStanding[]
+  artifacts: readonly ConversationArtifact[]
+  companionClosed: string | null
 }
 
 export const emptyTranscript: TranscriptState = {
@@ -150,4 +153,6 @@ export const emptyTranscript: TranscriptState = {
   readOnly: false,
   decisions: {},
   liveStanding: [],
+  artifacts: [],
+  companionClosed: null,
 }

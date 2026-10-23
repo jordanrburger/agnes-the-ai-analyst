@@ -1,10 +1,14 @@
 import { MessageBubble } from '@keboola/design'
+import { Fragment } from 'react'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { AgentQuestionCard } from './AgentQuestionCard'
 import { notesOf } from './userNotes'
 import { UserNoteLine } from './UserNoteLine'
 import { AnswerFooter, type SendFeedback } from './AnswerFooter'
 import { AnswerMarkdown } from './AnswerMarkdown'
+import { ArtifactCard } from './ArtifactCard'
+import { artifactResultOf } from './artifactResult'
+import type { ArtifactsApi } from './artifactsApi'
 import { DecisionView, type DecisionHandlers } from './DecisionView'
 import type { ChatMessage, DecisionCard } from './model'
 import { SuggestedActions } from './SuggestedActions'
@@ -20,6 +24,11 @@ export interface AssistantIdentity {
   isDefault: boolean
 }
 
+export interface ArtifactCards {
+  artifacts: ArtifactsApi
+  origin: string
+}
+
 export interface Suggest {
   disabled: boolean
   onPick: (text: string, turnId: string | null) => void
@@ -33,6 +42,7 @@ export const AssistantMessage = ({
   decisions,
   decisionHandlers,
   suggest,
+  artifactCards,
 }: {
   message: ChatMessage
   identity: AssistantIdentity
@@ -41,6 +51,7 @@ export const AssistantMessage = ({
   decisions: Readonly<Record<string, DecisionCard>>
   decisionHandlers: DecisionHandlers
   suggest: Suggest | undefined
+  artifactCards: ArtifactCards | undefined
 }) => {
   const live = message.streaming === true
   const segments = segmentsOf(message.parts)
@@ -80,12 +91,27 @@ export const AssistantMessage = ({
             ) : null
           }
           return segment.kind === 'steps' ? (
-            <StepRun
-              key={segment.key}
-              parts={segment.parts}
-              live={live}
-              recovered={segments.slice(index + 1).some((later) => later.kind === 'text')}
-            />
+            <Fragment key={segment.key}>
+              <StepRun
+                parts={segment.parts}
+                live={live}
+                recovered={segments.slice(index + 1).some((later) => later.kind === 'text')}
+              />
+              {artifactCards &&
+                segment.parts.flatMap((part) => {
+                  const artifact = artifactResultOf(part, artifactCards.origin)
+                  return artifact
+                    ? [
+                        <ArtifactCard
+                          key={part.tool_use_id}
+                          artifact={artifact}
+                          artifacts={artifactCards.artifacts}
+                          undoable={message.persistedId === undefined}
+                        />,
+                      ]
+                    : []
+                })}
+            </Fragment>
           ) : (
             <AnswerMarkdown
               key={segment.key}

@@ -1,15 +1,30 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { ChatPage } from '../features/chat/ChatPage'
+import type { DiscussSearch } from '../features/chat/discussLink'
 
-type ChatSearch = { session?: string; agent?: string }
+type ChatSearch = DiscussSearch
+
+const KEYS: readonly (keyof ChatSearch)[] = [
+  'session',
+  'agent',
+  'artifact',
+  'ask',
+  'v',
+  'comment',
+  'action_preview',
+  'action',
+  'q',
+]
 
 const text = (value: unknown) => (typeof value === 'string' && value ? value : undefined)
 
-const validateSearch = (raw: Record<string, unknown>): ChatSearch => {
-  const session = text(raw.session)
-  const agent = text(raw.agent)
-  return { ...(session ? { session } : {}), ...(agent ? { agent } : {}) }
-}
+const validateSearch = (raw: Record<string, unknown>): ChatSearch =>
+  Object.fromEntries(
+    KEYS.flatMap((key) => {
+      const value = text(raw[key])
+      return value === undefined ? [] : [[key, value]]
+    }),
+  )
 
 export const Route = createFileRoute('/chat')({
   validateSearch,
@@ -18,7 +33,8 @@ export const Route = createFileRoute('/chat')({
 
 function ChatRoute() {
   const { api, bootstrap, embedded } = Route.useRouteContext()
-  const { session, agent } = Route.useSearch()
+  const search = Route.useSearch()
+  const { session, agent } = search
   const navigate = Route.useNavigate()
   const { user, instance } = bootstrap
   return (
@@ -28,10 +44,13 @@ function ChatRoute() {
       brand={instance.brand_short ?? instance.brand}
       viewer={{ name: user.name ?? undefined, email: user.email ?? undefined }}
       embeddedAgent={embedded === true ? (agent ?? null) : null}
+      link={search}
+      readerOrigin={bootstrap.artifacts?.origin ?? ''}
       journeyMetrics={bootstrap.web_journey_metrics === true}
       userMemory={bootstrap.user_memory}
       mediaUpload={bootstrap.chat_media_upload}
       onCreated={(id) => void navigate({ search: { session: id }, replace: true })}
+      onClearLink={() => void navigate({ search: {}, replace: true })}
       onNewChat={() => void navigate({ search: {} })}
     />
   )

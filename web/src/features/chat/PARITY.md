@@ -285,29 +285,29 @@ No @mentions or mode chips exist on the Jinja page.
 
 ### Artifact dock and Discuss conversation
 
-- [ ] "Discussing: {title} vN" line with comment label — `#chat-subject`, `_syncSubjectLine`
-- [ ] "Show beside chat" opens the artifact dock — `#chat-subject-dock`, `_showBesideChat`, `_showBesideChatButton`
-- [ ] Dock: title, "Hide the artifact", sandboxed frame — `#chat-artifact-dock`, `artifact_dock.js`
-- [ ] Dock select mode Off / Text / Pick / Region — `#chat-artifact-dock-mode`
-- [ ] Dock status copy: turned off, version gone, not on this instance, signed-in session only, no access, password-protected, no reader host, "Opening the document…", open failure — `artifact_dock.js`
-- [ ] Toast "This artifact cannot be shown beside the chat." — `_showBesideChat`
-- [ ] Dock follows a newly published version — `_adoptPublishedVersion`
-- [ ] "New conversation" for an artifact-bound chat — `#chat-subject-new`, `_startNewBoundArtifactConversation`
-- [ ] "Task proposed by the report author: …" — `#chat-action-note`, `_syncActionNote`
-- [ ] "Continue in a new chat" for a legacy companion conversation — `#chat-subject-legacy`, `_continueLegacyCompanionInNewChat`
-- [ ] Starter question chips for an empty Discuss conversation — `#chat-artifact-questions`, `_syncArtifactStarterChips`, `suggested_questions.js`
-- [ ] Prefill "Summarize this artifact and its key numbers." — `_prefillArtifactStarter`
-- [ ] Comment deep link prefills "Incorporate comment … into a new version…" (never sends) — `chat_fold_comment.js`, `_setFoldCommentNote`
-- [ ] Deep links `?artifact=`, `?ask=`, `?v=`, `?comment=`, `?action_preview=` / `?action=` — `_takeArtifactIdFromUrl`, `_takeArtifactAskFromUrl`, `_takeArtifactVersionFromUrl`, `_takeFoldCommentIdFromUrl`, `_takeActionPreviewFromUrl`
-- [ ] Companion closed: note with "Start a new conversation" — `_renderArtifactChatClosed`
-- [ ] Artifact and action start errors — `_artifactStartMessage`, `_actionStartMessage`
+- [x] "Discussing: {title} vN" line with comment label — `#chat-subject`, `_syncSubjectLine`
+- [x] "Show beside chat" opens the artifact dock — `#chat-subject-dock`, `_showBesideChat`, `_showBesideChatButton` (decided: hiding the dock and showing it again mints a fresh embed code instead of keeping the hidden frame alive)
+- [x] Dock: title, "Hide the artifact", sandboxed frame — `#chat-artifact-dock`, `artifact_dock.js`
+- [x] Dock select mode Off / Text / Pick / Region — `#chat-artifact-dock-mode` (decided: a design-system segmented control; the dock docks beside the transcript in a resizable pane and a phone gets the overlay sheet)
+- [x] Dock status copy: turned off, version gone, not on this instance, signed-in session only, no access, password-protected, no reader host, "Opening the document…", open failure — `artifact_dock.js`
+- [x] Toast "This artifact cannot be shown beside the chat." — `_showBesideChat`
+- [x] Dock follows a newly published version — `_adoptPublishedVersion`
+- [x] "New conversation" for an artifact-bound chat — `#chat-subject-new`, `_startNewBoundArtifactConversation`
+- [x] "Task proposed by the report author: …" — `#chat-action-note`, `_syncActionNote`
+- [x] "Continue in a new chat" for a legacy companion conversation — `#chat-subject-legacy`, `_continueLegacyCompanionInNewChat` (decided: the copy opens inside the SPA by its session id, no full page reload)
+- [x] Starter question chips for an empty Discuss conversation — `#chat-artifact-questions`, `_syncArtifactStarterChips`, `suggested_questions.js` (decided: design-system suggested prompts)
+- [x] Prefill "Summarize this artifact and its key numbers." — `_prefillArtifactStarter`
+- [x] Comment deep link prefills "Incorporate comment … into a new version…" (never sends) — `chat_fold_comment.js`, `_setFoldCommentNote` (decided: the comment text resolves while the session is created, so the composer fills once with the request and never shows the starter first)
+- [x] Deep links `?artifact=`, `?ask=`, `?v=`, `?comment=`, `?action_preview=` / `?action=` — `_takeArtifactIdFromUrl`, `_takeArtifactAskFromUrl`, `_takeArtifactVersionFromUrl`, `_takeFoldCommentIdFromUrl`, `_takeActionPreviewFromUrl`
+- [x] Companion closed: note with "Start a new conversation" — `_renderArtifactChatClosed` (decided: a notice above the composer, not a transcript row)
+- [x] Artifact and action start errors — `_artifactStartMessage`, `_actionStartMessage`
 
 ### Artifacts strip and result cards
 
-- [ ] "Artifacts in this conversation:" strip with what happened to each, more toggle — `#chat-artifacts`, `_syncArtifactsStrip`, `_artifactRow`
-- [ ] Artifact result card: title, audience, version, lazy preview frame, open link — `_buildArtifactResultCard`, `_loadArtifactResultFrame`, island `transcript-items/ArtifactResult.tsx`
-- [ ] Undo (move to trash) and Restore, "Versions" link, "No longer available", "Moved to the trash" — `_undoArtifactCreate`, `_markArtifactResultGone`
-- [ ] Trash and restore errors — `_undoArtifactCreate`
+- [x] "Artifacts in this conversation:" strip with what happened to each, more toggle — `#chat-artifacts`, `_syncArtifactsStrip`, `_artifactRow`
+- [x] Artifact result card: title, audience, version, lazy preview frame, open link — `_buildArtifactResultCard`, `_loadArtifactResultFrame`, island `transcript-items/ArtifactResult.tsx` (decided: absorbed into `ArtifactCard.tsx`; the island stays for the Jinja head until the flip; audience words come from the shared sharing vocabulary, D46: Private, Public link)
+- [x] Undo (move to trash) and Restore, "Versions" link, "No longer available", "Moved to the trash" — `_undoArtifactCreate`, `_markArtifactResultGone`
+- [x] Trash and restore errors — `_undoArtifactCreate`
 
 ### Session files
 

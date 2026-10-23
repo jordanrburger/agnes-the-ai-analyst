@@ -5,10 +5,20 @@ import type { ApiClient } from '../../api/client'
 import { StateView } from '../../patterns'
 import type { OverflowMenuItem } from '../../patterns/OverflowMenu'
 import { toast } from '../../patterns/toast'
+import { ActionNote } from './ActionNote'
 import { AgentPicker } from './AgentPicker'
 import { isAgentPaused, isArtifactBound, pausedLine, sharedAgentLine } from './agentIdentity'
 import type { SendFeedback } from './AnswerFooter'
-import { agentStartMessage } from './errorCopy'
+import { ArtifactDock } from './ArtifactDock'
+import { ArtifactsStrip } from './ArtifactsStrip'
+import { ChatLayout } from './ChatLayout'
+import { DiscussSubject } from './DiscussSubject'
+import { LegacyCompanionNote } from './LegacyCompanionNote'
+import { StarterQuestions } from './StarterQuestions'
+import { artifactsApi } from './artifactsApi'
+import { httpHref, refusalCopy, subjectTitle, targetFrom } from './artifactTarget'
+import { intentOf, type DiscussSearch } from './discussLink'
+import { agentStartMessage, chatErrorCopy } from './errorCopy'
 import { acceptBody, type ComposerSeed } from './nextActions'
 import { useAgentPick, type AgentPick } from './useAgentPick'
 import { chatApi, errorCode, errorStatus } from './api'
@@ -28,6 +38,11 @@ import { useChatSession } from './useChatSession'
 import { useComposerAttachments, type ComposerAttachments } from './useComposerAttachments'
 import { useComposerContext } from './useComposerContext'
 import { useComposerDraft } from './useComposerDraft'
+import { useArtifactDock } from './useArtifactDock'
+import { useDiscussPrefill } from './useDiscussPrefill'
+import { useDiscussStart } from './useDiscussStart'
+import { useDiscussSubject } from './useDiscussSubject'
+import { useSidePane } from './useSidePane'
 import { stackApi } from './stackApi'
 import { useMemoryChoice, type MemoryChoice } from './useMemoryChoice'
 import { useSlashCommands } from './useSlashCommands'
@@ -48,10 +63,13 @@ export interface ChatPageProps {
   brand: string
   viewer: { name: string | undefined; email: string | undefined }
   embeddedAgent: string | null
+  link: DiscussSearch
+  readerOrigin: string
   journeyMetrics: boolean
   userMemory: UserMemory | undefined
   mediaUpload: MediaUpload | undefined
   onCreated: (chatId: string) => void
+  onClearLink: () => void
   onNewChat: () => void
 }
 
@@ -63,10 +81,13 @@ export const ChatPage = ({
   brand,
   viewer,
   embeddedAgent,
+  link,
+  readerOrigin,
   journeyMetrics,
   userMemory,
   mediaUpload,
   onCreated,
+  onClearLink,
   onNewChat,
 }: ChatPageProps) => {
   const client = useMemo(() => chatApi(api), [api])
@@ -83,7 +104,9 @@ export const ChatPage = ({
   const seedRef = useRef<ComposerSeed | null>(null)
   const contextRestore = useRef(composerContext.restore)
   const [renaming, setRenaming] = useState(false)
-  const [filesOpen, setFilesOpen] = useState(false)
+  const sidePane = useSidePane()
+  const touched = useRef(0)
+  const artifactsClient = useMemo(() => artifactsApi(api), [api])
   const opened = useRef<string | null>(chatId)
   const createdHere = useRef<string | null>(null)
 
@@ -202,7 +225,6 @@ export const ChatPage = ({
   useEffect(() => {
     attachmentsRef.current = attachments
     agentPickRef.current = agentPick
-    contextRestore.current = composerContext.restore
   })
 
   const canArtifacts = useQuery({
@@ -255,6 +277,57 @@ export const ChatPage = ({
   const busy = chatId !== null && BUSY_PHASES.has(session.phase)
   const readOnly = session.state.readOnly || topicClosed
 
+  const dock = useArtifactDock({
+    api,
+    brand,
+    readerOrigin,
+    selection: composerContext.selection,
+    setSelection: composerContext.setSelection,
+  })
+  const discuss = useDiscussSubject({
+    chatId,
+    row,
+    readerOrigin,
+    dock,
+    sidePane,
+    artifacts: session.state.artifacts,
+    turnInFlight: session.state.turnInFlight,
+    clearSelection: () => composerContext.setSelection(null),
+  })
+  const starterQuestions = discuss.subject?.suggested_questions ?? []
+  const prefill = useDiscussPrefill({
+    chatId,
+    ready: !session.loading,
+    hasTurns,
+    turnInFlight: session.state.turnInFlight,
+    value: draft.value,
+    setValue: draft.setValue,
+    touched,
+    skipStarter: starterQuestions.length > 0,
+    focus: () => textareaRef.current?.focus(),
+  })
+  const intent = useMemo(() => intentOf(link), [link])
+  const start = useDiscussStart({
+    api,
+    client,
+    brand,
+    intent,
+    onOpen: onCreated,
+    onClearLink,
+    onNewChat,
+    pin: discuss.pin,
+    queue: prefill.queue,
+    generation: () => touched.current,
+  })
+
+  useEffect(() => {
+    contextRestore.current = (taken) =>
+      composerContext.restore({
+        ...taken,
+        selection: dock.canRestore(taken.selection) ? taken.selection : null,
+      })
+  })
+
   useIdlePrefetch({
     client,
     chatId,
@@ -290,6 +363,7 @@ export const ChatPage = ({
   }
 
   const setDraft = (value: string) => {
+    touched.current += 1
     if (!value.trim()) seedRef.current = null
     draft.setValue(value)
   }
@@ -297,6 +371,7 @@ export const ChatPage = ({
   const suggest = {
     disabled: readOnly || paused,
     onPick: (text: string, turnId: string | null) => {
+      touched.current += 1
       seedRef.current = { text, turnId }
       draft.setValue(text)
       textareaRef.current?.focus()
@@ -316,7 +391,7 @@ export const ChatPage = ({
   const agentId = row?.agent_id ?? railRow?.agent_id ?? topic.data?.agent_id ?? undefined
   const menu: OverflowMenuItem[] = chatId
     ? [
-        { label: 'Session files', onSelect: () => setFilesOpen(true), keepFocus: true },
+        { label: 'Session files', onSelect: () => sidePane.open('files'), keepFocus: true },
         {
           label: 'Copy transcript',
           onSelect: () => void copyTranscript(client, chatId, title, agent.label, newestFirst),
@@ -374,7 +449,16 @@ export const ChatPage = ({
       {session.loading ? (
         <StateView state="loading" message="Loading conversation…" />
       ) : (
-        <>
+        <ChatLayout
+          sideOpen={sidePane.isOpen('artifact')}
+          side={
+            <ArtifactDock
+              dock={dock}
+              open={sidePane.isOpen('artifact')}
+              onHide={discuss.hideDock}
+            />
+          }
+        >
           {chatId && (
             <div className="tw:px-4 tw:pt-4">
               <ThreadHeader
@@ -395,6 +479,75 @@ export const ChatPage = ({
                 snapshot={session.toolsNote}
                 isDefaultAgent={isDefault}
               />
+              {discuss.subject && (
+                <DiscussSubject
+                  title={subjectTitle(discuss.subject.title)}
+                  href={httpHref(discuss.subject.url)}
+                  version={discuss.shownVersion}
+                  foldLabel={prefill.foldLabel}
+                  onDock={discuss.dockAvailable && !discuss.paneOpen ? discuss.reopen : null}
+                  onNewConversation={
+                    discuss.discuss && discuss.subjectTarget
+                      ? () => start.newConversation(discuss.subjectTarget)
+                      : null
+                  }
+                  newBusy={start.starting}
+                />
+              )}
+              {prefill.actionNote && (
+                <ActionNote label={prefill.actionNote.label} agent={prefill.actionNote.agent} />
+              )}
+              {discuss.legacy && (
+                <LegacyCompanionNote
+                  brand={brand}
+                  busy={start.continuing}
+                  onContinue={() => start.continueLegacy(chatId)}
+                />
+              )}
+              {discuss.subject && starterQuestions.length > 0 && !hasTurns && (
+                <StarterQuestions
+                  questions={starterQuestions}
+                  onPick={(text) => {
+                    touched.current += 1
+                    seedRef.current = null
+                    draft.setValue(text)
+                    textareaRef.current?.focus()
+                  }}
+                />
+              )}
+              {session.state.artifacts.length > 0 && (
+                <ArtifactsStrip
+                  items={session.state.artifacts}
+                  dock={
+                    discuss.dockAvailable
+                      ? {
+                          can: (item) => targetFrom(item, readerOrigin) !== null,
+                          show: discuss.showBeside,
+                        }
+                      : null
+                  }
+                />
+              )}
+              {session.state.companionClosed !== null && (
+                <ChatNotice
+                  tone="error"
+                  action={
+                    discuss.discuss ? (
+                      <Button
+                        variant="secondary"
+                        size="small"
+                        onClick={() => start.closedRestart(discuss.subjectTarget)}
+                      >
+                        Start a new conversation
+                      </Button>
+                    ) : undefined
+                  }
+                >
+                  {discuss.discuss
+                    ? refusalCopy(session.state.companionClosed, discuss.subject?.title)
+                    : chatErrorCopy(brand, '', 'companion_access')}
+                </ChatNotice>
+              )}
               {paused && pickerAgent && (
                 <ChatNotice tone="warn">{pausedLine(pickerAgent)}</ChatNotice>
               )}
@@ -442,6 +595,7 @@ export const ChatPage = ({
             onAskAgain={askAgain}
             notes={{ client, chatId, agentId: agentId ?? null }}
             suggest={suggest}
+            artifactCards={{ artifacts: artifactsClient, origin: readerOrigin }}
             decisionHandlers={{
               brand,
               client,
@@ -524,8 +678,8 @@ export const ChatPage = ({
             <SessionFilesPanel
               client={client}
               chatId={chatId}
-              open={filesOpen}
-              onOpenChange={setFilesOpen}
+              open={sidePane.isOpen('files')}
+              onOpenChange={(next) => sidePane.set('files', next)}
             />
           )}
           {renaming && (
@@ -543,7 +697,7 @@ export const ChatPage = ({
               onClose={() => setRenaming(false)}
             />
           )}
-        </>
+        </ChatLayout>
       )}
     </div>
   )

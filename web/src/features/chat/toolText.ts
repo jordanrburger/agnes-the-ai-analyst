@@ -56,7 +56,7 @@ const parseJson = (text: string): JsonValue | undefined => {
   }
 }
 
-const unwrapped = (result: JsonValue): JsonValue => {
+export const unwrapped = (result: JsonValue): JsonValue => {
   const text = typeof result === 'string' ? result : envelopeText(result)
   return text === null ? result : (parseJson(text) ?? text)
 }

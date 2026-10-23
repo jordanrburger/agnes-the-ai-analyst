@@ -1,0 +1,74 @@
+export interface DiscussSearch {
+  artifact?: string
+  ask?: string
+  v?: string
+  comment?: string
+  action_preview?: string
+  action?: string
+  session?: string
+  agent?: string
+  q?: string
+}
+
+export type DiscussIntent =
+  | { kind: 'none' }
+  | { kind: 'conflict' }
+  | {
+      kind: 'artifact'
+      artifact: string
+      ask: boolean
+      version: number | null
+      comment: string | null
+    }
+  | { kind: 'action'; artifact: string; action: string; preview: string }
+
+const VERSION_MAX = 2_147_483_647
+const ACTION_CONFLICTS: readonly (keyof DiscussSearch)[] = [
+  'session',
+  'comment',
+  'ask',
+  'q',
+  'agent',
+]
+
+export const parseVersion = (raw: string | undefined): number | null => {
+  if (raw === undefined || !/^[1-9][0-9]{0,9}$/.test(raw)) return null
+  const n = Number(raw)
+  return n <= VERSION_MAX ? n : null
+}
+
+export const intentOf = (search: DiscussSearch): DiscussIntent => {
+  if (search.action_preview) {
+    const conflict =
+      !search.artifact ||
+      !search.action ||
+      ACTION_CONFLICTS.some((key) => search[key] !== undefined)
+    if (conflict) return { kind: 'conflict' }
+    return {
+      kind: 'action',
+      artifact: search.artifact ?? '',
+      action: search.action ?? '',
+      preview: search.action_preview,
+    }
+  }
+  if (search.artifact && !search.session) {
+    return {
+      kind: 'artifact',
+      artifact: search.artifact,
+      ask: search.ask === '1',
+      version: parseVersion(search.v),
+      comment: search.comment ?? null,
+    }
+  }
+  return { kind: 'none' }
+}
+
+export const linkParams: readonly (keyof DiscussSearch)[] = [
+  'artifact',
+  'ask',
+  'v',
+  'comment',
+  'action_preview',
+  'action',
+  'q',
+]

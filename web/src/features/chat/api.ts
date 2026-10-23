@@ -152,6 +152,39 @@ export const chatApi = (api: ApiClient) => {
           },
         }),
       ),
+    createDiscuss: (artifact: string, ask: boolean): Promise<CreatedSession> =>
+      call(
+        api.POST('/api/chat/sessions', {
+          body: {
+            surface: 'web',
+            memory_off: false,
+            profile: 'artifact-discuss',
+            profile_context: ask ? { artifact_id: artifact, ask: true } : { artifact_id: artifact },
+          },
+        }),
+      ),
+    createForAction: (
+      action_preview: components['schemas']['ActionPreviewRef'],
+    ): Promise<CreatedSession> =>
+      call(
+        api.POST('/api/chat/sessions', {
+          body: { surface: 'web', memory_off: false, action_preview },
+        }),
+      ),
+    discussSessions: async (artifact: string): Promise<SessionRow[]> => {
+      const body = await call(
+        api.GET('/api/chat/sessions', {
+          params: { query: { profile: 'artifact-discuss', subject: artifact } },
+        }),
+      )
+      return Array.isArray(body) ? body : body.sessions
+    },
+    openInFullChat: (chatId: string) =>
+      call(
+        api.POST('/api/chat/sessions/{chat_id}/open-in-full-chat', {
+          params: { path: path(chatId) },
+        }),
+      ),
     acceptNextAction: async (
       chatId: string,
       body: components['schemas']['NextActionAcceptBody'],

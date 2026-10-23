@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'r
 import type { ClientFrame, ServerFrame } from '../../api/chatFrames'
 import type { ApiClient } from '../../api/client'
 import { toast } from '../../patterns/toast'
+import { isSelectionRefusal, selectionRefusalCopy } from './artifactTarget'
 import { artifactLabel } from './artifactPick'
 import {
   composeText,
@@ -552,7 +553,10 @@ export const useChatSession = ({
       onOpenFailure: (error) => {
         if (handlers.current.handleAccess(error)) return
         const detail = errorMessage(error)
-        handlers.current.notice({ tone: 'warn', text: withDetail(RESTORE_COPY.resumeNote, detail) })
+        handlers.current.notice({
+          tone: 'warn',
+          text: withDetail(RESTORE_COPY.resumeNote, detail),
+        })
         setLine({ text: `Could not resume chat: ${detail}`, tone: 'error' })
       },
       onRefused: (error) => handlers.current.handleAccess(error),
@@ -590,7 +594,14 @@ export const useChatSession = ({
           const done = frame.client_msg_id
           updatePending(id, (list) => list.filter((s) => s.id !== done))
           if (frame.type === 'user_message_ack') submitExtras.current.delete(done)
-          else giveBack(done)
+          else {
+            giveBack(done)
+            const context = submitContext.current.get(done)
+            if (context?.selection && isSelectionRefusal(frame.reason)) {
+              live.current.onRestoreContext(context)
+              handlers.current.notice({ tone: 'warn', text: selectionRefusalCopy(frame.reason) })
+            }
+          }
         }
         break
       case 'error':

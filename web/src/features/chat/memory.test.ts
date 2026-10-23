@@ -23,7 +23,10 @@ describe('memoryHint', () => {
 
 describe('memoryState', () => {
   it('lets a new plain chat choose', () => {
-    expect(memoryState({ ...base, pendingOff: true })).toMatchObject({ canToggle: true, off: true })
+    expect(memoryState({ ...base, pendingOff: true })).toMatchObject({
+      canToggle: true,
+      off: true,
+    })
   })
 
   it('adopts the stored choice of a reopened chat without turns and locks the toggle', () => {
