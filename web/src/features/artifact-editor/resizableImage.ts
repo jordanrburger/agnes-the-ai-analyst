@@ -13,7 +13,7 @@ const IMAGE_STYLE = 'max-width:100%;height:auto;border-radius:var(--ds-radius-sm
 const INERT_IMAGE_STYLE =
   'display:inline-block;padding:.25rem .5rem;border-radius:var(--ds-radius-sm);background:var(--ds-surface-sunken);color:var(--ds-text-muted);font-size:.8125rem'
 const HANDLE_STYLE =
-  'position:absolute;right:-6px;bottom:-6px;width:14px;height:14px;padding:0;border:2px solid var(--ds-surface);border-radius:50%;background:var(--ds-primary);cursor:nwse-resize;touch-action:none;display:none'
+  'position:absolute;right:-6px;bottom:-6px;width:14px;height:14px;padding:0;border:2px solid var(--ds-surface);border-radius:var(--ds-radius-pill);background:var(--ds-state-selected-line);cursor:nwse-resize;touch-action:none;display:none'
 const SIZE_ATTR = /[)\]]\{width=([1-9][0-9]|100)%\}/
 const WIDTH_STYLE = /^([1-9][0-9]|100)%$/
 const LOOKALIKE = /^\{width=/
@@ -96,24 +96,43 @@ class ResizableImageView implements NodeView {
     handle.setAttribute('style', HANDLE_STYLE)
     handle.addEventListener('pointerdown', (event) => this.startDrag(event))
     handle.addEventListener('keydown', (event) => this.nudge(event))
+    handle.addEventListener('focus', () => {
+      if (handle.matches(':focus-visible')) {
+        handle.style.outline = 'var(--ds-focus-outline)'
+        handle.style.outlineOffset = 'var(--ds-focus-outline-offset)'
+        handle.style.boxShadow = 'var(--ds-focus-halo)'
+      }
+    })
+    handle.addEventListener('blur', () => {
+      handle.style.outline = ''
+      handle.style.outlineOffset = ''
+      handle.style.boxShadow = ''
+    })
     wrapper.append(handle)
     this.handle = handle
+  }
+
+  private renderedPercent(): number | null {
+    const column = this.dom.parentElement?.getBoundingClientRect().width ?? 0
+    if (column <= 0) return null
+    return clampWidth((this.dom.getBoundingClientRect().width / column) * 100)
   }
 
   private startDrag(event: PointerEvent) {
     const handle = this.handle
     const column = this.dom.parentElement?.getBoundingClientRect().width ?? 0
-    if (!handle || column <= 0) return
+    const start = validWidth(this.node.attrs.width) ?? this.renderedPercent()
+    if (!handle || column <= 0 || start === null) return
     event.preventDefault()
     event.stopPropagation()
-    const startX = event.clientX
-    const startWidth = this.dom.getBoundingClientRect().width
     const original = validWidth(this.node.attrs.width)
-    let current = original ?? MAX_IMAGE_WIDTH
+    const startX = event.clientX
+    const startPx = (start / 100) * column
+    let current = start
     this.dragging = true
     handle.setPointerCapture?.(event.pointerId)
     const move = (next: PointerEvent) => {
-      current = clampWidth(((startWidth + next.clientX - startX) / column) * 100)
+      current = clampWidth(((startPx + next.clientX - startX) / column) * 100)
       this.applyWidth(current)
     }
     const end = () => {
@@ -123,7 +142,7 @@ class ResizableImageView implements NodeView {
       handle.removeEventListener('pointercancel', end)
       const pos = this.getPos()
       if (pos === undefined) return
-      if (current === (original ?? MAX_IMAGE_WIDTH)) this.applyWidth(original)
+      if (current === start) this.applyWidth(original)
       else this.commit(pos, current)
     }
     handle.addEventListener('pointermove', move)
@@ -136,9 +155,10 @@ class ResizableImageView implements NodeView {
     if (!delta) return
     event.preventDefault()
     const pos = this.getPos()
-    if (pos === undefined) return
-    const next = clampWidth((validWidth(this.node.attrs.width) ?? MAX_IMAGE_WIDTH) + delta)
-    if (next !== (validWidth(this.node.attrs.width) ?? MAX_IMAGE_WIDTH)) this.commit(pos, next)
+    const base = validWidth(this.node.attrs.width) ?? this.renderedPercent()
+    if (pos === undefined || base === null) return
+    const next = clampWidth(base + delta)
+    if (next !== base) this.commit(pos, next)
   }
 
   update(node: PmNode): boolean {
@@ -152,7 +172,7 @@ class ResizableImageView implements NodeView {
   selectNode() {
     if (!this.isEditable()) return
     if (this.handle) this.handle.style.display = 'block'
-    this.dom.style.outline = '2px solid var(--ds-primary)'
+    this.dom.style.outline = 'var(--ds-focus-outline)'
   }
 
   deselectNode() {
