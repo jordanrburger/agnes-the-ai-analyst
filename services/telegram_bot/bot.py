@@ -1,8 +1,6 @@
 """
 Telegram Notification Bot - main entry point.
 
-Polls Telegram: handles /start commands, generates verification codes.
-
 Usage:
     python -m telegram_bot.bot
 """
@@ -373,7 +371,6 @@ async def run_polling_with_lease() -> None:
 
 
 async def main() -> None:
-    """Run bot polling."""
     if not config.TELEGRAM_BOT_TOKEN:
         logger.error("TELEGRAM_BOT_TOKEN is not set. Exiting.")
         sys.exit(1)
