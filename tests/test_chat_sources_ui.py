@@ -161,49 +161,6 @@ class TestEveryProvenanceBlockIsRemoved:
         assert "=== -1) break" in fn
 
 
-class TestAnUnsourcedFigureIsNotSilent:
-    """Devin Review on #1239: the chip row bailed on the case it exists for.
-
-    Staying silent when nothing is declared is right for a greeting — but the
-    server cannot tell a figure from a sentence, which is why the row was
-    silent for both. This runs after the body is in the DOM, so the client
-    can tell.
-    """
-
-    def test_the_bail_out_is_conditioned_on_there_being_no_figure(self):
-        js = _chat_js()
-        assert "_bubbleHasFigure(bubble)" in js
-        bail = [ln for ln in js.splitlines() if "!verdict.declared && claims.length === 0" in ln]
-        assert bail, "the bail-out moved — re-point this guard"
-        assert all("_bubbleHasFigure" in ln for ln in bail), (
-            "an answer that rendered a figure with no declared source is shown as an ordinary answer"
-        )
-
-    def test_chrome_does_not_count_as_a_figure(self):
-        """Every code block gets a copy BUTTON with an icon in it. A bare
-        `svg, img` query matched that, so a plain answer containing a snippet
-        — a greeting included — grew a "none declared" row. (Devin Review.)"""
-        js = _chat_js()
-        fn = js[js.index("function _bubbleHasFigure") : js.index("function renderSourcesChips")]
-        assert ".msg-body" in fn, "the query must be scoped to the rendered answer"
-        assert 'closest("button' in fn, "an icon inside a control still counts as a figure"
-
-    def test_the_figure_check_covers_both_mermaid_forms(self):
-        """Mermaid rendering is async — at chip time it may still be its <pre>.
-
-        Both names matter and NEITHER is `mermaid`: the sanitized fence is
-        `<pre><code class="language-mermaid">` and the rendered figure is
-        `.msg-mermaid`. The check used to name `pre.mermaid` / `.mermaid`,
-        which match neither, so the pre-render form this test exists to cover
-        was never actually covered — a diagram-only answer read as having no
-        figure at all."""
-        js = _chat_js()
-        fn = js[js.index("function _bubbleHasFigure") : js.index("function renderSourcesChips")]
-        for sel in ("table", "svg", "code.language-mermaid", ".msg-mermaid"):
-            assert sel in fn, f"figure check misses {sel}"
-        assert "pre.mermaid" not in fn, "a selector that matches nothing is not coverage"
-
-
 # ── the chip is the link ───────────────────────────────────────────────────
 # Checking a number means opening the thing it came from, and the chip that
 # names that thing rendered as a dead label — the answer's most obvious next
@@ -331,6 +288,7 @@ const document = {
 // shared helpers, which live outside the slice this harness evals. Stubbed to
 // the shape the renderer uses: an icon element, and the [meta, button] pair.
 function iconEl(name) { const i = new El("svg"); i.className = "icon-" + name; return i; }
+const _lookNext = () => true;
 // The citation panel lives in its own module (chat_citation_panel.js) and is
 // imported, so the slice this harness evals does not carry it. Stubbed to the
 // shape renderSourcesChips uses: the kind set it asks, and an opener that
@@ -348,7 +306,7 @@ function _expandInPlace({ paint, expandLabel }) {
 """
 
 
-def _render(verdict: dict) -> list[dict]:
+def _render(verdict: dict, figures: list[dict] | None = None) -> list[dict]:
     """Run renderSourcesChips over a fake bubble; return the rows it appended."""
     node = shutil.which("node")
     if not node:
@@ -360,6 +318,15 @@ def _render(verdict: dict) -> list[dict]:
         + fn
         + f"""
 const bubble = new El("div");
+const figures = {json.dumps(figures or [])};
+const answerBody = new El("div");
+answerBody.querySelectorAll = (selector) => figures
+  .filter((f) => selector.split(",").some((part) => {{
+    const [tag, cls] = part.trim().split(".");
+    return (!tag || tag === f.tag) && (!cls || (f.cls || "").split(" ").includes(cls));
+  }}))
+  .map((f) => ({{ closest: () => (f.inside_control ? {{}} : null) }}));
+bubble.querySelector = (selector) => (selector === ".msg-body" ? answerBody : null);
 renderSourcesChips(bubble, {json.dumps(verdict)});
 process.stdout.write(JSON.stringify(bubble.children.map((c) => c.toJSON())));
 """
@@ -411,8 +378,9 @@ _ASSUMPTION = {
     ],
 )
 def test_every_origin_in_the_vocabulary_has_reader_facing_copy(origin, label):
-    (row,) = _render({"declared": True, "claims": [{**_ASSUMPTION, "origin": origin}]})
-    (chip,) = _chips(row)
+    row, panel = _render({"declared": True, "claims": [{**_ASSUMPTION, "origin": origin}]})
+    assert not _chips(row)
+    (chip,) = _chips(panel)
     badge = next(c for c in chip["children"] if "msg-source-origin" in c["cls"])
     assert badge["text"] == label
     assert f"is-origin-{origin}" in badge["cls"]
@@ -804,5 +772,29 @@ def test_the_strip_says_which_window_it_covers():
 
 def test_a_text_answer_with_no_source_shows_no_sources_row():
     rows = _render({"declared": True, "claims": [_ASSUMPTION]})
-    assert [r["cls"] for r in rows] == ["msg-sources is-assumptions is-collapsed"]
+    assert [r["cls"] for r in rows] == ["msg-sources", "msg-assumptions-list"]
+    assert not _find(rows[0], "msg-sources-label")
+    (toggle,) = _find(rows[0], "msg-assumptions-toggle")
+    assert "msg-foot-toggle " in toggle["cls"]
+    assert toggle["attrs"]["aria-expanded"] == "false"
+    assert toggle["attrs"]["aria-controls"].startswith("msg-assumptions-")
+    assert rows[1]["hidden"] is True
     assert not _find({"children": rows}, "is-none")
+
+
+def test_a_figure_with_nothing_cited_says_none_declared():
+    (row,) = _render({"declared": False, "claims": []}, figures=[{"tag": "table"}])
+    assert _find(row, "msg-sources-label")
+    (chip,) = _chips(row)
+    assert "is-none" in chip["cls"]
+    assert chip["text"] == "none declared"
+
+
+def test_an_icon_inside_a_control_is_not_a_figure():
+    assert _render({"declared": False, "claims": []}, figures=[{"tag": "svg", "inside_control": True}]) == []
+
+
+def test_a_diagram_counts_as_a_figure_before_and_after_it_renders():
+    for figure in ({"tag": "code", "cls": "language-mermaid"}, {"tag": "div", "cls": "msg-mermaid"}):
+        (row,) = _render({"declared": False, "claims": []}, figures=[figure])
+        assert [c["text"] for c in _chips(row)] == ["none declared"]
