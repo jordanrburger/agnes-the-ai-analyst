@@ -14,11 +14,14 @@ import {
   type FacetSelection,
 } from '../../patterns'
 import type { IndexAsk } from '../../patterns/AskSearch'
+import { useLookNext } from '../../patterns/look'
 import { chatsApi } from '../../features/chats/api'
 import {
   chatAskSearch,
   chatAskVocabulary,
   chatFacets,
+  classicChatFacets,
+  CLASSIC_VIEWS,
   chatGroups,
   chatSearchText,
   inView,
@@ -73,6 +76,9 @@ const QUERY_KEY = ['chats', 'overview'] as const
 
 const SUBJECT = 'Every conversation with your agents.'
 
+const CLASSIC_SUBJECT =
+  'Every conversation you have had with your agents. Search it, pin what you keep coming back to, archive what you are done with.'
+
 const LAYOUT_KEY = 'agnes.chats.layout'
 const LAYOUTS: readonly DisplayLayout[] = ['list', 'table']
 
@@ -108,7 +114,9 @@ function ChatsRoute() {
   const [renameValue, setRenameValue] = useState('')
   const [deleting, setDeleting] = useState<ChatRow[]>([])
   const [busy, setBusy] = useState(false)
-  const [layout, setLayout] = useState<DisplayLayout>(readLayout)
+  const [storedLayout, setLayout] = useState<DisplayLayout>(readLayout)
+  const lookNext = useLookNext()
+  const layout: DisplayLayout = lookNext ? storedLayout : 'table'
 
   const overview = useQuery({ queryKey: QUERY_KEY, queryFn: client.overview })
 
@@ -138,7 +146,7 @@ function ChatsRoute() {
     () => new Date(overview.dataUpdatedAt || Date.now()),
     [overview.dataUpdatedAt],
   )
-  const facets = chatFacets(list, now, facetSelection)
+  const facets = lookNext ? chatFacets(list, now, facetSelection) : classicChatFacets(list)
   const ask: IndexAsk = {
     vocabulary: chatAskVocabulary(list),
     apply: (intent) => {
@@ -153,7 +161,7 @@ function ChatsRoute() {
   const chosen = found(rows).filter((r) => selected.has(r.id))
   const elsewhere =
     view === 'all' || term.trim() === '' ? 0 : found(all).length - found(rows).length
-  const shownViews = VIEWS.filter(
+  const shownViews = (lookNext ? VIEWS : CLASSIC_VIEWS).filter(
     (v) => (v.id !== 'pinned' && v.id !== 'shared') || counts[v.id] > 0 || v.id === view,
   )
 
@@ -234,7 +242,8 @@ function ChatsRoute() {
   }
 
   const ordering = search.sort ?? 'recent'
-  const showAgent = (list?.agent_options.length ?? 0) > 1
+  const manyAgents = (list?.agent_options.length ?? 0) > 1
+  const showAgent = !lookNext || manyAgents
   const selection = {
     selected,
     onChange: setSelected,
@@ -255,7 +264,11 @@ function ChatsRoute() {
         : (VIEWS.find((v) => v.id === view)?.empty ?? ''),
     nothingFoundExtra:
       elsewhere > 0 ? (
-        <SearchAllButton count={elsewhere} onClick={() => setSearch({ view: 'all' })} />
+        <SearchAllButton
+          count={elsewhere}
+          quiet={lookNext}
+          onClick={() => setSearch({ view: 'all' })}
+        />
       ) : undefined,
     failed: overview.error ? 'Failed to load: ' + overview.error.message : undefined,
   }
@@ -268,7 +281,7 @@ function ChatsRoute() {
 
   return (
     <IndexPage
-      header={{ title: 'Chats', subtitle: SUBJECT }}
+      header={{ title: 'Chats', subtitle: lookNext ? SUBJECT : CLASSIC_SUBJECT }}
       views={
         <ViewTabs
           views={shownViews.map((v) => ({
@@ -284,10 +297,12 @@ function ChatsRoute() {
           }}
         />
       }
-      ask={ask}
+      ask={lookNext ? ask : undefined}
       search={{
         label: 'Search chats',
-        placeholder: 'Ask or search, e.g. pinned chats with the catalog guide this week',
+        placeholder: lookNext
+          ? 'Ask or search, e.g. pinned chats with the catalog guide this week'
+          : 'Search chats',
         value: term,
         onChange: (q) => setSearch({ q }),
         searchText: chatSearchText,
@@ -309,16 +324,18 @@ function ChatsRoute() {
           : undefined
       }
       display={{
-        layout: {
-          value: layout,
-          options: LAYOUTS,
-          onChange: (next) => {
-            setLayout(next)
-            writeLayout(next)
-          },
-        },
+        layout: lookNext
+          ? {
+              value: layout,
+              options: LAYOUTS,
+              onChange: (next) => {
+                setLayout(next)
+                writeLayout(next)
+              },
+            }
+          : undefined,
         ordering: {
-          items: showAgent ? ORDERINGS : ORDERINGS.filter((o) => o.id !== 'agent'),
+          items: manyAgents ? ORDERINGS : ORDERINGS.filter((o) => o.id !== 'agent'),
           value: ordering,
           onChange: (sort) => setSearch({ sort }),
         },

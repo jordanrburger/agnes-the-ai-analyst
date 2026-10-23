@@ -101,8 +101,13 @@
     };
   }
 
+  function lookNext() {
+    return typeof document !== "undefined" && document.documentElement.dataset.look === "next";
+  }
+
   function pageRow(p) {
-    return { key: "page:" + p.href, icon: "page", title: p.label, sub: p.sub || "", where: p.where === "Page" ? "Go to" : p.where, href: p.href };
+    const where = p.where === "Page" && lookNext() ? "Go to" : p.where;
+    return { key: "page:" + p.href, icon: "page", title: p.label, sub: p.sub || "", where: where, href: p.href };
   }
 
   const SECTION_KEYWORDS = {
@@ -220,7 +225,7 @@
         .map(pageRow),
       query
     ).slice(0, 6);
-    if (pageHits.length) groups.push({ label: "Places", rows: pageHits });
+    if (pageHits.length) groups.push({ label: lookNext() ? "Places" : "Pages", rows: pageHits });
     const chatHits = titleFirst(chats.filter((s) => matches(s.title, terms)).map(chatRow), query).slice(0, 5);
     if (chatHits.length) groups.push({ label: "Chats", rows: chatHits, tagless: true });
     const agentHits = titleFirst(

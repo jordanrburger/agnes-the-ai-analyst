@@ -953,7 +953,15 @@ def delete_table(app_id: str, table: str, *, actor_id: str) -> dict:
     return {**counts, "rebuild": rebuild}
 
 
-def apply_tables_file(app_row: dict, repo_slug: str, ref: str, actor_id: str, *, limits: TableLimits) -> dict:
+def apply_tables_file(
+    app_row: dict,
+    repo_slug: str,
+    ref: str,
+    actor_id: str,
+    *,
+    limits: TableLimits,
+    may_change_data_packages: bool = True,
+) -> dict:
     """Apply an `agnes-config/tables.json` blob at deploy time (deploy hook).
 
     Soft-fail throughout — a malformed file or a bad individual table entry
@@ -1086,6 +1094,13 @@ def apply_tables_file(app_row: dict, repo_slug: str, ref: str, actor_id: str, *,
     # loop so a table-level Postgres refusal above (which would already have
     # returned) never leaves this half-applied. `None` means the file simply
     # didn't mention the key — leave whatever was recorded before untouched.
+    data_packages_refused = False
+    if data_package_ids is not None and not may_change_data_packages:
+        from src.data_apps.packages import declared_package_ids_of
+
+        if sorted(data_package_ids) != sorted(declared_package_ids_of(app_row)):
+            data_package_ids = None
+            data_packages_refused = True
     if data_package_ids is not None:
         try:
             data_apps_repo().set_data_package_ids(app_row["slug"], data_package_ids)
@@ -1163,7 +1178,7 @@ def apply_tables_file(app_row: dict, repo_slug: str, ref: str, actor_id: str, *,
             "data_package_ids_applied": data_package_ids is not None,
         },
     )
-    return {
+    result = {
         "status": "applied",
         "created": created,
         "columns_added": columns_added,
@@ -1172,6 +1187,9 @@ def apply_tables_file(app_row: dict, repo_slug: str, ref: str, actor_id: str, *,
         "metadata_updated": metadata_updated,
         "unchanged": unchanged,
     }
+    if data_packages_refused:
+        result["data_packages_refused"] = "collaborator_cannot_change_data_packages"
+    return result
 
 
 def purge_all_for_app(app_row: dict, actor_id: str, *, limits: TableLimits) -> list[str]:

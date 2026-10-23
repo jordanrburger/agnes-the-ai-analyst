@@ -64,11 +64,6 @@ function AccessResourcesRoute() {
   const client = useMemo(() => accessApi(api), [api])
   const queryClient = useQueryClient()
   const overview = useQuery({ queryKey: OVERVIEW_KEY, queryFn: client.overview })
-  const people = useQuery({
-    queryKey: ['admin-access-people'],
-    queryFn: client.peopleNames,
-    staleTime: 5 * 60_000,
-  })
   const navigate = Route.useNavigate()
   const search = Route.useSearch()
   const setSearch = (next: ResourcesSearch) =>
@@ -81,20 +76,34 @@ function AccessResourcesRoute() {
     queryFn: () => client.searchResources('corpus_file', term),
     enabled: searchesFiles && term.length >= 2 && term.length <= 200,
   })
+  const baseSections = useMemo(
+    () => (overview.data ? buildSections(overview.data) : []),
+    [overview.data],
+  )
+  const owners = useMemo(
+    () =>
+      [
+        ...new Set(
+          baseSections.flatMap((s) => s.rows.map((r) => r.owner.toLowerCase()).filter(Boolean)),
+        ),
+      ].sort(),
+    [baseSections],
+  )
+  const people = useQuery({
+    queryKey: ['admin-access-people', owners],
+    queryFn: () => client.peopleNames(owners),
+    enabled: owners.length > 0,
+    staleTime: 5 * 60_000,
+  })
   const sections = useMemo(
     () =>
       overview.data
         ? withOwnerNames(
-            withFoundItems(
-              overview.data,
-              buildSections(overview.data),
-              'corpus_file',
-              files.data ?? [],
-            ),
+            withFoundItems(overview.data, baseSections, 'corpus_file', files.data ?? []),
             people.data,
           )
         : [],
-    [overview.data, files.data, people.data],
+    [overview.data, baseSections, files.data, people.data],
   )
   const facets = useMemo(() => resourceFacets(sections), [sections])
   const selected = findRow(sections, search.resource)

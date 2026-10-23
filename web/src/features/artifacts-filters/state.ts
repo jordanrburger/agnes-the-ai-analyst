@@ -68,8 +68,12 @@ export const PLACE_DESCRIPTIONS: Record<Place, string> = {
   watching: 'Artifacts you hear about when they get a new version or a comment.',
   trash: 'Artifacts moved to trash. Restoring one brings it back as a draft.',
   instance: 'Every artifact on this instance, private ones included. Only admins see this.',
-  systems: 'How artifacts look and read: design systems, document types and writing styles.',
+  systems:
+    'How artifacts look and read: design systems give colours, type and components; document types give the outline; writing styles shape the sentences.',
 }
+
+export const SYSTEMS_SHORT_DESCRIPTION =
+  'How artifacts look and read: design systems, document types and writing styles.'
 
 export const SORT_LABELS: Record<Sort, string> = {
   updated: 'Last edited',

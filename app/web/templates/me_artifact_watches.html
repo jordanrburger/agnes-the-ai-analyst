@@ -11,25 +11,48 @@
 
 {% block title %}My watches — {{ instance_brand or 'Agnes' }}{% endblock %}
 
+{% if not look_next() %}{% set page_hero_eyebrow = "Settings" %}{% endif %}
 {% set page_hero_title = "My watches" %}
 {% set page_hero_subtitle = "Artifacts you watch, and where their changes reach you. One channel can carry many artifacts — changes arrive bundled." %}
 {% set page_hero_plain = True %}
 
 {% block head_extra %}
-<link rel="stylesheet" href="{{ static_url('css/admin_page.css') }}">
+{% if look_next() %}<link rel="stylesheet" href="{{ static_url('css/admin_page.css') }}">{% endif %}
 <link rel="stylesheet" href="{{ static_url('css/filter_toolbar.css') }}">
 <link rel="stylesheet" href="{{ static_url('css/drawer.css') }}">
 <link rel="stylesheet" href="{{ static_url('css/artifact_watch.css') }}">
 {% endblock %}
 
 {% block page_prehead %}
-{% if request.query_params.get('from') == 'artifacts' %}
+{% if not look_next() %}
+<a class="aw-back" href="/settings/notifications"><span aria-hidden="true">&larr;</span> Back to Settings</a>
+{% elif request.query_params.get('from') == 'artifacts' %}
 <a class="apg-back" href="/artifacts"><span aria-hidden="true">&larr;</span> Artifacts</a>
 {% else %}
 <a class="apg-back" href="/settings/notifications"><span aria-hidden="true">&larr;</span> Notifications</a>
 {% endif %}
 {% endblock %}
 {% block page %}
+{% if not look_next() %}
+<div id="aw-page">
+  <section class="aw-section">
+    <h2>Channels</h2>
+    <p class="aw-intro">Your <strong>default</strong> channel is the one <strong>Watch</strong> on the artifacts list uses.</p>
+    <ul class="aw-list" data-aw-channels><li class="aw-note">Loading…</li></ul>
+  </section>
+  <section class="aw-section">
+    <h2>Watched artifacts</h2>
+    <ul class="aw-list" data-aw-watches><li class="aw-note">Loading…</li></ul>
+  </section>
+  <section class="aw-section">
+    <h2>New channel</h2>
+    <p class="aw-intro">Example: one agent for every policy you follow, delivered to Telegram as an hourly
+      summary.</p>
+    {% set aw_mode = 'channel' %}
+    {% include "_artifact_watch_form.html" %}
+  </section>
+</div>
+{% else %}
 <div id="aw-page" class="aw-page">
   <section class="aw-card" aria-labelledby="aw-channels-h">
     <header class="aw-card__head"><h2 id="aw-channels-h">Channels</h2></header>
@@ -54,6 +77,7 @@
     </div>
   </section>
 </div>
+{% endif %}
 {% include "_webhook_guide.html" %}
 {% endblock %}
 

@@ -62,7 +62,10 @@ beforeEach(() => {
     return path === '/api/chat/overview' ? json(OVERVIEW) : json({})
   })
 })
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  vi.unstubAllGlobals()
+  delete document.documentElement.dataset.look
+})
 
 function mount() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -87,23 +90,34 @@ function mount() {
 }
 
 describe('/chats views', () => {
-  it('lists All first and opens on Active without a view in the address', async () => {
-    mount()
-    await screen.findByText('Glossary for churn', undefined, { timeout: 10_000 })
-    const nav = screen.getByRole('navigation', { name: 'Views' })
-    const tabs = within(nav).getAllByRole('link')
-    expect(tabs.map((t) => t.textContent?.replace(/\d+$/, '').trim())).toEqual([
-      'All',
-      'Active',
-      'Archived',
-      'Pinned',
-    ])
-    expect(within(nav).getByRole('link', { current: 'page' }).textContent).toMatch(/^Active/)
-  }, 20_000)
+  it.each([
+    ['next', ['All', 'Active', 'Archived', 'Pinned']],
+    ['classic', ['Active', 'Pinned', 'Archived', 'All']],
+  ])(
+    'on the %s look orders the tabs and opens on Active',
+    async (look, order) => {
+      if (look === 'next') document.documentElement.dataset.look = 'next'
+      mount()
+      await screen.findByText('Glossary for churn', undefined, { timeout: 10_000 })
+      const nav = screen.getByRole('navigation', { name: 'Views' })
+      const tabs = within(nav).getAllByRole('link')
+      expect(tabs.map((t) => t.textContent?.replace(/\d+$/, '').trim())).toEqual(order)
+      expect(within(nav).getByRole('link', { current: 'page' }).textContent).toMatch(/^Active/)
+      expect(
+        screen.getByRole('searchbox', { name: 'Search chats' }).getAttribute('placeholder'),
+      ).toBe(
+        look === 'next'
+          ? 'Ask or search, e.g. pinned chats with the catalog guide this week'
+          : 'Search chats',
+      )
+    },
+    20_000,
+  )
 })
 
 describe('/chats ask', () => {
   it('applies the view, agent and activity a sentence asks for on Enter', async () => {
+    document.documentElement.dataset.look = 'next'
     const router = mount()
     await screen.findByText('Glossary for churn', undefined, { timeout: 10_000 })
     const field = screen.getByRole('searchbox', { name: 'Search chats' })

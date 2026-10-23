@@ -56,6 +56,7 @@ export function rowFacets(
   place: Place,
   tagMatch?: TagMatch,
   now = new Date(),
+  readable = false,
 ): RowFacet[] {
   const facets: RowFacet[] = [
     {
@@ -105,7 +106,7 @@ export function rowFacets(
     {
       key: 'owner',
       label: 'Owner',
-      values: (row) => [ownerName(row, me)],
+      values: (row) => [ownerName(row, me, readable)],
       order: [YOU],
     },
     {

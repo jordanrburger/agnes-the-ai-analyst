@@ -9,7 +9,7 @@ import {
   type IndexOrdering,
 } from '../../patterns'
 import type { AskIntent, AskVocabulary } from '../../patterns/askQuery'
-import type { ChatRow, ChatsList, ChatView } from './types'
+import type { ChatFacetOption, ChatRow, ChatsList, ChatView } from './types'
 
 export const VIEWS: { id: ChatView; label: string; empty: string }[] = [
   { id: 'all', label: 'All', empty: 'No conversations yet.' },
@@ -18,6 +18,10 @@ export const VIEWS: { id: ChatView; label: string; empty: string }[] = [
   { id: 'pinned', label: 'Pinned', empty: 'Nothing pinned. Pin a chat you keep coming back to.' },
   { id: 'shared', label: 'Shared', empty: 'No shared conversations.' },
 ]
+
+const CLASSIC_ORDER: readonly ChatView[] = ['active', 'pinned', 'shared', 'archived', 'all']
+
+export const CLASSIC_VIEWS = CLASSIC_ORDER.map((id) => VIEWS.find((v) => v.id === id)!)
 
 export function inView(row: ChatRow, view: ChatView): boolean {
   switch (view) {
@@ -74,6 +78,33 @@ function activeFacet(now: Date): Facet<ChatRow> {
     options: labels,
     order: labels,
   }
+}
+
+function classicOptionFacet(
+  key: 'agent' | 'surface',
+  label: string,
+  options: ChatFacetOption[],
+  value: (row: ChatRow) => string,
+): Facet<ChatRow> {
+  const labels = new Map(options.map((o) => [o.key, o.label]))
+  const shown = options.map((o) => o.label)
+  return {
+    key,
+    label,
+    values: (row) => [labels.get(value(row)) ?? value(row)],
+    options: shown,
+    order: shown,
+  }
+}
+
+export function classicChatFacets(list: ChatsList | undefined): Facet<ChatRow>[] {
+  if (!list) return []
+  const facets: Facet<ChatRow>[] = []
+  if (list.agent_options.length > 1)
+    facets.push(classicOptionFacet('agent', 'Agent', list.agent_options, (r) => r.agent_key))
+  if (list.surface_options.length > 1)
+    facets.push(classicOptionFacet('surface', 'Source', list.surface_options, (r) => r.surface))
+  return facets
 }
 
 export function chatFacets(
