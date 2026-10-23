@@ -94,6 +94,20 @@
     return fallback + " (HTTP " + res.status + ")";
   }
   async function errorOf(res, fallback) { return errorText(await errorBody(res), res, fallback); }
+  function readAuthHeader(scope) {
+    var nameInput = scope ? scope.querySelector("[data-aw-header-name]") : null;
+    var valueInput = scope ? scope.querySelector("[data-aw-header-value]") : null;
+    if (!nameInput || !valueInput) return null;
+    var name = nameInput.value.trim();
+    var value = valueInput.value;
+    if (!name && !value.trim()) return null;
+    if (!name || !value.trim()) throw new Error("Fill in both the auth header name and its value, or leave both empty.");
+    return { name: name, value: value };
+  }
+  function clearAuthHeader(scope) {
+    if (!scope) return;
+    scope.querySelectorAll("[data-aw-header-name], [data-aw-header-value]").forEach(function (i) { i.value = ""; });
+  }
   function showErr(node, msg) { if (node) { node.textContent = msg; node.hidden = !msg; } }
   function confirmed(opts) { return window.confirmModal ? window.confirmModal(opts) : Promise.resolve(true); }
 
@@ -365,6 +379,8 @@
       if (k === "url") {
         payload.url = q("#aw-url").value.trim();
         if (!payload.url) throw new Error("Enter the receiver's URL.");
+        var header = readAuthHeader(urlFields);
+        if (header) payload.auth_header = header;
       } else {
         payload.agent = agentSel.value;
         payload.instruction = q("#aw-instruction").value.trim();
@@ -376,6 +392,7 @@
       var res = await api("POST", CHANNELS, payload);
       if (!res.ok) throw new Error(await errorOf(res, "Could not set it up"));
       var channel = await res.json();
+      clearAuthHeader(urlFields);
       if (channel.secret) await showSecret(channel.secret, "Channel created");
       return channel;
     }
@@ -575,7 +592,7 @@
       }
       function syncTarget() {
         urlBox.hidden = target() !== "url";
-        agentBox.hidden = target() !== "agent";
+        if (agentBox) agentBox.hidden = target() !== "agent";
       }
       formBox.querySelectorAll("input[name=pd-webhook-target]").forEach(function (r) { r.addEventListener("change", syncTarget); });
       syncTarget();
@@ -590,11 +607,15 @@
           if (target() === "url") {
             var url = urlInput.value.trim();
             if (!url) throw new Error("Enter the receiver's URL.");
-            var res = await api("POST", hooksUrl, { url: url, events: events });
+            var payload = { url: url, events: events };
+            var header = readAuthHeader(urlBox);
+            if (header) payload.auth_header = header;
+            var res = await api("POST", hooksUrl, payload);
             if (!res.ok) throw new Error(await errorOf(res, "Could not create the webhook"));
             var webhook = await res.json();
             await showSecret(webhook.secret, "Webhook created");
             urlInput.value = "";
+            clearAuthHeader(urlBox);
           } else {
             var channelId = await form.resolveChannel();
             /* A watch carries versions and comments; reads and expiry reach URL webhooks only. */
@@ -680,7 +701,10 @@
       btn.disabled = true;
       out.textContent = "Sending a test delivery…";
       try {
-        var res = await api("POST", btn.getAttribute("data-test-url"), { url: url });
+        var testBody = { url: url };
+        var testHeader = readAuthHeader(input.closest("[data-aw-target-url]"));
+        if (testHeader) testBody.auth_header = testHeader;
+        var res = await api("POST", btn.getAttribute("data-test-url"), testBody);
         if (!res.ok) throw new Error(await errorOf(res, "Could not send the test"));
         var r = await res.json();
         out.classList.add(r.ok ? "is-ok" : "is-failed");

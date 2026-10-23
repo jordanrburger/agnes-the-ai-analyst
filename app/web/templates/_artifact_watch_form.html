@@ -80,6 +80,8 @@
 
     <div class="aw-url aw-grid" data-aw-url-fields hidden>
       {{ ds.drawer_field(id='aw-url', label='Receiver URL', placeholder='https://example.com/hooks/agnes', klass='aw-full') }}
+      {% set aw_hdr_prefix = 'aw' %}
+      {% include "_aw_auth_header_fields.html" %}
     </div>
 
     <div class="aw-grid">
