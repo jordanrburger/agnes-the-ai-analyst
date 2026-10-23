@@ -100,14 +100,18 @@ export function contentKey(editor: Editor): string {
   return meaningKey(editor)
 }
 
-export function serializeBody(editor: Editor): string {
+export function serializeContent(editor: Editor, content: JSONContent): string {
   const manager = editor.markdown
   if (!manager) throw new Error('The Markdown extension is not loaded')
   const markdown = restoreSizeLookalikes(
-    manager.serialize(protectSizeLookalikes(withoutEmptyParagraphs(editor.getJSON()))),
+    manager.serialize(protectSizeLookalikes(withoutEmptyParagraphs(content))),
   )
   const trimmed = tidyProse(collapseBlankRuns(markdown.replace(/^\n+/, '').replace(/\s+$/, '')))
   return trimmed ? `${trimmed}\n` : ''
+}
+
+export function serializeBody(editor: Editor): string {
+  return serializeContent(editor, editor.getJSON())
 }
 
 export function composeMarkdown(frontMatter: string, editor: Editor): string {

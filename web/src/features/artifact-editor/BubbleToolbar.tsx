@@ -30,7 +30,15 @@ function Mark({
   )
 }
 
-export function BubbleToolbar({ editor, onLink }: { editor: Editor; onLink: () => void }) {
+export function BubbleToolbar({
+  editor,
+  onLink,
+  extra,
+}: {
+  editor: Editor
+  onLink: () => void
+  extra?: ReactNode
+}) {
   const on = useEditorState({
     editor,
     selector: ({ editor: current }) => ({
@@ -96,6 +104,7 @@ export function BubbleToolbar({ editor, onLink }: { editor: Editor; onLink: () =
         <Mark label="Link" active={on.link} onClick={onLink}>
           <LinkIcon aria-hidden size={16} />
         </Mark>
+        {extra}
       </div>
     </BubbleMenu>
   )

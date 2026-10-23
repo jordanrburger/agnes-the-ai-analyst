@@ -141,34 +141,207 @@ function understood(frontMatter: string): boolean {
   return rest ? flowPairs(rest) !== null : blockOf(found.lines, at) !== null
 }
 
-export function withMode(frontMatter: string, mode: EditorMode): string | null {
+export type AgnesValue = string | Record<string, string> | null
+
+const ENTRY_KEY = /^[A-Za-z][A-Za-z0-9_-]*$/
+const PLAIN_SCALAR = /^[A-Za-z0-9_][A-Za-z0-9 _.-]*$/
+const RESERVED_SCALAR = /^(?:true|false|null|yes|no|on|off|~|[-+]?[0-9.]+)$/i
+
+function scalarText(value: string): string {
+  return PLAIN_SCALAR.test(value) && !value.endsWith(' ') && !RESERVED_SCALAR.test(value)
+    ? value
+    : JSON.stringify(value)
+}
+
+function validValue(value: AgnesValue): boolean {
+  if (value === null) return true
+  if (typeof value === 'string') return !/[\r\n]/.test(value)
+  return Object.entries(value).every(([name, text]) => ENTRY_KEY.test(name) && !/[\r\n]/.test(text))
+}
+
+function flowEntry(key: string, value: Exclude<AgnesValue, null>): string {
+  if (typeof value === 'string') return `${key}: ${scalarText(value)}`
+  const inner = Object.entries(value).map(([name, text]) => `${name}: ${scalarText(text)}`)
+  return `${key}: {${inner.join(', ')}}`
+}
+
+function blockEntry(key: string, value: Exclude<AgnesValue, null>, indent: string): string[] {
+  if (typeof value === 'string') return [`${indent}${key}: ${scalarText(value)}`]
+  const entries = Object.entries(value)
+  if (entries.length === 0) return [`${indent}${key}: {}`]
+  return [
+    `${indent}${key}:`,
+    ...entries.map(([name, text]) => `${indent}${indent}${name}: ${scalarText(text)}`),
+  ]
+}
+
+function sameValue(a: AgnesValue, b: AgnesValue): boolean {
+  if (a === null || b === null) return a === b
+  if (typeof a === 'string' || typeof b === 'string') return a === b
+  const left = Object.entries(a).sort(([x], [y]) => x.localeCompare(y))
+  const right = Object.entries(b).sort(([x], [y]) => x.localeCompare(y))
+  return JSON.stringify(left) === JSON.stringify(right)
+}
+
+function keyMatches(line: string, key: string): boolean {
+  const colon = line.indexOf(':')
+  return colon > 0 && unquote(line.slice(0, colon).trim()) === key
+}
+
+function leadOf(line: string): number {
+  return (/^[ \t]*/.exec(line)?.[0] ?? '').length
+}
+
+function isBlank(line: string): boolean {
+  return line.trim() === '' || line.trim().startsWith('#')
+}
+
+interface EntryRange {
+  start: number
+  end: number
+}
+
+function rangeOf(lines: string[], at: number, indent: string, key: string): EntryRange | null {
+  for (let i = at + 1; i < lines.length; i += 1) {
+    const line = lines[i] ?? ''
+    if (isBlank(line)) continue
+    const lead = leadOf(line)
+    if (lead === 0) return null
+    if (lead === indent.length && keyMatches(line, key)) {
+      let end = i + 1
+      for (let j = i + 1; j < lines.length; j += 1) {
+        const next = lines[j] ?? ''
+        if (isBlank(next)) continue
+        if (leadOf(next) <= indent.length) break
+        end = j + 1
+      }
+      return { start: i, end }
+    }
+  }
+  return null
+}
+
+function hasChildren(lines: string[], at: number): boolean {
+  for (let i = at + 1; i < lines.length; i += 1) {
+    const line = lines[i] ?? ''
+    if (isBlank(line)) continue
+    return leadOf(line) > 0
+  }
+  return false
+}
+
+function flowRecord(text: string): Record<string, string> | null {
+  const pairs = flowPairs(text)
+  if (!pairs) return null
+  const record: Record<string, string> = {}
+  for (const pair of pairs) record[pairKey(pair)] = pairValue(pair)
+  return record
+}
+
+export function readAgnesEntry(frontMatter: string, key: string): AgnesValue {
+  const found = parts(frontMatter)
+  if (!found || !understood(frontMatter)) return null
+  const { lines } = found
+  const at = lines.findIndex((line) => AGNES_KEY.test(line))
+  if (at < 0) return null
+  const rest = agnesRest(lines[at] ?? '')
+  if (rest) {
+    const pair = flowPairs(rest)?.find((candidate) => pairKey(candidate) === key)
+    if (pair === undefined) return null
+    const raw = pair.slice(pair.indexOf(':') + 1).trim()
+    return raw.startsWith('{') ? flowRecord(raw) : unquote(raw)
+  }
+  const block = blockOf(lines, at)
+  if (!block) return null
+  const range = rangeOf(lines, at, block.indent, key)
+  if (!range) return null
+  const head = lines[range.start] ?? ''
+  const inline = head.slice(head.indexOf(':') + 1).trim()
+  if (range.end === range.start + 1) {
+    return inline.startsWith('{') ? flowRecord(inline) : unquote(inline)
+  }
+  const record: Record<string, string> = {}
+  let childLead = -1
+  for (let i = range.start + 1; i < range.end; i += 1) {
+    const line = lines[i] ?? ''
+    if (isBlank(line)) continue
+    if (childLead < 0) childLead = leadOf(line)
+    if (leadOf(line) !== childLead) continue
+    record[pairKey(line.trim())] = pairValue(line.trim())
+  }
+  return record
+}
+
+function removeEntry(frontMatter: string, key: string): string | null {
+  if (readAgnesEntry(frontMatter, key) === null) return frontMatter
+  const found = parts(frontMatter)
+  if (!found) return null
+  const { open, lines, close, tail, eol } = found
+  const at = lines.findIndex((line) => AGNES_KEY.test(line))
+  if (at < 0) return frontMatter
+  const next = [...lines]
+  const rest = agnesRest(lines[at] ?? '')
+  if (rest) {
+    const pairs = flowPairs(rest)
+    if (!pairs) return null
+    const kept = pairs.filter((candidate) => pairKey(candidate) !== key)
+    if (kept.length === 0) next.splice(at, 1)
+    else next[at] = `agnes: {${kept.join(', ')}}`
+  } else {
+    const block = blockOf(lines, at)
+    if (!block) return null
+    const range = rangeOf(lines, at, block.indent, key)
+    if (!range) return frontMatter
+    next.splice(range.start, range.end - range.start)
+    if (!hasChildren(next, at)) next.splice(at, 1)
+  }
+  if (next.every((line) => line.trim() === '')) return ''
+  const rebuilt = open + next.join(eol) + close + tail
+  return understood(rebuilt) && readAgnesEntry(rebuilt, key) === null ? rebuilt : null
+}
+
+export function setAgnesEntry(frontMatter: string, key: string, value: AgnesValue): string | null {
+  if (!ENTRY_KEY.test(key) || !validValue(value)) return null
   if (!understood(frontMatter)) return null
-  if (detectMode(frontMatter) === mode) return frontMatter
-  if (frontMatter.trim() === '') return mode === 'slides' ? SLIDES_BLOCK : ''
-  if (frontMatter === SLIDES_BLOCK) return ''
+  if (value === null) return removeEntry(frontMatter, key)
+  if (sameValue(readAgnesEntry(frontMatter, key), value)) return frontMatter
+  if (frontMatter.trim() === '') {
+    return `---\nagnes:\n${blockEntry(key, value, '  ').join('\n')}\n---\n\n`
+  }
   const found = parts(frontMatter)
   if (!found) return null
   const { open, lines, close, tail, eol } = found
   const at = lines.findIndex((line) => AGNES_KEY.test(line))
   const next = [...lines]
   if (at < 0) {
-    next.push('agnes:', `  mode: ${mode}`)
+    next.push('agnes:', ...blockEntry(key, value, '  '))
   } else {
     const rest = agnesRest(lines[at] ?? '')
     if (rest) {
       const pairs = flowPairs(rest)
       if (!pairs) return null
-      const index = pairs.findIndex((candidate) => pairKey(candidate) === 'mode')
-      if (index >= 0) pairs[index] = `mode: ${mode}`
-      else pairs.push(`mode: ${mode}`)
+      const index = pairs.findIndex((candidate) => pairKey(candidate) === key)
+      if (index >= 0) pairs[index] = flowEntry(key, value)
+      else pairs.push(flowEntry(key, value))
       next[at] = `agnes: {${pairs.join(', ')}}`
     } else {
       const block = blockOf(lines, at)
       if (!block) return null
-      if (block.modeAt >= 0) next[block.modeAt] = `${block.indent}mode: ${mode}`
-      else next.splice(at + 1, 0, `${block.indent}mode: ${mode}`)
+      const range = rangeOf(lines, at, block.indent, key)
+      const written = blockEntry(key, value, block.indent)
+      if (range) next.splice(range.start, range.end - range.start, ...written)
+      else next.splice(at + 1, 0, ...written)
     }
   }
   const rebuilt = open + next.join(eol) + close + tail
-  return detectMode(rebuilt) === mode ? rebuilt : null
+  if (!understood(rebuilt) || !sameValue(readAgnesEntry(rebuilt, key), value)) return null
+  return rebuilt
+}
+
+export function withMode(frontMatter: string, mode: EditorMode): string | null {
+  if (!understood(frontMatter)) return null
+  if (detectMode(frontMatter) === mode) return frontMatter
+  if (frontMatter === SLIDES_BLOCK) return ''
+  const rebuilt = setAgnesEntry(frontMatter, 'mode', mode)
+  return rebuilt !== null && detectMode(rebuilt) === mode ? rebuilt : null
 }

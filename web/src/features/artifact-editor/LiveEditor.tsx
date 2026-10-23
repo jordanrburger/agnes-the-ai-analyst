@@ -9,8 +9,9 @@ import { DialogShell } from '../../patterns/DialogShell'
 import { toast } from '../../patterns/toast'
 import { KEYS, readableError, type Draft, type EditorApi, type WorkingCopy } from './api'
 import { Autosaver, digest, type SaveStatus } from './autosave'
+import { AssistantBubbleAction, useAssistantTab } from './assistantSlot'
 import { BubbleToolbar } from './BubbleToolbar'
-import { CommentsPanel } from './CommentsPanel'
+import { CommentsList } from './CommentsPanel'
 import {
   composeMarkdown,
   contentKey,
@@ -20,17 +21,22 @@ import {
   type Prepared,
 } from './document'
 import { downloadMarkdown } from './download'
+import { EditorSidePanel } from './EditorSidePanel'
 import { ImageDialog, LinkDialog } from './EditorDialogs'
 import { editorExtensions } from './extensions'
-import { withMode, type EditorMode } from './frontMatter'
+import { detectMode, splitFrontMatter, withMode, type EditorMode } from './frontMatter'
 import { isImageType, prepareImage } from './images'
 import { clearLocal, readLocal, recordKey, writeLocal, type LocalRecord } from './localStore'
+import { PageButton, contentStyle, surfaceStyle } from './pageSlot'
 import { PreviewDialog } from './PreviewDialog'
 import { PublishDialog, type PublishMemo } from './PublishDialog'
 import { RebaseDialog, type RebaseOutcome, type RebaseReason } from './RebaseDialog'
 import { RefusedView } from './RefusedView'
+import { captureSnapshot } from './snapshot'
+import type { EditorReadiness, EditorSlotContext, PanelTab } from './slots'
 import { Toolbar } from './Toolbar'
 import { TopBar } from './TopBar'
+import { applyRange, type RangeChange } from './transaction'
 import { useViewportRest } from './useViewportRest'
 
 type DialogName = 'link' | 'image' | 'publish' | 'preview' | 'discard' | 'rebase' | null
@@ -63,7 +69,10 @@ export function LiveEditor({
   const [refusal, setRefusal] = useState<string | null>(null)
   const [ready, setReady] = useState(false)
   const [recovery, setRecovery] = useState<LocalRecord | null>(null)
-  const [commentsOpen, setCommentsOpen] = useState(false)
+  const [panelOpen, setPanelOpen] = useState(false)
+  const [activeTab, setActiveTab] = useState('comments')
+  const [generation, setGeneration] = useState(0)
+  const [frontMatter, setFrontMatterState] = useState(prepared.frontMatter)
   const [localBackup, setLocalBackup] = useState(true)
   const [artifactId, setArtifactId] = useState(copy.artifact_id ?? null)
   const [baseVersion, setBaseVersion] = useState(copy.base_version ?? null)
@@ -85,6 +94,8 @@ export function LiveEditor({
   )
 
   const frontMatterRef = useRef(prepared.frontMatter)
+  const generationRef = useRef(0)
+  const listenersRef = useRef(new Set<() => void>())
   const originalRef = useRef(copy.markdown)
   const titleRef = useRef(copy.title)
   const modeRef = useRef<EditorMode>(copy.mode)
@@ -110,7 +121,7 @@ export function LiveEditor({
           'aria-label': 'Document',
           'aria-multiline': 'true',
           role: 'textbox',
-          style: 'outline:none;min-height:50vh;font-size:1rem;color:var(--ds-text-primary)',
+          style: 'outline:none;min-height:50vh;color:var(--ds-text-primary)',
         },
         handlePaste: (_view, event) => {
           const files = Array.from(event.clipboardData?.files ?? []).filter((f) =>
@@ -291,18 +302,26 @@ export function LiveEditor({
   )
   filesRef.current = (files) => void addFiles(files)
 
+  const invalidate = useCallback(() => {
+    generationRef.current += 1
+    setGeneration(generationRef.current)
+    for (const listener of Array.from(listenersRef.current)) listener()
+  }, [])
+
   const applyDocument = useCallback(
     (draft: Draft, source: Prepared) => {
       if (!editor) return
       frontMatterRef.current = source.frontMatter
+      setFrontMatterState(source.frontMatter)
       editor.commands.setContent(source.body, { contentType: 'markdown', emitUpdate: false })
       titleRef.current = draft.title
       modeRef.current = draft.mode
       setTitle(draft.title)
       setModeState(draft.mode)
       editor.view.dispatch(editor.state.tr.setMeta('editorStyle', draft.mode))
+      invalidate()
     },
-    [editor],
+    [editor, invalidate],
   )
 
   const restore = () => {
@@ -324,6 +343,7 @@ export function LiveEditor({
 
   const discardRecovery = async () => {
     await clearLocal(key).catch(() => undefined)
+    invalidate()
     setRecovery(null)
     setReady(true)
   }
@@ -335,6 +355,25 @@ export function LiveEditor({
     persistSoon()
   }
 
+  const setFrontMatterRef = useRef<(next: string) => boolean>(() => false)
+  const setFrontMatter = (next: string): boolean => {
+    if (!editor || editor.isDestroyed) return false
+    if (next !== '' && splitFrontMatter(next).body !== '') return false
+    if (next === frontMatterRef.current) return true
+    const nextMode = detectMode(next)
+    frontMatterRef.current = next
+    setFrontMatterState(next)
+    modeRef.current = nextMode
+    editedRef.current = true
+    setModeState(nextMode)
+    editor.view.dispatch(editor.state.tr.setMeta('editorStyle', nextMode))
+    saverRef.current?.touch()
+    persistSoon()
+    return true
+  }
+
+  setFrontMatterRef.current = setFrontMatter
+
   const changeMode = (next: EditorMode) => {
     if (!editor || next === modeRef.current) return
     const rewritten = withMode(frontMatterRef.current, next)
@@ -342,13 +381,7 @@ export function LiveEditor({
       toast.error('The mode cannot be changed here because the document header is unusual.')
       return
     }
-    frontMatterRef.current = rewritten
-    modeRef.current = next
-    editedRef.current = true
-    setModeState(next)
-    editor.view.dispatch(editor.state.tr.setMeta('editorStyle', next))
-    saverRef.current?.touch()
-    persistSoon()
+    setFrontMatter(rewritten)
   }
 
   const settle = async (): Promise<boolean> => {
@@ -413,6 +446,7 @@ export function LiveEditor({
     const saver = saverRef.current
     const { saved } = outcome
     if (!saver || !editor) return
+    invalidate()
     if (outcome.markdown !== null) {
       const source = prepare(outcome.markdown)
       if (source.refusal) {
@@ -459,7 +493,8 @@ export function LiveEditor({
 
   useEffect(() => {
     if (!conflict) setConflictHidden(false)
-  }, [conflict])
+    else invalidate()
+  }, [conflict, invalidate])
 
   useEffect(() => {
     editor?.setEditable(ready && !conflict)
@@ -472,6 +507,7 @@ export function LiveEditor({
     try {
       const fresh = await api.get(copy.id)
       saver.resolve(fresh.revision)
+      invalidate()
       setRevision(fresh.revision)
       const result = await saver.flush()
       if (result === 'saved') toast.success('Your version is saved')
@@ -550,6 +586,78 @@ export function LiveEditor({
 
   const leaveToList = () => void navigate({ to: '/artifacts' })
 
+  const readiness: EditorReadiness =
+    recovery !== null || !ready
+      ? 'recovering'
+      : conflict
+        ? 'conflict'
+        : dialog === 'rebase' || resolving
+          ? 'rebasing'
+          : status.state === 'saving'
+            ? 'saving'
+            : 'ready'
+
+  const live = useRef({
+    readiness,
+    revision: () => saverRef.current?.revision ?? revision,
+  })
+  live.current = { readiness, revision: () => saverRef.current?.revision ?? revision }
+
+  const slotContext = useMemo<EditorSlotContext | null>(() => {
+    if (!editor) return null
+    return {
+      editor,
+      api,
+      workingCopyId: copy.id,
+      artifactId,
+      getRevision: () => live.current.revision(),
+      readiness,
+      getReadiness: () => live.current.readiness,
+      generation,
+      getGeneration: () => generationRef.current,
+      onInvalidate: (listener) => {
+        listenersRef.current.add(listener)
+        return () => {
+          listenersRef.current.delete(listener)
+        }
+      },
+      openPanel: (tab) => {
+        setActiveTab(tab)
+        setPanelOpen(true)
+      },
+      frontMatter,
+      setFrontMatter: (next) => setFrontMatterRef.current(next),
+      snapshot: () =>
+        captureSnapshot(editor, {
+          frontMatter: frontMatterRef.current,
+          title: titleRef.current,
+          revision: live.current.revision(),
+        }),
+      applyRange: (change: RangeChange) => applyRange(editor, change, () => editorExtensions()),
+    }
+  }, [editor, api, copy.id, artifactId, readiness, generation, frontMatter])
+
+  const commentsTab: PanelTab | null =
+    artifactId && editor
+      ? {
+          value: 'comments',
+          label: 'Comments',
+          title: 'Open comments',
+          body: (
+            <CommentsList
+              api={api}
+              artifactId={artifactId}
+              editor={editor}
+              baseVersion={baseVersion}
+              onShown={() => narrow && setPanelOpen(false)}
+            />
+          ),
+        }
+      : null
+  const assistantTab = useAssistantTab(slotContext)
+  const tabs = [commentsTab, assistantTab].filter((tab): tab is PanelTab => tab !== null)
+  const panelNoun = tabs.length === 1 && tabs[0]?.value === 'comments' ? 'comments' : 'side panel'
+
   const linkInitial = (editor?.getAttributes('link').href as string | undefined) ?? ''
 
   if (refusal) {
@@ -575,9 +683,12 @@ export function LiveEditor({
         mode={mode}
         onMode={changeMode}
         busy={busy || !ready}
-        canComment={artifactId !== null}
-        commentsOpen={commentsOpen}
-        onComments={() => setCommentsOpen((open) => !open)}
+        panel={
+          tabs.length > 0
+            ? { label: panelNoun, open: panelOpen, onToggle: () => setPanelOpen((open) => !open) }
+            : null
+        }
+        actions={slotContext ? <PageButton context={slotContext} /> : null}
         onBack={leaveToList}
         onPreview={() => void withSettled('preview')}
         onPublish={() => void withSettled('publish')}
@@ -621,19 +732,13 @@ export function LiveEditor({
           flex: 1,
           minHeight: 0,
           display: 'grid',
-          gridTemplateColumns: commentsOpen && !narrow ? 'minmax(0, 1fr) 340px' : 'minmax(0, 1fr)',
+          gridTemplateColumns:
+            panelOpen && tabs.length > 0 && !narrow ? 'minmax(0, 1fr) 340px' : 'minmax(0, 1fr)',
         }}
       >
         {
           <div style={{ overflowY: 'auto', minHeight: 0 }}>
-            <div
-              style={{
-                position: 'relative',
-                maxWidth: 760,
-                margin: '0 auto',
-                padding: '24px 16px 96px',
-              }}
-            >
+            <div style={surfaceStyle(frontMatter)}>
               {mode === 'slides' && (
                 <p style={{ margin: '0 0 16px', fontSize: 13, color: 'var(--ds-text-muted)' }}>
                   Slides: each page break starts a new slide.
@@ -652,22 +757,28 @@ export function LiveEditor({
                   Start writing, or use the toolbar to add a heading, list or table.
                 </p>
               )}
-              <EditorContent editor={editor} />
+              <div style={contentStyle(frontMatter)}>
+                <EditorContent editor={editor} />
+              </div>
             </div>
           </div>
         }
-        {commentsOpen && artifactId && editor && (
-          <CommentsPanel
-            api={api}
-            artifactId={artifactId}
-            editor={editor}
-            baseVersion={baseVersion}
-            onClose={() => setCommentsOpen(false)}
-            onShown={() => narrow && setCommentsOpen(false)}
+        {panelOpen && tabs.length > 0 && (
+          <EditorSidePanel
+            tabs={tabs}
+            active={activeTab}
+            onActive={setActiveTab}
+            onClose={() => setPanelOpen(false)}
           />
         )}
       </div>
-      {editor && <BubbleToolbar editor={editor} onLink={() => setDialog('link')} />}
+      {editor && (
+        <BubbleToolbar
+          editor={editor}
+          onLink={() => setDialog('link')}
+          extra={slotContext ? <AssistantBubbleAction context={slotContext} /> : null}
+        />
+      )}
 
       {dialog === 'link' && editor && (
         <LinkDialog
