@@ -280,6 +280,7 @@
     --ds-divider: var(--ds-border-light);
     --ds-border-strong: color-mix(in srgb, var(--ds-text-muted) 28%, var(--ds-border));
     --ds-scrim: rgba(15, 23, 42, 0.55);
+    --ds-shadow-color: var(--ds-text-primary);
 
     --ds-state-hover: color-mix(in srgb, var(--ds-text-primary) 5.5%, transparent);
     --ds-state-pressed: color-mix(in srgb, var(--ds-text-primary) 9.5%, transparent);
@@ -374,6 +375,9 @@
     --ds-kind-collection-soft: var(--ds-kind-library-soft);
     --ds-kind-metric: var(--ds-text-secondary);
     --ds-kind-metric-soft: var(--ds-surface-dim);
+    --ds-kind-page: var(--ds-kind-recipe);
+    --ds-kind-page-soft: var(--ds-kind-recipe-soft);
+    --ds-kind-page-mark: var(--ds-kind-recipe-mark, var(--ds-kind-recipe));
 
     --ds-agnes: #047857;
     --ds-agnes-soft: #ecfdf5;

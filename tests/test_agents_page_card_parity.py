@@ -40,6 +40,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 TEMPLATE = ROOT / "app" / "web" / "templates" / "agents.html"
 BUILDER_SHELL = ROOT / "app" / "web" / "static" / "js" / "components" / "builder_shell.js"
+RUN_STATUS = ROOT / "app" / "web" / "static" / "js" / "components" / "run_status.js"
 FIXTURE_DIR = ROOT / "tests" / "fixtures" / "agents_page"
 
 sys.path.insert(0, str(FIXTURE_DIR))
@@ -82,6 +83,8 @@ def rendered() -> dict:
 
     harness = "\n".join(
         [
+            "var window = globalThis;",
+            RUN_STATUS.read_text(encoding="utf-8"),
             extract_function(builder_shell_src, "esc"),
             extract_var(template_src, "SURFACE_DEFS"),
             extract_var(template_src, "AVA_SVG"),

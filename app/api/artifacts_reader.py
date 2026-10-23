@@ -896,6 +896,12 @@ def _meta_payload(ctx: ReaderContext) -> dict:
     }
 
 
+def _version_time(value: object) -> str:
+    if isinstance(value, datetime):
+        return value.isoformat()
+    return str(value or "")
+
+
 def _version_payload(
     row: dict,
     head_version: int | None,
@@ -913,7 +919,7 @@ def _version_payload(
         "base_version": row.get("base_version"),
         "source_type": row.get("source_type"),
         "html_bytes": row.get("html_bytes"),
-        "created_at": str(row.get("created_at") or ""),
+        "created_at": _version_time(row.get("finalized_at") or row.get("reserved_at")),
         "author": _author_label(row, names or {}) if row.get("author_user_id") else None,
         # Purely informational: does the version list need the "queries
         # changed" badge and its diff link?
@@ -2348,7 +2354,7 @@ def working_copy_preview(request: Request, working_copy_id: str, c: str = "") ->
     if row is None:
         raise NotFound("no such preview")
     parent = main_origin()
-    built = build_from_markdown(row["markdown"], row["title"] or None, slides=True)
+    built = build_from_markdown(row["markdown"], row["title"] or None, slides=True, sized_images=True)
     page = built.html + "\n" + pages.present_script_tag(str(row["id"]), presentation="available")
     response = Response(content=page, media_type="text/html; charset=utf-8")
     apply_content_headers(response, asset_origin=asset_origin_for(request))

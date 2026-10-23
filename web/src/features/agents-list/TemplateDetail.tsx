@@ -142,6 +142,41 @@ function sourceFact(
   }
 }
 
+export interface TemplateOwnerActions {
+  onShare?: (t: AgentTemplateDetail) => void
+  onEdit?: (t: AgentTemplateDetail) => void
+  onUpdateFromAgent?: (t: AgentTemplateDetail) => void
+  onDelete?: (t: AgentTemplateDetail) => void
+  updating?: boolean
+  canChooseAgent?: boolean
+}
+
+export function ownerFacts(
+  t: AgentTemplateDetail,
+  { onShare, onUpdateFromAgent, updating = false, canChooseAgent = false }: TemplateOwnerActions,
+): Fact[] {
+  if (t.section !== 'mine') return []
+  return [
+    ...sharingFacts(t, onShare ? () => onShare(t) : undefined),
+    ...[
+      sourceFact(
+        t,
+        updating,
+        canChooseAgent,
+        onUpdateFromAgent ? () => onUpdateFromAgent(t) : undefined,
+      ),
+    ].filter((f): f is Fact => f !== null),
+  ]
+}
+
+export function ownerMenu(t: AgentTemplateDetail, { onShare, onDelete }: TemplateOwnerActions) {
+  if (t.section !== 'mine') return []
+  return [
+    ...(onShare ? [{ label: 'Share…', onSelect: () => onShare(t) }] : []),
+    ...(onDelete ? [{ label: 'Delete', danger: true, onSelect: () => onDelete(t) }] : []),
+  ]
+}
+
 export function TemplateDetail({
   templateId,
   fallback,
@@ -201,23 +236,8 @@ export function TemplateDetail({
     )
   }
   const mine = t.section === 'mine'
-  const menu = [
-    ...(mine && onShare ? [{ label: 'Share…', onSelect: () => onShare(t) }] : []),
-    ...(mine && onDelete ? [{ label: 'Delete', danger: true, onSelect: () => onDelete(t) }] : []),
-  ]
-  const ownerFacts = mine
-    ? [
-        ...sharingFacts(t, onShare ? () => onShare(t) : undefined),
-        ...[
-          sourceFact(
-            t,
-            updating,
-            canChooseAgent,
-            onUpdateFromAgent ? () => onUpdateFromAgent(t) : undefined,
-          ),
-        ].filter((f): f is Fact => f !== null),
-      ]
-    : []
+  const menu = ownerMenu(t, { onShare, onDelete })
+  const owner = ownerFacts(t, { onShare, onUpdateFromAgent, updating, canChooseAgent })
   const byline = templateByline(t, t.section, brand)
   return (
     <article className="agent-detail agents-template" data-pane="detail" aria-label={t.name}>
@@ -225,7 +245,7 @@ export function TemplateDetail({
       <div className="agent-detail__scroll">
         <div className="agent-detail__col">
           <header className="agents-template__head">
-            <AgentAvatar seed={t.id} size={44} flat />
+            <AgentAvatar seed={t.id} size={44} flat look={t.avatar} />
             <div className="agents-template__title">
               <h2>{t.name}</h2>
               {byline ? <p>{byline}</p> : null}
@@ -245,9 +265,9 @@ export function TemplateDetail({
             </div>
           </header>
           {t.description ? <p className="agents-template__lead">{t.description}</p> : null}
-          {ownerFacts.length > 0 ? (
+          {owner.length > 0 ? (
             <div className="agents-template__owner">
-              <FactList facts={ownerFacts} layout="columns" label="Sharing" />
+              <FactList facts={owner} layout="columns" label="Sharing" />
             </div>
           ) : null}
           <TemplatePreview template={t} />

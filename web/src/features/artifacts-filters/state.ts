@@ -25,6 +25,8 @@ function legacySel(view: unknown, sel: string | undefined): string | undefined {
 }
 
 export const FACET_KEYS = [
+  'kind',
+  'hosting',
   'tags',
   'state',
   'data',
@@ -69,6 +71,9 @@ export const PLACE_DESCRIPTIONS: Record<Place, string> = {
   systems:
     'How artifacts look and read: design systems give colours, type and components; document types give the outline; writing styles shape the sentences.',
 }
+
+export const SYSTEMS_SHORT_DESCRIPTION =
+  'How artifacts look and read: design systems, document types and writing styles.'
 
 export const SORT_LABELS: Record<Sort, string> = {
   updated: 'Last edited',

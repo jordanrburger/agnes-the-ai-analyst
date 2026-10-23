@@ -9,8 +9,10 @@ import {
   IndexPage,
   Note,
   OverflowMenu,
+  byUrgency,
   SectionTabs,
   type FacetSelection,
+  type NoteItem,
 } from '../../patterns'
 import { sectionTabsFor } from '../../bootstrap'
 import { toast } from '../../patterns/toast'
@@ -18,7 +20,7 @@ import { adminTablesApi } from '../../features/admin-tables/api'
 import { AssignDialog } from '../../features/admin-tables/AssignDialog'
 import { PolicyPanel } from '../../features/admin-tables/PolicyPanel'
 import { policyApi } from '../../features/admin-tables/policyApi'
-import { CacheWarmup } from '../../features/admin-tables/CacheWarmup'
+import { useCacheWarmup } from '../../features/admin-tables/CacheWarmup'
 import { EditPanel } from '../../features/admin-tables/EditPanel'
 import { editApi } from '../../features/admin-tables/editApi'
 import { GroupByBucketDialog } from '../../features/admin-tables/GroupByBucketDialog'
@@ -392,79 +394,66 @@ function AdminTablesRoute() {
     setNudgeDismissed(true)
   }
 
+  const cache = useCacheWarmup(api)
   const disconnected = all ? keboolaDisconnected(all, overview.data) : 0
   const drafts = overview.data?.semantic_draft_pending_count ?? 0
 
-  const notice = (
-    <>
-      <CacheWarmup api={api} />
-      <Note tone="neutral">
-        Sharing is managed per data package — a table reaches people through the packages that carry
-        it, so grants are set on the package, never on a row here.
-      </Note>
-      {assignTarget ? (
-        <Note
-          tone="neutral"
-          action={{ label: 'Done', onClick: () => setSearch({ assign_to: undefined }) }}
-        >
-          Adding tables to {assignTarget.name} — tick the tables below, then press the bar’s button.
-        </Note>
-      ) : null}
-      {disconnected > 0 ? (
-        <Note
-          tone="warn"
-          action={{ label: 'Connect a project', href: '/admin/data-sources?add=1' }}
-        >
-          Keboola is not connected —{' '}
-          {plural(disconnected, 'registered table points', 'registered tables point')} at it and
-          cannot sync until a project is connected.
-        </Note>
-      ) : null}
-      {nudge.length > 0 && !nudgeDismissed ? (
-        <Note
-          tone="neutral"
-          action={{
-            label: 'Switch to When the data changes',
-            onClick: () => {
-              if (!busy) void switchToOnChange()
-            },
-          }}
-        >
-          {nudge.length === 1
-            ? '1 Keboola table is downloaded on every sync cycle whether or not it changed.'
-            : `${nudge.length} Keboola tables are downloaded on every sync cycle whether or not they changed.`}{' '}
-          <a
-            href="#"
-            onClick={(e) => {
-              e.preventDefault()
-              dismissNudge()
-            }}
-          >
-            Not now
-          </a>
-        </Note>
-      ) : null}
-      {drafts > 0 ? (
-        <Note
-          tone="neutral"
-          action={
-            overview.data?.studio_enabled
-              ? { label: 'Review the queue', href: '/admin/studio/suggestions' }
-              : undefined
-          }
-        >
-          {drafts}
-          {overview.data?.semantic_draft_pending_overflow ? '+' : ''}{' '}
-          {drafts === 1 ? 'table awaits' : 'tables await'} approval of a suggested model — Agnes
-          drafted one for each table with no semantic-layer coverage, and nothing it drafts is
-          applied until you approve it.
-          {overview.data?.studio_enabled
-            ? ''
-            : ' Reviewing them needs the Studio surface — set studio.enabled.'}
-        </Note>
-      ) : null}
-    </>
-  )
+  const notices: NoteItem[] = []
+  if (assignTarget)
+    notices.push({
+      id: 'assigning',
+      tone: 'neutral',
+      title: `Adding tables to ${assignTarget.name}`,
+      detail: 'Tick the tables below, then press the bar’s button.',
+      action: { label: 'Done', onClick: () => setSearch({ assign_to: undefined }) },
+    })
+  if (disconnected > 0)
+    notices.push({
+      id: 'keboola-disconnected',
+      tone: 'warn',
+      title: 'Keboola is not connected',
+      detail: `${plural(disconnected, 'registered table points', 'registered tables point')} at it and cannot sync until a project is connected.`,
+      action: { label: 'Connect a project', href: '/admin/data-sources?add=1' },
+    })
+  if (cache.item) notices.push(cache.item)
+  if (drafts > 0)
+    notices.push({
+      id: 'semantic-drafts',
+      tone: 'neutral',
+      title: `${drafts}${overview.data?.semantic_draft_pending_overflow ? '+' : ''} ${drafts === 1 ? 'table awaits' : 'tables await'} approval of a suggested model`,
+      detail: overview.data?.studio_enabled
+        ? 'Agnes drafted one for each table with no semantic-layer coverage. Nothing it drafts is applied until you approve it.'
+        : 'Agnes drafted one for each table with no semantic-layer coverage. Reviewing them needs the Studio surface — set studio.enabled.',
+      action: overview.data?.studio_enabled
+        ? { label: 'Review the queue', href: '/admin/studio/suggestions' }
+        : undefined,
+    })
+  if (nudge.length > 0 && !nudgeDismissed)
+    notices.push({
+      id: 'refresh-nudge',
+      tone: 'neutral',
+      title:
+        nudge.length === 1
+          ? '1 Keboola table downloads on every sync, even when nothing changed'
+          : `${nudge.length} Keboola tables download on every sync, even when nothing changed`,
+      action: {
+        label: 'Refresh when the data changes',
+        onClick: () => {
+          if (!busy) void switchToOnChange()
+        },
+      },
+      onDismiss: dismissNudge,
+      dismissLabel: 'Not now',
+    })
+  notices.push({
+    id: 'sharing-per-package',
+    tone: 'neutral',
+    title: 'Sharing is managed per data package',
+    detail:
+      'A table reaches people through the packages that carry it, so grants are set on the package, never on a row here.',
+  })
+  const ordered = byUrgency(notices)
+  const notice = <Note items={ordered} />
 
   const rowMenu = (t: TableRow) => [
     { label: 'Edit table…', href: editHref(t.id) },
@@ -490,7 +479,8 @@ function AdminTablesRoute() {
         eyebrow: 'Data',
         title: 'Tables',
         subtitle:
-          'Every table Agnes reads from a connected source: how it syncs, which data packages carry it and who it reaches.',
+          'Every table Agnes reads from a connected source: how it syncs, which data packages carry it and who it reaches. People reach a table only through the packages that carry it.',
+        menu: [cache.menuItem],
       }}
       tabs={<SectionTabs items={sectionTabsFor(bootstrap, '/admin/tables')} />}
       notice={notice}
@@ -545,20 +535,16 @@ function AdminTablesRoute() {
         emptyAction: null,
         messages: {
           loading: 'Loading tables…',
-          empty: filtered ? (
-            <>
-              <p>No table matches</p>
-              <p>Try a different search, or clear the filters above.</p>
-            </>
-          ) : (
-            <>
-              <p>No tables registered yet</p>
-              <p>
-                Register one from a connected source, then bundle it into a package so analysts can
-                pull it.
-              </p>
-            </>
-          ),
+          empty: filtered
+            ? {
+                title: 'No table matches',
+                message: 'Try a different search, or clear the filters above.',
+              }
+            : {
+                title: 'No tables registered yet',
+                message:
+                  'Register one from a connected source, then bundle it into a package so analysts can pull it.',
+              },
           nothingFound: 'No table matches this search. Try a shorter search term.',
           failed: registry.error
             ? 'Failed to load tables: ' + errorText(registry.error)
@@ -586,6 +572,7 @@ function AdminTablesRoute() {
           ]}
         />
       ) : null}
+      {cache.dialog}
       {assigning.length > 0 ? (
         <AssignDialog
           key={createdPackage ?? 'assign'}

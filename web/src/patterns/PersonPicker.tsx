@@ -96,7 +96,6 @@ export function PersonPicker({
       key={pickKey}
       id={id}
       aria-label={ariaLabel}
-      sizing="medium"
       placeholder={placeholder}
       disabled={disabled}
       items={items}

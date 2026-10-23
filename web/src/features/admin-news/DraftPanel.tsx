@@ -166,7 +166,10 @@ export function DraftPanel({
           <ProseHtml html={shown.content} />
         </>
       ) : (
-        <p>Nothing to preview yet — write the intro or content, then click Preview.</p>
+        <StateView
+          state="empty"
+          message="Nothing to preview yet. Write the intro or content, then click Preview."
+        />
       )}
       <ConfirmAction
         open={discarding}

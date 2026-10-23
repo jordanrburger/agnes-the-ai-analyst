@@ -326,6 +326,7 @@ __all__ = [
     # Per-agent execution profiles (0151_agent_execution_profiles) — Postgres-only
     "agent_execution_profiles_repo",
     "agent_pauses_repo",
+    "agent_avatars_repo",
     "agent_questions_repo",
     "agent_tasks_repo",
     # Credentials an agent holds in its own right (0148_agent_credentials) — Postgres-only
@@ -347,6 +348,8 @@ __all__ = [
     "push_deliveries_repo",
     "agent_voice_settings_repo",
     "user_preferences_repo",
+    "home_layouts_repo",
+    "home_pins_repo",
     "agent_voice_extensions_repo",
     "user_phone_pins_repo",
     "voice_dtmf_failures_repo",
@@ -1298,6 +1301,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "agent_pauses": {
         PG: ("src.repositories.agent_pauses_pg", "AgentPausesPgRepository"),
     },
+    "agent_avatars": {
+        PG: ("src.repositories.agent_avatars_pg", "AgentAvatarsPgRepository"),
+    },
     "agent_tasks": {
         PG: ("src.repositories.agent_tasks_pg", "AgentTasksPgRepository"),
     },
@@ -1306,6 +1312,12 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "agent_voice_settings": {
         PG: ("src.repositories.agent_voice_settings_pg", "AgentVoiceSettingsPgRepository"),
+    },
+    "home_layouts": {
+        PG: ("src.repositories.home_layouts_pg", "HomeLayoutsPgRepository"),
+    },
+    "home_pins": {
+        PG: ("src.repositories.home_pins_pg", "HomePinsPgRepository"),
     },
     "user_preferences": {
         PG: ("src.repositories.user_preferences_pg", "UserPreferencesPgRepository"),
@@ -2349,6 +2361,10 @@ def agent_pauses_repo() -> Any:
     return _build("agent_pauses")
 
 
+def agent_avatars_repo() -> Any:
+    return _build("agent_avatars")
+
+
 def agent_tasks_repo() -> Any:
     return _build("agent_tasks")
 
@@ -2359,6 +2375,14 @@ def agent_questions_repo() -> Any:
 
 def agent_voice_settings_repo() -> Any:
     return _build("agent_voice_settings")
+
+
+def home_layouts_repo() -> Any:
+    return _build("home_layouts")
+
+
+def home_pins_repo() -> Any:
+    return _build("home_pins")
 
 
 def user_preferences_repo() -> Any:

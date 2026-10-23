@@ -5,6 +5,7 @@ import { foldAccents, plural } from './format'
 import type { AdminGroup } from './types'
 
 const SEARCH_THRESHOLD = 6
+const EMAIL_SHAPE = /^[^@\s]+@[^@\s]+$/
 
 export interface InviteForm {
   email: string
@@ -242,8 +243,13 @@ export function InvitePanel({
         {
           label: 'Person',
           body: person,
-          validate: () =>
-            email.trim() ? null : "An email is required — it is the account's identity.",
+          validate: () => {
+            const typed = email.trim()
+            if (!typed) return "An email is required — it is the account's identity."
+            return EMAIL_SHAPE.test(typed)
+              ? null
+              : 'Enter a valid email address, like name@example.com.'
+          },
         },
         { label: 'Groups', body: groupStep },
       ]}

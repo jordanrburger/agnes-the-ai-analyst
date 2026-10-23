@@ -12,6 +12,8 @@ import random
 import re
 import time
 
+import pytest
+
 from src.artifacts.builder import (
     DEFAULT_TITLE,
     _strip_tags,
@@ -63,6 +65,51 @@ class TestBuildFromMarkdown:
         assert "<table>" in result.html
         assert "<th>a</th>" in result.html
         assert "<td>1</td>" in result.html
+
+    @pytest.mark.parametrize("width", ["10", "50", "100"])
+    def test_image_width_after_an_image_becomes_a_percent_style(self, width):
+        result = build_from_markdown(f"![a](x.png){{width={width}%}} tail\n", sized_images=True)
+        assert f'style="width:{width}%"' in result.html
+        assert "{width=" not in result.html
+
+    @pytest.mark.parametrize("attr", ["{width=9%}", "{width=101%}", "{width=abc}", "{width=50px}", "{width=050%}"])
+    def test_invalid_image_width_is_left_as_text(self, attr):
+        result = build_from_markdown(f"![a](x.png){attr}\n", sized_images=True)
+        assert "style=" not in result.html
+        assert attr in result.html
+
+    def test_image_attribute_cannot_inject_anything_else(self):
+        result = build_from_markdown(
+            '![a](x.png){width=50% style="x" .cls #id onerror=alert(1)}\n![b](y.png){width=50%}{.cls}\n',
+            sized_images=True,
+        )
+        images = re.findall(r"<img[^>]*>", result.html)
+        assert images == [
+            '<img src="x.png" alt="a" />',
+            '<img src="y.png" alt="b" style="width:50%" />',
+        ]
+        assert "{width=50% style=" in result.html
+        assert "{.cls}" in result.html
+
+    def test_width_attribute_outside_an_image_stays_text(self):
+        result = build_from_markdown("Some text {width=50%} and [link](u){width=50%}\n", sized_images=True)
+        assert "style=" not in result.html
+        assert result.html.count("{width=50%}") == 2
+
+    def test_escaped_width_after_an_image_stays_text_and_other_image_forms_are_sized(self):
+        result = build_from_markdown(
+            "![a](x.png)\\{width=40%}\n\n![b](y.png 't'){width=50%}\n\n![c [d] e](<z w.png>){width=60%}\n",
+            sized_images=True,
+        )
+        assert "{width=40%}" in result.html
+        assert result.html.count('style="width:') == 2
+        assert 'style="width:50%"' in result.html
+        assert 'style="width:60%"' in result.html
+
+    def test_image_width_stays_literal_text_while_the_switch_is_off(self):
+        result = build_from_markdown("![a](x.png){width=50%}\n")
+        assert "style=" not in result.html
+        assert "{width=50%}" in result.html
 
     def test_mermaid_fence_becomes_pre_mermaid(self):
         md = "```mermaid\ngraph TD;\nA-->B;\n```\n"
@@ -564,3 +611,24 @@ def test_slides_front_matter_accepts_flow_style_and_ignores_unrelated_mode_keys(
         "---\n- agnes\n---\n# A\n",
     ):
         assert _pages(build_from_markdown(text, slides=True).html) == 0
+
+
+def test_slides_front_matter_that_would_blow_the_yaml_parser_is_not_slides():
+    deep = "[" * 5000 + "]" * 5000
+    within_cap = "[" * 2000 + "]" * 2000
+    for text in (
+        f"---\nagnes: {deep}\n---\n# A\n",
+        f"---\nagnes: {within_cap}\n---\n# A\n",
+        "---\nagnes:\n  mode: slides\n  pad: " + "x" * 5000 + "\n---\n# A\n",
+    ):
+        built = build_from_markdown(text, slides=True)
+        assert _pages(built.html) == 0
+
+
+def test_slides_front_matter_with_anchors_aliases_or_merge_keys_is_not_slides():
+    bomb = "a0: &a0 {x: 1}\n" + "".join(f"a{i}: &a{i} {{<<: *a{i - 1}, k{i}: *a{i - 1}}}\n" for i in range(1, 20))
+    for extra in (bomb, "base: &b {mode: slides}\nagnes:\n  <<: *b\n"):
+        text = f"---\nagnes:\n  mode: slides\n{extra}---\n# A\n\n---\n\n# B\n"
+        assert _pages(build_from_markdown(text, slides=True).html) == 0
+    plain = "---\nagnes: {mode: slides}\n---\n# A\n\n---\n\n# B\n"
+    assert author_slide_count(build_from_markdown(plain, slides=True).html) == 2

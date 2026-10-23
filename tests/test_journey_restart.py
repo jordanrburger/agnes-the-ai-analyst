@@ -24,14 +24,7 @@ def _js() -> str:
 def test_complete_state_renders_a_restart_button():
     js = _js()
     assert 'complete ? "data-journey-restart" : "data-journey-finish-all"' in js
-    # The incomplete-state label reads "Skip onboarding". It was "Finish", which
-    # on the panel's only button-shaped control invited the click it should have
-    # discouraged — back when the action really did tick every flag without
-    # doing any of the work. It no longer writes anything (see the test below),
-    # but the LABEL stays: from the reader's side the intent is still "skip
-    # this", and whether that is recorded as progress is ours to get right, not
-    # theirs to read about. The complete-state half is unchanged.
-    assert '${complete ? "Start over" : "Skip onboarding"}' in js
+    assert '${complete ? "Restart getting started" : "Hide getting started"}' in js
 
 
 def test_skip_writes_no_flags_at_all():
@@ -88,5 +81,5 @@ def test_restart_never_promises_a_checklist_for_later():
     js = _js()
     handler = js.split("function wireRestartOnboardingMenuItem()", 1)[1].split("\n}\n", 1)[0]
     assert "restartJourney();" in handler
-    assert '"Onboarding restarted"' in handler
+    assert '"Getting started restarted"' in handler
     assert "once setup is finished" not in handler

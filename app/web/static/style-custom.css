@@ -445,7 +445,7 @@ html[data-ui-layout="rail"] body.detail-page footer {
 .cbn-bar-icon {
     flex-shrink: 0; width: 52px; height: 52px; border-radius: 14px;
     background: var(--ds-surface); border: 1px solid var(--ds-border-light);
-    box-shadow: 0 2px 8px color-mix(in srgb, var(--ds-text-primary) 7%, transparent);
+    box-shadow: 0 2px 8px color-mix(in srgb, var(--ds-shadow-color) 7%, transparent);
     display: grid; place-items: center;
 }
 .cbn-bar-orb { width: 30px; height: 30px; display: block; }
@@ -463,7 +463,7 @@ html[data-ui-layout="rail"] body.detail-page footer {
 .cbn-tool {
     display: grid; place-items: center;
     background: var(--ds-surface); border: 1px solid var(--ds-agnes-line);
-    box-shadow: 0 1px 3px color-mix(in srgb, var(--ds-text-primary) 6%, transparent);
+    box-shadow: 0 1px 3px color-mix(in srgb, var(--ds-shadow-color) 6%, transparent);
 }
 .cbn-tool img { object-fit: contain; display: block; }
 
@@ -500,7 +500,7 @@ html[data-ui-layout="rail"] body.detail-page footer {
     position: absolute; width: 36px; height: 36px; border-radius: 11px;
     background: var(--ds-surface); border: 1px solid var(--ds-agnes-line);
     display: grid; place-items: center;
-    box-shadow: 0 5px 13px color-mix(in srgb, var(--ds-text-primary) 12%, transparent);
+    box-shadow: 0 5px 13px color-mix(in srgb, var(--ds-shadow-color) 12%, transparent);
 }
 .cbn-orbit .sat img { width: 19px; height: 19px; object-fit: contain; display: block; }
 .cbn-orbit .s1 { left: 108px; top: 1px; }
@@ -616,7 +616,7 @@ html[data-ui-layout="rail"] body.detail-page footer {
     /* Depth through light, not a heavy card: a whisper of a shadow + a soft
        coloured lift. */
     box-shadow:
-        0 1px 2px color-mix(in srgb, var(--ds-text-primary) 4%, transparent),
+        0 1px 2px color-mix(in srgb, var(--ds-shadow-color) 4%, transparent),
         0 22px 52px -42px color-mix(in srgb, var(--ds-primary) 34%, transparent);
 }
 
@@ -5849,7 +5849,7 @@ textarea.form-textarea::placeholder { color: var(--text-muted); }
 .data-table-wrap.is-cue-right .data-table--pinned-actions thead th:last-child {
     box-shadow:
         inset 6px 0 6px -6px color-mix(in srgb, var(--ds-text-muted) 26%, transparent),
-        -8px 0 10px -8px color-mix(in srgb, var(--ds-text-primary) 14%, transparent);
+        -8px 0 10px -8px color-mix(in srgb, var(--ds-shadow-color) 14%, transparent);
     /* One step above the table's own dividers — enough to read as the edge
        of a frozen pane, not enough to compete with the header rule. */
     border-left-color: color-mix(in srgb, var(--ds-text-muted) 42%, transparent);

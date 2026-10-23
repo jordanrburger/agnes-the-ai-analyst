@@ -70,3 +70,15 @@ def test_requires_chat_access(seeded_app):
     c = seeded_app["client"]
     resp = c.get("/api/chat/suggestions", headers=_auth(seeded_app["analyst_token"]))
     assert resp.status_code == 403
+
+
+def test_landing_reports_the_member_empty_state_and_the_plain_chat_block(seeded_app):
+    _grant_chat(seeded_app, users=["analyst1"])
+    c = seeded_app["client"]
+    resp = c.get("/api/chat/landing", headers=_auth(seeded_app["analyst_token"]))
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["admin_notice"] is None
+    assert body["home_no_reach"] is True
+    assert body["chat_capabilities"]["is_admin"] is False
+    assert "__default__" in body["chat_agent_reach"]

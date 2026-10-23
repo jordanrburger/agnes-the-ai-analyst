@@ -100,7 +100,6 @@ function RhythmSelect({
     <div className="tw:w-40">
       <Select
         aria-label="Metric"
-        sizing="medium"
         items={RHYTHM_METRICS.map((choice) => ({ value: choice, label: RHYTHM_LABELS[choice] }))}
         value={metric}
         onValueChange={(value) => onChange(value as RhythmMetric)}

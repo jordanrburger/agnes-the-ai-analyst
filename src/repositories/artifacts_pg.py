@@ -1753,9 +1753,7 @@ class ArtifactsPgRepository:
     def lock_design_system_version(conn: Connection, design_system_id: str, number: int) -> bool:
         return (
             conn.execute(
-                sa.text(
-                    "SELECT 1 FROM design_system_versions WHERE design_system_id = :id AND number = :n FOR SHARE"
-                ),
+                sa.text("SELECT 1 FROM design_system_versions WHERE design_system_id = :id AND number = :n FOR SHARE"),
                 {"id": design_system_id, "n": number},
             ).first()
             is not None
@@ -2031,6 +2029,48 @@ class ArtifactsPgRepository:
                     sa.text("SELECT user_id FROM artifact_user_grants WHERE artifact_id = :pid"),
                     {"pid": artifact_id},
                 ).scalars()
+            )
+
+    def has_any_share(self, artifact_id: str) -> bool:
+        with self._engine.connect() as conn:
+            return bool(
+                conn.execute(
+                    sa.text(
+                        "SELECT EXISTS (SELECT 1 FROM resource_grants "
+                        "WHERE resource_type = 'artifact' AND resource_id = :pid) "
+                        "OR EXISTS (SELECT 1 FROM artifact_grants WHERE artifact_id = :pid) "
+                        "OR EXISTS (SELECT 1 FROM artifact_user_grants WHERE artifact_id = :pid)"
+                    ),
+                    {"pid": artifact_id},
+                ).scalar()
+            )
+
+    def find_chat_pin(self, owner_user_id: str, query_key: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        f"SELECT {_PUB_COLS} FROM artifacts WHERE owner_user_id = :owner AND status <> 'trashed' "
+                        "AND created_by_context->>'source' = 'chat_pin' AND created_by_context->>'query_key' = :key "
+                        "ORDER BY created_at DESC LIMIT 1"
+                    ),
+                    {"owner": owner_user_id, "key": query_key},
+                )
+                .mappings()
+                .first()
+            )
+        return _row(row)
+
+    def count_chat_pins(self, owner_user_id: str) -> int:
+        with self._engine.connect() as conn:
+            return int(
+                conn.execute(
+                    sa.text(
+                        "SELECT COUNT(*) FROM artifacts WHERE owner_user_id = :owner AND status <> 'trashed' "
+                        "AND created_by_context->>'source' = 'chat_pin'"
+                    ),
+                    {"owner": owner_user_id},
+                ).scalar_one()
             )
 
     def mark_user_grant_seen(self, artifact_id: str, user_id: str) -> bool:

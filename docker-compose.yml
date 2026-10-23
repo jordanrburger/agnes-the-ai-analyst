@@ -397,7 +397,7 @@ services:
     # stays: the sandbox gateway does reach each sandbox's envd by IP.
     networks: [default, agnes-kai-sandbox]
     restart: unless-stopped
-    mem_limit: 256m
+    mem_limit: 512m
     cpus: 0.25
 
   # Egress policy for chat.docker_egress_mode=allowlist: dual-homed on the
