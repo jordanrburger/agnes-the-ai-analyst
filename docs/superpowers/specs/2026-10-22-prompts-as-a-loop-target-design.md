@@ -187,10 +187,16 @@ The SA2-14 machinery is reused, with the shadow widened from the default agent t
       agent's **standing set**;
     - the two memory checks nearest the edit.
   - A prompt proposal needs at least four regression checks to be checkable.
-- **Verdict.** `score_evaluation`, unchanged. A prompt proposal can be approved only when it is verified,
-  or shows no clear gain with no regression lost. *Failed* is reject-only. *Couldn't check* is reject-only
-  too (default D3), because an unchecked instruction change is the change most likely to regress
-  something nobody looked at.
+- **Verdict.** `score_evaluation`, unchanged. Its status alone does not decide approval: "no clear gain" is
+  `unverified` with reason `no_lift`, just like every other unchecked outcome. The approve gate therefore
+  reads the latest evaluation's reason:
+  - status `verified`: approvable;
+  - `unverified` with reason `no_lift`: approvable, because it gained less than the margin and lost no
+    regression (a regression would have been reason `regression`);
+  - reason `regression` (*Failed*): reject-only;
+  - every other reason (*Couldn't check*: `no_checks`, `error`, `incomplete`, `budget_exhausted`, `stale`):
+    reject-only too (default D3), because an unchecked instruction change is the change most likely to
+    regress something nobody looked at.
 - **Budget.** The same daily check budget. Claim order is memory, then skills, then prompts, so a prompt
   check spends only what the cheaper, safer targets left.
 
