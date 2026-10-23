@@ -17,7 +17,6 @@ from src.artifacts.errors import (
     InsufficientLevel,
     InvalidContent,
     InvalidState,
-    ModeMismatch,
     NotFound,
     NotMarkdownSource,
     PublishInProgress,
@@ -102,10 +101,9 @@ class WorkingCopies:
                 hint="split the document, or raise artifacts.limits.max_working_copy_bytes in /admin/server-config",
             )
 
-    def _check_room(self, user: Any, user_id: str) -> None:
+    def _check_room(self, user_id: str) -> None:
         cap = int(self.artifacts.limits["max_working_copies_per_user"])
-        held = self.list_mine(user, user_id, limit=cap, cursor=None)
-        if held["has_more"] or len(held["data"]) >= cap:
+        if self.repo.count_for_owner(user_id) >= cap:
             raise WorkingCopyLimit(
                 f"you already hold {cap} working copies",
                 hint="delete one you no longer need, or ask an admin to raise artifacts.limits.max_working_copies_per_user",
@@ -160,13 +158,26 @@ class WorkingCopies:
         data: list[dict] = []
         has_more = False
         for row in rows():
-            if row["artifact_id"] is not None:
-                artifact = self.artifact_repo.get(row["artifact_id"])
-                if artifact is None or effective_level(user, artifact) is None:
-                    continue
             if len(data) == limit:
                 has_more = True
                 break
+            if row["artifact_id"] is not None:
+                artifact = self.artifact_repo.get(row["artifact_id"])
+                if artifact is None or effective_level(user, artifact) is None:
+                    row = {
+                        "id": row["id"],
+                        "artifact_id": None,
+                        "title": "",
+                        "mode": "document",
+                        "revision": row["revision"],
+                        "base_version": None,
+                        "published_revision": None,
+                        "published_version": None,
+                        "size_bytes": row["size_bytes"],
+                        "created_at": row["created_at"],
+                        "updated_at": row["updated_at"],
+                        "access_lost": True,
+                    }
             data.append(row)
         next_cursor = encode_cursor(data[-1]) if has_more and data else None
         return {"data": data, "has_more": has_more, "next_cursor": next_cursor}
@@ -242,7 +253,7 @@ class WorkingCopies:
         self, user: Any, user_id: str, *, artifact_id: str | None, title: str | None, mode: str | None
     ) -> tuple[dict, bool, bool]:
         if artifact_id is None:
-            self._check_room(user, user_id)
+            self._check_room(user_id)
             chosen = self._check_mode(mode or "document")
             clean = self._check_title(title or "")
             markdown = SLIDES_FRONT_MATTER if chosen == "slides" else ""
@@ -263,7 +274,7 @@ class WorkingCopies:
         adopted = self._adopt_lost_receipt(user_id, artifact_id)
         if adopted is not None:
             return adopted, False, artifact.get("head_mode") == "pinned"
-        self._check_room(user, user_id)
+        self._check_room(user_id)
         version, pinned = self._seed_version(artifact)
         if version.get("source_type") != "markdown":
             raise NotMarkdownSource(
@@ -299,7 +310,6 @@ class WorkingCopies:
         *,
         markdown: str,
         title: str,
-        mode: str,
         expected_revision: int,
     ) -> dict:
         self.require_enabled()
@@ -308,19 +318,13 @@ class WorkingCopies:
             raise InvalidContent("markdown must be text")
         self._check_size(markdown)
         clean = self._check_title(title)
-        chosen = self._check_mode(mode)
-        if mode_of(markdown) != chosen:
-            raise ModeMismatch(
-                "the mode does not match the document's front matter",
-                hint="set agnes.mode in the front matter to match",
-            )
         updated = self.repo.update_if_revision(
             working_copy_id,
             user_id,
             expected_revision=int(expected_revision),
             title=clean,
             markdown=markdown,
-            mode=chosen,
+            mode=mode_of(markdown),
         )
         if updated is None:
             latest = self.readable(user, user_id, working_copy_id)

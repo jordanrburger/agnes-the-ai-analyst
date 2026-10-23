@@ -68,6 +68,10 @@ class WorkingCopySummary(BaseModel):
     published_revision: int | None = None
     published_version: int | None = None
     size_bytes: int
+    access_lost: bool = Field(
+        default=False,
+        description="True when the person can no longer open the artifact this copy was taken from; the entry carries no title or text and can only be deleted.",
+    )
     created_at: datetime
     updated_at: datetime
 
@@ -91,7 +95,10 @@ class WorkingCopyCreate(BaseModel):
 class WorkingCopyUpdate(BaseModel):
     markdown: str
     title: str = Field(max_length=500)
-    mode: Literal["document", "slides"]
+    mode: Literal["document", "slides"] | None = Field(
+        default=None,
+        description="Ignored: the mode is derived from the Markdown front matter and returned.",
+    )
     expected_revision: int = Field(ge=1)
 
 
@@ -208,7 +215,6 @@ def save_working_copy(
             working_copy_id,
             markdown=body.markdown,
             title=body.title,
-            mode=body.mode,
             expected_revision=body.expected_revision,
         )
     )

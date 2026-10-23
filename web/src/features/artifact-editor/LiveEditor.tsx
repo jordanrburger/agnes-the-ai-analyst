@@ -22,11 +22,11 @@ import {
 import { downloadMarkdown } from './download'
 import { ImageDialog, LinkDialog } from './EditorDialogs'
 import { editorExtensions } from './extensions'
-import { detectMode, withMode, type EditorMode } from './frontMatter'
+import { withMode, type EditorMode } from './frontMatter'
 import { isImageType, prepareImage } from './images'
 import { clearLocal, readLocal, recordKey, writeLocal, type LocalRecord } from './localStore'
 import { PreviewDialog } from './PreviewDialog'
-import { PublishDialog } from './PublishDialog'
+import { PublishDialog, type PublishMemo } from './PublishDialog'
 import { RebaseDialog, type RebaseOutcome, type RebaseReason } from './RebaseDialog'
 import { RefusedView } from './RefusedView'
 import { Toolbar } from './Toolbar'
@@ -36,8 +36,6 @@ import { useViewportRest } from './useViewportRest'
 type DialogName = 'link' | 'image' | 'publish' | 'preview' | 'discard' | 'rebase' | null
 
 const PERSIST_MS = 300
-const MODE_DISAGREES =
-  'The Document/Slides setting and the document header disagree, so this change is not saved. Switch the mode again, or fix the header.'
 const UNSAVEABLE =
   'The last change cannot be written as Markdown without altering it. Undo it to keep saving.'
 
@@ -70,6 +68,12 @@ export function LiveEditor({
   const [artifactId, setArtifactId] = useState(copy.artifact_id ?? null)
   const [baseVersion, setBaseVersion] = useState(copy.base_version ?? null)
   const [busy, setBusy] = useState(false)
+  const publishMemo = useRef<PublishMemo>({
+    summary: '',
+    keywords: '',
+    summaryTouched: false,
+    keywordsTouched: false,
+  })
   const [behind, setBehind] = useState<{ deleted: boolean } | null>(null)
   const [rebaseReason, setRebaseReason] = useState<RebaseReason>('open')
   const [mineSnapshot, setMineSnapshot] = useState({ markdown: '', title: '' })
@@ -189,12 +193,16 @@ export function LiveEditor({
       save: async (draft, expected) => {
         const saved = await api.save(copy.id, draft, expected)
         setRevision(saved.revision)
+        if (saved.mode !== modeRef.current) {
+          modeRef.current = saved.mode
+          setModeState(saved.mode)
+          editor.view.dispatch(editor.state.tr.setMeta('editorStyle', saved.mode))
+        }
         return saved
       },
       revision: copy.revision,
       acknowledged: digest({ markdown: copy.markdown, title: copy.title, mode: copy.mode }),
       validate: (draft) => {
-        if (detectMode(prepare(draft.markdown).frontMatter) !== draft.mode) return MODE_DISAGREES
         if (!editedRef.current) return null
         return writesBackSame(editor, prepare(draft.markdown).body, () => editorExtensions())
           ? null
@@ -695,6 +703,7 @@ export function LiveEditor({
       {dialog === 'publish' && (
         <PublishDialog
           api={api}
+          memo={publishMemo}
           target={{
             id: copy.id,
             artifactId,
@@ -703,6 +712,12 @@ export function LiveEditor({
             publishedRevision,
           }}
           onPublished={(result) => {
+            publishMemo.current = {
+              summary: '',
+              keywords: '',
+              summaryTouched: false,
+              keywordsTouched: false,
+            }
             setPublishedRevision(saverRef.current?.revision ?? revision)
             setArtifactId(result.artifact_id)
             setBaseVersion(result.version)

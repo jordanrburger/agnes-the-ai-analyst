@@ -98716,6 +98716,12 @@
       },
       "WorkingCopySummary": {
         "properties": {
+          "access_lost": {
+            "default": false,
+            "description": "True when the person can no longer open the artifact this copy was taken from; the entry carries no title or text and can only be deleted.",
+            "title": "Access Lost",
+            "type": "boolean"
+          },
           "artifact_id": {
             "anyOf": [
               {
@@ -98819,12 +98825,20 @@
             "type": "string"
           },
           "mode": {
-            "enum": [
-              "document",
-              "slides"
+            "anyOf": [
+              {
+                "enum": [
+                  "document",
+                  "slides"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
             ],
-            "title": "Mode",
-            "type": "string"
+            "description": "Ignored: the mode is derived from the Markdown front matter and returned.",
+            "title": "Mode"
           },
           "title": {
             "maxLength": 500,
@@ -98835,7 +98849,6 @@
         "required": [
           "markdown",
           "title",
-          "mode",
           "expected_revision"
         ],
         "title": "WorkingCopyUpdate",

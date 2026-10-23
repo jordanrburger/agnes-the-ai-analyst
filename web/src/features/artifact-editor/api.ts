@@ -79,7 +79,6 @@ export function editorApi(api: ApiClient) {
           body: {
             markdown: draft.markdown,
             title: draft.title,
-            mode: draft.mode,
             expected_revision: expectedRevision,
           },
         }),

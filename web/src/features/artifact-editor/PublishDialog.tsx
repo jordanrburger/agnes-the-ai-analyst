@@ -1,6 +1,6 @@
 import { Button, FormGroup, Label } from '@keboola/design'
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type MutableRefObject } from 'react'
 import { Note } from '../../patterns'
 import { DialogShell } from '../../patterns/DialogShell'
 import {
@@ -20,6 +20,13 @@ function parseKeywords(text: string): string[] {
     .filter(Boolean)
 }
 
+export interface PublishMemo {
+  summary: string
+  keywords: string
+  summaryTouched: boolean
+  keywordsTouched: boolean
+}
+
 export interface PublishTarget {
   id: string
   artifactId: string | null
@@ -31,6 +38,7 @@ export interface PublishTarget {
 export function PublishDialog({
   api,
   target,
+  memo,
   onPublished,
   onKeepEditing,
   onBehind,
@@ -38,15 +46,16 @@ export function PublishDialog({
 }: {
   api: EditorApi
   target: PublishTarget
+  memo: MutableRefObject<PublishMemo>
   onPublished: (result: Published) => void
   onKeepEditing: () => void
   onBehind: (baseDeleted: boolean) => void
   onClose: () => void
 }) {
-  const [summary, setSummary] = useState('')
-  const [keywords, setKeywords] = useState('')
-  const [summaryTouched, setSummaryTouched] = useState(false)
-  const [keywordsTouched, setKeywordsTouched] = useState(false)
+  const [summary, setSummary] = useState(memo.current.summary)
+  const [keywords, setKeywords] = useState(memo.current.keywords)
+  const [summaryTouched, setSummaryTouched] = useState(memo.current.summaryTouched)
+  const [keywordsTouched, setKeywordsTouched] = useState(memo.current.keywordsTouched)
   const [done, setDone] = useState<Published | null>(null)
   const { artifactId, baseVersion } = target
 
@@ -185,6 +194,7 @@ export function PublishDialog({
           onValueChange={(next) => {
             setSummary(next)
             setSummaryTouched(true)
+            memo.current = { ...memo.current, summary: next, summaryTouched: true }
           }}
         />
       </FormGroup>
@@ -197,6 +207,7 @@ export function PublishDialog({
           onValueChange={(next) => {
             setKeywords(next)
             setKeywordsTouched(true)
+            memo.current = { ...memo.current, keywords: next, keywordsTouched: true }
           }}
         />
       </FormGroup>

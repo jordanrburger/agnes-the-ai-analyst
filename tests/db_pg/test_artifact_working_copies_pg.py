@@ -279,7 +279,29 @@ def test_losing_access_to_the_artifact_hides_the_working_copy(env):
         c.post(f"{BASE}/{wc['id']}/preview-code", json={"revision": wc["revision"]}, headers=other).status_code == 404
     )
     assert _publish_as(env, wc, "other").status_code == 404
+    listed = c.get(BASE, headers=other).json()["data"]
+    assert len(listed) == 1 and listed[0]["id"] == wc["id"] and listed[0]["access_lost"] is True
+    assert listed[0]["title"] == "" and listed[0]["artifact_id"] is None
+    assert c.delete(f"{BASE}/{wc['id']}", headers=other).status_code == 204
     assert c.get(BASE, headers=other).json()["data"] == []
+
+
+def test_a_copy_the_person_can_no_longer_open_still_counts_towards_the_cap(env, monkeypatch):
+    from app.instance_config import artifacts_limits
+    from src.repositories import artifacts_repo
+
+    c, owner, other = env["c"], env["owner"], env["other"]
+    pub = c.post("/api/artifacts", json={"markdown": "# Memo\n\nv1"}, headers=owner).json()
+    repo = artifacts_repo()
+    with repo.engine.begin() as conn:
+        repo.replace_user_grants(conn, pub["id"], {"other1": "manage"}, actor_id="analyst1")
+    assert c.post(BASE, json={"artifact_id": pub["id"]}, headers=other).status_code == 201
+    with repo.engine.begin() as conn:
+        repo.replace_user_grants(conn, pub["id"], {}, actor_id="analyst1")
+    capped = {**artifacts_limits(), "max_working_copies_per_user": 1}
+    monkeypatch.setattr("app.instance_config.artifacts_limits", lambda: capped)
+    refused = c.post(BASE, json={"title": "new"}, headers=other)
+    assert refused.status_code == 409 and refused.json()["detail"]["error"] == "working_copy_limit"
 
 
 def test_demotion_to_reader_keeps_saving_but_not_publishing(env):
@@ -363,9 +385,14 @@ def test_slides_mode_must_match_the_front_matter_and_publish_starts_the_presenta
     c, owner = env["c"], env["owner"]
     created = c.post(BASE, json={"title": "Deck", "mode": "slides"}, headers=owner).json()
     assert created["markdown"].startswith("---\nagnes:") and created["mode"] == "slides"
-    mismatch = _save(env, created, markdown="# No front matter", mode="slides")
-    assert mismatch.status_code == 422 and mismatch.json()["detail"]["error"] == "mode_mismatch"
-    deck = _save(env, created, markdown=created["markdown"] + "# One\n\n---\n\n# Two\n", mode="slides").json()
+    derived = _save(env, created, markdown="# No front matter", mode="slides")
+    assert derived.status_code == 200 and derived.json()["mode"] == "document"
+    deck = _save(
+        env,
+        {**created, "revision": derived.json()["revision"]},
+        markdown=created["markdown"] + "# One\n\n---\n\n# Two\n",
+        mode="slides",
+    ).json()
     published = _publish(env, deck).json()
     detail = c.get(f"/api/artifacts/{published['artifact_id']}", headers=owner).json()
     assert detail["presentation"] == "start"

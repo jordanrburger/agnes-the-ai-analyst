@@ -66171,6 +66171,12 @@ export interface components {
         };
         /** WorkingCopySummary */
         WorkingCopySummary: {
+            /**
+             * Access Lost
+             * @description True when the person can no longer open the artifact this copy was taken from; the entry carries no title or text and can only be deleted.
+             * @default false
+             */
+            access_lost: boolean;
             /** Artifact Id */
             artifact_id?: string | null;
             /** Base Version */
@@ -66211,9 +66217,9 @@ export interface components {
             markdown: string;
             /**
              * Mode
-             * @enum {string}
+             * @description Ignored: the mode is derived from the Markdown front matter and returned.
              */
-            mode: "document" | "slides";
+            mode?: ("document" | "slides") | null;
             /** Title */
             title: string;
         };

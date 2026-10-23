@@ -11,7 +11,7 @@ export interface SaveStatus {
 export type FlushResult = 'saved' | 'offline' | 'failed' | 'conflict'
 
 export function digest(draft: Draft): string {
-  const text = JSON.stringify([draft.title, draft.mode, draft.markdown])
+  const text = JSON.stringify([draft.title, draft.markdown])
   let h1 = 0xdeadbeef
   let h2 = 0x41c6ce57
   for (let i = 0; i < text.length; i += 1) {
@@ -153,10 +153,7 @@ export class Autosaver {
       return 'offline'
     }
     this.lastResult = 'failed'
-    const message =
-      errorCode(error) === 'mode_mismatch'
-        ? 'The Document/Slides setting and the document header disagree, so this change is not saved. Switch the mode again, or fix the header.'
-        : readableError(error, 'Could not save')
+    const message = readableError(error, 'Could not save')
     this.options.onStatus({ state: 'failed', message })
     return 'failed'
   }
