@@ -56,9 +56,22 @@ export function WhenCell({ iso, now }: { iso: string; now: Date }) {
   return <Timestamp value={iso} now={now} label={dayAndClock(iso, now)} />
 }
 
-export function SearchAllButton({ count, onClick }: { count: number; onClick: () => void }) {
+export function SearchAllButton({
+  count,
+  onClick,
+  quiet = false,
+}: {
+  count: number
+  onClick: () => void
+  quiet?: boolean
+}) {
   return (
-    <Button type="button" variant="invisible" size="small" onClick={onClick}>
+    <Button
+      type="button"
+      variant={quiet ? 'invisible' : 'secondary'}
+      size="small"
+      onClick={onClick}
+    >
       Show {count} in All
     </Button>
   )

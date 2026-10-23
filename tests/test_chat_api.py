@@ -185,6 +185,18 @@ def test_list_sessions_collapses_repeated_questions_and_says_which_were_answered
     assert plain[answered]["title"] == "Which region sells more"
 
 
+@pytest.mark.parametrize("look", [False, True])
+def test_overview_previews_and_searches_the_newest_message_only_in_the_new_look(
+    api_client: TestClient, logged_in_user, monkeypatch, look
+):
+    monkeypatch.setattr("app.api.chat.look_next", lambda request: look)
+    chat_id = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()["id"]
+    api_client.app.state.chat_repo.append_message(session_id=chat_id, role="user", content="Churn by **region**")
+    row = next(r for r in api_client.get("/api/chat/overview").json()["rows"] if r["id"] == chat_id)
+    assert row["last_message_preview"] == ("Churn by region" if look else "")
+    assert ("churn by region" in row["search"]) is look
+
+
 def test_created_session_and_its_list_row_say_whether_memory_is_off(api_client: TestClient, logged_in_user):
     created = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
     assert created["memory_off"] is False
