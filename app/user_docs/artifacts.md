@@ -775,6 +775,25 @@ tags**, and **Share…**, which opens it at **People & access**. **Add tag…** 
 the bar for ticked rows adds a tag to all of them. While you filter by tags,
 those tags are shown first on every row.
 
+### The artifact viewer
+
+Where an admin has turned on the new artifact viewer, selecting an artifact
+on the Artifacts page opens it in {{ brand }} on the whole screen, with live
+data and forms working as on its own link. A slim bar on top has Back, the
+title, its status, the version picker (pick an older version to read it in
+place), **Ask {{ brand }}**, **Present** (full screen, Escape to leave),
+**Share** and a **⋯** menu with the links to copy, **Watch…**, **Settings…**,
+**Rename…**, the link and password actions and the trash. One notice under
+the bar tells you what changed since you last looked, that you are on an
+older version, that someone asked for access, or that the artifact is in the
+trash. The panel on the right has four tabs: **Comments**, **Versions** (with
+**Compare**), **Decisions** and **Details** (summary, related artifacts, facts
+and your tags). **Settings…** opens one sheet for lifecycle, readers, Ask
+{{ brand }}, comment rules and live data, saved together with **Save**;
+**Who opened it**, notifications and ownership apply at once. On the
+Artifacts page, Space (or the expand button on a row) opens a **Quick look**
+of the artifact, and ← and → step through the list.
+
 ### Working on several at once
 
 Tick the boxes at the start of the rows, or the box in the header to tick
