@@ -51,6 +51,7 @@ function ChatRoute() {
       admin={user.is_admin}
       userMemory={bootstrap.user_memory}
       mediaUpload={bootstrap.chat_media_upload}
+      voice={bootstrap.voice}
       onCreated={(id) => void navigate({ search: { session: id }, replace: true })}
       onClearLink={() => void navigate({ search: {}, replace: true })}
       onNewChat={() => void navigate({ search: {} })}
