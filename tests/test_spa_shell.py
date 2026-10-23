@@ -803,6 +803,23 @@ def test_build_bootstrap_carries_settings_nav_flags_only_on_settings_pages() -> 
     assert "settings" not in spa.build_bootstrap(PLAIN_USER, "tok", ROUTES[2], list(ROUTES))
 
 
+def test_build_bootstrap_says_when_the_page_is_embedded_in_a_pane() -> None:
+    from starlette.requests import Request
+
+    chat = spa.SpaRoute(path="/chat", spa=True, title="Chat", guard="chat")
+
+    def request(query: bytes) -> Request:
+        from types import SimpleNamespace
+
+        scope = {"type": "http", "method": "GET", "path": "/chat", "query_string": query, "headers": []}
+        return Request({**scope, "route": SimpleNamespace(path="/chat")})
+
+    embedded = spa.build_bootstrap(PLAIN_USER, "tok", chat, [chat], request=request(b"agent=a1&embedded=1"))
+    assert embedded["embedded"] is True
+    plain = spa.build_bootstrap(PLAIN_USER, "tok", chat, [chat], request=request(b"agent=a1"))
+    assert "embedded" not in plain
+
+
 def test_build_bootstrap_carries_artifact_settings_only_on_artifact_pages(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -900,7 +917,6 @@ def test_route_entry_carries_its_stylesheets_so_a_hosted_page_can_load_them() ->
     assert "stylesheets" not in by_path["/admin/old"]
 
 
-
 def test_route_entry_marks_an_app_screen_so_the_inbox_keeps_it_out_of_its_pane() -> None:
     screen = spa.SpaRoute(path="/agents", spa=True, app_screen=True)
     plain = spa.SpaRoute(path="/inbox", spa=True)
@@ -908,6 +924,7 @@ def test_route_entry_marks_an_app_screen_so_the_inbox_keeps_it_out_of_its_pane()
     by_path = {r["path"]: r for r in boot["routes"]}
     assert by_path["/agents"]["app_screen"] is True
     assert "app_screen" not in by_path["/inbox"]
+
 
 # ---------------------------------------------------------------- shell rendering
 
@@ -1186,7 +1203,6 @@ class TestFlippedAppsIndexOnAFreshApp:
         assert _bootstrap(r) is not None
 
 
-
 @pytest.fixture
 def _app_detail_flipped(monkeypatch: pytest.MonkeyPatch) -> None:
     import app.main
@@ -1226,7 +1242,6 @@ class TestFlippedAppDetailOnAFreshApp:
         r = client("/apps/detail/no-such-app")
         assert r.status_code == 404
         assert r.json()["detail"] == "data_app_not_found"
-
 
 
 def test_dev_server_is_ignored_outside_local_dev_mode(shell_app: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1458,9 +1473,7 @@ def _public_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClien
     return client
 
 
-def test_public_route_serves_the_bare_shell_without_a_session(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_public_route_serves_the_bare_shell_without_a_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(spa.REDIRECTS, "probe", lambda _request, _user: None)
     monkeypatch.setattr(spa, "get_instance_support", lambda: 'Mail <a href="mailto:a@example.com">us</a>')
     r = _public_client(tmp_path, monkeypatch).get("/public")
