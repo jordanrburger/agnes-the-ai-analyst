@@ -1,5 +1,5 @@
 import { Button, ButtonInline } from '@keboola/design'
-import { ChartLine, Plus, RotateCw, Sparkles } from '@keboola/design/icons'
+import { ChartLine, Pencil, Plus, RotateCw, Sparkles } from '@keboola/design/icons'
 import {
   useMutation,
   useQueries,
@@ -719,16 +719,23 @@ export function Tiles({
       id={NUMBERS_ID}
       title="Your numbers"
       aside={
-        canAdd && filled > 0 && !addTile ? (
-          <Button
-            variant="invisible"
-            size="small"
-            aria-label="Add a number"
-            onClick={() => setAdding(true)}
-          >
-            <Plus size={14} aria-hidden />
-            Add
-          </Button>
+        filled > 0 && !addTile ? (
+          canAdd ? (
+            <Button
+              variant="invisible"
+              size="small"
+              aria-label="Add a number"
+              onClick={() => setAdding(true)}
+            >
+              <Plus size={14} aria-hidden />
+              Add
+            </Button>
+          ) : (
+            <Button variant="invisible" size="small" onClick={() => setAdding(true)}>
+              <Pencil size={14} aria-hidden />
+              Edit numbers
+            </Button>
+          )
         ) : undefined
       }
     >

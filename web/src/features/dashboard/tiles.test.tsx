@@ -108,6 +108,25 @@ describe('Add a number', () => {
   })
 })
 
+describe('Your numbers at the pin limit', () => {
+  it('still opens the gallery so a number can be unpinned to make room', async () => {
+    const pins = Array.from({ length: 8 }, (_, i) => ({
+      id: `pin-${i}`,
+      artifact_id: 'a1',
+      query_name: i === 0 ? 'revenue_mtd' : `q${i}`,
+      query_description: `Number ${i}`,
+      artifact_title: 'Finance pulse',
+      position: i,
+      available: true,
+    }))
+    renderTiles(vi.fn(), client(pins))
+    await userEvent.click(await screen.findByRole('button', { name: 'Edit numbers' }))
+    expect(await screen.findByText('Home holds 8 numbers. Unpin one to add another.')).toBeVisible()
+    expect(await screen.findByRole('button', { name: 'Revenue MTD, on Home' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Open receivables, pin to Home' })).toBeDisabled()
+  })
+})
+
 describe('the Add numbers gallery layout', () => {
   const group = (id: string, n: number) => ({
     id,
