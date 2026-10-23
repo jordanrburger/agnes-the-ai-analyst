@@ -6791,8 +6791,6 @@ const HOME_ASK_MAX_AGE_MS = 60_000;
 
 let _homeAskFiles = 0;
 
-/** The meeting or issue a Home question is about: sent once as `about`
- *  beside that same question, which the server fences ahead of it. */
 let _homeAbout = null;
 
 function _takeHomeAsk() {
@@ -18592,8 +18590,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   const pendingArtifacts = _resendArtifacts.get(submitId) || (!keepComposer && picker && picker.count() ? picker.take() : []);
   _resendArtifacts.delete(submitId);
   const replyRun = !keepComposer ? _runCards.currentReply() : null;
-  if (_homeAbout && !_homeAbout.submitId && !keepComposer && !replyRun && _homeAbout.text === text.trim()) _homeAbout.submitId = submitId;
-  const pendingAbout = _homeAbout && _homeAbout.submitId === submitId ? _homeAbout.about : null;
+  const pendingAbout = !replyRun && _homeAbout && text.trim().startsWith(_homeAbout.text) ? _homeAbout.about : null;
   const _restoreArtifacts = () => {
     // Back to the picker on exactly the paths that put the FILES back into
     // the strip — an ordinary submit's chips came from there. A RESEND's
@@ -19063,6 +19060,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
     // (an `error` frame naming this submit) when one is not readable — see
     // `_takeBackRefusedArtifacts`.
     ws.send(JSON.stringify({ type: "user_msg", text, client_msg_id: submitId, ..._artifactsField(picker, pendingArtifacts), ...(pendingSelection ? { selection: pendingSelection.wire } : {}), ...(replyRun ? { reply_to_run_id: replyRun.runId } : {}), ...(pendingAbout ? { about: pendingAbout } : {}) }));
+    if (pendingAbout) _homeAbout = null;
     _dropDraft();
     _claimComposerDraft(submitChatId);
     const stillReplying = _runCards.currentReply();
@@ -19188,8 +19186,6 @@ function _askContextChip(context) {
   return chip;
 }
 
-/** "About: Agnes Sync · 14:00" over a question asked from Home about a
- *  meeting or an issue; links to it in Calendar or the tracker. */
 function _dayContextChip(about) {
   const url = typeof about.url === "string" && about.url.startsWith("https://") ? about.url : "";
   const chip = document.createElement(url ? "a" : "span");

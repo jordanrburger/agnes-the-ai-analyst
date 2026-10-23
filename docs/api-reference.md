@@ -6387,7 +6387,7 @@ field ever being non-empty.
   descriptions 2,000, lists 20 items, links `https://` only) and puts the
   record ahead of the message as a fenced context block of untrusted data,
   with fixed brief instructions for a meeting. Anything else is ignored and
-  the text goes through as typed. Ignored beside `reply_to_run_id` or `selection`.
+  the text goes through as typed. Honoured only from the conversation's owner while the `home_dashboard` switch is on, and ignored beside `reply_to_run_id` or `selection`.
 - /api/chat/sessions/{chat_id}
 - /api/chat/sessions/{chat_id}/archived — `PUT {archived}`. Archiving takes
   a conversation out of the normal history, so it must not leave a sandbox

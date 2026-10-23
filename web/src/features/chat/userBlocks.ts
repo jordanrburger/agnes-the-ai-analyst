@@ -74,12 +74,14 @@ const splitDay = (text: string) => {
   const parsed = fenced(text, DAY_LEAD)
   const { payload } = parsed ?? {}
   if (!parsed || !payload || typeof payload.title !== 'string') return null
-  if (payload.kind !== 'meeting' && payload.kind !== 'issue') return null
-  const key = payload.kind === 'issue' && typeof payload.key === 'string' ? payload.key : ''
+  const kind: 'meeting' | 'issue' | null =
+    payload.kind === 'meeting' ? 'meeting' : payload.kind === 'issue' ? 'issue' : null
+  if (!kind) return null
+  const key = kind === 'issue' && typeof payload.key === 'string' ? payload.key : ''
   const url =
     typeof payload.url === 'string' && payload.url.startsWith('https://') ? payload.url : null
   const label = [key, payload.title].filter(Boolean).join(' · ')
-  return { about: { kind: payload.kind, label, url }, question: parsed.question }
+  return { about: { kind, label, url }, question: parsed.question }
 }
 
 const splitSelection = (text: string) => {

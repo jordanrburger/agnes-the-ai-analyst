@@ -68,12 +68,37 @@ def test_the_chat_page_parser_agrees_with_the_server():
         f"{day_context.BLOCK_LEAD} — but no fence",
     ]
     script = (
-        "global.window = global;\n"
-        + SPLITTER.read_text()
-        + f"\nconst cases = {json.dumps(cases)};\n"
+        "global.window = global;\n" + SPLITTER.read_text() + f"\nconst cases = {json.dumps(cases)};\n"
         "console.log(JSON.stringify(cases.map((c) => window.GroundedSelection.splitDayContext(c))));"
     )
     out = subprocess.run([node, "--input-type=module", "-e", script], capture_output=True, text=True, check=True)
     for text, got in zip(cases, json.loads(out.stdout), strict=True):
         server = day_context.split(text)
         assert got == (None if server is None else {"about": server[0], "question": server[1]})
+
+
+class _Repo:
+    def __init__(self, owner):
+        self.owner = owner
+
+    def get_session(self, chat_id):
+        return None if self.owner is None else type("S", (), {"user_email": self.owner})()
+
+
+@pytest.mark.parametrize(
+    ("home_on", "owner", "attached"),
+    [
+        (True, "me@example.com", True),
+        (False, "me@example.com", False),
+        (True, "other@example.com", False),
+        (True, None, False),
+    ],
+)
+def test_only_the_owner_with_home_on_attaches_an_item(monkeypatch, home_on, owner, attached):
+    from app import instance_config
+    from app.api.chat import _text_about_day
+
+    monkeypatch.setattr(instance_config, "get_home_dashboard_enabled", lambda: home_on)
+    text = _text_about_day(_Repo(owner), "c1", "me@example.com", MEETING, "Brief me")
+    assert text.startswith(day_context.BLOCK_LEAD) is attached
+    assert text.endswith("Brief me")
