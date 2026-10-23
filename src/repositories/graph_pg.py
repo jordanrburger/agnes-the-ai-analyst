@@ -3321,17 +3321,18 @@ class GraphPgRepository:
         FURTHER: `wrong`/`restricted` subjects are already excluded upstream
         in `candidates`, and a `revealed` correction adds no subject an admin
         could not already see, so ORing `revealed_ids` back in is a no-op."""
+        all_evidence = scope.all_evidence
         own_vis = scope.fact_claim_visible("c2", "cand.subject_id")
         vis3 = scope.claim_visible("c3")
         endpoints = scope.edge_endpoint_evidence(
             "endpoint_claims",
-            all_evidence=scope.all_evidence,
+            all_evidence=all_evidence,
             candidates=None if all_collections and not file_scoped else "candidates",
         )
         revealed_visible = scope.revealed_with_evidence(
             "cand.subject_id IN (SELECT subject_id FROM revealed_ids)", "rv.fact_id = cand.subject_id"
         )
-        all_ev_sql = "TRUE" if scope.all_evidence else "FALSE"
+        all_ev_sql = "TRUE" if all_evidence else "FALSE"
         candidate_where = (
             "c.fact_id IS NOT NULL" if all_collections else "c.corpus_id = :corpus_id AND c.fact_id IS NOT NULL"
         )
@@ -3377,7 +3378,7 @@ class GraphPgRepository:
                 SELECT subject_id FROM corrections WHERE subject_kind = 'fact' AND verdict = 'revealed'
             )"""
         )
-        if scope.unrestricted and not scope.all_evidence:
+        if scope.unrestricted and not all_evidence:
             return Sql(
                 candidates_sql
                 + f""",
