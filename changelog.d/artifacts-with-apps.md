@@ -38,3 +38,7 @@
 - In the new look, My watches uses the settings page shape.
 - With every switch off and the classic look, Artifacts, Chats, My watches and the
   shared list patterns look and behave as before.
+
+### Fixed
+- The Watch dialog's links to the agent builder, your conversations and notification
+  settings open in the same tab.
