@@ -579,7 +579,8 @@ export const ChatPage = ({
       (item) => item.kind === 'notice' || (item.kind === 'message' && item.message.role === 'user'),
     ) &&
     !session.topNotice &&
-    !session.state.turnInFlight
+    !session.state.turnInFlight &&
+    runCards.views.length === 0
 
   const [gap, setGap] = useState<{
     chatKey: string | null
