@@ -16,6 +16,8 @@
     pending: ["running", "info", "loader-circle"],
     ready: ["ready", "success", ""],
     failed: ["failed", "destructive", "octagon-alert"],
+    refused: ["needs-you", "warning", "triangle-alert"],
+    unavailable: ["needs-you", "warning", "triangle-alert"],
   };
 
   function render(status) {
