@@ -150,6 +150,41 @@ def test_list_sessions(api_client: TestClient, logged_in_user):
     assert arr[0]["surface"] == "web"
 
 
+def test_list_sessions_collapses_repeated_questions_and_says_which_were_answered(
+    api_client: TestClient, logged_in_user, monkeypatch
+):
+    repo = api_client.app.state.chat_repo
+
+    def ask(question: str) -> str:
+        chat_id = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()["id"]
+        repo.append_message(session_id=chat_id, role="user", content=question)
+        return chat_id
+
+    older = ask("Summarize a document")
+    newer = ask("Summarize a document")
+    answered = ask("Which region sells more?")
+    repo.append_message(session_id=answered, role="assistant", content="North.")
+
+    classic = {row["id"]: row for row in api_client.get("/api/chat/sessions?collapse=1").json()}
+
+    assert {older, newer, answered} <= set(classic)
+    assert "answered" not in classic[answered]
+
+    monkeypatch.setattr("app.api.chat.look_next", lambda request: True)
+    rows = {row["id"]: row for row in api_client.get("/api/chat/sessions?collapse=1").json()}
+
+    assert older not in rows
+    assert rows[newer]["answered"] is False
+    assert rows[answered]["answered"] is True
+    assert rows[answered]["title"] == "Which region sells more"
+
+    plain = {row["id"]: row for row in api_client.get("/api/chat/sessions").json()}
+
+    assert {older, newer, answered} <= set(plain)
+    assert plain[answered]["answered"] is True
+    assert plain[answered]["title"] == "Which region sells more"
+
+
 def test_created_session_and_its_list_row_say_whether_memory_is_off(api_client: TestClient, logged_in_user):
     created = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
     assert created["memory_off"] is False

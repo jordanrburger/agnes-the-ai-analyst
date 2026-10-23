@@ -819,6 +819,7 @@ def test_build_bootstrap_carries_artifact_settings_only_on_artifact_pages(
         "default_visibility": "public",
         "host": "hub.example.com",
         "origin": "https://hub.example.com",
+        "apps": False,
     }
     assert "artifacts" not in spa.build_bootstrap(PLAIN_USER, "tok", ROUTES[2], list(ROUTES))
 

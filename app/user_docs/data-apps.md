@@ -66,7 +66,7 @@ further changes; the draft-then-publish loop is the same every time.
 
 You choose who can open an app: only you, specific groups, or everyone. As
 the owner, change it from the app's detail page (reached from its row in
-[Apps](/apps)), or ask {{ brand }} in chat.
+[Artifacts](/apps)), or ask {{ brand }} in chat.
 
 Decide how the app **reads data** before you share it widely:
 

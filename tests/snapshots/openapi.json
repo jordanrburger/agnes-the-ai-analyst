@@ -21985,6 +21985,11 @@
             "title": "Id",
             "type": "string"
           },
+          "last_message_preview": {
+            "default": "",
+            "title": "Last Message Preview",
+            "type": "string"
+          },
           "owned": {
             "title": "Owned",
             "type": "boolean"
@@ -22185,6 +22190,17 @@
           "agent_unresolved": {
             "title": "Agent Unresolved",
             "type": "boolean"
+          },
+          "answered": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answered"
           },
           "archived": {
             "title": "Archived",
@@ -30334,6 +30350,17 @@
             "title": "Owner Email",
             "type": "string"
           },
+          "owner_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Name"
+          },
           "owner_user_id": {
             "title": "Owner User Id",
             "type": "string"
@@ -30410,6 +30437,11 @@
               }
             ],
             "title": "Runtime Tag"
+          },
+          "sent_to_me": {
+            "default": false,
+            "title": "Sent To Me",
+            "type": "boolean"
           },
           "size": {
             "anyOf": [
@@ -30513,9 +30545,9 @@
           "reachable",
           "state_label",
           "owner_email",
+          "visibility",
           "my_role",
-          "can_edit",
-          "visibility"
+          "can_edit"
         ],
         "title": "DataAppDetailOut",
         "type": "object"
@@ -31078,6 +31110,17 @@
             "title": "Owner Email",
             "type": "string"
           },
+          "owner_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Name"
+          },
           "owner_user_id": {
             "title": "Owner User Id",
             "type": "string"
@@ -31155,6 +31198,11 @@
             ],
             "title": "Runtime Tag"
           },
+          "sent_to_me": {
+            "default": false,
+            "title": "Sent To Me",
+            "type": "boolean"
+          },
           "size": {
             "anyOf": [
               {
@@ -31231,6 +31279,22 @@
             "default": false,
             "title": "Usage Tracking",
             "type": "boolean"
+          },
+          "visibility": {
+            "anyOf": [
+              {
+                "enum": [
+                  "private",
+                  "shared",
+                  "workspace"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Visibility"
           }
         },
         "required": [
@@ -34646,6 +34710,17 @@
             ],
             "title": "Owner Email"
           },
+          "owner_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Name"
+          },
           "owner_user_id": {
             "anyOf": [
               {
@@ -34882,6 +34957,17 @@
               }
             ],
             "title": "Owner Email"
+          },
+          "owner_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Name"
           },
           "owner_user_id": {
             "anyOf": [
@@ -144658,6 +144744,18 @@
               ],
               "description": "With profile=artifact-companion: the bound artifact version the conversation is about",
               "title": "Version"
+            }
+          },
+          {
+            "description": "Show only the newest of several conversations that asked the same single question, as the web sidebar does. Off by default, so every conversation is listed",
+            "in": "query",
+            "name": "collapse",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Show only the newest of several conversations that asked the same single question, as the web sidebar does. Off by default, so every conversation is listed",
+              "title": "Collapse",
+              "type": "boolean"
             }
           },
           {
