@@ -1542,18 +1542,19 @@ readership is on for that artifact and the caller may see readership
 (owner, manager or admin); otherwise the cell is "—" and an `opens` sort
 places the row last rather than revealing its rank.
 
-### Personal tags
+### Personal labels (My labels)
 
-Any caller can put **private tags** on any artifact they can read — their
+Any caller can put **private labels** (the UI says "My labels"; the API and storage keep the name `tags`) on any artifact they can read — their
 own folders for keeping many artifacts in order. Nobody else sees them, the
-owner included. A tag is trimmed, lower-cased, 1-40 characters, at most 20
+owner included. A label is trimmed, lower-cased, 1-40 characters, at most 20
 per artifact per user (`400 invalid_tag` otherwise); tagging an artifact
 you cannot read is the usual `404 artifact_not_found`. Stored in
 `artifact_user_tags` (Postgres-only, migration `0156_artifact_user_tags`),
 which cascades away with the artifact or the account.
 
-- Web: the `+ tag` button on a row (autocompletes from your tags), `×` on a
-  chip to remove it, and the **My tags** sidebar as folders with counts.
+- Web: the **Add my label…** action on the bar for ticked rows (autocompletes
+  from your labels), `×` on a chip to remove it, and the **My labels** sidebar
+  as folders with counts.
 - REST: `GET /api/artifacts/tags`, `PUT /api/artifacts/{id}/tags` with
   `{tags?, add?, remove?}`, `GET /api/artifacts?tag=…`.
 - CLI: `agnes artifact tag <id> --add x --remove y [--clear]`,
@@ -1637,6 +1638,16 @@ is one more entry.
 The center artifact's 25 newest decisions join the graph as `type: "decision"` nodes `{id, title, outcome, superseded}` with `decision` edges (artifact to decision) and `supersedes` edges (newer to older). On an instance still on the DuckDB app-state backend the decisions are simply absent.
 
 ### Summaries and keywords
+
+The keywords of the served version are the artifact's **public tags**: every
+reader sees them, the list and its **Tags** facet filter by them (`topic=` in the
+list URL, `keyword=` on the API), and `head_topics` / `all_topics` are their
+normalized form. They are separate from the private **My labels**
+(`my_tags`). An Editor edits the tags of the served head with the summary
+edit below, without publishing a version (the **Tags** field on the detail
+page). A publish that sends no `keywords` inherits the served head's; an
+explicit `[]` clears them (`ArtifactsService.submit_version`). A summary is
+not inherited.
 
 Every **version** carries an optional `summary` (one or two sentences, at
 most 2000 characters) and `keywords` (at most 20, each at most 40

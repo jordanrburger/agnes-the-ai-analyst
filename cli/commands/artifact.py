@@ -266,7 +266,7 @@ def _add_summary(body: dict, summary: str | None, summary_file: Path | None, key
 
 _SUMMARY_HELP = "One or two sentences about this version — shown in the list and searched"
 _SUMMARY_FILE_HELP = "Read the summary from a file"
-_KEYWORDS_HELP = "Comma-separated search keywords, e.g. revenue,q3"
+_KEYWORDS_HELP = "Comma-separated public tags (keywords everyone sees and filters by), e.g. teag-292,revenue"
 
 
 @artifact_app.command("create", rich_help_panel=_SECTION_PUBLISH)
@@ -636,13 +636,13 @@ _SORTS = ("updated", "created", "opens", "title", "relevance")
 def list_artifacts(
     query: str | None = typer.Argument(
         None,
-        help="Search title, owner name/email, your own tags, the current summary and keywords and the document text",
+        help="Search title, owner name/email, your own labels, the current summary and tags and the document text",
     ),
     view: str = typer.Option(
         "all", "--view", help="mine | shared | all | instance (instance = every artifact, admins only)"
     ),
-    tag: str | None = typer.Option(None, "--tag", help="Only artifacts carrying this one of your tags"),
-    keyword: str | None = typer.Option(None, "--keyword", help="Only artifacts whose current version has this keyword"),
+    tag: str | None = typer.Option(None, "--tag", help="Only artifacts carrying this one of your private labels"),
+    keyword: str | None = typer.Option(None, "--keyword", help="Only artifacts whose current version has this public tag"),
     owner: str | None = typer.Option(
         None,
         "--owner",
@@ -779,8 +779,8 @@ def list_artifacts(
 def facets(
     query: str | None = typer.Argument(None, help="Same search term as `artifact list`"),
     view: str = typer.Option("all", "--view", help="mine | shared | all | instance (instance = admins only)"),
-    tag: str | None = typer.Option(None, "--tag", help="Only artifacts carrying this one of your tags"),
-    keyword: str | None = typer.Option(None, "--keyword", help="Only artifacts whose current version has this keyword"),
+    tag: str | None = typer.Option(None, "--tag", help="Only artifacts carrying this one of your private labels"),
+    keyword: str | None = typer.Option(None, "--keyword", help="Only artifacts whose current version has this public tag"),
     owner: str | None = typer.Option(None, "--owner", help="Only artifacts owned by exactly this user id"),
     status: str | None = typer.Option(None, "--status", help="draft | final | trashed"),
     live: bool = typer.Option(False, "--live", help="Only artifacts that carry live-data queries"),
@@ -826,7 +826,7 @@ def facets(
     states = body.get("status") or {}
     typer.echo("Status: " + ", ".join(f"{k} {states.get(k, 0)}" for k in ("draft", "final", "trashed")))
     groups = (
-        ("Topics", body.get("topics") or [], "topic"),
+        ("Tags", body.get("topics") or [], "topic"),
         ("People", body.get("owners") or [], "name"),
         ("Agents", body.get("agents") or [], "name"),
         ("My labels", body.get("my_labels") or [], "tag"),
@@ -843,7 +843,7 @@ def facets(
 
 @artifact_app.command("tags", rich_help_panel=_SECTION_FIND)
 def my_tags(as_json: bool = typer.Option(False, "--json")):
-    """Your private artifact tags with how many artifacts carry each."""
+    """Your private artifact labels (My labels) with how many artifacts carry each."""
     resp = api_get(f"{_BASE}/tags")
     if resp.status_code != 200:
         _fail(resp)
@@ -852,7 +852,7 @@ def my_tags(as_json: bool = typer.Option(False, "--json")):
         typer.echo(json.dumps(rows, indent=2, default=str))
         return
     if not rows:
-        typer.echo("No tags yet. Add one with: agnes artifact tag <id> --add <tag>")
+        typer.echo("No labels yet. Add one with: agnes artifact tag <id> --add <label>")
         return
     for r in rows:
         typer.echo(f"{r.get('count', 0):>4}  {r.get('tag')}")
@@ -861,13 +861,14 @@ def my_tags(as_json: bool = typer.Option(False, "--json")):
 @artifact_app.command("tag", rich_help_panel=_SECTION_FIND)
 def tag_artifact(
     artifact_id: str = _ARTIFACT_REF,
-    add: list[str] = typer.Option([], "--add", help="Tag to add (repeatable)"),
-    remove: list[str] = typer.Option([], "--remove", help="Tag to remove (repeatable)"),
-    clear: bool = typer.Option(False, "--clear", help="Remove all your tags first"),
+    add: list[str] = typer.Option([], "--add", help="Label to add (repeatable)"),
+    remove: list[str] = typer.Option([], "--remove", help="Label to remove (repeatable)"),
+    clear: bool = typer.Option(False, "--clear", help="Remove all your labels first"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Set YOUR private tags on an artifact — labels only you see.
+    """Set YOUR private labels (My labels) on an artifact — only you see them.
 
+    For the public tags everyone sees, use `agnes artifact summary <id> --keywords a,b`.
     Trimmed and lower-cased, 1-40 characters, at most 20 per artifact.
     """
     if not (add or remove or clear):
@@ -884,7 +885,7 @@ def tag_artifact(
         typer.echo(json.dumps(body, indent=2, default=str))
         return
     tags = body.get("tags") or []
-    typer.echo(f"tags: {', '.join(tags)}" if tags else "tags: (none)")
+    typer.echo(f"labels: {', '.join(tags)}" if tags else "labels: (none)")
 
 
 @artifact_app.command("summary", rich_help_panel=_SECTION_VERSIONS)
@@ -903,9 +904,10 @@ def summary_cmd(
     apply: bool = typer.Option(False, "--apply", help="With --suggest: save the suggestion as-is"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Show or edit one version's summary and keywords.
+    """Show or edit one version's summary and keywords (its public tags).
 
-    With no --set/--summary-file/--keywords/--clear it prints them. Editing is
+    With no --set/--summary-file/--keywords/--clear it prints them. --keywords
+    sets the artifact's public tags without publishing a new version. Editing is
     for the version's author or a manager of the artifact. --suggest asks the
     instance's server-side model for a suggestion and prints it; --apply also
     saves it (stored as model-written, `summary_source: llm`).

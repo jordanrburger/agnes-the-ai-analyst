@@ -716,11 +716,11 @@ documents; the list updates as you type. When a search matches inside a
 document, the matching passage is shown under the title.
 
 **Filter** (or press F) works like the filter on the [Library](/library). It
-lists the things you can filter by: **Tags** (your own), **Status** (draft
-or final), **Data** (live or static), **Content** (reports, when your
-instance has metric governance on), **Owner**, **Agent**, **Topic** (the
-topics {{ brand }} picks out of each artifact, shared by everyone, unlike your
-tags), **Access** (private, selected
+lists the things you can filter by: **My labels** (your own, private),
+**Status** (draft or final), **Data** (live or static), **Content** (reports,
+when your instance has metric governance on), **Owner**, **Agent**,
+**Tags** (the public tags an artifact carries, the same for everyone, unlike
+your labels), **Access** (private, selected
 people, everyone or a public link), **Edited** (today, the last 7 days, the
 last 30 days, or older than 30 days) and **Comments** (has open comments or
 not). Pick one to see its values and how many artifacts each would show with
@@ -728,23 +728,23 @@ your other filters. Status, Data, Access, Edited and Comments always list all
 their values, so the menu reads the same every time: a value with nothing in
 it right now shows 0, muted, and you can still pick it, for example for a
 saved view that should catch artifacts with open comments when they come.
-Tags, Owner, Agent and Topic list only the values your artifacts carry.
+My labels, Owner, Agent and Tags list only the values your artifacts carry.
 **Edited** takes one range at a time, since a shorter range sits inside the
 longer ones; select the chosen one again to clear it. Elsewhere, tick as many
 as you like. Several values of one filter show artifacts
 that match any of them; several filters show only artifacts that match all of
-them. **Tags** and **Topic** can also ask for all of the ticked values: a
-switch at the top of their list chooses between **Any** and **All**. Tags start
-on **All**, topics on **Any**, and the chip says which, such as "Tags, all of:
-board, q3". **Clear all** removes every filter at once, and **Undo** in the
+them. **My labels** and **Tags** can also ask for all of the ticked values: a
+switch at the top of their list chooses between **Any** and **All**. My labels
+start on **All**, Tags on **Any**, and the chip says which, such as "My labels,
+all of: board, q3". **Clear all** removes every filter at once, and **Undo** in the
 message that follows brings them back. Each filter you use appears as a chip under
-the search box, such as "Owner: You, Priya Raman" or "Tags, all of: board,
+the search box, such as "Owner: You, Priya Raman" or "My labels, all of: board,
 q3". Select a chip to change its values, its × to remove it, or **Clear
 all**.
 
 The list loads 200 artifacts at a time, in the current order, and loads the
 next ones as you scroll to the end (or select **Load more**). The line under the
-list says how many of how many are loaded. A search, a single topic and a tag
+list says how many of how many are loaded. A search, a single tag and a label
 look through everything; the other filters look at the loaded artifacts, and a
 count with a + means more may match further down.
 
@@ -771,13 +771,13 @@ Display then sets the order under **Ordering**: last edited, created, title or
 most opened, and best match while you search. When the order is not the default, Display
 carries a dot and the bar above the list says so (for example "Sorted by
 title"). Display also groups the list by status,
-owner, agent, tag, access or when it was last edited, each group with a count
+owner, agent, label, access or when it was last edited, each group with a count
 that you can fold away, and chooses what each artifact shows: its status,
-tags, summary, marks (new, live data, open comments, link warnings), who made
+tags, my labels, summary, marks (new, live data, open comments, link warnings), who made
 it, who can open it, how often it was opened (on artifacts you manage with
 readership on; off by default), and when it was created or last edited. An artifact with
-several tags appears under each of them, and tags are ordered as in your
-**Tags** list, most used first. {{ brand }} remembers your display
+several labels appears under each of them, and labels are ordered as in your
+**My labels** list, most used first. {{ brand }} remembers your display
 choices in this browser, and **Reset to default** brings back the usual view.
 **New page** opens a dialog to upload an HTML or Markdown file or paste
 Markdown, with who can open the link, a document type, a writing style and a
@@ -802,7 +802,7 @@ view or send its link to a colleague, and it survives a refresh.
 ### What a row tells you
 
 Each row starts with a coloured dot for its status: green for final, grey for
-a draft. Then come the title, your tags and a one-line summary, who made it
+a draft. Then come the title, its tags and a one-line summary, who made it
 (an agent shows with its own mark, and whose agent it is), who can open it,
 and how long ago it was last edited; hover a date to see the exact time. Small
 marks appear only when they apply: **New** (shared with you and not opened
@@ -851,22 +851,29 @@ artifact) in a row's or card's **…** menu to open the artifact's own
 page, in the same tab. There you share it, set it as draft or final, watch it,
 read and answer comments, see its versions and, if you can edit it, change its
 settings. The page's **⋯** menu has **Rename…** (if you can edit it), and the
-**Your tags** section lists the tags you put on it. Add a tag by typing it and
-pressing Enter, and remove one with its ×. A tag is a short label of at most
-40 characters. Only you see your tags, and selecting one opens the list
-filtered by it. The **Artifacts** link at the top of the page brings you back
+**My labels** section lists the private labels you put on it. Add a label by
+typing it and pressing Enter, and remove one with its ×. A label is at most
+40 characters. Only you see your labels, and selecting one opens the list
+filtered by it.
+
+The **Summary and tags** section shows the artifact's **tags**: public words
+that everyone who can open it sees in the page header and can filter the list
+by. If you can edit the artifact, **Edit tags** changes them at once, as a
+comma-separated list of at most 20 tags of at most 40 characters, without
+publishing a new version. A new version keeps the current tags unless you send
+its own; send an empty list to remove them all. The **Artifacts** link at the top of the page brings you back
 to the same list.
 
-The **⋯** menu on a row also has **Edit tags…**, which opens the page at **Your
-tags**, and **Share…**, which opens it at **People & access**. **Add tag…** on
-the bar for ticked rows adds a tag to all of them. While you filter by tags,
-those tags are shown first on every row.
+The **⋯** menu on a row also has **Edit my labels…**, which opens the page at **My
+labels**, and **Share…**, which opens it at **People & access**. **Add my label…** on
+the bar for ticked rows adds a label to all of them. While you filter by labels,
+those labels are shown first on every row.
 
 ### Working on several at once
 
 Tick the boxes at the start of the rows, or the box in the header to tick
 every row shown. A bar above the list then marks them final or reopens them as
-drafts, adds a tag, watches them or moves them to the trash; in **Trash** it
+drafts, adds a label, watches them or moves them to the trash; in **Trash** it
 restores them. Actions that need edit rights appear only when you can edit at
 least one of the ticked artifacts, and an action that cannot apply to any of
 them is greyed out. Artifacts you are not allowed to change are skipped, and
@@ -910,7 +917,7 @@ Agnes CLI; with an older one, its Artifacts entry opens the web page instead.
 
 The search box at [Artifacts](/artifacts) looks inside the documents, not only
 at titles: it matches the text of the current version, the summary, the
-keywords, the decisions recorded on it, the owner and your own tags, puts the best match first (a new search starts on *Best match*; **Display**'s
+keywords, the decisions recorded on it, the owner and your own labels, puts the best match first (a new search starts on *Best match*; **Display**'s
 ordering still lets you pick another) and shows a short excerpt, centred on your
 words and highlighted, in place of the summary. A match inside a decision shows that decision's text. You only ever find artifacts you
 can open.

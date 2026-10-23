@@ -478,7 +478,7 @@ class WorkingCopies:
         stored_base = self.artifacts.read_source(artifact["id"], int(base_number))
         was_slides = slides_mode(stored_base[1] if stored_base else "")
         use_summary = base.get("summary") if summary is OMITTED else summary
-        use_keywords = base.get("keywords") if keywords is OMITTED else keywords
+        use_keywords = None if keywords is OMITTED else keywords
         title = row["title"].strip()
         try:
             written = self.artifacts.submit_version(

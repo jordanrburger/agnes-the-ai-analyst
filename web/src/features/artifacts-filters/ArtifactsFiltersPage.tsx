@@ -130,6 +130,7 @@ import {
   PLACE_TITLES,
   SORT_LABELS,
   clearFilters,
+  splitValues,
   tagsOf,
   isFiltered,
   isSentToMe,
@@ -164,7 +165,7 @@ const APP_BULK_WORDS: Record<BulkAction, string> = {
   final: 'marked as final',
   draft: 'reopened as drafts',
   watch: 'watched',
-  tag: 'tagged',
+  tag: 'labelled',
   trash: 'moved to trash',
   restore: 'restored',
 }
@@ -940,7 +941,7 @@ export function ArtifactsFiltersPage({
         final: 'Marked as final',
         draft: 'Reopened as draft',
         watch: 'Watching',
-        tag: `Tagged “${tag ?? ''}”`,
+        tag: `Labelled “${tag ?? ''}”`,
         trash: 'Moved to trash',
         restore: done.length === 1 ? 'Restored as a draft' : 'Restored as drafts',
       }[action]
@@ -1016,6 +1017,7 @@ export function ArtifactsFiltersPage({
   const ctx: RowContext = {
     me,
     activeTags: selectedTags,
+    activeTopics: splitValues(search.topic),
     unpublished,
     show: (property) => shows(display, property, lookNext ? layout : 'list'),
     checked,
@@ -1519,7 +1521,7 @@ export function ArtifactsFiltersPage({
                       size="small"
                       disabled={bulk.isPending || !canBulk('tag')}
                     >
-                      Add tag…
+                      Add my label…
                     </Button>
                   }
                 />
@@ -1624,7 +1626,7 @@ export function ArtifactsFiltersPage({
                     size="small"
                     disabled={bulk.isPending || !canBulk('tag')}
                   >
-                    Add tag…
+                    Add my label…
                   </Button>
                 }
               />
