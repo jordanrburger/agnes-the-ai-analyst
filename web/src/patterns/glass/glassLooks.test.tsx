@@ -2,7 +2,7 @@ import { render } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AgentAvatar } from '../AgentAvatar'
 import fixture from '../agentAvatarLooks.json'
-import { gelCalm, gelShapeIndex, gelStateFor } from '../gel/gelLook'
+import { GEL_COLOR, gelCalm, gelShapeIndex, gelStateFor } from '../gel/gelLook'
 import {
   glassColourFor,
   glassEnabled,
@@ -45,16 +45,28 @@ afterEach(() => {
 })
 
 describe('gel agent avatars', () => {
-  it('stays off and draws today’s avatar when the server sends no looks', () => {
-    expect(glassEnabled()).toBe(false)
-    render(<AgentAvatar seed="agent-1" size={40} />)
-    expect(engine.created).toHaveLength(0)
-  })
-
-  it('falls back to today’s avatar without WebGL', () => {
-    boot({ a1: ['amber', 'none'] })
-    engine.supported = false
-    render(<AgentAvatar seed="a1" size={40} />)
+  it.each([
+    {
+      name: 'stays off when the server sends no looks',
+      setup: () => expect(glassEnabled()).toBe(false),
+      avatar: <AgentAvatar seed="agent-1" size={40} />,
+    },
+    {
+      name: 'falls back without WebGL',
+      setup: () => {
+        boot({ a1: ['amber', 'none'] })
+        engine.supported = false
+      },
+      avatar: <AgentAvatar seed="a1" size={40} />,
+    },
+    {
+      name: 'keeps Agnes as her own mark',
+      setup: () => boot({}),
+      avatar: <AgentAvatar seed="" kind="default" />,
+    },
+  ])('draws today’s avatar: $name', ({ setup, avatar }) => {
+    setup()
+    render(avatar)
     expect(engine.created).toHaveLength(0)
   })
 
@@ -74,33 +86,26 @@ describe('gel agent avatars', () => {
     other.close()
   })
 
-  it('draws a live bot in the stored colour with a shape of its own', () => {
-    boot({ a1: ['amber', 'none'] })
-    expect(lookFor('a1').colour).toBe('amber')
-    render(<AgentAvatar seed="a1" size={40} />)
-    expect(engine.created[0]).toMatchObject({
-      color: '#ffbb3d',
-      color2: '#f4541c',
-      size: 40,
-      calm: true,
-      state: 'idle',
-    })
-    expect(engine.created[0]).toMatchObject({ shape: gelShapeIndex(glassShapeFor('a1')) })
+  it.each([
+    { size: 40, lively: false, calm: true, where: 'list' },
+    { size: 40, lively: true, calm: false, where: 'lively list row' },
+    { size: 56, lively: false, calm: false, where: 'header' },
+  ])('is calm=$calm in a $where', ({ size, lively, calm }) => {
+    expect(gelCalm(size, lively)).toBe(calm)
   })
 
-  it('stays calm in lists and comes alive in headers', () => {
-    expect(gelCalm(40, false)).toBe(true)
-    expect(gelCalm(40, true)).toBe(false)
-    expect(gelCalm(56, false)).toBe(false)
-  })
-
-  it('maps agent states, drafts and paused agents onto the bot', () => {
-    expect(gelStateFor('working')).toBe('working')
-    expect(gelStateFor('attention')).toBe('attention')
-    expect(gelStateFor('offline')).toBe('paused')
-    expect(gelStateFor('idle', { draft: true })).toBe('draft')
-    expect(gelStateFor('error', { draft: true })).toBe('error')
-  })
+  it.each([
+    { state: 'working', draft: false, expected: 'working' },
+    { state: 'attention', draft: false, expected: 'attention' },
+    { state: 'offline', draft: false, expected: 'paused' },
+    { state: 'idle', draft: true, expected: 'draft' },
+    { state: 'error', draft: true, expected: 'error' },
+  ] as const)(
+    'maps $state (draft: $draft) onto the bot as $expected',
+    ({ state, draft, expected }) => {
+      expect(gelStateFor(state, { draft })).toBe(expected)
+    },
+  )
 
   it('passes a new state to the running bot', () => {
     boot({ a1: ['teal', 'none'] })
@@ -109,20 +114,23 @@ describe('gel agent avatars', () => {
     expect(engine.created[0]).toMatchObject({ state: 'working' })
   })
 
-  it('keeps Agnes as her own mark', () => {
-    boot({})
-    render(<AgentAvatar seed="" kind="default" />)
-    expect(engine.created).toHaveLength(0)
-  })
-
-  it('repaints when an owner picks a new colour', () => {
-    boot({ a1: ['teal', 'none'] })
-    const { rerender } = render(<AgentAvatar seed="a1" size={44} />)
-    rememberLook('a1', { colour: 'violet', accessory: 'none', shape: 'cloud' })
-    rerender(<AgentAvatar seed="a1" size={44} />)
+  it('draws a live bot in the stored colour and repaints when an owner picks a new one', () => {
+    boot({ a1: ['amber', 'none'] })
+    expect(lookFor('a1').colour).toBe('amber')
+    const { rerender } = render(<AgentAvatar seed="a1" size={40} />)
     expect(engine.created[0]).toMatchObject({
-      color: '#b97ef2',
-      color2: '#7032d9',
+      color: GEL_COLOR.amber[0],
+      color2: GEL_COLOR.amber[1],
+      size: 40,
+      calm: true,
+      state: 'idle',
+      shape: gelShapeIndex(glassShapeFor('a1')),
+    })
+    rememberLook('a1', { colour: 'violet', accessory: 'none', shape: 'cloud' })
+    rerender(<AgentAvatar seed="a1" size={40} />)
+    expect(engine.created[0]).toMatchObject({
+      color: GEL_COLOR.violet[0],
+      color2: GEL_COLOR.violet[1],
       shape: gelShapeIndex('cloud'),
     })
   })

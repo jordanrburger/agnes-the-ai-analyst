@@ -1,10 +1,10 @@
 import type { ApiClient } from '../../api/client'
 import { unwrap } from '../../api/errors'
-import type { FolderFiles, LibraryPage, PluginDetail } from './types'
+import type { FolderFiles, LibraryDestinationKey, LibraryPage, PluginDetail } from './types'
 
 export const KEYS = {
   all: ['library'] as const,
-  page: ['library', 'page'] as const,
+  page: (destination?: LibraryDestinationKey) => ['library', 'page', destination ?? ''] as const,
   folder: (id: string, q: string) => ['library', 'folder', id, q] as const,
   folderRows: (id: string, q: string) => ['library', 'folder-rows', id, q] as const,
   plugin: (detailPath: string) => ['library', 'plugin', detailPath] as const,
@@ -40,7 +40,12 @@ export function libraryApi(api: ApiClient) {
       }),
     )
   return {
-    page: (): Promise<LibraryPage> => unwrap(api.GET('/api/library/page')),
+    page: (destination?: LibraryDestinationKey): Promise<LibraryPage> =>
+      unwrap(
+        api.GET('/api/library/page', {
+          params: { query: destination ? { destination } : {} },
+        }),
+      ),
     pluginDetail: async (detailPath: string): Promise<PluginDetail | null> => {
       const curated = CURATED.exec(detailPath)
       if (curated)

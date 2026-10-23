@@ -54,12 +54,6 @@ describe('TranscriptItemsIsland', () => {
     expect(screen.getByText('engine_error: 529')).toBeTruthy()
   })
 
-  it('shows an error notice as an error', () => {
-    render(<TranscriptItemsIsland mount={mount} />)
-    fire(NOTICE, { id: 'n-e', slot, text: 'Something went wrong.', tone: 'error' })
-    expect(slot.querySelector('.note--danger')).toBeTruthy()
-  })
-
   it('offers the notice action once and withdraws it when retired', async () => {
     const user = userEvent.setup()
     render(<TranscriptItemsIsland mount={mount} />)

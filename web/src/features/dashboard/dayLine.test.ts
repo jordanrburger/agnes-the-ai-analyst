@@ -64,9 +64,11 @@ describe('today in one line', () => {
     expect(dayLine({ needs: 0, meetings: [], tasks: [], now: NOW })).toEqual([])
   })
 
-  it('writes short waits in minutes and longer ones in hours', () => {
-    expect(untilText(20 * 60_000)).toBe('in 20 min')
-    expect(untilText(90 * 60_000)).toBe('in 1 h 30 min')
-    expect(untilText(121 * 60_000)).toBe('in 2 h')
+  it.each([
+    { minutes: 20, expected: 'in 20 min' },
+    { minutes: 90, expected: 'in 1 h 30 min' },
+    { minutes: 121, expected: 'in 2 h' },
+  ])('writes a $minutes min wait as $expected', ({ minutes, expected }) => {
+    expect(untilText(minutes * 60_000)).toBe(expected)
   })
 })

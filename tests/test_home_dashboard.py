@@ -1,35 +1,17 @@
 from __future__ import annotations
 
+import json
 import re
-import tempfile
-import uuid
 
 import pytest
 
+_BOOTSTRAP_SCRIPT = re.compile(r'<script id="agnes-bootstrap" type="application/json">(.*?)</script>', re.DOTALL)
+
 
 @pytest.fixture
-def fresh_db(monkeypatch):
-    with tempfile.TemporaryDirectory() as tmp:
-        monkeypatch.setenv("DATA_DIR", tmp)
-        monkeypatch.setenv("TESTING", "1")
-        monkeypatch.setenv("JWT_SECRET_KEY", "test-jwt-secret-key-minimum-32-chars!!")
-        monkeypatch.delenv("AGNES_HOME_ROUTE", raising=False)
-        yield tmp
-
-
-def _session() -> str:
-    from app.auth.jwt import create_access_token
-    from src.db import close_system_db, get_system_db
-    from src.repositories.users import UserRepository
-
-    conn = get_system_db()
-    try:
-        uid = str(uuid.uuid4())
-        UserRepository(conn).create(id=uid, email="u@example.com", name="Una Example")
-        return create_access_token(user_id=uid, email="u@example.com")
-    finally:
-        conn.close()
-        close_system_db()
+def home_env(seeded_app, monkeypatch):
+    monkeypatch.delenv("AGNES_HOME_ROUTE", raising=False)
+    return seeded_app
 
 
 def _switch_home_on(monkeypatch) -> None:
@@ -39,45 +21,35 @@ def _switch_home_on(monkeypatch) -> None:
     monkeypatch.setattr(switches, "switch_value", lambda name: name == "home_dashboard" or real(name))
 
 
-def _get(path: str, token: str):
-    from fastapi.testclient import TestClient
-
-    from app.main import app
-
-    return TestClient(app, follow_redirects=False).get(path, cookies={"access_token": token})
+def _get(app: dict, path: str, token: str | None = None):
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    return app["client"].get(path, headers=headers, follow_redirects=False)
 
 
-def test_dashboard_redirects_while_home_is_off(fresh_db):
-    token = _session()
-
-    resp = _get("/dashboard", token)
+def test_dashboard_redirects_while_home_is_off(home_env):
+    resp = _get(home_env, "/dashboard", home_env["analyst_token"])
 
     assert resp.status_code == 302
     assert resp.headers["location"] == "/library"
 
 
-def test_dashboard_is_the_home_page_when_switched_on(fresh_db, monkeypatch):
+def test_dashboard_is_the_home_page_when_switched_on(home_env, monkeypatch):
     _switch_home_on(monkeypatch)
-    token = _session()
 
-    resp = _get("/dashboard", token)
+    resp = _get(home_env, "/dashboard", home_env["analyst_token"])
 
     assert resp.status_code == 200
-    assert 'id="agnes-spa"' in resp.text
-    home_link = re.search(r'<a\b[^>]*\bid="nav-home"[^>]*>', resp.text)
-    assert home_link is not None
-    assert 'href="/dashboard"' in home_link.group(0)
-    assert 'aria-current="page"' in home_link.group(0)
+    match = _BOOTSTRAP_SCRIPT.search(resp.text)
+    assert match is not None
+    bootstrap = json.loads(match.group(1))
+    assert bootstrap["route"] == "/dashboard"
+    assert set(bootstrap["home"]) == {"artifacts", "agents"}
 
 
-def test_dashboard_still_requires_sign_in_when_switched_on(fresh_db, monkeypatch):
-    from fastapi.testclient import TestClient
-
-    from app.main import app
-
+def test_dashboard_still_requires_sign_in_when_switched_on(home_env, monkeypatch):
     _switch_home_on(monkeypatch)
 
-    resp = TestClient(app, follow_redirects=False).get("/dashboard")
+    resp = _get(home_env, "/dashboard")
 
     assert resp.status_code in (302, 401)
     assert "agnes-spa" not in resp.text

@@ -112,22 +112,15 @@ describe('morning brief', () => {
     ])
   })
 
-  it('is empty after a quiet night', () => {
-    expect(
-      morningBrief({
-        since: SINCE,
-        now: NOW,
-        schedules: [schedule('old', 'succeeded', '2026-10-20T04:00:00Z')],
-        updates: [],
-        needs: 0,
-      }),
-    ).toEqual([])
-  })
-
-  it('leaves what needs you to the one line when nothing else happened', () => {
-    expect(morningBrief({ since: SINCE, now: NOW, schedules: [], updates: [], needs: 4 })).toEqual(
-      [],
-    )
+  it.each([
+    {
+      id: 'quiet night',
+      schedules: [schedule('old', 'succeeded', '2026-10-20T04:00:00Z')],
+      needs: 0,
+    },
+    { id: 'only what needs you, left to its own line', schedules: [], needs: 4 },
+  ])('is empty when nothing else happened: $id', ({ schedules, needs }) => {
+    expect(morningBrief({ since: SINCE, now: NOW, schedules, updates: [], needs })).toEqual([])
   })
 })
 

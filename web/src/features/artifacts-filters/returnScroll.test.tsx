@@ -26,18 +26,15 @@ describe('return scroll', () => {
     expect(takeScroll(Date.now(), true)).toBeNull()
   })
 
-  it('forgets the place when the list is reached some other way', () => {
+  it.each([
+    ['the list is reached some other way', '/artifacts?kind=App&view=mine', 0, false],
+    ['a different list is opened', '/artifacts', 0, true],
+    ['the visit is old', '/artifacts?kind=App&view=mine', 31 * 60_000, true],
+  ])('forgets the place when %s', (_case, href, later, returning) => {
     rememberScroll()
-    expect(takeScroll(Date.now(), false)).toBeNull()
-    expect(takeScroll(Date.now(), true)).toBeNull()
-  })
-
-  it('ignores a different list and an old visit', () => {
-    rememberScroll()
-    window.history.replaceState(null, '', '/artifacts')
-    expect(takeScroll(Date.now(), true)).toBeNull()
+    window.history.replaceState(null, '', href)
+    expect(takeScroll(Date.now() + later, returning)).toBeNull()
     window.history.replaceState(null, '', '/artifacts?kind=App&view=mine')
-    rememberScroll()
-    expect(takeScroll(Date.now() + 31 * 60_000, true)).toBeNull()
+    expect(takeScroll(Date.now(), true)).toBeNull()
   })
 })

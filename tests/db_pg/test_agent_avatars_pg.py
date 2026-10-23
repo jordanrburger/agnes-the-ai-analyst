@@ -172,12 +172,5 @@ def test_only_someone_who_may_edit_the_agent_can_change_its_look(api):
     assert client.put(f"/api/v1/agents/{agent_id}/avatar", json=body, headers=api["other"]).status_code == 404
     assert client.put(f"/api/v1/agents/{agent_id}/avatar", json=body, headers=api["admin"]).status_code == 403
     assert client.delete(f"/api/v1/agents/{agent_id}/avatar", headers=api["other"]).status_code == 404
-    assert client.put(f"/api/v1/agents/{agent_id}/avatar", json={}, headers=api["owner"]).status_code == 400
-    assert (
-        client.put(f"/api/v1/agents/{agent_id}/avatar", json={"colour": "x"}, headers=api["owner"]).status_code == 400
-    )
-    assert (
-        client.put(f"/api/v1/agents/{agent_id}/avatar", json={"accessory": "x"}, headers=api["owner"]).status_code
-        == 400
-    )
-    assert client.put(f"/api/v1/agents/{agent_id}/avatar", json={"shape": "x"}, headers=api["owner"]).status_code == 400
+    for invalid in ({}, {"colour": "x"}, {"accessory": "x"}, {"shape": "x"}):
+        assert client.put(f"/api/v1/agents/{agent_id}/avatar", json=invalid, headers=api["owner"]).status_code == 400

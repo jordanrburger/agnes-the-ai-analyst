@@ -33,11 +33,14 @@ from tests.helpers.read_scope import collection_scope
 
 
 class _FakeResult:
+    def __init__(self, rows=()):
+        self._rows = list(rows)
+
     def mappings(self):
         return self
 
     def all(self):
-        return []
+        return self._rows
 
 
 class _FakeConn:
@@ -179,9 +182,10 @@ class _PgError(Exception):
 
 
 class _TopUpFailsConn(_FakeConn):
-    def __init__(self, calls, sqlstate):
+    def __init__(self, calls, sqlstate, all_terms_rows):
         super().__init__(calls)
         self._sqlstate = sqlstate
+        self._all_terms_rows = all_terms_rows
         self.rollbacks = 0
 
     def execute(self, stmt, params=None):
@@ -189,35 +193,48 @@ class _TopUpFailsConn(_FakeConn):
         self._calls.append((text, dict(params or {})))
         if "t0" in (params or {}):
             raise sa.exc.OperationalError(text, params, _PgError(self._sqlstate))
-        return _FakeResult()
+        return _FakeResult(self._all_terms_rows)
 
     def rollback(self):
         self.rollbacks += 1
 
 
 class _TopUpFailsEngine(_FakeEngine):
-    def __init__(self, sqlstate):
+    def __init__(self, sqlstate, all_terms_rows=()):
         super().__init__()
-        self.conn = _TopUpFailsConn(self.calls, sqlstate)
+        self.conn = _TopUpFailsConn(self.calls, sqlstate, all_terms_rows)
 
     def connect(self):
         return self.conn
 
 
 def test_any_term_top_up_timeout_keeps_the_all_terms_rows_and_logs(caplog):
-    engine = _TopUpFailsEngine("57014")
+    engine = _TopUpFailsEngine("57014", all_terms_rows=[{"id": "c1"}])
     repo = CorpusChunksPgRepository(engine)
     with caplog.at_level(logging.WARNING, logger="src.repositories.corpus_chunks_pg"):
         rows = repo.search_candidates(collection_scope(["col_1"]), "quarterly report", limit=20)
-    assert rows == []
+    assert [r["id"] for r in rows] == ["c1"]
     assert engine.conn.rollbacks == 1
     assert any("any-term top-up timed out" in r.getMessage() for r in caplog.records)
     timeouts = [c[0] for c in engine.calls if "statement_timeout" in c[0]]
     assert len(timeouts) == 2 and timeouts[0] != timeouts[1]
 
 
-def test_any_term_top_up_error_other_than_a_timeout_propagates():
-    repo = CorpusChunksPgRepository(_TopUpFailsEngine("08006"))
+def test_searches_that_finish_without_a_timeout_and_find_nothing_return_an_empty_result():
+    repo = CorpusChunksPgRepository(_FakeEngine())
+    assert repo.search_candidates(collection_scope(["col_1"]), "quarterly report", limit=20) == []
+
+
+@pytest.mark.parametrize(
+    ("sqlstate", "all_terms_rows"),
+    [
+        pytest.param("57014", [], id="timeout-and-nothing-found-is-an-error-not-an-empty-result"),
+        pytest.param("08006", [{"id": "c1"}], id="other-db-error-with-rows"),
+        pytest.param("08006", [], id="other-db-error-without-rows"),
+    ],
+)
+def test_any_term_top_up_error_propagates_unless_a_timeout_left_rows(sqlstate, all_terms_rows):
+    repo = CorpusChunksPgRepository(_TopUpFailsEngine(sqlstate, all_terms_rows))
     with pytest.raises(sa.exc.OperationalError):
         repo.search_candidates(collection_scope(["col_1"]), "quarterly report", limit=20)
 

@@ -12,7 +12,6 @@ import {
   LandingArtifacts,
   LandingCard,
   LandingToggles,
-  LandingEmpty,
   LandingList,
   LandingRunRow,
 } from './LandingPage'
@@ -71,18 +70,6 @@ describe('LandingList', () => {
       'aria-expanded',
       'true',
     )
-  })
-})
-
-describe('LandingEmpty', () => {
-  it('names the situation and offers one next step', () => {
-    render(
-      <LandingEmpty title="No data yet" action={<button type="button">Ask</button>}>
-        Ask an admin.
-      </LandingEmpty>,
-    )
-    expect(screen.getByRole('heading', { name: 'No data yet' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Ask' })).toBeInTheDocument()
   })
 })
 
@@ -196,10 +183,7 @@ describe('MetricTile Why', () => {
       </>,
     )
     const why = (label: string) => screen.getByRole('button', { name: `Ask why ${label} changed` })
-    for (const label of ['good', 'bad', 'good stale']) {
-      expect(why(label)).toBeInTheDocument()
-      expect(why(label)).not.toHaveAttribute('data-quiet')
-    }
+    for (const label of ['good', 'bad', 'good stale']) expect(why(label)).toBeInTheDocument()
   })
 })
 

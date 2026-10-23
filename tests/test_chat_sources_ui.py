@@ -783,26 +783,9 @@ def test_a_text_answer_with_no_source_shows_no_sources_row():
     assert not _find({"children": rows}, "is-none")
 
 
-def test_a_figure_with_nothing_cited_says_none_declared():
-    (row,) = _render({"declared": False, "claims": []}, figures=[{"tag": "table"}])
-    assert _find(row, "msg-sources-label")
-    (chip,) = _chips(row)
-    assert "is-none" in chip["cls"]
-    assert chip["text"] == "none declared"
-
-
-def test_an_icon_inside_a_control_is_not_a_figure():
-    assert _render({"declared": False, "claims": []}, figures=[{"tag": "svg", "inside_control": True}]) == []
-
-
-def test_a_diagram_counts_as_a_figure_before_and_after_it_renders():
-    for figure in ({"tag": "code", "cls": "language-mermaid"}, {"tag": "div", "cls": "msg-mermaid"}):
-        (row,) = _render({"declared": False, "claims": []}, figures=[figure])
-        assert [c["text"] for c in _chips(row)] == ["none declared"]
-
-
-def test_classic_a_figure_with_nothing_cited_says_none_declared():
-    (row,) = _render({"declared": False, "claims": []}, figures=[{"tag": "table"}], look_next=False)
+@pytest.mark.parametrize("look_next", [pytest.param(True, id="next"), pytest.param(False, id="classic")])
+def test_a_figure_with_nothing_cited_says_none_declared(look_next):
+    (row,) = _render({"declared": False, "claims": []}, figures=[{"tag": "table"}], look_next=look_next)
     (label,) = _find(row, "msg-sources-label")
     assert label["text"] == "Sources"
     (chip,) = _chips(row)
@@ -810,5 +793,18 @@ def test_classic_a_figure_with_nothing_cited_says_none_declared():
     assert chip["text"] == "none declared"
 
 
-def test_classic_a_greeting_gets_no_sources_row():
-    assert _render({"declared": False, "claims": []}, look_next=False) == []
+@pytest.mark.parametrize(
+    "figures, look_next",
+    [
+        pytest.param([{"tag": "svg", "inside_control": True}], True, id="next-icon-inside-a-control"),
+        pytest.param([], False, id="classic-greeting"),
+    ],
+)
+def test_an_icon_inside_a_control_is_not_a_figure(figures, look_next):
+    assert _render({"declared": False, "claims": []}, figures=figures, look_next=look_next) == []
+
+
+def test_a_diagram_counts_as_a_figure_before_and_after_it_renders():
+    for figure in ({"tag": "code", "cls": "language-mermaid"}, {"tag": "div", "cls": "msg-mermaid"}):
+        (row,) = _render({"declared": False, "claims": []}, figures=[figure])
+        assert [c["text"] for c in _chips(row)] == ["none declared"]

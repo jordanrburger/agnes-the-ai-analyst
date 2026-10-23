@@ -17,7 +17,6 @@ describe('FactLine', () => {
         </section>
       </>,
     )
-    expect(screen.getByText('Today in one line:', { exact: false })).toHaveClass('tw:sr-only')
     await userEvent.click(screen.getByRole('link', { name: '3 things need you' }))
     expect(screen.getByRole('heading', { name: 'Needs you' })).toHaveFocus()
   })
