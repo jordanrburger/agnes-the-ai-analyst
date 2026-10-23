@@ -1,4 +1,6 @@
+import { FileText } from '@keboola/design/icons'
 import { ArtifactCover } from '../../patterns'
+import { useLookNext } from '../../patterns/look'
 import { useEffect, useRef, useState } from 'react'
 import { T } from './styles'
 import type { ArtifactRowData } from './types'
@@ -78,17 +80,35 @@ export function coverImageUrl(row: ArtifactRowData): string | null {
 type State = 'waiting' | 'loading' | 'ready' | 'unavailable'
 
 export function ArtifactPreview({ row, api }: { row: ArtifactRowData; api: FiltersApi }) {
+  const next = useLookNext()
   const cover = coverImageUrl(row)
-  if (cover) return <CoverImage url={cover} title={row.title} />
-  return <LivePreview row={row} api={api} />
+  if (cover) return <CoverImage url={cover} title={row.title} next={next} />
+  return <LivePreview row={row} api={api} next={next} />
 }
 
-function CoverImage({ url, title }: { url: string; title: string | null | undefined }) {
+const CLASSIC_FRAME = {
+  className: 'tw:relative tw:overflow-hidden tw:rounded-md',
+  style: { border: `1px solid ${T.border}`, background: T.surfaceDim },
+}
+
+function CoverImage({
+  url,
+  title,
+  next,
+}: {
+  url: string
+  title: string | null | undefined
+  next: boolean
+}) {
   return (
     <div
       data-preview="cover"
-      className="tw:relative tw:overflow-hidden"
-      style={{ aspectRatio: PREVIEW_RATIO, background: T.surfaceDim }}
+      className={next ? 'tw:relative tw:overflow-hidden' : CLASSIC_FRAME.className}
+      style={
+        next
+          ? { aspectRatio: PREVIEW_RATIO, background: T.surfaceDim }
+          : { aspectRatio: '1200 / 630', ...CLASSIC_FRAME.style }
+      }
     >
       <img
         src={url}
@@ -99,20 +119,24 @@ function CoverImage({ url, title }: { url: string; title: string | null | undefi
         height={630}
         loading="lazy"
         decoding="async"
-        className="artifact-cover-image"
-        style={{
-          display: 'block',
-          width: '100%',
-          height: '100%',
-          objectFit: 'contain',
-          objectPosition: 'center',
-        }}
+        className={next ? 'artifact-cover-image' : undefined}
+        style={
+          next
+            ? {
+                display: 'block',
+                width: '100%',
+                height: '100%',
+                objectFit: 'contain',
+                objectPosition: 'center',
+              }
+            : { display: 'block', width: '100%', height: '100%', objectFit: 'cover' }
+        }
       />
     </div>
   )
 }
 
-function LivePreview({ row, api }: { row: ArtifactRowData; api: FiltersApi }) {
+function LivePreview({ row, api, next }: { row: ArtifactRowData; api: FiltersApi; next: boolean }) {
   const box = useRef<HTMLDivElement | null>(null)
   const frame = useRef<HTMLIFrameElement | null>(null)
   const release = useRef<(() => void) | null>(null)
@@ -241,8 +265,12 @@ function LivePreview({ row, api }: { row: ArtifactRowData; api: FiltersApi }) {
       aria-hidden
       inert
       data-preview={state}
-      className="tw:relative tw:overflow-hidden"
-      style={{ aspectRatio: PREVIEW_RATIO, background: T.surfaceDim }}
+      className={next ? 'tw:relative tw:overflow-hidden' : CLASSIC_FRAME.className}
+      style={
+        next
+          ? { aspectRatio: PREVIEW_RATIO, background: T.surfaceDim }
+          : { aspectRatio: `${FRAME_WIDTH} / ${FRAME_HEIGHT}`, ...CLASSIC_FRAME.style }
+      }
     >
       {src && state !== 'unavailable' && (
         <iframe
@@ -273,11 +301,19 @@ function LivePreview({ row, api }: { row: ArtifactRowData; api: FiltersApi }) {
           }}
         />
       )}
-      {!shown && (
-        <span className="tw:absolute tw:inset-0">
-          <ArtifactCover title={row.title || 'Untitled artifact'} kind="page" seed={row.id} />
-        </span>
-      )}
+      {!shown &&
+        (next ? (
+          <span className="tw:absolute tw:inset-0">
+            <ArtifactCover title={row.title || 'Untitled artifact'} kind="page" seed={row.id} />
+          </span>
+        ) : (
+          <span
+            className="tw:absolute tw:inset-0 tw:flex tw:items-center tw:justify-center"
+            style={{ color: T.textMuted }}
+          >
+            <FileText size={28} strokeWidth={1.5} />
+          </span>
+        ))}
     </div>
   )
 }

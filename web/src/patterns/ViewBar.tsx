@@ -3,6 +3,7 @@ import { Layers } from '@keboola/design/icons'
 import { useState, type ReactNode } from 'react'
 import { AppliedFilters } from './AppliedFilters'
 import { ConfirmAction } from './ConfirmAction'
+import { useLookNext } from './look'
 import { MAX_VIEW_DESCRIPTION, MAX_VIEW_NAME, type ViewDraft } from './savedViews'
 
 export type ViewBarEditing =
@@ -74,8 +75,27 @@ export function ViewBar({
   onSubmit,
   onDelete,
 }: ViewBarProps) {
+  const lookNext = useLookNext()
   const showActions = Boolean(actions?.open)
   if (!editing && !hasChips && !showActions) return null
+  if (!editing && !lookNext) {
+    return (
+      <div className="index-viewbar">
+        <div
+          className={
+            narrow
+              ? 'fbar-viewbar index-viewbar__row index-viewbar__row--narrow'
+              : 'fbar-viewbar index-viewbar__row'
+          }
+        >
+          <div className="index-viewbar__main">
+            {hasChips ? chips : <span className="index-viewbar__hint">{note ?? emptyHint}</span>}
+          </div>
+          {actions && showActions && <ViewBarButtons actions={actions} />}
+        </div>
+      </div>
+    )
+  }
   if (!editing) {
     return (
       <AppliedFilters

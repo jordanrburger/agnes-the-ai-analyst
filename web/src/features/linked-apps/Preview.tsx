@@ -10,6 +10,7 @@ export interface PreviewProps {
   draining: boolean
   chosen: Set<string>
   groups: Group[]
+  appsPage: boolean
 }
 
 function Empty({ title, message }: { title: string; message: string }) {
@@ -25,12 +26,12 @@ function Empty({ title, message }: { title: string; message: string }) {
   )
 }
 
-export function Preview({ server, fetch, draining, chosen, groups }: PreviewProps) {
+export function Preview({ server, fetch, draining, chosen, groups, appsPage }: PreviewProps) {
   if (!server)
     return (
       <Empty
         title="Nothing to show yet"
-        message="Choose a server and read its app list. What you leave on will appear here, exactly as the groups you grant will find it on their Apps page."
+        message={`Choose a server and read its app list. What you leave on will appear here, exactly as the groups you grant will find it ${appsPage ? 'on their Apps page' : 'in their Library'}.`}
       />
     )
   if (draining)

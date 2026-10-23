@@ -2230,6 +2230,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/data-apps/gc": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Collect Idle Data Apps */
+        post: operations["collect_idle_data_apps_api_admin_data_apps_gc_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/data-apps/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Admin Data Apps Usage */
+        get: operations["admin_data_apps_usage_api_admin_data_apps_usage_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/data-apps/{slug}/transfer-ownership": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Transfer Data App Ownership */
+        post: operations["transfer_data_app_ownership_api_admin_data_apps__slug__transfer_ownership_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/data-packages": {
         parameters: {
             query?: never;
@@ -17501,6 +17552,10 @@ export interface paths {
          *     on the PARENT's repo; going through here would silently orphan it.
          *     ``DELETE /{slug}/drafts/{draft_slug}`` is the only path that tears a
          *     draft down correctly.
+         *
+         *     ``delete_tables=false`` keeps the app-owned tables: their data and
+         *     declarations stay in the catalog as orphans an admin can still read and
+         *     purge, so deleting the app does not delete what it collected.
          */
         delete: operations["delete_data_app_api_data_apps__slug__delete"];
         options?: never;
@@ -34407,6 +34462,43 @@ export interface components {
             /** Total */
             total: number;
         };
+        /** AdminAppRow */
+        AdminAppRow: {
+            /** Created At */
+            created_at?: string | null;
+            /** Data Identity */
+            data_identity: string;
+            /** Idle Days */
+            idle_days?: number | null;
+            /** Kind */
+            kind: string;
+            /** Last Deploy At */
+            last_deploy_at?: string | null;
+            /** Last Request At */
+            last_request_at?: string | null;
+            /** Name */
+            name: string;
+            /** Opens Total */
+            opens_total?: number | null;
+            /** Opens Unique */
+            opens_unique?: number | null;
+            /** Owner Email */
+            owner_email: string;
+            /** Slug */
+            slug: string;
+            /** State */
+            state: string;
+            /**
+             * Tables
+             * @default 0
+             */
+            tables: number;
+            /**
+             * Usage Tracking
+             * @default false
+             */
+            usage_tracking: boolean;
+        };
         /** AdminChatSession */
         AdminChatSession: {
             /** Crash Count */
@@ -34581,6 +34673,13 @@ export interface components {
             user_email?: string | null;
             /** User Id */
             user_id: string;
+        };
+        /** AdminUsageResponse */
+        AdminUsageResponse: {
+            /** Apps */
+            apps: components["schemas"]["AdminAppRow"][];
+            /** Total */
+            total: number;
         };
         /** AdoptionDay */
         AdoptionDay: {
@@ -42971,6 +43070,11 @@ export interface components {
              * @enum {string}
              */
             visibility: "private" | "shared" | "workspace";
+            /**
+             * Visible As Admin
+             * @default false
+             */
+            visible_as_admin: boolean;
         };
         /**
          * DataAppDraftOut
@@ -43202,6 +43306,11 @@ export interface components {
             usage_tracking: boolean;
             /** Visibility */
             visibility?: ("private" | "shared" | "workspace") | null;
+            /**
+             * Visible As Admin
+             * @default false
+             */
+            visible_as_admin: boolean;
         };
         /**
          * DataAppPatchOut
@@ -46992,6 +47101,86 @@ export interface components {
             source: "own" | "shared" | "none";
             /** @description Your own mandate that lapsed, when this purchase moved to the shared budget. */
             switched_from?: components["schemas"]["FundingSwitched"] | null;
+        };
+        /** GcCandidate */
+        GcCandidate: {
+            /** Idle Days */
+            idle_days: number;
+            /** Name */
+            name: string;
+            /** Owner Email */
+            owner_email: string;
+            /** Slug */
+            slug: string;
+            /** State */
+            state: string;
+            /**
+             * Tables
+             * @default 0
+             */
+            tables: number;
+        };
+        /** GcRequest */
+        GcRequest: {
+            /**
+             * Confirm
+             * @default false
+             */
+            confirm: boolean;
+            /**
+             * Delete Tables
+             * @default false
+             */
+            delete_tables: boolean;
+            /**
+             * Dry Run
+             * @default true
+             */
+            dry_run: boolean;
+            /**
+             * Idle Days
+             * @default 90
+             */
+            idle_days: number;
+            /** Slugs */
+            slugs?: string[] | null;
+        };
+        /** GcResponse */
+        GcResponse: {
+            /** Candidates */
+            candidates: components["schemas"]["GcCandidate"][];
+            /**
+             * Delete Tables
+             * @default false
+             */
+            delete_tables: boolean;
+            /** Deleted */
+            deleted: string[];
+            /** Dry Run */
+            dry_run: boolean;
+            /** Failed */
+            failed: {
+                [key: string]: string;
+            }[];
+            /** Idle Days */
+            idle_days: number;
+            /**
+             * Remaining
+             * @default 0
+             */
+            remaining: number;
+            /** Skipped */
+            skipped?: string[];
+            /**
+             * Tables Deleted
+             * @default 0
+             */
+            tables_deleted: number;
+            /**
+             * Tables Kept
+             * @default 0
+             */
+            tables_kept: number;
         };
         /** GoneExtraction */
         GoneExtraction: {
@@ -63714,6 +63903,33 @@ export interface components {
             /** New Owner User Id */
             new_owner_user_id: string;
         };
+        /** TransferRequest */
+        TransferRequest: {
+            /**
+             * Confirm Owner Data Access
+             * @default false
+             */
+            confirm_owner_data_access: boolean;
+            /** To */
+            to: string;
+        };
+        /** TransferResponse */
+        TransferResponse: {
+            /** Drafts Moved */
+            drafts_moved: number;
+            /** New Owner Can Deploy */
+            new_owner_can_deploy: boolean;
+            /** New Owner Email */
+            new_owner_email: string;
+            /** Notice */
+            notice: string;
+            /** Previous Owner Email */
+            previous_owner_email: string;
+            /** Redeploy Required */
+            redeploy_required: boolean;
+            /** Slug */
+            slug: string;
+        };
         /** TriggerDeliveryListResponse */
         TriggerDeliveryListResponse: {
             /** Data */
@@ -70313,6 +70529,151 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    collect_idle_data_apps_api_admin_data_apps_gc_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GcRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GcResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    admin_data_apps_usage_api_admin_data_apps_usage_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminUsageResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    transfer_data_app_ownership_api_admin_data_apps__slug__transfer_ownership_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TransferRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TransferResponse"];
+                };
             };
             /** @description Not authenticated */
             401: {
@@ -100382,6 +100743,7 @@ export interface operations {
                 kind?: string | null;
                 source?: string | null;
                 q?: string | null;
+                view?: string | null;
             };
             header?: {
                 authorization?: string | null;
@@ -100707,7 +101069,9 @@ export interface operations {
     };
     delete_data_app_api_data_apps__slug__delete: {
         parameters: {
-            query?: never;
+            query?: {
+                delete_tables?: boolean;
+            };
             header?: {
                 authorization?: string | null;
             };

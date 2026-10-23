@@ -6305,7 +6305,7 @@ function _showsInRail(s) {
 }
 
 async function loadSidebar() {
-  const pending = api("/api/chat/sessions?collapse=1");
+  const pending = api(_lookNext() ? "/api/chat/sessions?collapse=1" : "/api/chat/sessions");
   const seen = { at: 0, promise: pending };
   window.agnesSessionsSeen = seen;
   let list;
@@ -14282,7 +14282,7 @@ function showThinkingPlaceholder() {
   thinkingEl.classList.add("is-thinking");
   const body = thinkingEl.querySelector(".msg-body");
   body.innerHTML =
-    '<span class="msg-thinking-orb" data-thinking-orb="thinking" aria-hidden="true"></span>' +
+    (_lookNext() ? '<span class="msg-thinking-orb" data-thinking-orb="thinking" aria-hidden="true"></span>' : "") +
     '<span class="msg-thinking-dot"></span>' +
     '<span class="msg-thinking-dot"></span>' +
     '<span class="msg-thinking-dot"></span>' +
@@ -19045,7 +19045,7 @@ function _originalTextDisclosure(content) {
   const details = document.createElement("details");
   details.className = "msg-artifact-original";
   const summary = document.createElement("summary");
-  summary.textContent = "Show the message as sent";
+  summary.textContent = _lookNext() ? "Show the message as sent" : "Show original text";
   details.appendChild(summary);
   const pre = document.createElement("pre");
   pre.className = "msg-artifact-original__text";
@@ -19093,7 +19093,7 @@ function _uploadChipsNode(files, createdAt) {
     chip.className = "msg-artifact-chip msg-upload-chip";
     chip.appendChild(iconEl("file-text", "msg-artifact-chip-icon"));
     const label = document.createElement("span");
-    label.textContent = ChatAttachments.readableUploadName(file.name, createdAt);
+    label.textContent = _lookNext() ? ChatAttachments.readableUploadName(file.name, createdAt) : file.name;
     if (label.textContent !== file.name) label.title = file.name;
     chip.appendChild(label);
     chips.appendChild(chip);
@@ -20441,7 +20441,7 @@ const ChatAttachments = (() => {
     const label = document.createElement("span");
     label.className = "cloud-chat-attachment-name";
     // textContent: the name is user-supplied and reaches the DOM as text only.
-    label.textContent = readableUploadName(item.uploadName);
+    label.textContent = _lookNext() ? readableUploadName(item.uploadName) : item.uploadName;
     label.setAttribute("data-tip", item.error || item.uploadName);
     if (item.status === "error" && _lookNext()) {
       const text = document.createElement("span");

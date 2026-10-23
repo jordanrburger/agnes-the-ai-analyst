@@ -14,6 +14,7 @@ import {
   type ResourceKind,
 } from '../../patterns'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
+import { glassEnabled } from '../../patterns/glass/glassLooks'
 import { adminAvatarState } from './avatarState'
 import { SHARING_FIELD, SHARING_PENDING } from '../../patterns/sharing'
 import type { KindGlyphName } from '../../patterns/KindGlyph'
@@ -345,9 +346,15 @@ export function AgentPanel({ row, brand, history, viewerId, onClose }: AgentPane
         row ? (
           <AgentAvatar
             seed={row.id}
-            kind={row.is_default ? 'default' : row.owner_state === 'deactivated' ? 'gone' : 'named'}
+            kind={
+              row.is_default
+                ? 'default'
+                : glassEnabled() && row.owner_state === 'deactivated'
+                  ? 'gone'
+                  : 'named'
+            }
             size={40}
-            state={adminAvatarState(row)}
+            state={glassEnabled() ? adminAvatarState(row) : undefined}
             look={row.avatar}
           />
         ) : undefined
