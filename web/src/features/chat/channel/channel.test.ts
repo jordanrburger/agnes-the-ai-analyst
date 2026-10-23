@@ -37,7 +37,8 @@ describe('channel feed math', () => {
   })
 
   it('counts unread messages above the loaded window', () => {
-    expect(earlierLabel(feed([10, 11], 4))).not.toBeNull()
+    expect(earlierLabel(feed([10, 11], 4))).toContain('5')
+    expect(earlierLabel(feed([10, 11], 9))).not.toMatch(/\d/)
     expect(earlierLabel(feed([1, 2], 0))).toBeNull()
   })
 
