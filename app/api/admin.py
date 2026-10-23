@@ -6585,6 +6585,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "ones it published. OFF by default. Takes effect on the next request."
             ),
         },
+        "artifact_web_editor": {
+            "kind": "bool",
+            "default": _flag_default("features", "artifact_web_editor", False),
+            "hint": (
+                "Write and edit Markdown artifacts in the browser, with private working copies, a preview and "
+                "slides from front matter. OFF by default. Takes effect on the next request."
+            ),
+        },
         "artifact_comment_emails": {
             "kind": "bool",
             "default": _flag_default("features", "artifact_comment_emails", False),

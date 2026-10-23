@@ -3151,6 +3151,77 @@ using the same rule server-side (`src/artifacts/slides.py`). **Links to share**
 carries the `#present` link, which enters presentation mode whatever the
 setting is.
 
+### Slides from Markdown
+
+A Markdown document opts in to slides with namespaced front matter:
+
+```
+---
+agnes:
+  mode: slides
+---
+```
+
+The front matter is parsed as YAML (`agnes.mode == "slides"`, block or flow style; a `mode` key elsewhere does not count). The builder (`src/artifacts/builder.py`) then splits the Markdown parser's
+token stream at thematic breaks at the top level of the document and wraps
+each part in `<section class="slide">`, so rule 1 above applies and the first
+version sets `presentation` to `start`. A `---` inside a fenced block, raw
+HTML, a quote or a list is content, not a page break; front matter keys other
+than `agnes` are kept; empty parts are dropped. A one-page deck renders as a
+single section and is not auto-started (rule 1 needs two). Without the key,
+the output is unchanged. The key is honoured only while the `artifact_web_editor`
+switch is on, on every surface that builds Markdown (REST, MCP, CLI, chat
+publish, the editor's preview). The web editor moves `presentation` itself only
+when a publish changes the document between Document and Slides.
+
+## Working copies (web editor)
+
+Behind the `artifact_web_editor` switch (#5334), a person writes a Markdown
+artifact in the browser. The text lives in a **working copy**: a private draft
+in `artifact_working_copies` that only its owner can read, with a `revision`
+counter, an optional `artifact_id` (empty for a new document that has not been
+published) and the `base_version` it was taken from. Nothing about a working
+copy is visible to anyone else, is searched, shared, or counted until it is
+published.
+
+- **Autosave** (`PUT /api/artifacts/working-copies/{id}`) is one atomic
+  `UPDATE ... WHERE revision = :expected RETURNING`: of two writers with the
+  same expected revision exactly one wins and the other gets `409
+  stale_revision` with the current revision. The Markdown is capped at
+  `artifacts.limits.max_html_bytes` UTF-8 bytes; the built HTML is capped again
+  by the publish.
+- **Open an artifact** (`POST` with `artifact_id`): needs Editor level, a
+  head that is Markdown-source, and an artifact that is neither Final (`409
+  finalized`) nor trashed. The text is the stored `source.md` of the head; for
+  a pinned head it is the newest live version and the response says `pinned`.
+  One working copy per (artifact, person).
+- **Publish** (`POST .../publish {revision}`) goes through
+  `ArtifactsService.create` (new document) or `submit_version` with
+  `require_head` (existing artifact), so `_write_version` stays the only
+  writer of versions. The version row carries `publish_token =
+  "wc:<working copy id>:<revision>"` in the same transaction that reserves it
+  (unique per artifact, indexed for the first-publish lookup). A retry looks the
+  token up first and returns the version already made, then repairs the working
+  copy's receipt (`artifact_id`, `base_version`, `published_revision`,
+  `published_version`); a reserved version with the token answers `409
+  publish_in_progress`. A session advisory lock per working copy serialises
+  concurrent publishes of the same copy. The receipt never touches `markdown` or
+  `revision`, so a later autosave is not overwritten. A newer version than the
+  working copy's base answers `409 base_not_head` and the working copy is
+  kept.
+- **Preview**: `POST .../preview-code {revision}` mints a single-use 120 s code
+  in the coordination store (its own `artifacts:wc-preview:` key prefix),
+  bound to the caller's credential, the reader host, the main origin, the
+  working copy and the revision. `GET https://<reader host>/w/{id}/preview?c=`
+  renders exactly that saved revision through the same builder, with the embed
+  content policy (`embed_csp(..., ask=False)`, no live-data token, framable by
+  the main origin only, no cookie), and re-checks the switch, ownership, Editor
+  level and revision when the code is spent.
+- **Switch off**: create, save, publish and preview-code answer `404
+  artifact_web_editor_disabled`; the owner's list and read stay open so no one
+  loses their text. Audit: `artifact.working_copy.create|delete|publish|preview_code`;
+  autosave is `exempt:noise`.
+
 ## Design systems
 
 A versioned bundle of design tokens, role aliases, guidance text and

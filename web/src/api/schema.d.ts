@@ -13454,6 +13454,77 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/artifacts/working-copies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Working Copies */
+        get: operations["list_working_copies_api_artifacts_working_copies_get"];
+        put?: never;
+        /** Create Working Copy */
+        post: operations["create_working_copy_api_artifacts_working_copies_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/working-copies/{working_copy_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Working Copy */
+        get: operations["get_working_copy_api_artifacts_working_copies__working_copy_id__get"];
+        /** Save Working Copy */
+        put: operations["save_working_copy_api_artifacts_working_copies__working_copy_id__put"];
+        post?: never;
+        /** Delete Working Copy */
+        delete: operations["delete_working_copy_api_artifacts_working_copies__working_copy_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/working-copies/{working_copy_id}/preview-code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Mint Preview Code */
+        post: operations["mint_preview_code_api_artifacts_working_copies__working_copy_id__preview_code_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/working-copies/{working_copy_id}/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Publish Working Copy */
+        post: operations["publish_working_copy_api_artifacts_working_copies__working_copy_id__publish_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/artifacts/{artifact_id}": {
         parameters: {
             query?: never;
@@ -65907,6 +65978,185 @@ export interface components {
             /** Version */
             version: string;
         };
+        /** WorkingCopiesResponse */
+        WorkingCopiesResponse: {
+            /** Data */
+            data: components["schemas"]["WorkingCopySummary"][];
+            /** Has More */
+            has_more: boolean;
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
+        /** WorkingCopyCreate */
+        WorkingCopyCreate: {
+            /**
+             * Artifact Id
+             * @description Open this artifact's Markdown source for editing. Omitted: start a new document.
+             */
+            artifact_id?: string | null;
+            /** Mode */
+            mode?: ("document" | "slides") | null;
+            /** Title */
+            title?: string | null;
+        };
+        /** WorkingCopyCreated */
+        WorkingCopyCreated: {
+            /** Artifact Id */
+            artifact_id?: string | null;
+            /** Base Version */
+            base_version?: number | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Id */
+            id: string;
+            /** Markdown */
+            markdown: string;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "document" | "slides";
+            /**
+             * Pinned
+             * @description True when the artifact's link serves a pinned version, so the text was taken from the newest live one.
+             * @default false
+             */
+            pinned: boolean;
+            /** Published Revision */
+            published_revision?: number | null;
+            /** Published Version */
+            published_version?: number | null;
+            /** Revision */
+            revision: number;
+            /** Title */
+            title: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** WorkingCopyOut */
+        WorkingCopyOut: {
+            /** Artifact Id */
+            artifact_id?: string | null;
+            /** Base Version */
+            base_version?: number | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Id */
+            id: string;
+            /** Markdown */
+            markdown: string;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "document" | "slides";
+            /** Published Revision */
+            published_revision?: number | null;
+            /** Published Version */
+            published_version?: number | null;
+            /** Revision */
+            revision: number;
+            /** Title */
+            title: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** WorkingCopyPreview */
+        WorkingCopyPreview: {
+            /** Revision */
+            revision: number;
+        };
+        /** WorkingCopyPreviewCode */
+        WorkingCopyPreviewCode: {
+            /** Expires In */
+            expires_in: number;
+            /** Url */
+            url: string;
+        };
+        /** WorkingCopyPublish */
+        WorkingCopyPublish: {
+            /** Keywords */
+            keywords?: string[] | null;
+            /** Revision */
+            revision: number;
+            /** Summary */
+            summary?: string | null;
+        };
+        /** WorkingCopyPublished */
+        WorkingCopyPublished: {
+            /** Artifact Id */
+            artifact_id: string;
+            /** Head Version */
+            head_version?: number | null;
+            /** Pinned */
+            pinned: boolean;
+            /** Share Id */
+            share_id?: string | null;
+            /** Url */
+            url?: string | null;
+            /** Version */
+            version: number;
+        };
+        /** WorkingCopySummary */
+        WorkingCopySummary: {
+            /** Artifact Id */
+            artifact_id?: string | null;
+            /** Base Version */
+            base_version?: number | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Id */
+            id: string;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "document" | "slides";
+            /** Published Revision */
+            published_revision?: number | null;
+            /** Published Version */
+            published_version?: number | null;
+            /** Revision */
+            revision: number;
+            /** Size Bytes */
+            size_bytes: number;
+            /** Title */
+            title: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** WorkingCopyUpdate */
+        WorkingCopyUpdate: {
+            /** Expected Revision */
+            expected_revision: number;
+            /** Markdown */
+            markdown: string;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "document" | "slides";
+            /** Title */
+            title: string;
+        };
         /** _AppendRowsBody */
         _AppendRowsBody: {
             /** Idempotency Key */
@@ -92755,6 +93005,348 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ArtifactTagsResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_working_copies_api_artifacts_working_copies_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkingCopiesResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_working_copy_api_artifacts_working_copies_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkingCopyCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkingCopyCreated"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_working_copy_api_artifacts_working_copies__working_copy_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                working_copy_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkingCopyOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_working_copy_api_artifacts_working_copies__working_copy_id__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                working_copy_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkingCopyUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkingCopyOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_working_copy_api_artifacts_working_copies__working_copy_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                working_copy_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    mint_preview_code_api_artifacts_working_copies__working_copy_id__preview_code_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                working_copy_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkingCopyPreview"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkingCopyPreviewCode"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    publish_working_copy_api_artifacts_working_copies__working_copy_id__publish_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                working_copy_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkingCopyPublish"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkingCopyPublished"];
                 };
             };
             /** @description Not authenticated */

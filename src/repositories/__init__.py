@@ -300,6 +300,7 @@ __all__ = [
     "artifact_watches_repo",
     "artifact_events_repo",
     "artifact_follows_repo",
+    "artifact_working_copies_repo",
     "personal_agent_settings_repo",
     "personal_agents_repo",
     "personal_agent_batches_repo",
@@ -1172,6 +1173,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "artifact_follows": {
         PG: ("src.repositories.artifact_follows_pg", "ArtifactFollowsPgRepository"),
+    },
+    "artifact_working_copies": {
+        PG: ("src.repositories.artifact_working_copies_pg", "ArtifactWorkingCopiesPgRepository"),
     },
     "personal_agent_settings": {
         PG: ("src.repositories.personal_agent_settings_pg", "PersonalAgentSettingsPgRepository"),
@@ -2180,6 +2184,10 @@ def artifact_events_repo() -> Any:
 def artifact_follows_repo() -> Any:
     """A person's follow list of artifacts (PG-only)."""
     return _build("artifact_follows")
+
+
+def artifact_working_copies_repo() -> Any:
+    return _build("artifact_working_copies")
 
 
 def personal_agent_settings_repo() -> Any:

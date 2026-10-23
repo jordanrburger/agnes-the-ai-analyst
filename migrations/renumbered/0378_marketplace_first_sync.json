@@ -4,7 +4,8 @@
     "0379_agnes_ops_views",
     "0380_knowledge_repository_index",
     "0381_user_comment_emails",
-    "0382_usage_events_file_idx"
+    "0382_usage_events_file_idx",
+    "0383_artifact_working_copies"
   ],
-  "stamp": "0383_marketplace_first_sync"
+  "stamp": "0384_marketplace_first_sync"
 }

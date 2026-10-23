@@ -3,8 +3,8 @@ from __future__ import annotations
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0384_marketplace_history"
-down_revision = "0383_marketplace_first_sync"
+revision = "0385_marketplace_history"
+down_revision = "0384_marketplace_first_sync"
 branch_labels = None
 depends_on = None
 
