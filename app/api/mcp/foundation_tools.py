@@ -6103,9 +6103,7 @@ def register_foundation_tools(
                 e = await c.get(f"{root}/events", params={"since": events_since}, headers=headers_fn(), timeout=30)
                 _raise_for_status_with_detail(e)
                 result["events"] = [_taxonomy_event_aggregate(ev) for ev in e.json().get("events", [])]
-        return ensure_output_size(
-            result, "admin_session_taxonomy", hint="pass `level` to narrow the tree, or `node_id` to read one node"
-        )
+        return ensure_output_size(result, "admin_session_taxonomy", hint="pass `level` to narrow the tree, or `node_id` to read one node")
 
     @tool(read_only=True)
     async def admin_store_lint_findings(include_dismissed: bool = False) -> dict:

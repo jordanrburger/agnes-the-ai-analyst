@@ -1852,12 +1852,7 @@ def create_filtered_run(
     responses={202: {"model": ArtifactFilteredRun, "description": "The run is still in flight."}},
 )
 def get_filtered_run(
-    artifact_id: str,
-    name: str,
-    run_key: str,
-    request: Request,
-    response: Response,
-    ctx: Any = Depends(_require_agent_read),
+    artifact_id: str, name: str, run_key: str, request: Request, response: Response, ctx: Any = Depends(_require_agent_read)
 ) -> dict:
     """One filtered run's state: `202` while it runs, `200` with rows and the
     verification projection when ready (or failed, with `error`). Only the
