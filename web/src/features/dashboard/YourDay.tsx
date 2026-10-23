@@ -25,6 +25,7 @@ import {
   DAY_HEADING,
   NEEDS_EMPTY,
   canJoin,
+  isExternal,
   needsYouMore,
   type NeedCounts,
   TODAY_EMPTY,
@@ -50,12 +51,12 @@ const CONNECT_VALUE: Record<'meeting' | 'task', string> = {
 
 const CONNECTED: Record<'meeting' | 'task', { line: string; ask: string; question: string }> = {
   meeting: {
-    line: 'Home doesn’t list meetings yet. Ask in chat and it reads your calendar for you.',
+    line: 'Home can’t list meetings from this connection. Chat can still read your calendar.',
     ask: 'Ask about today’s meetings',
     question: 'What’s on my calendar today? List my meetings with times and who’s attending.',
   },
   task: {
-    line: 'Home doesn’t list issues yet. Ask in chat and it reads Linear for you.',
+    line: 'Home can’t list issues from this connection. Chat can still read Linear.',
     ask: 'Ask about my open issues',
     question: 'Which Linear issues are assigned to me right now, and which should I do first?',
   },
@@ -77,7 +78,11 @@ function ActionButton({ action, name }: { action: DayAction; name: string }) {
   return (
     <span className="landing-day__action">
       <Button asChild variant="secondary" size="small">
-        <AppLink href={action.href} aria-label={`${action.label}: ${name}`}>
+        <AppLink
+          href={action.href}
+          aria-label={`${action.label}: ${name}`}
+          {...(isExternal(action.href) ? { target: '_blank', rel: 'noopener noreferrer' } : {})}
+        >
           {action.label}
         </AppLink>
       </Button>
@@ -97,9 +102,25 @@ function SourceMark({ source }: { source: DaySource }) {
   return <McpIcon slug={source.slug} name={source.name} hasIcon={source.hasIcon} size={40} />
 }
 
-function TimeColumn({ start, end, live }: { start: string; end?: string; live?: boolean }) {
+function TimeColumn({
+  start,
+  end,
+  live,
+  allDay,
+}: {
+  start: string
+  end?: string
+  live?: boolean
+  allDay?: boolean
+}) {
   const from = toDate(start)
   const to = toDate(end)
+  if (allDay)
+    return (
+      <span className="landing-day__time">
+        <span>All day</span>
+      </span>
+    )
   return (
     <span className="landing-day__time" data-live={live ? '' : undefined}>
       <span>{from ? clock(from) : ''}</span>
@@ -123,7 +144,8 @@ export function NeedItemRow({
       <ListRow
         size="large"
         href={item.action.href}
-        mark={<TimeColumn start={item.start} end={item.end} live={!!join} />}
+        newTab={isExternal(item.action.href)}
+        mark={<TimeColumn start={item.start} end={item.end} live={!!join} allDay={item.allDay} />}
         title={item.title}
         sub={item.context}
         clamp={1}
@@ -145,6 +167,7 @@ export function NeedItemRow({
         sub={[dueLabel(item.due, now), item.project, item.context].filter(Boolean).join(' · ')}
         clamp={1}
         href={item.action.href}
+        newTab={isExternal(item.action.href)}
         trailing={chevron}
       />
     )
@@ -286,6 +309,7 @@ function GroupBody({ group, now, onRetry }: { group: DayGroup; now: Date; onRetr
         onRetry={onRetry}
       />
     )
+  if (group.unreadable) return <ConnectedSoon group={group} />
   if (group.items.length === 0)
     return group.kind === 'agent' ? (
       <div className="tw:flex tw:flex-col tw:items-start tw:gap-1">
@@ -295,7 +319,7 @@ function GroupBody({ group, now, onRetry }: { group: DayGroup; now: Date; onRetr
         </AppLink>
       </div>
     ) : (
-      <ConnectedSoon group={group} />
+      <Calm>{DAY_EMPTY[group.kind]}</Calm>
     )
   if (group.kind !== 'agent')
     return (
@@ -374,22 +398,26 @@ export function TodayCard({
   groups,
   now = new Date(),
   onRetry,
+  onRetryMeetings,
 }: {
   runs: TodayRun[] | undefined | null
   showRuns?: boolean
   groups: DayGroup[]
   now?: Date
   onRetry?: () => void
+  onRetryMeetings?: () => void
 }) {
   const runsShown = showRuns && (runs === undefined || runs === null || runs.length > 0)
   const shownGroups = groups.map((group) =>
     group.state === 'ready' ? { ...group, items: upcomingItems(group.items, now) } : group,
   )
   const empty = !runsShown && shownGroups.length === 0
+  const calendar = shownGroups.find((group) => group.kind === 'meeting' && group.more)?.more
   return (
     <LandingCard
       id={TODAY_ID}
       title="Today"
+      link={calendar ? { label: 'Calendar', href: calendar } : undefined}
       empty={
         empty
           ? (!showRuns && groups.length === 0 ? TODAY_NOTHING_ON : TODAY_EMPTY).title
@@ -428,7 +456,7 @@ export function TodayCard({
           )}
           {shownGroups.map((group) => (
             <LandingGroup key={`${group.kind}:${group.source.id}`} title={DAY_HEADING[group.kind]}>
-              <GroupBody group={group} now={now} />
+              <GroupBody group={group} now={now} onRetry={onRetryMeetings} />
             </LandingGroup>
           ))}
         </div>
@@ -437,15 +465,24 @@ export function TodayCard({
   )
 }
 
-export function TasksCard({ group, now = new Date() }: { group: DayGroup; now?: Date }) {
+export function TasksCard({
+  group,
+  now = new Date(),
+  onRetry,
+}: {
+  group: DayGroup
+  now?: Date
+  onRetry?: () => void
+}) {
   const ready = group.state === 'ready'
   return (
     <LandingCard
       id={TASKS_ID}
       title="Tasks"
+      link={ready && group.more ? { label: 'All issues', href: group.more } : undefined}
       count={ready ? group.items.length || undefined : undefined}
     >
-      <GroupBody group={group} now={now} />
+      <GroupBody group={group} now={now} onRetry={onRetry} />
     </LandingCard>
   )
 }

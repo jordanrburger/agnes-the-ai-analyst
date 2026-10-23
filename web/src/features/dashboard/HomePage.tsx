@@ -1,7 +1,7 @@
 import { Button, ButtonInline } from '@keboola/design'
 import { Bot, ChartLine, MessageCircle } from '@keboola/design/icons'
-import { useState, type ReactNode } from 'react'
-import { useQuery, type UseQueryResult } from '@tanstack/react-query'
+import { useEffect, useState, type ReactNode } from 'react'
+import { useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
 import { AppLink, ListRow, Timestamp } from '../../patterns'
 import { BriefCard } from '../../patterns/BriefCard'
 import { CtaTile } from '../../patterns/ConnectTile'
@@ -15,14 +15,20 @@ import {
 } from '../../patterns/LandingPage'
 import { SectionFailed } from '../../patterns/SectionEmpty'
 import { StartHere } from '../../patterns/StartHere'
-import { PINS_KEY, type HomeFeatures, type HomeSummary, type homeDashboardApi } from './api'
+import {
+  PINS_KEY,
+  type DayFeedKind,
+  type HomeFeatures,
+  type HomeSummary,
+  type homeDashboardApi,
+} from './api'
 import { authorizeHref } from '../my-connections/ConnectionCard'
 import type { ConnectionSource } from '../my-connections/api'
 import { toolHref } from '../my-connections/toolCard'
 import { toast } from '../../patterns/toast'
 import { movedOrder, urgentSections, useUrgentDay, type MovedUp } from './urgent'
 import { ConnectGroupTile, NeedsYouCard, TasksCard, TodayCard } from './YourDay'
-import { connectionGroup, type DayGroup } from './dayModel'
+import { connectionGroup, withFeed, type DayGroup } from './dayModel'
 import { useNeedsYou } from './needsYouSource'
 import { dayLine } from './dayLine'
 import { useLivePins } from './livePins'
@@ -62,15 +68,51 @@ type Client = ReturnType<typeof homeDashboardApi>
 const loaded = <T,>(query: UseQueryResult<T>): T | null | undefined =>
   query.isError ? null : query.data
 
+function useNow(): Date {
+  const [now, setNow] = useState(() => new Date())
+  useEffect(() => {
+    const tick = window.setInterval(() => setNow(new Date()), 60_000)
+    return () => window.clearInterval(tick)
+  }, [])
+  return now
+}
+
+const DAY_KEY = (kind: DayFeedKind) => ['home-dashboard', 'day', kind] as const
+
 export function useHomeSummary(api: ApiClient, client: Client, isAdmin = false) {
+  const queryClient = useQueryClient()
   const needs = useNeedsYou(api, isAdmin)
   const connections = useQuery({
     queryKey: ['home-dashboard', 'connections'],
     queryFn: client.connections,
   })
-  const summary: HomeSummary = { ...needs.summary, connections: loaded(connections) }
+  const signedIn = (kind: 'meeting' | 'task') =>
+    connectionGroup(kind, connections.data, connectHref).state === 'ready'
+  const meetings = useQuery({
+    queryKey: DAY_KEY('meetings'),
+    queryFn: () => client.day('meetings'),
+    enabled: signedIn('meeting'),
+    staleTime: 60_000,
+    refetchInterval: 5 * 60_000,
+  })
+  const tasks = useQuery({
+    queryKey: DAY_KEY('tasks'),
+    queryFn: () => client.day('tasks'),
+    enabled: signedIn('task'),
+    staleTime: 60_000,
+  })
+  const summary: HomeSummary = {
+    ...needs.summary,
+    connections: loaded(connections),
+    meetings: loaded(meetings),
+    tasks: loaded(tasks),
+  }
+  const retryDay = (kind: DayFeedKind) => () =>
+    void queryClient.fetchQuery({ queryKey: DAY_KEY(kind), queryFn: () => client.day(kind, true) })
   return {
     summary,
+    retryMeetings: retryDay('meetings'),
+    retryTasks: retryDay('tasks'),
     needs: { group: needs.group, total: needs.total, failed: needs.failed },
     updatesUnread: needs.counts.data?.updates_unread,
     retryAgents: needs.retryAgents,
@@ -85,12 +127,15 @@ const connectHref = (source: ConnectionSource) =>
 
 export function dayGroups(summary: HomeSummary, layout: HomeLayout): DayGroup[] {
   if (!todayOn(layout, 'meeting')) return []
-  const group = connectionGroup('meeting', summary.connections, connectHref)
+  const group = withFeed(
+    connectionGroup('meeting', summary.connections, connectHref),
+    summary.meetings,
+  )
   return group.state === 'not-offered' && layout.today.meeting !== true ? [] : [group]
 }
 
 export function tasksGroup(summary: HomeSummary): DayGroup {
-  return connectionGroup('task', summary.connections, connectHref)
+  return withFeed(connectionGroup('task', summary.connections, connectHref), summary.tasks)
 }
 
 export function useNoData(client: Client, home: ReturnType<typeof useHomeSummary>): boolean {
@@ -449,7 +494,7 @@ export function HomeBlocks({
   onAsk?: (text: string) => void
   brand?: string
 }) {
-  const now = new Date()
+  const now = useNow()
   const { summary } = home
   const { features } = client
   const on = (key: HomeSection) => sectionOn(layout, key) && sectionAvailable(features, key)
@@ -488,6 +533,7 @@ export function HomeBlocks({
       groups={dayGroups(summary, layout)}
       now={now}
       onRetry={home.retrySchedules}
+      onRetryMeetings={home.retryMeetings}
     />
   ) : null
   const tasks = tasksGroup(summary)
@@ -506,7 +552,7 @@ export function HomeBlocks({
     ) : null,
     needs,
     today,
-    tasks: tasksShown ? <TasksCard group={tasks} now={now} /> : null,
+    tasks: tasksShown ? <TasksCard group={tasks} now={now} onRetry={home.retryTasks} /> : null,
     new: on('new') ? <NewForYou client={client} unread={home.updatesUnread} /> : null,
     pickup: on('pickup') ? <PickUp client={client} /> : null,
   }

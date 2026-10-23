@@ -36,6 +36,7 @@ export interface ListRowButtonProps
 
 export interface ListRowLinkProps extends ListRowBase {
   href: string
+  newTab?: boolean
   'aria-label'?: string
   onClick?: (event: MouseEvent<HTMLAnchorElement>) => void
   ref?: Ref<HTMLAnchorElement>
@@ -122,6 +123,7 @@ const dataAttributes = (props: object) =>
 
 function LinkRow({
   href,
+  newTab,
   selected,
   tooltip,
   'aria-label': label,
@@ -135,6 +137,8 @@ function LinkRow({
         {...dataAttributes(row)}
         ref={ref}
         href={href}
+        target={newTab ? '_blank' : undefined}
+        rel={newTab ? 'noopener noreferrer' : undefined}
         className="list-row__main"
         aria-current={selected ? 'page' : undefined}
         aria-label={label}

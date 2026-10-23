@@ -49,6 +49,18 @@ describe('urgentSections', () => {
     ).toEqual([])
   })
 
+  it('keeps Today up while a meeting runs and ignores all-day events', () => {
+    const running = urgentSections({
+      needs: [],
+      meetings: [
+        { ...meeting('Offsite', '2026-10-22T00:00:00'), allDay: true } as DayItem,
+        { ...meeting('Review', '2026-10-22T08:45:00'), end: '2026-10-22T09:30:00' } as DayItem,
+      ],
+      now,
+    })
+    expect(running).toEqual([{ section: 'today', reason: 'Review is on now' }])
+  })
+
   it('names a blocked agent', () => {
     const [found] = urgentSections({ needs: [agent('Sync', false, true)], meetings: [], now })
     expect(found).toEqual({ section: 'needs', reason: 'Sync is blocked' })

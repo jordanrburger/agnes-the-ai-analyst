@@ -128,7 +128,11 @@ export function LandingCard({
     }
   }, [strip])
   const linkNode = link && (
-    <AppLink href={link.href} className="landing-card__link">
+    <AppLink
+      href={link.href}
+      className="landing-card__link"
+      {...(/^https?:\/\//.test(link.href) ? { target: '_blank', rel: 'noopener noreferrer' } : {})}
+    >
       {link.label}
     </AppLink>
   )

@@ -7,7 +7,7 @@
 
 ### Fixed
 
-- Home: a connected calendar or Linear now shows the tool's logo, says it's connected and that Home doesn't list meetings or issues yet, and offers to ask about them in chat plus a link to the connection.
+- Home: a connected calendar or Linear that Home can't list from shows the tool's logo, says it's connected, and offers to ask about it in chat plus a link to the connection.
 
 ### Internal
 
