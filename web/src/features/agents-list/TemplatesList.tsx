@@ -2,6 +2,7 @@ import { Button } from '@keboola/design'
 import type { MouseEvent } from 'react'
 import { AppLink, StateView, type FacetSelection } from '../../patterns'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
+import { useLookNext } from '../../patterns/look'
 import { ResourceName } from '../../patterns/ResourceName'
 import { SHARING_LABEL } from '../../patterns/sharing'
 import { ShareMark } from './AgentRow'
@@ -83,6 +84,7 @@ export function TemplatesList({
   onOpen: (template: AgentTemplateItem) => void
   onClearSearch: () => void
 }) {
+  const lookNext = useLookNext()
   if (state === 'loading') return <StateView state="loading" message="Loading templates…" />
   if (state === 'failed')
     return (
@@ -143,7 +145,7 @@ export function TemplatesList({
                   onOpen(t)
                 }}
               >
-                <AgentAvatar seed={t.id} size={40} flat look={t.avatar} />
+                <AgentAvatar seed={t.id} size={lookNext ? 40 : 28} flat look={t.avatar} />
                 <span className="agents-row__text">
                   <ResourceName title={t.name} meta={t.description ?? undefined} />
                 </span>

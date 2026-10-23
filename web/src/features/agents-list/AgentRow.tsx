@@ -2,6 +2,7 @@ import { BanIcon, HourglassIcon } from '@keboola/design/icons'
 import { AppLink } from '../../patterns'
 import { useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
+import { useLookNext } from '../../patterns/look'
 import {
   agentDisplayName,
   agentStatus,
@@ -48,6 +49,7 @@ export function AgentRow({
   end?: ReactNode
   onOpen: (agent: AgentIndexRow) => void
 }) {
+  const lookNext = useLookNext()
   const name = agentDisplayName(agent, brand)
   const status = agentStatus(agent)
   const gone = status.key === 'paused'
@@ -81,8 +83,8 @@ export function AgentRow({
       <AgentAvatar
         seed={agent.id}
         kind={agent.is_default ? 'default' : gone ? 'gone' : 'named'}
-        size={28}
-        state={faceState(status)}
+        size={lookNext ? 28 : 24}
+        state={lookNext ? faceState(status) : status.avatar}
         look={agent.avatar}
         flat={isUnpublished(agent) || gone}
         outline={isUnpublished(agent) && !gone}
@@ -90,7 +92,7 @@ export function AgentRow({
       <span ref={nameRef} className="agents-row__name">
         {name}
       </span>
-      {share && !end ? <ShareMark share={share} /> : null}
+      {share && !(lookNext && end) ? <ShareMark share={share} /> : null}
       {end ? <span className="agents-row__end">{end}</span> : null}
     </AppLink>
   )

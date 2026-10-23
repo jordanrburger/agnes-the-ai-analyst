@@ -111,19 +111,26 @@ function TemplateDetailBody({
     ) : null
   return (
     <div className="agents-gallery__detail-body">
-      {withHead ? (
-        <div className="agents-gallery__detail-head" data-manage={manage ? '' : undefined}>
+      {withHead && manage ? (
+        <div className="agents-gallery__detail-head" data-manage="">
           <div className="agents-gallery__detail-title">
             <h3>{entry.template.name}</h3>
             {byline ? <p className="agents-gallery__meta">{byline}</p> : null}
           </div>
           {manage}
         </div>
-      ) : byline || manage ? (
-        <div className="agents-gallery__detail-head" data-manage={manage ? '' : undefined}>
+      ) : withHead ? (
+        <div className="agents-gallery__detail-head">
+          <h3>{entry.template.name}</h3>
+          {byline ? <p className="agents-gallery__meta">{byline}</p> : null}
+        </div>
+      ) : manage ? (
+        <div className="agents-gallery__detail-head" data-manage="">
           {byline ? <p className="agents-gallery__meta">{byline}</p> : <span />}
           {manage}
         </div>
+      ) : byline ? (
+        <p className="agents-gallery__meta">{byline}</p>
       ) : null}
       {entry.template.description ? (
         <p className="agents-gallery__lead">{entry.template.description}</p>
@@ -395,7 +402,15 @@ export function NewAgentGallery({
           </div>
         </form>
         <h3 className="agents-gallery__label">Or start from a template</h3>
-        {state === 'ready' && (total > QUICK_FILTER_THRESHOLD || categories.length > 1) ? (
+        {state === 'ready' && categories.length <= 1 && total > QUICK_FILTER_THRESHOLD ? (
+          <ListSearch
+            count={total}
+            noun={{ one: 'template', other: 'templates' }}
+            value={term}
+            onChange={setTerm}
+          />
+        ) : null}
+        {state === 'ready' && categories.length > 1 ? (
           <div className="agents-gallery__tools">
             {total > QUICK_FILTER_THRESHOLD ? (
               <ListSearch
