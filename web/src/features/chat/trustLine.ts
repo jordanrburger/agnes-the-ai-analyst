@@ -35,7 +35,8 @@ export const trustLine = (
   const summary = summarizeReach(reach)
   if (!summary) return null
   if (summary.dataOpen) return `Answers with your access: anything you and ${owner} can both reach.`
-  if (summary.nothing) return "Answers with your access. Nothing is attached yet, so it can't read data."
+  if (summary.nothing)
+    return "Answers with your access. Nothing is attached yet, so it can't read data."
   if (summary.otherOpen) {
     return `Answers with your access. Data is limited to what ${owner} attached; its other areas are open-ended.`
   }

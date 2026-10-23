@@ -108,6 +108,7 @@ export interface ChatSession {
   loadOlder: () => void
   send: (text: string, taken?: TakenAttachments, context?: ComposerContext) => void
   localExchange: (text: string, reply: string) => void
+  localReply: (text: string) => void
   ensureChat: () => Promise<string>
   currentChatId: () => string | null
   resend: (clientMsgId: string) => string
@@ -1052,6 +1053,10 @@ export const useChatSession = ({
     })
   }, [])
 
+  const localReply = useCallback((text: string) => {
+    dispatch({ type: 'localReply', id: newClientMsgId(), text, at: new Date().toISOString() })
+  }, [])
+
   return {
     state,
     phase,
@@ -1061,6 +1066,7 @@ export const useChatSession = ({
     topNotice,
     hasOlder: cursor !== null,
     localExchange,
+    localReply,
     toolsNote: chatId ? (toolsNotes[chatId] ?? null) : null,
     loadOlder,
     send,

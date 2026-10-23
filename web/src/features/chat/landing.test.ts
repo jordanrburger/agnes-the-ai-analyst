@@ -63,7 +63,10 @@ describe('reachLine', () => {
 
   it('says everything for an unscoped block and marks an unreadable source for admins', () => {
     const line = reachLine(
-      block({ reach: [{ kind: 'data_package', name: 'CRM', status: 'source_unreadable' }], blocked: 1 }),
+      block({
+        reach: [{ kind: 'data_package', name: 'CRM', status: 'source_unreadable' }],
+        blocked: 1,
+      }),
       caps,
       'Agnes',
     )
@@ -92,7 +95,7 @@ describe('reachLine', () => {
     expect(line).toEqual({
       kind: 'chips',
       lead: null,
-      items: ['Sales'],
+      items: [{ kind: 'data', name: 'Sales' }],
       more: 2,
       marks: ['HR no longer shared with you'],
     })
@@ -119,7 +122,11 @@ describe('reachLine', () => {
         { name: 'Slack', state: 'not_connected', href: '/a' },
         { name: 'Jira', state: 'expired', href: '/b' },
       ]),
-    ).toEqual({ kind: 'note', text: 'Jira sign-in expired', link: { href: '/b', label: 'Reconnect' } })
+    ).toEqual({
+      kind: 'note',
+      text: 'Jira sign-in expired',
+      link: { href: '/b', label: 'Reconnect' },
+    })
   })
 })
 
@@ -157,9 +164,17 @@ describe('starterRow', () => {
   })
 
   it('lets an unscoped agent inherit the reader’s own block and a shared agent none', () => {
-    const data = landing({ chat_agent_reach: { __default__: block(), sales: block({ scoped: false }) } })
-    expect(landingSource(data, { slug: 'sales', mine: true }).source).toBe(data.chat_agent_reach.__default__)
-    expect(landingSource(data, { slug: 'x', mine: false })).toEqual({ own: null, source: null, shared: true })
+    const data = landing({
+      chat_agent_reach: { __default__: block(), sales: block({ scoped: false }) },
+    })
+    expect(landingSource(data, { slug: 'sales', mine: true }).source).toBe(
+      data.chat_agent_reach.__default__,
+    )
+    expect(landingSource(data, { slug: 'x', mine: false })).toEqual({
+      own: null,
+      source: null,
+      shared: true,
+    })
   })
 })
 
@@ -173,9 +188,7 @@ describe('trustLine', () => {
         acts_as_owner: [],
         acts_as_owner_hidden: 0,
         missing: 0,
-        areas: [
-          { area: 'data', open_ended: true, items: [], hidden: [], hidden_count: 0 },
-        ],
+        areas: [{ area: 'data', open_ended: true, items: [], hidden: [], hidden_count: 0 }],
       }),
     ).toBe('Answers with your access: anything you and Dana can both reach.')
   })

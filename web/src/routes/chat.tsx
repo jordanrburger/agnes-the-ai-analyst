@@ -26,6 +26,7 @@ function ChatRoute() {
       api={api}
       chatId={session ?? null}
       brand={instance.brand_short ?? instance.brand}
+      branded={instance.has_logo ?? false}
       viewer={{ name: user.name ?? undefined, email: user.email ?? undefined }}
       embeddedAgent={embedded === true ? (agent ?? null) : null}
       journeyMetrics={bootstrap.web_journey_metrics === true}

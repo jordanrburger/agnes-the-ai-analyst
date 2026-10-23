@@ -6,6 +6,7 @@ import { StateView } from '../../patterns'
 import type { OverflowMenuItem } from '../../patterns/OverflowMenu'
 import { toast } from '../../patterns/toast'
 import { AgentPicker } from './AgentPicker'
+import { ChatLanding } from './ChatLanding'
 import { isAgentPaused, isArtifactBound, pausedLine, sharedAgentLine } from './agentIdentity'
 import type { SendFeedback } from './AnswerFooter'
 import { agentStartMessage } from './errorCopy'
@@ -17,8 +18,11 @@ import { Composer } from './Composer'
 import { EMPTY_TAKEN } from './attachments'
 import type { MediaUpload } from './mediaAccept'
 import { createJourneys } from './journeys'
+import { ReachLineView } from './ReachLineView'
 import { RenameTopicDialog } from './RenameTopicDialog'
 import { SessionFilesPanel } from './SessionFilesPanel'
+import { StarterList } from './StarterList'
+import type { Starter } from './starters'
 import { ThreadHeader, type ThreadAgent } from './ThreadHeader'
 import { ToolsNote } from './ToolsNote'
 import { copyTranscript } from './transcriptExport'
@@ -34,6 +38,7 @@ import { useSlashCommands } from './useSlashCommands'
 import { uploadsApi } from './uploadsApi'
 import { useComposerShortcuts } from './useComposerShortcuts'
 import { useIdlePrefetch } from './useIdlePrefetch'
+import { useLanding } from './useLanding'
 import { useViewportRest } from './useViewportRest'
 import { AutoNoted } from './AutoNoted'
 import { flushDeletes } from './userNotes'
@@ -46,6 +51,7 @@ export interface ChatPageProps {
   api: ApiClient
   chatId: string | null
   brand: string
+  branded: boolean
   viewer: { name: string | undefined; email: string | undefined }
   embeddedAgent: string | null
   journeyMetrics: boolean
@@ -55,12 +61,16 @@ export interface ChatPageProps {
   onNewChat: () => void
 }
 
+const greetingFor = (brand: string) =>
+  `Hi, I'm **${brand}** \`icon:hand\` I'll answer using the company knowledge in your Stack, and I'll always say where an answer came from.`
+
 const BUSY_PHASES: ReadonlySet<string> = new Set(['connecting', 'reconnecting', 'quiescing'])
 
 export const ChatPage = ({
   api,
   chatId,
   brand,
+  branded,
   viewer,
   embeddedAgent,
   journeyMetrics,
@@ -317,6 +327,48 @@ export const ChatPage = ({
     if (body && chatId) client.acceptNextAction(chatId, body).catch(() => undefined)
   }
 
+  const landingAgent = chatId ? pickerAgent : agents.data?.find((a) => a.id === agentPick.id)
+  const landing = useLanding({
+    api,
+    brand,
+    viewerName: viewer.name,
+    agent: landingAgent,
+    topic: isTopic ? { closed: topicClosed } : null,
+  })
+  const showLanding =
+    embeddedAgent === null && !hasTurns && !session.topNotice && !session.state.turnInFlight
+
+  const submit = (text: string) => {
+    flushDeletes(false)
+    const sendToAgent = () => {
+      recordAccept(text)
+      session.send(text, attachments.take(), composerContext.take(text.trim() !== ''))
+      if (embeddedAgent === null && landing.greetIfNew()) session.localReply(greetingFor(brand))
+    }
+    if (attachments.count > 0 || !addSubject(text)) {
+      sendToAgent()
+      return
+    }
+    void runAddCommand(stack, text).then(
+      (reply) => (reply ? session.localExchange(text, reply) : sendToAgent()),
+      sendToAgent,
+    )
+  }
+
+  const pickStarter = (starter: Starter) => {
+    const blank = starter.blank
+    if (!blank) {
+      submit(starter.text)
+      return
+    }
+    setDraft(starter.text)
+    requestAnimationFrame(() => {
+      const box = textareaRef.current
+      box?.focus()
+      box?.setSelectionRange(blank[0], blank[1])
+    })
+  }
+
   const lastQuestion = history[history.length - 1]
   const askAgain = lastQuestion && !readOnly ? () => session.send(lastQuestion) : null
 
@@ -431,33 +483,68 @@ export const ChatPage = ({
               )}
             </div>
           )}
-          <Transcript
-            chatKey={chatId}
-            state={session.state}
-            identity={{ seed: agent.seed, isDefault: agent.isDefault }}
-            viewer={viewer}
-            topNotice={session.topNotice}
-            revalidating={session.revalidating}
-            hasOlder={session.hasOlder}
-            onOlder={session.loadOlder}
-            onRetry={(clientMsgId) => {
-              session.resend(clientMsgId)
-            }}
-            onDiscard={session.discard}
-            onContinue={readOnly ? null : () => session.send('continue')}
-            onFeedback={feedback}
-            onAskAgain={askAgain}
-            notes={{ client, chatId, agentId: agentId ?? null }}
-            suggest={suggest}
-            decisionHandlers={{
-              brand,
-              client,
-              memory: userMemory?.on === true,
-              onApproval: session.decide,
-              onAnswer: session.answer,
-              onDismiss: session.dismissQuestion,
-            }}
-          />
+          {showLanding ? (
+            <div className="tw:min-h-0 tw:flex-1 tw:overflow-y-auto">
+              <ChatLanding
+                view={landing.view}
+                brand={brand}
+                branded={branded}
+                agentId={landingAgent && !landingAgent.is_default ? landingAgent.id : null}
+                picker={
+                  chatId ? (
+                    <h1 className="tw:m-0 tw:text-2xl tw:font-semibold">{agent.label}</h1>
+                  ) : (
+                    <AgentPicker
+                      agents={agents.data ?? []}
+                      sessions={sessions.data ?? []}
+                      brand={brand}
+                      selectedId={agentPick.id}
+                      refused={agentPick.refused}
+                      onPick={(choice) => agentPick.pick(choice.id, choice.key)}
+                    />
+                  )
+                }
+                starters={
+                  <StarterList
+                    row={landing.view.starters}
+                    loading={landing.view.loading}
+                    failure={landing.view.failed ? "Couldn't load the suggested questions." : null}
+                    disabled={readOnly || paused}
+                    onPick={pickStarter}
+                    onRetry={landing.retry}
+                  />
+                }
+              />
+            </div>
+          ) : (
+            <Transcript
+              chatKey={chatId}
+              state={session.state}
+              identity={{ seed: agent.seed, isDefault: agent.isDefault }}
+              viewer={viewer}
+              topNotice={session.topNotice}
+              revalidating={session.revalidating}
+              hasOlder={session.hasOlder}
+              onOlder={session.loadOlder}
+              onRetry={(clientMsgId) => {
+                session.resend(clientMsgId)
+              }}
+              onDiscard={session.discard}
+              onContinue={readOnly ? null : () => session.send('continue')}
+              onFeedback={feedback}
+              onAskAgain={askAgain}
+              notes={{ client, chatId, agentId: agentId ?? null }}
+              suggest={suggest}
+              decisionHandlers={{
+                brand,
+                client,
+                memory: userMemory?.on === true,
+                onApproval: session.decide,
+                onAnswer: session.answer,
+                onDismiss: session.dismissQuestion,
+              }}
+            />
+          )}
           {!chatId &&
             !memory.off &&
             userMemory?.on &&
@@ -476,34 +563,15 @@ export const ChatPage = ({
               <ChatNotice tone={session.line.tone}>{session.line.text}</ChatNotice>
             </div>
           )}
-          {!chatId && (
-            <AgentPicker
-              agents={agents.data ?? []}
-              sessions={sessions.data ?? []}
-              brand={brand}
-              selectedId={agentPick.id}
-              refused={agentPick.refused}
-              onPick={(choice) => agentPick.pick(choice.id, choice.key)}
-            />
+          {showLanding && landing.view.composerNote && (
+            <div className="tw:mx-auto tw:flex tw:w-full tw:max-w-4xl tw:justify-center tw:px-4 tw:pb-2">
+              <ReachLineView line={landing.view.composerNote} />
+            </div>
           )}
           <Composer
             value={draft.value}
             onValueChange={setDraft}
-            onSend={(text) => {
-              flushDeletes(false)
-              const sendToAgent = () => {
-                recordAccept(text)
-                session.send(text, attachments.take(), composerContext.take(text.trim() !== ''))
-              }
-              if (attachments.count > 0 || !addSubject(text)) {
-                sendToAgent()
-                return
-              }
-              void runAddCommand(stack, text).then(
-                (reply) => (reply ? session.localExchange(text, reply) : sendToAgent()),
-                sendToAgent,
-              )
-            }}
+            onSend={submit}
             onStop={session.stop}
             onFocus={session.prewarm}
             onEscape={shortcuts.arm}
@@ -526,6 +594,7 @@ export const ChatPage = ({
             mediaUpload={mediaUpload}
             canArtifacts={canArtifacts.data === true}
             dragActive={drop.isDragActive}
+            idlePlaceholder={showLanding ? landing.view.placeholder : null}
           />
           {chatId && (
             <SessionFilesPanel

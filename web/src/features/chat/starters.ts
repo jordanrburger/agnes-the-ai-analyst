@@ -92,6 +92,8 @@ export const starterRow = (
       }
     })
   const note =
-    !starters.length && source?.state === 'unauthored' ? 'No suggested questions for this data.' : null
+    !starters.length && source?.state === 'unauthored'
+      ? 'No suggested questions for this data.'
+      : null
   return { starters, note }
 }

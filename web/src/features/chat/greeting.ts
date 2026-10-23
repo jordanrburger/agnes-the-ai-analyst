@@ -4,7 +4,11 @@ export interface Greeting {
 }
 
 const salutation = (hour: number) =>
-  hour >= 5 && hour < 12 ? 'Good morning' : hour >= 12 && hour < 18 ? 'Good afternoon' : 'Good evening'
+  hour >= 5 && hour < 12
+    ? 'Good morning'
+    : hour >= 12 && hour < 18
+      ? 'Good afternoon'
+      : 'Good evening'
 
 export const firstName = (name: string | undefined) => (name ?? '').trim().split(/\s+/)[0] ?? ''
 

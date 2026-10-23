@@ -1,3 +1,4 @@
+import type { ResourceKind } from '../../patterns/ResourceChip'
 import type { AgentReachBlock, ConnectionIssue, LandingCapabilities } from './landingApi'
 
 export interface ReachLink {
@@ -8,7 +9,15 @@ export interface ReachLink {
 export type ReachLine =
   | { kind: 'none' }
   | { kind: 'note'; text: string; link: ReachLink | null }
-  | { kind: 'chips'; lead: string | null; items: string[]; more: number; marks: string[] }
+  | { kind: 'chips'; lead: string | null; items: ReachChip[]; more: number; marks: string[] }
+
+export interface ReachChip {
+  kind: ResourceKind
+  name: string
+}
+
+const chipKind = (kind: string): ResourceKind =>
+  kind === 'data_package' ? 'data' : kind === 'memory_domain' ? 'memory' : 'collection'
 
 interface Named {
   name: string
@@ -123,7 +132,7 @@ export const reachLine = (
   return {
     kind: 'chips',
     lead: null,
-    items: ready.map((item) => item.name),
+    items: ready.map((item) => ({ kind: chipKind(item.kind), name: item.name })),
     more: block.reach_more,
     marks,
   }
