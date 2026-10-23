@@ -160,11 +160,7 @@ export function useLibraryPage({
   const narrow = useNarrow()
 
   const [layout, setLayout] = useState<DisplayLayout>(() =>
-    readStored(
-      LAYOUT_STORAGE_KEY,
-      (raw) => (raw === 'grid' ? 'grid' : 'list'),
-      destination ? 'grid' : 'list',
-    ),
+    readStored(LAYOUT_STORAGE_KEY, (raw) => (raw === 'grid' ? 'grid' : 'list'), 'list'),
   )
   const [baseFields, setBaseFields] = useState<string[] | null>(() =>
     readStored<string[] | null>(
