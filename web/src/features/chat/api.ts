@@ -316,7 +316,17 @@ export const chatApi = (api: ApiClient) => {
       return { kind: 'found', citation }
     },
     previewGrant: async (slug: string): Promise<void> => {
-      await api.POST('/api/data-apps/{slug}/preview-grant', { params: { path: { slug } } })
+      const { error, response } = await api.POST('/api/data-apps/{slug}/preview-grant', {
+        params: { path: { slug } },
+      })
+      if (error !== undefined || !response.ok) {
+        throw new ApiError(
+          `${response.status} ${response.statusText}`.trim(),
+          response.status,
+          [],
+          error,
+        )
+      }
     },
     uploads: (): Promise<UploadRow[]> => call(api.GET('/api/chat/uploads')),
     skills: (): Promise<SkillsCatalog> => call(api.GET('/api/chat/skills')),

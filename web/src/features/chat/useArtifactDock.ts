@@ -121,6 +121,7 @@ export const useArtifactDock = ({
   }, [reset])
 
   const postMode = useCallback((next: DockMode) => {
+    if (!loaded.current) return
     frameRef.current?.contentWindow?.postMessage({ type: 'ask-mode', mode: next }, '*')
   }, [])
 

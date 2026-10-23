@@ -147,10 +147,24 @@ export const previewTargetOf = (chatId: string, file: FileRef): PreviewTarget =>
   downloadName: file.name,
 })
 
-export const asPreviewTarget = (detail: unknown): PreviewTarget | null => {
-  if (!isRecord(detail)) return null
+export const isSessionPreviewUrl = (chatId: string, url: string): boolean => {
+  try {
+    const parsed = new URL(url, 'https://preview.invalid')
+    return (
+      parsed.origin === 'https://preview.invalid' &&
+      !url.startsWith('//') &&
+      parsed.pathname === `/api/chat/sessions/${encodeURIComponent(chatId)}/files/preview`
+    )
+  } catch {
+    return false
+  }
+}
+
+export const asPreviewTarget = (chatId: string | null, detail: unknown): PreviewTarget | null => {
+  if (!chatId || !isRecord(detail)) return null
   const { previewUrl, filename, sizeLabel, downloadHref: href, downloadName } = detail
   if (typeof previewUrl !== 'string' || typeof filename !== 'string') return null
+  if (!isSessionPreviewUrl(chatId, previewUrl)) return null
   return {
     previewUrl,
     filename,

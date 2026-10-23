@@ -401,12 +401,12 @@ export const ChatPage = ({
 
   useEffect(() => {
     const onPreviewEvent = (event: Event) => {
-      const next = asPreviewTarget(event instanceof CustomEvent ? event.detail : null)
+      const next = asPreviewTarget(chatId, event instanceof CustomEvent ? event.detail : null)
       if (next) setPreview(next)
     }
     document.addEventListener(FILE_PREVIEW, onPreviewEvent)
     return () => document.removeEventListener(FILE_PREVIEW, onPreviewEvent)
-  }, [])
+  }, [chatId])
 
   const dock = useArtifactDock({
     api,

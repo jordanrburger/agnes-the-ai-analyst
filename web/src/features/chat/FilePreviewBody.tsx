@@ -62,7 +62,11 @@ export const FilePreviewBody = ({ data, name }: { data: FilePreview; name: strin
     return (
       <div className="tw:flex tw:flex-col tw:gap-3">
         {(data.slides ?? []).map((slide) => (
-          <article key={slide.index} className="tw:rounded-md tw:border tw:border-border tw:p-3">
+          <article
+            key={slide.index}
+            className="tw:border tw:border-border tw:p-3"
+            style={{ borderRadius: 'var(--ds-radius-card)' }}
+          >
             <span className="tw:text-xs tw:text-muted-foreground">Slide {slide.index}</span>
             {slide.title && <h4 className="tw:m-0 tw:text-sm tw:font-semibold">{slide.title}</h4>}
             {slide.lines.length > 0 && (

@@ -154,6 +154,7 @@ export const useComposerAttachments = ({
           uploadId: result.upload_id ?? null,
           deliveryWarning: result.delivery_warning ?? null,
           settled: null,
+          file: null,
         }
         warnDelivery(done.deliveryWarning)
         patch(id, () => done)
@@ -165,6 +166,7 @@ export const useComposerAttachments = ({
           status: 'error',
           error: message,
           settled: null,
+          file,
         }
         toast.warning(`${uploadName}: ${message}`, { timeout: 6000 })
         patch(id, () => failed)
@@ -207,6 +209,7 @@ export const useComposerAttachments = ({
           deliveryWarning: null,
           previewUrl: file.type.startsWith('image/') ? URL.createObjectURL(file) : null,
           settled: null,
+          file,
         }
         commitItems([...itemsRef.current, item])
         const settled = upload(item, file)
@@ -318,15 +321,23 @@ export const useComposerAttachments = ({
     (taken: TakenAttachments) => {
       if (isEmptyTaken(taken)) return
       const known = new Set(itemsRef.current.map((item) => item.id))
-      commitItems([
-        ...taken.uploads
-          .filter((item) => !known.has(item.id))
-          .map((item) => ({ ...item, previewUrl: null, settled: null })),
-        ...itemsRef.current,
-      ])
+      const revived = taken.uploads
+        .filter((item) => !known.has(item.id))
+        .map((item): Attachment => {
+          const base = { ...item, previewUrl: null, settled: null }
+          return item.status === 'error' && item.file
+            ? { ...base, status: 'uploading', error: null }
+            : base
+        })
+      commitItems([...revived, ...itemsRef.current])
+      for (const item of revived) {
+        if (item.status !== 'uploading' || !item.file) continue
+        const settled = upload(item, item.file)
+        patch(item.id, (current) => ({ ...current, settled }))
+      }
       commitArtifacts(restoreArtifacts(artifactsRef.current, taken.artifacts))
     },
-    [commitItems, commitArtifacts],
+    [commitItems, commitArtifacts, upload, patch],
   )
 
   const discard = useCallback(

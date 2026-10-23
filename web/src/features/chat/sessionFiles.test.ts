@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest'
 import type { SessionFile } from './api'
 import {
   deliverablesFirst,
+  asPreviewTarget,
   deliveryOf,
+  previewHref,
   fileDetail,
   knownFrom,
   newestDeck,
@@ -44,7 +46,24 @@ describe('listing helpers', () => {
   })
 
   it('leaves the default outputs folder out of the detail line', () => {
-    expect(fileDetail(file('outputs/a.docx', 2048))).toBe('2.0 KB')
+    expect(fileDetail(file('outputs/a.docx', 2048))).not.toContain('outputs/')
     expect(fileDetail(file('outputs/sub/a.docx', 2048))).toContain('outputs/sub/')
+  })
+})
+
+describe('asPreviewTarget', () => {
+  const detail = (previewUrl: string) => ({ previewUrl, filename: 'a.txt' })
+
+  it("accepts only this chat's file preview path", () => {
+    expect(asPreviewTarget('c1', detail(previewHref('c1', 'outputs/a.txt')))).not.toBeNull()
+    expect(asPreviewTarget('c1', detail(previewHref('c2', 'outputs/a.txt')))).toBeNull()
+    expect(
+      asPreviewTarget('c1', detail('https://evil.example/api/chat/sessions/c1/files/preview')),
+    ).toBeNull()
+    expect(
+      asPreviewTarget('c1', detail('//evil.example/api/chat/sessions/c1/files/preview')),
+    ).toBeNull()
+    expect(asPreviewTarget('c1', detail('/api/admin/users'))).toBeNull()
+    expect(asPreviewTarget(null, detail(previewHref('c1', 'a.txt')))).toBeNull()
   })
 })

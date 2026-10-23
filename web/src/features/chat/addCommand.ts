@@ -75,6 +75,6 @@ export const runAddCommand = async (
   } catch {
     return refusedReply(name)
   }
-  await stack.markStackSetup()
+  await stack.markStackSetup().catch(() => undefined)
   return addedReply(name)
 }
