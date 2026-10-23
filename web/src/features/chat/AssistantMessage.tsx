@@ -27,6 +27,7 @@ const COLLAPSE_AFTER_PX = 2500
 export interface AssistantIdentity {
   seed: string
   isDefault: boolean
+  bare?: boolean
 }
 
 export interface ArtifactCards {
@@ -82,7 +83,7 @@ export const AssistantMessage = ({
       />
     ) : null
   return (
-    <ChatAnswerWithAfter after={suggestions}>
+    <ChatAnswerWithAfter after={suggestions} flush={identity.bare === true}>
       <MessageBubble
         variant="assistant"
         createdAt={message.createdAt}
@@ -100,12 +101,14 @@ export const AssistantMessage = ({
           )
         }
         avatar={
-          <AgentAvatar
-            seed={identity.seed}
-            size={24}
-            kind={identity.isDefault ? 'default' : 'named'}
-            state={live ? 'responding' : 'idle'}
-          />
+          identity.bare ? undefined : (
+            <AgentAvatar
+              seed={identity.seed}
+              size={24}
+              kind={identity.isDefault ? 'default' : 'named'}
+              state={live ? 'responding' : 'idle'}
+            />
+          )
         }
       >
         <div className="tw:flex tw:flex-col tw:gap-3">

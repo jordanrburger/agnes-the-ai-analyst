@@ -107,6 +107,10 @@
   padding-left: 36px;
 }
 
+.chat-answer-with-after__after[data-flush] {
+  padding-left: 0;
+}
+
 .chat-suggestions {
   display: flex;
   flex-direction: column;

@@ -1072,7 +1072,11 @@ export const ChatPage = ({
             <Transcript
               chatKey={chatId}
               state={session.state}
-              identity={{ seed: agent.seed, isDefault: agent.isDefault }}
+              identity={{
+                seed: agent.seed,
+                isDefault: agent.isDefault,
+                bare: embeddedAgent !== null,
+              }}
               viewer={viewer}
               topNotice={session.topNotice}
               revalidating={session.revalidating}

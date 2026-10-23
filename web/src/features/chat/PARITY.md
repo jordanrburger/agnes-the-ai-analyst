@@ -473,7 +473,7 @@ No @mentions or mode chips exist on the Jinja page.
 - [x] New chat: the composer under the headline, starter questions as centred chips under it; while setup is pending only the setup heading, lede and action show (React: `ChatLanding` `composer` slot, `ChatStarterChips`)
 - [x] One-line composer: + and the attach icon left, send right (React: AIKit `PromptInput` `variant="inline"`, tools in `prefix`)
 - [x] Approval card leads with "{brand} needs your OK" and the hand icon (React: `ChatCardEyebrow` as `ToolCallApproval` `eyebrow`)
-- [x] A chat opened in an agent's pane runs as that agent, shows its name and opens with its greeting (React: the shell's `embedded` bootstrap flag sets the router's `embedded`, the pane's `agent` is the new session's `agent_slug`, the greeting comes from the picker row)
+- [x] A chat opened in an agent's pane runs as that agent, shows its name and opens with its greeting, without per-message avatars (React: the shell's `framed` bootstrap flag, read only by the chat route so links in the pane still open in the main window; the pane's `agent` is the new session's `agent_slug`, the greeting comes from the picker row)
 
 ## Not ported (decided)
 

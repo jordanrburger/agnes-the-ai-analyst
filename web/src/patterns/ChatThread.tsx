@@ -15,16 +15,20 @@ export function ChatAnswerFoot({ row, children }: { row: ReactNode; children?: R
 
 export function ChatAnswerWithAfter({
   after,
+  flush = false,
   children,
 }: {
   after?: ReactNode
+  flush?: boolean
   children: ReactNode
 }) {
   if (!after) return <>{children}</>
   return (
     <div className="chat-answer-with-after">
       {children}
-      <div className="chat-answer-with-after__after">{after}</div>
+      <div className="chat-answer-with-after__after" data-flush={flush || undefined}>
+        {after}
+      </div>
     </div>
   )
 }

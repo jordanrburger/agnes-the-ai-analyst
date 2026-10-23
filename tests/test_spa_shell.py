@@ -815,9 +815,9 @@ def test_build_bootstrap_says_when_the_page_is_embedded_in_a_pane() -> None:
         return Request({**scope, "route": SimpleNamespace(path="/chat")})
 
     embedded = spa.build_bootstrap(PLAIN_USER, "tok", chat, [chat], request=request(b"agent=a1&embedded=1"))
-    assert embedded["embedded"] is True
+    assert embedded["framed"] is True
     plain = spa.build_bootstrap(PLAIN_USER, "tok", chat, [chat], request=request(b"agent=a1"))
-    assert "embedded" not in plain
+    assert "framed" not in plain
 
 
 def test_build_bootstrap_carries_artifact_settings_only_on_artifact_pages(

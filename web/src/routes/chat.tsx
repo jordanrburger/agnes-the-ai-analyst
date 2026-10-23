@@ -38,6 +38,7 @@ export const Route = createFileRoute('/chat')({
 
 function ChatRoute() {
   const { api, bootstrap, embedded } = Route.useRouteContext()
+  const framed = embedded === true || bootstrap.framed === true
   const search = Route.useSearch()
   const { session, agent, preview, channel, channel_thread: thread } = search
   const navigate = Route.useNavigate()
@@ -73,7 +74,7 @@ function ChatRoute() {
       branded={instance.has_logo ?? false}
       landingPreview={preview ?? null}
       viewer={{ name: user.name ?? undefined, email: user.email ?? undefined }}
-      embeddedAgent={embedded === true ? (agent ?? null) : null}
+      embeddedAgent={framed ? (agent ?? null) : null}
       link={search}
       readerOrigin={bootstrap.artifacts?.origin ?? ''}
       publicLinks={bootstrap.artifacts?.public_links ?? true}
@@ -82,7 +83,12 @@ function ChatRoute() {
       userMemory={bootstrap.user_memory}
       mediaUpload={bootstrap.chat_media_upload}
       voice={bootstrap.voice}
-      onCreated={(id) => void navigate({ search: { session: id }, replace: true })}
+      onCreated={(id) =>
+        void navigate({
+          search: { session: id, ...(framed && agent ? { agent } : {}) },
+          replace: true,
+        })
+      }
       onOpen={(id) => void navigate({ search: { session: id } })}
       onClearLink={() => void navigate({ search: {}, replace: true })}
       onNewChat={() => void navigate({ search: {} })}
