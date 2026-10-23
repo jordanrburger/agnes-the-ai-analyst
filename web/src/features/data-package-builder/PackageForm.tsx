@@ -104,7 +104,6 @@ export function PackageForm({
           <Label htmlFor="pkg-status">Status</Label>
           <Select
             id="pkg-status"
-            sizing="medium"
             items={STATUSES}
             value={draft.status}
             disabled={disabled}

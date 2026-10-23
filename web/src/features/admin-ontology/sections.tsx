@@ -581,14 +581,14 @@ export function SaveToSemanticLayerButton({ onSave }: { onSave: () => Promise<un
 
 export function draftStatus(draft: Draft, pending: PendingState): PageHeaderStatus {
   if (pending === 'imported') {
-    return { label: 'Imported — press Save to publish', color: 'orange-inverse' }
+    return { label: 'Imported — press Save to publish', tone: 'needs-you' }
   }
   if (pending === 'edited') {
-    return { label: 'Draft edited — press Save to publish', color: 'orange-inverse' }
+    return { label: 'Draft edited — press Save to publish', tone: 'needs-you' }
   }
   return draft.saved_model_slug
-    ? { label: `Saved as "${draft.saved_model_slug}"`, color: 'green-inverse' }
-    : { label: 'Draft — not saved yet', color: 'gray' }
+    ? { label: `Saved as "${draft.saved_model_slug}"`, tone: 'ready' }
+    : { label: 'Draft — not saved yet', tone: 'draft' }
 }
 
 export const GRAPH_OFF_MESSAGE =

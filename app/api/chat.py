@@ -20,6 +20,7 @@ from starlette.websockets import WebSocketState
 
 from app.api.chat_models import (
     ChatCost,
+    ChatLanding,
     ChatMessage,
     ChatSessionRow,
     ChatSessionsPage,
@@ -67,6 +68,7 @@ from app.chat.document_links import attach_document_urls
 from app.chat.durable_turns import ChatOwnedElsewhere, ChatTurnQuiescing, TurnSnapshot, turn_snapshot
 from app.chat.durable_turns import enabled as durable_turns_enabled
 from app.chat.frame_seq import stamp_frame
+from app.chat.history_list import answered, curate_history, default_agent_ids, read_heads
 from app.chat.manager import (
     APPROVAL_DECISIONS,
     SENDER_LIMIT_REASONS,
@@ -105,7 +107,7 @@ from app.chat.skills_catalog import (
 )
 from app.chat.sources import verdict as sources_verdict
 from app.chat.turn_context import read_turn
-from app.chat.types import Surface
+from app.chat.types import ConversationHead, Surface
 from app.chat.user_memory import chat_user_memory_available
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
@@ -119,6 +121,7 @@ from app.cursor import (
 )
 from app.resource_types import ResourceType
 from app.services.chats_list import ChatsList, build_chats_list
+from app.web.look import look_next
 from src.audit_helpers import log_safe
 from src.chat_cost import build_payload as build_chat_cost_payload
 from src.chat_cost import window_since
@@ -1147,6 +1150,12 @@ def _project_sessions(
     return [_session_row(s, agent_label_cache, subject_of) | _attribution_fields(s, display, unattended) for s in rows]
 
 
+def _with_answered(rows: list[dict], heads: dict[str, ConversationHead] | None) -> list[dict]:
+    if heads is None:
+        return rows
+    return [row | {"answered": answered(heads.get(row["id"]))} for row in rows]
+
+
 def _attribution_fields(s: Any, display: dict[str, AgentDisplay], unattended: set[str]) -> dict:
     """The fields that say WHO answered a conversation and WHETHER anybody
     started it — resolved for the whole page by `_project_sessions` and merged
@@ -1457,7 +1466,7 @@ async def get_chats_overview(
     page's filters offer.
     """
     _reject_restricted_principal(user, "list conversations")
-    return await asyncio.to_thread(build_chats_list, request.app, user)
+    return await asyncio.to_thread(build_chats_list, request.app, user, look_next(request))
 
 
 @router.get(
@@ -1490,6 +1499,13 @@ def list_sessions(
     ),
     version: int | None = Query(
         None, ge=1, description="With profile=artifact-companion: the bound artifact version the conversation is about"
+    ),
+    collapse: bool = Query(
+        False,
+        description=(
+            "Show only the newest of several conversations that asked the same single question, "
+            "as the web sidebar does. Off by default, so every conversation is listed"
+        ),
     ),
     user: dict = Depends(require_chat_access),
 ):
@@ -1568,8 +1584,18 @@ def list_sessions(
             ),
             user,
         )
+        heads = read_heads(repo, sessions) if look_next(request) else None
+        sessions = curate_history(
+            sessions,
+            heads,
+            keep_unasked=True,
+            collapse_repeats=collapse,
+            plain_agents=default_agent_ids(user.get("id")) if collapse else (),
+        )
         subject_map = _resolve_session_subjects(sessions, user)
-        return _project_sessions(user["id"], sessions, agent_label_cache, _subject_resolver(subject_map))
+        return _with_answered(
+            _project_sessions(user["id"], sessions, agent_label_cache, _subject_resolver(subject_map)), heads
+        )
 
     mode = _sessions_filter_mode(archived, all_)
     try:
@@ -2839,6 +2865,23 @@ async def get_suggestions(
 
     auth = build_auth_context(user, request=request, conn=conn)
     return build_suggestions(auth, _chat_capability_snapshot(conn, user))
+
+
+@router.get("/landing", response_model=ChatLanding)
+def get_landing(
+    request: Request,
+    preview: str | None = Query(None, description="Local-dev render preview (member, empty, newcomer); inert elsewhere."),
+    user: dict = Depends(require_chat_access),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """The chat's empty state for the caller, keyed per agent slug (`__default__` is the plain chat)."""
+    del preview
+    _reject_restricted_principal(user, "read the chat landing")
+    from app.web.router import _chat_landing
+    from src.request_memo import request_memo
+
+    with request_memo():
+        return _chat_landing(request, user, conn)
 
 
 class JourneyUpdateBody(BaseModel):

@@ -165,7 +165,9 @@ describe('StudioSuggestionsPage', () => {
     await userEvent.click(screen.getByRole('radio', { name: 'Approved' }))
     await screen.findByText('corporate-memory')
     expect(screen.getByRole('radio', { name: 'Approved' })).toHaveAttribute('aria-checked', 'true')
-    expect(screen.getByText('approved by admin@example.com')).toBeInTheDocument()
+    expect(
+      screen.getByText('Approved by admin@example.com', { selector: '.status-mark__label' }),
+    ).toBeInTheDocument()
     expect(
       calls.some((c) => c.method === 'GET' && c.path === '/api/admin/authoring-suggestions'),
     ).toBe(true)

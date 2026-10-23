@@ -27,7 +27,7 @@ import { MANDATE_STATUS_TEXT } from '../mandates/columns'
 import { SpaLink } from '../purchases/SpaLink'
 import { validId } from '../purchases/search'
 import { ControlResultDialog } from '../shell/ControlResultDialog'
-import { MUTED, STATE_COLOR } from '../shell/StatusBadge'
+import { MUTED, walletStatus } from '../shell/StatusBadge'
 import { useInvalidateWallet } from '../shell/WalletHeaderActions'
 import { useWalletApi } from '../shell/useWalletOverview'
 import {
@@ -329,11 +329,9 @@ export function usePersonControls(record: PersonRecord | undefined, canControl: 
 }
 
 export function personStatus(record: PersonRecord): PageHeaderStatus | undefined {
-  if (record.person.deleted) return { label: 'Deleted', color: 'gray-inverse' }
+  if (record.person.deleted) return walletStatus('deleted')
   if (!record.allowance) return undefined
-  return record.allowance.frozen
-    ? { label: 'Frozen', color: STATE_COLOR.frozen }
-    : { label: 'Active', color: STATE_COLOR.active }
+  return walletStatus(record.allowance.frozen ? 'frozen' : 'active')
 }
 
 export function personSections(userId: string) {

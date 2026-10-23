@@ -370,7 +370,6 @@ export function EditableRows<R>({
                               aria-label={cellLabel}
                               aria-invalid={error ? true : undefined}
                               aria-describedby={error ? errorId : undefined}
-                              sizing="small"
                               state={error ? 'error' : 'default'}
                               placeholder={column.placeholder}
                               items={options}
@@ -395,7 +394,6 @@ export function EditableRows<R>({
                       return (
                         <Table.Cell key={column.id}>
                           <TextInput
-                            sizing="small"
                             aria-label={cellLabel}
                             aria-invalid={error ? true : undefined}
                             aria-describedby={error ? errorId : undefined}

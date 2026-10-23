@@ -38,6 +38,19 @@ class WorkingCopyOut(BaseModel):
     updated_at: datetime
 
 
+class WorkingCopySaved(BaseModel):
+    id: str
+    artifact_id: str | None = None
+    title: str
+    mode: Literal["document", "slides"]
+    revision: int
+    base_version: int | None = None
+    published_revision: int | None = None
+    published_version: int | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
 class WorkingCopyCreated(WorkingCopyOut):
     pinned: bool = Field(
         default=False,
@@ -55,6 +68,10 @@ class WorkingCopySummary(BaseModel):
     published_revision: int | None = None
     published_version: int | None = None
     size_bytes: int
+    access_lost: bool = Field(
+        default=False,
+        description="True when the person can no longer open the artifact this copy was taken from; the entry carries no title or text and can only be deleted.",
+    )
     created_at: datetime
     updated_at: datetime
 
@@ -78,8 +95,21 @@ class WorkingCopyCreate(BaseModel):
 class WorkingCopyUpdate(BaseModel):
     markdown: str
     title: str = Field(max_length=500)
-    mode: Literal["document", "slides"]
+    mode: Literal["document", "slides"] | None = Field(
+        default=None,
+        description="Ignored: the mode is derived from the Markdown front matter and returned.",
+    )
     expected_revision: int = Field(ge=1)
+
+
+class WorkingCopyRebase(BaseModel):
+    to_version: int = Field(ge=1, description="Must be the artifact's newest live version.")
+    expected_revision: int = Field(ge=1)
+    markdown: str | None = Field(
+        default=None,
+        description="Replaces the working copy's text. Omitted: the text is kept as it is.",
+    )
+    title: str | None = Field(default=None, max_length=500)
 
 
 class WorkingCopyPublish(BaseModel):
@@ -170,7 +200,7 @@ def get_working_copy(
     return _run(lambda: svc.get(user, user_id, working_copy_id))
 
 
-@router.put("/{working_copy_id}", response_model=WorkingCopyOut)
+@router.put("/{working_copy_id}", response_model=WorkingCopySaved)
 def save_working_copy(
     working_copy_id: str,
     body: WorkingCopyUpdate,
@@ -185,18 +215,57 @@ def save_working_copy(
             working_copy_id,
             markdown=body.markdown,
             title=body.title,
-            mode=body.mode,
             expected_revision=body.expected_revision,
         )
     )
 
 
+@router.post("/{working_copy_id}/rebase", response_model=WorkingCopySaved)
+def rebase_working_copy(
+    working_copy_id: str,
+    body: WorkingCopyRebase,
+    who: tuple[Any, str] = Depends(_person),
+    svc: WorkingCopies = Depends(_wc),
+) -> dict:
+    user, user_id = who
+    row = _run(
+        lambda: svc.rebase(
+            user,
+            user_id,
+            working_copy_id,
+            to_version=body.to_version,
+            expected_revision=body.expected_revision,
+            markdown=body.markdown if "markdown" in body.model_fields_set and body.markdown is not None else OMITTED,
+            title=body.title if "title" in body.model_fields_set and body.title is not None else OMITTED,
+        )
+    )
+    log_safe(
+        user_id=user_id,
+        action="artifact.working_copy.rebase",
+        resource=working_copy_id,
+        params={
+            "artifact_id": row["artifact_id"],
+            "to_version": body.to_version,
+            "revision": row["revision"],
+            "replaced_text": body.markdown is not None,
+        },
+    )
+    return row
+
+
 @router.delete("/{working_copy_id}", status_code=204)
 def delete_working_copy(
-    working_copy_id: str, who: tuple[Any, str] = Depends(_person), svc: WorkingCopies = Depends(_wc)
+    working_copy_id: str,
+    expected_revision: int | None = Query(
+        default=None,
+        ge=1,
+        description="Delete only if the copy is still at this revision and was never published; otherwise 409 stale_revision and the copy is kept.",
+    ),
+    who: tuple[Any, str] = Depends(_person),
+    svc: WorkingCopies = Depends(_wc),
 ) -> Response:
     _user, user_id = who
-    row = _run(lambda: svc.delete(user_id, working_copy_id))
+    row = _run(lambda: svc.delete(user_id, working_copy_id, expected_revision))
     log_safe(
         user_id=user_id,
         action="artifact.working_copy.delete",

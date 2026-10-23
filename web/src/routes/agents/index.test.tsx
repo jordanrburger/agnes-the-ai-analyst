@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
 import type { AgentIndexRow } from '../../features/agents-list/model'
@@ -313,15 +313,19 @@ describe('AgentsPage', () => {
     ).toBeVisible()
   })
 
-  it('labels only the agents worth noticing, and their faces show the same state', async () => {
+  it('labels only the agents worth noticing, with one status mark and a plain face', async () => {
+    document.documentElement.dataset.look = 'next'
+    onTestFinished(() => {
+      delete document.documentElement.dataset.look
+    })
     const { container } = mount()
     await screen.findByRole('link', { name: /Close checker/ })
     const labels = [...container.querySelectorAll('.agents-row .status-mark')].map(
       (e) => e.textContent,
     )
     expect(labels).toEqual(['Failed', 'Draft'])
-    expect(container.querySelector('[data-agent-row="a2"] .aura.is-error')).not.toBeNull()
-    expect(container.querySelector('[data-agent-row="a1"] .aura.is-idle')).not.toBeNull()
+    expect(container.querySelector('[data-agent-row="a2"] .aura.is-error')).toBeNull()
+    expect(container.querySelectorAll('[data-agent-row="a2"] .status-mark')).toHaveLength(1)
   })
 
   it('narrows the list with the Owner filter, and the Needs you view on its own', async () => {

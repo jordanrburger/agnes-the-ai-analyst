@@ -43,6 +43,8 @@ export const BootstrapSchema = z.object({
   chat_return: z.object({ href: z.string(), label: z.string() }).optional(),
   artifacts: z
     .object({
+      web_editor: z.boolean().optional(),
+      static_previews: z.boolean().optional(),
       public_links: z.boolean(),
       default_visibility: z.enum(['instance', 'public']),
       host: z.string().nullable(),
@@ -51,6 +53,7 @@ export const BootstrapSchema = z.object({
     })
     .optional(),
   password: z.object({ has_password: z.boolean() }).optional(),
+  home: z.object({ artifacts: z.boolean(), agents: z.boolean() }).optional(),
   settings: z
     .object({
       memory: z.boolean(),
@@ -65,10 +68,15 @@ export const BootstrapSchema = z.object({
   standing_instructions: z.boolean().optional(),
   news: z.boolean().optional(),
   graph: z.boolean().optional(),
+  feature_off: z
+    .object({ name: z.string(), what: z.string(), setting_href: z.string().nullable() })
+    .optional(),
   web_journey_metrics: z.boolean().optional(),
   switches: z
     .object({ plugins_destination: z.boolean(), agents_inbox_next: z.boolean() })
     .optional(),
+  chat_media_upload: z.object({ accept: z.string(), hint: z.string() }).optional(),
+  voice: z.object({ available: z.boolean(), ready: z.boolean() }).optional(),
   user_memory: z
     .object({
       on: z.boolean(),

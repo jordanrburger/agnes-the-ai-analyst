@@ -1,0 +1,742 @@
+import { Button, ButtonInline } from '@keboola/design'
+import { Bot, ChartLine, MessageCircle } from '@keboola/design/icons'
+import { useEffect, useState, type ReactNode } from 'react'
+import { useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
+import { AppLink, ListRow, Timestamp } from '../../patterns'
+import { BriefCard } from '../../patterns/BriefCard'
+import { CtaTile } from '../../patterns/ConnectTile'
+import { FactLine } from '../../patterns/FactLine'
+import { LandingArrange } from '../../patterns/LandingArrange'
+import {
+  LandingArtifacts,
+  LandingCard,
+  LandingEmpty,
+  LandingSection,
+} from '../../patterns/LandingPage'
+import { SectionFailed } from '../../patterns/SectionEmpty'
+import { StartHere } from '../../patterns/StartHere'
+import {
+  PINS_KEY,
+  type DayFeedKind,
+  type HomeFeatures,
+  type HomeSummary,
+  type homeDashboardApi,
+} from './api'
+import { authorizeHref } from '../my-connections/ConnectionCard'
+import type { ConnectionSource } from '../my-connections/api'
+import { toolHref } from '../my-connections/toolCard'
+import { toast } from '../../patterns/toast'
+import { movedOrder, urgentSections, useUrgentDay, type MovedUp } from './urgent'
+import { ConnectGroupTile, NeedsYouCard, TasksCard, TodayCard } from './YourDay'
+import { connectionGroup, withFeed, type DayGroup } from './dayModel'
+import { useNeedsYou } from './needsYouSource'
+import { dayLine } from './dayLine'
+import { useLivePins } from './livePins'
+import { morningBrief } from './morningBrief'
+import { useBriefVisit } from './briefVisit'
+import type { ApiClient } from '../../api/client'
+import {
+  agentResults,
+  newForYou,
+  recentArtifacts,
+  seesNoData,
+  suggestedNumbers,
+  todayRuns,
+  type DaySignals,
+} from './model'
+import { InboxMark } from '../notifications/InboxMark'
+import { CustomizeLink, TodaySources } from './HomeCustomize'
+import { AddTileDialog, Tiles } from './Tiles'
+import {
+  isDefaultLayout,
+  reordered,
+  sectionAvailable,
+  sectionChosen,
+  sectionLabel,
+  sectionOn,
+  sectionOrder,
+  sectionWidth,
+  todayOn,
+  toggled,
+  widened,
+  type HomeLayout,
+  type HomeSection,
+} from './homeLayout'
+
+type Client = ReturnType<typeof homeDashboardApi>
+
+const loaded = <T,>(query: UseQueryResult<T>): T | null | undefined =>
+  query.isError ? null : query.data
+
+function useNow(): Date {
+  const [now, setNow] = useState(() => new Date())
+  useEffect(() => {
+    const tick = window.setInterval(() => setNow(new Date()), 60_000)
+    return () => window.clearInterval(tick)
+  }, [])
+  return now
+}
+
+const DAY_KEY = (kind: DayFeedKind) => ['home-dashboard', 'day', kind] as const
+
+export function useHomeSummary(api: ApiClient, client: Client, isAdmin = false) {
+  const queryClient = useQueryClient()
+  const [retries, setRetries] = useState<Partial<Record<DayFeedKind, number>>>({})
+  const needs = useNeedsYou(api, isAdmin)
+  const connections = useQuery({
+    queryKey: ['home-dashboard', 'connections'],
+    queryFn: client.connections,
+  })
+  const signedIn = (kind: 'meeting' | 'task') =>
+    connectionGroup(kind, connections.data, connectHref).state === 'ready'
+  const meetings = useQuery({
+    queryKey: DAY_KEY('meetings'),
+    queryFn: () => client.day('meetings'),
+    enabled: signedIn('meeting'),
+    staleTime: 60_000,
+    refetchInterval: 5 * 60_000,
+  })
+  const tasks = useQuery({
+    queryKey: DAY_KEY('tasks'),
+    queryFn: () => client.day('tasks'),
+    enabled: signedIn('task'),
+    staleTime: 60_000,
+  })
+  const summary: HomeSummary = {
+    ...needs.summary,
+    connections: loaded(connections),
+    meetings: loaded(meetings),
+    tasks: loaded(tasks),
+    retries,
+  }
+  const meetingsOk = meetings.data?.state === 'ready'
+  const tasksOk = tasks.data?.state === 'ready'
+  useEffect(() => {
+    if (meetingsOk || tasksOk)
+      setRetries((prev) => {
+        const next = { ...prev, ...(meetingsOk && { meetings: 0 }), ...(tasksOk && { tasks: 0 }) }
+        return next.meetings === prev.meetings && next.tasks === prev.tasks ? prev : next
+      })
+  }, [meetingsOk, tasksOk])
+  const retryDay = (kind: DayFeedKind) => () => {
+    setRetries((prev) => ({ ...prev, [kind]: (prev[kind] ?? 0) + 1 }))
+    void queryClient.fetchQuery({ queryKey: DAY_KEY(kind), queryFn: () => client.day(kind, true) })
+  }
+  return {
+    summary,
+    retryMeetings: retryDay('meetings'),
+    retryTasks: retryDay('tasks'),
+    needs: { group: needs.group, total: needs.total, failed: needs.failed },
+    updatesUnread: needs.counts.data?.updates_unread,
+    retryAgents: needs.retryAgents,
+    retrySchedules: needs.retrySchedules,
+  }
+}
+
+const connectHref = (source: ConnectionSource) =>
+  source.auth_kind === 'oauth' && source.can_act
+    ? authorizeHref(source.id, 'home')
+    : toolHref(`source:${source.id}`)
+
+export function dayGroups(summary: HomeSummary, layout: HomeLayout): DayGroup[] {
+  if (!todayOn(layout, 'meeting')) return []
+  const group = withFeed(
+    connectionGroup('meeting', summary.connections, connectHref),
+    summary.meetings,
+    summary.retries?.meetings,
+  )
+  return group.state === 'not-offered' && layout.today.meeting !== true ? [] : [group]
+}
+
+export function tasksGroup(summary: HomeSummary): DayGroup {
+  return withFeed(
+    connectionGroup('task', summary.connections, connectHref),
+    summary.tasks,
+    summary.retries?.tasks,
+  )
+}
+
+export function useNoData(client: Client, home: ReturnType<typeof useHomeSummary>): boolean {
+  const pins = useQuery({ queryKey: PINS_KEY, queryFn: client.pins })
+  const tables = useQuery({
+    queryKey: ['home-dashboard', 'tables'],
+    queryFn: client.tables,
+    staleTime: 5 * 60_000,
+  })
+  return seesNoData({
+    summary: home.summary,
+    pins: pins.data?.pins,
+    tables: tables.data,
+    needs: home.needs.total,
+    updates: home.updatesUnread,
+  })
+}
+
+export function daySignals(
+  home: ReturnType<typeof useHomeSummary>,
+  layout: HomeLayout,
+): DaySignals {
+  const meeting = dayGroups(home.summary, layout)[0]
+  const tasks = tasksGroup(home.summary)
+  return {
+    meetings:
+      meeting?.state === 'ready'
+        ? meeting.items.flatMap((item) => (item.kind === 'meeting' ? [item] : []))
+        : [],
+    tasks:
+      tasks.state === 'ready'
+        ? tasks.items.flatMap((item) => (item.kind === 'task' ? [item] : []))
+        : [],
+    agents: home.summary.agents,
+    needs: home.needs.group.items,
+    pending:
+      meeting?.state === 'loading' ||
+      tasks.state === 'loading' ||
+      home.summary.agents === undefined ||
+      home.needs.group.state === 'loading',
+  }
+}
+
+export function TodayLine({
+  client,
+  home,
+  layout,
+}: {
+  client: Client
+  home: ReturnType<typeof useHomeSummary>
+  layout: HomeLayout
+}) {
+  const live = useLivePins(client)
+  const needsGone = home.needs.failed && home.needs.total === undefined
+  if ((home.needs.total === undefined && !needsGone) || !live.settled) return null
+  const meeting = sectionOn(layout, 'today') ? dayGroups(home.summary, layout)[0] : undefined
+  const tasks = sectionOn(layout, 'tasks') ? tasksGroup(home.summary) : undefined
+  const facts = dayLine({
+    needs: sectionOn(layout, 'needs') ? home.needs.total : undefined,
+    meetings: meeting?.state === 'ready' ? meeting.items : undefined,
+    pins: sectionOn(layout, 'numbers') ? live.pins : undefined,
+    tasks: tasks?.state === 'ready' ? tasks.items : undefined,
+  })
+  return <FactLine facts={facts} label="Today in one line" />
+}
+
+const RECENT_ARTIFACTS_KEY = ['home-dashboard', 'recent-artifacts'] as const
+const UPDATES_KEY = ['home-dashboard', 'updates'] as const
+
+function MorningBrief({
+  client,
+  home,
+  layout,
+  since,
+  onDismiss,
+}: {
+  client: Client
+  home: ReturnType<typeof useHomeSummary>
+  layout: HomeLayout
+  since: Date
+  onDismiss: () => void
+}) {
+  const live = useLivePins(client)
+  const updates = useQuery({ queryKey: UPDATES_KEY, queryFn: client.updates })
+  const needsGone = home.needs.failed && home.needs.total === undefined
+  const pending =
+    (home.needs.total === undefined && !needsGone) ||
+    !live.settled ||
+    updates.isPending ||
+    home.summary.schedules === undefined
+  if (pending) return null
+  const items = morningBrief({
+    since,
+    schedules: home.summary.schedules,
+    pins: sectionOn(layout, 'numbers') ? live.pins : undefined,
+    updates: updates.data,
+    needs: sectionOn(layout, 'needs') ? home.needs.total : undefined,
+  })
+  if (items.length === 0) return <TodayLine client={client} home={home} layout={layout} />
+  return (
+    <BriefCard
+      title="Since you were last here"
+      meta={<Timestamp value={since} focusable={false} />}
+      items={items}
+      onDismiss={onDismiss}
+    />
+  )
+}
+
+export function DayLead({
+  client,
+  home,
+  layout,
+  userId,
+}: {
+  client: Client
+  home: ReturnType<typeof useHomeSummary>
+  layout: HomeLayout
+  userId: string
+}) {
+  const updates = useQuery({ queryKey: UPDATES_KEY, queryFn: client.updates })
+  const visit = useBriefVisit(userId, updates.isSuccess && Boolean(home.summary.schedules))
+  if (visit.open)
+    return (
+      <MorningBrief
+        client={client}
+        home={home}
+        layout={layout}
+        since={visit.since}
+        onDismiss={visit.dismiss}
+      />
+    )
+  return <TodayLine client={client} home={home} layout={layout} />
+}
+
+function PickUp({ client }: { client: Client }) {
+  const artifacts = useQuery({ queryKey: RECENT_ARTIFACTS_KEY, queryFn: client.recentArtifacts })
+  const items = recentArtifacts(artifacts.data ?? [])
+  const link = { label: 'All artifacts', href: '/artifacts' }
+  if (artifacts.isError)
+    return (
+      <LandingCard title="Recent artifacts" link={link}>
+        <SectionFailed
+          title="Your recent artifacts didn’t load"
+          onRetry={() => void artifacts.refetch()}
+        />
+      </LandingCard>
+    )
+  if (items.length === 0 && !artifacts.isPending)
+    return <LandingCard title="Recent artifacts" link={link} empty="No artifacts yet" />
+  return (
+    <LandingSection
+      title="Recent artifacts"
+      aside={
+        <AppLink href={link.href} className="landing-card__link">
+          {link.label}
+        </AppLink>
+      }
+    >
+      <LandingArtifacts
+        label="Artifacts you worked on recently"
+        items={items}
+        loading={artifacts.isPending}
+      />
+    </LandingSection>
+  )
+}
+
+function NewForYou({ client, unread }: { client: Client; unread?: number }) {
+  const updates = useQuery({ queryKey: UPDATES_KEY, queryFn: client.updates })
+  const { shown, more, total } = newForYou(updates.data ?? [], unread)
+  return (
+    <LandingCard
+      title="New for you"
+      count={total || undefined}
+      link={{ label: 'Inbox', href: '/inbox?tab=updates' }}
+      loading={updates.isPending}
+      empty={shown.length === 0 && !updates.isError ? 'You’re caught up' : undefined}
+    >
+      {updates.isError && (
+        <SectionFailed title="Your updates didn’t load" onRetry={() => void updates.refetch()} />
+      )}
+      {shown.map((row) => (
+        <ListRow
+          key={row.key}
+          size="large"
+          href={row.href}
+          mark={<InboxMark kind={row.item.kind} targetType={row.item.target_type} size={40} />}
+          title={row.title}
+          sub={row.sub}
+          clamp={1}
+          trailing={
+            <span className="landing-card__when">
+              <Timestamp value={row.at} mode="relative" focusable={false} />
+              <span className="landing-card__unread" aria-hidden="true" />
+              <span className="tw:sr-only">, unread</span>
+            </span>
+          }
+        />
+      ))}
+      {more > 0 && (
+        <AppLink href="/inbox?tab=updates" className="landing-card__more">
+          See all in Inbox
+        </AppLink>
+      )}
+    </LandingCard>
+  )
+}
+
+export function NoDataYet({ askHref }: { askHref: string }) {
+  return (
+    <LandingEmpty
+      title="You don’t have access to any data yet"
+      action={
+        <Button asChild variant="secondary">
+          <AppLink href={askHref}>Ask an admin for access</AppLink>
+        </Button>
+      }
+    >
+      Your admin decides which data each team can use. Ask for access and you can start asking
+      questions as soon as it’s granted.
+    </LandingEmpty>
+  )
+}
+
+const ASK_TOUR =
+  'Give me a quick tour of the data I can explore here, and suggest a good first question.'
+
+export type StartStep = 'ask' | 'calendar' | 'agent' | 'pin' | 'linear'
+
+const START_STEPS = 4
+
+const canConnect = (group?: DayGroup) =>
+  group?.state === 'not-connected' || group?.state === 'expired'
+
+export function startSteps({
+  features,
+  canAsk,
+  meeting,
+  tasks,
+}: {
+  features: HomeFeatures
+  canAsk: boolean
+  meeting?: DayGroup
+  tasks?: DayGroup
+}): StartStep[] {
+  const steps: (StartStep | false)[] = [
+    canAsk && 'ask',
+    canConnect(meeting) && 'calendar',
+    features.agents && canAsk && 'agent',
+    features.artifacts && 'pin',
+    canConnect(tasks) && 'linear',
+  ]
+  return steps.filter((step): step is StartStep => !!step).slice(0, START_STEPS)
+}
+
+type Fill = 'pending' | 'empty' | 'content'
+
+const fillOf = (pending: boolean, failed: boolean, has: boolean): Fill =>
+  pending ? 'pending' : failed || has ? 'content' : 'empty'
+
+function StartHereArea({
+  lead,
+  client,
+  steps,
+  meeting,
+  tasks,
+  brand,
+  onAsk,
+  onTrack,
+}: {
+  lead?: ReactNode
+  client: Client
+  steps: StartStep[]
+  meeting?: DayGroup
+  tasks?: DayGroup
+  brand: string
+  onAsk?: (text: string) => void
+  onTrack?: (text: string) => void
+}) {
+  const [adding, setAdding] = useState(false)
+  const tiles: Record<StartStep, ReactNode> = {
+    ask: (
+      <CtaTile
+        key="ask"
+        mark={<MessageCircle size={18} />}
+        title={`Ask ${brand} about your data`}
+        hint="Start with a quick tour of what you can explore"
+        onClick={() => onAsk?.(ASK_TOUR)}
+      />
+    ),
+    calendar: meeting ? <ConnectGroupTile key="calendar" group={meeting} /> : null,
+    agent: (
+      <CtaTile
+        key="agent"
+        mark={<Bot size={18} />}
+        title="Set up an agent"
+        hint="An assistant that does a recurring job for you"
+        href="/agents?view=templates"
+      />
+    ),
+    pin: (
+      <CtaTile
+        key="pin"
+        mark={<ChartLine size={18} />}
+        title="Pin a number"
+        hint="Keep a number you check every day live here"
+        onClick={() => setAdding(true)}
+      />
+    ),
+    linear: tasks ? <ConnectGroupTile key="linear" group={tasks} /> : null,
+  }
+  return (
+    <>
+      <StartHere line={`Your Home fills in as you use ${brand}`} lead={lead}>
+        {steps.map((step) => tiles[step])}
+      </StartHere>
+      {steps.includes('pin') && (
+        <AddTileDialog
+          open={adding}
+          client={client}
+          full={false}
+          onClose={() => setAdding(false)}
+          brand={brand}
+          onTrack={onTrack}
+        />
+      )}
+    </>
+  )
+}
+
+export function HomeBlocks({
+  client,
+  home,
+  isAdmin,
+  layout,
+  onCustomize,
+  askHref = '/library',
+  editing = false,
+  onLayout,
+  userId = '',
+  onTrack,
+  onAsk,
+  brand = 'Agnes',
+}: {
+  client: Client
+  home: ReturnType<typeof useHomeSummary>
+  isAdmin: boolean
+  layout: HomeLayout
+  onCustomize: () => void
+  askHref?: string
+  editing?: boolean
+  onLayout?: (layout: HomeLayout, message?: string) => void
+  userId?: string
+  onTrack?: (text: string) => void
+  onAsk?: (text: string) => void
+  brand?: string
+}) {
+  const now = useNow()
+  const { summary } = home
+  const { features } = client
+  const on = (key: HomeSection) => sectionOn(layout, key) && sectionAvailable(features, key)
+  const noData = useNoData(client, home)
+  const meetingGroup = dayGroups(summary, layout)[0]
+  const urgent = useUrgentDay(
+    userId,
+    urgentSections({
+      needs: home.needs.group.state === 'ready' ? home.needs.group.items : [],
+      meetings: meetingGroup?.state === 'ready' ? meetingGroup.items : [],
+      now,
+    }),
+    now,
+  )
+  const pins = useQuery({ queryKey: PINS_KEY, queryFn: client.pins })
+  const updates = useQuery({ queryKey: UPDATES_KEY, queryFn: client.updates })
+  const [latch, setLatch] = useState<boolean | null>(null)
+  const artifacts = useQuery({ queryKey: RECENT_ARTIFACTS_KEY, queryFn: client.recentArtifacts })
+  if (noData && !isAdmin) return <NoDataYet askHref={askHref} />
+  const runs =
+    summary.schedules === undefined || summary.schedules === null
+      ? summary.schedules
+      : todayRuns(summary.schedules, now)
+  const needs = on('needs') ? (
+    <NeedsYouCard
+      group={home.needs.group}
+      total={home.needs.total}
+      now={now}
+      onRetry={home.retryAgents}
+    />
+  ) : null
+  const today = on('today') ? (
+    <TodayCard
+      runs={runs}
+      showRuns={todayOn(layout, 'runs')}
+      groups={dayGroups(summary, layout)}
+      now={now}
+      onRetry={home.retrySchedules}
+      onRetryMeetings={home.retryMeetings}
+    />
+  ) : null
+  const tasks = tasksGroup(summary)
+  const tasksShown =
+    on('tasks') && (tasks.state !== 'not-offered' || sectionChosen(layout, 'tasks'))
+  const blocks: Partial<Record<HomeSection, ReactNode>> = {
+    numbers: on('numbers') ? (
+      <Tiles
+        client={client}
+        isAdmin={isAdmin}
+        editing={editing}
+        results={summary.schedules ? agentResults(summary.schedules, now) : []}
+        onTrack={onTrack}
+        brand={brand}
+      />
+    ) : null,
+    needs,
+    today,
+    tasks: tasksShown ? <TasksCard group={tasks} now={now} onRetry={home.retryTasks} /> : null,
+    new: on('new') ? <NewForYou client={client} unread={home.updatesUnread} /> : null,
+    pickup: on('pickup') ? <PickUp client={client} /> : null,
+  }
+  const loading: Partial<Record<HomeSection, boolean>> = {
+    numbers: pins.isPending,
+    needs: home.needs.group.state === 'loading',
+    today: todayOn(layout, 'runs') && runs === undefined,
+    tasks: tasks.state === 'loading',
+    new: updates.isPending,
+    pickup: artifacts.isPending,
+  }
+  const own = sectionOrder(layout).filter((key) => blocks[key])
+  const lifted = movedOrder(own, urgent.moved)
+  const flagged = new Map<HomeSection, MovedUp>(
+    urgent.moved
+      .filter(
+        (m) => lifted.indexOf(m.section) >= 0 && lifted.indexOf(m.section) < own.indexOf(m.section),
+      )
+      .map((m) => [m.section, m]),
+  )
+  const keep = (key: HomeSection) => {
+    urgent.setKept(true)
+    toast('Keeping your order today', '', {
+      id: 'home-urgent',
+      action: { label: 'Undo', onClick: () => urgent.setKept(false) },
+    })
+    requestAnimationFrame(() => {
+      const heading = document.querySelector<HTMLElement>(
+        `.landing-arrange__item[data-key="${key}"] :is(h2, h3)`,
+      )
+      if (!heading) return
+      heading.tabIndex = -1
+      heading.focus({ preventScroll: true })
+    })
+  }
+  const flag = (key: HomeSection) => {
+    const moved = flagged.get(key)
+    if (!moved) return undefined
+    return editing ? (
+      <>
+        <span className="landing-arrange__flag-label">Moved up today</span>
+        <span>because {moved.reason}. Here it stays in your order.</span>
+      </>
+    ) : (
+      <>
+        <span className="landing-arrange__flag-label">Moved up today</span>
+        <span>{moved.reason}</span>
+        <ButtonInline color="link" onClick={() => keep(key)}>
+          Keep my order
+        </ButtonInline>
+      </>
+    )
+  }
+  const items = (editing ? own : lifted).flatMap((key) => {
+    const node = blocks[key]
+    if (!node) return []
+    return [
+      {
+        key,
+        label: sectionLabel(key),
+        width: sectionWidth(layout, key),
+        node,
+        note: flag(key),
+        loading: loading[key],
+        tools:
+          key === 'today' && onLayout ? (
+            <TodaySources layout={layout} onChange={onLayout} connections={summary.connections} />
+          ) : undefined,
+      },
+    ]
+  })
+  const hidden = sectionOrder(layout)
+    .filter((key) => sectionAvailable(features, key) && !sectionOn(layout, key))
+    .map((key) => ({ key, label: sectionLabel(key) }))
+  const results = summary.schedules ? agentResults(summary.schedules, now) : []
+  const meetings = meetingGroup?.state === 'ready' ? meetingGroup.items : []
+  const runsOn = todayOn(layout, 'runs')
+  const fill: Record<HomeSection, Fill> = {
+    numbers: fillOf(
+      pins.isPending,
+      pins.isError,
+      (pins.data?.pins.length ?? 0) + suggestedNumbers(results, 1, now).length > 0,
+    ),
+    needs: fillOf(
+      home.needs.group.state === 'loading',
+      home.needs.group.state === 'error' || !!home.needs.group.agentsFailed,
+      home.needs.group.items.length > 0,
+    ),
+    today: fillOf(
+      (runsOn && runs === undefined) || meetingGroup?.state === 'loading',
+      (runsOn && runs === null) || meetingGroup?.state === 'error',
+      (runsOn && !!runs?.length) || meetings.length > 0,
+    ),
+    tasks: fillOf(tasks.state === 'loading', tasks.state === 'error', tasks.items.length > 0),
+    new: fillOf(
+      updates.isPending,
+      updates.isError,
+      newForYou(updates.data ?? [], home.updatesUnread).shown.length > 0,
+    ),
+    pickup: fillOf(
+      artifacts.isPending,
+      artifacts.isError,
+      recentArtifacts(artifacts.data ?? []).length > 0,
+    ),
+  }
+  const steps = startSteps({
+    features,
+    canAsk: !!onAsk,
+    meeting: meetingGroup,
+    tasks: tasksShown ? tasks : undefined,
+  })
+  const kept = items.filter((item) => fill[item.key] !== 'empty')
+  const settled = items.every((item) => fill[item.key] !== 'pending')
+  if (latch === null && settled) setLatch(kept.length <= 1)
+  if (latch === true && kept.length > 1) setLatch(false)
+  const quiet =
+    !editing && isDefaultLayout(layout) && steps.length > 0 && latch === true && kept.length <= 1
+  if (quiet)
+    return (
+      <StartHereArea
+        lead={
+          kept.length > 0 ? (
+            <LandingArrange
+              label="Home sections"
+              items={kept.map((item) => ({ ...item, width: 'full' as const }))}
+              memory="home"
+            />
+          ) : undefined
+        }
+        client={client}
+        steps={steps}
+        meeting={meetingGroup}
+        tasks={tasks}
+        brand={brand}
+        onAsk={onAsk}
+        onTrack={onTrack}
+      />
+    )
+  if (items.length === 0 && !editing)
+    return (
+      <p className="landing-quiet">
+        Your Home is empty · <CustomizeLink onClick={onCustomize} />
+      </p>
+    )
+  return (
+    <LandingArrange
+      label="Home sections"
+      items={items}
+      editing={editing}
+      memory="home"
+      hidden={hidden}
+      onReorder={
+        onLayout ? (keys) => onLayout(reordered(layout, keys as HomeSection[])) : undefined
+      }
+      onWidth={
+        onLayout ? (key, width) => onLayout(widened(layout, key as HomeSection, width)) : undefined
+      }
+      onHide={
+        onLayout
+          ? (key) =>
+              onLayout(
+                toggled(layout, `section:${key}`, false),
+                `${sectionLabel(key as HomeSection)} hidden`,
+              )
+          : undefined
+      }
+    />
+  )
+}

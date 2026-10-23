@@ -1,17 +1,24 @@
 import { Avatar, Badge, Switch } from '@keboola/design'
-import { Timestamp, type Column, type OverflowMenuItem, type RowAction } from '../../patterns'
+import {
+  StatusMark,
+  Timestamp,
+  type Column,
+  type OverflowMenuItem,
+  type RowAction,
+} from '../../patterns'
+import { useMotionEnv } from '../../patterns/motion/motionEnv'
 import { ageInDays, plural } from './format'
 import type { AdminUser, GroupBrief, ServiceAccount } from './types'
 
 const STALE_PULL_DAYS = 7
-const WARN = { color: 'var(--ds-accent-warn-ink)' } as const
 
-type BadgeColor = 'amber' | 'gray-inverse' | 'green' | 'purple'
+type BadgeColor = 'amber-inverse' | 'gray-inverse' | 'green-inverse' | 'purple-inverse'
 
-function chipColor(group: GroupBrief): BadgeColor {
-  if (group.name === 'Admin') return 'amber'
+function chipColor(group: GroupBrief, nextLook: boolean): BadgeColor {
+  if (group.name === 'Admin') return 'amber-inverse'
   if (group.name === 'Everyone') return 'gray-inverse'
-  return group.origin === 'google_sync' ? 'green' : 'purple'
+  if (group.origin === 'google_sync') return 'green-inverse'
+  return nextLook ? 'gray-inverse' : 'purple-inverse'
 }
 
 function Person({ user }: { user: AdminUser }) {
@@ -31,6 +38,7 @@ function Person({ user }: { user: AdminUser }) {
 }
 
 function Groups({ user }: { user: AdminUser }) {
+  const nextLook = useMotionEnv().look
   if (user.groups.length === 0) {
     return <span className="tw:text-muted-foreground">— no groups —</span>
   }
@@ -38,7 +46,7 @@ function Groups({ user }: { user: AdminUser }) {
     <span className="tw:flex tw:flex-wrap tw:gap-1">
       {user.groups.map((group) => (
         <span key={group.id} title={group.name}>
-          <Badge variant="pill" color={chipColor(group)}>
+          <Badge variant="pill" color={chipColor(group, nextLook)}>
             {group.display_name || group.name}
           </Badge>
         </span>
@@ -59,26 +67,25 @@ function DataAccess({ user }: { user: AdminUser }) {
   }
   if (user.active === false) return <span className="tw:text-muted-foreground">—</span>
   return (
-    <a href="/admin/access" style={WARN}>
-      No data access
+    <a href="/admin/access">
+      <StatusMark tone="needs-you" label="No data access" />
     </a>
   )
 }
 
 function LastPull({ user, now }: { user: AdminUser; now: number }) {
   if (!user.last_pull_at) {
-    return (
-      <span
-        className={(user.data_package_count ?? 0) > 0 ? undefined : 'tw:text-muted-foreground'}
-        style={(user.data_package_count ?? 0) > 0 ? WARN : undefined}
-      >
-        Never
-      </span>
-    )
+    if (user.active !== false && (user.data_package_count ?? 0) > 0)
+      return <StatusMark tone="needs-you" label="Never pulled" />
+    return <span className="tw:text-muted-foreground">Never</span>
   }
   const age = ageInDays(user.last_pull_at, now)
+  const stale = user.active !== false && age !== null && age > STALE_PULL_DAYS
   return (
-    <span style={age !== null && age > STALE_PULL_DAYS ? WARN : undefined}>
+    <span className="tw:inline-flex tw:items-center tw:gap-1.5">
+      {stale ? (
+        <StatusMark tone="needs-you" compact label={`No pull in over ${STALE_PULL_DAYS} days`} />
+      ) : null}
       <Timestamp value={user.last_pull_at} now={new Date(now)} />
     </span>
   )
@@ -101,7 +108,6 @@ export function userColumns({ now, writing, onToggle }: UserColumnContext): Colu
       header: 'Active',
       cell: (user) => (
         <Switch
-          size="small"
           aria-label={`Active — ${user.email}`}
           checked={user.active !== false}
           disabled={writing.includes(user.id)}
@@ -112,11 +118,13 @@ export function userColumns({ now, writing, onToggle }: UserColumnContext): Colu
     {
       id: 'created',
       header: 'Created',
-      cell: (user) => <Timestamp value={user.created_at} />,
+      className: 'tw:whitespace-nowrap',
+      cell: (user) => <Timestamp value={user.created_at} dateOnly />,
     },
     {
       id: 'deactivated',
       header: 'Deactivated',
+      className: 'tw:whitespace-nowrap',
       cell: (user) => <Timestamp value={user.deactivated_at} />,
     },
   ]
@@ -184,7 +192,6 @@ export function serviceAccountColumns({
       header: 'Active',
       cell: (account) => (
         <Switch
-          size="small"
           aria-label={`Active — ${account.email}`}
           checked={account.active !== false}
           disabled={writing.includes(account.id)}

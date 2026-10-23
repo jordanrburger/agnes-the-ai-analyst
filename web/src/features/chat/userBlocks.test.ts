@@ -13,8 +13,9 @@ describe('user message blocks', () => {
       `${selection}\n\n[Attached file: uploads/x/sales.csv — read it from your working directory before answering.]`,
     )
     expect(userBlocks(text)).toEqual({
-      artifacts: ['Q3 report'],
+      artifacts: ['Q3 report · v2'],
       run: null,
+      askContext: null,
       files: ['sales.csv'],
       quote: 'Q3 grew',
       question: 'Why?',

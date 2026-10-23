@@ -1316,6 +1316,23 @@ def test_create_collection_non_alphanumeric_name_gets_fallback_slug(seeded_app):
     assert r.json()["slug"]  # non-empty (falls back to "collection")
 
 
+def test_collection_description_is_capped_at_2000_characters(seeded_app):
+    c = seeded_app["client"]
+    h = _auth(seeded_app["admin_token"])
+    too_long = "d" * 2001
+
+    r = c.post("/api/collections", json={"name": "Desc Cap", "description": too_long}, headers=h)
+    assert r.status_code == 422, r.text
+
+    cr = c.post("/api/collections", json={"name": "Desc Cap", "description": "d" * 2000}, headers=h)
+    assert cr.status_code == 201, cr.text
+    cid = cr.json()["id"]
+
+    r = c.patch(f"/api/collections/{cid}", json={"description": too_long}, headers=h)
+    assert r.status_code == 422, r.text
+    assert c.get(f"/api/collections/{cid}", headers=h).json()["description"] == "d" * 2000
+
+
 def test_delete_tabular_file_purges_table_registry_row(seeded_app):
     """Deleting a tabular file must remove its derived table_registry row so
     it no longer appears in agnes catalog."""

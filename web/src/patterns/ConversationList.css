@@ -1,0 +1,85 @@
+.conv-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.conv-list__rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.conv-row {
+  position: relative;
+}
+
+.conv-row .list-row__main {
+  min-height: 58px;
+}
+
+.conv-row .list-row__title {
+  font-size: 14.5px;
+  line-height: 20px;
+}
+
+.conv-row[data-checked] .list-row,
+.conv-row[data-checked] .list-row:hover {
+  background: var(--ds-state-selected-bg);
+}
+
+.conv-row__avatar {
+  display: inline-flex;
+  width: 32px;
+  height: 32px;
+}
+
+.conv-row__select {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  display: flex;
+  width: 32px;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+}
+
+.conv-row[data-selectable]:is(:hover, :focus-within) .conv-row__select,
+.conv-list[data-selecting] .conv-row[data-selectable] .conv-row__select {
+  opacity: 1;
+}
+
+.conv-row[data-selectable]:is(:hover, :focus-within) .conv-row__avatar,
+.conv-list[data-selecting] .conv-row[data-selectable] .conv-row__avatar {
+  visibility: hidden;
+}
+
+.conv-row__flags {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.conv-flag {
+  display: inline-flex;
+  color: var(--ds-text-muted);
+}
+
+.conv-row__menu {
+  display: inline-flex;
+  min-width: 28px;
+  opacity: 0;
+}
+
+.conv-row:is(:hover, :focus-within) .conv-row__menu,
+.conv-row__menu:has([data-state='open']) {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .conv-row__menu {
+    opacity: 1;
+  }
+}

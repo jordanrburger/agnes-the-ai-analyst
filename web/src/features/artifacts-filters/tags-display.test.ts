@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { ArtifactRowData } from './types'
 import { accessHint, accessShort, publicLinksOn } from './columns'
 import { isValidTag, normalizeTag, pickerTags } from './TagsField'
-import { DEFAULT_DISPLAY, groupRows, parseDisplay } from './Display'
+import { DEFAULT_DISPLAY, groupRows, parseDisplay, shows, withShown } from './Display'
 import { hasViewChanges, sameDisplay, sameSearch, viewSearch } from './Views'
 import { applyFacets } from '../../patterns/facets'
 
@@ -109,6 +109,21 @@ describe('stored settings', () => {
       group: 'owner',
       hidden: ['tags', 'opens'],
     })
+  })
+})
+
+describe('fields on grid cards', () => {
+  it('keeps summary, tags and marks off cards until turned on, without touching the list', () => {
+    expect(shows(DEFAULT_DISPLAY, 'tags', 'grid')).toBe(false)
+    expect(shows(DEFAULT_DISPLAY, 'summary', 'grid')).toBe(false)
+    expect(shows(DEFAULT_DISPLAY, 'marks', 'grid')).toBe(false)
+    expect(shows(DEFAULT_DISPLAY, 'tags', 'list')).toBe(true)
+    const on = withShown(DEFAULT_DISPLAY, ['tags', 'status', 'made_by', 'access', 'edited'], 'grid')
+    expect(shows(on, 'tags', 'grid')).toBe(true)
+    expect(shows(on, 'marks', 'grid')).toBe(false)
+    expect(shows(on, 'summary', 'list')).toBe(true)
+    expect(parseDisplay(JSON.parse(JSON.stringify(on)))).toEqual(on)
+    expect(sameDisplay(on, DEFAULT_DISPLAY)).toBe(false)
   })
 })
 

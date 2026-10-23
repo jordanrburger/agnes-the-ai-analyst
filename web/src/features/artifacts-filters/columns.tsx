@@ -1,4 +1,4 @@
-import { Badge, Button, Checkbox, DropdownMenu, Toggle, Tooltip } from '@keboola/design'
+import { Avatar, Badge, Button, Checkbox, DropdownMenu, Toggle, Tooltip } from '@keboola/design'
 import {
   Activity,
   Bot,
@@ -8,11 +8,23 @@ import {
   Globe,
   Lock,
   MessageSquare,
+  Shield,
   Users,
 } from '@keboola/design/icons'
 import { useState, type MouseEvent, type ReactNode } from 'react'
-import { formatExact, formatTimestamp, type Column } from '../../patterns'
-import { STATUS_INK } from '../../theme/status-ink'
+import { formatExact, formatTimestamp, KindTile, StatusMark, type Column } from '../../patterns'
+import { readableName } from '../library/ask'
+import { useLookNext } from '../../patterns/look'
+import { STATUS_WORDS } from '../../patterns/statusWords'
+import {
+  APP,
+  KIND_HINTS,
+  NOT_PUBLISHED,
+  PAGE,
+  appStatus,
+  isUnpublished,
+  visibleAsAdmin,
+} from './appRows'
 import { Snippet } from './Snippet'
 import { plural } from './format'
 import { T } from './styles'
@@ -36,6 +48,10 @@ export interface RowContext {
   onSetStatus: (row: ArtifactRowData, status: 'final' | 'draft') => void
   onTrash: (row: ArtifactRowData) => void
   onRestore: (row: ArtifactRowData) => void
+  onShareApp?: (row: ArtifactRowData) => void
+  look?: boolean
+  kinds?: boolean
+  unpublished?: ReadonlySet<string>
 }
 
 export function readerUrl(row: ArtifactRowData): string | null {
@@ -62,8 +78,8 @@ export function isMine(row: ArtifactRowData, me: string | null): boolean {
   return me !== null && row.owner_user_id === me
 }
 
-export function dateText(iso: string | null | undefined, now = new Date()) {
-  const label = formatTimestamp(iso, { now })
+export function dateText(iso: string | null | undefined, now = new Date(), relative = false) {
+  const label = formatTimestamp(iso, relative ? { mode: 'relative', now } : { now })
   if (!label) return { label: '—', title: undefined }
   return { label, title: formatExact(iso) || undefined }
 }
@@ -90,8 +106,14 @@ function IconFlag({ tooltip, children }: { tooltip: string; children: ReactNode 
   )
 }
 
-export function rowFlags(row: ArtifactRowData, me: string | null, now = new Date()): ReactNode[] {
+export function rowFlags(
+  row: ArtifactRowData,
+  me: string | null,
+  now = new Date(),
+  unpublished?: ReadonlySet<string>,
+): ReactNode[] {
   const flags: ReactNode[] = []
+  if (unpublished?.has(row.id)) flags.push(<StatusMark key="unpublished" tone="unpublished" />)
   const mine = isMine(row, me)
   if (row.new_for_me)
     flags.push(
@@ -113,6 +135,15 @@ export function rowFlags(row: ArtifactRowData, me: string | null, now = new Date
         {comments}
       </IconFlag>,
     )
+  if (row.app && visibleAsAdmin(row.app))
+    flags.push(
+      <IconFlag
+        key="admin"
+        tooltip="Visible as admin: nobody shared this app with you, you see it because you are an admin"
+      >
+        <Shield aria-hidden size={ICON} />
+      </IconFlag>,
+    )
   if (mine && row.has_password)
     flags.push(
       <IconFlag key="password" tooltip="Password protected">
@@ -122,9 +153,11 @@ export function rowFlags(row: ArtifactRowData, me: string | null, now = new Date
   const days = mine ? expiresInDays(row, now) : null
   if (days !== null && days <= EXPIRY_WARNING_DAYS)
     flags.push(
-      <Badge key="expiry" color="amber-inverse">
-        {days <= 0 ? 'Link expired' : `Link expires in ${days} d`}
-      </Badge>,
+      <StatusMark
+        key="expiry"
+        tone={days <= 0 ? 'stopped' : 'needs-you'}
+        label={days <= 0 ? 'Link expired' : `Link expires in ${days} d`}
+      />,
     )
   return flags
 }
@@ -155,21 +188,41 @@ export function rowTags(row: ArtifactRowData, active: readonly string[] = []): R
   return out
 }
 
-const STATUS_DOT = {
-  final: { status: 'success', label: 'Final' },
-  draft: { status: 'neutral', label: 'Draft' },
-  trashed: { status: 'warning', label: 'In trash' },
-} as const
+export function statusMark(row: ArtifactRowData): { label: string } | null {
+  if (row.app) {
+    const mark = appStatus(row.app)
+    return mark ? { label: mark.label } : null
+  }
+  if (row.status === 'final') return { label: 'Final' }
+  if (row.status === 'trashed') return { label: 'In trash' }
+  return null
+}
 
-function statusMark(row: ArtifactRowData) {
-  return STATUS_DOT[row.status as keyof typeof STATUS_DOT] ?? STATUS_DOT.draft
+function ArtifactState({ row }: { row: ArtifactRowData }) {
+  if (row.status === 'trashed') return <StatusMark tone="stopped" label="In trash" />
+  return row.status === 'final' ? <span>Final</span> : null
+}
+
+function KindMark({ row, size }: { row: ArtifactRowData; size: 18 | 24 | 28 | 32 }) {
+  return (
+    <Tooltip tooltip={KIND_HINTS[row.app ? APP : PAGE]} triggerAsChild>
+      <span className="tw:inline-flex tw:shrink-0" aria-label={row.app ? APP : PAGE} role="img">
+        <KindTile kind={row.app ? 'app' : 'page'} size={size} />
+      </span>
+    </Tooltip>
+  )
+}
+
+function AppStatus({ row }: { row: ArtifactRowData }) {
+  const mark = row.app ? appStatus(row.app) : null
+  return mark ? <StatusMark tone={mark.tone} label={mark.label} /> : null
 }
 
 function StatusCell({ row }: { row: ArtifactRowData }) {
-  const mark = statusMark(row)
+  if (row.app) return <AppStatus row={row} />
   return (
-    <span className="tw:whitespace-nowrap tw:text-sm" style={STATUS_INK[mark.status]}>
-      {mark.label}
+    <span className="tw:whitespace-nowrap tw:text-sm" style={{ color: T.textMuted }}>
+      <ArtifactState row={row} />
     </span>
   )
 }
@@ -178,16 +231,18 @@ function TitleLine({
   row,
   ctx,
   actions,
+  lead,
   wrap = false,
   showFlags = true,
 }: {
   row: ArtifactRowData
   ctx: RowContext
   actions?: ReactNode
+  lead?: ReactNode
   wrap?: boolean
   showFlags?: boolean
 }) {
-  const flags = showFlags ? rowFlags(row, ctx.me) : []
+  const flags = showFlags ? rowFlags(row, ctx.me, undefined, ctx.unpublished) : []
   const opens = readerUrl(row)
   const link = opens
     ? {
@@ -208,16 +263,22 @@ function TitleLine({
       }
   return (
     <div className="tw:flex tw:min-w-0 tw:items-center tw:gap-2">
+      {lead}
       <a
         {...link}
         data-row-title={row.id}
         data-card-title=""
-        className={`${wrap ? 'tw:line-clamp-2' : 'tw:max-w-full tw:shrink-0 tw:truncate'} tw:rounded tw:text-sm tw:font-semibold tw:focus-visible:outline-none tw:focus-visible:ring-2 tw:focus-visible:ring-ring/50`}
-        style={{ textDecoration: 'none' }}
+        className={`${wrap ? 'tw:line-clamp-2' : ctx.look ? 'tw:max-w-full tw:shrink tw:truncate' : 'tw:max-w-full tw:shrink-0 tw:truncate'} tw:rounded tw:text-sm tw:font-semibold tw:focus-visible:outline-none tw:focus-visible:ring-2 tw:focus-visible:ring-ring/50`}
+        style={{
+          textDecoration: 'none',
+          ...(row.app && isUnpublished(row.app) ? { color: T.textSecondary } : {}),
+        }}
         title={row.title || undefined}
       >
         {row.title || 'Untitled artifact'}
+        {opens && <span className="tw:sr-only"> (opens in a new tab)</span>}
       </a>
+
       {flags.length > 0 && (
         <span className="tw:flex tw:h-5 tw:min-w-0 tw:flex-wrap tw:items-center tw:gap-x-2 tw:gap-y-2 tw:overflow-hidden">
           <span aria-hidden className="tw:h-5 tw:w-0" />
@@ -247,36 +308,67 @@ function SummaryLine({ row }: { row: ArtifactRowData }) {
 function NameCell({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
   const tags = seen(ctx, 'tags') ? rowTags(row, ctx.activeTags) : []
   const summary = seen(ctx, 'summary') && Boolean(row.search_snippet || row.head_summary)
+  if (!ctx.kinds)
+    return (
+      <div className="tw:flex tw:w-0 tw:flex-col tw:gap-0.5" style={{ minWidth: '100%' }}>
+        <TitleLine row={row} ctx={ctx} showFlags={seen(ctx, 'marks')} />
+        {(tags.length > 0 || summary) && (
+          <div className="tw:flex tw:min-w-0 tw:items-center tw:gap-2">
+            {tags.length > 0 && (
+              <span className="tw:flex tw:shrink-0 tw:items-center tw:gap-1.5">{tags}</span>
+            )}
+            {summary && (
+              <span className="tw:min-w-0">
+                <SummaryLine row={row} />
+              </span>
+            )}
+          </div>
+        )}
+      </div>
+    )
   return (
-    <div className="tw:flex tw:w-0 tw:flex-col tw:gap-0.5" style={{ minWidth: '100%' }}>
-      <TitleLine row={row} ctx={ctx} showFlags={seen(ctx, 'marks')} />
-      {(tags.length > 0 || summary) && (
-        <div className="tw:flex tw:min-w-0 tw:items-center tw:gap-2">
-          {tags.length > 0 && (
-            <span className="tw:flex tw:shrink-0 tw:items-center tw:gap-1.5">{tags}</span>
-          )}
-          {summary && (
-            <span className="tw:min-w-0">
-              <SummaryLine row={row} />
-            </span>
-          )}
-        </div>
-      )}
+    <div className="tw:flex tw:w-0 tw:items-center tw:gap-3" style={{ minWidth: '100%' }}>
+      <KindMark row={row} size={summary || tags.length > 0 ? 32 : 28} />
+      <div className="tw:flex tw:min-w-0 tw:flex-1 tw:flex-col tw:gap-0.5">
+        <TitleLine row={row} ctx={ctx} showFlags={seen(ctx, 'marks')} />
+        {(tags.length > 0 || summary) && (
+          <div className="tw:flex tw:min-w-0 tw:items-center tw:gap-2">
+            {tags.length > 0 && (
+              <span className="tw:flex tw:shrink-0 tw:items-center tw:gap-1.5">{tags}</span>
+            )}
+            {summary && (
+              <span className="tw:min-w-0">
+                <SummaryLine row={row} />
+              </span>
+            )}
+          </div>
+        )}
+      </div>
     </div>
   )
 }
 
-export function ownerName(row: ArtifactRowData, me: string | null): string {
-  return isMine(row, me) ? 'You' : row.owner_name || row.owner_email || 'Someone'
+export function ownerName(row: ArtifactRowData, me: string | null, readable = false): string {
+  if (isMine(row, me)) return 'You'
+  if (!readable) return row.owner_name || row.owner_email || 'Someone'
+  return row.owner_name || (row.owner_email ? readableName(row.owner_email) : 'Someone')
 }
 
-export function agentOwner(row: ArtifactRowData, me: string | null): string {
-  return isMine(row, me) ? 'your agent' : `${ownerName(row, me)}’s agent`
+export function agentOwner(row: ArtifactRowData, me: string | null, readable = false): string {
+  return isMine(row, me) ? 'your agent' : `${ownerName(row, me, readable)}’s agent`
 }
 
 function MadeByCell({ row, me }: { row: ArtifactRowData; me: string | null }) {
-  const owner = ownerName(row, me)
-  if (!row.created_by_agent_name) return <span className="tw:truncate tw:text-sm">{owner}</span>
+  const lookNext = useLookNext()
+  const owner = ownerName(row, me, lookNext)
+  if (!row.created_by_agent_name && !lookNext)
+    return <span className="tw:truncate tw:text-sm">{owner}</span>
+  if (!row.created_by_agent_name)
+    return (
+      <span className="tw:block tw:truncate tw:text-sm" title={owner}>
+        {owner}
+      </span>
+    )
   return (
     <div className="tw:flex tw:min-w-0 tw:flex-col">
       <span className="tw:flex tw:min-w-0 tw:items-center tw:gap-1.5 tw:text-sm">
@@ -330,6 +422,7 @@ export function accessShort(row: Pick<ArtifactRowData, 'access_label'>): string 
 }
 
 function AccessCell({ row, me }: { row: ArtifactRowData; me: string | null }) {
+  if (row.app && !row.access_label) return null
   const label = accessHint(row, me)
   const effective = row.access_label
   const Icon = effective ? ACCESS_ICON[effective] : undefined
@@ -392,10 +485,11 @@ function seen(ctx: RowContext, property: Property): boolean {
 }
 
 function EditedCell({ row, at = row.updated_at }: { row: ArtifactRowData; at?: string | null }) {
-  const { label, title } = dateText(at)
+  const lookNext = useLookNext()
+  const { label, title } = dateText(at, undefined, lookNext)
   return (
     <span
-      className="tw:whitespace-nowrap tw:text-sm"
+      className={lookNext ? 'tw:block tw:truncate tw:text-sm' : 'tw:whitespace-nowrap tw:text-sm'}
       title={title}
       style={{ color: T.textSecondary }}
     >
@@ -405,7 +499,7 @@ function EditedCell({ row, at = row.updated_at }: { row: ArtifactRowData; at?: s
 }
 
 export function WatchButton({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
-  if (row.status === 'trashed') return null
+  if (row.status === 'trashed' || row.app) return null
   const watching = row.i_watch === true
   const title = row.title || 'Untitled artifact'
   return (
@@ -425,6 +519,7 @@ export function WatchButton({ row, ctx }: { row: ArtifactRowData; ctx: RowContex
 }
 
 export function RowMenu({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
+  const app = row.app
   const title = row.title || 'Untitled artifact'
   const canEdit = row.capabilities?.edit === true
   const trashed = row.status === 'trashed'
@@ -439,26 +534,34 @@ export function RowMenu({ row, ctx }: { row: ArtifactRowData; ctx: RowContext })
         {row.url && !trashed && (
           <DropdownMenu.Item asChild>
             <a href={row.url} target="_blank" rel="noopener noreferrer">
-              Open in new tab
+              {app ? 'Open app' : 'Open in new tab'}
             </a>
           </DropdownMenu.Item>
         )}
         <DropdownMenu.Item asChild>
-          <a href={ctx.detailsHref(row)}>{canEdit ? 'Open settings' : 'Open details'}</a>
+          <a href={ctx.detailsHref(row)}>
+            {(app ? app.can_edit : canEdit) ? 'Open settings' : 'Open details'}
+          </a>
         </DropdownMenu.Item>
-        {row.url && !trashed && (
-          <DropdownMenu.Item onSelect={() => ctx.onCopyLink(row)}>Copy link</DropdownMenu.Item>
+        {(app || row.url) && !trashed && (
+          <DropdownMenu.Item onSelect={() => ctx.onCopyLink(app ? { ...row, url: app.url } : row)}>
+            Copy link
+          </DropdownMenu.Item>
         )}
-        {!trashed && (
+        {!trashed && !app && (
           <DropdownMenu.Item asChild>
             <a href={ctx.detailsHref(row, 'pd-tags')}>Edit tags…</a>
           </DropdownMenu.Item>
         )}
-        {row.capabilities?.share === true && !trashed && (
-          <DropdownMenu.Item asChild>
-            <a href={ctx.detailsHref(row, 'pd-access')}>Share…</a>
-          </DropdownMenu.Item>
-        )}
+        {row.capabilities?.share === true &&
+          !trashed &&
+          (app && ctx.onShareApp ? (
+            <DropdownMenu.Item onSelect={() => ctx.onShareApp?.(row)}>Share…</DropdownMenu.Item>
+          ) : (
+            <DropdownMenu.Item asChild>
+              <a href={ctx.detailsHref(row, 'pd-access')}>Share…</a>
+            </DropdownMenu.Item>
+          ))}
         {canEdit && !trashed && (
           <>
             <DropdownMenu.Separator />
@@ -492,10 +595,39 @@ function SelectCell({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
   )
 }
 
+function PreviewLink({
+  row,
+  ctx,
+  preview,
+  className,
+}: {
+  row: ArtifactRowData
+  ctx: RowContext
+  preview: ReactNode
+  className?: string
+}) {
+  const opens = readerUrl(row)
+  if (!opens) return <>{preview}</>
+  return (
+    <a
+      href={opens}
+      target="_blank"
+      rel="noopener noreferrer"
+      tabIndex={-1}
+      aria-hidden
+      data-row-actions
+      onClick={toggleWhileSelecting(row, ctx)}
+      className={className}
+    >
+      {preview}
+    </a>
+  )
+}
+
 const NO_HOVER =
   typeof window !== 'undefined' && window.matchMedia?.('(hover: none)').matches === true
 
-function GridPreview({
+function ClassicGridPreview({
   row,
   ctx,
   preview,
@@ -506,7 +638,6 @@ function GridPreview({
 }) {
   const [near, setNear] = useState(false)
   const shown = NO_HOVER || near || ctx.checked.size > 0
-  const opens = readerUrl(row)
   return (
     <div
       className="tw:relative tw:mb-2"
@@ -517,22 +648,7 @@ function GridPreview({
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setNear(false)
       }}
     >
-      {opens ? (
-        <a
-          href={opens}
-          target="_blank"
-          rel="noopener noreferrer"
-          tabIndex={-1}
-          aria-hidden
-          data-row-actions
-          onClick={toggleWhileSelecting(row, ctx)}
-          className="tw:block"
-        >
-          {preview}
-        </a>
-      ) : (
-        preview
-      )}
+      <PreviewLink row={row} ctx={ctx} preview={preview} className="tw:block" />
       <span
         className="tw:absolute tw:rounded-md"
         style={{
@@ -546,6 +662,29 @@ function GridPreview({
         }}
       >
         <SelectCell row={row} ctx={ctx} />
+      </span>
+    </div>
+  )
+}
+
+function GridPreview({
+  row,
+  ctx,
+  preview,
+}: {
+  row: ArtifactRowData
+  ctx: RowContext
+  preview: ReactNode
+}) {
+  return (
+    <div className="artifact-card__media">
+      <PreviewLink row={row} ctx={ctx} preview={preview} />
+      <span className="artifact-card__select">
+        <SelectCell row={row} ctx={ctx} />
+      </span>
+      <span className="artifact-card__actions" data-row-actions>
+        <WatchButton row={row} ctx={ctx} />
+        <RowMenu row={row} ctx={ctx} />
       </span>
     </div>
   )
@@ -601,7 +740,7 @@ export function columns(
       id: 'created',
       header: 'Created',
       cell: (row) => <EditedCell row={row} at={row.created_at} />,
-      col: { width: '96px' },
+      col: { width: ctx.look ? '144px' : '96px' },
     },
     {
       id: 'opens',
@@ -613,7 +752,7 @@ export function columns(
       id: 'edited',
       header: 'Edited',
       cell: (row) => <EditedCell row={row} />,
-      col: { width: '96px' },
+      col: { width: ctx.look ? '144px' : '96px' },
     },
     {
       id: 'actions',
@@ -632,6 +771,96 @@ export function columns(
   return compact ? wanted.filter((c) => c.id !== 'access') : wanted
 }
 
+function cardStatus(row: ArtifactRowData): ReactNode {
+  if (row.app) {
+    if (isUnpublished(row.app)) return <span className="artifact-card__warn">{NOT_PUBLISHED}</span>
+    const mark = appStatus(row.app)
+    return mark ? <StatusMark tone={mark.tone} label={mark.label} /> : null
+  }
+  if (row.status === 'trashed') return <StatusMark tone="stopped" label="In trash" />
+  if (row.status === 'final') return null
+  return <span className="artifact-card__warn">{STATUS_WORDS.draft}</span>
+}
+
+function CoverCard({
+  row,
+  ctx,
+  preview,
+}: {
+  row: ArtifactRowData
+  ctx: RowContext
+  preview: ReactNode
+}) {
+  const edited = dateText(row.updated_at, undefined, true)
+  const owner = ownerName(row, ctx.me, true)
+  const status = seen(ctx, 'status') ? cardStatus(row) : null
+  const parts: { key: string; node: ReactNode }[] = [
+    ...(seen(ctx, 'made_by')
+      ? [
+          {
+            key: 'owner',
+            node: (
+              <span className="artifact-card__owner" title={owner}>
+                <Avatar
+                  user={{ name: row.owner_name || owner, email: row.owner_email ?? undefined }}
+                  size={16}
+                />
+                <span>{owner}</span>
+              </span>
+            ),
+          },
+        ]
+      : []),
+    ...(seen(ctx, 'edited')
+      ? [{ key: 'edited', node: <span title={edited.title}>{edited.label}</span> }]
+      : []),
+    ...(seen(ctx, 'created')
+      ? [
+          {
+            key: 'created',
+            node: (
+              <span>{`Created ${dateText(row.created_at, undefined, true).label.toLowerCase()}`}</span>
+            ),
+          },
+        ]
+      : []),
+    ...(seen(ctx, 'opens') && row.opens_total !== null && row.opens_total !== undefined
+      ? [{ key: 'opens', node: <span>{opensText(row).label}</span> }]
+      : []),
+    ...(status ? [{ key: 'status', node: status }] : []),
+    ...(seen(ctx, 'access') && row.access_label === 'only_owner'
+      ? [{ key: 'access', node: <span>{ACCESS_SHORT.only_owner}</span> }]
+      : []),
+  ]
+  const flags = seen(ctx, 'marks') ? rowFlags(row, ctx.me, undefined, ctx.unpublished) : []
+  const tags = seen(ctx, 'tags') ? rowTags(row, ctx.activeTags) : []
+  return (
+    <div className="artifact-card" data-selecting={ctx.checked.size > 0 ? '' : undefined}>
+      <GridPreview row={row} ctx={ctx} preview={preview} />
+      <div className="artifact-card__body">
+        <TitleLine row={row} ctx={ctx} lead={<KindMark row={row} size={18} />} showFlags={false} />
+        {parts.length > 0 && (
+          <span className="artifact-card__meta">
+            {parts.map((part, i) => (
+              <span key={part.key} className="artifact-card__part">
+                {i > 0 && <span aria-hidden>·</span>}
+                {part.node}
+              </span>
+            ))}
+          </span>
+        )}
+        {seen(ctx, 'summary') && <SummaryLine row={row} />}
+        {flags.length + tags.length > 0 && (
+          <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
+            {flags}
+            {tags}
+          </span>
+        )}
+      </div>
+    </div>
+  )
+}
+
 export function ArtifactCard({
   row,
   ctx,
@@ -641,18 +870,20 @@ export function ArtifactCard({
   ctx: RowContext
   preview?: ReactNode
 }) {
-  const { label } = dateText(row.updated_at)
-  const created = dateText(row.created_at).label
+  if (preview && ctx.look) return <CoverCard row={row} ctx={ctx} preview={preview} />
+  const { label } = dateText(row.updated_at, undefined, ctx.look)
+  const created = dateText(row.created_at, undefined, ctx.look).label
   const agent = row.created_by_agent_name
-  const flags = seen(ctx, 'marks') ? rowFlags(row, ctx.me) : []
+  const flags = seen(ctx, 'marks') ? rowFlags(row, ctx.me, undefined, ctx.unpublished) : []
   const tags = seen(ctx, 'tags') ? rowTags(row, ctx.activeTags) : []
+  const stateShown = seen(ctx, 'status') && statusMark(row) !== null
   const meta = [
     seen(ctx, 'made_by')
       ? agent
-        ? `${agent}, ${agentOwner(row, ctx.me)}`
-        : ownerName(row, ctx.me)
+        ? `${agent}, ${agentOwner(row, ctx.me, ctx.look)}`
+        : ownerName(row, ctx.me, ctx.look)
       : null,
-    seen(ctx, 'access') ? (accessShort(row) ?? '—') : null,
+    seen(ctx, 'access') ? (accessShort(row) ?? (row.app ? null : '—')) : null,
     seen(ctx, 'created') ? `Created ${created.toLowerCase()}` : null,
     seen(ctx, 'opens') && row.opens_total !== null && row.opens_total !== undefined
       ? opensText(row).label
@@ -661,10 +892,11 @@ export function ArtifactCard({
   ].filter((part): part is string => part !== null)
   return (
     <div className="tw:flex tw:min-w-0 tw:flex-col tw:gap-1">
-      {preview && <GridPreview row={row} ctx={ctx} preview={preview} />}
+      {preview && <ClassicGridPreview row={row} ctx={ctx} preview={preview} />}
       <TitleLine
         row={row}
         ctx={ctx}
+        lead={ctx.kinds ? <KindMark row={row} size={24} /> : undefined}
         actions={
           <span className="tw:flex tw:items-center">
             <WatchButton row={row} ctx={ctx} />
@@ -681,19 +913,22 @@ export function ArtifactCard({
           {tags}
         </span>
       )}
-      {(meta.length > 0 || seen(ctx, 'status')) && (
+      {(meta.length > 0 || stateShown) && (
         <span
           className="tw:flex tw:flex-wrap tw:items-center tw:gap-x-1.5 tw:text-xs"
           style={{ color: T.textMuted }}
         >
-          {seen(ctx, 'status') && (
-            <span className="tw:whitespace-nowrap" style={STATUS_INK[statusMark(row).status]}>
-              {statusMark(row).label}
-            </span>
-          )}
+          {stateShown &&
+            (row.app ? (
+              <AppStatus row={row} />
+            ) : (
+              <span className="tw:whitespace-nowrap">
+                <ArtifactState row={row} />
+              </span>
+            ))}
           {meta.map((part, i) => (
             <span key={part + i} className="tw:whitespace-nowrap">
-              {i > 0 || seen(ctx, 'status') ? `· ${part}` : part}
+              {i > 0 || stateShown ? `· ${part}` : part}
             </span>
           ))}
         </span>

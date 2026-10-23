@@ -40,7 +40,6 @@ function Picker({
       <Select
         id={id}
         aria-label={label}
-        sizing="medium"
         items={items}
         value={value}
         disabled={disabled}
@@ -51,7 +50,6 @@ function Picker({
     <Combobox<Option>
       id={id}
       aria-label={label}
-      sizing="medium"
       items={items}
       value={items.find((item) => item.value === value) ?? null}
       allowClear={false}
@@ -80,6 +78,7 @@ export interface AppsSectionProps {
   mapError: string | null
   onSaveMap: () => void
   disabled: boolean
+  appsPage: boolean
 }
 
 function summaryText(server: Server | undefined, fetch: FetchState, chosen: Set<string>) {
@@ -306,7 +305,8 @@ export function AppsSection(props: AppsSectionProps) {
     return (
       <>
         <p className="tw:m-0">
-          Read from the server itself. Turn off anything that should not appear in the Library.
+          Read from the server itself. Turn off anything that should not appear{' '}
+          {props.appsPage ? 'on the Apps page' : 'in the Library'}.
         </p>
         <Lister
           server={server}
@@ -317,8 +317,9 @@ export function AppsSection(props: AppsSectionProps) {
         />
         {fetch.kind === 'idle' && (
           <Note tone="neutral" heading="This server lists apps.">
-            Agnes can read the list and catalog it here, so the apps show up in the Library for the
-            groups you grant. Reading it writes the catalog; nothing is shared until you grant.
+            {props.appsPage
+              ? 'Agnes can read the list and catalog it here, so the apps show up on the Apps page for the groups you grant. Reading it writes the catalog; nothing is shared until you grant.'
+              : 'Agnes can read the list and catalog it here, so the apps show up in the Library for the groups you grant. Reading it writes the catalog; nothing is shared until you grant.'}
           </Note>
         )}
         {fetch.kind === 'error' && <Note tone="warn">{fetch.message}</Note>}
