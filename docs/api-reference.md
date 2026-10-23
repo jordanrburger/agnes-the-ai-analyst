@@ -6832,6 +6832,7 @@ collision is `409 collection_slug_conflict:<slug>`, and a **source-managed**
 collection (fed by a connection's confirmed scope) is refused with the same
 typed `409 collection_source_managed` the upload path uses: its name comes
 from the source scope, so an edit here would be reverted by the next sync.
+A `description` of more than 2,000 characters is a `422` on both `POST /api/collections` and this `PATCH`, the same limit the Library edit form applies; a description stored before the limit existed is left as it is until it is edited.
 CLI: `agnes collections edit <id> [--name] [--description] [--slug]`. MCP:
 `collection_update` (metadata only — creating, uploading into and deleting a
 collection are deliberately absent from the agent surface).
