@@ -969,6 +969,34 @@ def _build_steps(data: dict | None, people: dict | None, access: dict | None) ->
             cta="Check a person's access",
         )
     )
+    from app.instance_config import feature_enabled
+
+    if feature_enabled("data_apps", "enabled", env_var="AGNES_DATA_APPS_ENABLED", default=False):
+        from src.repositories import resource_grants_repo
+
+        holders = {g["group_id"] for g in resource_grants_repo().list_all(resource_type="data_app_authoring")}
+        steps.append(
+            _step(
+                "builders",
+                "Let a team build apps",
+                area=access,
+                done=bool(holders),
+                detail=(
+                    f"{len(holders)} {_plural(len(holders), 'group', 'groups')} may create and deploy apps."
+                    if holders
+                    else "Data apps are on, but no group may create or deploy one yet."
+                ),
+                why=(
+                    "Anyone can open an app shared with them. Building one, pushing code and deploying it, "
+                    "is a permission you give a group. Admins can always build."
+                ),
+                facts=[{"n": len(holders), "label": "groups"}],
+                href="/admin/access?capability=data_app_authoring",
+                cta="Choose a group",
+                done_cta="Change who can build",
+                done_href="/admin/access?capability=data_app_authoring",
+            )
+        )
     return steps
 
 

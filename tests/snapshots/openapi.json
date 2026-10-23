@@ -3722,6 +3722,123 @@
         "title": "AdminAgentsInventory",
         "type": "object"
       },
+      "AdminAppRow": {
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "data_identity": {
+            "title": "Data Identity",
+            "type": "string"
+          },
+          "idle_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Idle Days"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "last_deploy_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Deploy At"
+          },
+          "last_request_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Request At"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "opens_total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Opens Total"
+          },
+          "opens_unique": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Opens Unique"
+          },
+          "owner_email": {
+            "title": "Owner Email",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "tables": {
+            "default": 0,
+            "title": "Tables",
+            "type": "integer"
+          },
+          "usage_tracking": {
+            "default": false,
+            "title": "Usage Tracking",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "slug",
+          "name",
+          "kind",
+          "state",
+          "owner_email",
+          "data_identity"
+        ],
+        "title": "AdminAppRow",
+        "type": "object"
+      },
       "AdminChatSession": {
         "properties": {
           "crash_count": {
@@ -4212,6 +4329,27 @@
           "user_id"
         ],
         "title": "AdminTokenItem",
+        "type": "object"
+      },
+      "AdminUsageResponse": {
+        "properties": {
+          "apps": {
+            "items": {
+              "$ref": "#/components/schemas/AdminAppRow"
+            },
+            "title": "Apps",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "apps",
+          "total"
+        ],
+        "title": "AdminUsageResponse",
         "type": "object"
       },
       "AdoptionDay": {
@@ -8884,6 +9022,25 @@
           "dismissed"
         ],
         "title": "ArtifactCommentCounts",
+        "type": "object"
+      },
+      "ArtifactCommentEmails": {
+        "description": "Which artifact comments email the caller: `all` (mentions and replies in threads they started or replied in), `mentions` or `none`.",
+        "properties": {
+          "artifact_comment_emails": {
+            "enum": [
+              "all",
+              "mentions",
+              "none"
+            ],
+            "title": "Artifact Comment Emails",
+            "type": "string"
+          }
+        },
+        "required": [
+          "artifact_comment_emails"
+        ],
+        "title": "ArtifactCommentEmails",
         "type": "object"
       },
       "ArtifactCommentMention": {
@@ -30529,6 +30686,11 @@
             ],
             "title": "Visibility",
             "type": "string"
+          },
+          "visible_as_admin": {
+            "default": false,
+            "title": "Visible As Admin",
+            "type": "boolean"
           }
         },
         "required": [
@@ -31263,6 +31425,11 @@
           "usage_tracking": {
             "default": false,
             "title": "Usage Tracking",
+            "type": "boolean"
+          },
+          "visible_as_admin": {
+            "default": false,
+            "title": "Visible As Admin",
             "type": "boolean"
           }
         },
@@ -42853,6 +43020,159 @@
           "source"
         ],
         "title": "FundingView",
+        "type": "object"
+      },
+      "GcCandidate": {
+        "properties": {
+          "idle_days": {
+            "title": "Idle Days",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "owner_email": {
+            "title": "Owner Email",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "tables": {
+            "default": 0,
+            "title": "Tables",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "slug",
+          "name",
+          "owner_email",
+          "state",
+          "idle_days"
+        ],
+        "title": "GcCandidate",
+        "type": "object"
+      },
+      "GcRequest": {
+        "properties": {
+          "confirm": {
+            "default": false,
+            "title": "Confirm",
+            "type": "boolean"
+          },
+          "delete_tables": {
+            "default": false,
+            "title": "Delete Tables",
+            "type": "boolean"
+          },
+          "dry_run": {
+            "default": true,
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "idle_days": {
+            "default": 90,
+            "maximum": 3650.0,
+            "minimum": 7.0,
+            "title": "Idle Days",
+            "type": "integer"
+          },
+          "slugs": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 25,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slugs"
+          }
+        },
+        "title": "GcRequest",
+        "type": "object"
+      },
+      "GcResponse": {
+        "properties": {
+          "candidates": {
+            "items": {
+              "$ref": "#/components/schemas/GcCandidate"
+            },
+            "title": "Candidates",
+            "type": "array"
+          },
+          "delete_tables": {
+            "default": false,
+            "title": "Delete Tables",
+            "type": "boolean"
+          },
+          "deleted": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Deleted",
+            "type": "array"
+          },
+          "dry_run": {
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "failed": {
+            "items": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "title": "Failed",
+            "type": "array"
+          },
+          "idle_days": {
+            "title": "Idle Days",
+            "type": "integer"
+          },
+          "remaining": {
+            "default": 0,
+            "title": "Remaining",
+            "type": "integer"
+          },
+          "skipped": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Skipped",
+            "type": "array"
+          },
+          "tables_deleted": {
+            "default": 0,
+            "title": "Tables Deleted",
+            "type": "integer"
+          },
+          "tables_kept": {
+            "default": 0,
+            "title": "Tables Kept",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "dry_run",
+          "idle_days",
+          "candidates",
+          "deleted",
+          "failed"
+        ],
+        "title": "GcResponse",
         "type": "object"
       },
       "GoneExtraction": {
@@ -55229,6 +55549,95 @@
         "title": "MemoryProposalListResponse",
         "type": "object"
       },
+      "MemoryProposalMergeIn": {
+        "additionalProperties": false,
+        "properties": {
+          "expected_other_statement": {
+            "description": "The other proposal's statement as the reviewer saw it; a different one is a 409.",
+            "maxLength": 4000,
+            "title": "Expected Other Statement",
+            "type": "string"
+          },
+          "expected_statement": {
+            "description": "This proposal's statement as the reviewer saw it; a different one is a 409.",
+            "maxLength": 4000,
+            "title": "Expected Statement",
+            "type": "string"
+          },
+          "other_id": {
+            "description": "The proposal merged into this one; it closes as merged.",
+            "maxLength": 200,
+            "title": "Other Id",
+            "type": "string"
+          },
+          "statement": {
+            "description": "The combined statement this proposal keeps.",
+            "maxLength": 4000,
+            "title": "Statement",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "other_id",
+          "statement",
+          "expected_statement",
+          "expected_other_statement"
+        ],
+        "title": "MemoryProposalMergeIn",
+        "type": "object"
+      },
+      "MemoryProposalMergeOut": {
+        "properties": {
+          "checks": {
+            "enum": [
+              "queued",
+              "waiting",
+              "budget_spent",
+              "disabled"
+            ],
+            "title": "Checks",
+            "type": "string"
+          },
+          "merged": {
+            "description": "The id of the proposal now closed as merged.",
+            "title": "Merged",
+            "type": "string"
+          },
+          "moved_evidence": {
+            "description": "Evidence rows moved over; rows this proposal already had are not repeated.",
+            "title": "Moved Evidence",
+            "type": "integer"
+          },
+          "proposal": {
+            "$ref": "#/components/schemas/MemoryProposalOut"
+          },
+          "retired_checks": {
+            "title": "Retired Checks",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "proposal",
+          "merged",
+          "moved_evidence",
+          "retired_checks",
+          "checks"
+        ],
+        "title": "MemoryProposalMergeOut",
+        "type": "object"
+      },
       "MemoryProposalOut": {
         "properties": {
           "action": {
@@ -55255,6 +55664,12 @@
             "default": false,
             "description": "Whether the signed-in reviewer may reject this proposal: an admin, the owner of the metric a semantic-layer finding is about, or a curator of every domain it names.",
             "title": "Can Decide",
+            "type": "boolean"
+          },
+          "can_merge": {
+            "default": false,
+            "description": "Whether the signed-in reviewer may merge this proposal with another open one of the same domains and scope: a waiting memory `create` or `update` they may decide, while proposal merging is on.",
+            "title": "Can Merge",
             "type": "boolean"
           },
           "check_wait": {
@@ -55421,6 +55836,26 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "merged_from": {
+            "description": "Ids of the proposals a reviewer merged into this one, oldest first.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Merged From",
+            "type": "array"
+          },
+          "merged_into": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a proposal closed as `merged`: the id of the proposal that now holds its knowledge.",
+            "title": "Merged Into"
           },
           "original_statement": {
             "anyOf": [
@@ -55619,6 +56054,12 @@
             "title": "Can Decide",
             "type": "boolean"
           },
+          "can_merge": {
+            "default": false,
+            "description": "Whether the signed-in reviewer may merge this proposal with another open one of the same domains and scope: a waiting memory `create` or `update` they may decide, while proposal merging is on.",
+            "title": "Can Merge",
+            "type": "boolean"
+          },
           "check_wait": {
             "anyOf": [
               {
@@ -55760,6 +56201,26 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "merged_from": {
+            "description": "Ids of the proposals a reviewer merged into this one, oldest first.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Merged From",
+            "type": "array"
+          },
+          "merged_into": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a proposal closed as `merged`: the id of the proposal that now holds its knowledge.",
+            "title": "Merged Into"
           },
           "original_statement": {
             "anyOf": [
@@ -65863,6 +66324,22 @@
           "account": {
             "$ref": "#/components/schemas/ProfileAccount"
           },
+          "artifact_comment_emails": {
+            "anyOf": [
+              {
+                "enum": [
+                  "all",
+                  "mentions",
+                  "none"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact Comment Emails"
+          },
           "debug_auth_enabled": {
             "title": "Debug Auth Enabled",
             "type": "boolean"
@@ -69554,6 +70031,203 @@
         "title": "ReplyCreate",
         "type": "object"
       },
+      "RepositoryBacklinkOut": {
+        "properties": {
+          "link_text": {
+            "title": "Link Text",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "path",
+          "link_text"
+        ],
+        "title": "RepositoryBacklinkOut",
+        "type": "object"
+      },
+      "RepositoryFileResponse": {
+        "description": "One file of your own repository at its latest commit: up to 20,000 characters from `offset`, its frontmatter and its privacy label.",
+        "properties": {
+          "blob_sha": {
+            "title": "Blob Sha",
+            "type": "string"
+          },
+          "commit": {
+            "title": "Commit",
+            "type": "string"
+          },
+          "frontmatter": {
+            "additionalProperties": true,
+            "title": "Frontmatter",
+            "type": "object"
+          },
+          "label": {
+            "additionalProperties": true,
+            "title": "Label",
+            "type": "object"
+          },
+          "next_offset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Offset"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "origin": {
+            "title": "Origin",
+            "type": "string"
+          },
+          "origin_label": {
+            "title": "Origin Label",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "total_chars": {
+            "title": "Total Chars",
+            "type": "integer"
+          },
+          "visibility": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Visibility"
+          }
+        },
+        "required": [
+          "path",
+          "commit",
+          "blob_sha",
+          "size_bytes",
+          "label",
+          "frontmatter",
+          "offset",
+          "text",
+          "total_chars",
+          "origin",
+          "origin_label"
+        ],
+        "title": "RepositoryFileResponse",
+        "type": "object"
+      },
+      "RepositoryLinkOut": {
+        "properties": {
+          "link_text": {
+            "title": "Link Text",
+            "type": "string"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          },
+          "target": {
+            "title": "Target",
+            "type": "string"
+          }
+        },
+        "required": [
+          "target",
+          "link_text"
+        ],
+        "title": "RepositoryLinkOut",
+        "type": "object"
+      },
+      "RepositoryLinksResponse": {
+        "description": "The [[wikilinks]] a note makes and the notes that link to it, in your own repository.",
+        "properties": {
+          "incoming": {
+            "items": {
+              "$ref": "#/components/schemas/RepositoryBacklinkOut"
+            },
+            "title": "Incoming",
+            "type": "array"
+          },
+          "origin": {
+            "title": "Origin",
+            "type": "string"
+          },
+          "origin_label": {
+            "title": "Origin Label",
+            "type": "string"
+          },
+          "outgoing": {
+            "items": {
+              "$ref": "#/components/schemas/RepositoryLinkOut"
+            },
+            "title": "Outgoing",
+            "type": "array"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "outgoing",
+          "incoming",
+          "origin",
+          "origin_label"
+        ],
+        "title": "RepositoryLinksResponse",
+        "type": "object"
+      },
       "RepositoryMetadata": {
         "properties": {
           "created_at": {
@@ -69632,6 +70306,157 @@
           "repositories"
         ],
         "title": "RepositoryMetadataList",
+        "type": "object"
+      },
+      "RepositorySearchHit": {
+        "properties": {
+          "commit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Commit"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "origin": {
+            "title": "Origin",
+            "type": "string"
+          },
+          "origin_label": {
+            "title": "Origin Label",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "score": {
+            "title": "Score",
+            "type": "number"
+          },
+          "section": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Section"
+          },
+          "snippet": {
+            "title": "Snippet",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Type"
+          },
+          "visibility": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Visibility"
+          }
+        },
+        "required": [
+          "path",
+          "snippet",
+          "score",
+          "origin",
+          "origin_label"
+        ],
+        "title": "RepositorySearchHit",
+        "type": "object"
+      },
+      "RepositorySearchResponse": {
+        "description": "Notes from your own Personal Knowledge Repository that match the query, best first, each labelled your repository.",
+        "properties": {
+          "confidence": {
+            "title": "Confidence",
+            "type": "string"
+          },
+          "index_pending": {
+            "default": false,
+            "title": "Index Pending",
+            "type": "boolean"
+          },
+          "private_notes_excluded": {
+            "default": false,
+            "title": "Private Notes Excluded",
+            "type": "boolean"
+          },
+          "query": {
+            "title": "Query",
+            "type": "string"
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/RepositorySearchHit"
+            },
+            "title": "Results",
+            "type": "array"
+          },
+          "retrieval_mode": {
+            "title": "Retrieval Mode",
+            "type": "string"
+          },
+          "scope": {
+            "title": "Scope",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "scope",
+          "query",
+          "retrieval_mode",
+          "confidence",
+          "results"
+        ],
+        "title": "RepositorySearchResponse",
         "type": "object"
       },
       "RepositoryStatus": {
@@ -86990,6 +87815,16 @@
             "title": "Since",
             "type": "string"
           },
+          "unplaced": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TaxonomyHealthMetrics"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "until": {
             "format": "date-time",
             "title": "Until",
@@ -87004,6 +87839,116 @@
           "nodes"
         ],
         "title": "TaxonomyHealth",
+        "type": "object"
+      },
+      "TaxonomyHealthMetrics": {
+        "properties": {
+          "attributed_conversations": {
+            "title": "Attributed Conversations",
+            "type": "integer"
+          },
+          "attributed_share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attributed Share"
+          },
+          "behavioral_failures": {
+            "title": "Behavioral Failures",
+            "type": "integer"
+          },
+          "behavioral_share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Behavioral Share"
+          },
+          "conversations": {
+            "title": "Conversations",
+            "type": "integer"
+          },
+          "failure_types": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Failure Types",
+            "type": "object"
+          },
+          "failures": {
+            "title": "Failures",
+            "type": "integer"
+          },
+          "knowledge_missing": {
+            "title": "Knowledge Missing",
+            "type": "integer"
+          },
+          "signals": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Signals",
+            "type": "object"
+          },
+          "signals_per_conversation": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Signals Per Conversation",
+            "type": "object"
+          },
+          "succeeded": {
+            "title": "Succeeded",
+            "type": "integer"
+          },
+          "success_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Success Rate"
+          },
+          "users": {
+            "title": "Users",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "conversations",
+          "users",
+          "succeeded",
+          "success_rate",
+          "failures",
+          "behavioral_failures",
+          "behavioral_share",
+          "failure_types",
+          "signals",
+          "signals_per_conversation",
+          "knowledge_missing",
+          "attributed_conversations",
+          "attributed_share"
+        ],
+        "title": "TaxonomyHealthMetrics",
         "type": "object"
       },
       "TaxonomyNode": {
@@ -87359,10 +88304,6 @@
           }
         },
         "required": [
-          "node_id",
-          "name",
-          "parent_id",
-          "status",
           "conversations",
           "users",
           "succeeded",
@@ -87375,7 +88316,11 @@
           "signals_per_conversation",
           "knowledge_missing",
           "attributed_conversations",
-          "attributed_share"
+          "attributed_share",
+          "node_id",
+          "name",
+          "parent_id",
+          "status"
         ],
         "title": "TaxonomyNodeHealth",
         "type": "object"
@@ -90581,6 +91526,69 @@
           "new_owner_user_id"
         ],
         "title": "TransferOwnershipBody",
+        "type": "object"
+      },
+      "TransferRequest": {
+        "properties": {
+          "confirm_owner_data_access": {
+            "default": false,
+            "title": "Confirm Owner Data Access",
+            "type": "boolean"
+          },
+          "to": {
+            "maxLength": 320,
+            "minLength": 3,
+            "title": "To",
+            "type": "string"
+          }
+        },
+        "required": [
+          "to"
+        ],
+        "title": "TransferRequest",
+        "type": "object"
+      },
+      "TransferResponse": {
+        "properties": {
+          "drafts_moved": {
+            "title": "Drafts Moved",
+            "type": "integer"
+          },
+          "new_owner_can_deploy": {
+            "title": "New Owner Can Deploy",
+            "type": "boolean"
+          },
+          "new_owner_email": {
+            "title": "New Owner Email",
+            "type": "string"
+          },
+          "notice": {
+            "title": "Notice",
+            "type": "string"
+          },
+          "previous_owner_email": {
+            "title": "Previous Owner Email",
+            "type": "string"
+          },
+          "redeploy_required": {
+            "title": "Redeploy Required",
+            "type": "boolean"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "previous_owner_email",
+          "new_owner_email",
+          "drafts_moved",
+          "redeploy_required",
+          "new_owner_can_deploy",
+          "notice"
+        ],
+        "title": "TransferResponse",
         "type": "object"
       },
       "TriggerDeliveryListResponse": {
@@ -97996,7 +99004,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "2026.43.0"
+    "version": "2026.43.0+2026.10.39421687092"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -98611,147 +99619,6 @@
         ]
       }
     },
-    "/admin/data-packages/new": {
-      "get": {
-        "description": "Author a data package, in the same builder shell /agents and /skills use.\n\nA PAGE, not the drawer \u2014 and now the ONLY surface that writes a package.\nCreate was a page opened from the Library, edit was a drawer over whatever\nlens you were standing on, and the Library's own detail page opened a third\ncopy of the same form: three chromes for one object. The drawer keeps only\nthe case it was built for \u2014 mid-sentence on /admin/tables, assigning a\ntable to a package that does not exist yet \u2014 where losing the page you are\non is the whole cost.\n\nThe FORM is still the drawer component's; this route only gives it a page\nto render into (`mount`), so there is one implementation of a package's\nfields and grants rather than two that drift.",
-        "operationId": "admin_package_builder_admin_data_packages_new_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "from",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "From"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Package Builder",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/admin/data-packages/{package_id}/edit": {
-      "get": {
-        "description": "The same builder page, opened on a package that already exists.\n\nAuthoring one was a workspace and revising it was an overlay on top of\nwhatever page you happened to be on \u2014 the same fields, the same component,\nat two sizes, so the edit read as a smaller and lesser thing than the\ncreate. The drawer keeps the case it was built for (mid-sentence on\n/admin/tables, assigning a table to a package that does not exist yet);\nediting on purpose gets the page.",
-        "operationId": "admin_package_builder_edit_admin_data_packages__package_id__edit_get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "package_id",
-            "required": true,
-            "schema": {
-              "title": "Package Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "from",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "From"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Package Builder Edit",
-        "tags": [
-          "web"
-        ]
-      }
-    },
     "/admin/data-sources": {
       "get": {
         "description": "\"Add data source\" wizard (#755): paste a Keboola project's connection\nURL + storage token, validate, then browse buckets/tables and register\nthe ones you want \u2014 no SSH, no config-file edits. Also the home for\nper-project \"Set as default\" and \"Rotate token\" controls \u2014 the single\nplace to manage a Keboola connection end to end.\n\nDistinct from /admin/mcp-sources (MCP tool servers Agnes calls at\nruntime) and from /admin/datasource-credentials (GWS/BQ instance\nsecrets) \u2014 this page owns Keboola project connect/browse/register/\ndefault/rotate. Passes ``vault_key_configured`` so the template can\nrender the same blocking banner as /admin/datasource-credentials when\n``AGNES_VAULT_KEY`` is absent (the wizard can't store a secret without\nit).\n\nPlain ``def`` (not ``async def``, zero ``await``s below): every call\nthis handler makes \u2014 ``_build_context``, ``_source_inventory`` and\neverything it fans out to \u2014 is blocking, synchronous SQLAlchemy I/O, so\nFastAPI dispatches it to the anyio thread pool instead of running it on\nthe single event loop (Tier-1 convention,\n``tests/test_event_loop_offload_guard.py``). On an instance with a large\nSharePoint corpus this handler alone could run for over ten seconds; as\n``async def`` that monopolized the event loop for the whole duration,\nstalling every OTHER concurrent request in the process \u2014 including\nunrelated ones \u2014 for as long as it ran.",
@@ -99166,465 +100033,6 @@
         ]
       }
     },
-    "/admin/semantic-layer": {
-      "get": {
-        "description": "Cross-source, cross-domain completeness for the semantic layer.\n\nREBUILT in F4.1. This was a Keboola sync-ops page \u2014 one row per\nmaster-token Keboola connection, with hand-computed \"connections without a\nmaster token\", \"orphaned rows\" and \"legacy / unattributed\" sections\nalongside. Every one of those is gone, replaced by ONE report that asks\nthe same questions of EVERY connected source\n(``src.semantic.coverage.compute_cross_domain_coverage``), which is why\nthis handler is now smaller than the page it replaces rather than larger:\n\n* a Keboola connection with no owner token is a ROW in that report (the\n  wrapper fills the hole K0.5 leaves) instead of a list underneath it;\n* the connection-scoped \"orphaned\" count measured stale flat\n  ``metric_definitions`` rows \u2014 projections of the canonical document, not\n  the truth \u2014 and its successor is F4.2's source-agnostic\n  \"disconnected models\" check over the document itself;\n* the \"legacy / unattributed\" bucket is the report's synthetic\n  ``__local__`` source.\n\nThe grid itself is fetched after paint, not rendered here: the report's\nKeboola provider makes upstream Metastore calls (the retired page already\nrefused to block on those), and the report is Postgres-only, so a DuckDB\ninstance gets an inline explanation instead of a page that will not load.\n\nWhat this handler still renders server-side is what the client cannot ask\nfor: the tab shell, the Keboola sync strip, and the tagging form's\noptions \u2014 the latter straight off ``app/resource_types.py``'s\n``list_blocks`` delegates, the same projection /admin/access renders, so\nthe two can never disagree about what is taggable.\n\nThe Feedback tab (F4.5) is the same shape one layer down: the report queue\nis fetched after paint (also Postgres-only, and its status filter re-queries\nwithout a reload), so all this handler renders for it is the filter's\nvocabulary \u2014 read from the API's own ``FEEDBACK_STATUSES`` rather than\nre-typed, since a status the select offers but the endpoint rejects would\n400 on click.\n\nThe Mute tab (F4.3) follows the same rule once more: the list of silenced\nchecks is fetched after paint, and what this handler renders is the scope\nvocabulary the form composes from \u2014 the report's own ``DOMAINS`` and the\nconnected sources, so a scope the picker offers is always a scope something\nis actually scored on.",
-        "operationId": "admin_semantic_layer_page_admin_semantic_layer_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Semantic Layer Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/admin/session-analysis": {
-      "get": {
-        "description": "Aggregate view of conversation facets \u2014 task categories, failure\ntypes, sentiment, by-corpus split. A shell; data loads client-side from\n/api/admin/session-analysis/summary, same as the sessions page next\ndoor.",
-        "operationId": "admin_session_analysis_page_admin_session_analysis_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Session Analysis Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/admin/sessions": {
-      "get": {
-        "description": "Global Sessions browser \u2014 every collected session JSONL across all\nusers. The list page is a shell; data loads client-side via\n/api/admin/sessions/{list,kpis,facets}.",
-        "operationId": "admin_sessions_page_admin_sessions_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Sessions Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/admin/sessions/{username}/{session_file}": {
-      "get": {
-        "description": "Session transcript viewer. Username + session_file are revalidated by\nthe API route (regex + path-escape guard) when /transcript is fetched;\nhere we just render the shell.",
-        "operationId": "admin_session_detail_admin_sessions__username___session_file__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "username",
-            "required": true,
-            "schema": {
-              "title": "Username",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "session_file",
-            "required": true,
-            "schema": {
-              "title": "Session File",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Session Detail",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/admin/store/submissions": {
-      "get": {
-        "description": "Triage page for flea-market guardrail submissions.\n\nLists every submission row newest-first with the inline-check verdicts,\nLLM findings, and override action buttons. Server-side render keeps the\npage accessible without JS for the read-only inspect path; mutating\nactions (override, retry, delete) hit the JSON admin endpoints under\n``/api/admin/store/submissions``.\n\nFilters AND together; URL is bookmarkable. Pagination via ``skip`` /\n``limit`` (default 50, clamped to [1, 200] for the UI page-size\nselector).",
-        "operationId": "admin_store_submissions_page_admin_store_submissions_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "status",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Status"
-            }
-          },
-          {
-            "in": "query",
-            "name": "submitter",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Submitter"
-            }
-          },
-          {
-            "in": "query",
-            "name": "type",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Type"
-            }
-          },
-          {
-            "in": "query",
-            "name": "name",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Name"
-            }
-          },
-          {
-            "in": "query",
-            "name": "version",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Version"
-            }
-          },
-          {
-            "in": "query",
-            "name": "sort",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Sort"
-            }
-          },
-          {
-            "in": "query",
-            "name": "order",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Order"
-            }
-          },
-          {
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "default": 50,
-              "title": "Limit",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "skip",
-            "required": false,
-            "schema": {
-              "default": 0,
-              "title": "Skip",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Store Submissions Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/admin/store/submissions/{submission_id}": {
-      "get": {
-        "description": "Per-submission detail with full verdict + override + retry actions.",
-        "operationId": "admin_store_submission_detail_page_admin_store_submissions__submission_id__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "submission_id",
-            "required": true,
-            "schema": {
-              "title": "Submission Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Store Submission Detail Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
     "/admin/studio/{domain}": {
       "get": {
         "description": "Authoring-agent studio \u2014 available to all signed-in users while the\ninstance-level Studio toggle is on (off \u2192 redirect home).\n\nA generic form-based builder with an embedded assistant panel. The domain\nconfig (``app/web/studio.py``) drives the fields, the chat profile, and the\ncreate endpoint, so all five authoring agents share one surface. Most\ndomains: admins create directly, non-admins submit a suggestion to the\nmoderation queue (the page renders the right action via ``is_admin``).\nDomains with ``submit_directly=True`` (e.g. the Skill Builder) skip the\nqueue entirely \u2014 everyone posts straight to ``endpoint``, which runs its\nown guardrail/review pipeline instead.",
@@ -99684,105 +100092,6 @@
         ]
       }
     },
-    "/admin/tables": {
-      "get": {
-        "operationId": "admin_tables_admin_tables_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Tables",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/admin/telemetry": {
-      "get": {
-        "description": "Interactive Telemetry page \u2014 filter / group-by / search on usage_events.\n\nAll data loads client-side from /api/admin/telemetry/* (facets, kpis,\nquery) so the page state lives in the URL and the server doesn't\npreload a fixed window's snapshot.",
-        "operationId": "admin_telemetry_page_admin_telemetry_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Telemetry Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
     "/admin/usage": {
       "get": {
         "description": "Legacy URL \u2014 308 to /admin/telemetry. The page was renamed in the\nplatform-telemetry epic to match what's actually shown (tool/skill\ninvocations from session JSONLs). Old bookmarks land on the right\nplace without breaking.",
@@ -99826,115 +100135,6 @@
           }
         },
         "summary": "Admin Usage Redirect",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/admin/users": {
-      "get": {
-        "description": "Admin page for user management.",
-        "operationId": "admin_users_page_admin_users_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Users Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/admin/users/{user_id}": {
-      "get": {
-        "description": "Per-user detail page \u2014 core role + module capabilities + effective-roles debug.\n\nRenders shell HTML; the JS bootstraps all role data via the admin REST API\n(/api/admin/internal-roles, /api/admin/users/{id}/role-grants,\n/api/admin/users/{id}/effective-roles). Server-side we only need the\ntarget user's email + name so the page header renders before the API\nround-trips finish; everything role-related is loaded client-side so an\nadmin reload picks up state changes from a sibling tab without a\nfull-page reload elsewhere.",
-        "operationId": "admin_user_detail_page_admin_users__user_id__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "user_id",
-            "required": true,
-            "schema": {
-              "title": "User Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin User Detail Page",
         "tags": [
           "web"
         ]
@@ -105069,6 +105269,200 @@
         "summary": "Set Data App Files Secret",
         "tags": [
           "admin-data-app-files-secrets"
+        ]
+      }
+    },
+    "/api/admin/data-apps/gc": {
+      "post": {
+        "operationId": "collect_idle_data_apps_api_admin_data_apps_gc_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GcRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GcResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Collect Idle Data Apps",
+        "tags": [
+          "admin-data-apps"
+        ]
+      }
+    },
+    "/api/admin/data-apps/usage": {
+      "get": {
+        "operationId": "admin_data_apps_usage_api_admin_data_apps_usage_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminUsageResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Admin Data Apps Usage",
+        "tags": [
+          "admin-data-apps"
+        ]
+      }
+    },
+    "/api/admin/data-apps/{slug}/transfer-ownership": {
+      "post": {
+        "operationId": "transfer_data_app_ownership_api_admin_data_apps__slug__transfer_ownership_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TransferRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransferResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Transfer Data App Ownership",
+        "tags": [
+          "admin-data-apps"
         ]
       }
     },
@@ -123569,7 +123963,7 @@
     },
     "/api/admin/session-analysis/taxonomy/health": {
       "get": {
-        "description": "Per-node health of the conversation taxonomy over a trailing window.\n\nOne row per live Conversation Theme, Category or Topic at `level`: conversations and\ndistinct users, success rate, the behavioural share of failures and the failure-type mix,\nmemory signals per conversation by kind, and the share of conversations an attributed\nmemory item reached. A conversation counts toward the node its current path places it\nin; probes and unplaced conversations count toward none.",
+        "description": "Per-node health of the conversation taxonomy over a trailing window.\n\nOne row per live Conversation Theme, Category or Topic at `level`: conversations and\ndistinct users, success rate, the behavioural share of failures and the failure-type mix,\nmemory signals per conversation by kind, and the share of conversations an attributed\nmemory item reached. A conversation counts toward the node its current path places it\nin; probes and conversations outside every Topic count toward none.\n\nAt `category` and `theme` level, `unplaced` carries the same health for the conversations\nin a Topic that has no Conversation Category, so the Category rows plus `unplaced` add up to\nthe Topic rows. A Category with no live Theme counts toward no Theme. `unplaced` is `null`\nat `topic` level.",
         "operationId": "get_taxonomy_health_api_admin_session_analysis_taxonomy_health_get",
         "parameters": [
           {
@@ -149322,6 +149716,22 @@
             }
           },
           {
+            "in": "query",
+            "name": "view",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "View"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -149667,7 +150077,7 @@
     },
     "/api/data-apps/{slug}": {
       "delete": {
-        "description": "Runner stop + service-token revoke + registry row delete.\n\n204 No Content, no body (project convention \u2014 see\n``tests/test_api_design_rules.py::test_delete_returns_204``). The git\nrepo directory under ``${DATA_DIR}/apps/git/<slug>.git`` is\nintentionally left on disk \u2014 deletion is a registry-only operation;\nthat fact is recorded in the audit log params, not the response body.\nThe RUNTIME config dir (``${DATA_DIR}/apps/<slug>``, holding the\n``config.json`` apps-runner wrote \u2014 see ``_resolve_host_path`` in\n``services/apps_runner/api.py``) is different: it carries the\nnow-revoked service JWT in plaintext, so it's removed best-effort as\nhygiene rather than kept like the git repo.\n\nCascades to any live drafts: a prod app's drafts share its git repo and\nreference its id as ``parent_app_id``, so deleting the parent without\ntearing them down first would leave orphaned draft rows/branches/\ncontainers behind. Each draft is torn down via the same\n``_teardown_draft`` helper ``delete_draft`` uses, BEFORE this app's own\nteardown. (Drafts can't themselves have drafts \u2014 ``create_draft``\nrejects ``parent_is_draft`` \u2014 so this loop is a no-op when ``row`` is\nitself a draft \u2014 which can't happen anyway, see below.)\n\nA draft ``slug`` is rejected outright (400 ``use_draft_delete_route``)\nrather than falling through to this function's own teardown below,\nwhich \u2014 unlike ``_teardown_draft`` \u2014 never deletes the draft's branch\non the PARENT's repo; going through here would silently orphan it.\n``DELETE /{slug}/drafts/{draft_slug}`` is the only path that tears a\ndraft down correctly.",
+        "description": "Runner stop + service-token revoke + registry row delete.\n\n204 No Content, no body (project convention \u2014 see\n``tests/test_api_design_rules.py::test_delete_returns_204``). The git\nrepo directory under ``${DATA_DIR}/apps/git/<slug>.git`` is\nintentionally left on disk \u2014 deletion is a registry-only operation;\nthat fact is recorded in the audit log params, not the response body.\nThe RUNTIME config dir (``${DATA_DIR}/apps/<slug>``, holding the\n``config.json`` apps-runner wrote \u2014 see ``_resolve_host_path`` in\n``services/apps_runner/api.py``) is different: it carries the\nnow-revoked service JWT in plaintext, so it's removed best-effort as\nhygiene rather than kept like the git repo.\n\nCascades to any live drafts: a prod app's drafts share its git repo and\nreference its id as ``parent_app_id``, so deleting the parent without\ntearing them down first would leave orphaned draft rows/branches/\ncontainers behind. Each draft is torn down via the same\n``_teardown_draft`` helper ``delete_draft`` uses, BEFORE this app's own\nteardown. (Drafts can't themselves have drafts \u2014 ``create_draft``\nrejects ``parent_is_draft`` \u2014 so this loop is a no-op when ``row`` is\nitself a draft \u2014 which can't happen anyway, see below.)\n\nA draft ``slug`` is rejected outright (400 ``use_draft_delete_route``)\nrather than falling through to this function's own teardown below,\nwhich \u2014 unlike ``_teardown_draft`` \u2014 never deletes the draft's branch\non the PARENT's repo; going through here would silently orphan it.\n``DELETE /{slug}/drafts/{draft_slug}`` is the only path that tears a\ndraft down correctly.\n\n``delete_tables=false`` keeps the app-owned tables: their data and\ndeclarations stay in the catalog as orphans an admin can still read and\npurge, so deleting the app does not delete what it collected.",
         "operationId": "delete_data_app_api_data_apps__slug__delete",
         "parameters": [
           {
@@ -149677,6 +150087,16 @@
             "schema": {
               "title": "Slug",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "delete_tables",
+            "required": false,
+            "schema": {
+              "default": true,
+              "title": "Delete Tables",
+              "type": "boolean"
             }
           },
           {
@@ -162274,6 +162694,84 @@
         ]
       }
     },
+    "/api/me/knowledge-repository/files/{path}": {
+      "get": {
+        "description": "Read one file of your own Personal Knowledge Repository at its latest commit, 20,000 characters at a time.\n\nThe same rule as search applies: only you, and inside chat only in a conversation that is yours\nalone, which this read makes private. The path is relative to the repository root, as search\nreturns it; `..` and absolute paths are refused. The answer carries the file's frontmatter and its\nprivacy label (`visibility`, `federation_scope`), read exactly as Scout reads them.",
+        "operationId": "read_own_repository_file_api_me_knowledge_repository_files__path__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "title": "Path",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Character offset of the page to read; use next_offset to continue",
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "description": "Character offset of the page to read; use next_offset to continue",
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepositoryFileResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Own Repository File",
+        "tags": [
+          "knowledge-repository"
+        ]
+      }
+    },
     "/api/me/knowledge-repository/lease": {
       "delete": {
         "description": "Give the lease back; send its token in the X-Agnes-Lease-Token header. With `force=true` you free a wedged lease without its token: `generation` grows, so the old holder can never push again.",
@@ -162551,6 +163049,75 @@
         ]
       }
     },
+    "/api/me/knowledge-repository/links": {
+      "get": {
+        "description": "The [[wikilinks]] one note of your own repository makes, and the notes that link to it (its backlinks).\n\nThe same rule as search applies: only you, and inside chat only in a conversation that is yours\nalone, which this read makes private. A bare link such as [[sam]] counts when exactly one note in\nthe repository is named sam.md; an outgoing link nobody resolves has `path: null`.",
+        "operationId": "own_repository_links_api_me_knowledge_repository_links_get",
+        "parameters": [
+          {
+            "description": "The note, as a path or a [[wikilink]] target",
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "description": "The note, as a path or a [[wikilink]] target",
+              "maxLength": 1024,
+              "minLength": 1,
+              "title": "Path",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepositoryLinksResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Own Repository Links",
+        "tags": [
+          "knowledge-repository"
+        ]
+      }
+    },
     "/api/me/knowledge-repository/local-only-paths": {
       "put": {
         "description": "Replace your Local-Only Paths: folders (ending in /) and files that never leave your computer. A push touching one is refused. Files already in the repository that the new list covers are removed from its main branch in a server commit.",
@@ -162612,6 +163179,127 @@
           }
         },
         "summary": "Set Local Only Paths",
+        "tags": [
+          "knowledge-repository"
+        ]
+      }
+    },
+    "/api/me/knowledge-repository/search": {
+      "get": {
+        "description": "Search your own Personal Knowledge Repository by content: full text, plus meaning when the instance has embeddings.\n\nOnly you can search it: with your own token or browser session, or inside a conversation that is\nyours alone, with no agent or with an agent you own. The first search in a conversation makes that\nconversation private to you, like a passthrough data read: nobody else can then read, join or\ndrive it, and admins see that it exists but not its messages. Anywhere else the answer is\n`403 session_not_private` and nothing is marked. Private notes are included, they are yours, except in a\nSlack direct message, whose answer is posted in Slack: there they are left out of every read\n(`private_notes_excluded: true`).\nEvery hit is one excerpt (a section of a note) and carries `origin: knowledge_repository` (\"your\nrepository\"), the path, title, section, a snippet and the commit it was indexed at.\n`index_pending: true` means your latest push is still being indexed (this call queued it), so\nthe newest changes may be missing. A repository you have not created answers `404`.",
+        "operationId": "search_own_repository_api_me_knowledge_repository_search_get",
+        "parameters": [
+          {
+            "description": "Words to look for",
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "description": "Words to look for",
+              "maxLength": 2000,
+              "minLength": 1,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only notes under this folder, such as knowledge-base/people/",
+            "in": "query",
+            "name": "path_prefix",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 1024,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only notes under this folder, such as knowledge-base/people/",
+              "title": "Path Prefix"
+            }
+          },
+          {
+            "description": "Only notes whose frontmatter `type` is this, such as person or project",
+            "in": "query",
+            "name": "type",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only notes whose frontmatter `type` is this, such as person or project",
+              "title": "Type"
+            }
+          },
+          {
+            "description": "How many excerpts to return, best first; a long note can give several",
+            "in": "query",
+            "name": "k",
+            "required": false,
+            "schema": {
+              "default": 10,
+              "description": "How many excerpts to return, best first; a long note can give several",
+              "maximum": 25,
+              "minimum": 1,
+              "title": "K",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepositorySearchResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Search Own Repository",
         "tags": [
           "knowledge-repository"
         ]
@@ -164180,6 +164868,126 @@
         "summary": "Set Phone Pin",
         "tags": [
           "me-phone-numbers"
+        ]
+      }
+    },
+    "/api/me/preferences/artifact-comment-emails": {
+      "get": {
+        "description": "Which artifact comments email the caller. `all` until they choose otherwise.",
+        "operationId": "get_artifact_comment_emails_api_me_preferences_artifact_comment_emails_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactCommentEmails"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Artifact Comment Emails",
+        "tags": [
+          "me-preferences"
+        ]
+      },
+      "put": {
+        "description": "Choose which artifact comments email the caller: `all`, `mentions` or `none`. `none` also stops mention emails; Agnes notifications are unchanged.",
+        "operationId": "set_artifact_comment_emails_api_me_preferences_artifact_comment_emails_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ArtifactCommentEmails"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactCommentEmails"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Artifact Comment Emails",
+        "tags": [
+          "me-preferences"
         ]
       }
     },
@@ -166818,7 +167626,8 @@
                     "unverified",
                     "verified",
                     "rejected",
-                    "applied"
+                    "applied",
+                    "merged"
                   ],
                   "type": "string"
                 },
@@ -167161,6 +167970,81 @@
           }
         },
         "summary": "Request Memory Proposal Evaluation",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/api/memory/proposals/{proposal_id}/merge": {
+      "post": {
+        "description": "Merge another waiting memory proposal into this one, which keeps the given combined statement.\n\nFor two proposals that state one piece of knowledge, such as a recipe and its caveat. Needs a person's\ncredential and the right to decide both: an admin, or a curator of every domain they name. Both must be waiting\nmemory proposals that are not being checked (`409 proposal_evaluating`, `409 proposal_not_open`), name the same\ndomains (`422 different_domains`) and the same scope (`422 different_scope`), and be the same action on the\nsame target: two `create`s, or two `update`s of one item, neither naming a contradicted item\n(`422 not_mergeable`). This proposal keeps both\nevidence sets and the reviewer's statement, goes back to `drafted` with the checks drafted for the old\nstatement retired, and its checks are requested as after an edit (`checks`). The other proposal closes as\n`merged` with `merged_into` naming this one, so it is never approved or delivered. `expected_statement` and\n`expected_other_statement` are what the reviewer saw; a different current one is `409 statement_changed`.\n`404 proposal_merge_disabled` while proposal merging is off.",
+        "operationId": "merge_memory_proposal_api_memory_proposals__proposal_id__merge_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "title": "Proposal Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryProposalMergeIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryProposalMergeOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Merge Memory Proposal",
         "tags": [
           "memory"
         ]

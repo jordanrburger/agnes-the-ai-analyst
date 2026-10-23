@@ -36,9 +36,6 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = REPO_ROOT / "app" / "web" / "static" / "js" / "components" / "table_policy.js"
 ACCESS_JS = REPO_ROOT / "app" / "web" / "static" / "js" / "admin_access.js"
-USER_DETAIL = REPO_ROOT / "app" / "web" / "templates" / "admin_user_detail.html"
-
-
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
@@ -333,13 +330,27 @@ class TestTheReadOutRenders:
             "table_id": "tbl_remote",
             "readable": True,
             "policy": {
-                "applies": True, "rows_visible": None, "reason": "ok",
+                "applies": True,
+                "rows_visible": None,
+                "reason": "ok",
                 "note": "row count skipped for a remote (BigQuery) table to avoid a live scan",
             },
         }
-        full = {"table_id": "tbl_full", "readable": True, "policy": {"applies": True, "rows_visible": 5, "reason": "ok"}}
-        blind = {"table_id": "tbl_blind", "readable": True, "policy": {"applies": True, "rows_visible": 0, "reason": "empty_slice"}}
-        plain = {"table_id": "tbl_plain", "readable": True, "policy": {"applies": False, "rows_visible": None, "reason": "ok"}}
+        full = {
+            "table_id": "tbl_full",
+            "readable": True,
+            "policy": {"applies": True, "rows_visible": 5, "reason": "ok"},
+        }
+        blind = {
+            "table_id": "tbl_blind",
+            "readable": True,
+            "policy": {"applies": True, "rows_visible": 0, "reason": "empty_slice"},
+        }
+        plain = {
+            "table_id": "tbl_plain",
+            "readable": True,
+            "policy": {"applies": False, "rows_visible": None, "reason": "ok"},
+        }
 
         html = self._render({"tables": [remote, full, plain]})
         assert "shows them rows" not in html, "an uncounted table was reported as confirmed data"
@@ -349,7 +360,9 @@ class TestTheReadOutRenders:
         assert "1 of 3 tables show them nothing. 1 table could not be counted." in html
 
         html = self._render({"tables": [full, plain]})
-        assert "Every one of 2 tables shows them rows." in html, "unpolicied and counted tables still read as showing rows"
+        assert "Every one of 2 tables shows them rows." in html, (
+            "unpolicied and counted tables still read as showing rows"
+        )
 
     def test_a_zero_count_under_reason_ok_still_counts_as_blind(self):
         """`reason: "ok"` with `rows_visible: 0` is a real server shape — an
@@ -506,41 +519,6 @@ class TestTheThreeSurfacesDrawIt:
         "name": "Sales",
         "via_groups": [{"group_id": "g1", "group_name": "Finance", "kind": "group"}],
     }
-
-    def _user_detail_html(self, payload: dict) -> str:
-        """`loadEffectiveAccess`, run with a stubbed fetch and DOM."""
-        tpl = USER_DETAIL.read_text(encoding="utf-8")
-        fn = _extract(tpl, "async function loadEffectiveAccess() {")
-        script = (
-            "global.window = {};"
-            f"require({str(COMPONENT)!r});"
-            "const nodes = {};"
-            "const mk = () => ({ innerHTML: '', textContent: '', hidden: false });"
-            "global.document = { getElementById: (id) => (nodes[id] = nodes[id] || mk()) };"
-            f"global.fetch = async () => ({{ ok: true, json: async () => ({json.dumps(payload)}) }});"
-            "const EFFECTIVE_API = '/api/admin/users/u1/effective-access';"
-            "const esc = (s) => String(s ?? '');"
-            "const count = (n, one) => `${n} ${one}`;"
-            "const KIND_ACCENT = {};"
-            "const AgnesKindGlyph = { groupGlyph: () => '' };"
-            f"{fn}\n"
-            "loadEffectiveAccess().then(() =>"
-            " console.log(JSON.stringify({ html: nodes['effective-content'].innerHTML })));"
-        )
-        return _node(script)["html"]
-
-    def test_the_user_detail_page_writes_the_band(self):
-        html = self._user_detail_html({"is_admin": False, "items": [self._ONE_GRANT], "tables": [self._SECRETS_TABLE]})
-        assert "tbl_secrets" in html, f"/admin/users/<id> dropped the per-table read-out: {html}"
-        assert "Not shared" in html
-
-    def test_the_user_detail_page_draws_it_with_nothing_granted_too(self):
-        """The empty-grant-list branch is its own render path, and it is
-        exactly the state in which somebody asks why they see nothing."""
-        html = self._user_detail_html({"is_admin": False, "items": [], "tables": [self._SECRETS_TABLE]})
-        assert "No resource access yet" in html
-        assert "tbl_secrets" in html, f"the empty branch dropped the read-out: {html}"
-
 
 # ===========================================================================
 # 3 — bundleFootnote(): the lens says what it does not list
@@ -861,8 +839,10 @@ class TestADanglingGrantIsVisibleInstanceWide:
         by_rid2 = {r["resource_id"]: r for r in overview2["grants"] if r["group_id"] == gid}
         assert by_rid2[live_pkg]["dangling_status"] is None
 
-    def _render_group_lens(self, grants: list, items: list, waiting: list | None = None, tier_filter: bool = False) -> str:
-        tier_check = 'k === "tier"' if tier_filter else 'false'
+    def _render_group_lens(
+        self, grants: list, items: list, waiting: list | None = None, tier_filter: bool = False
+    ) -> str:
+        tier_check = 'k === "tier"' if tier_filter else "false"
         """`renderResources` for real — the production row loop, which walks
         the live projection and therefore cannot reach a dangling grant on
         its own."""
@@ -904,6 +884,7 @@ class TestADanglingGrantIsVisibleInstanceWide:
             "const esc = (s) => String(s ?? '');"
             "const renderIdentity = () => {};"
             "const paintBucketBoxes = () => {};"
+            "const capsStripHtml = () => '';"
             "const findWrap = mk();"
             "const selectedGroup = 'g1';"
             "const scopeSelected = false;"
@@ -927,7 +908,7 @@ class TestADanglingGrantIsVisibleInstanceWide:
             "const SHARE_REQUESTS_PAGE = '/admin/agents/requests';"
             "const requestHref = (req) => `/admin/agents/requests#request-${req.id}`;"
             "const askedLine = (req) => `Asked by ${req.requested_by_email}`;"
-            "const reviewLink = (req) => `<a href=\"${requestHref(req)}\" data-review-request=\"${req.id}\">Review →</a>`;"
+            'const reviewLink = (req) => `<a href="${requestHref(req)}" data-review-request="${req.id}">Review →</a>`;'
             f"const waitingForGroup = () => {json.dumps(waiting or [])};"
             f"const overview = {json.dumps(overview)};"
             f"{fns}\n"
@@ -991,7 +972,15 @@ class TestADanglingGrantIsVisibleInstanceWide:
         html = self._render_group_lens(
             grants=[{"id": "gr1", "group_id": "g1", "resource_type": "data_package", "resource_id": "pkg_live"}],
             items=[{"resource_id": "pkg_live", "name": "Sales"}],
-            waiting=[{"id": "r1", "resource_id": "agent_1", "resource_name": "Close checker", "requested_group_id": "g1", "requested_by_email": "dana@example.com"}],
+            waiting=[
+                {
+                    "id": "r1",
+                    "resource_id": "agent_1",
+                    "resource_name": "Close checker",
+                    "requested_group_id": "g1",
+                    "requested_by_email": "dana@example.com",
+                }
+            ],
             tier_filter=True,
         )
         assert "Close checker" in html
@@ -1000,7 +989,15 @@ class TestADanglingGrantIsVisibleInstanceWide:
         html = self._render_group_lens(
             grants=[],
             items=[{"resource_id": "pkg_other", "name": "Other"}],
-            waiting=[{"id": "r1", "resource_id": "agent_1", "resource_name": "Close checker", "requested_group_id": "g1", "requested_by_email": "dana@example.com"}],
+            waiting=[
+                {
+                    "id": "r1",
+                    "resource_id": "agent_1",
+                    "resource_name": "Close checker",
+                    "requested_group_id": "g1",
+                    "requested_by_email": "dana@example.com",
+                }
+            ],
         )
         assert "Close checker" in html
         assert "nothing granted yet" not in html

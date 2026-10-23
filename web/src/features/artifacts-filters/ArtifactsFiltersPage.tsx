@@ -457,21 +457,19 @@ export function ArtifactsFiltersPage({
     })
   }
 
-  const relaxCandidates: { label: string; next: FiltersSearch; total: number }[] = [
-    ...facets
-      .filter((f) => (selection[f.key]?.length ?? 0) > 0)
-      .filter((f) => f.key !== 'tags' || listQuery(search).tag === undefined)
-      .filter((f) => f.key !== 'topic' || listQuery(search).keyword === undefined)
-      .map((f) => {
-        const rest = { ...selection }
-        delete rest[f.key]
-        return {
-          label: `“${f.label}: ${(selection[f.key] ?? []).join(', ')}”`,
-          next: withSelection(search, rest),
-          total: applyFacets(baseRows, facets, rest).length,
-        }
-      }),
-  ]
+  const relaxCandidates: { label: string; next: FiltersSearch; total: number }[] = facets
+    .filter((f) => (selection[f.key]?.length ?? 0) > 0)
+    .filter((f) => f.key !== 'tags' || listQuery(search).tag === undefined)
+    .filter((f) => f.key !== 'topic' || listQuery(search).keyword === undefined)
+    .map((f) => {
+      const rest = { ...selection }
+      delete rest[f.key]
+      return {
+        label: `“${f.label}: ${(selection[f.key] ?? []).join(', ')}”`,
+        next: withSelection(search, rest),
+        total: applyFacets(baseRows, facets, rest).length,
+      }
+    })
   const bestRelax = relaxCandidates.filter((c) => c.total > 0).sort((a, b) => b.total - a.total)[0]
 
   const createDesignSystem = useMutation({

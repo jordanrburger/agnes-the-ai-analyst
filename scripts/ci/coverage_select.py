@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import subprocess
@@ -10,6 +11,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
+from scripts.ci.ci_scope import test_area
 from scripts.ci.coverage_map import MODULE_SCOPE, is_body_scope, load_map, scope_table, test_id
 from scripts.ci.name_dependents import (
     Names,
@@ -56,6 +58,8 @@ class Selection:
     rules: dict[str, list[str]] = field(default_factory=dict)
     uncovered: list[str] = field(default_factory=list)
     fixed: dict[str, set[str]] = field(default_factory=dict)
+    hot: dict[str, dict[str, int]] = field(default_factory=dict)
+    hot_sample: dict[str, int] = field(default_factory=dict)
 
     def add_fixed(self, component: str, files: set[str]) -> None:
         self.fixed.setdefault(component, set()).update(files)
@@ -78,6 +82,7 @@ class Repo:
         self.root = root
         self.head = head
         self.base = run_git("merge-base", base, head, cwd=root).strip()
+        self.head_sha = run_git("rev-parse", head, cwd=root).strip()
         self._sources: dict[tuple[str, str], str | None] = {}
         self._tables: dict[tuple[str, str], list[str] | None] = {}
         self._listing: list[str] | None = None
@@ -231,13 +236,22 @@ def meaningful(source: str | None, lines: set[int]) -> set[int]:
 
 
 class Selector:
-    def __init__(self, repo: Repo, coverage_map: dict | None):
+    def __init__(self, repo: Repo, coverage_map: dict | None, sample_hot_scopes: bool = False):
         self.repo = repo
         self.has_map = coverage_map is not None
         self.map_tests: list[str] = coverage_map["tests"] if coverage_map else []
         self.map_files: dict[str, dict[str, list[int]]] = coverage_map["files"] if coverage_map else {}
         self.sel = Selection()
         self._visited: set[str] = set()
+        self.sample_hot_scopes = sample_hot_scopes and self.has_map
+        self._seconds: dict[str, float] = {}
+        if self.sample_hot_scopes:
+            for node, seconds in read_durations(repo.root).items():
+                key = test_id(node)
+                self._seconds[key] = self._seconds.get(key, 0.0) + seconds
+        self._total_seconds = sum(self._seconds.values())
+        self._hot: dict[tuple[str, str], list[int]] = {}
+        self._is_hot: dict[tuple[str, str], bool] = {}
 
     def run(self) -> Selection:
         listing = set(self.repo.head_files())
@@ -255,6 +269,8 @@ class Selector:
         for change in changes:
             self.select_rules(change)
             self.select_change(change)
+        if self._hot and not self.sel.full:
+            self.select_hot_scopes()
         return self.sel
 
     def select_rules(self, change: Change) -> None:
@@ -268,21 +284,96 @@ class Selector:
                 self.sel.files.update(routes)
                 self.sel.note(change.path, f"route URLs called by {len(routes)} test files")
 
-    def add_scope(self, path: str, scope: str) -> None:
-        self.sel.tests.update(self.map_tests[i] for i in self.map_files[path].get(scope, ()))
+    def add_scope(self, path: str, scope: str, sample: bool = True) -> None:
+        ids = self.map_files[path].get(scope, ())
+        if sample and self.sample_hot_scopes and self.hot(path, scope, ids):
+            self._hot[(path, scope)] = list(ids)
+            return
+        self.sel.tests.update(self.map_tests[i] for i in ids)
+
+    def hot(self, path: str, scope: str, ids: list[int]) -> bool:
+        key = (path, scope)
+        if key not in self._is_hot:
+            rules = load_rules()["hot_scopes"]
+            seconds = sum(self._seconds.get(self.map_tests[i], 0.0) for i in ids)
+            self._is_hot[key] = len(ids) > rules["min_test_share"] * len(self.map_tests) or (
+                self._total_seconds > 0 and seconds > rules["min_runtime_share"] * self._total_seconds
+            )
+        return self._is_hot[key]
+
+    def footprints(self) -> list[int]:
+        counts = [0] * len(self.map_tests)
+        for scopes in self.map_files.values():
+            for ids in scopes.values():
+                for i in ids:
+                    counts[i] += 1
+        return counts
+
+    def select_hot_scopes(self) -> None:
+        rules = load_rules()["hot_scopes"]
+        footprint = self.footprints()
+        rest: set[str] = set()
+        named: dict[str, set[str]] = {}
+        for (path, scope), ids in sorted(self._hot.items()):
+            if path not in named:
+                named[path] = self.named_tests(path)
+            near = named[path] | self.tests_naming(scope.rsplit(".", 1)[-1])
+            close = {
+                self.map_tests[i]
+                for i in ids
+                if footprint[i] <= rules["close_footprint"] or self.map_tests[i].split("::", 1)[0] in near
+            }
+            self.sel.tests.update(close)
+            rest.update(self.map_tests[i] for i in ids)
+            self.sel.hot[f"{path}::{scope}"] = {"covering": len(ids), "close": len(close)}
+            self.sel.note(path, f"hot scope {scope}: {len(close)} of {len(ids)} covering tests are close to it")
+        rest = {t for t in rest if t not in self.sel.tests and t.split("::", 1)[0] not in self.sel.files}
+        sample = self.sample(rest, rules["sample_share"])
+        self.sel.tests.update(sample)
+        self.sel.hot_sample = {"pool": len(rest), "sampled": len(sample)}
+
+    def tests_naming(self, name: str) -> set[str]:
+        hits = {
+            path
+            for path in self.repo.grep_tree(name, ["tests", "connectors"])
+            if is_test_path(path) and in_test_tree(path)
+        }
+        return hits if len(hits) <= MAX_FILES_PER_TOKEN else set()
+
+    def sample(self, tests: set[str], share: float) -> set[str]:
+        areas: dict[str, list[str]] = {}
+        for test in tests:
+            areas.setdefault(test_area(test.split("::", 1)[0]), []).append(test)
+        chosen: set[str] = set()
+        for members in areas.values():
+            ranked = sorted(members, key=lambda t: hashlib.sha256(f"{self.repo.head_sha}:{t}".encode()).hexdigest())
+            weights = [self._seconds.get(t, 0.0) for t in ranked]
+            total = sum(weights)
+            if total <= 0:
+                weights, total = [1.0] * len(ranked), float(len(ranked))
+            spent = 0.0
+            for test, weight in zip(ranked, weights, strict=True):
+                chosen.add(test)
+                spent += weight
+                if spent >= share * total:
+                    break
+        return chosen
 
     def add_whole_file(self, path: str, rule: str) -> None:
         for scope in self.map_files.get(path, {}):
-            self.add_scope(path, scope)
+            self.add_scope(path, scope, sample=False)
         self.sel.note(path, rule)
 
-    def add_named(self, path: str, extra_tokens: tuple[str, ...] = ()) -> set[str]:
+    def named_tests(self, path: str, extra_tokens: tuple[str, ...] = ()) -> set[str]:
         root = self.repo.root
-        found = (
+        return (
             grep_tests(root, [*search_tokens(path), *extra_tokens])
             | convention_siblings(root, path)
             | tree_tests(root, path)
         )
+
+    def add_named(self, path: str, extra_tokens: tuple[str, ...] = ()) -> set[str]:
+        found = self.named_tests(path, extra_tokens)
         if found:
             self.sel.files.update(found)
             self.sel.note(path, "named-by-tests")
@@ -658,6 +749,8 @@ def report(selection: Selection, coverage_map: dict | None, durations: dict[str,
             for name, files in sorted(selection.fixed.items())
         },
         "uncovered_changed_scopes": sorted(selection.uncovered),
+        "hot_scopes": selection.hot,
+        "hot_scope_sample": selection.hot_sample,
         "rules": selection.rules,
         "files": sorted(files),
         "tests": sorted(selection.tests),
@@ -683,6 +776,12 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Print what to hand pytest, one per line: whole files where a rule selects the file, test ids otherwise.",
     )
+    parser.add_argument(
+        "--sample-hot-scopes",
+        action="store_true",
+        help="Pull-request lane: for a changed scope most of the suite executes, run the tests close to it and a "
+        "seeded sample of the rest instead of every covering test.",
+    )
     args = parser.parse_args(argv)
 
     root = args.repo.resolve()
@@ -691,7 +790,7 @@ def main(argv: list[str] | None = None) -> int:
         if coverage_map is None:
             print("coverage_select: no coverage map, selecting with the rule layer only", file=sys.stderr)
         repo = Repo(root, args.base, args.head)
-        selection = Selector(repo, coverage_map).run()
+        selection = Selector(repo, coverage_map, args.sample_hot_scopes).run()
     except (OSError, ValueError, RuntimeError) as exc:
         print(f"coverage_select: {exc}", file=sys.stderr)
         return 2

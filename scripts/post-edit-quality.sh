@@ -140,15 +140,17 @@ if [ "$KIND" = "ts" ]; then
         echo "post-edit: web/node_modules missing — run 'pnpm --dir web install' to lint TypeScript on edit" >&2
         exit 0
     fi
-    # eslint/prettier resolve their config from web/, so hand them a path
-    # relative to web/ rather than to the repo root.
     REL="${FILE_PATH#"$PWD"/}"
     REL="${REL#web/}"
     if ! pnpm --dir web exec eslint --fix --max-warnings=0 "$REL"; then
         echo "post-edit: eslint found unresolved issues in $FILE_PATH" >&2
         FAILED=1
     fi
-    pnpm --dir web exec prettier --log-level warn --write "$REL" >/dev/null || true
+    if ! pnpm --dir web exec oxlint --fix --quiet "$REL"; then
+        echo "post-edit: oxlint found unresolved issues in $FILE_PATH" >&2
+        FAILED=1
+    fi
+    pnpm --dir web exec oxfmt "$REL" >/dev/null || true
     # Advisory, like mypy: tsc has no single-file mode that still sees the
     # project's types, so this is the whole project, trimmed to the first hits.
     pnpm --dir web exec tsc --noEmit 2>&1 | head -10 || true

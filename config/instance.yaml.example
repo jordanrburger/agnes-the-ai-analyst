@@ -603,6 +603,9 @@ auth:
 #                                    # Independent of `instance.theme`: set each one
 #                                    # directly. Env override:
 #                                    # AGNES_STACK_AUTO_MEMBERSHIP.
+#   new_look: "off"                  # The new look: "off" (default) for nobody,
+#                                    # "preview" lets a person opt in per browser
+#                                    # with ?look=next, "on" for everyone.
 #
 #   # Four surfaces the admin cleanup retired. All default false — the pages
 #   # and their APIs are intact, so setting one to true brings the surface

@@ -597,9 +597,10 @@ def _attach_verdicts(store: Any | None, out: list[dict]) -> bool:
         except Exception:
             read_failed = True
             logger.exception("sessions: reading session outcomes failed; serving rows without them")
+    withheld = _withheld_chat_files(out)
     for d in out:
         key = _facet_key(d)
-        d["outcome"] = verdicts.get(key) if key else None
+        d["outcome"] = verdicts.get(key) if key and str(d.get("session_file") or "") not in withheld else None
     return read_failed
 
 
@@ -879,12 +880,15 @@ def search_sessions(
     by_key: dict[str, dict] = {}
     stored: dict[str, dict] = {}
     unresolved = 0
+    withheld = _withheld_chat_files(rows)
     for d in rows:
         name_hay = f"{d.get('session_id') or ''} {d.get('session_file') or ''}".casefold()
         if folded in name_hay:
             d["match"] = "name"
             d["snippet"] = None
             matched.append(d)
+            continue
+        if str(d.get("session_file") or "") in withheld:
             continue
         summary_hit = _match_in_verdict(d.get("outcome"), folded)
         if summary_hit:
@@ -1692,6 +1696,33 @@ def _chat_id_from_session_file(session_file: str) -> str | None:
     return m.group("chat_id") if m else None
 
 
+_TRANSCRIPT_WITHHELD = {
+    "code": "transcript_withheld",
+    "message": "This conversation read its owner's Personal Knowledge Repository, so its messages are not shown "
+    "to admins. It is listed so you know it exists.",
+}
+
+
+def _repository_withheld(session_file: str | None) -> bool:
+    from src.source_access.session_audience import repository_touched
+
+    chat_id = _chat_id_from_session_file((session_file or "").rsplit("/", 1)[-1])
+    return chat_id is not None and repository_touched(chat_id)
+
+
+def _withheld_chat_files(rows: list[dict]) -> set[str]:
+    from src.source_access.session_audience import repository_touched_ids
+
+    by_chat = {}
+    for row in rows:
+        name = str(row.get("session_file") or "")
+        chat_id = _chat_id_from_session_file(name.rsplit("/", 1)[-1])
+        if chat_id is not None:
+            by_chat[chat_id] = name
+    touched = repository_touched_ids(list(by_chat))
+    return {name for chat_id, name in by_chat.items() if chat_id in touched}
+
+
 def _resolve_dir_candidates(username: str) -> list[str]:
     """URL ``{username}`` segment → on-disk directory names to try, in order.
 
@@ -2105,6 +2136,8 @@ def download(
     same way as ``/transcript``. Audit-logged."""
     from fastapi.responses import StreamingResponse
 
+    if _repository_withheld(session_file):
+        raise HTTPException(status_code=403, detail=_TRANSCRIPT_WITHHELD)
     try:
         session_dir, path = _resolve_session_target(username, session_file)
     except HTTPException as exc:
@@ -2567,6 +2600,8 @@ def transcript(
     # completely unaffected.
     chat_id = _chat_id_from_session_file(session_file)
     chat_freshness = None
+    if _repository_withheld(session_file):
+        raise HTTPException(status_code=403, detail=_TRANSCRIPT_WITHHELD)
     if chat_id is not None:
         from app.chat.session_export import ensure_chat_transcript_current
 

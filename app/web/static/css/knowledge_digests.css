@@ -5,20 +5,20 @@
   .kd-search {
     padding: 8px 12px 8px 32px; min-width: 280px;
     border: 1px solid var(--border, #e5e7eb); border-radius: 8px;
-    font-size: 13px;
+    font-size: var(--fs-13, 13px);
     background: var(--ds-surface) url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%236b7280' stroke-width='2'><circle cx='11' cy='11' r='8'/><path d='m21 21-4.35-4.35'/></svg>") no-repeat 10px center;
   }
 
   .kd-pointer {
-    font-size: 13px; color: var(--text-secondary, #6b7280); margin: 0 0 16px;
+    font-size: var(--fs-13, 13px); color: var(--ds-text-secondary); margin: 0 0 16px;
   }
   .kd-pointer a { color: var(--ds-primary); text-decoration: none; }
   .kd-pointer a:hover { text-decoration: underline; }
 
-  .kd-title { font-weight: 500; color: var(--text-primary, #111827); }
+  .kd-title { font-weight: var(--fw-500, 500); color: var(--ds-text-primary); }
   .kd-slug {
     font-family: var(--font-mono, ui-monospace, monospace);
-    font-size: 12px; color: var(--text-secondary, #6b7280);
+    font-size: var(--fs-12, 12px); color: var(--ds-text-secondary);
   }
 
   .status-pill {
@@ -33,7 +33,7 @@
   .kd-sources-count {
     display: inline-block; min-width: 22px; padding: 2px 8px;
     border-radius: 999px; background: var(--ds-kind-plugin-soft, #ede9fe); color: var(--ds-kind-plugin, #5b21b6);
-    font-size: 11px; font-weight: 600; text-align: center;
+    font-size: var(--fs-11, 11px); font-weight: var(--fw-600, 600); text-align: center;
   }
 
   .row-actions { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: nowrap; }
@@ -41,9 +41,9 @@
 
   .kd-empty, .kd-loading {
     text-align: center; padding: 48px 16px;
-    color: var(--text-secondary, #6b7280); font-size: 13px;
+    color: var(--ds-text-secondary); font-size: var(--fs-13, 13px);
   }
-  .kd-empty .big { font-size: 15px; color: var(--text-primary, #111827); margin-bottom: 6px; font-weight: 500; }
+  .kd-empty .big { font-size: var(--fs-15, 15px); color: var(--ds-text-primary); margin-bottom: 6px; font-weight: var(--fw-500, 500); }
 
   .modal-backdrop {
     position: fixed; inset: 0; background: rgba(15, 23, 42, 0.55);
@@ -57,13 +57,13 @@
     box-shadow: 0 20px 60px rgba(0, 0, 0, 0.25);
     max-height: 90vh; overflow-y: auto;
   }
-  .modal-card h3 { margin: 0 0 6px; font-size: 17px; font-weight: 600; }
-  .modal-card p.sub { margin: 0 0 18px; font-size: 13px; color: var(--text-secondary, #6b7280); }
-  .modal-card label { display: block; font-size: 12px; font-weight: 500; color: var(--text-secondary, #6b7280); margin: 12px 0 6px; }
-  .modal-card .help { font-size: 11px; color: var(--text-secondary, #9ca3af); margin-top: 4px; }
+  .modal-card h3 { margin: 0 0 6px; font-size: var(--fs-17, 17px); font-weight: var(--fw-600, 600); }
+  .modal-card p.sub { margin: 0 0 18px; font-size: var(--fs-13, 13px); color: var(--ds-text-secondary); }
+  .modal-card label { display: block; font-size: var(--fs-12, 12px); font-weight: var(--fw-500, 500); color: var(--ds-text-secondary); margin: 12px 0 6px; }
+  .modal-card .help { font-size: var(--fs-11, 11px); color: var(--ds-text-secondary); margin-top: 4px; }
   .modal-card input[type="text"], .modal-card select, .modal-card textarea {
     width: 100%; padding: 9px 12px; border: 1px solid var(--border, #e5e7eb);
-    border-radius: 8px; font-size: 13px; box-sizing: border-box;
+    border-radius: 8px; font-size: var(--fs-13, 13px); box-sizing: border-box;
     background: var(--surface, #fff); color: var(--text-primary, #111827);
     font-family: inherit;
   }
@@ -79,7 +79,7 @@
   }
   .toast {
     background: #111827; color: #fff; padding: 10px 16px;
-    border-radius: 8px; font-size: 13px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.25);
+    border-radius: 8px; font-size: var(--fs-13, 13px); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.25);
     opacity: 0; transform: translateY(8px); transition: opacity 0.2s, transform 0.2s;
     pointer-events: auto; max-width: 380px;
   }

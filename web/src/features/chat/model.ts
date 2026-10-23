@@ -47,7 +47,12 @@ export interface DecisionPart {
 export type MessagePart = TextPart | ToolPart | DecisionPart
 
 export type ApprovalDecision =
-  'allow' | 'allow_session' | 'deny' | 'timeout' | 'cancelled' | 'unattended'
+  | 'allow'
+  | 'allow_session'
+  | 'deny'
+  | 'timeout'
+  | 'cancelled'
+  | 'unattended'
 
 export type QuestionDecision = 'answered' | 'dismissed' | 'timeout' | 'unattended' | 'cancelled'
 
@@ -115,7 +120,8 @@ export interface ChatNotice {
 }
 
 export type TranscriptItem =
-  { kind: 'message'; message: ChatMessage } | { kind: 'notice'; notice: ChatNotice }
+  | { kind: 'message'; message: ChatMessage }
+  | { kind: 'notice'; notice: ChatNotice }
 
 export type ActivityKind = 'starting' | 'thinking' | 'compacting' | 'tool_input'
 

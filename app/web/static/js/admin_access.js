@@ -820,6 +820,7 @@
     corpus_file: "file", knowledge_digest: "digest", data_app: "app",
     table: "table", marketplace_plugin: "plugin", store_entity: "skill",
     agent: "agent", chat: "chat", slack_channel: "slack", mcp_source: "mcp",
+    data_app_authoring: "apps",
   };
   const kindWord = (t) => KIND_WORD[t.type_key] || t.type_display;
 
@@ -1805,8 +1806,53 @@
            Nobody in it can reach anything until something is added.</div>
            ${addRow}
          </div>`);
-    host.innerHTML = painted;
+    host.innerHTML = capsStripHtml() + painted;
     paintBucketBoxes();
+  }
+
+  const CAPABILITY_ID = "data_app_authoring";
+  function capabilityGrant(groupId) {
+    return (overview.grants || []).find((g) => g.group_id === groupId && g.resource_type === CAPABILITY_ID);
+  }
+  function capsStripHtml() {
+    if (!selectedGroup || selectedGroup === everyoneGroupId()) return "";
+    const on = !!capabilityGrant(selectedGroup);
+    return `
+      <div class="ax-caps" data-caps>
+        <div class="ax-caps__txt"><strong>Can build apps</strong>
+          <span>Create, push and deploy data apps. Opening an app is granted per app.</span></div>
+        <button type="button" class="ax-caps__tog${on ? " is-on" : ""}" role="switch" aria-checked="${on}"
+                data-cap-toggle="${CAPABILITY_ID}" data-cap-group="${esc(selectedGroup)}" aria-label="Can build apps"></button>
+      </div>`;
+  }
+  async function toggleCapability(groupId) {
+    const held = capabilityGrant(groupId);
+    try {
+      if (held) await deleteGrant(held);
+      else await writeGrant(CAPABILITY_ID, CAPABILITY_ID, "available", groupId);
+      toast(held ? "That group can no longer build apps." : "That group can now build apps.", true);
+    } catch (err) {
+      if (err.message !== "changed_elsewhere") toast(err.message || "Could not change that.", false);
+    }
+    await repaint();
+    paintCapabilityPanel();
+  }
+  function paintCapabilityPanel() {
+    const host = document.getElementById("ax-cap-panel");
+    if (!host) return;
+    if (new URLSearchParams(location.search).get("capability") !== CAPABILITY_ID) { host.hidden = true; return; }
+    const groups = (overview.groups || []).filter((g) => !g.is_system && !g.is_everyone);
+    host.hidden = false;
+    host.innerHTML = `
+      <div class="ax-cap-panel">
+        <span class="ax-cap-panel__lbl">Who can build apps</span>
+        ${groups.length ? groups.map((g) => {
+          const on = !!capabilityGrant(g.id);
+          return `<button type="button" class="ax-cap-chip${on ? " is-on" : ""}" aria-pressed="${on}"
+            data-cap-toggle="${CAPABILITY_ID}" data-cap-group="${esc(g.id)}">${on ? "✓ " : ""}${esc(titleOf(g))}</button>`;
+        }).join("") : `<span class="ax-cap-panel__none">No groups yet.</span>`}
+        <a class="ax-cap-panel__x" href="?" aria-label="Close">×</a>
+      </div>`;
   }
 
   /* `indeterminate` is a DOM property, not an attribute — it cannot be set
@@ -3325,6 +3371,7 @@
     await renderMembers();
     bindFind();
     renderResources();
+    paintCapabilityPanel();
   }
 
   //: Repaint whatever view is on. Grant writes happen in both.
@@ -4099,6 +4146,12 @@
       return;
     }
 
+    const capToggle = e.target.closest("[data-cap-toggle]");
+    if (capToggle) {
+      toggleCapability(capToggle.dataset.capGroup);
+      return;
+    }
+
     if (e.target.closest("[data-add-grant]")) {
       if (selectedGroup) openPicker(selectedGroup);
       return;
@@ -4187,6 +4240,8 @@
         if (viewMode === "person") loadUsers();
         paintTabState();
         await repaint();
+        const strip = el("ax-by");
+        if (strip && document.documentElement.dataset.look === "next" && strip.getBoundingClientRect().top < 0) strip.scrollIntoView({ block: "start" });
       }
       return;
     }
@@ -4968,7 +5023,7 @@
       return paintGroupPicker(els);
     }
     const cands = pickerCandidates();
-    const families = overview.families || [];
+    const families = [...(overview.families || [])].sort((a, b) => (b.key === "capability") - (a.key === "capability"));
     const total = [...cands.values()].reduce((n, a) => n + a.length, 0);
     if (!total) {
       els.list.innerHTML = pickerState.q

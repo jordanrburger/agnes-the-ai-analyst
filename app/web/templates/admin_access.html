@@ -191,27 +191,27 @@
   .ax-gh__grow { flex: 1; min-width: 0; }
   .ax-gh__name {
     display: flex; align-items: center; gap: 9px; flex-wrap: wrap;
-    margin: 0; font-size: 17px; font-weight: 700; color: var(--ds-text-primary);
+    margin: 0; font-size: var(--fs-17, 17px); font-weight: var(--fw-700, 700); color: var(--ds-text-primary);
   }
   /* The real Workspace address under a friendly name ("Finance" ← the group
      is stored as grp_acme_finance@example.com). Mono, because it is an
      identifier you might have to match against admin.google.com. */
   .ax-idsub {
     display: block; margin-top: 3px;
-    font-family: var(--ds-font-mono); font-size: 11.5px; font-weight: 400;
+    font-family: var(--ds-font-mono); font-size: var(--fs-11-5, 11.5px); font-weight: var(--fw-400, 400);
     color: var(--ds-text-muted);
   }
   /* ONE line for every fact the page used to state two or three ways: the
      member count (a sentence, an avatar row AND a disclosure label), the
      grant count, the description, the age. */
   .ax-gh__facts {
-    margin-top: 4px; font-size: 12.5px; line-height: 1.5;
+    margin-top: 4px; font-size: var(--fs-12-5, 12.5px); line-height: 1.5;
     color: var(--ds-text-secondary);
   }
   .ax-gh__facts .sep { color: var(--ds-text-muted); }
   .ax-gh__facts .muted { color: var(--ds-text-muted); }
   .ax-gh__facts .none { color: var(--ds-text-muted); font-style: italic; }
-  .ax-gh__facts .warn { color: var(--ds-accent-warn-ink); font-weight: 600; }
+  .ax-gh__facts .warn { color: var(--ds-accent-warn-ink); font-weight: var(--fw-600, 600); }
 
   /* ── Acting on a group, from the group ────────────────────────────────
      Rename and Delete live on the ROW, not in the header of the pane. Two
@@ -245,7 +245,7 @@
     width: 26px; height: 26px; border-radius: var(--ds-radius-btn);
     border: 1px solid transparent; background: var(--ds-surface);
     color: var(--ds-text-secondary); cursor: pointer;
-    display: grid; place-items: center; font-size: 14px; line-height: 1;
+    display: grid; place-items: center; font-size: var(--fs-14, 14px); line-height: 1;
   }
   .ax-gkebab:hover { background: var(--ds-surface-sunken); color: var(--ds-text-primary); border-color: var(--ds-border); }
   .ax-gkebab:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
@@ -277,7 +277,7 @@
   .ax-menu button {
     display: flex; width: 100%; align-items: center;
     padding: 8px 10px; border: 1px solid transparent; border-radius: var(--ds-radius-md, 8px);
-    background: none; cursor: pointer; font: inherit; font-size: 13px;
+    background: none; cursor: pointer; font: inherit; font-size: var(--fs-13, 13px);
     color: var(--ds-text-primary); text-align: left;
   }
   .ax-menu button:hover, .ax-menu button:focus-visible {
@@ -299,10 +299,10 @@
     display: flex; align-items: center; gap: 10px; width: 100%;
     padding: 8px 10px; border: none; background: transparent; text-align: left;
     border-radius: var(--ds-radius-btn); cursor: pointer;
-    font: inherit; font-size: 13.5px; font-weight: 500; color: var(--ds-text-secondary);
+    font: inherit; font-size: var(--fs-13-5, 13.5px); font-weight: var(--fw-500, 500); color: var(--ds-text-secondary);
   }
   .ax-g:hover { background: var(--ds-surface-sunken); }
-  .ax-g.is-on { background: var(--ds-primary-light); color: var(--ds-primary-dark); font-weight: 600; }
+  .ax-g.is-on { background: var(--ds-primary-light); color: var(--ds-primary-dark); font-weight: var(--fw-600, 600); }
   .ax-g:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
 
   /* TWO lines, because this column absorbed the retired list table. The
@@ -314,7 +314,7 @@
   .ax-g__name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ax-g__meta {
     display: flex; align-items: center; gap: 6px;
-    margin-top: 1px; font-size: 11px; font-weight: 500; color: var(--ds-text-muted);
+    margin-top: 1px; font-size: var(--fs-11, 11px); font-weight: var(--fw-500, 500); color: var(--ds-text-muted);
     overflow: hidden; white-space: nowrap;
   }
   .ax-g.is-on .ax-g__meta { color: var(--ds-primary-dark); }
@@ -324,8 +324,8 @@
      so interleaving them alphabetically with the groups you DO edit makes
      the editable set something you have to pick out of a list. */
   .ax-glist__label {
-    padding: 10px 10px 4px; font-size: 10px; font-weight: 700;
-    letter-spacing: .5px; text-transform: uppercase; color: var(--ds-text-muted);
+    padding: 10px 10px 4px; font-size: var(--fs-10, 10px); font-weight: var(--fw-700, 700);
+    letter-spacing: var(--ls-label, .5px); text-transform: var(--tt-label, uppercase); color: var(--ds-text-muted);
   }
   .ax-glist__label + .ax-g { margin-top: 0; }
 
@@ -333,16 +333,18 @@
      the same token pairs, so a synced group is the same green here as it
      is on the group's own header. */
   .ax-orig {
-    flex: 0 0 auto; font-size: 9.5px; font-weight: 700;
-    text-transform: uppercase; letter-spacing: .4px;
+    flex: 0 0 auto; font-size: var(--fs-9-5, 9.5px); font-weight: var(--fw-700, 700);
+    text-transform: var(--tt-label, uppercase); letter-spacing: var(--ls-label, .4px);
     padding: 1px 6px; border-radius: var(--ds-radius-pill);
   }
+  :root[data-look="next"] .ax-orig { font-size: 11px; font-weight: 600; text-transform: none; letter-spacing: normal; }
   .ax-orig--system { background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-ink); }
   .ax-orig--custom { background: var(--ds-kind-agent-soft); color: var(--ds-kind-agent); }
   .ax-orig--google_sync { background: var(--ds-accent-success-bg); color: var(--ds-accent-success-ink); }
   /* In the header the same pill sits beside a 17px title, so it earns a
      little more room than the 11px row can spare. */
-  .ax-gh__name .ax-orig { font-size: 10px; padding: 2px 8px; }
+  .ax-gh__name .ax-orig { font-size: var(--fs-10, 10px); padding: 2px 8px; }
+  :root[data-look="next"] .ax-gh__name .ax-orig { font-size: 12px; }
 
   .ax-glist__find { margin: 2px 4px 8px; max-width: none; }
 
@@ -355,14 +357,14 @@
     margin-top: 4px; padding: 8px 10px;
     border: 1px dashed var(--ds-border); background: transparent;
     border-radius: var(--ds-radius-btn); cursor: pointer;
-    font: inherit; font-size: 13.5px; font-weight: 600; color: var(--ds-text-secondary);
+    font: inherit; font-size: var(--fs-13-5, 13.5px); font-weight: var(--fw-600, 600); color: var(--ds-text-secondary);
   }
   .ax-gnew:hover { background: var(--ds-surface-sunken); color: var(--ds-text-primary); }
   .ax-gnew:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
   .ax-gnew__plus {
     width: 24px; height: 24px; border-radius: 7px; flex: 0 0 auto;
     display: inline-flex; align-items: center; justify-content: center;
-    font-size: 15px; font-weight: 700;
+    font-size: var(--fs-15, 15px); font-weight: var(--fw-700, 700);
     background: var(--ds-surface-sunken); color: var(--ds-text-secondary);
   }
 
@@ -387,7 +389,7 @@
     border: 1px solid var(--ds-border); background: var(--ds-surface);
     color: var(--ds-text-muted); cursor: help;
     display: grid; place-items: center;
-    font: inherit; font-size: 10.5px; font-weight: 700; line-height: 1;
+    font: inherit; font-size: var(--fs-10-5, 10.5px); font-weight: var(--fw-700, 700); line-height: 1;
   }
   .ax-tip:hover .ax-tip__btn { color: var(--ds-text-primary); border-color: var(--ds-text-muted); }
   .ax-tip__btn:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
@@ -396,7 +398,7 @@
     width: 300px; padding: 10px 12px;
     background: var(--ds-surface); border: 1px solid var(--ds-border);
     border-radius: var(--ds-radius-lg, 12px); box-shadow: var(--ds-shadow-md);
-    font-size: 12px; line-height: 1.5; font-weight: 400;
+    font-size: var(--fs-12, 12px); line-height: 1.5; font-weight: var(--fw-400, 400);
     color: var(--ds-text-secondary); text-align: left; white-space: normal;
     opacity: 0; visibility: hidden;
     transition: opacity var(--ds-motion-fast) var(--ds-ease-standard),
@@ -442,13 +444,13 @@
   .ax-res__row {
     display: flex; align-items: center; gap: 10px;
     padding: 7px 8px; border-radius: var(--ds-radius-md, 8px);
-    font-size: 13px; color: var(--ds-text-primary);
+    font-size: var(--fs-13, 13px); color: var(--ds-text-primary);
   }
   .ax-res__row:hover, .ax-res__row.is-active { background: var(--ds-surface-sunken); }
   .ax-res__ava {
     width: 24px; height: 24px; border-radius: 50%; flex: 0 0 auto;
     display: inline-flex; align-items: center; justify-content: center;
-    font-size: 9.5px; font-weight: 800;
+    font-size: var(--fs-9-5, 9.5px); font-weight: var(--fw-800, 800);
   }
   /* `AgnesIdentity.avatarColor()` returns `hsl(h 55% 50%)` — a mid-lightness
      saturated fill in BOTH themes, so the initials on it are white in both.
@@ -456,18 +458,18 @@
      ink under the dark theme, which would then sit on a 50%-lightness fill. */
   .ax-res__ava { color: hsl(0 0% 100%); }
   .ax-res__who { min-width: 0; flex: 1 1 auto; display: flex; flex-direction: column; line-height: 1.3; }
-  .ax-res__who b { font-weight: 600; }
-  .ax-res__who span { font-size: 11.5px; color: var(--ds-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .ax-res__state { flex: 0 0 auto; font-size: 11.5px; font-weight: 600; color: var(--ds-accent-success-ink); }
+  .ax-res__who b { font-weight: var(--fw-600, 600); }
+  .ax-res__who span { font-size: var(--fs-11-5, 11.5px); color: var(--ds-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ax-res__state { flex: 0 0 auto; font-size: var(--fs-11-5, 11.5px); font-weight: var(--fw-600, 600); color: var(--ds-accent-success-ink); }
   .ax-res__act { flex: 0 0 auto; }
-  .ax-res__msg { padding: 10px 8px; font-size: 12.5px; color: var(--ds-text-muted); }
+  .ax-res__msg { padding: 10px 8px; font-size: var(--fs-12-5, 12.5px); color: var(--ds-text-muted); }
   /* A failed lookup, not an empty one — distinct ink so it does not read
      as just another "nobody matched" line. */
   .ax-res__msg--error { color: var(--ds-accent-warn-ink); }
 
   /* Where a member came from, and when — one cell, two weights, the same
      shape the retired detail page's Origin column had. */
-  .ax-src { font-size: 11.5px; color: var(--ds-text-secondary); }
+  .ax-src { font-size: var(--fs-11-5, 11.5px); color: var(--ds-text-secondary); }
   .ax-src .when { color: var(--ds-text-muted); }
   .ax-src--locked { color: var(--ds-text-muted); }
 
@@ -483,20 +485,20 @@
   .ax-pin {
     display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap;
     margin-bottom: 12px; padding: 10px 14px; border-radius: var(--ds-radius-btn);
-    font-size: 12.5px; line-height: 1.5;
+    font-size: var(--fs-12-5, 12.5px); line-height: 1.5;
     background: var(--ds-accent-info-bg);
     border: 1px solid var(--ds-accent-info-line);
     color: var(--ds-accent-info-ink);
   }
   .ax-pin:empty { display: none; }
-  .ax-pin code { font-family: var(--ds-font-mono); font-size: 11.5px; }
+  .ax-pin code { font-family: var(--ds-font-mono); font-size: var(--fs-11-5, 11.5px); }
   /* "Show everything" — a button because it changes page state, worded and
      coloured as the sentence it ends. Used by the banner and by the
      no-matches message, so the way out of a filter is the same control
      wherever the filter left you. */
   .ax-linkbtn {
     border: none; background: none; padding: 0; cursor: pointer;
-    font: inherit; font-weight: 700; color: inherit; text-decoration: underline;
+    font: inherit; font-weight: var(--fw-700, 700); color: inherit; text-decoration: underline;
   }
   .ax-linkbtn:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
 
@@ -511,15 +513,15 @@
   .ax-sec > summary {
     cursor: pointer; list-style: none;
     display: flex; align-items: center; gap: 9px;
-    padding: 11px 2px; font-size: 13px; font-weight: 700; color: var(--ds-text-secondary);
+    padding: 11px 2px; font-size: var(--fs-13, 13px); font-weight: var(--fw-700, 700); color: var(--ds-text-secondary);
   }
   .ax-sec > summary::-webkit-details-marker { display: none; }
   .ax-sec > summary:hover { color: var(--ds-text-primary); }
-  .ax-sec > summary .car { font-size: 10px; color: var(--ds-text-muted); transition: transform var(--ds-motion-fast) var(--ds-ease-standard); }
+  .ax-sec > summary .car { font-size: var(--fs-10, 10px); color: var(--ds-text-muted); transition: transform var(--ds-motion-fast) var(--ds-ease-standard); }
   .ax-sec[open] > summary .car { transform: rotate(90deg); }
-  .ax-sec > summary .cnt { margin-left: auto; font-size: 11.5px; font-weight: 600; color: var(--ds-text-muted); }
+  .ax-sec > summary .cnt { margin-left: auto; font-size: var(--fs-11-5, 11.5px); font-weight: var(--fw-600, 600); color: var(--ds-text-muted); }
   .ax-tag {
-    font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: var(--ds-radius-pill);
+    font-size: var(--fs-11, 11px); font-weight: var(--fw-700, 700); padding: 2px 8px; border-radius: var(--ds-radius-pill);
     background: var(--ds-surface-sunken); color: var(--ds-text-secondary);
   }
   .ax-tag--data { background: var(--ds-kind-data-soft); color: var(--ds-kind-data); }
@@ -527,7 +529,7 @@
      <details> hides when closed) — the type-level caveat (e.g. "Tables"
      grants don't reach analyst visibility, see app/resource_types.py) that a
      hover-only tooltip on the header would leave undiscoverable. */
-  .ax-type-desc { margin: -2px 0 8px 22px; font-size: 11.5px; line-height: 1.4; color: var(--ds-text-muted); max-width: 62ch; }
+  .ax-type-desc { margin: -2px 0 8px 22px; font-size: var(--fs-11-5, 11.5px); line-height: 1.4; color: var(--ds-text-muted); max-width: 62ch; }
   .ax-sec__body { padding: 0 0 12px; }
   /* A nested type indents its buckets rather than its rows: the bucket is
      the thing you scan, and the rows only exist once you have opened one. */
@@ -546,17 +548,17 @@
     cursor: pointer; list-style: none;
     display: flex; align-items: center; gap: 8px;
     padding: 8px 4px 8px 0;
-    font-size: 12.5px; font-weight: 600; color: var(--ds-text-primary);
+    font-size: var(--fs-12-5, 12.5px); font-weight: var(--fw-600, 600); color: var(--ds-text-primary);
   }
   .ax-blk > summary::-webkit-details-marker { display: none; }
   .ax-blk > summary:hover { background: var(--ds-surface-sunken); }
   .ax-blk > summary:focus-visible { outline: var(--ds-focus-outline); outline-offset: -2px; }
-  .ax-blk > summary .car { font-size: 9px; color: var(--ds-text-muted); transition: transform var(--ds-motion-fast) var(--ds-ease-standard); }
+  .ax-blk > summary .car { font-size: var(--fs-9, 9px); color: var(--ds-text-muted); transition: transform var(--ds-motion-fast) var(--ds-ease-standard); }
   .ax-blk[open] > summary .car { transform: rotate(90deg); }
-  .ax-blk > summary .cnt { margin-left: auto; font-size: 11.5px; font-weight: 600; color: var(--ds-text-muted); }
+  .ax-blk > summary .cnt { margin-left: auto; font-size: var(--fs-11-5, 11.5px); font-weight: var(--fw-600, 600); color: var(--ds-text-muted); }
   /* Bucket names are identifiers (`in.c-revenue_core`), not prose. */
   .ax-blk__name {
-    font-family: var(--ds-font-mono); font-size: 12px; font-weight: 600;
+    font-family: var(--ds-font-mono); font-size: var(--fs-12, 12px); font-weight: var(--fw-600, 600);
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
   /* The checkbox is NOT part of the disclosure: clicking it grants or
@@ -572,8 +574,8 @@
   .ax-sec tr.is-granted td { background: var(--ds-primary-light); }
   .ax-chk { width: 34px; }
   .ax-chk input { width: 15px; height: 15px; accent-color: var(--ds-primary); }
-  .ax-name b { font-weight: 600; }
-  .ax-name .blk, .ax-name .desc { font-size: 11.5px; color: var(--ds-text-muted); }
+  .ax-name b { font-weight: var(--fw-600, 600); }
+  .ax-name .blk, .ax-name .desc { font-size: var(--fs-11-5, 11.5px); color: var(--ds-text-muted); }
   .ax-acc { text-align: right; white-space: nowrap; }
   /* The shared segmented control, one state it doesn't ship: an ungranted row
      has no tier to choose, so the pair is inert until the box is ticked. */
@@ -590,7 +592,7 @@
      `space-between`, so it still sits beside a short name instead of being
      flung to the far side of a wide card. */
   .ax-simrow { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
-  .ax-simrow label { display: block; font-size: 12.5px; font-weight: 700; margin-bottom: 5px; color: var(--ds-text-primary); }
+  .ax-simrow label { display: block; font-size: var(--fs-12-5, 12.5px); font-weight: var(--fw-700, 700); margin-bottom: 5px; color: var(--ds-text-primary); }
   .ax-simrow .fbar-select select { min-width: 320px; }
   /* The row's controls are ONE horizontal set with the person picker, so they
      take the picker's height (38px) rather than `.btn`'s own.
@@ -621,7 +623,7 @@
      shares the class name and gets its layout from `.fbar-chips`. */
   .ax-chip {
     display: inline-flex; align-items: center; gap: 6px;
-    font-size: 12px; font-weight: 700; padding: 3px 10px;
+    font-size: var(--fs-12, 12px); font-weight: var(--fw-700, 700); padding: 3px 10px;
     border-radius: var(--ds-radius-pill); border: 1px solid transparent;
   }
   .ax-chip::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
@@ -632,6 +634,7 @@
      ok-chip path with a raw id as its "name" — a green false positive in
      the one lens built for compliance questions. */
   .ax-chip.warn { background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-ink); border-color: var(--ds-accent-warn-line); }
+  :root[data-look="next"] :is(.ax-r, .ax-preview) .status-mark { font-size: var(--fs-12, 12px); font-weight: var(--fw-600, 600); }
   /* Row names that ARE somewhere: quiet in place, honest on hover. */
   .ax-name__link { color: inherit; text-decoration: none; }
   .ax-name__link:hover { color: var(--ds-primary); text-decoration: underline; text-underline-offset: 2px; }
@@ -649,16 +652,16 @@
     border-radius: 10px;
   }
   .ax-preview__head {
-    font-size: 11px; font-weight: 700; text-transform: uppercase;
-    letter-spacing: 0.4px; color: var(--ds-text-muted); margin-bottom: 8px;
+    font-size: var(--fs-11, 11px); font-weight: var(--fw-700, 700); text-transform: var(--tt-label, uppercase);
+    letter-spacing: var(--ls-label, 0.4px); color: var(--ds-text-muted); margin-bottom: 8px;
   }
   .ax-preview__band + .ax-preview__band { margin-top: 10px; }
-  .ax-preview__label { font-size: 12.5px; font-weight: 600; color: var(--ds-text-secondary); }
-  .ax-preview__n { font-weight: 700; color: var(--ds-text-muted); font-size: 11.5px; margin-left: 2px; }
+  .ax-preview__label { font-size: var(--fs-12-5, 12.5px); font-weight: var(--fw-600, 600); color: var(--ds-text-secondary); }
+  .ax-preview__n { font-weight: var(--fw-700, 700); color: var(--ds-text-muted); font-size: var(--fs-11-5, 11.5px); margin-left: 2px; }
   .ax-preview__rows { list-style: none; margin: 4px 0 0; padding: 0; }
   .ax-preview__row {
     display: flex; align-items: center; justify-content: space-between; gap: 10px;
-    padding: 5px 0; font-size: 13px; color: var(--ds-text-primary);
+    padding: 5px 0; font-size: var(--fs-13, 13px); color: var(--ds-text-primary);
     border-top: 1px solid var(--ds-border-light);
   }
   .ax-preview__row:first-child { border-top: 0; }
@@ -673,15 +676,15 @@
   .ax-preview__via {
     flex: 0 1 auto; min-width: 0;
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-    font-size: 12px; color: var(--ds-text-muted);
+    font-size: var(--fs-12, 12px); color: var(--ds-text-muted);
   }
-  .ax-preview__via code { font-size: 11.5px; }
+  .ax-preview__via code { font-size: var(--fs-11-5, 11.5px); }
   /* A band of things that are WRONG or MISSING reads as part of the same
      list, not as an alert box beside it — the whole point of folding the
      chips in here. Only the label earns weight. */
   .ax-preview__band--gap .ax-preview__label { color: var(--ds-text-primary); }
-  .ax-preview__more { padding: 5px 0 0; font-size: 12px; color: var(--ds-text-muted); }
-  .ax-selfnote { align-self: center; font-size: 12.5px; color: var(--ds-text-muted); }
+  .ax-preview__more { padding: 5px 0 0; font-size: var(--fs-12, 12px); color: var(--ds-text-muted); }
+  .ax-selfnote { align-self: center; font-size: var(--fs-12-5, 12.5px); color: var(--ds-text-muted); }
   .ax-selfnote[hidden] { display: none; }
 
   /* A labelled section per question, so the three kinds of line stop looking
@@ -689,22 +692,22 @@
   .ax-simsec { margin-top: 16px; }
   .ax-simsec:first-of-type { margin-top: 10px; }
   .ax-simsec__hd {
-    font-size: 11px; font-weight: 700; text-transform: uppercase;
-    letter-spacing: 0.4px; color: var(--ds-text-muted); margin-bottom: 2px;
+    font-size: var(--fs-11, 11px); font-weight: var(--fw-700, 700); text-transform: var(--tt-label, uppercase);
+    letter-spacing: var(--ls-label, 0.4px); color: var(--ds-text-muted); margin-bottom: 2px;
   }
   /* The standing note about delivery — true of everyone, so it closes the
      pane quietly instead of arriving as another finding. */
   .ax-simnote {
     margin: 16px 0 0; padding-top: 12px;
     border-top: 1px solid var(--ds-border-light);
-    font-size: 12.5px; line-height: 1.5; color: var(--ds-text-secondary);
+    font-size: var(--fs-12-5, 12.5px); line-height: 1.5; color: var(--ds-text-secondary);
   }
   .ax-simnote b { color: var(--ds-text-primary); }
   .ax-chain { margin: 6px 0 0; padding: 0; list-style: none; }
   .ax-chain li {
     position: relative; margin-left: 8px; padding: 9px 0 9px 18px;
     border-left: 2px solid var(--ds-border);
-    font-size: 13px; color: var(--ds-text-primary);
+    font-size: var(--fs-13, 13px); color: var(--ds-text-primary);
   }
   .ax-chain li::before {
     content: ''; position: absolute; left: -5px; top: 15px;
@@ -714,7 +717,7 @@
   .ax-chain li.stop::before { background: var(--ds-accent-danger-line); }
   .ax-chain li .muted { color: var(--ds-text-muted); }
 
-  .ax-empty { padding: 18px 4px; font-size: 13px; color: var(--ds-text-muted); }
+  .ax-empty { padding: 18px 4px; font-size: var(--fs-13, 13px); color: var(--ds-text-muted); }
 
   /* Confirmation, in the `.flash` vocabulary the rest of the app uses for the
      same job — this only adds the fixed positioner a floating message needs. */
@@ -738,17 +741,17 @@
     margin-bottom: 8px;
   }
   .ax-fam__nm {
-    font-size: 11px; font-weight: 700; letter-spacing: .12em;
-    text-transform: uppercase; color: var(--ds-text-primary);
+    font-size: var(--fs-11, 11px); font-weight: var(--fw-700, 700); letter-spacing: var(--ls-label, .12em);
+    text-transform: var(--tt-label, uppercase); color: var(--ds-text-primary);
   }
-  .ax-fam__sub { font-size: 12px; color: var(--ds-text-muted); }
+  .ax-fam__sub { font-size: var(--fs-12, 12px); color: var(--ds-text-muted); }
 
   /* What the row becomes in the granted person's Library. Right-aligned and
      quiet — it is a read-out, not a control — but present on every row, so
      the tier is always set beside the sentence it writes. */
   .ax-reads {
     text-align: right; white-space: nowrap;
-    font-size: 12px; color: var(--ds-text-primary);
+    font-size: var(--fs-12, 12px); color: var(--ds-text-primary);
   }
   .ax-reads__off { color: var(--ds-text-muted); }
   .ax-reads__q { color: var(--ds-text-muted); font-style: italic; }
@@ -776,8 +779,8 @@
   .ax-person + .ax-person { border-top: 1px solid var(--ds-border-light); border-radius: 0; }
   .ax-person:hover { background: var(--ds-surface-sunken); }
   .ax-person:focus-visible { outline: var(--ds-focus-outline); outline-offset: calc(var(--ds-focus-outline-offset) * -1); }
-  .ax-person__nm { font-size: 13.5px; font-weight: 600; color: var(--ds-text-primary); }
-  .ax-person__em { font-size: 12px; color: var(--ds-text-muted); }
+  .ax-person__nm { font-size: var(--fs-13-5, 13.5px); font-weight: var(--fw-600, 600); color: var(--ds-text-primary); }
+  .ax-person__em { font-size: var(--fs-12, 12px); color: var(--ds-text-muted); }
   .ax-onebar {
     display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
   }
@@ -804,12 +807,12 @@
   .ax-who[aria-expanded="true"] .ax-who__car { transform: rotate(90deg); }
   @media (prefers-reduced-motion: reduce) { .ax-who__car { transition: none; } }
   .ax-who__ico { display: inline-flex; color: var(--ds-text-muted); flex: 0 0 auto; }
-  .ax-who__n { font-weight: 600; font-size: 13px; color: var(--ds-text-primary); flex: 0 0 auto; }
+  .ax-who__n { font-weight: var(--fw-600, 600); font-size: var(--fs-13, 13px); color: var(--ds-text-primary); flex: 0 0 auto; }
   /* The group's own sentence. Muted and italic ONLY when it is the
      description — the generic fallback and the state lines are neither,
      because italics on boilerplate reads as emphasis on nothing. One line,
      clipped: the full text is the row's `title` and the group's own page. */
-  .ax-who__sub { min-width: 0; flex: 1 1 auto; font-size: 12.5px;
+  .ax-who__sub { min-width: 0; flex: 1 1 auto; font-size: var(--fs-12-5, 12.5px);
     color: var(--ds-text-muted); overflow: hidden; text-overflow: ellipsis;
     white-space: nowrap; }
   .ax-who__sub.is-own { font-style: italic; }
@@ -819,7 +822,7 @@
   /* The Admin group's elevation sentence — the only thing left of the
      Access section's subtitle, and the one case where it says something
      only this page can say. */
-  .ax-elev { margin: 10px 0 0; font-size: 12.5px; color: var(--ds-text-muted); }
+  .ax-elev { margin: 10px 0 0; font-size: var(--fs-12-5, 12.5px); color: var(--ds-text-muted); }
   .ax-elev[hidden] { display: none; }
 
   /* The tier key, on the column header beside the control it explains. */
@@ -835,11 +838,11 @@
      still reads as metadata. The `#ax-members` prefix is what beats the
      shared compact rule without editing a component every page uses. */
   #ax-members .data-table td,
-  #ax-members .data-table td a { font-size: 13px; }
+  #ax-members .data-table td a { font-size: var(--fs-13, 13px); }
   #ax-members .data-table td { padding-top: 9px; padding-bottom: 9px; }
-  .ax-mem__when { color: var(--ds-text-muted); font-size: 12px; white-space: nowrap; }
+  .ax-mem__when { color: var(--ds-text-muted); font-size: var(--fs-12, 12px); white-space: nowrap; }
   .ax-mem__act { text-align: right; white-space: nowrap; }
-  .ax-memcap { margin: 0 0 8px; font-size: 12px; color: var(--ds-text-muted); }
+  .ax-memcap { margin: 0 0 8px; font-size: var(--fs-12, 12px); color: var(--ds-text-muted); }
 
   /* A group's name in the By-resource list is the way to that group. It
      stays the row's own text colour at rest — a row of blue names would
@@ -901,23 +904,23 @@
   .ax-gs__hd:hover { background: var(--ds-surface-dim); }
   .ax-gs__hd:focus-visible { outline: var(--ds-focus-outline); outline-offset: -2px; }
   .ax-gs__car {
-    font-size: 13px; color: var(--ds-text-muted); width: 12px;
+    font-size: var(--fs-13, 13px); color: var(--ds-text-muted); width: 12px;
     transition: transform 120ms ease;
   }
   @media (prefers-reduced-motion: reduce) { .ax-gs__car { transition: none; } }
   .ax-gs[open] .ax-gs__car { transform: rotate(90deg); }
   .ax-gs__id { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; min-width: 0; }
-  .ax-gs__reach { font-size: 12px; color: var(--ds-text-muted); }
+  .ax-gs__reach { font-size: var(--fs-12, 12px); color: var(--ds-text-muted); }
 
   /* The three counts are what make a closed row worth reading. A family the
      group holds nothing of stays visible and says zero — an absent count and
      a zero count are different answers. */
   .ax-gs__counts { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; }
-  .ax-gs__cnt { font-size: 11px; color: var(--ds-text-muted); white-space: nowrap; }
-  .ax-gs__cnt b { font-weight: 600; color: var(--ds-text-muted); }
+  .ax-gs__cnt { font-size: var(--fs-11, 11px); color: var(--ds-text-muted); white-space: nowrap; }
+  .ax-gs__cnt b { font-weight: var(--fw-600, 600); color: var(--ds-text-muted); }
   .ax-gs__cnt.is-held b { color: var(--ds-text-primary); }
   .ax-gs__sim {
-    font-size: 12px; color: var(--ds-text-link); white-space: nowrap;
+    font-size: var(--fs-12, 12px); color: var(--ds-text-link); white-space: nowrap;
     text-decoration: none; background: none; border: 0; cursor: pointer; padding: 0;
   }
   .ax-gs__sim:hover { text-decoration: underline; }
@@ -949,54 +952,54 @@
     display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap;
     padding: 12px 4px 8px;
   }
-  .ax-bb__nm { font-weight: 600; font-size: 14px; min-width: 0; }
+  .ax-bb__nm { font-weight: var(--fw-600, 600); font-size: var(--fs-14, 14px); min-width: 0; }
   .ax-bb__sub {
-    display: block; font-weight: 400; font-size: 12px;
+    display: block; font-weight: var(--fw-400, 400); font-size: var(--fs-12, 12px);
     color: var(--ds-text-muted); margin-top: 2px;
   }
   .ax-bb__cnt {
-    margin-left: auto; font-size: 12px; color: var(--ds-text-muted); white-space: nowrap;
+    margin-left: auto; font-size: var(--fs-12, 12px); color: var(--ds-text-muted); white-space: nowrap;
   }
-  .ax-bb__cnt b { color: var(--ds-text-primary); font-weight: 600; }
+  .ax-bb__cnt b { color: var(--ds-text-primary); font-weight: var(--fw-600, 600); }
   .ax-bb__fam {
-    display: inline-block; margin-left: 8px; font-size: 11px;
-    color: var(--ds-text-muted); text-transform: uppercase; letter-spacing: .1em;
+    display: inline-block; margin-left: 8px; font-size: var(--fs-11, 11px);
+    color: var(--ds-text-muted); text-transform: var(--tt-label, uppercase); letter-spacing: var(--ls-label, .1em);
   }
   /* Authored, then handed to nobody. Marked, not hidden — it is the one
      state nobody goes looking for. */
-  .ax-bb__none { color: var(--ds-text-primary); font-weight: 600; }
+  .ax-bb__none { color: var(--ds-text-primary); font-weight: var(--fw-600, 600); }
   .ax-bb.is-nobody .ax-bb__hd { background: var(--ds-surface-dim); }
   .ax-nobody { border-top: 1px solid var(--ds-border); margin-top: 12px; }
   .ax-nobody > summary {
-    padding: 12px 4px; cursor: pointer; font-size: 13px;
+    padding: 12px 4px; cursor: pointer; font-size: var(--fs-13, 13px);
     color: var(--ds-text-muted); list-style: none;
     display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap;
   }
   .ax-nobody > summary::-webkit-details-marker { display: none; }
   .ax-nobody > summary:hover { background: var(--ds-surface-dim); }
-  .ax-nobody > summary b { color: var(--ds-text-primary); font-weight: 600; }
+  .ax-nobody > summary b { color: var(--ds-text-primary); font-weight: var(--fw-600, 600); }
   .ax-nobody__hint { color: var(--ds-text-muted); }
-  .ax-nobody__more { margin-left: auto; color: var(--ds-text-link); font-weight: 600; }
+  .ax-nobody__more { margin-left: auto; color: var(--ds-text-link); font-weight: var(--fw-600, 600); }
   /* It used to be HIDDEN when open, so the state stopped looking reversible
      the moment you entered it — there was nothing to click to get back. It
      says "Hide" now, so it stays. */
   /* Where a row came from. Not decoration: a grant an owner wrote from the
      Library and one an admin wrote here are the same row in the same table,
      and only this line says which hand made it. */
-  .ax-by-who { font-size: 11px; color: var(--ds-text-muted); }
+  .ax-by-who { font-size: var(--fs-11, 11px); color: var(--ds-text-muted); }
   /* Advanced — the per-resource matrix, kept and demoted. Quiet, and clearly
      a foot rather than a section: what is above it is the answer, this is
      the rest of the surface. */
   .ax-adv { margin-top: 16px; border-top: 1px solid var(--ds-border); }
   .ax-adv > summary {
     display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap;
-    padding: 12px 4px; cursor: pointer; list-style: none; font-size: 13px;
+    padding: 12px 4px; cursor: pointer; list-style: none; font-size: var(--fs-13, 13px);
   }
   .ax-adv > summary::-webkit-details-marker { display: none; }
   .ax-adv > summary:hover { background: var(--ds-surface-dim); }
-  .ax-adv > summary b { color: var(--ds-text-primary); font-weight: 600; }
+  .ax-adv > summary b { color: var(--ds-text-primary); font-weight: var(--fw-600, 600); }
   .ax-adv__what { color: var(--ds-text-muted); }
-  .ax-adv__more { margin-left: auto; color: var(--ds-text-link); font-weight: 600; }
+  .ax-adv__more { margin-left: auto; color: var(--ds-text-link); font-weight: var(--fw-600, 600); }
   .ax-adv[open] .ax-adv__more { visibility: hidden; }
   .ax-adv__body { padding-bottom: 8px; }
   /* ── Type scale, inside an open group ────────────────────────────────
@@ -1009,17 +1012,17 @@
   .ax-fam { margin-top: 22px; }
   .ax-fam__hd { align-items: baseline; padding-bottom: 6px; margin-bottom: 0; }
   .ax-fam__nm {
-    font-size: 11px; font-weight: 700; letter-spacing: .12em;
-    text-transform: uppercase; color: var(--ds-text-primary);
+    font-size: var(--fs-11, 11px); font-weight: var(--fw-700, 700); letter-spacing: var(--ls-label, .12em);
+    text-transform: var(--tt-label, uppercase); color: var(--ds-text-primary);
   }
-  .ax-fam__sub { font-size: 12px; color: var(--ds-text-muted); font-weight: 400; }
+  .ax-fam__sub { font-size: var(--fs-12, 12px); color: var(--ds-text-muted); font-weight: var(--fw-400, 400); }
   .ax-fam__n {
     margin-left: auto; font-family: var(--ds-font-mono, ui-monospace, monospace);
-    font-size: 11px; color: var(--ds-text-muted);
+    font-size: var(--fs-11, 11px); color: var(--ds-text-muted);
   }
 
   [data-theme] table.ax-rows thead th {
-    font-size: 12px; font-weight: 500;
+    font-size: var(--fs-12, 12px); font-weight: var(--fw-500, 500);
     color: var(--ds-text-muted);
     padding-bottom: 6px; white-space: nowrap;
   }
@@ -1041,21 +1044,21 @@
      label above it, which is the level it kept competing with. */
   .ax-rows .ax-tag {
     font-family: var(--ds-font-mono, ui-monospace, monospace);
-    font-size: 10.5px; font-weight: 400; letter-spacing: 0;
+    font-size: var(--fs-10-5, 10.5px); font-weight: var(--fw-400, 400); letter-spacing: 0;
     text-transform: none; color: var(--ds-text-muted);
     background: var(--ds-surface-dim); border: 1px solid var(--ds-border-light);
     padding: 1px 6px; border-radius: 3px; white-space: nowrap;
   }
   .ax-rows .ax-tag--own { color: var(--ds-text-link); border-color: var(--ds-text-link); }
 
-  .ax-rows .ax-name b { font-size: 13.5px; font-weight: 600; }
+  .ax-rows .ax-name b { font-size: var(--fs-13-5, 13.5px); font-weight: var(--fw-600, 600); }
   .ax-rows .ax-name .desc,
   .ax-rows .ax-name .blk,
-  .ax-rows .ax-by-who { display: block; font-weight: 400; }
-  .ax-rows .ax-name .desc { font-size: 12px; color: var(--ds-text-muted); margin-top: 1px; }
-  .ax-rows .ax-name .blk { display: inline; font-size: 12px; color: var(--ds-text-muted); }
-  .ax-rows .ax-by-who { font-size: 11px; color: var(--ds-text-muted); margin-top: 2px; }
-  .ax-rows .ax-reads { font-size: 12px; font-weight: 400; }
+  .ax-rows .ax-by-who { display: block; font-weight: var(--fw-400, 400); }
+  .ax-rows .ax-name .desc { font-size: var(--fs-12, 12px); color: var(--ds-text-muted); margin-top: 1px; }
+  .ax-rows .ax-name .blk { display: inline; font-size: var(--fs-12, 12px); color: var(--ds-text-muted); }
+  .ax-rows .ax-by-who { font-size: var(--fs-11, 11px); color: var(--ds-text-muted); margin-top: 2px; }
+  .ax-rows .ax-reads { font-size: var(--fs-12, 12px); font-weight: var(--fw-400, 400); }
 
   /* Oversight, not a second editor: revoke, and a way to where it is owned. */
   .ax-own { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
@@ -1069,7 +1072,7 @@
      reading. */
   .ax-revoke {
     display: inline-flex; align-items: center; gap: 5px;
-    font-size: 12px; padding: 4px 9px; border-radius: var(--ds-radius-btn, 4px);
+    font-size: var(--fs-12, 12px); padding: 4px 9px; border-radius: var(--ds-radius-btn, 4px);
     border: 1px solid transparent; background: none;
     color: var(--ds-text-muted); cursor: pointer;
   }
@@ -1084,7 +1087,7 @@
      them, so without this margin the button's right edge and the link's
      left edge touch at exactly 0px. */
   .ax-own__edit {
-    font-size: 11px; color: var(--ds-text-muted); white-space: nowrap;
+    font-size: var(--fs-11, 11px); color: var(--ds-text-muted); white-space: nowrap;
     margin-left: 10px;
   }
   .ax-own__edit:hover { color: var(--ds-text-link); }
@@ -1099,8 +1102,8 @@
   .ax-gs__body #ax-sec-access > summary .dsec-sub { display: none; }
   .ax-gs__body #ax-sec-access > summary h3,
   .ax-gs__body #ax-sec-people > summary h3 {
-    font-size: 11px; font-weight: 700; letter-spacing: .12em;
-    text-transform: uppercase; color: var(--ds-text-muted);
+    font-size: var(--fs-11, 11px); font-weight: var(--fw-700, 700); letter-spacing: var(--ls-label, .12em);
+    text-transform: var(--tt-label, uppercase); color: var(--ds-text-muted);
   }
   .ax-gs__body .dsec-head { padding: 6px 0; }
   .ax-gs__body .dsec-body { padding: 0; }
@@ -1116,8 +1119,8 @@
   }
   .ax-colhd {
     padding: 0 2px 6px;
-    font-size: 10px; font-weight: 600; letter-spacing: .11em;
-    text-transform: uppercase; color: var(--ds-text-muted);
+    font-size: var(--fs-10, 10px); font-weight: var(--fw-600, 600); letter-spacing: var(--ls-label, .11em);
+    text-transform: var(--tt-label, uppercase); color: var(--ds-text-muted);
     border-bottom: 1px solid var(--ds-border);
   }
   .ax-colhd__u { text-align: right; }
@@ -1133,17 +1136,17 @@
   .ax-r__kd { justify-self: start; }
   .ax-r__kd.is-own { --ds-kindtag: var(--ds-warn-ink, #96690A); }
 
-  .ax-r__nm { font-size: 13.5px; font-weight: 600; min-width: 0; }
+  .ax-r__nm { font-size: var(--fs-13-5, 13.5px); font-weight: var(--fw-600, 600); min-width: 0; }
   .ax-r__nm a { color: inherit; text-decoration: none; }
   .ax-r__nm a:hover { text-decoration: underline; }
-  .ax-r__blk { font-weight: 400; color: var(--ds-text-muted); }
+  .ax-r__blk { font-weight: var(--fw-400, 400); color: var(--ds-text-muted); }
   .ax-r__d {
-    display: block; font-size: 12px; font-weight: 400;
+    display: block; font-size: var(--fs-12, 12px); font-weight: var(--fw-400, 400);
     color: var(--ds-text-muted); margin-top: 1px;
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
   .ax-r__who {
-    display: block; font-size: 11px; font-weight: 400;
+    display: block; font-size: var(--fs-11, 11px); font-weight: var(--fw-400, 400);
     color: var(--ds-text-muted); margin-top: 2px;
   }
 
@@ -1151,10 +1154,10 @@
   .ax-ctl { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 
   /* Where the person meets it, then the words they read there. */
-  .ax-r__rd { text-align: right; font-size: 12px; color: var(--ds-text-primary); }
+  .ax-r__rd { text-align: right; font-size: var(--fs-12, 12px); color: var(--ds-text-primary); }
   .ax-r__rd b {
-    display: block; font-size: 9.5px; font-weight: 600; letter-spacing: .1em;
-    text-transform: uppercase; color: var(--ds-text-muted); margin-bottom: 1px;
+    display: block; font-size: var(--fs-9-5, 9.5px); font-weight: var(--fw-600, 600); letter-spacing: var(--ls-label, .1em);
+    text-transform: var(--tt-label, uppercase); color: var(--ds-text-muted); margin-bottom: 1px;
   }
   .ax-r__rd .ax-reads__q { color: var(--ds-text-muted); font-style: italic; }
 
@@ -1163,7 +1166,7 @@
     display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap;
     padding: 0 2px 4px; margin: 0; border: 0;
   }
-  .ax-fam__n { margin-left: auto; font-size: 11px; color: var(--ds-text-muted); }
+  .ax-fam__n { margin-left: auto; font-size: var(--fs-11, 11px); color: var(--ds-text-muted); }
 
   @media (max-width: 900px) {
     .ax-colhd, .ax-r { grid-template-columns: 4.5rem minmax(0, 1fr) 10rem; }
@@ -1177,7 +1180,7 @@
      place to read it. */
   .ax-kindcaveat {
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-    max-width: min(52ch, 100%); font-weight: 400;
+    max-width: min(52ch, 100%); font-weight: var(--fw-400, 400);
   }
   /* Reaches this group via Everyone. Present, because the page's question is
      what the group can use — but visibly not one of its own grants, because
@@ -1188,7 +1191,7 @@
      keeps the two lenses from drifting into separate implementations. */
   .ax-r[data-inherited] { background: color-mix(in srgb, var(--ds-text-primary) 3%, transparent); }
   .ax-inherit {
-    font-size: 12px; color: var(--ds-text-muted); text-decoration: none;
+    font-size: var(--fs-12, 12px); color: var(--ds-text-muted); text-decoration: none;
     white-space: nowrap;
   }
   .ax-inherit:hover { color: var(--ds-primary); text-decoration: underline; }
@@ -1199,9 +1202,9 @@
      tier. Quieter than the tier itself: the answer to "what is it" stays the
      first word, and "why can't I change it here" rides behind it instead of
      living only in a tooltip. */
-  .ax-managed__src { color: var(--text-secondary, #6b7280); font-weight: 400; }
+  .ax-managed__src { color: var(--text-secondary, #6b7280); font-weight: var(--fw-400, 400); }
   .ax-managed {
-    font-size: 12px; font-weight: 600; color: var(--ds-text-muted);
+    font-size: var(--fs-12, 12px); font-weight: var(--fw-600, 600); color: var(--ds-text-muted);
     white-space: nowrap; cursor: help;
   }
 
@@ -1209,11 +1212,11 @@
     display: inline-flex; align-items: baseline; gap: 8px;
     margin-top: 14px; padding: 10px 2px; text-align: left;
     background: none; border: 0; border-top: 1px dashed var(--ds-border);
-    color: var(--ds-text-link); font-size: 13px; font-weight: 600; cursor: pointer;
+    color: var(--ds-text-link); font-size: var(--fs-13, 13px); font-weight: var(--fw-600, 600); cursor: pointer;
   }
   .ax-add:hover { background: var(--ds-surface-dim); }
-  .ax-add__plus { font-size: 15px; line-height: 1; }
-  .ax-add__hint { color: var(--ds-text-muted); font-weight: 400; font-size: 12px; }
+  .ax-add__plus { font-size: var(--fs-15, 15px); line-height: 1; }
+  .ax-add__hint { color: var(--ds-text-muted); font-weight: var(--fw-400, 400); font-size: var(--fs-12, 12px); }
 
   /* ── The picker ──────────────────────────────────────────────────────
      Same overlay chrome as the group drawer; the rows are the same shape as
@@ -1223,7 +1226,7 @@
   .ax-picker__find { margin-bottom: 12px; }
   .ax-picker__find input {
     width: 100%; border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn, 4px);
-    padding: 7px 10px; font-size: 13px; background: var(--ds-surface); color: var(--ds-text-primary);
+    padding: 7px 10px; font-size: var(--fs-13, 13px); background: var(--ds-surface); color: var(--ds-text-primary);
   }
   .ax-picker__list { max-height: 58vh; overflow-y: auto; }
   .ax-picker__fam { margin-top: 14px; }
@@ -1235,23 +1238,41 @@
     padding: 8px 4px; background: none; border: 0;
     border-bottom: 1px solid var(--ds-border-light); cursor: pointer;
   }
+
+  .ax-caps { display: flex; align-items: center; gap: 12px; padding: 8px 12px; margin: 0 0 12px; border: 1px solid var(--ds-border-light); border-radius: var(--ds-radius-card, 10px); background: var(--ds-surface); }
+  .ax-caps__txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; font-size: 13px; }
+  .ax-caps__txt span { color: var(--ds-text-secondary); font-size: 12px; }
+  .ax-caps__tog { width: 36px; height: 20px; border-radius: 20px; border: 0; background: var(--ds-border); position: relative; cursor: pointer; flex: none; }
+  .ax-caps__tog::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: left .12s; }
+  .ax-caps__tog.is-on { background: var(--ds-success, #1d7a4b); }
+  .ax-caps__tog.is-on::after { left: 18px; }
+  .ax-caps__tog:focus-visible { outline: 2px solid var(--ds-primary); outline-offset: 2px; }
+  .ax-cap-panel { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 12px; margin: 0 0 14px; border: 1px solid var(--ds-primary); border-radius: var(--ds-radius-card, 10px); background: var(--ds-surface); font-size: 13px; }
+  .ax-cap-panel__lbl { font-weight: 600; margin-right: 4px; }
+  .ax-cap-panel__none { color: var(--ds-text-secondary); }
+  .ax-cap-panel__x { margin-left: auto; text-decoration: none; color: var(--ds-text-secondary); font-size: 18px; line-height: 1; }
+  .ax-cap-chip { font: inherit; font-size: 12px; padding: 3px 11px; border-radius: 99px; border: 1px solid var(--ds-border); background: var(--ds-surface); color: var(--ds-text-primary); cursor: pointer; }
+  .ax-cap-chip.is-on { background: var(--ds-state-selected-bg, #e6efff); border-color: var(--ds-primary); color: var(--ds-primary); font-weight: 600; }
+  .ax-cap-chip:focus-visible { outline: 2px solid var(--ds-primary); outline-offset: 2px; }
   .ax-pk-r:hover { background: var(--ds-surface-dim); }
+  .ax-pk-r .ax-r__kd { min-width: 0; max-width: 100%; }
+  .ax-pk-r .ax-r__kd > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .ax-pk-r__box {
     width: 16px; height: 16px; border: 1px solid var(--ds-border);
     border-radius: 3px; display: grid; place-items: center;
-    font-size: 11px; color: var(--ds-text-inverse, #fff); background: var(--ds-surface);
+    font-size: var(--fs-11, 11px); color: var(--ds-text-inverse, #fff); background: var(--ds-surface);
   }
   .ax-pk-r.is-on .ax-pk-r__box {
     background: var(--ds-primary); border-color: var(--ds-primary);
   }
-  .ax-pk-r__nm { font-size: 13px; font-weight: 600; min-width: 0; color: var(--ds-text-primary); }
+  .ax-pk-r__nm { font-size: var(--fs-13, 13px); font-weight: var(--fw-600, 600); min-width: 0; color: var(--ds-text-primary); }
   /* A row the group already reaches through Everyone: shown so the reader
      learns WHY it is not offered, never tickable. The box is drawn empty and
      dimmed rather than removed, so the row keeps the list's grid and the eye
      reads "not a choice here" instead of "a different kind of row". */
   .ax-pk-r--inherited { cursor: default; }
   .ax-pk-r--inherited:hover { background: none; }
-  .ax-pk-r--inherited .ax-pk-r__nm { color: var(--ds-text-secondary); font-weight: 500; }
+  .ax-pk-r--inherited .ax-pk-r__nm { color: var(--ds-text-secondary); font-weight: var(--fw-500, 500); }
   .ax-pk-r__box--off { border-style: dashed; background: var(--ds-surface-dim); }
 
   .ax-picker .ds-drawer__foot {
@@ -1259,9 +1280,9 @@
     padding: 12px 22px; border-top: 1px solid var(--ds-border);
   }
   .ax-simwho { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin: 2px 0 10px; }
-  .ax-simwho__name { font-size: 16px; font-weight: 650; color: var(--ds-text-primary); }
-  .ax-simwho__mail { font-size: 12px; color: var(--ds-text-muted); }
-  .ax-simwho__off { font-size: 11px; color: var(--ds-text-muted); border: 1px solid var(--ds-border);
+  .ax-simwho__name { font-size: var(--fs-16, 16px); font-weight: var(--fw-650, 650); color: var(--ds-text-primary); }
+  .ax-simwho__mail { font-size: var(--fs-12, 12px); color: var(--ds-text-muted); }
+  .ax-simwho__off { font-size: var(--fs-11, 11px); color: var(--ds-text-muted); border: 1px solid var(--ds-border);
     border-radius: var(--ds-radius-pill); padding: 1px 8px; }
   /* The drawer's filter stacks its categories INSTEAD of flying them out.
      `.fbar-cat__pop` is `position: fixed` and placed beside the menu, which
@@ -1277,7 +1298,7 @@
   .ax-picker__countwrap { position: relative; margin-right: auto; }
   /* Reads as the label it replaced until there is something to open — the
      footer should not grow a control that does nothing. */
-  .ax-picker__count { font: inherit; font-size: 12px; color: var(--ds-text-muted);
+  .ax-picker__count { font: inherit; font-size: var(--fs-12, 12px); color: var(--ds-text-muted);
     background: none; border: 0; padding: 2px 0; }
   .ax-picker__count:not(:disabled) { color: var(--ds-text-primary); cursor: pointer;
     text-decoration: underline; text-decoration-style: dotted; text-underline-offset: 3px; }
@@ -1292,20 +1313,20 @@
     border-radius: 12px; box-shadow: var(--ds-shadow-md); }
   .ax-picker__chosen[hidden] { display: none; }
   /* `.fbar-menu`'s own heading and row metrics. */
-  .ax-picker__chosen-hd { font-size: 11.5px; font-weight: 600; letter-spacing: .02em;
+  .ax-picker__chosen-hd { font-size: var(--fs-11-5, 11.5px); font-weight: var(--fw-600, 600); letter-spacing: .02em;
     color: var(--ds-text-muted); padding: 6px 10px 4px; }
   .ax-picker__chosen-r { display: flex; align-items: center; gap: 9px; padding: 7px 10px;
-    border-radius: 8px; font-size: 13.5px; color: var(--ds-text-primary); }
+    border-radius: 8px; font-size: var(--fs-13-5, 13.5px); color: var(--ds-text-primary); }
   .ax-picker__chosen-r:hover { background: color-mix(in srgb, var(--ds-text-primary) 5%, transparent); }
   .ax-picker__chosen-nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ax-picker__chosen-x { margin-left: auto; background: none; border: 0; cursor: pointer;
-    line-height: 1; font-size: 14px; color: var(--ds-text-muted); padding: 0 2px; border-radius: 7px; }
+    line-height: 1; font-size: var(--fs-14, 14px); color: var(--ds-text-muted); padding: 0 2px; border-radius: 7px; }
   .ax-picker__chosen-x:hover, .ax-picker__chosen-x:focus-visible { color: var(--ds-accent-danger-ink); }
   .ax-pk-r--g { grid-template-columns: 20px minmax(0, 1fr); }
   /* In By bundle the add sits inside the bundle's own section, so it is
      quieter than the group view's — it belongs to the rows above it rather
      than closing the whole list. */
-  .ax-add--bb { margin-top: 4px; border-top: 0; font-size: 12px; padding: 6px 2px; }
+  .ax-add--bb { margin-top: 4px; border-top: 0; font-size: var(--fs-12, 12px); padding: 6px 2px; }
   /* ── Quiet the open group ────────────────────────────────────────────
      It sat on a white card inside a grey page, so an opened group read as a
      different surface from the list it belongs to — and five horizontal
@@ -1368,36 +1389,36 @@
     border-bottom: 1px solid var(--ds-border);
   }
   .ax-gs[open] > .ax-gs__hd:hover { background: var(--ds-surface-dim); }
-  .ax-gs__id .ax-g__name { font-size: 15px; font-weight: 600; color: var(--ds-text-primary); }
-  .ax-gs__reach { font-size: 12px; color: var(--ds-text-secondary); }
+  .ax-gs__id .ax-g__name { font-size: var(--fs-15, 15px); font-weight: var(--fw-600, 600); color: var(--ds-text-primary); }
+  .ax-gs__reach { font-size: var(--fs-12, 12px); color: var(--ds-text-secondary); }
 
   /* Counts read as data: same order, same widths, lining numerals, label
      recessive and number solid — so five groups can be compared down the
      column instead of read one at a time. */
   .ax-gs__counts { gap: 14px; font-variant-numeric: tabular-nums; }
-  .ax-gs__cnt { font-size: 11px; color: var(--ds-text-muted); min-width: 5.5rem; text-align: right; }
-  .ax-gs__cnt b { font-size: 12px; font-weight: 600; color: var(--ds-text-secondary); margin-left: 3px; }
+  .ax-gs__cnt { font-size: var(--fs-11, 11px); color: var(--ds-text-muted); min-width: 5.5rem; text-align: right; }
+  .ax-gs__cnt b { font-size: var(--fs-12, 12px); font-weight: var(--fw-600, 600); color: var(--ds-text-secondary); margin-left: 3px; }
   .ax-gs__cnt.is-held b { color: var(--ds-text-primary); }
-  .ax-gs__sim { font-size: 12px; font-weight: 500; }
+  .ax-gs__sim { font-size: var(--fs-12, 12px); font-weight: var(--fw-500, 500); }
 
   /* ── 2. Everything under a group hangs off the group's name ── */
   .ax-gs__body { padding: 4px 0 18px 46px; }
   @media (max-width: 900px) { .ax-gs__body { padding-left: 16px; } }
 
   .ax-gs__body .ax-gh__facts,
-  .ax-gs__body .ax-idsub { font-size: 12px; color: var(--ds-text-muted); }
+  .ax-gs__body .ax-idsub { font-size: var(--fs-12, 12px); color: var(--ds-text-muted); }
 
   /* ── 3. Section: People / Access ── */
   .ax-gs__body #ax-sec-people > summary h3,
   .ax-gs__body #ax-sec-access > summary h3 {
-    font-size: 12.5px; font-weight: 600; letter-spacing: 0;
+    font-size: var(--fs-12-5, 12.5px); font-weight: var(--fw-600, 600); letter-spacing: 0;
     text-transform: none; color: var(--ds-text-primary);
   }
   .ax-gs__body .dsec-head {
     padding: 14px 0 6px; border-bottom: 1px solid var(--ds-border);
     align-items: baseline;
   }
-  .ax-gs__body .dsec-sum { font-size: 12px; color: var(--ds-text-secondary); }
+  .ax-gs__body .dsec-sum { font-size: var(--fs-12, 12px); color: var(--ds-text-secondary); }
 
   /* ── 4. The table ── */
   .ax-colhd, .ax-r {
@@ -1406,7 +1427,7 @@
   }
   .ax-colhd {
     padding: 10px 0 7px; border-bottom: 1px solid var(--ds-border);
-    font-size: 10.5px; font-weight: 600; letter-spacing: .07em;
+    font-size: var(--fs-10-5, 10.5px); font-weight: var(--fw-600, 600); letter-spacing: .07em;
     color: var(--ds-text-secondary);
   }
 
@@ -1422,13 +1443,13 @@
     border-bottom: 1px solid var(--ds-border-light);
   }
   .ax-fam__nm {
-    grid-column: 1; font-size: 10.5px; font-weight: 700; letter-spacing: .07em;
-    text-transform: uppercase; color: var(--ds-text-secondary); white-space: nowrap;
+    grid-column: 1; font-size: var(--fs-10-5, 10.5px); font-weight: var(--fw-700, 700); letter-spacing: var(--ls-label, .07em);
+    text-transform: var(--tt-label, uppercase); color: var(--ds-text-secondary); white-space: nowrap;
   }
-  .ax-fam__sub { grid-column: 2; font-size: 12px; color: var(--ds-text-muted); }
+  .ax-fam__sub { grid-column: 2; font-size: var(--fs-12, 12px); color: var(--ds-text-muted); }
   .ax-fam__n {
     grid-column: 4; margin: 0; text-align: right;
-    font-size: 11px; color: var(--ds-text-muted); font-variant-numeric: tabular-nums;
+    font-size: var(--fs-11, 11px); color: var(--ds-text-muted); font-variant-numeric: tabular-nums;
   }
 
   /* Row — one comfortable height, primary name solid, everything else
@@ -1436,10 +1457,10 @@
   .ax-r { padding: 11px 0; min-height: 56px; border-bottom: 1px solid var(--ds-border-light); }
   .ax-fam .ax-r:last-child { border-bottom: 1px solid var(--ds-border-light); }
   .ax-r:hover { background: var(--ds-surface-dim); }
-  .ax-r__nm { font-size: 14px; font-weight: 600; color: var(--ds-text-primary); line-height: 1.35; }
-  .ax-r__blk { font-weight: 400; color: var(--ds-text-muted); }
-  .ax-r__d { font-size: 12px; color: var(--ds-text-secondary); margin-top: 2px; line-height: 1.4; }
-  .ax-r__who { font-size: 11px; color: var(--ds-text-muted); margin-top: 3px; }
+  .ax-r__nm { font-size: var(--fs-14, 14px); font-weight: var(--fw-600, 600); color: var(--ds-text-primary); line-height: 1.35; }
+  .ax-r__blk { font-weight: var(--fw-400, 400); color: var(--ds-text-muted); }
+  .ax-r__d { font-size: var(--fs-12, 12px); color: var(--ds-text-secondary); margin-top: 2px; line-height: 1.4; }
+  .ax-r__who { font-size: var(--fs-11, 11px); color: var(--ds-text-muted); margin-top: 3px; }
 
   /* ── Kind: the platform's tag, not this page's ────────────────────────
      Colour, glyph, corner and fill all moved to `.ds-kindtag` in
@@ -1451,19 +1472,19 @@
 
   /* Reads — a quiet label over a solid value, right-aligned so the column
      has an edge to scan down. */
-  .ax-r__rd { font-size: 13px; font-weight: 500; color: var(--ds-text-primary); line-height: 1.35; }
+  .ax-r__rd { font-size: var(--fs-13, 13px); font-weight: var(--fw-500, 500); color: var(--ds-text-primary); line-height: 1.35; }
   .ax-r__rd b {
-    display: block; font-size: 11px; font-weight: 400; letter-spacing: 0;
+    display: block; font-size: var(--fs-11, 11px); font-weight: var(--fw-400, 400); letter-spacing: 0;
     text-transform: none; color: var(--ds-text-muted); margin-bottom: 1px;
   }
-  .ax-r__rd .ax-reads__q { color: var(--ds-text-muted); font-weight: 400; font-style: italic; }
+  .ax-r__rd .ax-reads__q { color: var(--ds-text-muted); font-weight: var(--fw-400, 400); font-style: italic; }
 
   /* Controls stay findable without pulling the eye down the column.
      (The revoke's colour is set once, above; restating it here is what
      used to make it grey again at every width.) */
-  .ax-revoke { font-size: 12px; }
-  .ax-own__edit { font-size: 11px; }
-  .ax-add { margin-top: 10px; padding: 11px 0; font-size: 13px; }
+  .ax-revoke { font-size: var(--fs-12, 12px); }
+  .ax-own__edit { font-size: var(--fs-11, 11px); }
+  .ax-add { margin-top: 10px; padding: 11px 0; font-size: var(--fs-13, 13px); }
   .ax-add__hint { color: var(--ds-text-muted); }
   /* ── Scanning fixes ───────────────────────────────────────────────────
      Three things were breaking the horizontal read: the category blurb
@@ -1489,8 +1510,8 @@
 
   /* Chrome recedes, structure advances: the column header is the quietest
      thing in the table, the category label the loudest small thing. */
-  .ax-colhd { color: var(--ds-text-muted); font-weight: 600; }
-  .ax-fam__nm { font-size: 11px; color: var(--ds-text-primary); }
+  .ax-colhd { color: var(--ds-text-muted); font-weight: var(--fw-600, 600); }
+  .ax-fam__nm { font-size: var(--fs-11, 11px); color: var(--ds-text-primary); }
   .ax-fam__hd { background: var(--ds-surface-sunken); padding: 8px 8px 8px 0; }
 
   @media (max-width: 1100px) {
@@ -1523,22 +1544,22 @@
      rules are spent only where two different KINDS of thing meet. ── */
 
   /* ── Page header: the description is orientation, not content ── */
-  .apg-sec-desc, .page-hero__sub, .ds-page__lede { font-size: 13.5px; }
+  .apg-sec-desc, .page-hero__sub, .ds-page__lede { font-size: var(--fs-13-5, 13.5px); }
 
   /* ── Toolbar: New group is a secondary action, not a full-width panel ── */
   .ax-onebar .ax-gnew {
     width: auto; flex: 0 0 auto; margin: 0; padding: 7px 12px;
     border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn, 4px);
     background: var(--ds-surface); color: var(--ds-text-secondary);
-    font-size: 13px; font-weight: 500;
+    font-size: var(--fs-13, 13px); font-weight: var(--fw-500, 500);
   }
   .ax-onebar .ax-gnew:hover { border-color: var(--ds-text-muted); color: var(--ds-text-primary); }
-  .ax-onebar .ax-gnew__plus { font-size: 14px; margin-right: 2px; }
+  .ax-onebar .ax-gnew__plus { font-size: var(--fs-14, 14px); margin-right: 2px; }
 
   /* ── Group row: name, identity, breakdown. Three things, not seven ── */
   .ax-gs__hd { padding: 10px 12px 10px 6px; gap: 12px; }
   .ax-gs__id { gap: 8px; }
-  .ax-gs__reach { font-size: 12px; color: var(--ds-text-muted); }
+  .ax-gs__reach { font-size: var(--fs-12, 12px); color: var(--ds-text-muted); }
   .ax-gs__counts { gap: 18px; }
   .ax-gs__cnt { min-width: 4.75rem; }
 
@@ -1548,24 +1569,24 @@
      quietest line on the page — there for the created date and the upstream
      address, not to be read on the way past. */
   .ax-gs__body .ax-gh { padding: 8px 0 2px; }
-  .ax-gs__body .ax-gh__facts { font-size: 11.5px; color: var(--ds-text-muted); line-height: 1.5; }
+  .ax-gs__body .ax-gh__facts { font-size: var(--fs-11-5, 11.5px); color: var(--ds-text-muted); line-height: 1.5; }
   /* A group that reaches nobody is worth flagging — it keeps the warn ink,
      and loses the bold, so it informs from the corner of the eye instead of
      competing with the group's own name a line above it. */
-  .ax-gs__body .ax-gh__facts .warn { font-weight: 500; }
+  .ax-gs__body .ax-gh__facts .warn { font-weight: var(--fw-500, 500); }
 
   /* People / Access: weight and space, no rules. Two rules plus the column
      header's put three lines inside ninety pixels, which is what made the
      top of an open group feel like a stack of bars. */
   .ax-gs__body .dsec-head { padding: 16px 0 4px; border-bottom: 0; }
   .ax-gs__body #ax-sec-people > summary h3,
-  .ax-gs__body #ax-sec-access > summary h3 { font-size: 12.5px; font-weight: 700; }
+  .ax-gs__body #ax-sec-access > summary h3 { font-size: var(--fs-12-5, 12.5px); font-weight: var(--fw-700, 700); }
   .ax-gs__body #ax-sec-people { margin-bottom: 2px; }
 
   /* ── The table ── */
   .ax-colhd {
     padding: 6px 8px 6px 0; border-bottom: 1px solid var(--ds-border);
-    font-size: 10px; letter-spacing: .06em; color: var(--ds-text-muted); font-weight: 600;
+    font-size: var(--fs-10, 10px); letter-spacing: .06em; color: var(--ds-text-muted); font-weight: var(--fw-600, 600);
   }
 
   /* Category band: the tint IS the separator, so it carries no border. The
@@ -1579,17 +1600,17 @@
     padding: 7px 12px; border-bottom: 1px solid var(--ds-border-light);
     background: var(--ds-surface-dim);
   }
-  .ax-fam__nm { font-size: 11px; font-weight: 700; letter-spacing: .06em; }
-  .ax-fam__sub { font-size: 11.5px; color: var(--ds-text-muted); }
-  .ax-fam__n { font-size: 10.5px; }
+  .ax-fam__nm { font-size: var(--fs-11, 11px); font-weight: var(--fw-700, 700); letter-spacing: .06em; }
+  .ax-fam__sub { font-size: var(--fs-11-5, 11.5px); color: var(--ds-text-muted); }
+  .ax-fam__n { font-size: var(--fs-10-5, 10.5px); }
 
   /* Row: exactly two lines, every time. Height stopped depending on whether
      a description or a provenance happened to exist. */
   .ax-r { padding: 9px 8px 9px 0; min-height: 0; align-items: start; }
   .ax-r__kd { margin-top: 1px; }        /* aligns to the name's cap-height, not the row's middle */
-  .ax-r__nm { font-size: 13.5px; line-height: 1.45; }
+  .ax-r__nm { font-size: var(--fs-13-5, 13.5px); line-height: 1.45; }
   .ax-r__d {
-    font-size: 12px; color: var(--ds-text-muted); margin-top: 1px; line-height: 1.45;
+    font-size: var(--fs-12, 12px); color: var(--ds-text-muted); margin-top: 1px; line-height: 1.45;
     min-height: 1.45em;                  /* a row with no description keeps the rhythm */
   }
   /* Visible enough to read as a separator: at --ds-text-disabled it
@@ -1603,13 +1624,13 @@
 
   /* Reads: the value is the content; the label repeats the column header on
      every row, so it drops to the quietest step rather than disappearing. */
-  .ax-r__rd { font-size: 13px; font-weight: 600; line-height: 1.45; }
-  .ax-r__rd b { font-size: 10px; color: var(--ds-text-muted); font-weight: 400; margin-bottom: 0; }
+  .ax-r__rd { font-size: var(--fs-13, 13px); font-weight: var(--fw-600, 600); line-height: 1.45; }
+  .ax-r__rd b { font-size: var(--fs-10, 10px); color: var(--ds-text-muted); font-weight: var(--fw-400, 400); margin-bottom: 0; }
 
   /* Controls: findable, not loud. */
   .ax-r__ctl { padding-top: 1px; }
-  .sw b, .fbar-seg.ax-tier .fbar-seg__btn { font-size: 12px; padding: 3px 10px; }
-  .ax-revoke { font-size: 12px; }
+  .sw b, .fbar-seg.ax-tier .fbar-seg__btn { font-size: var(--fs-12, 12px); padding: 3px 10px; }
+  .ax-revoke { font-size: var(--fs-12, 12px); }
 
   .ax-add { margin-top: 12px; padding: 10px 0; }
   /* ══ Measure ═══════════════════════════════════════════════════════════
@@ -1640,18 +1661,18 @@
      search found for that query. */
   .ax-invite {
     display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
-    padding: 10px 2px; font-size: 13px; color: var(--ds-text-secondary);
+    padding: 10px 2px; font-size: var(--fs-13, 13px); color: var(--ds-text-secondary);
   }
-  .ax-invite__msg b { color: var(--ds-text-primary); font-weight: 600; }
+  .ax-invite__msg b { color: var(--ds-text-primary); font-weight: var(--fw-600, 600); }
   .ax-invite__form { display: flex; align-items: center; gap: 6px; }
   .ax-invite__mail {
     border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn, 4px);
-    padding: 5px 9px; font-size: 13px; min-width: 15rem;
+    padding: 5px 9px; font-size: var(--fs-13, 13px); min-width: 15rem;
     background: var(--ds-surface); color: var(--ds-text-primary);
   }
   .ax-invite__mail:focus { outline: var(--ds-focus-outline); outline-offset: 1px; }
-  .ax-invite__note { flex-basis: 100%; font-size: 11.5px; color: var(--ds-text-muted); }
-  .ax-invite .btn { font-size: 12.5px; padding: 5px 12px; }
+  .ax-invite__note { flex-basis: 100%; font-size: var(--fs-11-5, 11.5px); color: var(--ds-text-muted); }
+  .ax-invite .btn { font-size: var(--fs-12-5, 12.5px); padding: 5px 12px; }
   /* ══ The expanded group ════════════════════════════════════════════════
      Both sections are closed on arrival now, so what an open group shows
      first is two summary lines — People and Access, each stating its count.
@@ -1679,7 +1700,7 @@
   /* The identity line is the group restated — created date, description,
      upstream address. It belongs at the top and it belongs quiet. */
   .ax-gs__body .ax-gh { padding: 10px 0 4px; }
-  .ax-gs__body .ax-gh__facts { font-size: 11.5px; }
+  .ax-gs__body .ax-gh__facts { font-size: var(--fs-11-5, 11.5px); }
 
   /* Section rows: a closed section is a LINE, and both start closed, so the
      two of them are what an open group is. Give them a real row height, a
@@ -1688,9 +1709,9 @@
   .ax-gs__body .dsec > summary:hover { background: var(--ds-surface-dim); }
   .ax-gs__body .dsec-head { padding: 9px 8px 9px 2px; gap: 10px; }
   .ax-gs__body #ax-sec-people > summary h3,
-  .ax-gs__body #ax-sec-access > summary h3 { font-size: 13px; font-weight: 600; }
+  .ax-gs__body #ax-sec-access > summary h3 { font-size: var(--fs-13, 13px); font-weight: var(--fw-600, 600); }
   .ax-gs__body .dsec-sum {
-    margin-left: auto; font-size: 12px; color: var(--ds-text-muted);
+    margin-left: auto; font-size: var(--fs-12, 12px); color: var(--ds-text-muted);
     font-variant-numeric: tabular-nums;
   }
   .ax-gs__body .dsec-chev { opacity: .45; transition: transform 120ms ease; }
@@ -1717,20 +1738,24 @@
   /* A bundle's row: the kind chip takes the avatar's slot, and its family
      takes the counts' slot. Same geometry, different subject. */
   .ax-gs--bb > .ax-gs__hd .ax-r__kd { flex: none; }
-  .ax-gs--bb .ax-gs__cnt { min-width: 0; text-transform: uppercase; letter-spacing: .07em; font-size: 10px; }
+  .ax-gs--bb .ax-gs__cnt { min-width: 0; text-transform: var(--tt-label, uppercase); letter-spacing: var(--ls-label, .07em); font-size: var(--fs-10, 10px); }
   /* Granted to nobody is a state worth seeing from the closed row, so it is
      said in the row's own meta rather than needing the row opened. */
   .ax-gs--bb.is-nobody .ax-gs__reach { color: var(--ds-accent-warn-ink, #92590a); }
   .ax-gs__wait {
-    flex: none; font-size: 11.5px; font-weight: 600; white-space: nowrap;
+    flex: none; font-size: var(--fs-11-5, 11.5px); font-weight: var(--fw-600, 600); white-space: nowrap;
     padding: 1px 8px; border-radius: var(--ds-radius-pill);
     background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-ink);
+  }
+  :root[data-look="next"] .ax-gs__wait {
+    display: inline-flex; font-size: var(--fs-12, 12px); font-weight: inherit;
+    padding: 0; border-radius: 0; background: none; color: inherit;
   }
   .ax-nobody .ax-gs__wait { margin: 0 6px; }
   button.ax-gs__wait { border: 0; font-family: inherit; line-height: inherit; cursor: pointer; }
   button.ax-gs__wait:hover { filter: brightness(.96); text-decoration: underline; }
   button.ax-gs__wait:focus-visible { outline: 2px solid var(--ds-primary); outline-offset: 2px; }
-  .ax-chip--inline { font-size: 11px; padding: 1px 8px; vertical-align: 1px; }
+  .ax-chip--inline { font-size: var(--fs-11, 11px); padding: 1px 8px; vertical-align: 1px; }
 
   /* A bundle's rows name AUDIENCES, so the kind column has nothing to put in
      it — the kind belongs to the bundle, and is in its row above. */
@@ -1751,7 +1776,7 @@
   }
   .ax-gs--bb .ax-r__d { margin-top: 0; }
   .ax-bb__lede {
-    margin: 8px 0 2px; font-size: 12.5px; color: var(--ds-text-secondary);
+    margin: 8px 0 2px; font-size: var(--fs-12-5, 12.5px); color: var(--ds-text-secondary);
     max-width: 68ch; line-height: 1.5;
   }
 
@@ -1778,8 +1803,8 @@
   [data-theme] .ax-colhd {
     background: var(--ds-surface-dim);
     color: var(--ds-text-muted);
-    font-size: 11px; font-weight: 700; letter-spacing: .06em;
-    text-transform: uppercase;
+    font-size: var(--fs-11, 11px); font-weight: var(--fw-700, 700); letter-spacing: var(--ls-label, .06em);
+    text-transform: var(--tt-label, uppercase);
     padding: 7px 10px 7px 8px; border-bottom: 0;
   }
 
@@ -1792,7 +1817,7 @@
     padding-left: 10px; margin-top: 2px;
   }
   .ax-fam:first-of-type .ax-fam__hd { margin-top: 0; }
-  .ax-fam__n { color: var(--ds-text-secondary); font-weight: 600; }
+  .ax-fam__n { color: var(--ds-text-secondary); font-weight: var(--fw-600, 600); }
 
   /* Rows sit inside the band's indent, so a row visibly belongs to the
      category above it rather than to the table at large. */
@@ -1876,13 +1901,13 @@
      against it the two read as one list with a heading dropped into the
      middle. The gap says "different kind of thing" before any word does. */
   /* The band counts its own run, the way the family bands do. */
-  .ax-glist__n { margin-left: 8px; font-weight: 700; color: var(--ds-text-secondary); }
+  .ax-glist__n { margin-left: 8px; font-weight: var(--fw-700, 700); color: var(--ds-text-secondary); }
   .ax-glist__label {
     margin-top: 18px;
     padding: 7px 12px; background: var(--ds-surface-dim);
     border-bottom: 1px solid var(--ds-border-light);
-    font-size: 11px; font-weight: 700; letter-spacing: .06em;
-    text-transform: uppercase; color: var(--ds-text-muted);
+    font-size: var(--fs-11, 11px); font-weight: var(--fw-700, 700); letter-spacing: var(--ls-label, .06em);
+    text-transform: var(--tt-label, uppercase); color: var(--ds-text-muted);
   }
 
   /* Level 1 — the group's own body. Indent replaces the connective rule:
@@ -1965,7 +1990,7 @@
   .ax-gs--bb > .ax-gs__hd > .ax-gs__counts { margin-top: 3px; }
   .ax-gs__line { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
   .ax-gs__desc {
-    display: block; margin-top: 1px; font-size: 12px; color: var(--ds-text-muted);
+    display: block; margin-top: 1px; font-size: var(--fs-12, 12px); color: var(--ds-text-muted);
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 62ch;
   }
   /* ══ Add is a row, not a button above the table ════════════════════════
@@ -2004,13 +2029,13 @@
     justify-self: start;
     width: 18px; height: 18px; line-height: 17px; text-align: center;
     border: 1px dashed var(--ds-border); border-radius: 3px;
-    color: var(--ds-text-link); font-size: 13px;
+    color: var(--ds-text-link); font-size: var(--fs-13, 13px);
   }
   .ax-add:hover .ax-add__plus { border-color: var(--ds-text-link); border-style: solid; }
   .ax-add__body { min-width: 0; display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
-  .ax-add__label { font-size: 13.5px; font-weight: 600; color: var(--ds-text-link); }
+  .ax-add__label { font-size: var(--fs-13-5, 13.5px); font-weight: var(--fw-600, 600); color: var(--ds-text-link); }
   .ax-add__hint {
-    font-size: 12px; color: var(--ds-text-muted); font-weight: 400;
+    font-size: var(--fs-12, 12px); color: var(--ds-text-muted); font-weight: var(--fw-400, 400);
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
   /* The add row rides the SAME grid definition as its neighbours, at every
@@ -2051,11 +2076,11 @@
     flex: none; width: 22px; height: 22px; line-height: 20px; text-align: center;
     margin-left: 22px;                 /* clears the caret column */
     border: 1px dashed var(--ds-border); border-radius: 50%;
-    color: var(--ds-text-link); font-size: 14px;
+    color: var(--ds-text-link); font-size: var(--fs-14, 14px);
   }
   .ax-newrow:hover .ax-newrow__plus { border-style: solid; border-color: var(--ds-text-link); }
-  .ax-newrow__label { font-size: 14px; font-weight: 600; color: var(--ds-text-link); }
-  .ax-newrow__hint { font-size: 12px; color: var(--ds-text-muted); }
+  .ax-newrow__label { font-size: var(--fs-14, 14px); font-weight: var(--fw-600, 600); color: var(--ds-text-link); }
+  .ax-newrow__hint { font-size: var(--fs-12, 12px); color: var(--ds-text-muted); }
 
   /* ── A kind's run inside a family ─────────────────────────────────────
      The family band is filled and repeats per family; a kind repeats inside
@@ -2064,10 +2089,10 @@
   .ax-kindrun {
     display: flex; align-items: baseline; gap: 8px;
     padding: 10px 12px 4px 34px;
-    font-size: 10.5px; font-weight: 700; letter-spacing: .07em;
-    text-transform: uppercase; color: var(--ds-text-muted);
+    font-size: var(--fs-10-5, 10.5px); font-weight: var(--fw-700, 700); letter-spacing: var(--ls-label, .07em);
+    text-transform: var(--tt-label, uppercase); color: var(--ds-text-muted);
   }
-  .ax-kindrun__c { font-family: var(--ds-font-mono); font-size: 10px; font-weight: 400; }
+  .ax-kindrun__c { font-family: var(--ds-font-mono); font-size: var(--fs-10, 10px); font-weight: var(--fw-400, 400); }
   .ax-fam .ax-kindrun:first-child { padding-top: 6px; }
   /* The action leads the table, so it carries the table's top edge rather
      than a divider between itself and the header below it. */
@@ -2092,7 +2117,7 @@
   .ax-gs__body .ax-gh:empty,
   .ax-gs__body .ax-gh__facts:empty { display: none; }
   .ax-gs__body .ax-gh { padding: 0; }
-  .ax-gs__body .ax-idsub:not([hidden]) { display: block; padding: 8px 0 2px; font-size: 11.5px; }
+  .ax-gs__body .ax-idsub:not([hidden]) { display: block; padding: 8px 0 2px; font-size: var(--fs-11-5, 11.5px); }
   /* The row header is a FLEX row, not a three-column grid. It holds five
      children — caret, avatar, identity, counts, kebab — and a grid of three
      columns silently wrapped the last two onto a second row as soon as a
@@ -2119,7 +2144,7 @@
      was two clicks away inside a collapsed section, with nothing on the row
      to explain it. */
   .ax-gs__why {
-    font-size: 11.5px; color: var(--ds-text-link);
+    font-size: var(--fs-11-5, 11.5px); color: var(--ds-text-link);
     background: var(--ds-primary-light); border-radius: var(--ds-radius-btn);
     padding: 1px 7px; white-space: nowrap;
   }
@@ -2197,9 +2222,9 @@
   .ax-picker__chips { margin: 0 0 10px; }
   .fbar-chips__clear {
     background: none; border: 0; padding: 0 4px; cursor: pointer;
-    font: inherit; font-size: 12.5px; font-weight: 600; color: var(--ds-text-link);
+    font: inherit; font-size: var(--fs-12-5, 12.5px); font-weight: var(--fw-600, 600); color: var(--ds-text-link);
   }
-  .fbar-chip__val { font-weight: 600; }
+  .fbar-chip__val { font-weight: var(--fw-600, 600); }
   /* The chip row, the Library's way round: what is showing, the filters
      doing the showing, then the way out. */
   .ax-chiprow {
@@ -2207,7 +2232,7 @@
     margin: 10px 0 0;
   }
   .ax-chiprow[hidden] { display: none; }
-  .ax-chiprow__n { font-size: 13px; color: var(--ds-text-muted); font-variant-numeric: tabular-nums; }
+  .ax-chiprow__n { font-size: var(--fs-13, 13px); color: var(--ds-text-muted); font-variant-numeric: tabular-nums; }
   .ax-chiprow .fbar-chips { margin: 0; }
   /* ── Toolbar: the Library's, part for part ────────────────────────────
      `.fbar` owns the row; this page adds only where its content differs.
@@ -2223,7 +2248,7 @@
     display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px;
     min-height: 22px; margin-top: 10px;
   }
-  .ax-count { font-size: 12.5px; color: var(--ds-text-muted); font-variant-numeric: tabular-nums; }
+  .ax-count { font-size: var(--fs-12-5, 12.5px); color: var(--ds-text-muted); font-variant-numeric: tabular-nums; }
   .ax-browse__state .fbar-chips { margin: 0; }
   .ax-browse__state .fbar-chips[hidden] { display: none; }
   /* The band is `.fbar-groupband` now — the component brings its own fill and
@@ -2240,7 +2265,7 @@
   }
   .ax-fam__hd .fbar-grouptoggle { padding: 8px 12px; cursor: default; }
   .ax-fam__hd .fbar-grouptoggle:hover { background: none; }
-  .ax-fam__hd .fbar-group__title { font-size: 13px; font-weight: 600; }
+  .ax-fam__hd .fbar-group__title { font-size: var(--fs-13, 13px); font-weight: var(--fw-600, 600); }
   /* The kind run is the shared group header, so its type comes from
      `.fbar-group__title` (13.5px/600, sentence case) — not from the
      uppercase, letter-spaced treatment this page had invented, which made a
@@ -2250,7 +2275,7 @@
     text-transform: none; letter-spacing: normal; font-size: inherit;
     color: var(--ds-text-primary);
   }
-  .ax-kindrun .fbar-group__title { font-weight: 600; }
+  .ax-kindrun .fbar-group__title { font-weight: var(--fw-600, 600); }
   .ax-kindrun[aria-expanded="false"] .fbar-group__caret { transform: rotate(-90deg); }
 
   /* No primary in the bar: creation is the list's first row. */
@@ -2271,7 +2296,7 @@
      with a ceiling so it never runs the full width of a wide screen. */
   .ax-onebar .fbar__search { flex: 1 1 auto; max-width: 30rem; }
   .ax-onebar .fbar__search input {
-    height: 32px; font-size: 13px; padding: 0 10px 0 30px;
+    height: 32px; font-size: var(--fs-13, 13px); padding: 0 10px 0 30px;
     background: color-mix(in srgb, var(--ds-text-primary) 4%, transparent);
     border-color: transparent;
   }
@@ -2282,10 +2307,10 @@
   /* Band and column header to the Library's measurements: a 41px band, and a
      header that is filled, 10.5px/700, on the same 16px gutter as its rows. */
   .ax-fam__hd .fbar-grouptoggle { padding: 10px 16px; }
-  .ax-fam__hd .fbar-group__title { font-size: 13.5px; }
+  .ax-fam__hd .fbar-group__title { font-size: var(--fs-13-5, 13.5px); }
   [data-theme] .ax-table .ax-colhd {
     background: var(--ds-surface-dim);
-    font-size: 10.5px; font-weight: 700; letter-spacing: .07em;
+    font-size: var(--fs-10-5, 10.5px); font-weight: var(--fw-700, 700); letter-spacing: .07em;
     color: var(--ds-text-muted);
     padding: 12px 16px;
   }
@@ -2335,13 +2360,13 @@
     background: var(--ds-surface);
     border: 1px solid color-mix(in srgb, var(--ds-primary) 45%, var(--ds-surface));
     border-radius: 50%;
-    color: var(--ds-text-link); font-size: 14px; font-weight: 600;
+    color: var(--ds-text-link); font-size: var(--fs-14, 14px); font-weight: var(--fw-600, 600);
   }
   .ax-add:hover .ax-add__plus, .ax-newrow:hover .ax-newrow__plus {
     border-style: solid; border-color: var(--ds-primary);
   }
-  .ax-add__label, .ax-newrow__label { font-size: 13.5px; font-weight: 600; color: var(--ds-text-link); }
-  .ax-add__hint, .ax-newrow__hint { font-size: 12px; font-weight: 400; color: var(--ds-text-muted); }
+  .ax-add__label, .ax-newrow__label { font-size: var(--fs-13-5, 13.5px); font-weight: var(--fw-600, 600); color: var(--ds-text-link); }
+  .ax-add__hint, .ax-newrow__hint { font-size: var(--fs-12, 12px); font-weight: var(--fw-400, 400); color: var(--ds-text-muted); }
 
   /* ── Which level wears the band ──────────────────────────────────────
      A kind — Data packages, Plugins, Skills — is the level that FOLDS, and
@@ -2377,8 +2402,8 @@
   .ax-kindrun[data-kind="skill"]   { --kind: var(--ds-kind-skill); }
   .ax-kindrun[data-kind="agent"]   { --kind: var(--ds-kind-agent); }
   .ax-kindrun .fbar-group__caret { width: 16px; height: 16px; }
-  .ax-kindrun .fbar-group__title { font-size: 13.5px; font-weight: 600; color: var(--ds-text-primary); }
-  .ax-kindrun .fbar-group__n { font-size: 12.5px; color: var(--ds-text-muted); }
+  .ax-kindrun .fbar-group__title { font-size: var(--fs-13-5, 13.5px); font-weight: var(--fw-600, 600); color: var(--ds-text-primary); }
+  .ax-kindrun .fbar-group__n { font-size: var(--fs-12-5, 12.5px); color: var(--ds-text-muted); }
 
   /* The family band and the GROUPS / SYSTEM band label the same kind of
      thing — a run of rows — and were drawn as two different components:
@@ -2397,10 +2422,10 @@
   }
   .ax-fam__hd .fbar-grouptoggle { padding: 7px 12px; gap: 8px; }
   .ax-fam__hd .fbar-group__title {
-    font-size: 11px; font-weight: 700; letter-spacing: .06em;
-    text-transform: uppercase; color: var(--ds-text-muted);
+    font-size: var(--fs-11, 11px); font-weight: var(--fw-700, 700); letter-spacing: var(--ls-label, .06em);
+    text-transform: var(--tt-label, uppercase); color: var(--ds-text-muted);
   }
-  .ax-fam__hd .fbar-group__n { font-size: 11px; font-weight: 700; color: var(--ds-text-secondary); }
+  .ax-fam__hd .fbar-group__n { font-size: var(--fs-11, 11px); font-weight: var(--fw-700, 700); color: var(--ds-text-secondary); }
   .ax-fam { margin-top: 18px; }
   .ax-fam:first-child { margin-top: 0; }
   .ax-fam:first-child .ax-fam__hd .fbar-grouptoggle { padding: 7px 12px; }
@@ -2418,10 +2443,10 @@
     width: 26px; height: 26px; margin-left: -6px;
     border: 1px solid var(--ds-border); border-radius: 50%;
     background: var(--ds-surface); color: var(--ds-text-secondary);
-    font-size: 10px; font-weight: 700; letter-spacing: .02em;
+    font-size: var(--fs-10, 10px); font-weight: var(--fw-700, 700); letter-spacing: .02em;
   }
   .ax-avs .ax-av:first-child { margin-left: 0; }
-  .ax-av--more { color: var(--ds-text-muted); font-weight: 600; }
+  .ax-av--more { color: var(--ds-text-muted); font-weight: var(--fw-600, 600); }
 
   /* ── The action is a button, not a row ───────────────────────────────
      This block used to span the three add controls across the list, on the
@@ -2497,7 +2522,7 @@
      shouting both makes neither readable. */
   .ax-gsect{ display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
   .ax-gsect__hint{
-    font-size: 11px; font-weight: 400; letter-spacing: 0;
+    font-size: var(--fs-11, 11px); font-weight: var(--fw-400, 400); letter-spacing: 0;
     text-transform: none; color: var(--ds-text-secondary);
   }
   /* Third and last place the scope gets the accent rule: the group list's
@@ -2508,7 +2533,7 @@
      the buttons would make it read as one. */
   .ax-picker__tier{ display: inline-flex; align-items: center; gap: 8px; }
   .ax-picker__tierq{
-    font-size: 12px; color: var(--ds-text-secondary); white-space: nowrap;
+    font-size: var(--fs-12, 12px); color: var(--ds-text-secondary); white-space: nowrap;
   }
   /* The segmented control is sized for a table row; in a footer beside real
      buttons it needs to sit on their baseline without matching their weight. */
@@ -2536,7 +2561,7 @@
   .ax-by .tab-strip__item { flex-direction: column; align-items: flex-start; gap: 1px; }
   .ax-by__lbl { display: inline-flex; align-items: center; gap: 6px; }
   .ax-by__for {
-    font-size: 11.5px; font-weight: 400; color: var(--ds-text-muted);
+    font-size: var(--fs-11-5, 11.5px); font-weight: var(--fw-400, 400); color: var(--ds-text-muted);
     letter-spacing: 0; white-space: nowrap; text-transform: none;
     /* Tight to the name it belongs to. At the label's own line-height the
        two read as two separate lines that happen to be stacked; at 1.25
@@ -2566,7 +2591,7 @@
      not a row — with the same faint fill the individual inherited rows had,
      so the eye still reads "not this group's". */
   .ax-r--inherited-sum { background: color-mix(in srgb, var(--ds-text-primary) 3%, transparent); }
-  .ax-r--inherited-sum .ax-r__nm { color: var(--ds-text-secondary); font-weight: 500; }
+  .ax-r--inherited-sum .ax-r__nm { color: var(--ds-text-secondary); font-weight: var(--fw-500, 500); }
   /* "0 of 12 tools granted" is a visible server with nothing usable in it —
      the state F6 exists to surface — so it gets the warn ink; any other
      count is ordinary detail. */
@@ -2575,7 +2600,7 @@
   /* The sharer on an owner-shared row: body ink, not muted — it is the
      row's primary fact, not a footnote. The name is bold; the rest is not. */
   .ax-r__shared { color: var(--ds-text-secondary); }
-  .ax-r__shared b { color: var(--ds-text-primary); font-weight: 600; }
+  .ax-r__shared b { color: var(--ds-text-primary); font-weight: var(--fw-600, 600); }
   .ax-r--scope{
     border-left: 3px solid var(--ds-primary);
     padding-left: 9px;
@@ -2620,7 +2645,7 @@
   .ax-people__hdrow { display: flex; align-items: center; gap: 10px; min-width: 0; }
   .ax-people__hdrow h3 { margin: 0; }
   #ax-people-faces:empty { display: none; }
-  .ax-people__hdrow .ax-av { width: 22px; height: 22px; font-size: 9px; }
+  .ax-people__hdrow .ax-av { width: 22px; height: 22px; font-size: var(--fs-9, 9px); }
 
   /* ── The list has no frame ───────────────────────────────────────────
      The white surface under the rows was drawn as a bordered, rounded card
@@ -2666,7 +2691,7 @@
     content: "\203A";
     flex: none;
     width: 12px;
-    font-size: 13px;
+    font-size: var(--fs-13, 13px);
     line-height: 1;
     color: var(--ds-text-muted);
     transition: transform 120ms ease;
@@ -2742,9 +2767,66 @@
       display: block;
       grid-column: 2 / -1;
       margin-top: 4px;
-      font-size: 12px;
+      font-size: var(--fs-12, 12px);
     }
   }
+  :root[data-look="next"] .ax-tabs .ax-by { margin: 0; }
+  :root[data-look="next"] .ax-toolbar { margin-bottom: 16px; }
+  :root[data-look="next"] .ax-toolbar > .ax-tabs { margin: -8px 0 24px; }
+  :root[data-look="next"] .ax-toolbar > .ax-onebar { margin: 0; min-height: 36px; }
+  :root[data-look="next"] .ax-onebar .fbar__search { flex: 0 1 360px; max-width: 360px; margin: 0; }
+  :root[data-look="next"] .ax-onebar .fbar__search input {
+    height: 36px;
+    background: var(--ds-surface-dim);
+    border: 1px solid var(--ds-border);
+    border-radius: var(--ds-radius-lg, 10px);
+  }
+  :root[data-look="next"] .ax-browse__state:not(:has(> :not([hidden]))) { display: none; }
+  :root[data-look="next"] .ax-by .tab-strip__item { flex-direction: row; align-items: center; gap: 0; }
+  :root[data-look="next"] .ax-by__for, :root[data-look="next"] .ax-by__n { display: none; }
+  :root[data-look="next"] .ax-gs.ax-gs--scope {
+    margin: 0 0 12px;
+    background: color-mix(in srgb, var(--ds-primary) 3%, var(--ds-surface));
+    border: 0;
+    border-radius: var(--ds-radius-card, 16px);
+    overflow: visible;
+  }
+  :root[data-look="next"] .ax-gs.ax-gs--scope > .ax-gs__hd,
+  :root[data-look="next"] .ax-gs.ax-gs--scope[open] > .ax-gs__hd {
+    border: 0;
+    padding-left: 10px;
+    border-radius: var(--ds-radius-card, 16px);
+    background: none;
+  }
+  :root[data-look="next"] .ax-gs.ax-gs--scope > .ax-gs__hd:hover,
+  :root[data-look="next"] .ax-gs.ax-gs--scope[open] > .ax-gs__hd:hover {
+    background: color-mix(in srgb, var(--ds-primary) 6%, var(--ds-surface));
+  }
+  :root[data-look="next"] .ax-gs.ax-gs--scope[open] { background: none; }
+  :root[data-look="next"] .ax-gs.ax-gs--scope[open] > .ax-gs__hd {
+    background: color-mix(in srgb, var(--ds-primary) 3%, var(--ds-surface));
+  }
+  :root[data-look="next"] .ax-glist__label {
+    margin-top: 20px;
+    padding: 0 12px 6px;
+    background: none;
+    border-bottom: 0;
+  }
+  :root[data-look="next"] .ax-newrow,
+  :root[data-look="next"] .ax-newrow:hover,
+  :root[data-look="next"] .ax-add,
+  :root[data-look="next"] .ax-add:hover,
+  :root[data-look="next"] .ax-table > .ax-add:first-child,
+  :root[data-look="next"] .ax-table > .ax-add:first-child:hover {
+    margin: 0;
+    padding: 11px 12px 11px 10px;
+    background: none;
+    border: 0;
+    border-radius: var(--ds-radius-card, 16px);
+  }
+  :root[data-look="next"] .ax-newrow:hover,
+  :root[data-look="next"] .ax-add:hover,
+  :root[data-look="next"] .ax-table > .ax-add:first-child:hover { background: var(--ds-surface-dim); }
 </style>
 {% endblock %}
 
@@ -2791,6 +2873,28 @@
      uses: `.fbar` owns the row (flex, 10px gap), `.fbar__search` the field,
      `.fbar-filter` the button and its menu. Page-local rules here set only
      what is genuinely this page's — never the spacing or the parts. #}
+  {% if look_next() %}
+  <div class="admin-tabs ax-tabs">
+    <nav class="tab-strip ax-by" id="ax-by" role="tablist" aria-label="How to read these grants">
+      <button type="button" role="tab" id="ax-tab-group" class="tab-strip__item is-active"
+              data-by="group" aria-selected="true" aria-controls="ax-pane-edit">
+        <span class="ax-by__lbl">By group <span class="tab-strip__n ax-by__n" data-by-n="group"></span></span>
+        <span class="ax-by__for">what one group can reach</span>
+      </button>
+      <button type="button" role="tab" id="ax-tab-bundle" class="tab-strip__item"
+              data-by="resource" aria-selected="false" aria-controls="ax-pane-edit" tabindex="-1">
+        <span class="ax-by__lbl">By resource <span class="tab-strip__n ax-by__n" data-by-n="resource"></span></span>
+        <span class="ax-by__for">who can reach one thing</span>
+      </button>
+      <button type="button" role="tab" id="ax-tab-person" class="tab-strip__item ax-by__tool"
+              data-by="person" aria-selected="false" aria-controls="ax-pane-sim" tabindex="-1"
+              title="Pick a person and see the product as they see it">
+        <span class="ax-by__lbl">By person <span class="tab-strip__n ax-by__n" data-by-n="person"></span></span>
+        <span class="ax-by__for">what one person ends up with</span>
+      </button>
+    </nav>
+  </div>
+  {% endif %}
   <div class="fbar ax-onebar" role="group" aria-label="Search and filter access">
       {# The shared search input. Present from the start rather than appearing
          past some group count: a control that materializes when a list grows
@@ -2834,6 +2938,7 @@
          below, so it IS a row of that list — see `newGroupRow` in
          renderGroups. #}
     </div>
+  {% if not look_next() %}
   <nav class="tab-strip ax-by" id="ax-by" role="tablist" aria-label="How to read these grants">
     {# Each tab says what its lens is FOR, on a second line inside the tab.
        That sentence used to sit under the strip as a lede that swapped with
@@ -2869,6 +2974,7 @@
       <span class="ax-by__for">what one person ends up with</span>
     </button>
   </nav>
+  {% endif %}
 </div>
 
 {# ── The list: groups, or bundles ── #}
@@ -2908,6 +3014,7 @@
        shape is the same before and after, so nothing jumps. `aria-busy`
        and the visually-hidden line are what a screen reader gets, since
        the bars themselves say nothing. #}
+    <div id="ax-cap-panel" hidden></div>
     <div id="ax-groups" aria-busy="true">
       <div class="ax-skel" role="status">
         <span class="ax-skel__say">Loading groups…</span>
