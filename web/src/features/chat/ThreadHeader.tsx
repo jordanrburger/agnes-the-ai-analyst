@@ -1,10 +1,9 @@
-import { Badge, Button, Tooltip } from '@keboola/design'
+import { Badge, Tooltip } from '@keboola/design'
 import type { ReactNode } from 'react'
 import { NotebookIcon } from '@keboola/design/icons'
-import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { AppLink } from '../../patterns/AppLink'
+import { ChatAgentChip, ChatThreadHeader } from '../../patterns'
 import type { OverflowMenuItem } from '../../patterns/OverflowMenu'
-import { PageHeader } from '../../patterns/PageHeader'
 import { MEMORY_OFF_LABEL } from './memory'
 import { ARTIFACT_BOUND_HINT, ARTIFACT_BOUND_LABEL, type SharedLine } from './agentIdentity'
 
@@ -35,34 +34,23 @@ export const ThreadHeader = ({
   secondaryAction?: ReactNode
   onOpenAgent?: (() => void) | null
 }) => (
-  <PageHeader
+  <ChatThreadHeader
     title={title}
-    media={{
-      name: agent.label,
-      seed: agent.seed,
-      shape: 'avatar',
-      node: (
-        <AgentAvatar seed={agent.seed} size={32} kind={agent.isDefault ? 'default' : 'named'} />
-      ),
-    }}
+    chip={
+      artifactBound ? (
+        <Tooltip tooltip={ARTIFACT_BOUND_HINT}>
+          <Badge color="gray-inverse">{ARTIFACT_BOUND_LABEL}</Badge>
+        </Tooltip>
+      ) : (
+        <ChatAgentChip
+          agent={agent}
+          onOpen={onOpenAgent ?? undefined}
+          openLabel={`Open the ${agent.label} agent panel`}
+        />
+      )
+    }
     badges={
       <>
-        {artifactBound ? (
-          <Tooltip tooltip={ARTIFACT_BOUND_HINT}>
-            <Badge color="gray-inverse">{ARTIFACT_BOUND_LABEL}</Badge>
-          </Tooltip>
-        ) : onOpenAgent ? (
-          <Button
-            variant="invisible"
-            size="small"
-            aria-label={`Open the ${agent.label} agent panel`}
-            onClick={onOpenAgent}
-          >
-            <Badge color="gray-inverse">{agent.label}</Badge>
-          </Button>
-        ) : (
-          <Badge color="gray-inverse">{agent.label}</Badge>
-        )}
         {memoryOff && (
           <Badge color="gray-inverse">
             <NotebookIcon />
@@ -72,7 +60,7 @@ export const ThreadHeader = ({
         {presence}
       </>
     }
-    subtitle={
+    sub={
       shared && !artifactBound ? (
         <>
           {`${shared.text} · `}
@@ -80,8 +68,7 @@ export const ThreadHeader = ({
         </>
       ) : undefined
     }
-    secondaryAction={secondaryAction}
-    menu={menu.length > 0 ? menu : undefined}
-    menuLabel="More actions"
+    actions={secondaryAction}
+    menu={menu}
   />
 )

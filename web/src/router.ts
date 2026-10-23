@@ -15,7 +15,7 @@ export interface RouterContext {
 export function createAppRouter(bootstrap: Bootstrap, api: ApiClient, history?: RouterHistory) {
   const router = createRouter({
     routeTree,
-    context: { bootstrap, api },
+    context: { bootstrap, api, embedded: bootstrap.embedded === true },
     defaultPreload: false,
     scrollRestoration: true,
     defaultPendingComponent: PageSkeleton,

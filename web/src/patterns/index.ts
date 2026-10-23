@@ -443,3 +443,14 @@ export {
 } from './RunDigest'
 export { InlineAnswer, ResolveRow, type InlineAnswerProps, type ResolveRowProps } from './Resolve'
 export { RESOLVE_LEAVE_MS } from './resolveTiming'
+export {
+  ChatAgentChip,
+  ChatAnswerFoot,
+  ChatAnswerWithAfter,
+  ChatFootPanel,
+  ChatFootToggle,
+  ChatFootToggles,
+  ChatSuggestions,
+  ChatThreadHeader,
+  type ChatThreadAgent,
+} from './ChatThread'

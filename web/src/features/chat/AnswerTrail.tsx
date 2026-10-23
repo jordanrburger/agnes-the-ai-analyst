@@ -1,15 +1,6 @@
 import { ButtonInline } from '@keboola/design'
-import {
-  BookOpen,
-  ChartLine,
-  ChevronDown,
-  Database,
-  FileText,
-  ListChecks,
-  Search,
-  Table2,
-} from '@keboola/design/icons'
-import { useId, useState, type ReactNode } from 'react'
+import { BookOpen, ChartLine, Database, FileText, Search, Table2 } from '@keboola/design/icons'
+import type { ReactNode } from 'react'
 import { AppLink, CodeBlock, StatusMark } from '../../patterns'
 import { stepMeta, stepTitle, type TrailStep } from './trailSteps'
 import type { Citations } from './citation'
@@ -100,7 +91,7 @@ const StepDetail = ({
   )
 }
 
-export const AnswerTrail = ({
+export const TrailSteps = ({
   steps,
   citations,
   anchor,
@@ -108,56 +99,29 @@ export const AnswerTrail = ({
   steps: readonly TrailStep[]
   citations: Citations | undefined
   anchor: string
-}) => {
-  const [open, setOpen] = useState(false)
-  const panelId = useId()
-  if (steps.length === 0) return null
-  return (
-    <div className="tw:flex tw:flex-col tw:gap-2">
-      <ButtonInline
-        color="link"
-        aria-expanded={open}
-        aria-controls={panelId}
-        onClick={() => setOpen((value) => !value)}
-      >
-        <span className="tw:inline-flex tw:items-center tw:gap-2">
-          <ListChecks aria-hidden size={ICON_SIZE} />
-          <span className="tw:font-medium">How I got this</span>
-          <ChevronDown
-            aria-hidden
-            size={ICON_SIZE}
-            style={{ transform: open ? 'rotate(180deg)' : undefined }}
-          />
-        </span>
-      </ButtonInline>
-      <ol
-        id={panelId}
-        hidden={!open}
-        className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-3 tw:p-0"
-      >
-        {steps.map((step, index) => {
-          const meta = stepMeta(step)
-          return (
-            <li
-              key={`${index}-${step.kind}`}
-              className="tw:flex tw:flex-col tw:gap-1 tw:border-l tw:border-border tw:pl-3"
-            >
-              <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-2 tw:text-sm">
-                <span aria-hidden className="tw:text-muted-foreground">
-                  {iconOf(step)}
-                </span>
-                <span className="tw:font-medium">{stepTitle(step)}</span>
-                {step.failed ? (
-                  <StatusMark tone="failed" label={meta} compact />
-                ) : (
-                  meta && <span className="tw:text-muted-foreground">{meta}</span>
-                )}
-              </span>
-              <StepDetail step={step} citations={citations} anchor={`${anchor}:${index}`} />
-            </li>
-          )
-        })}
-      </ol>
-    </div>
-  )
-}
+}) => (
+  <ol className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-3 tw:p-0">
+    {steps.map((step, index) => {
+      const meta = stepMeta(step)
+      return (
+        <li
+          key={`${index}-${step.kind}`}
+          className="tw:flex tw:flex-col tw:gap-1 tw:border-l tw:border-border tw:pl-3"
+        >
+          <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-2 tw:text-sm">
+            <span aria-hidden className="tw:text-muted-foreground">
+              {iconOf(step)}
+            </span>
+            <span className="tw:font-medium">{stepTitle(step)}</span>
+            {step.failed ? (
+              <StatusMark tone="failed" label={meta} compact />
+            ) : (
+              meta && <span className="tw:text-muted-foreground">{meta}</span>
+            )}
+          </span>
+          <StepDetail step={step} citations={citations} anchor={`${anchor}:${index}`} />
+        </li>
+      )
+    })}
+  </ol>
+)

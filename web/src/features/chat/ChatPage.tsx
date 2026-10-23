@@ -1,4 +1,5 @@
 import { Button, ChatNotice, useFileDropTarget } from '@keboola/design'
+import { Copy } from '@keboola/design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
@@ -707,10 +708,6 @@ export const ChatPage = ({
 
   const menu: OverflowMenuItem[] = chatId
     ? [
-        {
-          label: 'Copy transcript',
-          onSelect: () => void copyTranscript(client, chatId, title, agent.label, newestFirst),
-        },
         ...(isTopic && !topicClosed
           ? [
               { label: 'Rename topic', onSelect: () => setRenaming(true), keepFocus: true },
@@ -834,6 +831,16 @@ export const ChatPage = ({
                       open={sidePane.isOpen('files')}
                       onClick={() => sidePane.set('files', !sidePane.isOpen('files'))}
                     />
+                    <Button
+                      variant="invisible"
+                      size="small"
+                      onClick={() =>
+                        void copyTranscript(client, chatId, title, agent.label, newestFirst)
+                      }
+                    >
+                      <Copy aria-hidden />
+                      Copy transcript
+                    </Button>
                   </>
                 }
               />

@@ -1,0 +1,188 @@
+import { ArrowRight, ChevronDown } from '@keboola/design/icons'
+import type { ReactNode } from 'react'
+import { AgentAvatar } from './AgentAvatar'
+import { OverflowMenu, type OverflowMenuItem } from './OverflowMenu'
+import './ChatThread.css'
+
+export function ChatAnswerFoot({ row, children }: { row: ReactNode; children?: ReactNode }) {
+  return (
+    <div className="chat-foot">
+      <div className="chat-foot__row">{row}</div>
+      {children}
+    </div>
+  )
+}
+
+export function ChatAnswerWithAfter({
+  after,
+  children,
+}: {
+  after?: ReactNode
+  children: ReactNode
+}) {
+  if (!after) return <>{children}</>
+  return (
+    <div className="chat-answer-with-after">
+      {children}
+      <div className="chat-answer-with-after__after">{after}</div>
+    </div>
+  )
+}
+
+export function ChatFootToggles({ children }: { children: ReactNode }) {
+  return <span className="chat-foot__toggles">{children}</span>
+}
+
+export function ChatFootPanel({
+  id,
+  open,
+  children,
+}: {
+  id: string
+  open: boolean
+  children: ReactNode
+}) {
+  return (
+    <div id={id} hidden={!open} className="chat-foot__panel">
+      {children}
+    </div>
+  )
+}
+
+export function ChatFootToggle({
+  icon,
+  label,
+  count,
+  note,
+  noteTitle,
+  open,
+  controls,
+  onToggle,
+}: {
+  icon?: ReactNode
+  label: string
+  count?: number
+  note?: string
+  noteTitle?: string
+  open: boolean
+  controls: string
+  onToggle: () => void
+}) {
+  return (
+    <button
+      type="button"
+      className="chat-foot-toggle"
+      aria-expanded={open}
+      aria-controls={controls}
+      onClick={onToggle}
+    >
+      {icon}
+      <span>{label}</span>
+      {count !== undefined && <span className="chat-foot-toggle__count">{count}</span>}
+      {note && (
+        <span className="chat-foot-toggle__note" title={noteTitle}>
+          {note}
+        </span>
+      )}
+      <ChevronDown aria-hidden className="chat-foot-toggle__chevron" />
+    </button>
+  )
+}
+
+export function ChatSuggestions({
+  items,
+  disabled,
+  onPick,
+}: {
+  items: readonly string[]
+  disabled?: boolean
+  onPick: (text: string) => void
+}) {
+  return (
+    <div role="group" aria-label="Suggested actions" className="chat-suggestions">
+      <p className="chat-suggestions__label">Suggested actions</p>
+      {items.map((item) => (
+        <button
+          key={item}
+          type="button"
+          className="chat-suggestion"
+          disabled={disabled}
+          onClick={() => onPick(item)}
+        >
+          <ArrowRight aria-hidden />
+          <span>{item}</span>
+        </button>
+      ))}
+    </div>
+  )
+}
+
+export interface ChatThreadAgent {
+  label: string
+  seed: string
+  isDefault: boolean
+}
+
+export function ChatAgentChip({
+  agent,
+  onOpen,
+  openLabel,
+}: {
+  agent: ChatThreadAgent
+  onOpen?: () => void
+  openLabel?: string
+}) {
+  const face = (
+    <AgentAvatar seed={agent.seed} size={18} kind={agent.isDefault ? 'default' : 'named'} />
+  )
+  if (onOpen)
+    return (
+      <button type="button" className="chat-agent-chip" aria-label={openLabel} onClick={onOpen}>
+        {face}
+        {agent.label}
+      </button>
+    )
+  return (
+    <span className="chat-agent-chip">
+      {face}
+      {agent.label}
+    </span>
+  )
+}
+
+export function ChatThreadHeader({
+  title,
+  chip,
+  badges,
+  sub,
+  actions,
+  menu,
+  menuLabel = 'More actions',
+}: {
+  title: string
+  chip: ReactNode
+  badges?: ReactNode
+  sub?: ReactNode
+  actions?: ReactNode
+  menu?: OverflowMenuItem[]
+  menuLabel?: string
+}) {
+  return (
+    <header className="chat-thread-header">
+      <div className="chat-thread-header__who">
+        <h1 className="chat-thread-header__title" title={title}>
+          {title}
+        </h1>
+        {chip}
+        {badges}
+        {sub && <p className="chat-thread-header__sub">{sub}</p>}
+      </div>
+      {(actions || (menu && menu.length > 0)) && (
+        <div className="chat-thread-header__actions">
+          {actions}
+          {menu && menu.length > 0 && <OverflowMenu label={menuLabel} items={menu} />}
+        </div>
+      )}
+    </header>
+  )
+}
