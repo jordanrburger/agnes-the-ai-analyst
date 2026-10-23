@@ -39,7 +39,10 @@ function fontIsPlain(frontMatter: string): boolean {
   const font = readAgnesEntry(frontMatter, 'font')
   if (font === null) return true
   if (typeof font !== 'object') return false
-  return Object.keys(font).every((key) => key === 'heading' || key === 'body')
+  return Object.entries(font).every(
+    ([key, value]) =>
+      (key === 'heading' || key === 'body') && FONT_CHOICES.some((choice) => choice === value),
+  )
 }
 
 export function writeFont(

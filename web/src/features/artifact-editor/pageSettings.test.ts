@@ -33,6 +33,22 @@ describe('page settings in the document header', () => {
     expect(writeWidth(custom, 'wide')).not.toBeNull()
   })
 
+  it('reads the choices from a header written in flow style', () => {
+    const flow = '---\nagnes: {font: {body: serif, heading: sans}, width: wide}\n---\n\n'
+    expect(readPageSettings(flow)).toEqual({ heading: 'sans', body: 'serif', width: 'wide' })
+    const changed = writeFont(flow, 'heading', 'default') ?? ''
+    expect(readPageSettings(changed)).toEqual({ heading: 'default', body: 'serif', width: 'wide' })
+  })
+
+  it('refuses to rewrite font values it cannot keep exactly', () => {
+    for (const heading of ['[serif]', '7', 'null', '{a: 1}']) {
+      const header = `---\nagnes:\n  font:\n    heading: ${heading}\n---\n\n`
+      expect(writeFont(header, 'body', 'serif')).toBeNull()
+    }
+    const quoted = '---\nagnes:\n  font:\n    heading: "serif"\n---\n\n'
+    expect(readPageSettings(writeFont(quoted, 'body', 'sans') ?? '').body).toBe('sans')
+  })
+
   it('refuses a header it cannot edit safely', () => {
     expect(writeWidth('---\nagnes: &a\n  mode: slides\n---\n\n', 'wide')).toBeNull()
   })

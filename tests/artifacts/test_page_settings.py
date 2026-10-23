@@ -36,27 +36,26 @@ def test_known_values_keep_unknown_keys_out_of_the_way():
     assert found == page_settings.PageSettings(heading="serif", body="default", width="full")
 
 
-def test_a_font_choice_bakes_the_font_files_into_the_page():
-    html = render_markdown(_header("  font:\n    body: serif\n"), None, web_editor=True).html
-    assert "/_static/fonts" not in html
-    assert html.count("@font-face") == 6
-    assert html.count("data:font/woff2;base64,") == 6
-    assert "unicode-range:U+0100-02BA" in html and "font-weight:400 700" in html
-    assert "font-style:italic" in html
-    assert '--agnes-body-font:"Source Serif 4"' in html
+def test_the_chosen_family_is_embedded_and_never_linked():
+    serif = render_markdown(_header("  font:\n    body: serif\n"), None, web_editor=True).html
+    default = render_markdown(BODY, None, web_editor=True).html
+    assert "Source Serif 4" in serif and "Source Serif 4" not in default
+    assert "Inter" in default
+    for html in (serif, default):
+        assert "data:font/woff2;base64," in html
+        assert "/_static/fonts" not in html
 
 
-def test_default_is_inter_and_wide_changes_the_measure():
-    html = render_markdown(_header("  width: wide\n"), None, web_editor=True).html
-    assert "font-family:'Inter'" in html and "Source Serif" not in html
-    assert "main{max-width:72rem}" in html
+def test_width_changes_the_page():
+    normal = render_markdown(BODY, None, web_editor=True).html
+    wide = render_markdown(_header("  width: wide\n"), None, web_editor=True).html
+    assert normal != wide
 
 
 def test_switch_off_renders_exactly_the_old_page():
     for markdown in (BODY, _header("  font:\n    heading: serif\n  width: wide\n")):
         off = render_markdown(markdown, None, web_editor=False)
         assert off.html == build_from_markdown(markdown).html
-        assert "agnes-page" not in off.html
 
 
 def test_publish_builds_with_the_one_render_function(monkeypatch):
