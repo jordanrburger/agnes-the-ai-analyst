@@ -47,6 +47,7 @@ const PickerAgentSchema = z.object({
   status: z.string().nullish(),
   is_default: z.boolean().nullish(),
   mine: z.boolean().nullish(),
+  voice_enabled: z.boolean().nullish(),
   owner_name: z.string().nullish(),
   ownership: OwnershipSchema,
   card: z.object({ ownership: OwnershipSchema }).nullish(),

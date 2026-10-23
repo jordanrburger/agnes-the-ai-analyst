@@ -366,22 +366,22 @@ No @mentions or mode chips exist on the Jinja page.
 
 ### Co-presence
 
-- [ ] Participant roster from `session_participants` — `renderParticipants`, `renderCoPresence`
-- [ ] "Co-drive" pill — `renderCoPresence`
-- [ ] Sender email on messages from another participant — `renderMessage` (`msg-sender-attr`)
-- [ ] Attachments off in co-drive: "Attachments aren't available in a co-drive session — the shared sandbox can't reach your workspace." — `ChatAttachments.setCoDrive`
-- [ ] A co-driver's frames never settle this tab's pending message — `handleFrame`
+- [x] Participant roster from `session_participants` — `renderParticipants`, `renderCoPresence` (React: `useParticipants` renders the frame like Jinja; neither head gets one today because no server code sends `session_participants` — the frame is declared in `app/chat/frames.py` only)
+- [x] "Co-drive" pill — `renderCoPresence`
+- [x] Sender email on messages from another participant — `renderMessage` (`msg-sender-attr`) (`MessageBubble` `author`, already in `UserMessage`)
+- [x] Attachments off in co-drive: "Attachments aren't available in a co-drive session — the shared sandbox can't reach your workspace." — `ChatAttachments.setCoDrive`
+- [x] A co-driver's frames never settle this tab's pending message — `handleFrame` (the stream settles a submit only on the ack, nack or error carrying this tab's own `client_msg_id`; tested)
 
 ### Voice
 
-- [ ] "Call {agent}" button when the agent takes calls — `#chat-call-btn`, `_syncCallButton`, `_callableAgent`
-- [ ] Call states: Calling…, On a call, Phone call connecting…, On a phone call, Call ended — `voice_call.js`
-- [ ] Controls: Hang up, Mute / Unmute, Open transcript, Close — `voice_call.js`
-- [ ] Ringback tone while connecting — `voice_call.js`
-- [ ] Error copy: line busy, no access to instructions, not configured, agent does not take calls, paused, owner deactivated, instructions unavailable or too long, Postgres needed, no chat access, agent gone, microphone blocked or missing, browser cannot call, gateway unavailable, ticket expired, refused, connection lost — `voice_call.js` `MESSAGES`
-- [ ] End reasons: time ran out, agent did not pick up, call dropped — `voice_call.js`
-- [ ] Ongoing call restored after a reload — `AgnesVoiceCall.restore()`
-- [ ] Transcript refreshed after a call, live notes kept — `chat_voice_refresh.js`
+- [x] "Call {agent}" button when the agent takes calls — `#chat-call-btn`, `_syncCallButton`, `_callableAgent`
+- [x] Call states: Calling…, On a call, Phone call connecting…, On a phone call, Call ended — `voice_call.js`
+- [x] Controls: Hang up, Mute / Unmute, Open transcript, Close — `voice_call.js`
+- [x] Ringback tone while connecting — `voice_call.js`
+- [x] Error copy: line busy, no access to instructions, not configured, agent does not take calls, paused, owner deactivated, instructions unavailable or too long, Postgres needed, no chat access, agent gone, microphone blocked or missing, browser cannot call, gateway unavailable, ticket expired, refused, connection lost — `voice_call.js` `MESSAGES`
+- [x] End reasons: time ran out, agent did not pick up, call dropped — `voice_call.js`
+- [x] Ongoing call restored after a reload — `AgnesVoiceCall.restore()` (`useVoiceCall` fetches `/api/v1/voice/calls/current` on load)
+- [x] Transcript refreshed after a call, live notes kept — `chat_voice_refresh.js` (decided: `reconcile` after the call ends or the turn finishes; Jinja's `data-live-note` has no producer and the React notices live outside the transcript)
 
 ## Slice 6 — empty state and onboarding
 
