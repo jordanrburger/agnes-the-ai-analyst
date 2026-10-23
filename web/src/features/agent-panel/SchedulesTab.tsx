@@ -153,7 +153,6 @@ function ScheduleItem({
         <span className="tw:flex tw:items-center tw:gap-2">
           <span>{schedule.enabled ? 'On' : 'Off'}</span>
           <Switch
-            size="small"
             aria-label={`${schedule.name} is ${schedule.enabled ? 'on' : 'off'}`}
             checked={schedule.enabled}
             disabled={switching}

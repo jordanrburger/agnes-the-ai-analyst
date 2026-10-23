@@ -163,7 +163,6 @@ function AddToGroup({ memberships, groups, busy, onAdd }: GroupsProps) {
     <div className="pattern-inline-form">
       <Select
         id="add-group-select"
-        sizing="small"
         aria-label="Group to add"
         placeholder="— Pick a group —"
         value={picked}

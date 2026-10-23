@@ -1,13 +1,11 @@
 import { findMentionToken, type PromptCommand } from '@keboola/design'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { useCallback, useEffect, useMemo, useState, type RefObject } from 'react'
+import { useEffect, useMemo, useState, type RefObject } from 'react'
 import type { ApiClient } from '../../api/client'
 import { unwrap } from '../../api/errors'
 import {
   artifactMentions,
-  insertMention,
   mentionCommands,
-  mentionFromCommand,
   personMentions,
   tableMentions,
   type MentionItem,
@@ -19,7 +17,6 @@ export const useMentions = (
   api: ApiClient,
   people: boolean,
   value: string,
-  onValueChange: (value: string) => void,
   textareaRef: RefObject<HTMLTextAreaElement | null>,
 ) => {
   const [wanted, setWanted] = useState(false)
@@ -61,19 +58,5 @@ export const useMentions = (
     [tables.data, artifacts.data, users.data],
   )
   const commands = useMemo<PromptCommand[]>(() => mentionCommands(items, typed), [items, typed])
-  const onSelect = useCallback(
-    (command: PromptCommand) => {
-      const item = mentionFromCommand(command, items)
-      if (!item) return
-      requestAnimationFrame(() => {
-        const el = textareaRef.current
-        const caret = el?.selectionStart ?? value.length
-        const next = insertMention(el?.value ?? value, caret, item)
-        onValueChange(next.value)
-        requestAnimationFrame(() => textareaRef.current?.setSelectionRange(next.caret, next.caret))
-      })
-    },
-    [items, onValueChange, textareaRef, value],
-  )
-  return { commands, onSelect, want: () => setWanted(true), loading: wanted && tables.isPending }
+  return { commands, want: () => setWanted(true), loading: wanted && tables.isPending }
 }

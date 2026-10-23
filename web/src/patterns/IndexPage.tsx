@@ -340,7 +340,6 @@ function SharedToolbarRow({ toolbar }: { toolbar: SharedToolbar }) {
         {search && (
           <SearchInput
             type="search"
-            sizing="medium"
             className="index-toolbar__search"
             placeholder={search.placeholder}
             aria-label={search.label}

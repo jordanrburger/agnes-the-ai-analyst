@@ -162,7 +162,6 @@ function ConfigureStep({ form, patch, inheritLabel }: ConfigureProps) {
           <Label>Enforcement</Label>
           <Select
             aria-label="Enforcement"
-            sizing="medium"
             items={[
               { value: 'inherit', label: inheritLabel },
               { value: 'service', label: 'Service' },
@@ -193,7 +192,6 @@ function ConfigureStep({ form, patch, inheritLabel }: ConfigureProps) {
             <Label>Sync strategy</Label>
             <Select
               aria-label="Sync strategy"
-              sizing="medium"
               items={STRATEGIES}
               value={form.strategy}
               onValueChange={(value) => patch({ strategy: value as SyncStrategy })}
@@ -228,7 +226,6 @@ function ConfigureStep({ form, patch, inheritLabel }: ConfigureProps) {
                 <Label>Granularity</Label>
                 <Select
                   aria-label="Granularity"
-                  sizing="medium"
                   items={GRANULARITIES}
                   value={form.granularity}
                   onValueChange={(value) => patch({ granularity: value as Granularity })}
@@ -259,7 +256,6 @@ function ConfigureStep({ form, patch, inheritLabel }: ConfigureProps) {
           <Label>Refresh</Label>
           <Select
             aria-label="Refresh"
-            sizing="medium"
             items={REFRESH}
             value={form.refresh}
             onValueChange={(value) => patch({ refresh: value as RefreshMode })}

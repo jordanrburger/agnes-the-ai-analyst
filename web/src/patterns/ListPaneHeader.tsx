@@ -146,8 +146,6 @@ export function ListPaneHeader({
           <div className="list-pane-header__search">
             <SearchInput
               type="search"
-              variant="secondary"
-              sizing="small"
               placeholder={search.placeholder}
               aria-label={search.label}
               autoComplete="off"
