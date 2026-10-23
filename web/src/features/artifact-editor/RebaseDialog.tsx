@@ -1,0 +1,356 @@
+import { Button, ButtonInline } from '@keboola/design'
+import { useMutation, useQuery } from '@tanstack/react-query'
+import { useMemo, useState } from 'react'
+import { Note, Segmented, StateView } from '../../patterns'
+import { ConfirmAction } from '../../patterns/ConfirmAction'
+import { DialogShell } from '../../patterns/DialogShell'
+import { errorBody, errorCode, readableError, type EditorApi, type WorkingCopySaved } from './api'
+import {
+  blockRows,
+  changesOf,
+  codeHunks,
+  compile,
+  normalizeText,
+  segments,
+  splitBlocks,
+  tooLargeToCompare,
+} from './compare'
+import { CodeDiff, PartsPicker, VisualDiff } from './ComparePanes'
+import { prepare } from './document'
+import { downloadMarkdown } from './download'
+
+export type RebaseReason = 'publish' | 'open'
+
+export interface RebaseOutcome {
+  saved: WorkingCopySaved
+  markdown: string | null
+  title: string | null
+  continuePublishing: boolean
+}
+
+interface Newest {
+  version: number
+  text: string | null
+  title: string | null
+}
+
+type View = 'visual' | 'code' | 'parts'
+
+export function RebaseDialog({
+  api,
+  copyId,
+  artifactId,
+  reason,
+  baseDeleted,
+  mine: mineDraft,
+  getRevision,
+  onResolved,
+  onClose,
+}: {
+  api: EditorApi
+  copyId: string
+  artifactId: string
+  reason: RebaseReason
+  baseDeleted: boolean
+  mine: { markdown: string; title: string }
+  getRevision: () => number
+  onResolved: (outcome: RebaseOutcome) => void
+  onClose: () => void
+}) {
+  const mine = useMemo(() => normalizeText(mineDraft.markdown), [mineDraft.markdown])
+  const [round, setRound] = useState(0)
+  const [view, setView] = useState<View>('visual')
+  const [taken, setTaken] = useState<ReadonlySet<number>>(new Set())
+  const [confirmSwitch, setConfirmSwitch] = useState(false)
+
+  const newest = useQuery({
+    queryKey: ['artifact-editor', 'newest', artifactId, round],
+    queryFn: async (): Promise<Newest> => {
+      const list = await api.versions(artifactId)
+      const live = list.data.filter((row) => row.state === 'live')
+      const top = live.reduce<(typeof live)[number] | null>(
+        (best, row) => (best === null || row.number > best.number ? row : best),
+        null,
+      )
+      if (!top) throw new Error('This artifact has no published version.')
+      if (top.source_type !== 'markdown') return { version: top.number, text: null, title: null }
+      const fetched = await api.versionText(artifactId, top.number)
+      if (fetched.representation !== 'source_markdown') {
+        return { version: top.number, text: null, title: null }
+      }
+      return {
+        version: top.number,
+        text: normalizeText(fetched.text),
+        title: fetched.title,
+      }
+    },
+    gcTime: 0,
+    staleTime: Infinity,
+    retry: false,
+  })
+
+  const analysis = useMemo(() => {
+    const data = newest.data
+    if (!data || data.text === null) return null
+    const refusal = prepare(data.text).refusal ?? prepare(mine).refusal
+    if (tooLargeToCompare(mine, data.text)) return { refusal, large: true as const }
+    const list = segments(mine, data.text)
+    const hunks = codeHunks(mine, data.text)
+    if (!list || !hunks) return { refusal, large: true as const }
+    const rows = refusal
+      ? null
+      : blockRows(splitBlocks(prepare(mine).body), splitBlocks(prepare(data.text).body))
+    return { refusal, large: false as const, list, hunks, rows, changes: changesOf(list) }
+  }, [newest.data, mine])
+
+  const rebase = useMutation({
+    mutationFn: (choice: { markdown?: string; title?: string }) => {
+      if (!newest.data) throw new Error('The newest version is not loaded.')
+      return api.rebase(copyId, {
+        to_version: newest.data.version,
+        expected_revision: getRevision(),
+        ...choice,
+      })
+    },
+    meta: { errorShownInline: true },
+  })
+
+  const finish = (choice: { markdown?: string; title?: string }, continuePublishing: boolean) =>
+    rebase.mutate(choice, {
+      onSuccess: (saved) =>
+        onResolved({
+          saved,
+          markdown: choice.markdown ?? null,
+          title: choice.title ?? null,
+          continuePublishing,
+        }),
+    })
+
+  const compiled = analysis && !analysis.large ? compile(analysis.list, taken) : null
+  const compiledRefusal = compiled === null ? null : prepare(compiled).refusal
+  const code = rebase.isError ? errorCode(rebase.error) : ''
+  const body = rebase.isError ? errorBody(rebase.error) : {}
+  const moved = code === 'base_not_head'
+  const stale = code === 'stale_revision'
+  const canTake = analysis !== null && !analysis.refusal && !analysis.large
+  const version = newest.data?.version
+
+  const heading = baseDeleted
+    ? 'The version you started from was deleted'
+    : 'A newer version exists'
+  const lead = baseDeleted
+    ? `Your working copy was taken from a version that no longer exists. Version ${version ?? '…'} is the newest. Your text is kept as it is until you choose.`
+    : reason === 'publish'
+      ? `Version ${version ?? '…'} was published while you were editing, so yours cannot go on top of it yet. Your text is kept as it is until you choose.`
+      : `Version ${version ?? '…'} was published after you started this working copy. Your text is kept as it is until you choose.`
+
+  if (view === 'parts' && analysis && !analysis.large) {
+    return (
+      <DialogShell
+        open
+        size="large"
+        title="Take parts of the newest version"
+        body="For each change, pick the text to use. The result replaces your working copy text, and you can keep editing it before you publish."
+        onDismiss={onClose}
+        error={
+          rebase.isError && !moved && !stale
+            ? readableError(rebase.error, 'Could not apply')
+            : undefined
+        }
+        actions={
+          <>
+            <Button type="button" variant="invisible" onClick={() => setView('visual')}>
+              Back
+            </Button>
+            <Button
+              type="button"
+              variant="primary"
+              disabled={rebase.isPending || !!compiledRefusal}
+              onClick={() => compiled !== null && finish({ markdown: compiled }, false)}
+            >
+              {rebase.isPending ? 'Applying…' : 'Use this text'}
+            </Button>
+          </>
+        }
+      >
+        {compiledRefusal && <Note tone="warn">{compiledRefusal}</Note>}
+        {(moved || stale) && (
+          <Moved stale={stale} head={body.head_version} onReload={() => reload()} />
+        )}
+        <PartsPicker
+          changes={analysis.changes}
+          taken={taken}
+          onToggle={(id, takeNew) =>
+            setTaken((current) => {
+              const next = new Set(current)
+              if (takeNew) next.add(id)
+              else next.delete(id)
+              return next
+            })
+          }
+          onAll={(takeNew) =>
+            setTaken(takeNew ? new Set(analysis.changes.map((change) => change.id)) : new Set())
+          }
+        />
+      </DialogShell>
+    )
+  }
+
+  function reload() {
+    rebase.reset()
+    setTaken(new Set())
+    setView('visual')
+    setRound((n) => n + 1)
+  }
+
+  return (
+    <>
+      <DialogShell
+        open
+        size="large"
+        title={heading}
+        body={lead}
+        onDismiss={onClose}
+        error={
+          rebase.isError && !moved && !stale
+            ? readableError(rebase.error, 'Could not apply')
+            : undefined
+        }
+        actions={
+          <>
+            <Button type="button" variant="invisible" onClick={onClose}>
+              Decide later
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={rebase.isPending || !canTake}
+              onClick={() => setConfirmSwitch(true)}
+            >
+              Switch to the new version
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={rebase.isPending || !canTake || analysis.changes.length === 0}
+              onClick={() => setView('parts')}
+            >
+              Take parts of it
+            </Button>
+            <Button
+              type="button"
+              variant="primary"
+              disabled={rebase.isPending || !newest.data}
+              onClick={() => finish({}, reason === 'publish')}
+            >
+              {rebase.isPending ? 'Applying…' : 'Publish mine on top'}
+            </Button>
+          </>
+        }
+      >
+        {newest.isPending && <StateView state="loading" message="Loading the newest version" />}
+        {newest.isError && (
+          <StateView
+            state="failed"
+            message={readableError(newest.error, 'The newest version did not load.')}
+            action={
+              <Button type="button" variant="secondary" onClick={() => reload()}>
+                Try again
+              </Button>
+            }
+          />
+        )}
+        {(moved || stale) && (
+          <Moved stale={stale} head={body.head_version} onReload={() => reload()} />
+        )}
+        {newest.data && newest.data.text === null && (
+          <Note tone="neutral">
+            The newest version was not written in Markdown, so it cannot be compared or opened here.
+            You can still publish your text on top of it.
+          </Note>
+        )}
+        {analysis?.refusal && (
+          <Note tone="warn">
+            {analysis.refusal} Taking the newest version into the editor is not possible, but you
+            can still publish yours on top.
+          </Note>
+        )}
+        {analysis?.large && (
+          <Note tone="neutral">
+            The two texts are too large to compare here. Download yours first if you want to keep a
+            copy.
+          </Note>
+        )}
+        {analysis && !analysis.large && (
+          <>
+            <div style={{ display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap' }}>
+              <Segmented
+                type="single"
+                size="small"
+                aria-label="How to compare"
+                value={view}
+                onValueChange={(next) => {
+                  if (next === 'visual' || next === 'code') setView(next)
+                }}
+              >
+                <Segmented.Item value="visual" disabled={!analysis.rows}>
+                  Visual
+                </Segmented.Item>
+                <Segmented.Item value="code">Code</Segmented.Item>
+              </Segmented>
+              <span style={{ fontSize: 13, color: 'var(--ds-text-secondary)' }}>
+                Your copy compared with version {version}
+              </span>
+              <ButtonInline
+                color="muted"
+                onClick={() => downloadMarkdown(mineDraft.title, mineDraft.markdown)}
+              >
+                Download my text
+              </ButtonInline>
+            </div>
+            {analysis.changes.length === 0 ? (
+              <Note tone="neutral">Your copy and version {version} read the same.</Note>
+            ) : view === 'code' || !analysis.rows ? (
+              <CodeDiff hunks={analysis.hunks} />
+            ) : (
+              <VisualDiff rows={analysis.rows} />
+            )}
+          </>
+        )}
+      </DialogShell>
+      <ConfirmAction
+        open={confirmSwitch}
+        title="Switch to the new version?"
+        body={`Your changes in this working copy are discarded and replaced by version ${version ?? ''}. Published versions are not affected.`}
+        confirmLabel="Discard mine and switch"
+        busyLabel="Switching…"
+        busy={rebase.isPending}
+        onCancel={() => setConfirmSwitch(false)}
+        onConfirm={() => {
+          if (!newest.data || newest.data.text === null) return
+          finish(
+            {
+              markdown: newest.data.text,
+              ...(newest.data.title ? { title: newest.data.title } : {}),
+            },
+            false,
+          )
+        }}
+      />
+    </>
+  )
+}
+
+function Moved({ stale, head, onReload }: { stale: boolean; head?: number; onReload: () => void }) {
+  return (
+    <Note
+      tone="warn"
+      heading={stale ? 'This working copy changed meanwhile' : 'Another version was just published'}
+      action={{ label: 'Load it again', onClick: onReload }}
+    >
+      {stale
+        ? 'It was saved from another tab. Load it again and choose again.'
+        : `Version ${head ?? 'newer'} is now the newest. Load it again and choose again.`}
+    </Note>
+  )
+}

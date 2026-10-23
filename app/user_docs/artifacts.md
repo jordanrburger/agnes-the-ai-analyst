@@ -152,10 +152,22 @@ them.
 - **Publish.** **Publish** makes a new version of the artifact, or, for a new
   document, a new artifact. You can add a short note on what changed and
   keywords; they start from the previous version's. If someone published a newer
-  version while you were editing, you are told so and your working copy is kept.
+  version while you were editing, you are shown what differs and choose how to
+  go on (see below). Your working copy is never lost.
 - **Comments.** On an existing artifact, the comments button lists its open
   comments. **Show in text** highlights the passage a comment is about, or says
   the text has changed since.
+- **If a newer version exists.** When someone, or an agent, published a newer
+  version after you started (or the version you started from was deleted), the
+  editor shows both side by side: a **Visual** view with the paragraphs, headings
+  and tables only one side has marked, and a **Code** view with the Markdown
+  lines that differ. You choose one of three ways on:
+  **Switch to the new version** discards your changes and starts again from the
+  newest version; **Take parts of it** lets you pick, change by change, whether to
+  keep your text or take the newest version's, and puts the result in the editor
+  so you can keep editing; **Publish mine on top** keeps your text as it is and
+  publishes it as the next version, and the newer version stays in the history.
+  You can download your text first, or decide later and keep editing.
 - **If it changed somewhere else.** If the same working copy was saved from
   another tab, you choose between the other version and yours. You can download
   your text first.

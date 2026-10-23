@@ -112,6 +112,7 @@ def test_stale_save_is_refused_with_the_current_revision(env):
     wc = _new(env)
     first = _save(env, wc, markdown="# Plan\n\nsecond")
     assert first.status_code == 200 and first.json()["revision"] == wc["revision"] + 1
+    assert "markdown" not in first.json()
     stale = _save(env, wc, markdown="# Plan\n\nlost")
     assert stale.status_code == 409
     assert stale.json()["detail"]["error"] == "stale_revision"
@@ -347,7 +348,7 @@ def test_switch_off_closes_the_editor_but_the_owner_can_still_read_their_text(en
     switch["on"] = False
     c = env["c"]
     assert c.get(BASE, headers=env["owner"]).status_code == 200
-    assert c.get(f"{BASE}/{wc['id']}", headers=env["owner"]).json()["markdown"] == wc["markdown"]
+    assert c.get(f"{BASE}/{wc['id']}", headers=env["owner"]).json()["markdown"] == "# Plan\n\nfirst draft"
     for call in (
         c.post(BASE, json={}, headers=env["owner"]),
         c.delete(f"{BASE}/{wc['id']}", headers=env["owner"]),
@@ -516,3 +517,109 @@ def test_purging_the_artifact_keeps_the_working_copy_as_an_unpublished_document(
     assert [w["id"] for w in c.get(BASE, headers=owner).json()["data"]] == [wc["id"]]
     again = _publish(env, saved if saved["revision"] == kept.json()["revision"] else kept.json())
     assert again.status_code == 200 and again.json()["artifact_id"] != pub["id"]
+
+
+def _rebase(env, wc, to_version, who="owner", **extra):
+    return env["c"].post(
+        f"{BASE}/{wc['id']}/rebase",
+        json={"to_version": to_version, "expected_revision": wc["revision"], **extra},
+        headers=env[who],
+    )
+
+
+def _edited_behind(env):
+    c, owner = env["c"], env["owner"]
+    pub = c.post("/api/artifacts", json={"markdown": "# Memo\n\nv1 text"}, headers=owner).json()
+    wc = c.post(BASE, json={"artifact_id": pub["id"]}, headers=owner).json()
+    saved = _save(env, wc, markdown="# Memo\n\nmy edit").json()
+    newer = c.post(
+        f"/api/artifacts/{pub['id']}/versions", json={"markdown": "# Memo\n\nv2 text", "base_version": 1}, headers=owner
+    )
+    assert newer.status_code == 201
+    return pub, saved
+
+
+def test_rebase_moves_the_copy_onto_the_newest_version_so_it_publishes_on_top(env):
+    _pub, saved = _edited_behind(env)
+    assert _publish(env, saved).status_code == 409
+    moved = _rebase(env, saved, 2)
+    assert moved.status_code == 200, moved.text
+    body = moved.json()
+    assert body["base_version"] == 2 and body["revision"] == saved["revision"] + 1 and "markdown" not in body
+    kept = env["c"].get(f"{BASE}/{saved['id']}", headers=env["owner"]).json()
+    assert kept["markdown"] == "# Memo\n\nmy edit"
+    published = _publish(env, body)
+    assert published.status_code == 200 and published.json()["version"] == 3
+
+
+def test_rebase_can_replace_the_text_and_follows_the_front_matter_mode(env):
+    _pub, saved = _edited_behind(env)
+    deck = "---\nagnes:\n  mode: slides\n---\n\n# One\n\n---\n\n# Two\n"
+    moved = _rebase(env, saved, 2, markdown=deck, title="Renamed")
+    assert moved.status_code == 200, moved.text
+    assert moved.json()["mode"] == "slides" and moved.json()["title"] == "Renamed"
+    assert env["c"].get(f"{BASE}/{saved['id']}", headers=env["owner"]).json()["markdown"] == deck
+
+
+def test_rebase_is_a_compare_and_set_on_the_revision_and_names_the_newest_version(env):
+    _pub, saved = _edited_behind(env)
+    stale = _rebase(env, {**saved, "revision": saved["revision"] + 5}, 2)
+    assert stale.status_code == 409 and stale.json()["detail"]["error"] == "stale_revision"
+    assert stale.json()["detail"]["current_revision"] == saved["revision"]
+    wrong = _rebase(env, saved, 1)
+    assert wrong.status_code == 409 and wrong.json()["detail"]["error"] == "base_not_head"
+    assert wrong.json()["detail"]["head_version"] == 2
+    assert env["c"].get(f"{BASE}/{saved['id']}", headers=env["owner"]).json()["revision"] == saved["revision"]
+
+
+def test_rebase_is_owner_only_needs_editor_level_and_a_published_artifact(env):
+    from src.repositories import artifacts_repo
+
+    pub, saved = _edited_behind(env)
+    hidden = _rebase(env, saved, 2, who="other")
+    assert hidden.status_code == 404 and hidden.json()["detail"]["error"] == "working_copy_not_found"
+
+    fresh = _new(env)
+    unpublished = _rebase(env, fresh, 1)
+    assert unpublished.status_code == 409 and unpublished.json()["detail"]["error"] == "invalid_state"
+
+    repo = artifacts_repo()
+    with repo.engine.begin() as conn:
+        repo.replace_user_grants(conn, pub["id"], {"other1": "manage"}, actor_id="analyst1")
+    theirs = env["c"].post(BASE, json={"artifact_id": pub["id"]}, headers=env["other"]).json()
+    with repo.engine.begin() as conn:
+        repo.replace_user_grants(conn, pub["id"], {"other1": "read"}, actor_id="analyst1")
+    demoted = _rebase(env, theirs, 2, who="other")
+    assert demoted.status_code == 403 and demoted.json()["detail"]["error"] == "insufficient_level"
+
+
+def test_rebase_is_closed_with_the_switch(env, switch):
+    _pub, saved = _edited_behind(env)
+    switch["on"] = False
+    closed = _rebase(env, saved, 2)
+    assert closed.status_code == 404 and closed.json()["detail"]["error"] == "artifact_web_editor_disabled"
+
+
+def test_a_person_cannot_hold_more_working_copies_than_the_cap(env, monkeypatch):
+    from app.instance_config import artifacts_limits
+
+    capped = {**artifacts_limits(), "max_working_copies_per_user": 2}
+    monkeypatch.setattr("app.instance_config.artifacts_limits", lambda: capped)
+    _new(env)
+    _new(env)
+    refused = env["c"].post(BASE, json={"title": "third"}, headers=env["owner"])
+    assert refused.status_code == 409 and refused.json()["detail"]["error"] == "working_copy_limit"
+    assert env["c"].post(BASE, json={"title": "theirs"}, headers=env["other"]).status_code == 201
+
+
+def test_a_working_copy_has_its_own_size_cap_and_the_body_is_refused_before_it_is_parsed(env, monkeypatch):
+    from app.instance_config import artifacts_limits
+
+    wc = _new(env)
+    small = {**artifacts_limits(), "max_working_copy_bytes": 1024}
+    monkeypatch.setattr("app.instance_config.artifacts_limits", lambda: small)
+    over = _save(env, wc, markdown="x" * 2000)
+    assert over.status_code == 413 and over.json()["detail"]["error"] == "too_large"
+    flood = _save(env, wc, markdown="x" * 200_000)
+    assert flood.status_code == 413
+    assert flood.json()["detail"]["message"].startswith("request body is over")

@@ -27,12 +27,13 @@ import { isImageType, prepareImage } from './images'
 import { clearLocal, readLocal, recordKey, writeLocal, type LocalRecord } from './localStore'
 import { PreviewDialog } from './PreviewDialog'
 import { PublishDialog } from './PublishDialog'
+import { RebaseDialog, type RebaseOutcome, type RebaseReason } from './RebaseDialog'
 import { RefusedView } from './RefusedView'
 import { Toolbar } from './Toolbar'
 import { TopBar } from './TopBar'
 import { useViewportRest } from './useViewportRest'
 
-type DialogName = 'link' | 'image' | 'publish' | 'preview' | 'discard' | null
+type DialogName = 'link' | 'image' | 'publish' | 'preview' | 'discard' | 'rebase' | null
 
 const PERSIST_MS = 300
 const UNSAVEABLE =
@@ -67,6 +68,9 @@ export function LiveEditor({
   const [artifactId, setArtifactId] = useState(copy.artifact_id ?? null)
   const [baseVersion, setBaseVersion] = useState(copy.base_version ?? null)
   const [busy, setBusy] = useState(false)
+  const [behind, setBehind] = useState<{ deleted: boolean } | null>(null)
+  const [rebaseReason, setRebaseReason] = useState<RebaseReason>('open')
+  const [mineSnapshot, setMineSnapshot] = useState({ markdown: '', title: '' })
   const [resolving, setResolving] = useState(false)
   const [conflictHidden, setConflictHidden] = useState(false)
   const [revision, setRevision] = useState(copy.revision)
@@ -356,6 +360,85 @@ export function LiveEditor({
     }
   }
 
+  const openRebase = async (reason: RebaseReason, deleted?: boolean) => {
+    if (deleted !== undefined) setBehind({ deleted })
+    setBusy(true)
+    try {
+      if (!(await settle())) return
+      const draft = read()
+      setMineSnapshot({ markdown: draft.markdown, title: draft.title })
+      setRebaseReason(reason)
+      setDialog('rebase')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const openRebaseRef = useRef(openRebase)
+  openRebaseRef.current = openRebase
+
+  useEffect(() => {
+    if (!ready || !artifactId || baseVersion === null) return
+    let live = true
+    void api
+      .versions(artifactId)
+      .then((list) => {
+        if (!live) return
+        const liveRows = list.data.filter((row) => row.state === 'live')
+        const newest = liveRows.reduce((top, row) => Math.max(top, row.number), 0)
+        const deleted = !liveRows.some((row) => row.number === baseVersion)
+        if (newest > baseVersion || deleted) {
+          setBehind({ deleted })
+          void openRebaseRef.current('open')
+        }
+      })
+      .catch(() => undefined)
+    return () => {
+      live = false
+    }
+  }, [ready, artifactId, baseVersion, api])
+
+  const rebased = async (outcome: RebaseOutcome) => {
+    const saver = saverRef.current
+    const { saved } = outcome
+    if (!saver || !editor) return
+    if (outcome.markdown !== null) {
+      const source = prepare(outcome.markdown)
+      if (source.refusal) {
+        toast.error(source.refusal)
+        return
+      }
+      const draft: Draft = {
+        markdown: outcome.markdown,
+        title: saved.title,
+        mode: saved.mode,
+      }
+      applyDocument(draft, source)
+      originalRef.current = outcome.markdown
+      editedRef.current = false
+      baselineRef.current = contentKey(editor)
+      saver.resolve(saved.revision, digest(draft))
+      showStatus({ state: 'saved' })
+      await clearLocal(key).catch(() => undefined)
+    } else {
+      saver.resolve(saved.revision)
+    }
+    setRevision(saved.revision)
+    setBaseVersion(saved.base_version ?? null)
+    setBehind(null)
+    void queryClient.invalidateQueries({ queryKey: KEYS.mine })
+    if (outcome.continuePublishing) {
+      setDialog('publish')
+      return
+    }
+    setDialog(null)
+    toast.success(
+      outcome.markdown === null
+        ? `Your copy now sits on top of version ${saved.base_version}`
+        : 'Your working copy is updated. Keep editing, then publish.',
+    )
+  }
+
   const conflict = status.state === 'conflict'
 
   useEffect(() => {
@@ -497,6 +580,19 @@ export function LiveEditor({
           />
         </div>
       )}
+      {behind && dialog !== 'rebase' && (
+        <div style={{ padding: '8px 16px' }}>
+          <Note
+            tone="warn"
+            heading={
+              behind.deleted ? 'The version you started from was deleted' : 'A newer version exists'
+            }
+            action={{ label: 'Review it', onClick: () => void openRebase('open') }}
+          >
+            Compare it with your text and choose how to carry on. Nothing changes until you choose.
+          </Note>
+        </div>
+      )}
       {status.state === 'offline' && (
         <div style={{ padding: '8px 16px' }}>
           <Note tone="warn">
@@ -605,6 +701,20 @@ export function LiveEditor({
             void queryClient.invalidateQueries({ queryKey: KEYS.mine })
           }}
           onKeepEditing={() => setDialog(null)}
+          onBehind={(deleted) => void openRebase('publish', deleted)}
+          onClose={() => setDialog(null)}
+        />
+      )}
+      {dialog === 'rebase' && artifactId && (
+        <RebaseDialog
+          api={api}
+          copyId={copy.id}
+          artifactId={artifactId}
+          reason={rebaseReason}
+          baseDeleted={behind?.deleted ?? false}
+          mine={mineSnapshot}
+          getRevision={() => saverRef.current?.revision ?? revision}
+          onResolved={(outcome) => void rebased(outcome)}
           onClose={() => setDialog(null)}
         />
       )}
