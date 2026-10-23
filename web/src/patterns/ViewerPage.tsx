@@ -104,6 +104,25 @@ export function ViewerPage<T>({
   notFound,
   children,
 }: ViewerPageProps<T>) {
+  const pageRef = useRef<HTMLDivElement | null>(null)
+  const focusPanel = useRef(false)
+  const focusToggle = useRef(false)
+  useEffect(() => {
+    const page = pageRef.current
+    if (!page) return
+    if (panel && focusPanel.current) {
+      focusPanel.current = false
+      page
+        .querySelector<HTMLElement>(
+          '.viewer-page__panel [aria-checked="true"], .viewer-page__panel [data-state="on"], .viewer-page__panel button',
+        )
+        ?.focus()
+    }
+    if (!panel && focusToggle.current) {
+      focusToggle.current = false
+      page.querySelector<HTMLElement>('.record-bar__panel')?.focus()
+    }
+  }, [panel])
   if (query.isPending) return <PageSkeleton kind="detail" label={loading} />
   if (query.isError) {
     if (isNotFound(query.error)) return <>{notFound}</>
@@ -117,7 +136,7 @@ export function ViewerPage<T>({
   const notices = banners?.(entity)
   const reopen = tabs.find((t) => t.value === lastPanel) ?? tabs[0] ?? null
   return (
-    <div className="viewer-page">
+    <div className="viewer-page" ref={pageRef}>
       <RecordBar
         back={head.back}
         lead={head.lead}
@@ -143,7 +162,10 @@ export function ViewerPage<T>({
           tabs.length > 0
             ? {
                 open: active !== null,
-                onToggle: () => onPanelChange(active ? null : (reopen?.value ?? null)),
+                onToggle: () => {
+                  focusPanel.current = !active
+                  onPanelChange(active ? null : (reopen?.value ?? null))
+                },
                 label: 'Side panel',
                 flag: tabs.some((t) => t.flag),
               }
@@ -156,11 +178,30 @@ export function ViewerPage<T>({
           <div className="viewer-page__canvas">{shown}</div>
         </div>
         {active && (
-          <aside className="viewer-page__panel" aria-label={active.label}>
+          <aside
+            className="viewer-page__panel"
+            aria-label={active.label}
+            onKeyDown={(event) => {
+              if (event.key !== 'Escape' || event.defaultPrevented) return
+              if (
+                (event.target as HTMLElement).closest(
+                  '[role="dialog"], [role="menu"], [role="listbox"]',
+                )
+              )
+                return
+              event.preventDefault()
+              focusToggle.current = true
+              onPanelChange(null)
+            }}
+          >
             <SidePanel
               docked
               open
-              onOpenChange={(open) => !open && onPanelChange(null)}
+              onOpenChange={(open) => {
+                if (open) return
+                focusToggle.current = true
+                onPanelChange(null)
+              }}
               title={active.label}
               tabs={{
                 label: 'Side panel',

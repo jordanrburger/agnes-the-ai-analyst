@@ -15,6 +15,7 @@ import {
   relativeAgo,
 } from '../../../patterns'
 import { SettingGroup, SettingRow } from '../../../patterns/SettingRow'
+import { OwnerPicker, type OwnerChoice } from '../../owner-picker/OwnerPicker'
 import { toast } from '../../../patterns/toast'
 import { WebhookGuideDialog } from '../../artifacts-filters/WatchChannelDialog'
 import { SwitchRow, useArtifactSave } from './autosave'
@@ -448,14 +449,14 @@ export function NotificationsSection({
 }
 
 export function TransferSection({ api, id }: { api: ApiClient; id: string }) {
-  const [owner, setOwner] = useState('')
+  const [owner, setOwner] = useState<OwnerChoice | null>(null)
   const [confirming, setConfirming] = useState(false)
   const transfer = useMutation({
     mutationFn: () =>
       call(
         api.POST('/api/admin/artifacts/{artifact_id}/transfer-ownership', {
           params: { path: { artifact_id: id } },
-          body: { new_owner_user_id: owner.trim() },
+          body: { new_owner_user_id: owner?.id ?? '' },
         } as never),
         'Could not transfer ownership',
       ),
@@ -472,19 +473,20 @@ export function TransferSection({ api, id }: { api: ApiClient; id: string }) {
       <SettingGroup>
         <SettingRow
           layout="stacked"
-          label="New owner user ID"
+          label="New owner"
+          description="Search by name or email."
           control={({ controlId }) => (
-            <TextInput id={controlId} placeholder="usr_…" value={owner} onValueChange={setOwner} />
+            <OwnerPicker api={api} id={controlId} value={owner} onChange={setOwner} />
           )}
         />
         <SettingRow
           label="Transfer this artifact"
-          description="You keep your current level."
+          description={owner ? `${owner.label} becomes the owner.` : 'Pick the new owner first.'}
           control={() => (
             <Button
               variant="danger"
               size="small"
-              disabled={!owner.trim()}
+              disabled={!owner}
               onClick={() => setConfirming(true)}
             >
               Transfer
@@ -496,7 +498,7 @@ export function TransferSection({ api, id }: { api: ApiClient; id: string }) {
         <ConfirmAction
           open
           title="Transfer ownership?"
-          body="The new owner gets full control; you keep your current level."
+          body={`${owner?.label ?? 'The new owner'} gets full control; you keep your current level.`}
           confirmLabel="Transfer"
           busy={transfer.isPending}
           tone="danger"
