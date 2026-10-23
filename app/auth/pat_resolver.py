@@ -244,6 +244,10 @@ def _session_anchor_refusal(user: Mapping[str, Any], session: Any) -> Resolution
     sub, iat = session.get("sub"), session.get("iat")
     if not isinstance(sub, str) or not sub or isinstance(iat, bool) or not isinstance(iat, int):
         return "invalid_token"
+    try:
+        issued_at = datetime.fromtimestamp(iat, tz=UTC)
+    except (OverflowError, OSError, ValueError):
+        return "invalid_token"
     if sub == user.get("id"):
         session_user: Mapping[str, Any] | None = user
     else:
@@ -252,11 +256,7 @@ def _session_anchor_refusal(user: Mapping[str, Any], session: Any) -> Resolution
         session_user = users_repo().get_by_id(sub)
     if not session_user or not bool(session_user.get("active", True)):
         return "session_revoked"
-    try:
-        revoked = session_revoked(dict(session_user), iat)
-    except (OverflowError, OSError, ValueError):
-        return "invalid_token"
-    return "session_revoked" if revoked else None
+    return "session_revoked" if session_revoked(dict(session_user), issued_at) else None
 
 
 def credential_anchor_refusal(user: Mapping[str, Any], payload: Mapping[str, Any]) -> ResolutionReason | None:
