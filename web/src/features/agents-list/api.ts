@@ -14,7 +14,6 @@ import type { AgentsIndex } from './model'
 export type AgentReach = components['schemas']['AgentReachResponse']
 export type AgentSchedule = components['schemas']['ScheduleRowOut']
 export type AgentRun = components['schemas']['AgentRunOut']
-export type AgentLook = components['schemas']['AgentAvatarLook']
 
 export type AgentRunTranscript = components['schemas']['AgentRunTranscriptOut']
 export type TranscriptMessage = components['schemas']['RunTranscriptMessageOut']
@@ -140,20 +139,6 @@ export function agentsListApi(api: ApiClient) {
           body: agentId ? { agent_id: agentId } : undefined,
         }),
       ) as Promise<AgentTemplateItem>,
-    setLook: (
-      agentId: string,
-      look: { colour?: string; accessory?: string; shape?: string },
-    ): Promise<AgentLook> =>
-      unwrap(
-        api.PUT('/api/v1/agents/{agent_id}/avatar', {
-          params: { path: { agent_id: agentId } },
-          body: look,
-        }),
-      ),
-    resetLook: (agentId: string): Promise<AgentLook> =>
-      unwrap(
-        api.DELETE('/api/v1/agents/{agent_id}/avatar', { params: { path: { agent_id: agentId } } }),
-      ),
     deleteTemplate: (templateId: string) =>
       unwrap(
         api.DELETE('/api/v1/agent-templates/{template_id}', {

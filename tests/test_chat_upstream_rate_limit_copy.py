@@ -434,29 +434,3 @@ def test_a_persisted_delivery_failure_has_its_own_sentence():
     assert persisted != plain
     assert "saved" in persisted.lower(), persisted
     assert "back in the box" not in persisted.lower(), persisted
-
-
-def test_a_failed_turn_offers_retry_only_where_retrying_can_help():
-    cases = [
-        "engine_error",
-        "runner_not_ready",
-        "rate_limited",
-        "human_input_timeout",
-        "turn_paused",
-        "delivery_failed",
-        "agent_access",
-        "max_session_tokens",
-        "budget_exhausted",
-    ]
-    out = _run_js(f"process.stdout.write(JSON.stringify({json.dumps(cases)}.map((k) => M.chatErrorRetryable(k))));")
-    assert dict(zip(cases, out, strict=True)) == {
-        "engine_error": True,
-        "runner_not_ready": True,
-        "rate_limited": True,
-        "human_input_timeout": False,
-        "turn_paused": False,
-        "delivery_failed": False,
-        "agent_access": False,
-        "max_session_tokens": False,
-        "budget_exhausted": False,
-    }

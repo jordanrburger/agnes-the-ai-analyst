@@ -1229,24 +1229,16 @@ def get_news_enabled() -> bool:
     return feature_enabled("features", "news_enabled", env_var="AGNES_NEWS_ENABLED", default=False)
 
 
-def get_home_dashboard_enabled() -> bool:
+def get_artifacts_apps_merged_enabled() -> bool:
     from app.switches import switch_value
 
-    return bool(switch_value("home_dashboard"))
+    return bool(switch_value("artifacts_apps_merged"))
 
 
 def get_artifact_viewer_enabled() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value("artifact_viewer"))
-
-
-def get_library_knowledge_map_enabled() -> bool:
-    from app.switches import switch_value
-
-    if not switch_value("library_knowledge_map"):
-        return False
-    return feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False)
 
 
 def get_knowledge_digests_ui_enabled() -> bool:
@@ -4285,7 +4277,9 @@ def get_session_analysis_taxonomy_policy() -> MatchPolicy:
     if not math.isfinite(threshold):
         threshold = DEFAULT_MATCH_THRESHOLD
     retire_after = _clamped_int(
-        get_value("session_analysis", "taxonomy", "retire_after_cold_refits", default=DEFAULT_RETIRE_AFTER_COLD_REFITS),
+        get_value(
+            "session_analysis", "taxonomy", "retire_after_cold_refits", default=DEFAULT_RETIRE_AFTER_COLD_REFITS
+        ),
         default=DEFAULT_RETIRE_AFTER_COLD_REFITS,
         lo=1,
         hi=100,
@@ -4293,13 +4287,12 @@ def get_session_analysis_taxonomy_policy() -> MatchPolicy:
     return MatchPolicy(match_threshold=max(0.5, min(1.0, threshold)), retire_after_cold_refits=retire_after)
 
 
+
 def get_session_analysis_taxonomy_config() -> NamingPolicy:
     defaults = NamingPolicy()
 
     def _int(key: str, default: int, lo: int, hi: int) -> int:
-        return _clamped_int(
-            get_value("session_analysis", "taxonomy", key, default=default), default=default, lo=lo, hi=hi
-        )
+        return _clamped_int(get_value("session_analysis", "taxonomy", key, default=default), default=default, lo=lo, hi=hi)
 
     def _float(key: str, default: float, lo: float, hi: float) -> float:
         return _clamped_float(
@@ -4316,7 +4309,6 @@ def get_session_analysis_taxonomy_config() -> NamingPolicy:
         induction_max_topics=_int("induction_max_topics", defaults.induction_max_topics, 20, 5_000),
         naming_backfill_threshold=_float("naming_backfill_threshold", defaults.naming_backfill_threshold, 0.0, 1.0),
     )
-
 
 SESSION_ANALYSIS_FAILURE_ISSUES_BOUNDS: dict[str, tuple[int, int, int]] = {
     "min_conversations": (3, 1, 10_000),

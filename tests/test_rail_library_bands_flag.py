@@ -96,10 +96,9 @@ class TestLibraryAbsorbsTheBandHighlightWhenOff:
         monkeypatch.delenv("AGNES_RAIL_LIBRARY_BANDS", raising=False)
         assert _is_on(self._library_row(seeded_app, "/library?section=memory_domain"))
 
-    def test_scope_available_lands_on_plugins_when_off(self, seeded_app, monkeypatch):
+    def test_scope_available_lights_library_when_off(self, seeded_app, monkeypatch):
         monkeypatch.delenv("AGNES_RAIL_LIBRARY_BANDS", raising=False)
-        rail = _rail(_get_library(seeded_app, "/library?scope=available").text)
-        assert _is_on(_row(rail, "nav-plugins"))
+        assert _is_on(self._library_row(seeded_app, "/library?scope=available"))
 
     def test_section_data_package_does_not_light_library_once_on(self, seeded_app, monkeypatch):
         """Sanity check on the flip side, so this file alone proves the gate

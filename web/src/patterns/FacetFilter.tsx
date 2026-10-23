@@ -85,7 +85,6 @@ export interface FacetFilterProps<T> {
   menu?: FacetMenu
   counts?: boolean
   trigger?: 'filter' | 'add' | 'icon'
-  /** Keeps the trigger in its slot on a view the filters do not apply to. */
   disabled?: boolean
 }
 

@@ -96,12 +96,12 @@ describe('ConnectionDetail — loading and error states', () => {
 })
 
 describe('ConnectionDetail — header', () => {
-  it('renders the connection name as the title and falls back to the Plugins connections', async () => {
+  it('renders the connection name as the title and falls back to the Library connections', async () => {
     mount(PATH, ok(source()))
     expect(await screen.findByRole('heading', { name: 'Snowflake Warehouse' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'All connections' })).toHaveAttribute(
       'href',
-      '/plugins?view=connections',
+      '/library?section=mcp_source',
     )
   })
 

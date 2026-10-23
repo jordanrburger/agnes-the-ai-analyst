@@ -377,58 +377,21 @@ def test_rejected_content_type_shows_the_servers_real_reason():
           + "kind='document'. Accepted for kind='document': doc, docx, md, pdf, pptx, "
           + "rtf, txt. Rename the file or choose the correct kind.";
         paste([png]);
-        await Promise.resolve();
-        await new Promise((r) => setTimeout(r, 0));
-        const chip = strip.kids[0];
-        const reason = chip.kids.find((k) => k.className === "cloud-chat-attachment-text").kids[1];
         const { ready, failed } = await ChatAttachments.settle(ChatAttachments.take());
         console.log(JSON.stringify({
           ready: ready.length,
           failed: failed.length,
-          state: chip.dataset.state,
-          onCard: reason.textContent,
           toasts: toasts.map((t) => t[0]),
         }));
       })();
     """)
     assert out["ready"] == 0
     assert out["failed"] == 1
-    assert out["state"] == "error"
-    shown = out["onCard"]
+    assert len(out["toasts"]) == 1
+    shown = out["toasts"][0]
     assert "application/x-msdownload" in shown, f"reason missing from: {shown!r}"
     assert "pptx" in shown, f"accepted list missing from: {shown!r}"
     assert "can't be attached to a chat" not in shown, "stale hardcoded copy is back"
-    assert out["toasts"] == [], "the card says it; a toast on top repeats it"
-
-
-def test_picked_files_land_as_cards_straight_away():
-    out = _run("""
-      (async () => {
-        const csv = { name: "Q3 sales.csv", type: "text/csv", size: 2048 };
-        const added = ChatAttachments.addPicked([csv, png]);
-        const cards = strip.kids.filter((k) => k.className === "cloud-chat-attachment");
-        const cardsBeforeUpload = cards.length;
-        const statesBeforeUpload = cards.map((k) => k.dataset.state);
-        await ChatAttachments.settle(ChatAttachments.take());
-        console.log(JSON.stringify({ added, cardsBeforeUpload, statesBeforeUpload, kinds: calls.map((c) => c.kind) }));
-      })();
-    """)
-    assert out["added"] == 2
-    assert out["cardsBeforeUpload"] == 2
-    assert out["statesBeforeUpload"] == ["uploading", "uploading"]
-    assert out["kinds"] == ["data", "image"]
-
-
-def test_picked_files_are_refused_in_a_co_drive_session():
-    out = _run("""
-      ChatAttachments.setCoDrive(true);
-      const added = ChatAttachments.addPicked([png]);
-      console.log(JSON.stringify({ added, cards: strip.kids.length, calls: calls.length, said: toasts.map((t) => t[0]) }));
-    """)
-    assert out["added"] == 0
-    assert out["cards"] == 0
-    assert out["calls"] == 0
-    assert "co-drive" in out["said"][0]
 
 
 # ---------------------------------------------------------------------------
@@ -565,6 +528,41 @@ def test_dialog_upload_name_survives_the_server_filename_rule():
     # Same file picked twice in one second must not overwrite itself, and the
     # counter is shared with the paste path rather than a second one.
     assert out["reported"] != out["again"]
+
+
+def test_chat_upload_dialogs_bind_the_sanitized_name():
+    """A static guard, because the failure mode is a silent omission.
+
+    ``fd.append("file", f)`` and ``fd.append("file", f, name)`` are both valid
+    JavaScript; the first one sends the OS's filename and re-opens #2184. Only
+    the two dialogs that POST to /api/chat/uploads are covered — the store
+    dialog posts to /api/store/entities, which takes ``Path(filename).name``
+    without an ASCII rule and re-sends the same original name for its preview
+    and create steps (app/api/store.py), so renaming there would break a
+    pairing for no gain.
+
+    The bound name is a variable (``uploadName``), not the inline
+    ``ChatAttachments.uploadName(...)`` call, because TEAG-211 also needs it
+    to register the composer chip (``ChatAttachments.addUploaded``) — so the
+    guard traces the third argument back to its own assignment instead of
+    requiring it inline.
+    """
+    import re
+
+    js = _read(CHAT_JS)
+    appends = re.findall(r'\.append\("file", (_\w+), (\w+)\)', js)
+    bound = dict(appends)
+    assert "_dataFile" in bound and "_mediaFile" in bound, f"upload call sites moved: {bound}"
+    # Variable names can repeat across the two dialogs' own scopes (both are
+    # called ``uploadName``), so this checks the ASSIGNMENT exists for each
+    # file variable rather than building one global name -> file map.
+    for var in ("_dataFile", "_mediaFile"):
+        third_arg = bound[var]
+        assignment = f"const {third_arg} = ChatAttachments.uploadName({var})"
+        assert assignment in js, (
+            f'fd.append("file", {var}, {third_arg}) must bind a name sanitized by '
+            f"ChatAttachments.uploadName({var}) — a space in the OS name is a 400 (#2184)"
+        )
 
 
 # ---------------------------------------------------------------------------

@@ -28,6 +28,7 @@ scope AS (
       AND s.profile IS NULL
       AND COALESCE(s.memory_off, FALSE) = FALSE
       AND (s.private_since IS NULL OR CAST(:include_private AS BOOLEAN))
+      AND (s.knowledge_repository_touched_at IS NULL OR CAST(:include_repository AS BOOLEAN))
       AND (CAST(:exclude AS TEXT) IS NULL OR s.id <> CAST(:exclude AS TEXT))
       AND lower(s.user_email) = lower(:email)
       AND (
@@ -118,6 +119,7 @@ class PastConversationsPgRepository:
         k: int,
         exclude_conversation_id: str | None = None,
         include_private: bool = False,
+        include_repository: bool = False,
     ) -> PastConversationSearch:
         terms = query_terms(query)
         if not user_email or not user_id or not terms:
@@ -128,6 +130,7 @@ class PastConversationsPgRepository:
             "max_turns": MAX_SEARCHED_TURNS,
             "exclude": exclude_conversation_id or None,
             "include_private": include_private,
+            "include_repository": include_repository,
             "joiners": TOKEN_JOINERS,
             "blanks": " " * len(TOKEN_JOINERS),
             "max_chars": MAX_INDEXED_CHARS,

@@ -25,19 +25,14 @@ const status = (key: AgentStatusKey, tone: StatusTone): AgentStatus => ({
   avatar: avatarStateFor(tone),
 })
 
-export const faceState = (s: AgentStatus): AgentAvatarState =>
-  s.tone === 'running' || s.tone === 'stuck' ? 'working' : 'idle'
-
-const calm = (s: AgentStatus): AgentStatus => ({ ...s, avatar: faceState(s) })
+const calm = (s: AgentStatus): AgentStatus => ({
+  ...s,
+  avatar: s.tone === 'running' || s.tone === 'stuck' ? 'working' : 'idle',
+})
 
 export function agentStatus(a: AgentIndexRow): AgentStatus {
   const s = ownStatus(a)
   return isRecipient(a) ? calm(s) : s
-}
-
-export function runOutcome(a: AgentIndexRow): 'success' | 'error' | null {
-  if (a.running) return null
-  return a.failed ? 'error' : 'success'
 }
 
 export function agentStatusLabel(a: AgentIndexRow, s: AgentStatus = agentStatus(a)): string {
@@ -170,9 +165,6 @@ export const AGENT_VIEWS: readonly { value: AgentView; label: string }[] = [
   { value: 'scheduled', label: 'Scheduled' },
   { value: 'templates', label: 'Templates' },
 ]
-
-export const agentTabs = (templates: boolean) =>
-  templates ? AGENT_VIEWS : AGENT_VIEWS.filter((v) => v.value !== 'templates')
 
 export function toAgentView(v: string | undefined): AgentView | undefined {
   if (v === 'attention') return 'needs_you'

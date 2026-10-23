@@ -126,8 +126,8 @@ class TestWebRedirect:
         c = flag_env["client"]
         for path in ("/agents", "/agents/build"):
             resp = c.get(path, headers=_auth(flag_env["owner_token"]), follow_redirects=False)
-            assert resp.status_code == 404, path
-            assert "isn’t turned on here" in resp.text or '"feature_off"' in resp.text, path
+            assert resp.status_code in (302, 307), path
+            assert resp.headers.get("location", "") == "/", path
 
     def test_agents_page_renders_when_enabled(self, flag_env):
         c = flag_env["client"]

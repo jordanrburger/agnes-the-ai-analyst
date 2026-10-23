@@ -18,11 +18,12 @@
   (function () {
     var el = document.documentElement;
     try {
+      var mode = el.dataset.lookMode;
+      if (mode !== 'preview' && mode !== 'on') { delete el.dataset.look; return; }
       var params = new URLSearchParams(window.location.search);
       var allowed = {
         look: [/^(next|current)$/, 'agnes-look'],
-        palette: [/^(next|current)$/, 'agnes-palette'],
-        font: [/^(inter|manrope|figtree|instrument|satoshi)$/, 'agnes-type']
+        palette: [/^(next|current)$/, 'agnes-palette']
       };
       var consumed = false;
       Object.keys(allowed).forEach(function (name) {
@@ -36,28 +37,13 @@
         var rest = params.toString();
         window.history.replaceState(window.history.state, '', window.location.pathname + (rest ? '?' + rest : '') + window.location.hash);
       }
-      if (localStorage.getItem('agnes-look') === 'next') {
+      var choice = localStorage.getItem('agnes-look') || '';
+      document.cookie = 'agnes_look=' + choice + '; path=/; max-age=31536000; samesite=lax';
+      delete el.dataset.look;
+      if (mode === 'on' ? choice !== 'current' : choice === 'next') {
         el.dataset.look = 'next';
         var palette = localStorage.getItem('agnes-palette') || 'next';
-        var type = localStorage.getItem('agnes-type') || 'manrope';
         el.dataset.palette = palette;
-        if (palette === 'next') {
-          el.dataset.type = type;
-          var fonts = {
-            inter: 'https://fonts.googleapis.com/css2?family=Inter+Tight:wght@500;600;700&display=swap',
-            manrope: 'https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700&display=swap',
-            figtree: 'https://fonts.googleapis.com/css2?family=Figtree:wght@500;600;700&display=swap',
-            instrument: 'https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@500;600;700&display=swap',
-            satoshi: 'https://api.fontshare.com/v2/css?f[]=satoshi@500,700&display=swap'
-          };
-          [fonts[type], 'https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..700&display=swap', 'https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500&display=swap'].forEach(function (href) {
-            if (!href) { return; }
-            var link = document.createElement('link');
-            link.rel = 'stylesheet';
-            link.href = href;
-            document.head.appendChild(link);
-          });
-        }
       }
     } catch (_) {}
   })();

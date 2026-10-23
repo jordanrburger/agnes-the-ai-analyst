@@ -2270,7 +2270,7 @@ class TestStoreBundle:
 
 class TestInstallCycle:
     def test_install_uninstall_and_count(self, web_client):
-        # Owner uploads (and is added as its author), two other users install.
+        # Owner uploads, two other users install, install_count = 2.
         _, owner_cookies = _create_user(web_client, "owner@x.com")
         r = web_client.post(
             "/api/store/entities",
@@ -2288,12 +2288,12 @@ class TestInstallCycle:
         assert web_client.post(f"/api/store/entities/{eid}/install", cookies=b_cookies).status_code == 200
 
         det = web_client.get(f"/api/store/entities/{eid}", cookies=owner_cookies).json()
-        assert det["install_count"] == 3
+        assert det["install_count"] == 2
 
         # Uninstall.
         web_client.delete(f"/api/store/entities/{eid}/install", cookies=a_cookies)
         det = web_client.get(f"/api/store/entities/{eid}", cookies=owner_cookies).json()
-        assert det["install_count"] == 2
+        assert det["install_count"] == 1
 
     def test_owner_delete_archives_but_preserves_existing_installs(self, web_client):
         """v35 soft-delete semantics. Owner DELETE = soft archive. Bundle
@@ -3118,39 +3118,6 @@ class TestCreateFromMarkdown:
         text = skill_md.read_text()
         assert "name: md-first-skill-by-alice" in text  # synthesized + suffixed
         assert _OK_DESC.split()[0] in text  # description landed in frontmatter
-
-    def _installed(self, user_id, entity_id):
-        from src.repositories import user_store_installs_repo
-
-        return user_store_installs_repo().is_installed(user_id, entity_id)
-
-    def test_a_private_skill_is_on_for_its_author_once_saved(self, web_client):
-        user_id, cookies = _create_user(web_client, "own@x.com")
-        r = self._publish(web_client, cookies, access="private")
-        assert r.status_code == 201, r.text
-        assert self._installed(user_id, r.json()["id"]) is True
-
-    def test_a_skill_waiting_for_review_is_not_on_yet(self, web_client, monkeypatch):
-        monkeypatch.setattr("app.api.store.get_guardrails_enabled", lambda: True)
-        monkeypatch.setattr("app.api.store.get_guardrails_llm_provider_ready", lambda: False)
-        user_id, cookies = _create_user(web_client, "wait@x.com")
-        r = self._publish(web_client, cookies, access="everyone")
-        assert r.status_code == 201, r.text
-        assert self._installed(user_id, r.json()["id"]) is False
-
-    def test_an_approved_first_version_is_added_for_its_author(self, web_client, monkeypatch):
-        monkeypatch.setattr("app.api.store.get_guardrails_enabled", lambda: True)
-        monkeypatch.setattr("app.api.store.get_guardrails_llm_provider_ready", lambda: False)
-        user_id, cookies = _create_user(web_client, "late@x.com")
-        entity_id = self._publish(web_client, cookies, access="everyone").json()["id"]
-        from src.repositories import store_entities_repo
-
-        store_entities_repo().set_visibility(entity_id, "approved")
-        from app.api.store import add_for_author
-
-        assert add_for_author(entity_id) is True
-        assert self._installed(user_id, entity_id) is True
-        assert add_for_author(entity_id) is False
 
     def test_pitch_fields_round_trip_through_edit(self, web_client):
         _, cookies = _create_user(web_client, "pitch@x.com")

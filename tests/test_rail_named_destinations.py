@@ -61,9 +61,9 @@ class TestOffByDefault:
     def test_marketplace_and_catalog_unchanged(self, seeded_app, monkeypatch):
         monkeypatch.delenv("AGNES_NAMED_BROWSE_DESTINATIONS", raising=False)
         r = _get(seeded_app, "/marketplace", follow_redirects=False)
-        assert r.status_code == 302 and r.headers["location"] == "/plugins"
+        assert r.status_code == 302 and r.headers["location"] == "/library?scope=available"
         r = _get(seeded_app, "/catalog", follow_redirects=False)
-        assert r.status_code == 302 and r.headers["location"] == "/library?view=data"
+        assert r.status_code == 302 and r.headers["location"] == "/library?scope=available"
 
 
 
@@ -403,14 +403,13 @@ class TestBuilderHandOff:
         )
         assert r.status_code == 200
 
-    def test_off_state_new_skill_lands_on_plugins(self, seeded_app, monkeypatch):
+    def test_off_state_new_id_is_untouched(self, seeded_app, monkeypatch):
         monkeypatch.delenv("AGNES_NAMED_BROWSE_DESTINATIONS", raising=False)
         eid = _skill_entity(owner="analyst1", owner_name="analyst", name="Off Skill", verified=False)
         r = seeded_app["client"].get(
             f"/library?new={eid}", headers=_auth(seeded_app["analyst_token"]), follow_redirects=False
         )
-        assert r.status_code == 302
-        assert r.headers["location"] == f"/plugins?view=skills&new={eid}"
+        assert r.status_code == 200
 
 
 def _enable_chat(seeded_app, monkeypatch) -> None:
@@ -523,7 +522,7 @@ class TestQaWalkBackLinks:
         eid = _skill_entity(owner="admin1", owner_name="admin", name="QA Off Skill", verified=False)
         page = _get(seeded_app, f"/marketplace/flea/{eid}").text
         assert "/marketplace?tab=community" not in page
-        assert 'href="/plugins?view=skills"' in page
+        assert 'href="/library?section=skill"' in page
 
     def test_builder_belongs_to_marketplace(self, seeded_app):
         page = _get(seeded_app, "/skills?type=skill").text
@@ -532,10 +531,10 @@ class TestQaWalkBackLinks:
         assert _is_on(_row(rail, "nav-marketplace"))
         assert not _is_on(_row(rail, LIBRARY_ID))
 
-    def test_builder_off_state_goes_back_to_plugins(self, seeded_app, monkeypatch):
+    def test_builder_off_state_goes_back_to_library(self, seeded_app, monkeypatch):
         monkeypatch.delenv("AGNES_NAMED_BROWSE_DESTINATIONS", raising=False)
         page = _get(seeded_app, "/skills?type=skill").text
-        assert '<a class="sk-back" href="/plugins">← Plugins</a>' in page
+        assert '<a class="sk-back" href="/library">← Library</a>' in page
 
     def test_section_redirect_opens_the_band(self, seeded_app):
         page = _get(seeded_app, "/marketplace?section=skill").text

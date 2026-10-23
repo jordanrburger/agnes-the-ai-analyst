@@ -964,15 +964,17 @@ git smart HTTP at /knowledge-repository.git over git http-backend, with the pers
 
 *Component · FastAPI*
 
-/api/me/knowledge-repository: create, status, delete and the person's Local-Only Paths (a server commit removes newly covered files from main); the Repository Writer Lease (acquire, renew, release, the owner's force release; the first lease turns push enforcement on for good); /api/admin/knowledge-repositories counts and sizes and the admin erase. Repository data is read only through RepositoryReader, which has an owner reader and a counts-only reader and no admin reader.
+/api/me/knowledge-repository: create, status, delete and the person's Local-Only Paths (a server commit removes newly covered files from main); the Repository Writer Lease (acquire, renew, release, the owner's force release; the first lease turns push enforcement on for good); /api/admin/knowledge-repositories counts and sizes and the admin erase. Owner search, read and links over the index; inside chat only in a session claimed private to the owner (conditions 1-7, its own origin list; a Slack DM reads non-private notes only), which also withholds that session from admin transcript routes and OTLP content export. Repository data is read only through RepositoryReader, which has owner, private-session, index-job and counts-only readers and no admin reader.
 
 - Uses:
   - → `appState` App state — knowledge_repositories and knowledge_repository_leases rows [SQL]
   - → `stateDisk` Instance data disk — Creates and erases bare repositories; commits removals of Local-Only Paths [git]
+  - → `wkKnowledgeRepositoryIndex` Personal Knowledge Repository index — Queues knowledge-repository-index after every change of HEAD [job queue]
 - Used by:
   - ← `apiKnowledgeRepositoryGit` Personal Knowledge Repository git — The caller's own repository row and Local-Only Paths [in-process]
   - ← `apiIdentityApi` Users, groups and tokens API — Deleting a user erases their repository [in-process]
-  - ← `cliKnowledge` Knowledge, semantics and sources commands — agnes knowledge-repo: the caller's own repository, Local-Only Paths and writer lease [HTTPS]
+  - ← `apiMcp` MCP server — knowledge_repository_search, \_read and \_links, listed only where the caller may read their own repository [HTTP]
+  - ← `cliKnowledge` Knowledge, semantics and sources commands — agnes knowledge-repo: the caller's own repository, Local-Only Paths, writer lease, search, read and links [HTTPS]
   - ← `cliAdminContent` Admin commands for content and observability — Personal Knowledge Repository counts and erase [HTTPS]
 
 #### Agents and MCP
@@ -1087,6 +1089,7 @@ Agnes's MCP servers, SSE with a PAT at /api/mcp and Streamable HTTP with OAuth 2
   - → `apiPolicies` Table access policies — Substitutes the table's access policy in the per-table SELECT [in-process]
   - → `apiProductEvents` Product events — Records product events [in-process]
   - → `apiSharepointAccess` SharePoint read scope — Scopes the graph tools [in-process]
+  - → `apiKnowledgeRepository` Personal Knowledge Repository API — knowledge_repository_search, \_read and \_links, listed only where the caller may read their own repository [HTTP]
 - Used by:
   - ← `mcpClients` MCP client — MCP tools [Streamable HTTP + OAuth 2.1]
   - ← `apiBroker` Secret broker — Relays the kai engine's MCP requests [HTTP]
@@ -2176,6 +2179,7 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - → `wkSessionCollector` Session collector — session-collector [in-process]
   - → `wkKnowledgePackaging` Knowledge packaging and digests — knowledge-packaging [in-process]
   - → `wkArtifactsJobs` Artifacts maintenance jobs — artifacts blob delete, reconcile, summarize, code-review and usage jobs [in-process]
+  - → `wkKnowledgeRepositoryIndex` Personal Knowledge Repository index — knowledge-repository-index [in-process]
   - → `apiArtifactsLiveData` Artifacts live data — artifacts-refresh under a per-artifact lease [in-process]
   - → `gwAgentRuns` Agent runs — Closes agent_runs rows at the terminal seam [in-process]
   - → `gwChatManager` ChatManager — agent_response runs a turn on the live ChatManager [in-process]
@@ -2716,6 +2720,19 @@ Clones or fast-forwards each registered marketplace into DATA_DIR/marketplaces/\
   - ← `apiMarketplaceApi` Marketplace and Store API — Sync now in the request process [in-process]
   - ← `wkRuntime` Job runtime — marketplaces-sync [in-process]
 
+##### Personal Knowledge Repository index — `wkKnowledgeRepositoryIndex`
+
+*Component · Python, git*
+
+knowledge-repository-index: after every change of a person's repository HEAD (a push or a server commit) diffs indexed_sha..HEAD, labels each Markdown note with Scout's per-note privacy rules from the pushed privacy policy (failing closed to private), and writes its chunks, embeddings and [[wikilinks]] to an owner-only index. Never a Collection.
+
+- Uses:
+  - → `stateDisk` Instance data disk — Reads each person's bare repository at HEAD [git]
+  - → `appState` App state — knowledge_repository_files, \_chunks and \_links rows and indexed_sha [SQL]
+- Used by:
+  - ← `apiKnowledgeRepository` Personal Knowledge Repository API — Queues knowledge-repository-index after every change of HEAD [job queue]
+  - ← `wkRuntime` Job runtime — knowledge-repository-index [in-process]
+
 ##### Artifacts maintenance jobs — `wkArtifactsJobs`
 
 *Component · Python*
@@ -3043,6 +3060,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `gwSlackBot` Slack bot — Slack binding codes and audit rows [SQL]
   - ← `gwVoice` Voice call endpoints — voice_calls rows [SQL]
   - ← `wkRuntime` Job runtime — claim_next, heartbeat, complete and fail on jobs; LISTEN agnes_jobs wakeup [SQL]
+  - ← `wkKnowledgeRepositoryIndex` Personal Knowledge Repository index — knowledge_repository_files, \_chunks and \_links rows and indexed_sha [SQL]
   - ← `wkPush` Push delivery — Devices, delivery ledger, PATs, sessions and the signing keys in the vault [SQL]
   - ← `wkProductJobs` Agent, support, voice and wallet jobs — agent_job_protocol, agent_runs, the agent notify outbox, agent tasks and questions, wallet and voice call rows [SQL]
   - ← `wkPersonalAgent` Personal artifact agent — personal_agents, batches, intents, outbox, digest items, digests, the disposition log, missed reports, notes, rules, the spend ledger and mention and share notices [SQL]
@@ -3160,6 +3178,7 @@ DATA_DIR outside the extracts tree: the instance.yaml overlay and .env overlay, 
   - ← `gwChatManager` ChatManager — Per-chat runtime generations and workspace snapshots (chat_runtime/) and native marketplace launch snapshots (native_runtime/) [File]
   - ← `gwFileIntake` File intake and previews — Caches rendered deck slides [File]
   - ← `gwArtifactChat` Ask Agnes in artifacts — Writes selection images into the user's uploads directory [File]
+  - ← `wkKnowledgeRepositoryIndex` Personal Knowledge Repository index — Reads each person's bare repository at HEAD [git]
   - ← `wkCrawler` SharePoint crawler — Per-connection state files on the frozen DuckDB backend [File]
   - ← `wkSessionCollector` Session collector — Copies home-directory transcripts into /data/user_sessions [File]
   - ← `wkKnowledgePackaging` Knowledge packaging and digests — Packaged knowledge files under DATA_DIR/knowledge [File]
@@ -3294,7 +3313,7 @@ Commands over semantic models, the glossary, collections, the fact graph, in-app
   - → `apiCatalog` Catalog and table metadata API — Glossary [HTTPS]
   - → `apiCollectionsApi` Collections and fact graph API — Collections and the fact graph [HTTPS]
   - → `apiDecisions` Company decisions API — /api/decisions, /api/decision-requests [HTTPS]
-  - → `apiKnowledgeRepository` Personal Knowledge Repository API — agnes knowledge-repo: the caller's own repository, Local-Only Paths and writer lease [HTTPS]
+  - → `apiKnowledgeRepository` Personal Knowledge Repository API — agnes knowledge-repo: the caller's own repository, Local-Only Paths, writer lease, search, read and links [HTTPS]
   - → `apiOnboarding` Onboarding and self-service API — Documentation and the connector manifest [HTTPS]
   - → `apiManifest` Distribution and sync API — Connector attachments [HTTPS]
   - → `apiSourceConnections` Source connections — Per-user data-source credentials [HTTPS]

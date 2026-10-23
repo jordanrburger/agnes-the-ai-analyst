@@ -1,2 +1,0 @@
-### Changed
-- **A page shows one notice, and an empty page says what's missing.** Actionable notices share one list ordered by urgency (danger, then warning, then a neutral suggestion), while process state moves to the header's ⋯ menu and explanations to the subtitle (Admin → Tables, Semantic layer, Session analysis, Admin overview, Prompts). A whole page or list with nothing in it shows a titled empty state with its main action; a search with no matches keeps the compact strip. Inbox's all-clear sits in the middle of its pane (D52, D53).

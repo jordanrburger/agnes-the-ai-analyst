@@ -249,6 +249,7 @@ export interface ArtifactSettings {
   default_visibility: 'instance' | 'public'
   host: string | null
   origin?: string | null
+  apps?: boolean
   viewer?: boolean
 }
 
@@ -396,12 +397,14 @@ export function ArtifactsFiltersPage({
     refetchOnWindowFocus: false,
     enabled: !isLibrary,
   })
-  const appsPlace = ['all', 'mine', 'shared', 'instance'].includes(place)
+  const appsMerged = instanceSettings?.apps === true
+  const appsPlace = appsMerged && ['all', 'mine', 'shared', 'instance'].includes(place)
   const appsClient = useMemo(() => dataAppsApi(client), [client])
   const apps = useQuery({
     queryKey: ['data-apps'],
     queryFn: appsClient.list,
     staleTime: 30_000,
+    enabled: appsMerged,
   })
   const appRows = useMemo(
     () =>
@@ -517,7 +520,7 @@ export function ArtifactsFiltersPage({
   const pageRows = sharedPlace ? loaded.filter(isSentToMe) : loaded
   const baseRows = mergeRows(pageRows, appRows, sortOf(search), search.q)
   const truncated = list.hasNextPage
-  const appsOff = apps.data?.enabled === false
+  const appsOff = !appsMerged || apps.data?.enabled === false
   const facets = rowFacets(me, place, {
     match: search.tagmatch ?? 'all',
     onMatchChange: (match) =>
@@ -636,21 +639,19 @@ export function ArtifactsFiltersPage({
     })
   }
 
-  const relaxCandidates: { label: string; next: FiltersSearch; total: number }[] = [
-    ...facets
-      .filter((f) => (selection[f.key]?.length ?? 0) > 0)
-      .filter((f) => f.key !== 'tags' || listQuery(search).tag === undefined)
-      .filter((f) => f.key !== 'topic' || listQuery(search).keyword === undefined)
-      .map((f) => {
-        const rest = { ...selection }
-        delete rest[f.key]
-        return {
-          label: `“${f.label}: ${(selection[f.key] ?? []).join(', ')}”`,
-          next: withSelection(search, rest),
-          total: applyFacets(baseRows, facets, rest).length,
-        }
-      }),
-  ]
+  const relaxCandidates: { label: string; next: FiltersSearch; total: number }[] = facets
+    .filter((f) => (selection[f.key]?.length ?? 0) > 0)
+    .filter((f) => f.key !== 'tags' || listQuery(search).tag === undefined)
+    .filter((f) => f.key !== 'topic' || listQuery(search).keyword === undefined)
+    .map((f) => {
+      const rest = { ...selection }
+      delete rest[f.key]
+      return {
+        label: `“${f.label}: ${(selection[f.key] ?? []).join(', ')}”`,
+        next: withSelection(search, rest),
+        total: applyFacets(baseRows, facets, rest).length,
+      }
+    })
   const bestRelax = relaxCandidates.filter((c) => c.total > 0).sort((a, b) => b.total - a.total)[0]
 
   const createDesignSystem = useMutation({
@@ -1584,7 +1585,7 @@ export function ArtifactsFiltersPage({
               hint: 'Opens a chat that drafts a report page with you.',
             },
             { label: 'New page', onClick: openNewArtifactDialog, hint: KIND_HINTS[PAGE] },
-            ...(apps.data?.enabled
+            ...(appsMerged && apps.data?.enabled
               ? [
                   {
                     label: 'New app',

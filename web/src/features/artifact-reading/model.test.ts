@@ -15,7 +15,13 @@ const boot: ReadingBoot = {
       author_user_id: 'dana',
       at: '2026-10-01T10:00:00Z',
     },
-    { number: 2, note: 'Fixes', author: 'Me', author_user_id: 'me', at: '2026-10-10T10:00:00Z' },
+    {
+      number: 2,
+      note: 'Fixes',
+      author: 'Me',
+      author_user_id: 'me',
+      at: '2026-10-10T10:00:00Z',
+    },
     {
       number: 3,
       note: 'EMEA at Q2 rates',
@@ -38,8 +44,17 @@ describe('whatChanged', () => {
   it('shows only what others changed since the last look', () => {
     const seen = { version: 1, at: '2026-10-05T00:00:00Z' }
     const threads = [
-      { created_at: '2026-10-21T10:00:00Z', status: 'open', author_user_id: 'tom' },
-      { created_at: '2026-10-21T10:00:00Z', status: 'open', mine: true, author_user_id: 'me' },
+      {
+        created_at: '2026-10-21T10:00:00Z',
+        status: 'open',
+        author_user_id: 'tom',
+      },
+      {
+        created_at: '2026-10-21T10:00:00Z',
+        status: 'open',
+        mine: true,
+        author_user_id: 'me',
+      },
       {
         created_at: '2026-10-01T10:00:00Z',
         status: 'addressed',
@@ -80,7 +95,10 @@ describe('seen baseline', () => {
       setItem: (k: string, v: string) => void store.set(k, v),
     }
     writeSeen('a1', { version: 3, at: '2026-10-21T00:00:00Z' }, storage)
-    expect(readSeen('a1', storage)).toEqual({ version: 3, at: '2026-10-21T00:00:00Z' })
+    expect(readSeen('a1', storage)).toEqual({
+      version: 3,
+      at: '2026-10-21T00:00:00Z',
+    })
     store.set('agnes.artifact.seen.a1', '{oops')
     expect(readSeen('a1', storage)).toBeNull()
   })

@@ -206,7 +206,7 @@ describe('AgentPanel', () => {
     expect(screen.queryByText('All balanced')).toBeNull()
     await userEvent.clear(screen.getByRole('searchbox', { name: 'Search runs' }))
     await userEvent.type(screen.getByRole('searchbox', { name: 'Search runs' }), 'zzz')
-    expect(await screen.findByText('No runs match.')).toBeInTheDocument()
+    expect(await screen.findByText('Nothing matches.')).toBeInTheDocument()
   })
 
   it('puts Run now first in a schedule’s menu', async () => {

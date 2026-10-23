@@ -383,6 +383,7 @@ function AdminSemanticLayerRoute() {
           'What each connected data source still has — and still lacks — across semantics, metrics, glossary, skills, agents and knowledge.',
         menu: [
           { label: refresh.isPending ? 'Syncing sources…' : 'Sync sources now', onSelect: syncNow },
+          { label: 'Sources', href: '/admin/data-sources' },
           { label: 'Ontology builder', href: '/admin/ontology' },
           { label: 'Semantic layer page', href: '/semantic-layer' },
         ],

@@ -33,12 +33,12 @@ from app.instance_config import (
     feature_enabled,
     get_agent_profiles_enabled,
     get_agnes_features_enabled,
+    get_artifacts_apps_merged_enabled,
     get_company_decisions_enabled,
     get_contribute_skill_enabled,
     get_custom_scripts,
     get_hidden_login_features,
     get_home_automode_visibility,
-    get_home_dashboard_enabled,
     get_home_route,
     get_instance_brand,
     get_instance_brand_short,
@@ -93,6 +93,7 @@ from app.services.package_overview import (
     resolve_simulate_preview_ctx,
 )
 from app.web import vocabulary
+from app.web.look import look_mode, look_next
 from app.web.studio import get_domain as get_studio_domain
 from src.corporate_memory.delivery import delivery_enabled
 from src.metric_urls import metric_link
@@ -461,9 +462,22 @@ def _agent_attention_count(user: dict | None) -> int:
     """
     if not user or not get_agent_profiles_enabled():
         return 0
-    from app.notifications import agent_attention_count
+    try:
+        from src.repositories import RequiresPostgresBackend, agent_runs_repo
 
-    return agent_attention_count(user["id"])
+        return int(agent_runs_repo().count_attention_for_owner(user["id"]))
+    except RequiresPostgresBackend:
+        # The frozen DuckDB backend cannot record runs. An ordinary state, not
+        # a fault — every instance on that backend hits it on every page.
+        logger.debug("rail: agent attention count needs the Postgres backend")
+        return 0
+    except Exception:
+        # Anything else — a dead pool, a half-applied migration, a timeout —
+        # produces a permanently-zero badge. The badge's whole premise is that
+        # a nightly failure finds you, so "the badge is broken" must not be the
+        # one failure nobody is told about.
+        logger.warning("rail: agent attention count failed", exc_info=True)
+        return 0
 
 
 def _notifications_nav_enabled(user: dict | None) -> bool:
@@ -474,12 +488,10 @@ def _notifications_nav_enabled(user: dict | None) -> bool:
     return use_pg()
 
 
-def _notifications_bell(user: dict | None, agents: int = 0) -> dict:
-    from app.notifications import admin_signal_count, bell_counts, bell_label, with_agents
+def _notifications_bell(user: dict | None) -> dict:
+    from app.notifications import bell_counts, bell_label
 
-    if not user or not _notifications_nav_enabled(user):
-        return {"label": bell_label({})}
-    counts = with_agents(bell_counts(user["id"]), agents, admin_signal_count(user, wait=False))
+    counts = bell_counts(user["id"]) if user and _notifications_nav_enabled(user) else {}
     return {**counts, "label": bell_label(counts)}
 
 
@@ -773,7 +785,16 @@ def _journey_rail(user_id: object) -> object:
 
 templates.env.globals["journey_rail"] = _journey_rail
 templates.env.globals["data_apps_enabled"] = _data_apps_nav_enabled
-templates.env.globals["home_dashboard_enabled"] = get_home_dashboard_enabled
+templates.env.globals["look_mode"] = look_mode
+templates.env.globals["artifacts_apps_merged_enabled"] = get_artifacts_apps_merged_enabled
+
+
+@jinja2.pass_context
+def _look_next_global(ctx) -> bool:
+    return look_next(ctx.get("request"))
+
+
+templates.env.globals["look_next"] = _look_next_global
 
 
 def _onboarding_enabled() -> bool:
@@ -954,27 +975,6 @@ def _admin_nav_attention_hints(ctx) -> dict[str, str]:
 
 
 templates.env.globals["admin_nav_attention_hints"] = _admin_nav_attention_hints
-
-
-@jinja2.pass_context
-def _agent_avatar_looks_json(ctx) -> str:
-    try:
-        from app.agent_looks import avatars_enabled, looks_payload_for_user
-
-        session = ctx.get("session")
-        user = session.get("user") if session else None
-        if not user or not avatars_enabled():
-            return ""
-        from app.auth.view_as import active_ticket
-
-        raw = _json.dumps(looks_payload_for_user(user, write=active_ticket() is None), separators=(",", ":"))
-        return raw.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
-    except Exception:
-        logger.warning("rail: agent avatar looks unavailable", exc_info=True)
-        return ""
-
-
-templates.env.globals["agent_avatar_looks_json"] = _agent_avatar_looks_json
 # Tier two — the per-section tab strip (`_admin_tabs.html`). A global for the
 # same reason the rest are: the partial is included from a page's own content
 # block, so it must resolve regardless of which context builder that page uses.
@@ -1058,11 +1058,11 @@ _RAIL_DETAIL_BACK: dict[str, tuple[str, str]] = {
     "memory_domain": ("/library?section=memory_domain", "All memory"),
     "recipe": ("/library?section=recipe", "All recipes"),
     "data_app": ("/apps", "All apps"),
-    "plugin": ("/plugins?view=plugins", "All plugins"),
-    "skill": ("/plugins?view=skills", "All skills"),
+    "plugin": ("/library?section=plugin", "All plugins"),
+    "skill": ("/library?section=skill", "All skills"),
     "agent": ("/agents?view=templates", "All agent templates"),
     "files": ("/library?section=files", "Library"),
-    "mcp_source": ("/plugins?view=connections", "All connections"),
+    "mcp_source": ("/library?section=mcp_source", "All connections"),
     # The flat metric/glossary registries are not a `type_key`: they are a
     # destination the Library links OUT to, not one of its bands, so they have
     # no `?section=` to open. They get the Definitions strip's anchor instead.
@@ -1092,7 +1092,7 @@ def _detail_back(kind: str, href: str, label: str, marketplace_tab: str | None =
     context so every detail template resolves it the same way, including the
     ones rendered from a minimal context.
     """
-    if kind == "data_app" and _artifacts_nav_enabled():
+    if kind == "data_app" and _artifacts_nav_enabled() and get_artifacts_apps_merged_enabled():
         return {"href": "/artifacts?kind=App", "label": "Artifacts"}
     rail = _RAIL_DETAIL_BACK.get(kind)
     if not rail:
@@ -1575,6 +1575,46 @@ def _compute_data_stats() -> dict:
     }
 
 
+@router.get("/dashboard", response_class=HTMLResponse)
+async def dashboard(
+    request: Request,
+    user: dict = Depends(get_current_user),
+):
+    # A REDIRECT, not a page. Deliberately a comment and not a docstring: a
+    # handler docstring becomes the endpoint's public OpenAPI `description`
+    # (tests/snapshots/openapi.json), and this is internal rationale.
+    #
+    # The Dashboard IS Chat's pre-conversation state — /chat with no active
+    # conversation renders the greeting, composer, activity panels and guided
+    # task starters (chat.html's empty-state blocks) — so this 302s there and
+    # the two surfaces can never drift apart.
+    #
+    # It used to fall through to a historical table-inventory render for the
+    # topnav chrome. That chrome was retired in Wave 0 (2026-08), which made
+    # the layout test above it unconditionally true and the 53-line body below
+    # it unreachable; both are gone, along with the `dashboard.html` template
+    # that had no other renderer.
+    #
+    # `can_chat` mirrors the rail nav's own predicate exactly (see
+    # _build_context: chat enabled AND has_explicit_grant) so the LANDING and
+    # the NAV agree. The dashboard exists to start Agnes conversations, so
+    # without a chat grant it would be a dead shell — those users 302 to the
+    # Library instead. That landing used to be My Stack, but /stack is no
+    # longer a rail destination (#1088), so grant-less callers would have
+    # landed on a surface the rail neither links to nor highlights, with the
+    # rail logo (href = home_route = /dashboard) bouncing them right back to
+    # it. The Library is the nearest thing to a data-estate home that IS in
+    # the nav. has_explicit_grant is stricter than /chat's own can_access
+    # guard, so the /chat redirect is loop-safe. 302 (not 308) so a later
+    # grant flip isn't cached permanently by the browser.
+    from app.auth.access import has_explicit_grant
+    from app.resource_types import ResourceType
+
+    chat_cfg = getattr(request.app.state, "chat_config", None)
+    can_chat = bool(chat_cfg and chat_cfg.enabled and has_explicit_grant(user["id"], ResourceType.CHAT.value, "chat"))
+    return RedirectResponse(url="/chat" if can_chat else "/library", status_code=302)
+
+
 def _time_of_day_greeting(hour: int | None = None) -> str:
     """Salutation for the rail chat-dashboard greeting ("Good morning" /
     "Good afternoon" / "Good evening"). Server-clock based; chat_dashboard.js
@@ -1959,7 +1999,7 @@ async def catalog(
     """
     if get_named_browse_destinations_enabled():
         return RedirectResponse(url="/data-packages", status_code=302)
-    return RedirectResponse(url="/library?view=data", status_code=302)
+    return RedirectResponse(url="/library?scope=available", status_code=302)
 
 
 @router.get("/stack", response_class=HTMLResponse)
@@ -4406,8 +4446,8 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # past. `agent_activity_attention` is 0 whenever it cannot be answered
         # (agent profiles off, `agent_runs` unavailable, or the read failing) —
         # a badge that cannot be trusted to be right is worse than none.
-        "agent_attention_count": (_agents_waiting := _agent_attention_count(user)),
-        "notifications_bell": _notifications_bell(user, _agents_waiting),
+        "agent_attention_count": _agent_attention_count(user),
+        "notifications_bell": _notifications_bell(user),
         # MCP connector surface visibility (#1024), same reason as
         # can_agent_profiles above — set independently here so it survives on
         # every _chrome_ctx page too.
@@ -4442,7 +4482,7 @@ def _feature_off_page(request: Request, user: dict | None, guard: str) -> Respon
     from app.web.feature_off import feature_off, off_payload
     from app.web.spa import support_parts
 
-    off = feature_off(guard, user, request.url.path)
+    off = feature_off(guard, user, request.url.path) if look_next(request) else None
     if off is None:
         return None
     ctx = _chrome_ctx(request, user)
@@ -5042,7 +5082,7 @@ async def marketplace_listing(
         if tab == "my":
             return RedirectResponse(url="/marketplace?stack=in_stack", status_code=302)
         return await run_in_threadpool(_render_library, request, user, conn, destination=MARKETPLACE)
-    target = "/plugins?avail=Added%2CAlways+on" if tab == "my" else "/plugins"
+    target = "/library?scope=mine" if tab == "my" else "/library?scope=available"
     return RedirectResponse(url=target, status_code=302)
 
 
@@ -8031,14 +8071,14 @@ def _chat_page_render(request: Request, user: dict, conn: duckdb.DuckDBPyConnect
         "view_as": chat_parts[2],
         "ident": fingerprint(user) or "",
     }
-    from app.api.chat_uploads import MAX_CHAT_UPLOAD_BYTES
-    from app.api.store import MAX_ZIP_SIZE
+    # The media dialog's `accept` list and its visible hint come from the SAME
+    # allowlist the upload endpoint validates against. Hand-written copies are
+    # what let the browse picker hide a format the server had started
+    # accepting (Devin Review on #2505).
     from src.chat_upload_types import picker_accept, picker_hint
 
     ctx["upload_accept"] = picker_accept("image", "document")
     ctx["upload_hint"] = picker_hint("image", "document")
-    ctx["chat_upload_max_mb"] = MAX_CHAT_UPLOAD_BYTES // (1024 * 1024)
-    ctx["store_upload_max_mb"] = MAX_ZIP_SIZE // (1024 * 1024)
     # The streaming painter's kill switch (`features.chat_stream_block_sealing`),
     # stamped on <body> for chat.js. Resolved per request, not at import, so an
     # admin's flip in /admin/server-config reaches the next page load.
@@ -8065,7 +8105,6 @@ def _chat_page_render(request: Request, user: dict, conn: duckdb.DuckDBPyConnect
     ctx["web_journey_metrics"] = _web_journey_metrics_enabled()
     ctx["artifact_reader_origin"] = _chat_artifact_reader_origin()
     ctx["artifact_public_links"] = _artifact_public_links_enabled()
-    ctx["chat_pin_to_home"] = _chat_pin_to_home_enabled()
     ctx["voice_presence"] = _voice_enabled()
     ctx["voice_state"] = _voice_page_state() if ctx["voice_presence"] else {"available": False, "ready": False}
     _lap("ctx_rest")
@@ -8086,20 +8125,6 @@ def _chat_inline_open(request: Request, user: dict) -> dict | None:
     from app.web.chat_inline_open import inline_agent_open
 
     return inline_agent_open(request, user, agent_ref)
-
-
-def _chat_pin_to_home_enabled() -> bool:
-    """Whether chat offers "Pin to Home" (``POST /api/me/home/pins/from-query``):
-    Home is on, artifacts are on, and the app state is Postgres (artifacts and
-    pins live only there)."""
-    from app.instance_config import artifacts_config, get_home_dashboard_enabled
-    from src.repositories import use_pg
-
-    try:
-        return bool(get_home_dashboard_enabled() and artifacts_config().get("enabled") and use_pg())
-    except Exception:
-        logger.warning("chat: could not resolve Pin to Home availability", exc_info=True)
-        return False
 
 
 def _artifact_public_links_enabled() -> bool:

@@ -38,17 +38,6 @@ def test_hides_conversations_nobody_asked_anything_in_unless_pinned():
     assert [s.id for s in out] == ["pinned", "asked"]
 
 
-def test_a_list_can_keep_unasked_conversations_and_still_collapse_repeats():
-    empty = _session("empty")
-    older = _session("older", minutes=0)
-    newer = _session("newer", minutes=10)
-    heads = {"older": _head("Summarize a document"), "newer": _head("Summarize a document")}
-
-    out = curate_history([newer, empty, older], heads, keep_unasked=True)
-
-    assert [s.id for s in out] == ["newer", "empty"]
-
-
 def test_repeated_one_question_chats_collapse_to_the_newest():
     older = _session("older", minutes=0, title="Summarize a document")
     newer = _session("newer", minutes=10, title="Summarize a document")
@@ -73,35 +62,6 @@ def test_untitled_chat_is_titled_from_its_first_question():
 
     assert out.title == "Why did MRR dip in March"
     assert untitled.title == "  "
-
-
-def test_unreadable_heads_leave_the_list_alone():
-    class Broken:
-        def conversation_heads(self, ids):
-            raise RuntimeError("down")
-
-    sessions = [_session("a"), _session("b")]
-
-    heads = read_heads(Broken(), sessions)
-
-    assert heads is None
-    assert curate_history(sessions, heads) == sessions
-
-
-def test_answered_means_the_assistant_spoke_last():
-    assert answered(_head("q", last="assistant")) is True
-    assert answered(_head("q", last="user")) is False
-    assert answered(None) is False
-
-
-def test_same_question_from_the_default_agent_on_the_web_collapses():
-    older = _session("older", minutes=0, agent_id="default")
-    newer = _session("newer", minutes=10, agent_id="default")
-    heads = {"older": _head("Summarize a document"), "newer": _head("Summarize a document")}
-
-    out = curate_history([newer, older], heads, plain_agents={"default"})
-
-    assert [s.id for s in out] == ["newer"]
 
 
 def test_same_question_on_different_agents_surfaces_or_profiles_stays_separate():

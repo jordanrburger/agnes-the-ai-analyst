@@ -392,17 +392,6 @@ class TestAdminNavHeadPerChrome:
     # redirect by then. This test passing was the symptom, which is why its
     # rail twin above is the one that stayed.
 
-    def test_the_heading_treatment_is_scoped_to_the_rail_chrome(self, seeded_app) -> None:
-        """The bigger title and the chip both hang off `--mode`, so the default
-        chrome's uppercase label rule is the one that still applies there."""
-        css = Path("app/web/static/css/admin-nav.css").read_text(encoding="utf-8")
-        assert ".admin-nav__head--mode .admin-nav__title {" in css
-        assert ".admin-nav__instance {" in css
-        # The base rule keeps the uppercase treatment for topnav.
-        base = css.split(".admin-nav__title {", 1)[1].split("}", 1)[0]
-        assert "text-transform: var(--tt-label, uppercase)" in base
-
-
 class TestAdminNavGating:
     def test_sidebar_absent_for_non_admin(self, seeded_app) -> None:
         c = seeded_app["client"]
@@ -923,12 +912,3 @@ class TestCuratorImprovementEntry:
         monkeypatch.setattr("src.corporate_memory.curation.memory_review_reachable", boom)
         monkeypatch.setattr("app.auth.access.is_admin_session", lambda u: False)
         assert _memory_review_nav_enabled({"id": "u1"}) is False
-
-
-def test_access_tabs_stay_inside_access():
-    from app.web.admin_nav import resolve_section_tabs
-
-    tabs = resolve_section_tabs("/admin/access", "")
-
-    assert [t["label"] for t in tabs] == ["By group", "By resource"]
-    assert all(t["href"].startswith("/admin/access") for t in tabs)

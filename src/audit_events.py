@@ -832,6 +832,11 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A user set or cleared their preferred language for phone-number verification and voice calls.",
     ),
+    "user.artifact_comment_emails.update": AuditEvent(
+        "user.artifact_comment_emails.update",
+        "mutation",
+        "A user chose which artifact comments email them: all, mentions only or none.",
+    ),
     "phone.call.report": AuditEvent(
         "phone.call.report",
         "mutation",
@@ -1736,12 +1741,6 @@ CATALOG: dict[str, AuditEvent] = {
         "agent.admin_tokens_revoke", "mutation", "An admin revoked every live agent token of another user's agent."
     ),
     "agent.update": AuditEvent("agent.update", "mutation", "An agent profile's configuration was updated."),
-    "agent.avatar.set": AuditEvent(
-        "agent.avatar.set", "mutation", "An agent's owner chose its avatar colour or accessory by hand."
-    ),
-    "agent.avatar.reset": AuditEvent(
-        "agent.avatar.reset", "mutation", "An agent's owner cleared the hand-picked avatar so Agnes chooses it again."
-    ),
     "agent.save_template": AuditEvent(
         "agent.save_template", "mutation", "An agent profile was saved as a reusable agent template."
     ),
@@ -2418,6 +2417,22 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A person replaced the Local-Only Paths of their own repository; params count them, never name them.",
     ),
+    "knowledge_repository.searched": AuditEvent(
+        "knowledge_repository.searched",
+        "read",
+        "A person searched their own Personal Knowledge Repository; params count the hits and say whether it was "
+        "in a chat session, never the query or a path.",
+    ),
+    "knowledge_repository.file_read": AuditEvent(
+        "knowledge_repository.file_read",
+        "read",
+        "A person read one file of their own Personal Knowledge Repository; params count characters, never the path.",
+    ),
+    "knowledge_repository.links_read": AuditEvent(
+        "knowledge_repository.links_read",
+        "read",
+        "A person read the links and backlinks of one note of their own repository; params count them, never paths.",
+    ),
     "knowledge_repository.metadata_read": AuditEvent(
         "knowledge_repository.metadata_read",
         "read",
@@ -2456,6 +2471,12 @@ CATALOG: dict[str, AuditEvent] = {
         "memory.proposal_statement_edited",
         "mutation",
         "A reviewer rewrote the statement of a waiting memory proposal; its drafted checks were retired and queued again.",
+    ),
+    "memory.proposals_merged": AuditEvent(
+        "memory.proposals_merged",
+        "mutation",
+        "A reviewer merged one waiting memory proposal into another: the kept proposal took both evidence sets "
+        "and a combined statement, and the other closed as merged.",
     ),
     "memory.proposal_retargeted": AuditEvent(
         "memory.proposal_retargeted",

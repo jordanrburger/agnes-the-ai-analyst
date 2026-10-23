@@ -3807,10 +3807,6 @@ async def create_entity(
             logger.exception("store: could not mark entity %s private", entity_id)
     if template_for_everyone:
         _share_template_by_access(entity_id, "everyone", user, conn, background_tasks)
-    try:
-        add_for_author(entity_id)
-    except Exception:
-        logger.exception("store: could not add entity %s for its author", entity_id)
 
     _invalidate_etag()
     entity = store_entities_repo().get(entity_id)
@@ -5198,30 +5194,6 @@ def is_own_unflagged_private(entity: dict[str, Any], user_id: str) -> bool:
     if (entity.get("owner_user_id") or "") != user_id:
         return False
     return not _entity_review_blocked(row_id)
-
-
-def add_for_author(entity_id: str) -> bool:
-    """Put an author's own new skill or plugin in their stack the moment they
-    may use it.
-
-    Called on save (a Private item, or one live at once) and when the first
-    version is approved. Never on later versions, so an author who removed
-    their own item does not get it back with the next edit. Returns whether an
-    install row was added."""
-    repo = store_entities_repo()
-    entity = repo.get(entity_id)
-    if not entity or entity.get("type") not in ("skill", "plugin"):
-        return False
-    owner = entity.get("owner_user_id") or ""
-    if not owner:
-        return False
-    if entity.get("visibility_status") != "approved" and not is_own_unflagged_private(entity, owner):
-        return False
-    if not user_store_installs_repo().install(owner, entity_id):
-        return False
-    repo.bump_install_count(entity_id, +1)
-    _invalidate_etag()
-    return True
 
 
 # ---------------------------------------------------------------------------

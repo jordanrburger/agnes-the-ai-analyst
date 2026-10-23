@@ -38,6 +38,17 @@ def switches_off(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(spa.GUARDS, "company_decisions", lambda: False)
     monkeypatch.setitem(spa.GUARDS, "studio", lambda: False)
     monkeypatch.setitem(spa.ACCESS, "wallet", lambda user: False)
+    monkeypatch.setattr(spa, "look_next", lambda request: True)
+
+
+@pytest.mark.usefixtures("switches_off")
+def test_today_look_keeps_the_redirect_and_the_forbidden_answer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(spa, "look_next", lambda request: False)
+    r = _client(tmp_path, monkeypatch, WALLET, PLAIN_USER).get("/wallet", follow_redirects=False)
+    assert r.status_code == 403
+    assert "feature_off" not in r.text
 
 
 @pytest.mark.usefixtures("switches_off")

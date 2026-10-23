@@ -226,7 +226,7 @@ class TestRailOptIn:
         """
         resp = web_client.get("/catalog", cookies=admin_cookie, follow_redirects=False)
         assert resp.status_code == 302
-        assert resp.headers["location"] == "/library?view=data"
+        assert resp.headers["location"] == "/library?scope=available"
 
     def test_artefacts_redirects_to_library(self, web_client, admin_cookie, monkeypatch):
         """/artefacts was renamed to /library and redirects there, so old links,
@@ -1745,11 +1745,11 @@ class TestRedesignedPageContracts:
         """
         resp = web_client.get("/marketplace", cookies=admin_cookie, follow_redirects=False)
         assert resp.status_code == 302
-        assert resp.headers["location"] == "/plugins"
+        assert resp.headers["location"] == "/library?scope=available"
 
         mine = web_client.get("/marketplace?tab=my", cookies=admin_cookie, follow_redirects=False)
         assert mine.status_code == 302
-        assert mine.headers["location"] == "/plugins?avail=Added%2CAlways+on"
+        assert mine.headers["location"] == "/library?scope=mine"
 
     def _chat(self, web_client, admin_cookie):
         """GET /chat with chat enabled AND explicitly granted to the Admin

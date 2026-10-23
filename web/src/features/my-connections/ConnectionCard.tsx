@@ -29,7 +29,7 @@ const CONFIRM = {
 
 const when = (iso: string) => formatAbsolute(iso) || iso
 
-export type ConnectOrigin = 'connections' | 'library' | 'home'
+export type ConnectOrigin = 'connections' | 'library'
 
 export function authorizeHref(id: string, origin: ConnectOrigin = 'connections'): string {
   const href = `/api/mcp/sources/${encodeURIComponent(id)}/oauth/authorize`

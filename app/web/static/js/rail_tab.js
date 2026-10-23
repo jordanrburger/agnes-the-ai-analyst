@@ -1,11 +1,3 @@
-/* Rail tab — the new look's active rail item as one surface with the page.
- *
- * A single tab sits under the current destination and reaches into the
- * content panel, so the item and the page read as one piece. Moving to
- * another item slides the tab there; across a full page load it starts from
- * where it was and glides to the new item. Static under reduced motion,
- * off in today's look and below the rail breakpoint.
- */
 (function () {
   "use strict";
   var KEY = "agnes.rail.tab.top";

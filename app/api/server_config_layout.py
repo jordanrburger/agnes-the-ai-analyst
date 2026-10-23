@@ -1806,12 +1806,21 @@ FIELDS: dict[str, _Field] = {
         "control": "toggle",
         "essential": 20,
     },
-    "features.home_dashboard_enabled": {
-        "label": "Home page",
+    "features.new_look": {
+        "label": "New look",
+        "area": "look",
+        "group": "Navigation & home",
+        "tier": "advanced",
+        "help": "Off: nobody gets it. Preview: each person can try it with ?look=next. On: everyone gets it.",
+        "control": "seg",
+        "option_labels": {"off": ["Off", ""], "preview": ["Preview", ""], "on": ["On", ""]},
+    },
+    "features.artifacts_apps_merged_enabled": {
+        "label": "Apps inside Artifacts",
         "area": "look",
         "group": "Optional pages",
         "tier": "advanced",
-        "help": "A Home page with what needs each person, their meetings and their agents' results. Off: people land in Chat.",
+        "help": "Lists apps in Artifacts with Kind and Hosting filters. Off: Apps keeps its own page.",
         "control": "toggle",
     },
     "features.news_enabled": {
@@ -3119,6 +3128,15 @@ FIELDS: dict[str, _Field] = {
         "published. A shared agent only reaches what both people can open.",
         "control": "toggle",
     },
+    "features.artifact_comment_emails": {
+        "label": "Email replies to comment threads",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "A reply in an artifact comment thread emails everyone who started or replied in it. Each person "
+        "can choose All, Mentions only or None on their profile.",
+        "control": "toggle",
+    },
     "features.artifact_viewer": {
         "label": "New artifact viewer",
         "area": "integrations",
@@ -3690,13 +3708,6 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "A team keeps one conversation with one agent that uses only data every member may read. Needs agent conversations. Off by default.",
     },
-    "features.agent_glass_avatars_enabled": {
-        "label": "Show role avatars for agents",
-        "area": "server",
-        "group": "AI",
-        "tier": "advanced",
-        "help": "Each agent gets a coloured bot with an accessory that matches what it does, and its owner can change it. Choices are saved only on a Postgres-backed instance. Off by default.",
-    },
     "features.agent_panel_enabled": {
         "label": "Show the agent panel",
         "area": "server",
@@ -3906,6 +3917,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Apply a note a Keboola Kai admin already approved without a second person, "
         "once its memory check passes.",
+        "control": "toggle",
+    },
+    "corporate_memory_v2.proposal_merge": {
+        "label": "Merge related memory proposals",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Keep one piece of knowledge in one proposal: combine a caveat into the open proposal on the same "
+        "task, and let reviewers merge two waiting proposals of one domain.",
         "control": "toggle",
     },
     "corporate_memory_v2.check_daily_budget_usd": {

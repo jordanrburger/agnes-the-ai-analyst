@@ -1150,12 +1150,15 @@ async function showNotifyNudge() {
         method: "POST",
         body: JSON.stringify({ code }),
       });
-    } catch (_) {
-      // The endpoint's only failure for a well-formed request is an invalid or
-      // expired code (400) — say that rather than surfacing a status number.
+    } catch (err) {
       verifyBtn.disabled = false;
       verifyBtn.textContent = "Verify";
-      errEl.textContent = "That code didn't work — it may have expired. Send /start again for a fresh one.";
+      const status = String(err && err.message).slice(-3);
+      errEl.textContent = status === "429"
+        ? "Too many wrong codes. Wait a few minutes, then try again."
+        : status === "409"
+          ? "This Telegram chat is linked to another account. Unlink it there, then send /start for a new code."
+          : "That code didn't work — it may have expired. Send /start again for a fresh one.";
       errEl.hidden = false;
       return;
     }

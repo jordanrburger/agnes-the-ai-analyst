@@ -41,8 +41,8 @@ class TestKnowledgeDigestsPageAuth:
         resp = seeded_app["client"].get(
             "/admin/knowledge-digests", headers=_auth(seeded_app["admin_token"]), follow_redirects=False
         )
-        assert resp.status_code == 404
-        assert '"feature_off"' in resp.text
+        assert resp.status_code == 302
+        assert resp.headers["location"] == "/"
 
 
 class TestKnowledgeDigestsNav:

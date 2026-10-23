@@ -335,7 +335,7 @@ Click **+** next to the message box to add a file:
 |---|---|---|
 | Data file | Spreadsheets and data exports for {{ brand }} to analyze: CSV, Parquet, Excel. Tick **Save as queryable table** to let {{ brand }} query it like a table; that works for CSV, Parquet and `.xlsx`, only for files with those extensions. Rename a CSV saved as `.txt` to `.csv` first; save old `.xls` files as `.xlsx` or CSV. | 20 MB |
 | Image / Document | Screenshots, PDFs, Word, PowerPoint, text and Markdown files. | 20 MB |
-| Skill / Agent / Plugin | A packaged skill, agent or plugin (ZIP or `.skill`). It goes to [Plugins](/plugins), private to you unless you choose to share it. | 50 MB |
+| Skill / Agent / Plugin | A packaged skill, agent or plugin (ZIP or `.skill`). It goes to your [Library](/library), private to you unless you choose to share it. | 50 MB |
 | Previous upload | Reuse a file you already uploaded in another conversation. | — |
 | Artifact | A published document you can read — a report, a dashboard, a write-up — for {{ brand }} to read with your next message. Only where your instance has Artifacts turned on; see [Artifacts](/documentation/artifacts). | 5 per message |
 

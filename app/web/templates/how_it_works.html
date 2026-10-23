@@ -2026,7 +2026,7 @@ Thanks!</pre>
           if (plugins.length) pkgBadge.classList.add('badge--info');
         }
         if (!plugins.length) {
-          coworkList.innerHTML = '<p class="cowork-plugin-empty">No packages available for your account yet. Add some from <a href="/plugins">Plugins</a>.</p>';
+          coworkList.innerHTML = '<p class="cowork-plugin-empty">No packages available for your account yet. Add some from your <a href="/library">Library</a>.</p>';
           return;
         }
         var rows = plugins.map(function (p) {
@@ -2046,7 +2046,7 @@ Thanks!</pre>
         rows.forEach(function (a) { coworkList.appendChild(a); });
       })
       .catch(function () {
-        coworkList.innerHTML = '<p class="cowork-plugin-empty">Couldn\'t load your packages. Try <a href="/plugins">Plugins</a>.</p>';
+        coworkList.innerHTML = '<p class="cowork-plugin-empty">Couldn\'t load your packages. Try your <a href="/library">Library</a>.</p>';
       });
   }
 

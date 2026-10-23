@@ -5511,6 +5511,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "approval_policy are not consulted. Everything else still waits for a person."
             ),
         },
+        "proposal_merge": {
+            "kind": "bool",
+            "default": False,
+            "hint": (
+                "Keep one piece of knowledge in one proposal: combine knowledge about the same task into the "
+                "open proposal of the same domain and scope, and let reviewers merge two waiting proposals."
+            ),
+        },
     },
     "wallet": {
         "enabled": {
@@ -6275,18 +6283,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "GET /api/v1/agents/{id}/panel answers 404 agent_panel_disabled. Read on every request."
             ),
         },
-        "agent_glass_avatars_enabled": {
-            "kind": "bool",
-            "default": _flag_default("features", "agent_glass_avatars_enabled", False),
-            "hint": (
-                "Glass-bot avatars for named agents: a body colour that identifies the agent and an "
-                "accessory that shows its role, chosen from its name, role, description, instructions "
-                "and attached plugins and knowledge. A model call refines the choice when a credential "
-                "is available. Owners can change the look or ask Agnes to choose again. OFF by default. "
-                "OFF: the avatar routes answer 404 and agents keep today's single-colour avatar. Choices "
-                "are stored only on a Postgres-backed instance. Read on every request."
-            ),
-        },
         "chat_channels_enabled": {
             "kind": "bool",
             "default": _flag_default("features", "chat_channels_enabled", False),
@@ -6550,23 +6546,22 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "results reach the model unchanged. Takes effect on the next tool call."
             ),
         },
-        "home_dashboard_enabled": {
-            "kind": "bool",
-            "default": _flag_default("features", "home_dashboard_enabled", False),
+        "new_look": {
+            "kind": "select",
+            "options": ["off", "preview", "on"],
+            "default": "off",
             "hint": (
-                "The Home page at /dashboard: what needs you, your agents' results, "
-                "recent chats and a calendar card, with a Home item in the rail. "
-                "OFF by default: /dashboard redirects to Chat (or the Library "
-                "without a chat grant). Hides UI only."
+                "The new look. off (default): nobody gets it. preview: a person opts in per "
+                "browser with ?look=next. on: everyone gets it; ?look=current takes one browser "
+                "back. Takes effect on the next page load."
             ),
         },
-        "library_knowledge_map": {
+        "artifacts_apps_merged_enabled": {
             "kind": "bool",
-            "default": _flag_default("features", "library_knowledge_map", False),
+            "default": _flag_default("features", "artifacts_apps_merged_enabled", False),
             "hint": (
-                "A 'What Agnes knows' map of the Knowledge Graph at the top of the "
-                "Library, with a panel per entity and the documents behind it. Needs "
-                "the graph on. OFF by default. Hides UI only."
+                "Apps listed inside Artifacts with Kind and Hosting filters; /apps opens that list "
+                "and the Apps sidebar row hides. OFF by default: Apps keeps its own page."
             ),
         },
         "agent_artifact_reach": {
@@ -6575,6 +6570,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Let an agent profile read and comment on every artifact its owner can reach, not only the "
                 "ones it published. OFF by default. Takes effect on the next request."
+            ),
+        },
+        "artifact_comment_emails": {
+            "kind": "bool",
+            "default": _flag_default("features", "artifact_comment_emails", False),
+            "hint": (
+                "Email everyone in an artifact comment thread when someone replies, with a per-person "
+                "All / Mentions only / None choice on the profile. OFF by default. Takes effect on the next reply."
             ),
         },
         "chat_data_overview": {
@@ -18429,13 +18432,6 @@ async def admin_override_store_submission(
             # Re-read after promotion so attribution picks up the
             # new version's name/type if a rename was bundled in.
             entity_row = ents_repo.get(entity_id) or entity_row
-    if target_version_no == 1:
-        from app.api.store import add_for_author
-
-        try:
-            add_for_author(entity_id)
-        except Exception:
-            logger.exception("admin override: could not add %s for its author", entity_id)
 
     # v46: attribution lookup is live — the next UsageProcessor tick
     # preloads the newly-approved entity by name.
@@ -18648,13 +18644,6 @@ def _rescan_under_claim(
         entity_row = ents.get(entity_id) or {}
         if target_n is not None and target_n > int(entity_row.get("version_no") or 0):
             promote_to_version(entity_id, target_n, ents)
-        if target_n == 1:
-            from app.api.store import add_for_author
-
-            try:
-                add_for_author(entity_id)
-            except Exception:
-                logger.exception("admin rescan: could not add %s for its author", entity_id)
         # v46: attribution lookup is live — no explicit refresh needed.
     audit_repo().log(
         user_id=user["id"],

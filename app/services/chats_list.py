@@ -113,7 +113,7 @@ def _agent_identity(shown: Any, brand_short: str) -> tuple[str, str, str]:
     return shown.name, shown.initials, "named"
 
 
-def build_chat_rows(app: Any, user: dict) -> list[dict]:
+def build_chat_rows(app: Any, user: dict, curate: bool = False) -> list[dict]:
     repo = getattr(app.state, "chat_repo", None)
     if repo is None:
         return []
@@ -150,7 +150,8 @@ def build_chat_rows(app: Any, user: dict) -> list[dict]:
     if conversations_enabled():
         own = [s for s in own if not is_main_conversation(s)]
     own = [s for s in own if not session_audience.hidden_under_view_as(s, user)]
-    own = curate_history(own, read_heads(repo, own), plain_agents=default_agent_ids(user.get("id")))
+    if curate:
+        own = curate_history(own, read_heads(repo, own), plain_agents=default_agent_ids(user.get("id")))
     shared_with_me = [s for s in shared_with_me if not session_audience.hidden_under_view_as(s, user)]
 
     agent_display = resolve_agent_display(
@@ -233,8 +234,8 @@ def chat_surface_options(rows: list[dict]) -> list[tuple[str, str, int]]:
     return options if len(options) > 1 else []
 
 
-def build_chats_list(app: Any, user: dict) -> ChatsList:
-    rows = build_chat_rows(app, user)
+def build_chats_list(app: Any, user: dict, curate: bool = False) -> ChatsList:
+    rows = build_chat_rows(app, user, curate)
     return ChatsList(
         rows=[ChatRow(**r) for r in rows],
         counts=ChatCounts(**chat_counts(rows)),

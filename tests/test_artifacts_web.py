@@ -156,8 +156,8 @@ def test_artifacts_page_redirects_when_disabled(web_client, owner_headers, fake_
     fake_config["enabled"] = False
     monkeypatch.setattr("app.instance_config.artifacts_config", lambda: fake_config)
     r = web_client.get("/artifacts", headers=owner_headers, follow_redirects=False)
-    assert r.status_code == 404
-    assert '"feature_off":{"name":"Artifacts"' in r.text
+    assert r.status_code == 302
+    assert r.headers["location"] == "/"
 
 
 @pytest.mark.parametrize("place", ["design-systems", "content-systems"])
@@ -377,8 +377,8 @@ def test_detail_page_marks_a_model_written_summary(web_client, owner_headers, fa
 def test_my_watches_page_redirects_home_while_artifacts_are_off(web_client, viewer_headers, fake_config):
     fake_config["enabled"] = False
     r = web_client.get("/me/artifact-watches", headers=viewer_headers, follow_redirects=False)
-    assert r.status_code == 404
-    assert "Artifacts isn’t turned on here" in r.text
+    assert r.status_code == 302
+    assert r.headers["location"] == "/"
 
 
 # ---------------------------------------------------------------------------

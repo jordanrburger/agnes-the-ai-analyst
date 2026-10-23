@@ -22,8 +22,8 @@ class TestMeIssuesPage:
             resp = client.get("/me/issues", follow_redirects=False)
         finally:
             client.cookies.clear()
-        assert resp.status_code == 404, resp.text
-        assert '"feature_off"' in resp.text
+        assert resp.status_code == 302, resp.text
+        assert resp.headers["location"] == "/"
 
     def test_requires_sign_in(self, seeded_app):
         client = seeded_app["client"]
@@ -40,8 +40,8 @@ class TestAdminIssuesPage:
             resp = client.get("/admin/issues", follow_redirects=False)
         finally:
             client.cookies.clear()
-        assert resp.status_code == 404, resp.text
-        assert '"feature_off"' in resp.text
+        assert resp.status_code == 302, resp.text
+        assert resp.headers["location"] == "/"
 
     def test_refuses_non_admin(self, seeded_app, monkeypatch):
         monkeypatch.setattr("app.web.router._issue_reporting_available", lambda: True)

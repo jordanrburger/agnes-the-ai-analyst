@@ -16,7 +16,6 @@ import {
   type SharingLevel,
 } from '../../patterns/sharing'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
-import { adminAvatarState } from './avatarState'
 import { NEEDS_OWNER_WORD, STATUS_WORDS, type StatusTone } from '../../patterns/statusWords'
 import { statusFromFacts, statusWordsFor } from '../agents-list/model'
 import type { AdminAgentRow } from './types'
@@ -167,13 +166,7 @@ function AgentCell({
   const status = adminRunStatus(row)
   return (
     <div className="tw:flex tw:items-center tw:gap-3">
-      <AgentAvatar
-        seed={row.id}
-        kind={row.is_default ? 'default' : row.owner_state === 'deactivated' ? 'gone' : 'named'}
-        size={28}
-        state={adminAvatarState(row)}
-        look={row.avatar}
-      />
+      <AgentAvatar seed={row.id} kind={row.is_default ? 'default' : 'named'} size={28} />
       <div className="tw:min-w-0">
         <div>
           <ButtonInline

@@ -3,8 +3,6 @@ import { useState, type ReactNode } from 'react'
 import { ConfirmAction, Note, ResourceChip, StatusMark, type NoteAction } from '../../patterns'
 import { ProseBlock } from '../../patterns/ProseView'
 import { FINISHED_WORD, STATUS_WORDS, type StatusTone } from '../../patterns/statusWords'
-import type { ApiClient } from '../../api/client'
-import { useCardFix, type CardFix } from '../agent-fixes/useCardFix'
 import { stopOffText } from '../agents-list/runStop'
 import { elapsed } from '../agents-list/when'
 import {
@@ -110,51 +108,36 @@ function Meta({ word, rest }: { word: string; rest: string }) {
   return <p className="run-card__meta">{rest ? `${word} · ${rest}` : word}</p>
 }
 
-function questionActions(
-  item: RunCardItem,
-  on: RunCardHandlers,
-  live: boolean,
-  oneClick: CardFix,
-): NoteAction[] {
+function questionActions(item: RunCardItem, on: RunCardHandlers, live: boolean): NoteAction[] {
   if (!asksApproval(item))
     return [{ label: 'Answer', onClick: () => (live ? on.onAsk(item) : on.onDetails(item.run_id)) }]
   const fix = item.error?.fix
   const actions: NoteAction[] = [{ label: 'Review', onClick: () => on.onDetails(item.run_id) }]
-  if (oneClick.action) actions.unshift(oneClick.action)
-  else if (fix && fix.href && !oneClick.note)
-    actions.push({ label: fix.label, href: fix.href, target: '_top' })
+  if (fix && fix.href) actions.push({ label: fix.label, href: fix.href, target: '_top' })
   return actions
 }
 
-function FixNote({ oneClick }: { oneClick: CardFix }) {
-  return oneClick.note ? <p className="run-card__text">{oneClick.note}</p> : null
-}
-
-function Question({ card, on, api }: { card: RunCardData; on: RunCardHandlers; api?: ApiClient }) {
+function Question({ card, on }: { card: RunCardData; on: RunCardHandlers }) {
   const item = card.items[0]!
-  const oneClick = useCardFix(api, item)
   const asked = (item.error && item.error.text) || item.summary || ''
   return (
-    <Note tone="warn" actions={questionActions(item, on, card.live, oneClick)}>
+    <Note tone="warn" actions={questionActions(item, on, card.live)}>
       <div className="run-card__note">
         <Meta word={STATUS_WORDS['needs-you']} rest={sourceText(item, card.now)} />
         <h3 className="run-card__title">
           {item.headline || item.schedule_name || 'A run needs you'}
         </h3>
         {asked && asked !== item.headline ? <p className="run-card__text">{asked}</p> : null}
-        <FixNote oneClick={oneClick} />
       </div>
     </Note>
   )
 }
 
-function failedActions(card: RunCardData, on: RunCardHandlers, oneClick: CardFix): NoteAction[] {
+function failedActions(card: RunCardData, on: RunCardHandlers): NoteAction[] {
   const last = card.items[card.items.length - 1]!
   const fix = last.error?.fix
   const actions: NoteAction[] = []
-  if (oneClick.action) actions.push(oneClick.action)
-  else if (fix && fix.href && !oneClick.note)
-    actions.push({ label: fix.label, href: fix.href, target: '_top' })
+  if (fix && fix.href) actions.push({ label: fix.label, href: fix.href, target: '_top' })
   if (last.schedule_id && card.live && !fix && !card.busy)
     actions.push({ label: 'Run again', onClick: () => on.onRunAgain(last) })
   if (card.items.length === 1)
@@ -164,16 +147,15 @@ function failedActions(card: RunCardData, on: RunCardHandlers, oneClick: CardFix
   return actions
 }
 
-function Failed({ card, on, api }: { card: RunCardData; on: RunCardHandlers; api?: ApiClient }) {
+function Failed({ card, on }: { card: RunCardData; on: RunCardHandlers }) {
   const last = card.items[card.items.length - 1]!
-  const oneClick = useCardFix(api, last)
   const multiple = card.items.length > 1
   const name = last.schedule_name || 'Scheduled run'
   const reason = (last.error && last.error.text) || last.headline || last.summary || ''
   const fix = last.error?.fix
   const rest = multiple ? name : `${name} · ${whenText(last, card.now)}`
   return (
-    <Note tone="danger" actions={card.working ? undefined : failedActions(card, on, oneClick)}>
+    <Note tone="danger" actions={card.working ? undefined : failedActions(card, on)}>
       <div className="run-card__note">
         <Meta
           word={multiple ? failedWord(card.items, card.now) : STATUS_WORDS.failed}
@@ -181,7 +163,6 @@ function Failed({ card, on, api }: { card: RunCardData; on: RunCardHandlers; api
         />
         <h3 className="run-card__title">{reason || `${name} did not finish`}</h3>
         {fix && !fix.href ? <p className="run-card__text">{`To fix: ${fix.label}`}</p> : null}
-        <FixNote oneClick={oneClick} />
         {card.working ? <StatusMark tone="running" /> : null}
         {multiple && card.expanded ? (
           <Runs items={card.items} now={card.now} withSchedule={false} onDetails={on.onDetails} />
@@ -301,15 +282,7 @@ function Quiet({ card, on }: { card: RunCardData; on: RunCardHandlers }) {
   )
 }
 
-export function RunCard({
-  card,
-  on,
-  api,
-}: {
-  card: RunCardData
-  on: RunCardHandlers
-  api?: ApiClient
-}) {
+export function RunCard({ card, on }: { card: RunCardData; on: RunCardHandlers }) {
   if (card.items.length === 0) return null
   switch (card.type) {
     case 'findings':
@@ -317,9 +290,9 @@ export function RunCard({
     case 'finished':
       return <Findings card={card} on={on} word={FINISHED_WORD} />
     case 'question':
-      return <Question card={card} on={on} api={api} />
+      return <Question card={card} on={on} />
     case 'failed':
-      return <Failed card={card} on={on} api={api} />
+      return <Failed card={card} on={on} />
     case 'fixed':
       return <Fixed card={card} />
     case 'stopped':

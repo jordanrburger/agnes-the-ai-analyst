@@ -98,7 +98,6 @@ def other_client(env):
 
 _RUNS = "/api/v1/agents/skill-auditor/runs"
 _ATTENTION = "/api/v1/agent-runs/attention"
-_RECENT = "/api/v1/agent-runs/recent"
 
 
 def _assert_typed_501(resp) -> None:
@@ -111,7 +110,6 @@ class TestWhoMayReadRuns:
         assert env["client"].get(_RUNS).status_code == 401
         assert env["client"].get(_ATTENTION).status_code == 401
         assert env["client"].post(f"{_ATTENTION}/acknowledge").status_code == 401
-        assert env["client"].get(_RECENT, params={"since": "2026-10-22T00:00:00Z"}).status_code == 401
 
     def test_another_users_agent_is_not_readable(self, other_client):
         # Refused on ownership, before the backend is consulted at all — so
@@ -173,18 +171,6 @@ class TestTheDuckDbSideFailsClean:
     def test_dismissing_everything_at_once(self, owner_client):
         _assert_typed_501(owner_client.post(f"{_ATTENTION}/acknowledge"))
         _assert_typed_501(owner_client.post(f"{_ATTENTION}/acknowledge", json={"schedule_id": "sch_1"}))
-
-    def test_the_recent_runs_digest(self, owner_client):
-        _assert_typed_501(owner_client.get(_RECENT, params={"since": "2026-10-22T00:00:00Z"}))
-
-
-class TestRecentRunsDigest:
-    def test_the_window_start_is_required(self, owner_client):
-        assert owner_client.get(_RECENT).status_code == 422
-
-    def test_a_limit_above_the_page_size_is_refused(self, owner_client):
-        resp = owner_client.get(_RECENT, params={"since": "2026-10-22T00:00:00Z", "limit": 5000})
-        assert resp.status_code == 422
 
 
 class TestDismissAllIsAPersonsGesture:

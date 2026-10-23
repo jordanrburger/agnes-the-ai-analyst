@@ -34,7 +34,8 @@ export function rememberScroll(): void {
 function cameBack(): boolean {
   if (isDetailHref(document.referrer)) return true
   const entry = window.performance?.getEntriesByType?.('navigation')[0] as
-    PerformanceNavigationTiming | undefined
+    | PerformanceNavigationTiming
+    | undefined
   return entry?.type === 'back_forward'
 }
 

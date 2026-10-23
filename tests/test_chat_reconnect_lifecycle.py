@@ -1573,8 +1573,6 @@ def _run_error_case(frame_literal: str, *, copy_stub: str | None = None) -> dict
             + (copy_stub or "function chatErrorCopy(msg, kind) { return `copy:${kind}`; }\n")
             + "function chatErrorTone() { return 'warn'; }\n"
             + "function chatErrorDetail() { return ''; }\n"
-            + "function chatErrorRetryable() { return true; }\n"
-            + "function _retryTurnAction() { return { label: 'Retry', onClick() {} }; }\n"
             "const statuses = [];\n"
             "function setStatus(text, tone) { statuses.push({ text, tone }); }\n"
             "function setTurnInFlight() {}\n"

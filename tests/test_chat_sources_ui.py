@@ -161,20 +161,47 @@ class TestEveryProvenanceBlockIsRemoved:
         assert "=== -1) break" in fn
 
 
-class TestNothingCitedShowsNothing:
-    def test_no_none_declared_chip_is_drawn(self):
-        js = _chat_js()
-        fn = js[js.index("function renderSourcesChips") : js.index("// ---------- Next-actions block")]
-        assert "is-none" not in fn
-        assert "_bubbleHasFigure" not in js
+class TestAnUnsourcedFigureIsNotSilent:
+    """Devin Review on #1239: the chip row bailed on the case it exists for.
 
-    def test_the_row_bails_when_there_is_no_claim_and_no_step(self):
-        js = _chat_js()
-        fn = js[js.index("function renderSourcesChips") : js.index("// ---------- Next-actions block")]
-        assert "if (claims.length === 0 && !hasSteps) return;" in fn
+    Staying silent when nothing is declared is right for a greeting — but the
+    server cannot tell a figure from a sentence, which is why the row was
+    silent for both. This runs after the body is in the DOM, so the client
+    can tell.
+    """
 
-    def test_a_figure_with_nothing_cited_renders_no_row(self):
-        assert _render({"declared": False, "claims": []}) == []
+    def test_the_bail_out_is_conditioned_on_there_being_no_figure(self):
+        js = _chat_js()
+        assert "_bubbleHasFigure(bubble)" in js
+        bail = [ln for ln in js.splitlines() if "!verdict.declared && claims.length === 0" in ln]
+        assert bail, "the bail-out moved — re-point this guard"
+        assert all("_bubbleHasFigure" in ln for ln in bail), (
+            "an answer that rendered a figure with no declared source is shown as an ordinary answer"
+        )
+
+    def test_chrome_does_not_count_as_a_figure(self):
+        """Every code block gets a copy BUTTON with an icon in it. A bare
+        `svg, img` query matched that, so a plain answer containing a snippet
+        — a greeting included — grew a "none declared" row. (Devin Review.)"""
+        js = _chat_js()
+        fn = js[js.index("function _bubbleHasFigure") : js.index("function renderSourcesChips")]
+        assert ".msg-body" in fn, "the query must be scoped to the rendered answer"
+        assert 'closest("button' in fn, "an icon inside a control still counts as a figure"
+
+    def test_the_figure_check_covers_both_mermaid_forms(self):
+        """Mermaid rendering is async — at chip time it may still be its <pre>.
+
+        Both names matter and NEITHER is `mermaid`: the sanitized fence is
+        `<pre><code class="language-mermaid">` and the rendered figure is
+        `.msg-mermaid`. The check used to name `pre.mermaid` / `.mermaid`,
+        which match neither, so the pre-render form this test exists to cover
+        was never actually covered — a diagram-only answer read as having no
+        figure at all."""
+        js = _chat_js()
+        fn = js[js.index("function _bubbleHasFigure") : js.index("function renderSourcesChips")]
+        for sel in ("table", "svg", "code.language-mermaid", ".msg-mermaid"):
+            assert sel in fn, f"figure check misses {sel}"
+        assert "pre.mermaid" not in fn, "a selector that matches nothing is not coverage"
 
 
 # ── the chip is the link ───────────────────────────────────────────────────
@@ -384,9 +411,8 @@ _ASSUMPTION = {
     ],
 )
 def test_every_origin_in_the_vocabulary_has_reader_facing_copy(origin, label):
-    row, panel = _render({"declared": True, "claims": [{**_ASSUMPTION, "origin": origin}]})
-    assert not _chips(row)
-    (chip,) = _chips(panel)
+    (row,) = _render({"declared": True, "claims": [{**_ASSUMPTION, "origin": origin}]})
+    (chip,) = _chips(row)
     badge = next(c for c in chip["children"] if "msg-source-origin" in c["cls"])
     assert badge["text"] == label
     assert f"is-origin-{origin}" in badge["cls"]
@@ -778,11 +804,5 @@ def test_the_strip_says_which_window_it_covers():
 
 def test_a_text_answer_with_no_source_shows_no_sources_row():
     rows = _render({"declared": True, "claims": [_ASSUMPTION]})
-    assert [r["cls"] for r in rows] == ["msg-sources", "msg-assumptions-list"]
-    assert not _find(rows[0], "msg-sources-label")
-    (toggle,) = _find(rows[0], "msg-assumptions-toggle")
-    assert "msg-foot-toggle " in toggle["cls"]
-    assert toggle["attrs"]["aria-expanded"] == "false"
-    assert toggle["attrs"]["aria-controls"].startswith("msg-assumptions-")
-    assert rows[1]["hidden"] is True
+    assert [r["cls"] for r in rows] == ["msg-sources is-assumptions is-collapsed"]
     assert not _find({"children": rows}, "is-none")

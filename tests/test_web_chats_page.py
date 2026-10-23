@@ -48,8 +48,9 @@ def web_client(tmp_path, monkeypatch, shared_app):
     # here), so wire the two pieces the page + its endpoints read: a real repo
     # over the test system DB, and a manager whose only method they touch is
     # `kill` (archive and delete both stop the sandbox first).
-    from app.chat.persistence import ChatRepository
     from src.db import get_system_db
+
+    from app.chat.persistence import ChatRepository
 
     app.state.chat_repo = ChatRepository(get_system_db())
 
@@ -87,7 +88,7 @@ def admin_cookie(web_client):
 def _enable_chat(web_client, monkeypatch):
     """can_chat = chat enabled AND an explicit CHAT grant (admin god-mode does
     not short-circuit has_explicit_grant, so it is patched)."""
-    from app.auth import access
+    import app.auth.access as access
 
     monkeypatch.setattr(access, "has_explicit_grant", lambda *a, **k: True)
     web_client.app.state.chat_config = SimpleNamespace(enabled=True)
@@ -99,7 +100,7 @@ def _seed(
     title,
     pinned=False,
     archived=False,
-    messages=1,
+    messages=0,
     email="admin@test.com",
     agent_id=None,
     surface=Surface.WEB,
@@ -107,8 +108,7 @@ def _seed(
     repo = web_client.app.state.chat_repo
     s = repo.create_session(user_email=email, surface=surface, title=title, agent_id=agent_id)
     for i in range(messages):
-        role = "user" if i % 2 == 0 else "assistant"
-        repo.append_message(session_id=s.id, role=role, content=f"{role} {i} in {s.id}")
+        repo.append_message(session_id=s.id, role="user" if i % 2 == 0 else "assistant", content="hi")
     if pinned:
         repo.set_pinned(s.id, True)
     if archived:

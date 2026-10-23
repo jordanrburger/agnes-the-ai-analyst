@@ -5,7 +5,7 @@
   margin-bottom: 12px;
   align-items: end;
 }
-.subs-form label { font-size: var(--fs-11, 11px); color: var(--text-secondary, #6b7280); text-transform: var(--tt-label, uppercase); letter-spacing: var(--ls-label, 0.4px); display: block; margin-bottom: 4px; }
+.subs-form label { font-size: var(--fs-11, 11px); color: var(--ds-text-secondary); text-transform: var(--tt-label, uppercase); letter-spacing: var(--ls-label, 0.4px); display: block; margin-bottom: 4px; }
 .subs-form input, .subs-form select {
   width: 100%; padding: 6px 10px; font-size: var(--fs-13, 13px);
   border: 1px solid var(--border, #e5e7eb); border-radius: 6px;
@@ -65,7 +65,7 @@
 .subs-table tbody tr:last-child td { border-bottom: none; }
 .subs-table tbody tr:hover { background: var(--ds-state-hover); }
 .subs-table .ts { white-space: nowrap; color: var(--text-secondary, #6b7280); font-variant-numeric: tabular-nums; }
-.subs-table .submitter a { color: var(--text-secondary, #4b5563); text-decoration: none; font-size: var(--fs-12, 12px); }
+.subs-table .submitter a { color: var(--ds-text-secondary); text-decoration: none; font-size: var(--fs-12, 12px); }
 .subs-table .submitter a:hover { text-decoration: underline; color: var(--text, #111827); }
 
 .subs-queue .badge {
@@ -98,7 +98,7 @@
 
 .subs-paging {
   display: flex; justify-content: space-between; align-items: center;
-  padding: 12px 16px; font-size: var(--fs-12, 12px); color: var(--text-secondary, #6b7280);
+  padding: 12px 16px; font-size: var(--fs-12, 12px); color: var(--ds-text-secondary);
   border-top: 1px solid var(--border-light, #f3f4f6);
 }
 .subs-paging a, .subs-paging .disabled {
@@ -109,12 +109,12 @@
 .subs-paging .disabled { opacity: 0.4; pointer-events: none; }
 .subs-paging select {
   padding: 4px 8px; border-radius: 6px; border: 1px solid var(--border, #e5e7eb);
-  background: var(--surface, #fff); font-size: var(--fs-12, 12px);
+  background: var(--ds-surface); font-size: var(--fs-12, 12px);
 }
 
 .subs-page .empty {
   padding: 40px 16px; text-align: center;
-  color: var(--text-secondary, #6b7280); font-size: var(--fs-13, 13px);
+  color: var(--ds-text-secondary); font-size: var(--fs-13, 13px);
 }
 
 .subs-sort {

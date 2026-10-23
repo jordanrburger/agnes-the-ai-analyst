@@ -271,13 +271,6 @@ export function chatErrorTone(raw, kind) {
   return _tone(`${String(kind == null ? "" : kind)} ${String(raw == null ? "" : raw)}`);
 }
 
-const _NOT_RETRYABLE =
-  /human_input_timeout|turn_paused|delivery_failed|agent_access|companion_access|session_plugins_changed|session_tokens|daily_budget|budget|job_session_busy|^artifact|^selection_/i;
-
-export function chatErrorRetryable(kind) {
-  return !_NOT_RETRYABLE.test(String(kind == null ? "" : kind).trim());
-}
-
 /** Tone for a failed REQUEST (an upload, a rename, a session create).
  *
  *  Pass the status and, when the body carried one, the server's error code.
@@ -366,7 +359,8 @@ export function chatErrorCopy(raw, kind, opts) {
     return SAY.runBudget;
   }
   if (/not_configured|no_provider|provider_unavailable|integration/i.test(both)) {
-    return `${BRAND} needs a chat engine to answer, and an admin hasn't set one up yet.`;
+    return `${BRAND} needs a chat engine to answer, and none is configured on this ` +
+      "instance yet. An admin sets that up — your message was not lost.";
   }
   if (/concurrency_cap/i.test(both)) {
     return SAY.conversationCap;

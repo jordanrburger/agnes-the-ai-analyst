@@ -6,7 +6,6 @@ import {
   agentDisplayName,
   agentStatus,
   agentSubtitle,
-  faceState,
   isUnpublished,
   shareMarker,
   type AgentIndexRow,
@@ -81,16 +80,15 @@ export function AgentRow({
       <AgentAvatar
         seed={agent.id}
         kind={agent.is_default ? 'default' : gone ? 'gone' : 'named'}
-        size={28}
-        state={faceState(status)}
-        look={agent.avatar}
+        size={24}
+        state={status.avatar}
         flat={isUnpublished(agent) || gone}
         outline={isUnpublished(agent) && !gone}
       />
       <span ref={nameRef} className="agents-row__name">
         {name}
       </span>
-      {share && !end ? <ShareMark share={share} /> : null}
+      {share ? <ShareMark share={share} /> : null}
       {end ? <span className="agents-row__end">{end}</span> : null}
     </AppLink>
   )

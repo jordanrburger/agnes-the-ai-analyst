@@ -1,6 +1,33 @@
 import { Badge, Tooltip } from '@keboola/design'
 import { BadgeCheck } from '@keboola/design/icons'
 import type { ReactNode } from 'react'
+import { STATUS_INK, type StatusTone } from '../theme/status-ink'
+
+export type MarkStatus = StatusTone
+
+export interface StatusLabelProps {
+  status: MarkStatus
+  label?: string
+  size?: 'default' | 'large'
+}
+
+export function StatusLabel({ status, label, size = 'default' }: StatusLabelProps) {
+  const large = size === 'large'
+  if (label === undefined) return null
+  return (
+    <span
+      className={
+        large
+          ? 'tw:flex tw:items-center tw:gap-2 tw:whitespace-nowrap tw:text-sm'
+          : 'tw:inline-flex tw:items-center tw:gap-1.5'
+      }
+      style={STATUS_INK[status]}
+    >
+      {label}
+    </span>
+  )
+}
+
 export interface TagChipProps {
   children: ReactNode
   active?: boolean
@@ -58,26 +85,17 @@ export function TrustBadge({ level }: { level: TrustLevel }) {
   )
 }
 
-export function AuthorTrust({
-  level,
-  title,
-  iconOnly = false,
-}: {
-  level: TrustLevel
-  title?: string
-  iconOnly?: boolean
-}) {
+export function AuthorTrust({ level }: { level: TrustLevel }) {
   const trust = TRUST[level]
   return (
-    <Tooltip tooltip={title ?? trust.title} triggerAsChild>
+    <Tooltip tooltip={trust.title} triggerAsChild>
       <span
         className="tw:inline-flex tw:shrink-0 tw:items-center tw:gap-1 tw:whitespace-nowrap"
-        style={{ color: level === 'community' ? 'var(--ds-text-muted)' : 'var(--ds-primary)' }}
-        role={iconOnly ? 'img' : undefined}
-        aria-label={iconOnly ? trust.label : (title ?? trust.title)}
+        style={{ color: level === 'verified' ? 'var(--ds-primary)' : 'var(--ds-text-muted)' }}
+        aria-label={trust.title}
       >
-        {level === 'community' ? <span aria-hidden>·</span> : <BadgeCheck aria-hidden size={14} />}
-        {!iconOnly && <span>{trust.label}</span>}
+        {level === 'verified' ? <BadgeCheck aria-hidden size={14} /> : <span aria-hidden>·</span>}
+        <span>{trust.label}</span>
       </span>
     </Tooltip>
   )

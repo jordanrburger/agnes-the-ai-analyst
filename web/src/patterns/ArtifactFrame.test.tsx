@@ -1,6 +1,6 @@
 import { act, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
-import { ArtifactFrame, EMBED_GATE_MESSAGE } from './ArtifactFrame'
+import { ArtifactFrame } from './ArtifactFrame'
 
 describe('ArtifactFrame', () => {
   it('frames the URL that load resolves', async () => {
@@ -50,7 +50,7 @@ describe('ArtifactFrame', () => {
     act(() => {
       window.dispatchEvent(
         new MessageEvent('message', {
-          data: { type: EMBED_GATE_MESSAGE, reason: 'password' },
+          data: { type: 'agnes-artifact-embed-gate', reason: 'password' },
           source: frame.contentWindow,
         }),
       )

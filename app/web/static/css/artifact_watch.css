@@ -162,8 +162,6 @@
    apply inside a block: it indented the first line and boxed every line. */
 .aw-guide__code code { display: block; padding: 0; margin: 0; background: none; border: 0; border-radius: 0; font: inherit; color: inherit; white-space: pre; }
 
-/* ── /me/artifact-watches ── the settings page shape: one column of cards,
-   each a titled head over a padded body, inputs in the DS field look. */
 .aw-page { display: flex; flex-direction: column; gap: 24px; max-width: 880px; }
 .aw-card { border: 1px solid var(--ds-border); border-radius: var(--ds-radius-card); background: var(--ds-surface); }
 .aw-card__head { display: flex; align-items: center; min-height: 64px; padding: 8px 24px; }

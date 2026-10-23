@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 
 import { ArtifactCover } from './ArtifactCover'
 import './ArtifactFrame.css'
 
-export const EMBED_GATE_MESSAGE = 'agnes-artifact-embed-gate'
+const EMBED_GATE_MESSAGE = 'agnes-artifact-embed-gate'
 
 export type ArtifactFrameState = 'loading' | 'ready' | 'blocked' | 'failed'
 

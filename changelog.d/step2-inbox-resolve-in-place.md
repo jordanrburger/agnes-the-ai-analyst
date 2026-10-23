@@ -1,4 +1,0 @@
-### Added
-- **Resolve what needs you right in the Inbox.** Access requests have Approve and Decline on the row (or `a` / `d`), agent questions open a small answer box under the row, a failed agent task has Retry, and an agent that needs you gets its one-click fix (Retry, Allow tool, Sign in again through a sign-in popup) plus Done. The row slides away, the Needs-you count and the rail badge drop at once, and Approve, Decline and Done keep an Undo for five seconds before anything is sent.
-- **A "Today" digest of your agents.** The Agents list opens with what your agents did today (finished, failed, running, waiting on you) and one line per schedule with the same one-click fixes; the Inbox shows the counts above its Agents group. Served by the new `GET /api/v1/agent-runs/recent`.
-- **One-click fixes on a conversation's run card.** A run that needed a tool offers Allow tool, and one that lost an OAuth sign-in offers Sign in again, without leaving the conversation.

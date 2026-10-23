@@ -730,8 +730,8 @@ class TestFleaDetail:
         # Friendly owner_display falls through to users.name (email local-part
         # is the seeded `name` in _create_user → 'alice').
         assert d["owner_display"] == "alice"
-        # The author is the first install: a new skill is on for whoever made it.
-        assert d["install_count"] == 1
+        # install_count starts at 0; bumps after install/uninstall toggle.
+        assert d["install_count"] == 0
         # docs is always a list (empty when uploader didn't ship any).
         assert isinstance(d["docs"], list)
 

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import base64
 import binascii
-import re
 from datetime import datetime
 from typing import Any, Literal
 
@@ -11,9 +10,8 @@ from pydantic import BaseModel
 
 from app.auth.dependencies import require_session_or_user_pat
 from app.middleware.frame_embedding import frame_url_for
-from app.notifications import NEEDS_YOU_KINDS, admin_signal_count, agent_attention_count, inbox_reason, needs_you
-from app.services.admin_queue_notify import ROLLED_UP_QUEUE_KEYS, keep_acronyms
-from src.store_naming import humanize_name
+from app.notifications import NEEDS_YOU_KINDS, inbox_reason, needs_you
+from app.services.admin_queue_notify import ROLLED_UP_QUEUE_KEYS
 
 Section = Literal["needs_you", "updates"]
 
@@ -52,8 +50,6 @@ class UnreadCount(BaseModel):
     needs_you: int = 0
     needs_you_new: int = 0
     updates_unread: int = 0
-    agents_need_you: int = 0
-    admin_signals: int = 0
 
 
 class MarkedRead(BaseModel):
@@ -100,24 +96,12 @@ def _own_resolution(row: dict[str, Any], caller_id: str) -> tuple[str | None, bo
     return (f"{verb} by you" if separator else resolution), True
 
 
-_STORE_TITLES = {"store_submission", "store_submissions"}
-
-
-def _title(row: dict[str, Any]) -> str:
-    title = row["title"]
-    if row["kind"] in _STORE_TITLES or row.get("target_type") in _STORE_TITLES:
-        if re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", title):
-            return humanize_name(title)
-        return keep_acronyms(title)
-    return title
-
-
 def _item(row: dict[str, Any], caller_id: str) -> NotificationItem:
     resolution, by_you = _own_resolution(row, caller_id)
     return NotificationItem(
         id=row["id"],
         kind=row["kind"],
-        title=_title(row),
+        title=row["title"],
         body=row.get("body"),
         url=row.get("url"),
         frame_url=frame_url_for(row.get("url")),
@@ -178,8 +162,7 @@ def unread_count(user: dict = Depends(_caller), repo: Any = Depends(_repo)) -> U
     ``count`` is every unread, unhandled notification. ``needs_you`` is how
     many items still wait on you, read or not, and ``needs_you_new`` how many
     of those arrived or came back since you last called ``POST /seen``. ``updates_unread`` counts unread
-    items that ask nothing of you. ``agents_need_you`` and, for an admin, ``admin_signals`` are the
-    agent runs and admin checks waiting on you; the Inbox badge adds both to ``needs_you``.
+    items that ask nothing of you.
     """
     counts = repo.counts(user["id"], sorted(NEEDS_YOU_KINDS), sorted(ROLLED_UP_QUEUE_KEYS))
     return UnreadCount(
@@ -187,8 +170,6 @@ def unread_count(user: dict = Depends(_caller), repo: Any = Depends(_repo)) -> U
         needs_you=counts["needs_you"],
         needs_you_new=counts["needs_you_new"],
         updates_unread=counts["updates_unread"],
-        agents_need_you=agent_attention_count(user["id"]),
-        admin_signals=admin_signal_count(user),
     )
 
 

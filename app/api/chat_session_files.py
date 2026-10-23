@@ -1131,13 +1131,6 @@ async def list_files_for_chat(
         try:
             live = await _list_engine_files(user, chat_id, cfg)
             _engine_listing_recovered(chat_id)
-        except HTTPException as exc:
-            if exc.status_code != 503:
-                raise
-            return _merge_harvested(
-                SessionFilesResponse(files=[], truncated=False, source="engine", supported=True),
-                stored,
-            )
         except EngineFilesUnavailable:
             # The traceback is identical every poll of the same outage, so
             # only the first one for this chat id is worth its weight in

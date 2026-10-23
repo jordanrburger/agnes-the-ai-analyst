@@ -302,7 +302,7 @@ export function TermsEmpty() {
 export const TAB_LABELS: Record<LayerTab, string> = {
   models: 'Semantic models',
   all_metrics: 'All metrics',
-  all_glossary: 'All terms',
+  all_glossary: 'All glossary',
 }
 
 export interface OtherTab {

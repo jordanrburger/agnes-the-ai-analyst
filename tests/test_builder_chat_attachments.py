@@ -789,7 +789,7 @@ class TestSavingActuallyEndsInTheSavedState:
             "reviewType is assigned after settle is defined — the private save "
             "reaches settle first and compares against undefined"
         )
-        assert decl < page.index("title: forYou ? 'Saved, and on for you.' : 'Saved to your Plugins.',"), (
+        assert decl < page.index("title: 'Saved to your private Library.'"), (
             "the private-save branch runs before reviewType is assigned"
         )
         assert page.count("var reviewType = type;") == 1

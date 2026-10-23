@@ -824,6 +824,7 @@ def test_the_chat_template_derives_the_picker_instead_of_listing_it():
 
     html = (Path(__file__).resolve().parents[1] / "app" / "web" / "templates" / "chat.html").read_text()
     assert "{{ upload_accept }}" in html, "the picker must take its accept list from the allowlist"
+    assert "{{ upload_hint }}" in html, "the visible hint must come from the same place"
     assert 'accept=".pdf' not in html, "a hand-written accept list is what went stale before"
 
 

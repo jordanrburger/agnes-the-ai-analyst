@@ -33,9 +33,9 @@ import {
 import { AgentDetail } from '../../features/agents-list/AgentDetail'
 import { stopOffText } from '../../features/agents-list/runStop'
 import { ConversationPane } from '../../features/agents-list/ConversationPane'
-import { canChangeLook, useAgentLook } from '../../features/agents-list/AgentLookDialog'
 import { UnavailableAgentPane } from '../../features/agents-list/UnavailableAgentPane'
 import { usePaintGate } from '../../features/agents-list/usePaintGate'
+import { useRailHold } from '../../features/agents-list/useRailHold'
 import { useRailOpensHere } from '../../features/agents-list/useRailOpensHere'
 import { useRailAgentCount } from '../../features/agents-list/useRailAgentCount'
 import { AgentPanel } from '../../features/agent-conversation/AgentPanel'
@@ -46,7 +46,6 @@ import { conversationApi } from '../../features/agent-conversation/api'
 import type { TopicItem } from '../../features/agent-conversation/model'
 import { startTopic } from '../../features/agent-conversation/ConversationHeader'
 import { AgentsWelcome } from '../../features/agents-list/AgentsWelcome'
-import { useMotionEnv } from '../../patterns/motion/motionEnv'
 import {
   clearAttention,
   syncAgentsBadge,
@@ -85,9 +84,7 @@ import { ApiError } from '../../api/errors'
 import { ShareDialog } from '../../features/share-dialog/ShareDialog'
 import { Note } from '../../patterns/Note'
 import { SplitView } from '../../patterns/SplitView'
-import { AgentsToday, useRecentRuns } from '../../features/agent-fixes/AgentsToday'
 import { StateView } from '../../patterns/StateView'
-import { PickAgent, PickTemplate } from '../../features/agents-list/paneStates'
 import {
   AppLink,
   ConfirmAction,
@@ -245,9 +242,7 @@ function AgentsRoute() {
     }),
     [search.status, search.owner],
   )
-  const nextLook = useMotionEnv().look
-  const linkedView = toAgentView(search.view)
-  const view: AgentView = (linkedView === 'templates' && nextLook ? null : linkedView) ?? 'all'
+  const view: AgentView = toAgentView(search.view) ?? 'all'
   const strayView = search.view !== undefined && search.view !== (view === 'all' ? undefined : view)
   useEffect(() => {
     if (!strayView) return
@@ -293,7 +288,6 @@ function AgentsRoute() {
   const [sharing, setSharing] = useState<AgentIndexRow | null>(null)
   const openShareRef = useRef<(agent: AgentIndexRow) => void>(() => undefined)
   const [templating, setTemplating] = useState<AgentIndexRow | null>(null)
-  const { openLook, lookDialog } = useAgentLook(client, brand)
   const [sharingTemplate, setSharingTemplate] = useState<{ id: string; name: string } | null>(null)
   const [deleting, setDeleting] = useState<AgentIndexRow | null>(null)
   const [picking, setPicking] = useState(false)
@@ -402,27 +396,6 @@ function AgentsRoute() {
     setPicking(true)
     void navigate({ search: (s) => ({ ...s, from_template: undefined }), replace: true })
   }, [search.from_template, navigate])
-
-  const [linkedPick, setLinkedPick] = useState<string | null>(null)
-  const linkedPickDetail = useTemplateDetail(client, nextLook ? linkedPick : null)
-  useEffect(() => {
-    if (!(linkedPickDetail.error instanceof ApiError) || linkedPickDetail.error.status !== 404)
-      return
-    toast(TEMPLATE_GONE)
-    setPicked(null)
-    setLinkedPick(null)
-  }, [linkedPickDetail.error])
-
-  useEffect(() => {
-    if (!nextLook || linkedView !== 'templates') return
-    setPicked(search.tpl ?? null)
-    setLinkedPick(search.tpl ?? null)
-    setPicking(true)
-    void navigate({
-      search: (s) => ({ ...s, view: undefined, tpl: undefined, category: undefined, q: undefined }),
-      replace: true,
-    })
-  }, [nextLook, linkedView, search.tpl, navigate])
 
   const linkedTemplate = useTemplateDetail(
     client,
@@ -556,10 +529,6 @@ function AgentsRoute() {
       setTemplating(null)
       await queryClient.invalidateQueries({ queryKey: ['agent-templates'] })
       toast('Saved as a template. Only you can use it until you share it.', 'success')
-      if (nextLook) {
-        openGallery(template.id)
-        return
-      }
       void navigate({
         search: (s) => ({
           ...s,
@@ -685,6 +654,7 @@ function AgentsRoute() {
     setDetail({ agentId: openAgent.id, runId })
     agentPanel.set(true)
   }
+  useRailHold(openAgent !== null)
   useRailAgentCount(agents ? agents.length : null)
 
   const [topicsOn] = useState(() => document.getElementById('rail-agents')?.dataset.topics === '1')
@@ -848,20 +818,9 @@ function AgentsRoute() {
         : 'Web chat is off on this instance, so agents can be built but not chatted with here.'
       : null
   const adminHint = Boolean(index.data?.is_admin) && !adminHintHidden && (agents ?? []).length > 0
-  const recentRuns = useRecentRuns(api, paintGate && view !== 'templates')
-  const today =
-    view !== 'templates' && (recentRuns.data?.data.length ?? 0) > 0 ? (
-      <AgentsToday
-        api={api}
-        agents={index.data?.agents}
-        schedules={ownerSchedules.data?.data}
-        link={(href, children) => <AppLink href={href}>{children}</AppLink>}
-      />
-    ) : null
   const notices =
-    adminHint || chatNotice || today ? (
+    adminHint || chatNotice ? (
       <>
-        {today}
         {adminHint ? (
           <Note
             tone="neutral"
@@ -898,9 +857,7 @@ function AgentsRoute() {
       }))}
       variant={variant}
       templateHref={templateHref}
-      onAllTemplates={() =>
-        variant === 'page' && !nextLook ? setView('templates') : openGallery()
-      }
+      onAllTemplates={() => (variant === 'page' ? setView('templates') : openGallery())}
     />
   )
 
@@ -981,7 +938,6 @@ function AgentsRoute() {
     mutationFn: (template: AgentTemplateDetail) => client.deleteTemplate(template.id),
     onSuccess: async (_, template) => {
       setDeletingTemplate(null)
-      if (picked === template.id) setPicked(null)
       if (search.tpl === template.id)
         void navigate({ search: (s) => ({ ...s, tpl: undefined }), replace: true })
       await invalidateTemplates()
@@ -1053,7 +1009,6 @@ function AgentsRoute() {
       onShowDrafts={setShowDrafts}
       onResetDisplay={() => setSearch({ group: undefined, order: undefined, drafts: undefined })}
       onNew={() => void startNew()}
-      canChat={canChat}
       onOpen={(agent) =>
         void navigate({
           search: (s) => ({
@@ -1194,7 +1149,6 @@ function AgentsRoute() {
             ? () => openSaveTemplate(openAgent)
             : undefined
         }
-        onChangeLook={canChangeLook(openAgent) ? () => openLook(openAgent) : undefined}
         onShare={
           openAgent.mine && openAgent.ownership.kind === 'mine'
             ? () => openShare(openAgent)
@@ -1292,19 +1246,21 @@ function AgentsRoute() {
           asideOpen={agentPanel.open}
           empty={
             templatesView ? (
-              <PickTemplate />
+              <StateView
+                state="empty"
+                message="Pick a template to see its instructions, greeting and suggested schedule."
+              />
             ) : noOwnAgents ? (
               welcome('pane')
             ) : listEmpty ? null : badLink ? (
-              <StateView state="not_found" size="page" title="Agent not found" message={BAD_LINK} />
+              <StateView state="not_found" message={BAD_LINK} />
             ) : (
-              <PickAgent />
+              <StateView state="empty" message="Pick an agent to open your conversation with it." />
             )
           }
         />
       )}
       {conversationOpen && openAgent && !agentPanel.docked ? panel('overlay') : null}
-      {lookDialog}
       <SaveTemplateDialog
         open={templating !== null}
         agentName={templating?.name ?? ''}
@@ -1426,34 +1382,6 @@ function AgentsRoute() {
           })
         }}
         narrow={narrow}
-        all={nextLook}
-        linked={linkedPick && picked === linkedPick ? linkedPickDetail.data : undefined}
-        categoryOrder={categoryOrder}
-        owner={
-          nextLook
-            ? {
-                onShare: (t) => {
-                  rememberFocus()
-                  setSharingTemplate({ id: t.id, name: t.name })
-                },
-                onEdit: (t) => {
-                  rememberFocus()
-                  editTemplate.reset()
-                  setEditingTemplate(t)
-                },
-                onUpdateFromAgent: (t) => {
-                  rememberFocus()
-                  setRefreshingTemplate(t)
-                },
-                onDelete: (t) => {
-                  rememberFocus()
-                  setDeletingTemplate(t)
-                },
-                updating: refreshTemplate.isPending,
-                canChooseAgent: ownAgents.length > 0,
-              }
-            : undefined
-        }
       />
       <EditTemplateDialog
         open={editingTemplate !== null}

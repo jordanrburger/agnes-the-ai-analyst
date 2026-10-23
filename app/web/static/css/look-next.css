@@ -1,3 +1,21 @@
+@font-face {
+    font-family: 'Manrope';
+    font-style: normal;
+    font-weight: 400 800;
+    font-display: swap;
+    src: url(../artifacts/fonts/manrope/manrope-normal-400-800-latin-ext.woff2) format('woff2');
+    unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+    font-family: 'Manrope';
+    font-style: normal;
+    font-weight: 400 800;
+    font-display: swap;
+    src: url(../artifacts/fonts/manrope/manrope-normal-400-800-latin.woff2) format('woff2');
+    unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
 :root[data-look="next"][data-palette="next"] {
     --ln-ink: #0e1020;
     --ln-ink-hover: #262940;
@@ -73,10 +91,10 @@
     --shell-chip: var(--ds-surface);
     --shell-chip-lift: 0 0 0 1px rgba(13, 15, 20, 0.06), 0 1px 2px rgba(13, 15, 20, 0.07);
     --ln-font: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
-    --ln-display: var(--ln-display-face, 'Inter Tight'), 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    --ln-display: 'Manrope', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
     --ds-font: var(--ln-font);
     --font-primary: var(--ln-font);
-    --ds-font-mono: 'Geist Mono', ui-monospace, 'SF Mono', Menlo, monospace;
+    --ds-font-mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
 }
 
 :root[data-look="next"][data-palette="next"][data-theme="dark"] {
@@ -135,11 +153,6 @@
     --shell-chip-lift: 0 0 0 1px rgba(255, 255, 255, 0.07);
 }
 
-:root[data-look="next"][data-palette="next"][data-type="inter"] { --ln-display-face: 'Inter Tight'; }
-:root[data-look="next"][data-palette="next"][data-type="manrope"] { --ln-display-face: 'Manrope'; }
-:root[data-look="next"][data-palette="next"][data-type="figtree"] { --ln-display-face: 'Figtree'; }
-:root[data-look="next"][data-palette="next"][data-type="instrument"] { --ln-display-face: 'Instrument Sans'; }
-:root[data-look="next"][data-palette="next"][data-type="satoshi"] { --ln-display-face: 'Satoshi'; }
 
 :root[data-look="next"][data-palette="next"] #agnes-spa#agnes-spa,
 :root[data-look="next"][data-palette="next"] #agnes-spa#agnes-spa .tailwindcss-preflight,
@@ -815,8 +828,8 @@ html[data-look="next"] .rail:not(.rail-icon-mode) .rail-admin-group__link.on:fir
 
 :root[data-look="next"] label[class~="tw:border"]:has([role="radio"][data-state="checked"]),
 :root[data-look="next"] label[class~="tw:border"]:has([role="checkbox"][data-state="checked"]) {
-    border-color: rgb(var(--primary));
-    box-shadow: 0 0 0 1px rgb(var(--primary));
+    border-color: var(--ds-primary);
+    box-shadow: 0 0 0 1px var(--ds-primary);
 }
 
 :root[data-look="next"] [role="dialog"] h2[id^="radix-"] {

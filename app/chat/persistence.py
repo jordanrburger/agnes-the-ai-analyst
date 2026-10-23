@@ -14,13 +14,13 @@ back to plain ``SELECT … FROM chat_sessions WHERE …``.
 
 from __future__ import annotations
 
-import json
 import logging
+import json
 import secrets
 import threading
 from collections.abc import Collection, Sequence
-from datetime import UTC, datetime
-from typing import Any
+from datetime import datetime, timezone
+from typing import Any, Optional
 
 import duckdb
 
@@ -34,6 +34,7 @@ from app.chat.types import (
     UserWorkdir,
     validate_chat_session_id,
 )
+
 
 logger = logging.getLogger(__name__)
 
@@ -151,11 +152,11 @@ class ChatRepository:
             if use_pg():
                 from src.db_pg import get_engine
                 from src.repositories.chat_messages_pg import ChatMessagePgRepository
+                from src.repositories.chat_sessions_pg import ChatSessionPgRepository
+                from src.repositories.user_workdirs_pg import UserWorkdirPgRepository
                 from src.repositories.chat_session_participants_pg import (
                     ChatSessionParticipantPgRepository,
                 )
-                from src.repositories.chat_sessions_pg import ChatSessionPgRepository
-                from src.repositories.user_workdirs_pg import UserWorkdirPgRepository
 
                 engine = get_engine()
                 self._sessions_pg = ChatSessionPgRepository(engine)
@@ -192,16 +193,16 @@ class ChatRepository:
         *,
         user_email: str,
         surface: Surface,
-        slack_channel_id: str | None = None,
-        slack_thread_ts: str | None = None,
-        title: str | None = None,
-        agent_id: str | None = None,
-        session_id: str | None = None,
-        profile: str | None = None,
-        profile_subject_id: str | None = None,
+        slack_channel_id: Optional[str] = None,
+        slack_thread_ts: Optional[str] = None,
+        title: Optional[str] = None,
+        agent_id: Optional[str] = None,
+        session_id: Optional[str] = None,
+        profile: Optional[str] = None,
+        profile_subject_id: Optional[str] = None,
         delegation_depth: int = 0,
-        profile_context: dict | None = None,
-        origin: str | None = None,
+        profile_context: Optional[dict] = None,
+        origin: Optional[str] = None,
         memory_off: bool = False,
         delegated_from: str | None = None,
         private: bool = False,
@@ -260,7 +261,7 @@ class ChatRepository:
         # finding its conversation again — then reads as "not a builder
         # session", which is this backend's behaviour before 0145.
         chat_id = validate_chat_session_id(session_id) if session_id else _gen_id("chat")
-        now = datetime.now(UTC)
+        now = datetime.now(timezone.utc)
         self._conn.execute(
             "INSERT INTO chat_sessions "
             "(id, user_email, surface, slack_channel_id, slack_thread_ts, title, "
@@ -282,7 +283,7 @@ class ChatRepository:
         typed 501 rather than a misleading "not a companion"."""
         return self._sessions_pg is not None
 
-    def get_session(self, chat_id: str) -> ChatSession | None:
+    def get_session(self, chat_id: str) -> Optional[ChatSession]:
         if self._sessions_pg is not None:
             return self._sessions_pg.get_session(chat_id)
         row = self._conn.execute(
@@ -372,7 +373,7 @@ class ChatRepository:
         rows = self._conn.execute(q, params).fetchall()
         return [_row_to_session(r) for r in rows]
 
-    def get_slack_dm_session(self, slack_channel_id: str) -> ChatSession | None:
+    def get_slack_dm_session(self, slack_channel_id: str) -> Optional[ChatSession]:
         if self._sessions_pg is not None:
             return self._sessions_pg.get_slack_dm_session(slack_channel_id)
         # intentional: no await between SELECT and INSERT — Slack uniqueness without DB partial unique index
@@ -388,8 +389,8 @@ class ChatRepository:
         self,
         slack_channel_id: str,
         slack_thread_ts: str,
-        user_email: str | None = None,
-    ) -> ChatSession | None:
+        user_email: Optional[str] = None,
+    ) -> Optional[ChatSession]:
         if self._sessions_pg is not None:
             return self._sessions_pg.get_slack_thread_session(slack_channel_id, slack_thread_ts, user_email)
         # intentional: no await between SELECT and INSERT — Slack uniqueness without DB partial unique index
@@ -557,6 +558,8 @@ class ChatRepository:
         allowed_origins: list[str],
         legacy_surfaces: list[str],
         legacy_slack: str,
+        refused_origins: list[str] | None = None,
+        mark_repository: bool = False,
     ) -> list[str] | None:
         if self._sessions_pg is None:
             from src.repository_errors import RequiresPostgresBackend
@@ -568,6 +571,38 @@ class ChatRepository:
             allowed_origins=allowed_origins,
             legacy_surfaces=legacy_surfaces,
             legacy_slack=legacy_slack,
+            refused_origins=refused_origins,
+            mark_repository=mark_repository,
+        )
+
+    def mark_repository_touched(self, chat_ids: list[str]) -> None:
+        if self._sessions_pg is not None:
+            self._sessions_pg.mark_repository_touched(chat_ids)
+
+    def repository_touched_ids(self, chat_ids: list[str]) -> set[str]:
+        if self._sessions_pg is None:
+            return set()
+        return self._sessions_pg.repository_touched_ids(chat_ids)
+
+    def may_claim_private(
+        self,
+        chat_id: str,
+        user_id: str,
+        *,
+        allowed_origins: list[str],
+        legacy_surfaces: list[str],
+        legacy_slack: str,
+        refused_origins: list[str],
+    ) -> bool:
+        if self._sessions_pg is None:
+            return False
+        return self._sessions_pg.may_claim_private(
+            chat_id,
+            user_id,
+            allowed_origins=allowed_origins,
+            legacy_surfaces=legacy_surfaces,
+            legacy_slack=legacy_slack,
+            refused_origins=refused_origins,
         )
 
     def mark_shared(self, chat_id: str, origin: str, *, keep: tuple[str, ...]) -> bool:
@@ -639,7 +674,7 @@ class ChatRepository:
             return
         self._conn.execute(
             "UPDATE chat_sessions SET pinned_at = ? WHERE id = ?",
-            [datetime.now(UTC) if pinned else None, chat_id],
+            [datetime.now(timezone.utc) if pinned else None, chat_id],
         )
 
     # --- sandbox pause/resume refs -----------------------------------------
@@ -684,7 +719,7 @@ class ChatRepository:
             [session_id],
         )
 
-    def set_sandbox_paused_at(self, session_id: str, paused_at: datetime | None) -> None:
+    def set_sandbox_paused_at(self, session_id: str, paused_at: Optional[datetime]) -> None:
         """Set or clear the paused timestamp. Pass None to clear (resume path)."""
         if self._sessions_pg is not None:
             self._sessions_pg.set_sandbox_paused_at(session_id, paused_at)
@@ -739,10 +774,10 @@ class ChatRepository:
         since: datetime,
         until: datetime,
         *,
-        surfaces: tuple[str, ...] | None = None,
-        agent_id: str | None = None,
+        surfaces: Optional[tuple[str, ...]] = None,
+        agent_id: Optional[str] = None,
         limit: int = 50,
-        after: tuple[datetime, str] | None = None,
+        after: Optional[tuple[datetime, str]] = None,
     ) -> list[dict]:
         """See ``ChatSessionPgRepository.list_completed_between``'s
         docstring -- same page shape (lean id/surface/agent_id/user_email/
@@ -801,7 +836,7 @@ class ChatRepository:
             {"id": r[0], "surface": r[1], "agent_id": r[2], "user_email": r[3], "last_message_at": r[4]} for r in rows
         ]
 
-    def get_message_by_client_msg_id(self, session_id: str, client_msg_id: str) -> ChatMessage | None:
+    def get_message_by_client_msg_id(self, session_id: str, client_msg_id: str) -> Optional[ChatMessage]:
         """The user row a web submit landed as, or ``None`` (migration 0133,
         Postgres-only). The frozen DuckDB backend has no column to look up:
         ``None`` there means "not known", which the manager reads as "not
@@ -810,7 +845,7 @@ class ChatRepository:
             return self._messages_pg.get_message_by_client_msg_id(session_id, client_msg_id)
         return None
 
-    def get_first_user_message(self, chat_id: str) -> str | None:
+    def get_first_user_message(self, chat_id: str) -> Optional[str]:
         """First user-role message content in a session (oldest by
         ``created_at``), or ``None`` if the session has no user turns yet.
 
@@ -829,8 +864,8 @@ class ChatRepository:
         self,
         user_email: str,
         *,
-        surface: Surface | None = None,
-        exclude_ids: Collection[str] | None = None,
+        surface: Optional[Surface] = None,
+        exclude_ids: Optional[Collection[str]] = None,
     ) -> int:
         """Soft-archive every empty (zero-message) session owned by
         ``user_email``, except ``exclude_ids``. Returns the number archived.
@@ -925,19 +960,19 @@ class ChatRepository:
         session_id: str,
         role: str,
         content: str,
-        tool_calls: list[dict] | None = None,
-        parts: list[dict] | None = None,
-        tokens_in: int | None = None,
-        tokens_out: int | None = None,
-        cache_read_tokens: int | None = None,
-        cache_creation_tokens: int | None = None,
-        llm_calls: int | None = None,
-        llm_duration_ms: int | None = None,
-        llm_ttfb_ms: int | None = None,
-        model: str | None = None,
-        sender_email: str | None = None,
-        turn_id: str | None = None,
-        client_msg_id: str | None = None,
+        tool_calls: Optional[list[dict]] = None,
+        parts: Optional[list[dict]] = None,
+        tokens_in: Optional[int] = None,
+        tokens_out: Optional[int] = None,
+        cache_read_tokens: Optional[int] = None,
+        cache_creation_tokens: Optional[int] = None,
+        llm_calls: Optional[int] = None,
+        llm_duration_ms: Optional[int] = None,
+        llm_ttfb_ms: Optional[int] = None,
+        model: Optional[str] = None,
+        sender_email: Optional[str] = None,
+        turn_id: Optional[str] = None,
+        client_msg_id: Optional[str] = None,
     ) -> ChatMessage:
         if self._messages_pg is not None:
             return self._messages_pg.append_message(
@@ -969,7 +1004,7 @@ class ChatRepository:
         # `cost_breakdown` below reports the gap explicitly instead of
         # serving zeros as if they were measured.
         msg_id = _gen_id("msg")
-        now = datetime.now(UTC)
+        now = datetime.now(timezone.utc)
         # DuckDB 1.5.3 bug: updating a column that is part of a secondary
         # index on the parent table triggers a false FK constraint violation
         # if any child rows exist. last_message_at is part of
@@ -1016,7 +1051,7 @@ class ChatRepository:
         self,
         session_id: str,
         *,
-        after_id: str | None = None,
+        after_id: Optional[str] = None,
         limit: int = 500,
     ) -> list[ChatMessage]:
         if self._messages_pg is not None:
@@ -1314,7 +1349,7 @@ class ChatRepository:
                 role=role,
             )
         pid = _gen_id("part")
-        now = datetime.now(UTC)
+        now = datetime.now(timezone.utc)
         self._conn.execute(
             "INSERT INTO chat_session_participants "
             "(id, session_id, user_email, user_id, role, joined_at, left_at) "
@@ -1364,7 +1399,7 @@ class ChatRepository:
         self._conn.execute(
             "UPDATE chat_session_participants SET left_at = ? "
             "WHERE session_id = ? AND user_email = ? AND left_at IS NULL",
-            [datetime.now(UTC), session_id, user_email],
+            [datetime.now(timezone.utc), session_id, user_email],
         )
 
     def update_participant_role(self, session_id: str, user_email: str, role: str) -> None:
@@ -1391,10 +1426,10 @@ class ChatRepository:
         profile: str,
         profile_subject_id: str,
         *,
-        version: int | None = None,
+        version: Optional[int] = None,
         subject_aliases: Sequence[str] = (),
         artifact_bound: bool = False,
-    ) -> ChatSession | None:
+    ) -> Optional[ChatSession]:
         """The caller's live builder conversation for this subject, or None.
         ``version`` narrows an ``artifact-companion`` lookup to the row bound
         to that artifact version (``profile_context.version``);
@@ -1470,8 +1505,8 @@ class ChatRepository:
         owner_user_id: str,
         invitee_email: str,
         invitee_user_id: str,
-        seed_summary: str | None = None,
-        session_id: str | None = None,
+        seed_summary: Optional[str] = None,
+        session_id: Optional[str] = None,
         origin: str | None = None,
     ) -> ChatSession:
         """Create a fresh co-session (is_co_session=TRUE, ephemeral=TRUE) with
@@ -1495,7 +1530,7 @@ class ChatRepository:
                 origin=origin,
             )
         chat_id = validate_chat_session_id(session_id) if session_id else _gen_id("chat")
-        now = datetime.now(UTC)
+        now = datetime.now(timezone.utc)
         self._conn.execute(
             "INSERT INTO chat_sessions "
             "(id, user_email, surface, slack_channel_id, slack_thread_ts, title, "
@@ -1530,7 +1565,7 @@ class ChatRepository:
         *,
         source_session_id: str,
         owner_email: str,
-        session_id: str | None = None,
+        session_id: Optional[str] = None,
         origin: str | None = None,
     ) -> str:
         """Fork a co-session into a private non-ephemeral session for ``owner_email``.
@@ -1550,7 +1585,7 @@ class ChatRepository:
                 origin=origin,
             )
         chat_id = validate_chat_session_id(session_id) if session_id else _gen_id("chat")
-        now = datetime.now(UTC)
+        now = datetime.now(timezone.utc)
         self._conn.execute(
             "INSERT INTO chat_sessions "
             "(id, user_email, surface, slack_channel_id, slack_thread_ts, title, "
@@ -1573,7 +1608,7 @@ class ChatRepository:
 
     # --- workdirs ----------------------------------------------------------
 
-    def get_workdir(self, user_email: str) -> UserWorkdir | None:
+    def get_workdir(self, user_email: str) -> Optional[UserWorkdir]:
         if self._workdirs_pg is not None:
             return self._workdirs_pg.get_workdir(user_email)
         row = self._conn.execute(
@@ -1595,8 +1630,8 @@ class ChatRepository:
         self,
         *,
         user_email: str,
-        marketplace_sha: str | None,
-        initial_workspace_sha: str | None,
+        marketplace_sha: Optional[str],
+        initial_workspace_sha: Optional[str],
         agnes_version: str,
     ) -> None:
         if self._workdirs_pg is not None:
@@ -1611,7 +1646,7 @@ class ChatRepository:
         # conflicting row internally on DuckDB, hitting the same PRIMARY KEY
         # index assertion (see UsageRepository.upsert_summary). ON CONFLICT
         # DO UPDATE updates in place instead.
-        now = datetime.now(UTC)
+        now = datetime.now(timezone.utc)
         self._conn.execute(
             "INSERT INTO user_workdirs "
             "(user_email, last_init_at, marketplace_sha, initial_workspace_sha, agnes_version_at_init) "
@@ -1674,10 +1709,10 @@ class ChatRepository:
     def cost_breakdown(
         self,
         *,
-        since: datetime | None = None,
-        user_email: str | None = None,
-        session_id: str | None = None,
-        limit: int | None = 50,
+        since: Optional[datetime] = None,
+        user_email: Optional[str] = None,
+        session_id: Optional[str] = None,
+        limit: Optional[int] = 50,
     ) -> list[dict]:
         """Per-(session, model) token and completion-timing sums for the
         cost readout.

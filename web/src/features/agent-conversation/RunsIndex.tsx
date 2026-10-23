@@ -10,6 +10,7 @@ import {
   type FacetSelection,
 } from '../../patterns'
 import { applyFacets } from '../../patterns/facets'
+import { Muted } from '../agents-list/agentParts'
 import {
   matchesTerm,
   runFoldKey,
@@ -77,8 +78,8 @@ export function RunsIndex({
   }, [all, hasMore, fetchingMore, onMore, runs.length])
 
   if (state === 'loading') return <StateView state="loading" message="Loading runs…" />
-  if (state === 'error') return <StateView state="failed" message="Runs could not be loaded." />
-  if (runs.length === 0) return <StateView state="empty" message="No runs yet." />
+  if (state === 'error') return <Muted>Runs could not be loaded.</Muted>
+  if (runs.length === 0) return <Muted>No runs yet.</Muted>
 
   const feed = (items: IndexRun[], recent: boolean) => (
     <ActivityList
@@ -153,11 +154,7 @@ export function RunsIndex({
       {term.trim() && hasMore ? (
         <p className="run-index__note">Searching the last {runs.length} runs</p>
       ) : null}
-      {shown.length === 0 ? (
-        <StateView state="nothing_found" message="No runs match." />
-      ) : (
-        feed(shown, false)
-      )}
+      {shown.length === 0 ? <Muted>Nothing matches.</Muted> : feed(shown, false)}
       {hasMore ? (
         <div ref={sentinel}>
           <Button variant="invisible" size="small" onClick={onMore} disabled={fetchingMore}>

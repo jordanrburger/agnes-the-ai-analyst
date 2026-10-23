@@ -63,9 +63,6 @@
   {%- if agnes_name -%}
     {{ agnes.icon(agnes_name) }}
   {%- elif kind == 'page' -%}
-    {# A PAGE — an artifact people read, comment on and present. A portrait
-       sheet with lines and no folded corner, so it never reads as 'doc' (a
-       file in the Library); landscape 'app' is the other kind it sits beside. #}
     <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="6" y="2.75" width="12" height="18.5" rx="2" stroke="currentColor" stroke-width="1.8"/><path d="M9 7.5h6M9 11h6M9 14.5h3.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
   {%- elif kind == 'definitions' -%}
     {# The agreed vocabulary — metrics and glossary terms. An open REFERENCE

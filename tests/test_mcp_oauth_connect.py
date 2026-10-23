@@ -406,7 +406,7 @@ def test_callback_library_origin_returns_to_the_library_panel(seeded_app, monkey
     )
     assert r.status_code == 303, r.text
     assert r.headers["location"] == (
-        f"/plugins?sel=mcp_source%3A{source_id}&connected={source_id}"
+        f"/library?view=connections&sel=mcp_source%3A{source_id}&connected={source_id}"
     )
 
 
@@ -423,7 +423,7 @@ def test_callback_library_origin_error_returns_to_the_library_panel(seeded_app):
     )
     assert r.status_code == 303, r.text
     assert r.headers["location"] == (
-        f"/plugins?sel=mcp_source%3A{source_id}&connect_error=as_denied&retry={source_id}"
+        f"/library?view=connections&sel=mcp_source%3A{source_id}&connect_error=as_denied&retry={source_id}"
     )
 
 
@@ -853,7 +853,7 @@ def test_callback_expired_session_returns_a_library_user_to_the_panel(seeded_app
     )
     assert r.status_code == 303
     assert r.headers["location"] == (
-        "/login?next=/plugins%3Fsel%3Dmcp_source%253Asrc_lib_ret"
+        "/login?next=/library%3Fview%3Dconnections%26sel%3Dmcp_source%253Asrc_lib_ret"
     )
 
 

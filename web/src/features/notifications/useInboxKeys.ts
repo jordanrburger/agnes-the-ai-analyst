@@ -8,36 +8,17 @@ const TYPING =
   'input, textarea, select, [contenteditable="true"], [role="textbox"], [role="combobox"], [role="listbox"]'
 const OVERLAY = '[role="dialog"], [role="alertdialog"], [role="menu"]'
 
-export interface InboxLeadRow {
-  id: string
-  href: string
-}
-
 export interface InboxKeys {
   order: NotificationItem[]
-  lead?: InboxLeadRow[]
-  follow?: (href: string) => void
   openId: string | undefined
-  rows: Map<string, HTMLElement>
+  rows: Map<string, HTMLAnchorElement>
   open: (item: NotificationItem, replace?: boolean) => void
   close: () => void
   paused: boolean
   actions: RowActions
-  decide?: (item: NotificationItem, decision: 'approve' | 'decline') => boolean
 }
 
-export function useInboxKeys({
-  order,
-  lead = [],
-  follow,
-  openId,
-  rows,
-  open,
-  close,
-  paused,
-  actions,
-  decide,
-}: InboxKeys) {
+export function useInboxKeys({ order, openId, rows, open, close, paused, actions }: InboxKeys) {
   const zone = useRef<'list' | 'pane' | null>(null)
   useEffect(() => {
     const track = (event: Event) => {
@@ -78,16 +59,6 @@ export function useInboxKeys({
       const row = target.closest<HTMLElement>('[data-inbox-row]')
       if (!idle && !row) return
       if (idle && openId && zone.current === 'pane') return
-      const decision =
-        event.metaKey || event.ctrlKey || event.shiftKey ? null : decisionFor(event.key)
-      if (decision && decide) {
-        const id = row?.dataset.inboxRow ?? cursor.current
-        const item = order.find((candidate) => candidate.id === id)
-        if (item && decide(item, decision)) {
-          event.preventDefault()
-          return
-        }
-      }
       const shortcut = copy ? 'copy' : event.metaKey || event.ctrlKey ? null : actionFor(event.key)
       if (shortcut) {
         const id = row?.dataset.inboxRow ?? cursor.current ?? openId
@@ -108,44 +79,31 @@ export function useInboxKeys({
         pane.focus()
         return
       }
-      const ids = [...lead.map((entry) => entry.id), ...order.map((item) => item.id)]
-      const move = moveFor(event)
-      if (move) {
-        if (ids.length === 0) return
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        if (order.length === 0) return
         event.preventDefault()
         const from = row?.dataset.inboxRow ?? cursor.current
-        const at = ids.indexOf(from ?? '')
-        const step = move
-        const nextId = at < 0 ? ids[step > 0 ? 0 : ids.length - 1] : ids[at + step]
-        if (!nextId) return
-        cursor.current = nextId
-        rows.get(nextId)?.focus()
-        rows.get(nextId)?.scrollIntoView?.({ block: 'nearest' })
-        const next = order.find((item) => item.id === nextId)
-        if (openId && next) open(next, true)
+        const at = order.findIndex((item) => item.id === from)
+        const step = event.key === 'ArrowDown' ? 1 : -1
+        const next = at < 0 ? order[step > 0 ? 0 : order.length - 1] : order[at + step]
+        if (!next) return
+        cursor.current = next.id
+        rows.get(next.id)?.focus()
+        rows.get(next.id)?.scrollIntoView?.({ block: 'nearest' })
+        if (openId) open(next, true)
         return
       }
-      const onLead = row !== null && row === target && row.dataset.inboxLead !== undefined
-      if (event.key === 'Enter' && onLead) {
-        const entry = lead.find((candidate) => candidate.id === row.dataset.inboxRow)
-        if (!entry || !follow) return
+      if (event.key === 'Enter' && idle) {
+        const item = order.find((candidate) => candidate.id === cursor.current) ?? order[0]
+        if (!item) return
         event.preventDefault()
-        cursor.current = entry.id
-        follow(entry.href)
+        cursor.current = item.id
+        open(item)
       }
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [order, lead, follow, openId, rows, open, close, paused, actions, decide])
-}
-
-function moveFor(event: KeyboardEvent): 1 | -1 | null {
-  if (event.key === 'ArrowDown') return 1
-  if (event.key === 'ArrowUp') return -1
-  if (event.metaKey || event.ctrlKey || event.shiftKey) return null
-  if (event.key === 'j') return 1
-  if (event.key === 'k') return -1
-  return null
+  }, [order, openId, rows, open, close, paused, actions])
 }
 
 type Shortcut = 'toggle' | 'open' | 'remove' | 'copy'
@@ -154,11 +112,5 @@ function actionFor(key: string): Shortcut | null {
   if (key === 'u' || key === 'U') return 'toggle'
   if (key === 'o' || key === 'O') return 'open'
   if (key === 'Delete' || key === 'Backspace') return 'remove'
-  return null
-}
-
-function decisionFor(key: string): 'approve' | 'decline' | null {
-  if (key === 'a') return 'approve'
-  if (key === 'd') return 'decline'
   return null
 }

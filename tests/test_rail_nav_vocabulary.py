@@ -134,7 +134,7 @@ class TestActiveStateReadsTheQueryString:
     def _actives(self, seeded_app, path: str) -> set[str]:
         rail = _rail(_get_library(seeded_app, path).text)
         actives = set()
-        for row_id in (LIBRARY_ID, "nav-plugins", "nav-marketplace", "nav-data-packages", "nav-memory"):
+        for row_id in (LIBRARY_ID, "nav-marketplace", "nav-data-packages", "nav-memory"):
             if _is_on(_row(rail, row_id)):
                 actives.add(row_id)
         return actives
@@ -142,8 +142,8 @@ class TestActiveStateReadsTheQueryString:
     def test_bare_library_lights_only_library(self, seeded_app):
         assert self._actives(seeded_app, "/library") == {LIBRARY_ID}
 
-    def test_scope_available_now_lands_on_plugins(self, seeded_app):
-        assert self._actives(seeded_app, "/library?scope=available") == {"nav-plugins"}
+    def test_scope_available_lights_only_marketplace(self, seeded_app):
+        assert self._actives(seeded_app, "/library?scope=available") == {"nav-marketplace"}
 
     def test_section_data_package_lights_only_data_packages(self, seeded_app):
         assert self._actives(seeded_app, "/library?section=data_package") == {"nav-data-packages"}

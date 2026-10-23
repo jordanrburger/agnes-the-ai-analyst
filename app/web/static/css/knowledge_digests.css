@@ -10,15 +10,15 @@
   }
 
   .kd-pointer {
-    font-size: var(--fs-13, 13px); color: var(--text-secondary, #6b7280); margin: 0 0 16px;
+    font-size: var(--fs-13, 13px); color: var(--ds-text-secondary); margin: 0 0 16px;
   }
   .kd-pointer a { color: var(--ds-primary); text-decoration: none; }
   .kd-pointer a:hover { text-decoration: underline; }
 
-  .kd-title { font-weight: var(--fw-500, 500); color: var(--text-primary, #111827); }
+  .kd-title { font-weight: var(--fw-500, 500); color: var(--ds-text-primary); }
   .kd-slug {
     font-family: var(--font-mono, ui-monospace, monospace);
-    font-size: var(--fs-12, 12px); color: var(--text-secondary, #6b7280);
+    font-size: var(--fs-12, 12px); color: var(--ds-text-secondary);
   }
 
   .kd-sources-count {
@@ -32,9 +32,9 @@
 
   .kd-empty, .kd-loading {
     text-align: center; padding: 48px 16px;
-    color: var(--text-secondary, #6b7280); font-size: var(--fs-13, 13px);
+    color: var(--ds-text-secondary); font-size: var(--fs-13, 13px);
   }
-  .kd-empty .big { font-size: var(--fs-15, 15px); color: var(--text-primary, #111827); margin-bottom: 6px; font-weight: var(--fw-500, 500); }
+  .kd-empty .big { font-size: var(--fs-15, 15px); color: var(--ds-text-primary); margin-bottom: 6px; font-weight: var(--fw-500, 500); }
 
   .modal-backdrop {
     position: fixed; inset: 0; background: rgba(15, 23, 42, 0.55);
@@ -49,9 +49,9 @@
     max-height: 90vh; overflow-y: auto;
   }
   .modal-card h3 { margin: 0 0 6px; font-size: var(--fs-17, 17px); font-weight: var(--fw-600, 600); }
-  .modal-card p.sub { margin: 0 0 18px; font-size: var(--fs-13, 13px); color: var(--text-secondary, #6b7280); }
-  .modal-card label { display: block; font-size: var(--fs-12, 12px); font-weight: var(--fw-500, 500); color: var(--text-secondary, #6b7280); margin: 12px 0 6px; }
-  .modal-card .help { font-size: var(--fs-11, 11px); color: var(--text-secondary, #9ca3af); margin-top: 4px; }
+  .modal-card p.sub { margin: 0 0 18px; font-size: var(--fs-13, 13px); color: var(--ds-text-secondary); }
+  .modal-card label { display: block; font-size: var(--fs-12, 12px); font-weight: var(--fw-500, 500); color: var(--ds-text-secondary); margin: 12px 0 6px; }
+  .modal-card .help { font-size: var(--fs-11, 11px); color: var(--ds-text-muted); margin-top: 4px; }
   .modal-card input[type="text"], .modal-card select, .modal-card textarea {
     width: 100%; padding: 9px 12px; border: 1px solid var(--border, #e5e7eb);
     border-radius: 8px; font-size: var(--fs-13, 13px); box-sizing: border-box;

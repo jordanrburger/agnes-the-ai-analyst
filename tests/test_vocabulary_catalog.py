@@ -394,8 +394,6 @@ def rendered(tmp_path, monkeypatch, seeded_app):
     assert r.status_code == 200, r.text
     _add("app/web/templates/_app_rail.html", r.text)
 
-    # Apps fold into the Artifacts row only where Artifacts is on; an
-    # instance with Apps alone keeps its own Apps row, so render that rail too.
     monkeypatch.setattr(web_router, "_artifacts_nav_enabled", lambda: False)
     r = client.get("/chat", headers=member)
     assert r.status_code == 200, r.text

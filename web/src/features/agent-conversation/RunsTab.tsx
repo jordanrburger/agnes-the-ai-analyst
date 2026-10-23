@@ -13,7 +13,7 @@ import type { AgentSchedulesApi } from '../agent-schedules/api'
 import type { ScheduleRow } from '../agent-schedules/types'
 import type { AgentRun, AgentsListApi } from '../agents-list/api'
 import { builderHref, isRecipient, type AgentIndexRow } from '../agents-list/model'
-import { SectionHead, sortSchedules } from '../agents-list/agentParts'
+import { Muted, SectionHead, sortSchedules } from '../agents-list/agentParts'
 import { isFailed } from '../agents-list/RunDrawer'
 import { stopFailure, type RunStopping } from '../agents-list/runStop'
 import { RunDetail } from './RunDetail'
@@ -200,7 +200,7 @@ export function RunsTab({
           return (
             <div className="agent-panel-run">
               {detailRun.isError ? (
-                <StateView state="failed" message="That run could not be loaded." />
+                <Muted>That run could not be loaded.</Muted>
               ) : (
                 <StateView state="loading" message="Loading run…" />
               )}
@@ -292,7 +292,7 @@ export function RunsTab({
           {schedulesLoading && schedules.length === 0 ? (
             <StateView state="loading" message="Loading schedules…" />
           ) : schedules.length === 0 ? (
-            <StateView state="empty" message="No schedules yet." />
+            <Muted>No schedules yet.</Muted>
           ) : (
             <SchedulesList
               schedules={sortSchedules(schedules)}

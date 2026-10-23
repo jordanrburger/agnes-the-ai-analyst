@@ -115,6 +115,9 @@ the `/agents` builder as clients, and run one-shot with
 - **The broker enforces model and budget.** The secret broker holds each agent to its
   pinned model and to `token_budget_monthly` before forwarding to the LLM, refusing an
   exhausted budget with `429 budget_exhausted` (`app/api/broker_agent_policy.py::check_budget`).
+  The kai engine provider runs the same check before it sends a turn, so a run of an agent
+  past its budget fails at once with error code `budget_exhausted` (end reason
+  `budget_exhausted`) instead of waiting out the engine's retries.
 - **Private memory.** Each agent keeps a memory notebook, written according to
   `memory_write_mode` (`off` / `propose` / `auto`) and materialized into its sandbox before
   spawn, filtered to the run's reader: a non-owner caller gets only the notes their own

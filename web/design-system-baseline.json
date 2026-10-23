@@ -197,6 +197,9 @@
     "src/features/my-connections/SourceCredentialCard.tsx": {
       "a": 1
     },
+    "src/features/notifications/InboxPage.tsx": {
+      "kbd": 4
+    },
     "src/features/notifications/PageLink.tsx": {
       "a": 2
     },

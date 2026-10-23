@@ -6,7 +6,8 @@ import { ConfirmAction } from './ConfirmAction'
 import { MAX_VIEW_DESCRIPTION, MAX_VIEW_NAME, type ViewDraft } from './savedViews'
 
 export type ViewBarEditing =
-  { mode: 'create' } | { mode: 'edit'; view: { id: string; name: string; description?: string } }
+  | { mode: 'create' }
+  | { mode: 'edit'; view: { id: string; name: string; description?: string } }
 
 export interface ViewBarActions {
   open: boolean

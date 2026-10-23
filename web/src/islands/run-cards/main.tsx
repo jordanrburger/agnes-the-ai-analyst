@@ -1,7 +1,6 @@
 import '../../styles.css'
 import { flushSync } from 'react-dom'
 import { createRoot, type Root } from 'react-dom/client'
-import { createApiClient } from '../../api/client'
 import { RunCard } from '../../features/agent-conversation/RunCard'
 import type { RunCardData, RunCardHandlers } from '../../features/agent-conversation/runCardModel'
 
@@ -19,7 +18,6 @@ declare global {
 }
 
 const roots = new Map<HTMLElement, Root>()
-const api = createApiClient('')
 
 export const runCards: RunCardsApi = {
   render(el, card, handlers) {
@@ -28,7 +26,7 @@ export const runCards: RunCardsApi = {
       root = createRoot(el)
       roots.set(el, root)
     }
-    flushSync(() => root.render(<RunCard card={card} on={handlers} api={api} />))
+    flushSync(() => root.render(<RunCard card={card} on={handlers} />))
   },
   unmount(el) {
     const root = roots.get(el)

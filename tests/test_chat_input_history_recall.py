@@ -49,7 +49,7 @@ def test_history_reset_happens_before_the_fetch_that_can_fail():
     body = js[start:end]
     reset = body.index("_promptHistory = [];")
     fetch = body.index("await api(`/api/chat/sessions/${chatId}/messages`)")
-    catch_return = body.index("setStatus(HISTORY_LOAD_STATUS")
+    catch_return = body.index("setStatus(`Could not load history")
     assert reset < fetch < catch_return
 
 

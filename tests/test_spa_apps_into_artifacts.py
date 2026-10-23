@@ -9,13 +9,16 @@ def _request(query: str) -> Request:
 
 
 @pytest.mark.parametrize(
-    ("artifacts_on", "apps_on", "query", "expected"),
+    ("merged", "artifacts_on", "query", "expected"),
     [
-        (True, True, "", "/artifacts?kind=App"),
-        (True, True, "q=cost", "/artifacts?kind=App&q=cost"),
-        (True, True, "view=mine", "/artifacts?kind=App&view=mine"),
-        (True, True, "view=linked", "/artifacts?kind=App&hosting=Linked"),
+        (True, True, "view=mine&q=cost", "/artifacts?kind=App&view=mine&q=cost"),
         (True, True, "kind=hosted", "/artifacts?kind=App&hosting=Hosted"),
+        (
+            True,
+            True,
+            "state=running,deploying,bogus&sort=name",
+            "/artifacts?kind=App&state=Running%2CPublishing&sort=title",
+        ),
         (
             True,
             True,
@@ -23,12 +26,11 @@ def _request(query: str) -> Request:
             "/apps/detail/cost%2Fboard?return=%2Fartifacts%3Fkind%3DApp%26view%3Dshared",
         ),
         (False, True, "sel=cost-board", None),
-        (False, True, "", None),
         (True, False, "", None),
-        (False, False, "", None),
     ],
 )
-def test_apps_list_opens_artifacts_filtered_to_apps(artifacts_on, apps_on, query, expected, monkeypatch):
+def test_apps_list_opens_artifacts_filtered_to_apps(merged, artifacts_on, query, expected, monkeypatch):
+    monkeypatch.setattr("app.web.spa.get_artifacts_apps_merged_enabled", lambda: merged)
     monkeypatch.setattr("app.web.spa._artifacts_available", lambda: artifacts_on)
-    monkeypatch.setattr("app.web.spa._data_apps_nav_enabled", lambda: apps_on)
+    monkeypatch.setattr("app.web.spa._data_apps_nav_enabled", lambda: True)
     assert REDIRECTS["apps_into_artifacts"](_request(query), None) == expected

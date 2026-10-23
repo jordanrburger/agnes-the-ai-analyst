@@ -22,8 +22,9 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
+from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
-from typing import Literal
+from typing import Any, Literal
 
 import duckdb
 from fastapi import Request
@@ -201,6 +202,23 @@ def pat_is_expired(record: dict) -> bool:
     if exp_at.tzinfo is None:
         exp_at = exp_at.replace(tzinfo=UTC)
     return datetime.now(UTC) > exp_at
+
+
+def revocable_lineage(payload: Mapping[str, Any]) -> tuple[str, ...]:
+    if payload.get("typ") not in _PAT_LIKE_TYPES or not payload.get("jti"):
+        return ()
+    parent_id = payload.get(PARENT_TOKEN_ID_CLAIM)
+    return (payload["jti"], parent_id) if parent_id else (payload["jti"],)
+
+
+def lineage_refusal(tokens_repo: Any, token_ids: Iterable[str]) -> ResolutionReason | None:
+    for token_id in token_ids:
+        row = tokens_repo.get_by_id(token_id)
+        if not row or row.get("revoked_at") is not None:
+            return "pat_parent_revoked"
+        if pat_is_expired(row):
+            return "pat_parent_expired"
+    return None
 
 
 def _stash_payload(request: Request | None, payload: dict) -> None:
@@ -700,12 +718,9 @@ def resolve_token_to_user(
     # A parent row that has vanished outright counts as revoked (fail closed):
     # the alternative is a successor that outlives a hard-deleted PAT.
     parent_id = payload.get(PARENT_TOKEN_ID_CLAIM)
-    if parent_id:
-        parent = tokens_repo.get_by_id(parent_id)
-        if not parent or parent.get("revoked_at") is not None:
-            return None, "pat_parent_revoked"
-        if pat_is_expired(parent):
-            return None, "pat_parent_expired"
+    parent_refusal = lineage_refusal(tokens_repo, (parent_id,)) if parent_id else None
+    if parent_refusal:
+        return None, parent_refusal
 
     if pat_is_expired(record):
         return None, "pat_expired"

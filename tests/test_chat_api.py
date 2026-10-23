@@ -151,7 +151,7 @@ def test_list_sessions(api_client: TestClient, logged_in_user):
 
 
 def test_list_sessions_collapses_repeated_questions_and_says_which_were_answered(
-    api_client: TestClient, logged_in_user
+    api_client: TestClient, logged_in_user, monkeypatch
 ):
     repo = api_client.app.state.chat_repo
 
@@ -165,6 +165,12 @@ def test_list_sessions_collapses_repeated_questions_and_says_which_were_answered
     answered = ask("Which region sells more?")
     repo.append_message(session_id=answered, role="assistant", content="North.")
 
+    classic = {row["id"]: row for row in api_client.get("/api/chat/sessions?collapse=1").json()}
+
+    assert {older, newer, answered} <= set(classic)
+    assert "answered" not in classic[answered]
+
+    monkeypatch.setattr("app.api.chat.look_next", lambda request: True)
     rows = {row["id"]: row for row in api_client.get("/api/chat/sessions?collapse=1").json()}
 
     assert older not in rows

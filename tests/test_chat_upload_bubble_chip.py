@@ -42,31 +42,13 @@ def test_split_upload_lines_ignores_text_that_only_resembles_the_line():
         assert item["files"] == []
 
 
-def test_upload_chips_name_a_stored_upload_by_kind_and_day():
-    out = _run("""
-      const name = ChatAttachments.readableUploadName;
-      console.log(JSON.stringify({
-        stored: name("8bc844fd-679b-4259-8a60-e783c216b3d4-20261022-005932-1.png"),
-        bare: name("0123456789abcdef0123456789abcdef.pdf"),
-        chosen: name("q3-board-pack-20261022-005932-1.pdf"),
-        pasted: name("pasted-20261022-005932-3.png"),
-        plain: name("Q3 board pack.pdf"),
-      }));
-    """)
-    assert out["stored"].startswith("Image uploaded ")
-    assert out["bare"] == "PDF upload"
-    assert out["chosen"] == "q3-board-pack.pdf"
-    assert out["pasted"].startswith("Image pasted ")
-    assert out["plain"] == "Q3 board pack.pdf"
-
-
-def test_user_bubble_renders_upload_lines_as_chips_without_a_raw_text_disclosure():
+def test_user_bubble_renders_upload_lines_as_chips_with_the_original_text_behind_a_disclosure():
     js = _read(CHAT_JS)
     start = js.index("function renderMessage")
     body = js[start : js.index("\nfunction ", start + 10)]
     assert "ChatAttachments.splitUploadLines" in body
     assert "_uploadChipsNode" in body
-    assert "if (attachedFromContent) body.appendChild(_originalTextDisclosure(m.content));" in body
+    assert "_originalTextDisclosure" in body
 
 
 def test_upload_chip_styles_exist():

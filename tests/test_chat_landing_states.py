@@ -1293,7 +1293,7 @@ class TestAConnectionSignInIsNamed:
             scope={"a1": [{"item_type": "connection", "item_id": "notion"}]},
         )
         assert out["revenue"]["connection_issues"] == [
-            {"name": "Notion", "state": "expired", "href": "/plugins?sel=mcp_source%3Anotion"}
+            {"name": "Notion", "state": "expired", "href": "/library?view=connections&sel=mcp_source%3Anotion"}
         ]
 
     def test_a_working_connection_raises_nothing(self, reach, statuses):

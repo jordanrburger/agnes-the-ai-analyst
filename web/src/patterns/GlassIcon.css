@@ -29,7 +29,7 @@
 :root[data-look='next'] .glass-icon[data-glass] {
   isolation: isolate;
   background: none;
-  color: #fff;
+  color: var(--ds-glass-light);
 }
 
 :root[data-look='next'] .glass-icon[data-glass] .glass-icon__back {
@@ -40,30 +40,30 @@
   border-radius: inherit;
   background: linear-gradient(
     140deg,
-    color-mix(in oklch, var(--gi-colour) 78%, #fff) 0%,
+    color-mix(in oklch, var(--gi-colour) 78%, var(--ds-glass-light)) 0%,
     var(--gi-colour) 55%,
-    color-mix(in oklch, var(--gi-colour) 82%, #000) 100%
+    color-mix(in oklch, var(--gi-colour) 82%, var(--ds-glass-dark)) 100%
   );
   transform: rotate(14deg) translate(10%, -8%) scale(0.86);
   transition: transform 0.3s cubic-bezier(0.3, 0.7, 0.2, 1);
 }
 
 :root[data-look='next'] .glass-icon[data-glass] .glass-icon__front {
-  background: color-mix(in srgb, #fff 20%, transparent);
+  background: color-mix(in srgb, var(--ds-glass-light) 20%, transparent);
   -webkit-backdrop-filter: blur(5px) saturate(1.5);
   backdrop-filter: blur(5px) saturate(1.5);
   box-shadow:
-    inset 0 0 0 1px color-mix(in srgb, #fff 45%, transparent),
-    inset 0 1px 0 color-mix(in srgb, #fff 55%, transparent),
+    inset 0 0 0 1px color-mix(in srgb, var(--ds-glass-light) 45%, transparent),
+    inset 0 1px 0 color-mix(in srgb, var(--ds-glass-light) 55%, transparent),
     0 4px 10px -4px color-mix(in srgb, var(--gi-colour) 45%, transparent);
   transition: transform 0.3s cubic-bezier(0.3, 0.7, 0.2, 1);
 }
 
 :root[data-look='next'][data-theme='dark'] .glass-icon[data-glass] .glass-icon__front {
-  background: color-mix(in srgb, #fff 10%, transparent);
+  background: color-mix(in srgb, var(--ds-glass-light) 10%, transparent);
   box-shadow:
-    inset 0 0 0 1px color-mix(in srgb, #fff 20%, transparent),
-    inset 0 1px 0 color-mix(in srgb, #fff 26%, transparent);
+    inset 0 0 0 1px color-mix(in srgb, var(--ds-glass-light) 20%, transparent),
+    inset 0 1px 0 color-mix(in srgb, var(--ds-glass-light) 26%, transparent);
 }
 
 :root[data-look='next']

@@ -2,7 +2,6 @@ import type { CSSProperties } from 'react'
 import { AuraAvatar } from './aura/AuraAvatar'
 import { auraTint, type AuraState } from './aura/auraColors'
 import type { StatusTone } from './statusWords'
-import { GLASS_TONE, glassEnabled, lookFor, type LookHint } from './glass/glassLooks'
 import './AgentAvatar.css'
 
 export type AgentAvatarState = AuraState
@@ -27,7 +26,6 @@ export interface AgentAvatarProps {
   glow?: boolean
   flat?: boolean
   outline?: boolean
-  look?: LookHint | null
 }
 
 export function AgentAvatar({
@@ -41,7 +39,6 @@ export function AgentAvatar({
   glow = false,
   flat = false,
   outline = false,
-  look,
 }: AgentAvatarProps) {
   const agnes = kind === 'default'
   const agentSeed = seed || 'agent'
@@ -62,7 +59,6 @@ export function AgentAvatar({
         glow={glow && kind !== 'gone'}
         flat={flat}
         outline={outline && kind !== 'gone'}
-        look={look}
       />
     </span>
   )
@@ -71,16 +67,7 @@ export function AgentAvatar({
   return (
     <span
       className="aav-plate"
-      style={
-        {
-          '--aav-tint':
-            !agnes && glassEnabled()
-              ? GLASS_TONE[lookFor(agentSeed, look).colour].main
-              : auraTint(agentSeed, agnes),
-          width: box,
-          height: box,
-        } as CSSProperties
-      }
+      style={{ '--aav-tint': auraTint(agentSeed, agnes), width: box, height: box } as CSSProperties}
     >
       {avatar}
     </span>

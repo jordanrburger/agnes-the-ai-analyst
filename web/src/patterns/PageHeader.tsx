@@ -42,7 +42,8 @@ export interface PageHeaderProps {
 }
 
 export type PageHeaderStatus =
-  { label: string; tone: StatusTone; hint?: ReactNode } | { signIn: SignInState; hint?: ReactNode }
+  | { label: string; tone: StatusTone; hint?: ReactNode }
+  | { signIn: SignInState; hint?: ReactNode }
 
 export type PageHeaderFact = StripFact
 

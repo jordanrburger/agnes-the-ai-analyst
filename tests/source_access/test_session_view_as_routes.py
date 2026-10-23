@@ -112,9 +112,9 @@ def _private_in_lists(repo, monkeypatch, session_id: str) -> None:
 def test_a_private_session_is_not_listed_under_view_as(chat_client, monkeypatch, params, viewing_as, listed):
     repo = chat_client.app.state.chat_repo
     private = chat_client.post("/api/chat/sessions", json={"surface": "web"}).json()
-    repo.append_message(session_id=private["id"], role="user", content="Which region sells more?")
+    repo.append_message(session_id=private["id"], role="user", content="hello")
     shared = chat_client.post("/api/chat/sessions", json={"surface": "web"}).json()
-    repo.append_message(session_id=shared["id"], role="user", content="Why did MRR dip?")
+    repo.append_message(session_id=shared["id"], role="user", content="hello")
     _private_in_lists(repo, monkeypatch, private["id"])
     if viewing_as:
         _view_as(monkeypatch)

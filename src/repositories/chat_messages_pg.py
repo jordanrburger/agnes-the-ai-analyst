@@ -14,7 +14,8 @@ from __future__ import annotations
 
 import json
 import secrets
-from datetime import UTC, datetime
+from datetime import datetime, timezone
+from typing import Optional
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
@@ -52,19 +53,19 @@ def insert_message_on(
     session_id: str,
     role: str,
     content: str,
-    tool_calls: list[dict] | None,
-    parts: list[dict] | None,
-    tokens_in: int | None,
-    tokens_out: int | None,
-    cache_read_tokens: int | None,
-    cache_creation_tokens: int | None,
-    llm_calls: int | None,
-    llm_duration_ms: int | None,
-    llm_ttfb_ms: int | None,
-    model: str | None,
-    sender_email: str | None,
-    turn_id: str | None,
-    client_msg_id: str | None,
+    tool_calls: Optional[list[dict]],
+    parts: Optional[list[dict]],
+    tokens_in: Optional[int],
+    tokens_out: Optional[int],
+    cache_read_tokens: Optional[int],
+    cache_creation_tokens: Optional[int],
+    llm_calls: Optional[int],
+    llm_duration_ms: Optional[int],
+    llm_ttfb_ms: Optional[int],
+    model: Optional[str],
+    sender_email: Optional[str],
+    turn_id: Optional[str],
+    client_msg_id: Optional[str],
 ) -> None:
     conn.execute(
         sa.text(
@@ -120,22 +121,22 @@ class ChatMessagePgRepository:
         session_id: str,
         role: str,
         content: str,
-        tool_calls: list[dict] | None = None,
-        parts: list[dict] | None = None,
-        tokens_in: int | None = None,
-        tokens_out: int | None = None,
-        cache_read_tokens: int | None = None,
-        cache_creation_tokens: int | None = None,
-        llm_calls: int | None = None,
-        llm_duration_ms: int | None = None,
-        llm_ttfb_ms: int | None = None,
-        model: str | None = None,
-        sender_email: str | None = None,
-        turn_id: str | None = None,
-        client_msg_id: str | None = None,
+        tool_calls: Optional[list[dict]] = None,
+        parts: Optional[list[dict]] = None,
+        tokens_in: Optional[int] = None,
+        tokens_out: Optional[int] = None,
+        cache_read_tokens: Optional[int] = None,
+        cache_creation_tokens: Optional[int] = None,
+        llm_calls: Optional[int] = None,
+        llm_duration_ms: Optional[int] = None,
+        llm_ttfb_ms: Optional[int] = None,
+        model: Optional[str] = None,
+        sender_email: Optional[str] = None,
+        turn_id: Optional[str] = None,
+        client_msg_id: Optional[str] = None,
     ) -> ChatMessage:
         msg_id = _gen_id("msg")
-        now = datetime.now(UTC)
+        now = datetime.now(timezone.utc)
         try:
             self._insert_message(
                 msg_id=msg_id,
@@ -193,19 +194,19 @@ class ChatMessagePgRepository:
         session_id: str,
         role: str,
         content: str,
-        tool_calls: list[dict] | None,
-        parts: list[dict] | None,
-        tokens_in: int | None,
-        tokens_out: int | None,
-        cache_read_tokens: int | None,
-        cache_creation_tokens: int | None,
-        llm_calls: int | None,
-        llm_duration_ms: int | None,
-        llm_ttfb_ms: int | None,
-        model: str | None,
-        sender_email: str | None,
-        turn_id: str | None,
-        client_msg_id: str | None,
+        tool_calls: Optional[list[dict]],
+        parts: Optional[list[dict]],
+        tokens_in: Optional[int],
+        tokens_out: Optional[int],
+        cache_read_tokens: Optional[int],
+        cache_creation_tokens: Optional[int],
+        llm_calls: Optional[int],
+        llm_duration_ms: Optional[int],
+        llm_ttfb_ms: Optional[int],
+        model: Optional[str],
+        sender_email: Optional[str],
+        turn_id: Optional[str],
+        client_msg_id: Optional[str],
     ) -> None:
         with self._engine.begin() as conn:
             if role == "user":
@@ -243,7 +244,7 @@ class ChatMessagePgRepository:
         if closed is not None:
             raise TopicClosedOnAdmission("topic_closed")
 
-    def list_messages(self, session_id: str, *, after_id: str | None = None, limit: int = 500) -> list[ChatMessage]:
+    def list_messages(self, session_id: str, *, after_id: Optional[str] = None, limit: int = 500) -> list[ChatMessage]:
         return self._select_page(session_id, turn_id=None, after_id=after_id, limit=limit)
 
     def list_messages_for_turn(
@@ -371,7 +372,7 @@ class ChatMessagePgRepository:
             for r in rows
         ]
 
-    def get_message_by_client_msg_id(self, session_id: str, client_msg_id: str) -> ChatMessage | None:
+    def get_message_by_client_msg_id(self, session_id: str, client_msg_id: str) -> Optional[ChatMessage]:
         """The user row a web submit landed as, or ``None`` while it has not
         (migration 0133). What tells a CONFIRMED duplicate — the row exists —
         from a claim merely held by a producer still mid-insert (Devin Review
@@ -414,7 +415,7 @@ class ChatMessagePgRepository:
             created_at=r["created_at"],
         )
 
-    def get_first_user_message(self, chat_id: str) -> str | None:
+    def get_first_user_message(self, chat_id: str) -> Optional[str]:
         with self._engine.connect() as conn:
             row = conn.execute(
                 sa.text(
@@ -481,10 +482,10 @@ class ChatMessagePgRepository:
     def cost_breakdown(
         self,
         *,
-        since: datetime | None = None,
-        user_email: str | None = None,
-        session_id: str | None = None,
-        limit: int | None = 50,
+        since: Optional[datetime] = None,
+        user_email: Optional[str] = None,
+        session_id: Optional[str] = None,
+        limit: Optional[int] = 50,
     ) -> list[dict]:
         """Per-(session, model) token sums, newest session activity first —
         the measured input for "what did this workflow actually cost".

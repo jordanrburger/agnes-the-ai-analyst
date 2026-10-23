@@ -5,7 +5,7 @@ export type DefinitionsTabId = 'models' | 'metrics' | 'glossary' | 'certified'
 const TABS: readonly { id: DefinitionsTabId; label: string; href: string }[] = [
   { id: 'models', label: 'Semantic models', href: '/semantic-layer' },
   { id: 'metrics', label: 'All metrics', href: '/metric-catalog' },
-  { id: 'glossary', label: 'All terms', href: '/semantic-layer?tab=all_glossary' },
+  { id: 'glossary', label: 'All glossary', href: '/semantic-layer?tab=all_glossary' },
   { id: 'certified', label: 'Certified queries', href: '/certified-queries' },
 ]
 

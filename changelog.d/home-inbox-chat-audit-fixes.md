@@ -1,6 +1,0 @@
-### Fixed
-- **Home, Inbox and the sidebar agree on what needs you.** They read one list, including agent failures and questions Home used to leave out, and show the same count, which for an admin includes the admin checks that need fixing (`GET /api/notifications/unread-count` adds `admin_signals`). New for you lists every unread update, and the Inbox opens on Updates when nothing needs you.
-- **Chat lists stay clean.** Chats with no question are hidden, the same question asked again in a plain web chat is listed once (chats with an agent, from Slack, or from a schedule are never merged), and untitled chats are named from their first question. Pick up on Home only offers a chat that ended in an answer or is waiting on you.
-- **Calmer chat errors and real file names.** A dropped connection shows one message with Retry by the composer instead of stacked errors, files sent from Home arrive even when the chat already has a draft, and uploads show the name the person chose.
-- **One badge style** for counts and dots in the sidebar and on Home.
-- **The Inbox keyboard reaches every row.** Agents and admin checks at the top join arrow-key order and open with Enter, and the list holds its skeleton until it knows which tab to open on.

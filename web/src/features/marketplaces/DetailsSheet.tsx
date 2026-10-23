@@ -1,11 +1,10 @@
 import { StatusMark } from '../../patterns/StatusMark'
-import { Badge } from '@keboola/design'
+import { Badge, ToggleGroup } from '@keboola/design'
 import { useEffect, useState, type ReactNode } from 'react'
 import { StateView } from '../../patterns'
 import { SectionCard } from '../../patterns/SectionCard'
 import { safeHttpUrl, syncScheduleFacts } from './format'
 import type { Marketplace, Plugin } from './types'
-import { Segmented } from '../../patterns/Segmented'
 
 const REACH_HELP_TEXT =
   'Whether this plugin exists on this instance. Off: hidden everywhere, even from groups granted it on Access. Available: it can be granted, and the groups granted it get it. Off is also set by the nightly sync when the marketplace marks a plugin deprecated. Who gets an available plugin is decided on Access.'
@@ -67,7 +66,7 @@ function PluginItem({
 
   const controls = (
     <span>
-      <Segmented
+      <ToggleGroup
         type="single"
         value={reach}
         disabled={reachBusy}
@@ -77,19 +76,19 @@ function PluginItem({
         }}
         aria-label="Is this plugin available here"
       >
-        <Segmented.Item
+        <ToggleGroup.Item
           value="off"
           title="Hidden everywhere, even from groups granted it on Access."
         >
           Off
-        </Segmented.Item>
-        <Segmented.Item
+        </ToggleGroup.Item>
+        <ToggleGroup.Item
           value="available"
           title="It exists here and can be granted on Access. The groups granted it get it."
         >
           Available
-        </Segmented.Item>
-      </Segmented>
+        </ToggleGroup.Item>
+      </ToggleGroup>
       <span
         tabIndex={0}
         role="img"

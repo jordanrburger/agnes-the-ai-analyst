@@ -277,4 +277,4 @@ def connection_fix_href(source_id: str) -> str:
 def library_connection_href(source_id: str) -> str:
     from urllib.parse import quote
 
-    return f"/plugins?sel={quote(f'mcp_source:{source_id}', safe='')}"
+    return f"/library?view=connections&sel={quote(f'mcp_source:{source_id}', safe='')}"

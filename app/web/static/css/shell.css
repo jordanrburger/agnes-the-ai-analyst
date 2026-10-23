@@ -8,7 +8,7 @@ html[data-look="next"] {
     --shell-chip: var(--ds-surface, #ffffff);
     --shell-chip-lift: 0 0 0 1px rgba(15, 23, 42, 0.05), 0 1px 2px rgba(15, 23, 42, 0.08);
     --shell-hover: rgba(15, 23, 42, 0.045);
-    --shell-label: var(--ds-text-muted, #646a7e);
+    --shell-label: var(--ds-text-muted);
 }
 
 html[data-look="next"][data-theme="dark"] {
@@ -162,7 +162,7 @@ html[data-look="next"] .site-footer.rail-help-foot {
     font-size: var(--fs-12, 12px);
     line-height: 1.5;
     text-align: left;
-    color: var(--ds-text-muted, #646a7e);
+    color: var(--ds-text-muted);
     overflow-wrap: anywhere;
 }
 

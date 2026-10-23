@@ -37,7 +37,7 @@
 #}
 {% set embed = embedded_view(request) %}
 <!DOCTYPE html>
-<html lang="en" data-theme="{{ instance_theme | default('blue') }}" data-ui-layout="rail"{% if embed %} data-embedded="pane"{% endif %}>
+<html lang="en" data-theme="{{ instance_theme | default('blue') }}" data-ui-layout="rail"{% if embed %} data-embedded="pane"{% endif %} data-look-mode="{{ look_mode() }}"{% if look_next() %} data-look="next"{% endif %}>
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -167,7 +167,6 @@
        only layout now. #}
     {% if not embed %}{% include '_app_rail.html' %}{% endif %}
     {% if not embed %}<div class="shell-frame shell-frame--panel" aria-hidden="true"></div><div class="shell-mask shell-mask--top" aria-hidden="true"></div><div class="shell-mask shell-mask--right" aria-hidden="true"></div><div class="shell-frame shell-frame--edge" aria-hidden="true"></div>{% endif %}
-    {% set _agent_looks = agent_avatar_looks_json() %}{% if _agent_looks %}<script id="agent-avatar-looks" type="application/json">{{ _agent_looks|safe }}</script>{% endif %}
 
     {# "Report a problem" dialog — hidden by default, opened by
        #rail-report-issue / #rail-report-issue-menu (issue_report.js). Same

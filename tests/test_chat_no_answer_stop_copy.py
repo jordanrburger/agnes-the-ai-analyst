@@ -167,7 +167,7 @@ class TestTheButtonIsWired:
         js = (CHAT_ERRORS_JS.parent / "chat.js").read_text()
         assert "function _retireNoteAction()" in js
         body = js[js.index("function renderMessage(m) {") :][:2000]
-        assert 'if (m.role === "user" && !_renderingOlder) _retireNoteAction();' in body, (
+        assert 'if (m.role === "user") _retireNoteAction();' in body, (
             "a user bubble no longer withdraws the resume offer"
         )
 
@@ -189,23 +189,6 @@ def _interrupted_reason_fn() -> str:
     start = js.index("function _isInterruptedRow(m) {")
     end = js.index("/** A message from history.")
     return js[start:end]
-
-
-class TestReloadKeepsAFailedTurn:
-    def test_reads_the_failure_off_the_marker(self):
-        js = CHAT_JS.read_text()
-        start = js.index("function _turnFailedMarker(m) {")
-        fn = js[start : js.index("\n}\n", start) + 3]
-        script = (
-            fn
-            + "const rows = ["
-            + "{ tool_calls: [{ interrupted: true, reason: 'turn_failed', error_kind: 'engine_error', error_message: '503' }] },"
-            + "{ tool_calls: [{ interrupted: true, reason: 'idle_ttl' }] },"
-            + "{ tool_calls: null },"
-            + "];"
-            + "process.stdout.write(JSON.stringify(rows.map(_turnFailedMarker)));"
-        )
-        assert json.loads(_run_chat_js_snippet(script)) == [{"kind": "engine_error", "message": "503"}, None, None]
 
 
 class TestReloadInterruptedRowReadsTheReason:

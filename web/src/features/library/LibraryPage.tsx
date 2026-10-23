@@ -1,5 +1,8 @@
-import { inSurface, MULTI_KIND_VIEWS, SURFACE_PATHS, SURFACE_VIEWS } from './state'
-import { ALL_LABEL, SURFACE_SUBTITLES, SURFACE_TITLES } from './views'
+import { StateView } from '../../patterns'
+import { LibraryHome } from './LibraryHome'
+import { HIDDEN_VIEWS, MULTI_KIND_VIEWS, tabOfSection } from './state'
+import { alwaysLede } from './views'
+import { isAlwaysUsed, showsAgentsColumn } from './AgentsUseIt'
 import { Button } from '@keboola/design'
 import { toast } from '../../patterns/toast'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -7,6 +10,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import type { ApiClient } from '../../api/client'
 import {
   AppLink,
+  KindGlyph,
   Note,
   useNarrow,
   useSavedViews,
@@ -32,37 +36,26 @@ import {
   overflowItems,
   TABLE_CLASS,
 } from './columns'
-import {
-  CATALOG_DEFAULT_ORDER,
-  CATALOG_ORDERINGS,
-  catalogGroups,
-  catalogOrder,
-  catalogRow,
-} from './catalog'
 import { DraftsGroup } from './DraftsGroup'
 import { emptyMessage } from './emptyStates'
 import { ADMIN_VISIBLE, buildFacets, entrySearchText, matchesTerm } from './facets'
 import { useFolderRows } from './FolderRows'
 import { libraryAside } from './LibraryDrawer'
-import { KnowledgeExplorer, KnowledgeMapCard, useKnowledge } from './KnowledgeMapCard'
 import { LibraryDialogs } from './LibraryDialogs'
 import {
-  ALL_VIEW,
   DEFAULT_ORDER,
+  entryView,
   FIELDS_STORAGE_KEY,
   GROUP_KIND,
   GROUP_NONE,
   groupingsFor,
-  inSlice,
   inView,
   isNarrowed,
-  joinValues,
   LAYOUT_STORAGE_KEY,
   nextSearch,
   ORDERINGS,
   sameSearch,
   selectionOf,
-  sliceOf,
   VIEW_IDS,
   viewSearch,
   withSelection,
@@ -75,28 +68,21 @@ import {
   sectionInfo,
   type Entry,
   type LibraryPage,
-  type Surface,
   type ViewId,
 } from './types'
 import { useLibraryActions } from './useLibraryActions'
-import type { IndexAsk } from '../../patterns/AskSearch'
-import { ASK_PLACEHOLDERS, askOutcome, askVocabulary, rememberOwners, YOU } from './ask'
-import { ownerName } from './display'
 import { rowId, useRowDnd } from './useRowDnd'
 import {
   defaultDisplay,
   sameDisplay,
   savedConfig,
   viewHref,
+  viewLede,
   VIEW_LABELS,
   type LibraryDisplay,
 } from './views'
 
 const CONNECT_DISMISS_KEY = 'library-foot'
-
-const withQuery = (href: string, term: string) =>
-  `${href}${href.includes('?') ? '&' : '?'}q=${encodeURIComponent(term)}`
-const CATALOG_FACETS: ReadonlySet<string> = new Set(['avail', 'owner', 'tag'])
 const HIGHLIGHT_MS = 6000
 const ARRIVE_MS = 2200
 const FOCUS_RETURN_MS = 60
@@ -119,7 +105,6 @@ function writeStored(key: string, value: string) {
 }
 
 export interface UseLibraryArgs {
-  surface?: Surface
   api: ApiClient
   search: LibrarySearch
   user: { id: string; isAdmin: boolean }
@@ -146,14 +131,12 @@ function definitionsHint(defs: NonNullable<LibraryPage['definitions']>): string 
   return parts.join(' · ')
 }
 
-const STORAGE_PREFIX: Record<Surface, string> = { library: '', plugins: 'plugins-' }
-
 export function useLibraryPage({
-  surface = 'library',
   api,
   search,
   user,
   brand,
+  branded,
   instanceName,
   onSearch,
 }: UseLibraryArgs): LibraryView {
@@ -163,19 +146,13 @@ export function useLibraryPage({
   const data = query.data
   const actions = useLibraryActions(client)
   const narrow = useNarrow()
-  const knowledgeOn = surface === 'library' && data?.knowledge_map === true
-  const knowledge = useKnowledge(api, knowledgeOn, knowledgeOn ? search.entity : undefined)
 
   const [layout, setLayout] = useState<DisplayLayout>(() =>
-    readStored(
-      STORAGE_PREFIX[surface] + LAYOUT_STORAGE_KEY,
-      (raw) => (raw === 'grid' ? 'grid' : 'list'),
-      'list',
-    ),
+    readStored(LAYOUT_STORAGE_KEY, (raw) => (raw === 'grid' ? 'grid' : 'list'), 'list'),
   )
   const [baseFields, setBaseFields] = useState<string[] | null>(() =>
     readStored<string[] | null>(
-      STORAGE_PREFIX[surface] + FIELDS_STORAGE_KEY,
+      FIELDS_STORAGE_KEY,
       (raw) => {
         const parsed: unknown = JSON.parse(raw)
         return Array.isArray(parsed)
@@ -208,30 +185,20 @@ export function useLibraryPage({
 
   const sections = useMemo(() => data?.sections ?? [], [data])
   const narrowedPage = data?.narrowed === true
-  const surfaceViews = SURFACE_VIEWS[surface]
+  const view: ViewId = narrowedPage ? 'all' : entryView(search, sections)
   const term = search.q ?? ''
   const selection = useMemo(() => selectionOf(search), [search])
 
-  const everyEntry = useMemo(
-    () => sections.flatMap(entriesOf).filter((entry) => inSurface(surface, entry)),
-    [sections, surface],
-  )
+  const everyEntry = useMemo(() => sections.flatMap(entriesOf), [sections])
   const showAdminOnly = Boolean(selection.sharing?.includes(ADMIN_VISIBLE))
   const allEntries = useMemo(
     () =>
       showAdminOnly ? everyEntry : everyEntry.filter((e) => e.page.ownership !== 'admin_visible'),
     [everyEntry, showAdminOnly],
   )
-  const heldKinds = useMemo(
-    () => new Set(VIEW_IDS.filter((id) => allEntries.some((e) => inView(id, e)))),
-    [allEntries],
-  )
-  const asked = sliceOf(search, surface)
-  const slice: ViewId | null =
-    narrowedPage || (asked && data && !heldKinds.has(asked)) ? null : asked
   const viewEntries = useMemo(
-    () => allEntries.filter((entry) => inSlice(slice, entry)),
-    [allEntries, slice],
+    () => allEntries.filter((entry) => inView(view, entry)),
+    [allEntries, view],
   )
   const entityFacets = data?.entity_facets
   const allFacets = useMemo(
@@ -240,14 +207,14 @@ export function useLibraryPage({
   )
   const facetList = useMemo(() => {
     const adminOnly = everyEntry.some(
-      (entry) => entry.page.ownership === 'admin_visible' && inSlice(slice, entry),
+      (entry) => entry.page.ownership === 'admin_visible' && inView(view, entry),
     )
     const own = buildFacets(viewEntries, entityFacets ?? []).map((f) =>
       f.key === 'sharing' && adminOnly ? { ...f, options: [ADMIN_VISIBLE] } : f,
     )
     const have = new Set(own.map((f) => f.key))
     return [...own, ...allFacets.filter((f) => !have.has(f.key) && selection[f.key])]
-  }, [everyEntry, slice, viewEntries, entityFacets, allFacets, selection])
+  }, [everyEntry, view, viewEntries, entityFacets, allFacets, selection])
   const visible = useCallback(
     (entry: Entry) =>
       matchesTerm(entry, term) && applyFacets([entry], allFacets, selection).length === 1,
@@ -271,29 +238,22 @@ export function useLibraryPage({
     autoOpen: !narrow && layout === 'list',
   })
   const byKey = useMemo(() => new Map(everyEntry.map((e) => [e.key, e])), [everyEntry])
-  const knowledgeFolders = useMemo(
-    () =>
-      new Map(everyEntry.filter(isFolder).map((e) => [e.id, { name: e.name, slug: e.page.slug }])),
-    [everyEntry],
-  )
   const lookup = (key: string | undefined) =>
     key === undefined ? undefined : (byKey.get(key) ?? folderRows.childOf(key))
 
   const change = useCallback(
     (patch: Partial<LibrarySearch>) =>
       onSearch((previous) => {
-        const next = { ...previous, ...patch }
-        if (patch.sel !== undefined && !('entity' in patch)) next.entity = undefined
+        const next = { ...previous, view: previous.view ?? view, ...patch }
         if ('sel' in patch && patch.sel !== previous.sel)
           Object.assign(next, { connected: undefined, connect_error: undefined, retry: undefined })
         return nextSearch(next)
       }),
-    [onSearch],
+    [onSearch, view],
   )
 
-  const viewsConfig = useMemo(() => savedConfig(surface), [surface])
-  const store = useSavedViews<LibrarySearch, LibraryDisplay>(viewsConfig)
-  const effectiveSearch = viewSearch({ ...search, view: slice ?? undefined })
+  const store = useSavedViews<LibrarySearch, LibraryDisplay>(savedConfig)
+  const effectiveSearch = viewSearch({ ...search, view })
   const drafts = useViewDrafts<LibrarySearch, LibraryDisplay>({
     views: store.views,
     activeId: search.v,
@@ -301,7 +261,7 @@ export function useLibraryPage({
     baseDisplay: { fields: baseFields },
     onBaseDisplay: (next) => {
       setBaseFields(next.fields)
-      writeStored(STORAGE_PREFIX[surface] + FIELDS_STORAGE_KEY, JSON.stringify(next.fields))
+      writeStored(FIELDS_STORAGE_KEY, JSON.stringify(next.fields))
     },
     viewSearch,
     sameSearch,
@@ -313,12 +273,9 @@ export function useLibraryPage({
       !sameDisplay(d, defaultDisplay()),
   })
   const activeSaved = drafts.activeView
-  const savedHere = store.views.filter(
-    (v) => v.search.view === undefined || surfaceViews.includes(v.search.view),
-  )
 
   useEffect(() => {
-    if (!data || !search.sel) return
+    if (!data || !search.sel || !search.view) return
     const key = search.sel
     const row = () => document.getElementById(rowId(key))
     if (arriving.current !== key) {
@@ -339,7 +296,7 @@ export function useLibraryPage({
       window.clearTimeout(scroll)
       window.clearTimeout(clear)
     }
-  }, [data, search.sel])
+  }, [data, search.sel, search.view])
 
   useEffect(() => {
     if (!data) return
@@ -383,15 +340,14 @@ export function useLibraryPage({
       .catch(() => toast.error('Could not copy the link'))
   }
 
-  const defaultGroup = MULTI_KIND_VIEWS.has(slice) ? GROUP_KIND : GROUP_NONE
+  const defaultGroup = MULTI_KIND_VIEWS.has(view) ? GROUP_KIND : GROUP_NONE
   const groupingId = search.group ?? defaultGroup
   const orderId = search.order ?? DEFAULT_ORDER
   const byKind = groupingId === GROUP_KIND
-  const fieldScope = slice ?? ALL_VIEW
   const columnContext = {
     instanceName,
-    view: fieldScope,
-    fields: fieldsShown(fieldScope, byKind, drafts.display.fields),
+    view,
+    fields: fieldsShown(view, byKind, drafts.display.fields),
     rows: shownEntries,
     byKind,
     alignExpand: shownEntries.some(isFolder),
@@ -404,7 +360,7 @@ export function useLibraryPage({
     onMove: (entry: Entry) => setDialog({ type: 'move', files: [entry] }),
     onCopyLink: copyLink,
     onDetails: (entry: Entry) => change({ sel: entry.key }),
-    detailsHref: (entry: Entry) => viewHref({ ...search, sel: entry.key }, surface),
+    detailsHref: (entry: Entry) => viewHref({ ...search, view, sel: entry.key }),
   }
 
   const { rowProps, dropKey } = useRowDnd({
@@ -425,7 +381,7 @@ export function useLibraryPage({
     return entry ? [entry] : []
   })
   const rowSelection: RowSelection<Entry> | undefined =
-    slice !== 'files' || looseFiles.length < 2
+    view !== 'files' || looseFiles.length < 2
       ? undefined
       : {
           selected: checked,
@@ -436,16 +392,19 @@ export function useLibraryPage({
         }
 
   const emptyLibrary = data !== undefined && allEntries.length === 0
+  const otherMatches = narrowed && view !== 'all' ? allEntries.filter(visible).length : 0
   const tabCounts = Object.fromEntries(
     VIEW_IDS.map((id) => [
       id,
       allEntries.filter((e) => inView(id, e) && (!narrowed || visible(e))).length,
     ]),
   ) as Record<ViewId, number>
-  const allCount = allEntries.filter((e) => !narrowed || visible(e)).length
-  const slices = surfaceViews.filter((id) => heldKinds.has(id))
-  const showSlices = !narrowedPage && slices.length > 1
-  const elsewhereCount = narrowed && slice !== null ? allCount - tabCounts[slice] : 0
+  const heldKinds = new Set(VIEW_IDS.filter((id) => allEntries.some((e) => inView(id, e))))
+  const moreInAll = tabCounts.all - tabCounts[view]
+  const moreElsewhere =
+    narrowed && !narrowedPage && view !== 'all' && shownEntries.length > 0 && moreInAll > 0
+      ? moreInAll
+      : 0
 
   const sectionByLabel = useMemo(() => new Map(sections.map((s) => [s.label, s])), [sections])
   const groupings = useMemo(
@@ -467,10 +426,7 @@ export function useLibraryPage({
       value: layout,
       onChange: (next) => {
         setLayout(next)
-        writeStored(
-          STORAGE_PREFIX[surface] + LAYOUT_STORAGE_KEY,
-          next === 'grid' ? 'grid' : 'table',
-        )
+        writeStored(LAYOUT_STORAGE_KEY, next === 'grid' ? 'grid' : 'table')
       },
     },
     grouping: {
@@ -485,7 +441,7 @@ export function useLibraryPage({
     },
     fields: {
       label: 'Columns',
-      items: fieldDefs(fieldScope, byKind),
+      items: fieldDefs(view, byKind),
       shown: columnContext.fields,
       onChange: (fields) => drafts.setDisplay({ fields }),
     },
@@ -499,16 +455,6 @@ export function useLibraryPage({
     },
   }
 
-  const catalogDisplay: IndexDisplay<Entry> = {
-    ordering: {
-      items: CATALOG_ORDERINGS,
-      value: search.order ?? CATALOG_DEFAULT_ORDER,
-      onChange: (next) => change({ order: next === CATALOG_DEFAULT_ORDER ? undefined : next }),
-    },
-    changed: search.order !== undefined,
-    onReset: () => change({ order: undefined }),
-  }
-
   const toastStored = (stored: boolean, name: string) => {
     if (stored)
       toast.success(`Saved the view “${name}”`, {
@@ -519,50 +465,66 @@ export function useLibraryPage({
         description: 'This browser blocks saving, so the view lasts until you reload.',
       })
   }
-  const path = SURFACE_PATHS[surface]
+  const ledeFor = (id: ViewId) => {
+    const lede = viewLede(id, data, brand)
+    const rows = allEntries.filter((e) => inView(id, e) && !e.parentKey)
+    const always = alwaysLede(id, brand)
+    if (!always || rows.length === 0 || showsAgentsColumn(rows) || !rows.every(isAlwaysUsed))
+      return lede
+    return lede ? `${lede} ${always}` : always
+  }
   const viewsModel: IndexViewsModel = {
-    tabs: showSlices
+    tabs: narrowedPage
+      ? []
+      : VIEW_IDS.filter(
+          (id) => (heldKinds.has(id) && !HIDDEN_VIEWS.has(id)) || id === 'all' || id === view,
+        ).map((id) => ({
+          id,
+          label: VIEW_LABELS[id],
+          lede: ledeFor(id),
+          count: data && id !== 'all' ? tabCounts[id] : undefined,
+          href: `/library?view=${id}`,
+        })),
+    places: data?.definitions
       ? [
           {
-            id: ALL_VIEW,
-            label: ALL_LABEL,
-            count: data ? allCount : undefined,
-            href: path,
+            id: 'definitions',
+            label: 'Definitions',
+            hint: definitionsHint(data.definitions),
+            icon: <KindGlyph kind="definitions" size={16} />,
+            href: data.definitions.browse_href ?? '/semantic-layer',
           },
-          ...slices.map((id) => ({
-            id,
-            label: VIEW_LABELS[id],
-            count: data ? tabCounts[id] : undefined,
-            href: `${path}?view=${id}`,
-          })),
         ]
       : [],
-    activeId: showSlices ? (activeSaved?.id ?? slice ?? ALL_VIEW) : null,
+    activeId: narrowedPage ? null : (activeSaved?.id ?? view),
     canSave: false,
-    onSelect: (id) => {
+    onSelect: (id, kind) => {
       drafts.leaveView()
-      const picked = id === ALL_VIEW ? undefined : (id as ViewId)
+      if (kind === 'place') {
+        window.location.assign(data?.definitions?.browse_href ?? '/semantic-layer')
+        return
+      }
       const saved = store.views.find((v) => v.id === id)
       if (saved) {
         const next = { ...(drafts.draftSearch(id) ?? saved.search), v: id }
         onSearch(() => next)
       } else if (search.v) {
-        onSearch(() => ({ view: picked }))
+        onSearch(() => ({ view: id as ViewId }))
       } else {
-        change({ view: picked, sel: undefined })
+        change({ view: id as ViewId, sel: undefined })
       }
     },
     saved: {
-      views: savedHere.map((v) => ({
+      views: store.views.map((v) => ({
         id: v.id,
         name: v.name,
         description: v.description,
-        lede: `A view you saved, starting from ${v.search.view ? VIEW_LABELS[v.search.view] : ALL_LABEL}.`,
-        href: viewHref({ ...(drafts.draftSearch(v.id) ?? v.search), v: v.id }, surface),
+        lede: `A view you saved, starting from ${VIEW_LABELS[v.search.view ?? 'all']}.`,
+        href: viewHref({ ...(drafts.draftSearch(v.id) ?? v.search), v: v.id }),
       })),
       changedIds: drafts.changedIds,
       changed: drafts.viewChanged,
-      note: null,
+      note: moreElsewhere > 0 ? `${moreElsewhere} more in All` : null,
       onCreate: (draft) => {
         const { view: created, stored } = store.create(draft, effectiveSearch, drafts.display)
         drafts.leaveView()
@@ -592,7 +554,7 @@ export function useLibraryPage({
         const index = store.views.indexOf(removed)
         store.remove(id)
         drafts.clearDraft(id)
-        if (search.v === id) onSearch(() => ({ view: removed.search.view ?? slice ?? undefined }))
+        if (search.v === id) onSearch(() => ({ view: removed.search.view ?? view }))
         toast.success(`Deleted the view “${removed.name}”`, {
           action: {
             label: 'Undo',
@@ -607,7 +569,7 @@ export function useLibraryPage({
   }
 
   const connectNote =
-    surface === 'library' && data && !data.connected && !dismissed ? (
+    data && !data.connected && !dismissed ? (
       <Note
         tone="neutral"
         action={{
@@ -625,132 +587,55 @@ export function useLibraryPage({
   const loadErrors =
     data && data.load_errors.length > 0 && !emptyLibrary ? (
       <Note tone="warn">
-        Some of your {surface === 'plugins' ? 'plugins' : 'library'} could not be loaded just now:{' '}
-        {data.load_errors.join(', ')}. Everything below is up to date; reload to try again.
+        Some of your library could not be loaded just now: {data.load_errors.join(', ')}. Everything
+        below is up to date; reload to try again.
       </Note>
     ) : null
-  const showDrafts = surface === 'plugins' && (!data || !narrowedPage || data.add_menu.build)
+  const showDrafts =
+    (view === 'all' || view === 'skills') && (!data || !narrowedPage || data.add_menu.build)
 
   const selected = lookup(search.sel)
-  const overview = knowledge.overview.data
-  const exploring = knowledgeOn && search.map === 'open'
-  const explore = (entity: string | null) =>
-    change({ map: 'open', entity: entity ?? undefined, doc: undefined, sel: undefined })
-  const knowledgeCard =
-    knowledgeOn && (overview === undefined || overview.nodes.length > 0) ? (
-      <KnowledgeMapCard
-        brand={brand}
-        overview={overview}
-        failed={knowledge.overview.isError}
-        onDive={explore}
-      />
-    ) : null
 
-  const primaryAction = addMenu(
-    data,
-    setDialog,
-    surface,
-    surface === 'plugins' ? (slice ?? undefined) : undefined,
-  )
-  const title = SURFACE_TITLES[surface]
-  const otherSurface: Surface = surface === 'plugins' ? 'library' : 'plugins'
-  const noun = surface === 'plugins' ? 'plugins' : 'the library'
-  const catalog = surface === 'plugins' && !narrowedPage
-  const definitions = surface === 'library' && !narrowedPage ? data?.definitions : undefined
-  const subtitle = (
-    <>
-      {SURFACE_SUBTITLES[surface]}
-      {definitions ? (
-        <>
-          {' '}
-          <AppLink
-            href={definitions.browse_href ?? '/semantic-layer'}
-            title={definitionsHint(definitions)}
-          >
-            Definitions →
-          </AppLink>
-        </>
-      ) : null}
-    </>
-  )
-  const shownFacets = catalog ? facetList.filter((f) => CATALOG_FACETS.has(f.key)) : facetList
-  const owners = rememberOwners(everyEntry)
-  const ask: IndexAsk = {
-    vocabulary: askVocabulary(surface, owners),
-    apply: (intent) => {
-      const { view: picked, selection: next } = askOutcome(intent, {
-        selection,
-        sections,
-        facetKeys: new Set(shownFacets.map((f) => f.key)),
-        hasYou: everyEntry.some((e) => ownerName(e.page.owner_label) === YOU),
-      })
-      onSearch((previous) =>
-        nextSearch(
-          withSelection(
-            {
-              ...previous,
-              view: picked ?? (intent.kinds.length > 0 ? undefined : previous.view),
-              q: intent.text || undefined,
-              sel: undefined,
-            },
-            next,
-          ),
-        ),
-      )
-    },
-  }
+  const primaryAction = addMenu(data, setDialog, view)
   const page: IndexPageBase & IndexPageSingle<Entry> = {
-    header: narrowedPage ? { title, subtitle: data?.lede, count: 'auto' } : { title, subtitle },
+    header: narrowedPage
+      ? { title: 'Library', subtitle: data?.lede, count: 'auto' }
+      : { title: 'Library' },
     primaryAction,
-    secondaryAction: newFolderAction(
-      data,
-      setDialog,
-      narrowedPage ? 'files' : slice,
-      heldKinds.has('files'),
-    ),
-    viewsModel: showSlices || savedHere.length > 0 ? viewsModel : undefined,
+    secondaryAction: newFolderAction(data, setDialog, narrowedPage ? 'files' : view),
+    viewsModel,
     notice: (
       <>
         {loadErrors}
         {showDrafts && user.id && <DraftsGroup userId={user.id} />}
       </>
     ),
-    query: {
-      data: catalog ? catalogOrder(viewEntries) : viewEntries,
-      isPending: query.isPending,
-      isError: query.isError,
-    },
+    query: { data: viewEntries, isPending: query.isPending, isError: query.isError },
     search: {
-      label: `Search ${noun}`,
-      placeholder: ASK_PLACEHOLDERS[surface],
+      label: 'Search the library',
+      placeholder: 'Search the library…',
       value: term,
       onChange: (q) => change({ q: q === '' ? undefined : q }),
       searchText: entrySearchText,
     },
     facets: {
-      label: `Filter ${noun}`,
-      list: shownFacets,
+      label: 'Filter the library',
+      list: facetList,
       selection,
       noun: 'item',
       onChange: (next: FacetSelection) =>
-        onSearch((previous) => nextSearch(withSelection(previous, next))),
+        onSearch((previous) =>
+          nextSearch(withSelection({ ...previous, view: previous.view ?? view }, next)),
+        ),
     },
-    ask,
-    display: catalog ? catalogDisplay : display,
-    cards: catalog
-      ? {
-          card: catalogRow(columnContext),
-          switchable: false,
-          defaultView: 'cards',
-          className: 'catalog-grid',
-        }
-      : { card: card(columnContext), className: 'library-cards' },
+    display,
+    cards: { card: card(columnContext) },
     body: {
       columns: makeColumns(columnContext),
       rowKey: (entry) => entry.key,
       rowActions: {
         quick: (entry, layoutView) =>
-          layoutView === 'cards' && !catalog ? (
+          layoutView === 'cards' ? (
             <CardAction
               entry={entry}
               onToggle={actions.toggleAgents}
@@ -763,21 +648,18 @@ export function useLibraryPage({
       actionsColumn: ACTIONS_COLUMN,
       tableExtraClassName: TABLE_CLASS,
       sharedCells: true,
-      hideLoneHeader: true,
       onRowActivate: (entry) => change({ sel: entry.key }),
       selectedKey: search.sel ?? null,
       rowClassName,
       rowProps,
       nested: folderRows.nested,
-      groups: catalog ? catalogGroups(slice, catalogOrder(viewEntries)) : undefined,
       selection: rowSelection,
       collapsed,
       onCollapsedChange: setCollapsed,
       footer: connectNote,
       messages: {
-        loading: `Loading ${noun}`,
+        loading: 'Loading the library',
         empty: emptyMessage({
-          surface,
           data,
           isAdmin: user.isAdmin,
           emptyLibrary,
@@ -786,7 +668,7 @@ export function useLibraryPage({
         }),
         failed: (
           <>
-            {surface === 'plugins' ? 'Plugins' : 'The library'} could not be loaded.{' '}
+            The library could not be loaded.{' '}
             <Button
               type="button"
               variant="secondary"
@@ -798,39 +680,18 @@ export function useLibraryPage({
           </>
         ),
         nothingFoundExtra:
-          elsewhereCount > 0 || term ? (
-            <>
-              {elsewhereCount > 0 ? (
-                <Button
-                  type="button"
-                  variant="invisible"
-                  size="small"
-                  onClick={() => change({ view: undefined, sel: undefined })}
-                >
-                  Show {elsewhereCount} in {ALL_LABEL}
-                </Button>
-              ) : null}
-              {term && surface === 'library' && data?.definitions ? (
-                <Button asChild variant="invisible" size="small">
-                  <AppLink
-                    href={withQuery(data.definitions.browse_href ?? '/semantic-layer', term)}
-                  >
-                    Search Definitions
-                  </AppLink>
-                </Button>
-              ) : null}
-              {term ? (
-                <Button asChild variant="invisible" size="small">
-                  <AppLink href={`${SURFACE_PATHS[otherSurface]}?q=${encodeURIComponent(term)}`}>
-                    Search {otherSurface === 'plugins' ? 'Plugins' : 'the Library'}
-                  </AppLink>
-                </Button>
-              ) : null}
-            </>
+          otherMatches > 0 ? (
+            <Button
+              type="button"
+              variant="primary"
+              size="small"
+              onClick={() => change({ view: 'all' })}
+            >
+              Show {otherMatches} in All
+            </Button>
           ) : undefined,
       },
     },
-    intro: knowledgeCard,
     aside: libraryAside({
       entry: selected ?? null,
       client,
@@ -849,8 +710,57 @@ export function useLibraryPage({
       onToggleAgents: actions.toggleAgents,
       onMove: (entry) => setDialog({ type: 'move', files: [entry] }),
       onCopyLink: copyLink,
-      catalog,
     }),
+  }
+
+  const showHome =
+    view === 'all' &&
+    !term &&
+    appliedCount(selection) === 0 &&
+    search.group === undefined &&
+    search.order === undefined &&
+    search.v === undefined &&
+    search.new === undefined &&
+    search.open === undefined &&
+    !narrowedPage &&
+    !emptyLibrary &&
+    !query.isError
+  const homeSearch = useRef<HTMLInputElement | null>(null)
+  const wasHome = useRef(showHome)
+  useEffect(() => {
+    if (wasHome.current === showHome) return
+    wasHome.current = showHome
+    if (showHome ? term !== '' : term === '') return
+    const input = document.querySelector<HTMLInputElement>('input[aria-label="Search the library"]')
+    if (!input) return
+    input.focus({ preventScroll: true })
+    input.setSelectionRange(input.value.length, input.value.length)
+  }, [showHome, term])
+  const homePage: IndexPageProps<Entry> = {
+    header: page.header,
+    primaryAction: page.primaryAction,
+    viewsModel,
+    notice: page.notice,
+    aside: page.aside,
+    searchRef: homeSearch,
+    sections: query.isPending ? (
+      <StateView state="loading" message="Loading the library" />
+    ) : (
+      <LibraryHome
+        entries={allEntries}
+        brand={brand}
+        branded={branded}
+        ctx={columnContext}
+        q={search.q}
+        searchRef={homeSearch}
+        onSearch={(q) => change({ q: q === '' ? undefined : q })}
+        onDetails={(entry) => {
+          arriving.current = entry.key
+          change({ view: tabOfSection(entry.section.key) ?? 'all', sel: entry.key })
+        }}
+        onOpenView={(next) => change({ view: next })}
+      />
+    ),
   }
 
   const close = () => {
@@ -861,53 +771,28 @@ export function useLibraryPage({
     if (returnTo) window.setTimeout(() => returnTo.isConnected && returnTo.focus(), FOCUS_RETURN_MS)
   }
 
-  const explorer = exploring ? (
-    <KnowledgeExplorer
-      brand={brand}
-      knowledge={knowledge}
-      entityId={search.entity}
-      claimId={search.doc}
-      folderOf={(corpusId) => knowledgeFolders.get(corpusId)}
-      onSelect={(id) => change({ entity: id ?? undefined, doc: undefined })}
-      onOpenClaim={(claimId) => change({ doc: claimId ?? undefined })}
-      onShowInLibrary={(param, value) =>
-        change({
-          [param]: joinValues([value]),
-          map: undefined,
-          entity: undefined,
-          doc: undefined,
-          view: undefined,
-        })
-      }
-      onClose={() => change({ map: undefined, entity: undefined, doc: undefined })}
-    />
-  ) : null
-
   const overlays = (
-    <>
-      {explorer}
-      <LibraryDialogs
-        api={api}
-        client={client}
-        isAdmin={user.isAdmin}
-        dialog={dialog}
-        openDialog={openDialog}
-        close={close}
-        actions={actions}
-        myFolders={myFolders}
-        folders={folders}
-        pairCandidates={looseFiles.filter(visible)}
-        canCreateFolder={looseFiles.length >= 2}
-        checked={checkedEntries}
-        clearChecked={() => setChecked(new Set())}
-        onCreated={(created: CreatedCollection | undefined) => {
-          void queryClient
-            .invalidateQueries({ queryKey: KEYS.all })
-            .then(() => created && change({ new: created.id, upload: undefined }))
-        }}
-      />
-    </>
+    <LibraryDialogs
+      api={api}
+      client={client}
+      isAdmin={user.isAdmin}
+      dialog={dialog}
+      openDialog={openDialog}
+      close={close}
+      actions={actions}
+      myFolders={myFolders}
+      folders={folders}
+      pairCandidates={looseFiles.filter(visible)}
+      canCreateFolder={looseFiles.length >= 2}
+      checked={checkedEntries}
+      clearChecked={() => setChecked(new Set())}
+      onCreated={(created: CreatedCollection | undefined) => {
+        void queryClient
+          .invalidateQueries({ queryKey: KEYS.all })
+          .then(() => created && change({ new: created.id, upload: undefined }))
+      }}
+    />
   )
 
-  return { page, overlays }
+  return { page: showHome ? homePage : page, overlays }
 }

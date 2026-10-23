@@ -507,8 +507,9 @@ def test_the_bubble_tail_reads_sources_then_actions_then_suggestions():
     order = js[js.index("const _BUBBLE_TAIL_ORDER") : js.index("function _placeInTail")]
     for sel in (
         ".msg-sources",
-        ".msg-trail",
-        ".msg-assumptions-list",
+        # TCRD-289's assumptions row, which landed while this was in review
+        # and supersedes the prose line this branch first drew.
+        ".msg-sources.is-assumptions",
         ".msg-facts-scope",
         ".msg-actions",
         ".cloud-chat-next-actions",
@@ -744,7 +745,7 @@ def test_errors_and_cancels_reach_the_transcript():
     # The WHOLE function, not a fixed byte window: the claim is about how the
     # note gets its text, and a slice long enough to reach `textContent` today
     # stops reaching it the moment a comment above it grows.
-    start = js.index("function _systemNoteNode")
+    start = js.index("function renderSystemNote")
     body = js[start : js.index("\n}", start)]
     assert "textContent" in body and ".innerHTML" not in body
 

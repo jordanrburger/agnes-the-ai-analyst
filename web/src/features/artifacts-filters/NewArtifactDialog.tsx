@@ -11,11 +11,10 @@ import {
 } from '@keboola/design'
 import { Upload } from '@keboola/design/icons'
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import type { DesignSystemRow } from './DesignSystems'
 import {
-  clearNewArtifactDraft,
   contentSystemItems,
   createErrorMessage,
   designSystemItems,
@@ -24,7 +23,6 @@ import {
   NEW_ARTIFACT_KEYS,
   newArtifactApi,
   NONE,
-  readNewArtifactDraft,
   visibilityItems,
   type CreatedArtifact,
   type NewArtifactBody,
@@ -130,14 +128,10 @@ function NewArtifactForm({
   onCreated: (artifact: CreatedArtifact) => void
 }) {
   const api = newArtifactApi(client)
-  const [draft] = useState(readNewArtifactDraft)
-  const [mode, setMode] = useState<Mode>(draft ? 'paste' : 'upload')
+  const [mode, setMode] = useState<Mode>('upload')
   const [file, setFile] = useState<File | null>(null)
-  const [markdown, setMarkdown] = useState(draft?.markdown ?? '')
-  const [title, setTitle] = useState(draft?.title ?? '')
-  useEffect(() => {
-    if (draft) clearNewArtifactDraft()
-  }, [draft])
+  const [markdown, setMarkdown] = useState('')
+  const [title, setTitle] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [preparing, setPreparing] = useState(false)
   const preparingRef = useRef(false)

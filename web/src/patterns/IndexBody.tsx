@@ -139,7 +139,6 @@ export interface IndexBodyProps<T> {
       not declare it gets the footer. */
   view?: IndexView
   card?: (row: T, context: CardContext) => ReactNode
-  /** Extra class on the card grid, for a page that lays its cards out as rows. */
   cardsClassName?: string
   onRowActivate?: (row: T) => void
   groups?: IndexGroup<T>[]

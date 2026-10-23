@@ -20,7 +20,7 @@ function LinkedAppsRoute() {
       {...shell}
       header={{
         title: 'Publish apps',
-        back: { href: '/apps', label: 'Apps' },
+        back: { href: '/library', label: 'Library' },
         primaryAction,
       }}
     />

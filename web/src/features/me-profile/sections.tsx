@@ -8,7 +8,7 @@ import { toast } from '../../patterns/toast'
 import { plural } from '../admin-users/format'
 import { AccessBody, GroupsBody, PolicyBody } from './access'
 import { profileKeys, type EffectiveAccess, type MeProfileApi, type Profile } from './api'
-import { NotificationsBody, notificationsMeta } from './notifications'
+import { CommentEmailsBody, NotificationsBody, notificationsMeta } from './notifications'
 import { PhoneBody, phoneMeta, type PhoneQueries } from './phone'
 import { SHAREPOINT_ACCESS_HELP, SharePointAccessBody } from './sharepointAccess'
 import { TokensActions, TokensBody, tokensMeta, type TokensQuery } from './tokens'
@@ -201,6 +201,12 @@ export function notificationSections({
       body: <NotificationsBody profile={profile} api={api} brand={brand} />,
     },
   ]
+  if (profile.artifact_comment_emails)
+    sections.push({
+      id: 'comment-emails',
+      title: 'Artifact comments',
+      body: <CommentEmailsBody profile={profile} api={api} form={form} />,
+    })
   if (profile.voice_enabled)
     sections.push({
       id: 'phone',

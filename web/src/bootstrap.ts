@@ -47,11 +47,11 @@ export const BootstrapSchema = z.object({
       default_visibility: z.enum(['instance', 'public']),
       host: z.string().nullable(),
       origin: z.string().nullable().optional(),
+      apps: z.boolean().optional(),
       viewer: z.boolean().optional(),
     })
     .optional(),
   password: z.object({ has_password: z.boolean() }).optional(),
-  home: z.object({ artifacts: z.boolean(), agents: z.boolean() }).optional(),
   settings: z
     .object({
       memory: z.boolean(),
@@ -70,6 +70,9 @@ export const BootstrapSchema = z.object({
     .object({ name: z.string(), what: z.string(), setting_href: z.string().nullable() })
     .optional(),
   web_journey_metrics: z.boolean().optional(),
+  switches: z
+    .object({ plugins_destination: z.boolean(), agents_inbox_next: z.boolean() })
+    .optional(),
   user_memory: z
     .object({
       on: z.boolean(),

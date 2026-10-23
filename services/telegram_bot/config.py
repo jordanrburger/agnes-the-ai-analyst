@@ -13,9 +13,6 @@ TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
 
 # Paths
 DATA_DIR = os.environ.get("DATA_DIR", "/data")
-NOTIFICATIONS_DIR = os.path.join(DATA_DIR, "notifications")
-TELEGRAM_USERS_FILE = os.path.join(NOTIFICATIONS_DIR, "telegram_users.json")
-PENDING_CODES_FILE = os.path.join(NOTIFICATIONS_DIR, "pending_codes.json")
 
 # Security audit F15: the /send_photo unix-socket handler used to open ANY
 # caller-supplied path and deliver its bytes to a linked Telegram user, giving
@@ -41,6 +38,9 @@ SOCKET_PATH = "/run/notify-bot/bot.sock"
 # Verification code settings
 CODE_LENGTH = 6
 CODE_TTL_SECONDS = 600  # 10 minutes
+CODE_ISSUE_ATTEMPTS = 5
+MAX_REDEEM_ATTEMPTS = 5
+REDEEM_WINDOW_SECONDS = 600
 
 # Telegram polling
 POLL_TIMEOUT_SECONDS = 30

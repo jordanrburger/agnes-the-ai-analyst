@@ -87,7 +87,8 @@ export type IndexHeader = Omit<PageHeaderProps, 'title' | 'count'> & {
 }
 
 export type PageAction = { label: string; hint?: string; group?: string; icon?: ReactNode } & (
-  { onClick: () => void } | { href: string }
+  | { onClick: () => void }
+  | { href: string }
 )
 
 export type PrimaryAction = PageAction | { label: string; menu: PageAction[] }
@@ -158,8 +159,6 @@ export interface IndexCards<T> {
   switchable?: boolean
   view?: IndexView
   onViewChange?: (view: IndexView) => void
-  /** Extra class on the card grid, for a page that lays its cards out as rows. */
-  className?: string
 }
 
 type IndexBodyMessages<T> = Omit<IndexBodyProps<T>['messages'], 'empty' | 'nothingFound'> & {

@@ -33,8 +33,6 @@ from pydantic import BaseModel, Field, model_serializer
 from sqlalchemy import exc as sa_exc
 from starlette.concurrency import run_in_threadpool
 
-from app.agent_avatar import ACCESSORIES, GLASS_COLORS, GLASS_SHAPES, ROLES, purpose_basis
-from app.agent_looks import AgentAvatarLook, avatars_enabled, look_for_agent, looks_for_agents, looks_payload_for_user
 from app.agent_templates import BUILTIN_PREFIX
 from app.agents_model import (
     build_agent_card,
@@ -66,7 +64,6 @@ from src.repositories import (
     access_token_repo,
     agent_action_policy_repo,
     agent_artifacts_repo,
-    agent_avatars_repo,
     agent_connection_sign_ins_repo,
     agent_credentials_repo,
     agent_execution_profiles_repo,
@@ -256,53 +253,6 @@ class CreateAgentTokenRequest(BaseModel):
 
 def _err(status_code: int, code: str, message: str) -> HTTPException:
     return HTTPException(status_code=status_code, detail={"code": code, "message": message})
-
-
-def _require_avatars_enabled() -> None:
-    if not avatars_enabled():
-        raise _err(404, "not_found", "Not found")
-
-
-def _avatar_writer(user: dict[str, Any]) -> str | None:
-    from app.auth.view_as import active_ticket
-
-    return None if active_ticket() is not None else str(user["id"])
-
-
-def _avatar_for(
-    row: dict[str, Any], writer: str | None = None, prefer: dict[str, str] | None = None
-) -> dict[str, str] | None:
-    if not avatars_enabled():
-        return None
-    try:
-        return look_for_agent(row, writer=writer, prefer=prefer)
-    except Exception:
-        logger.warning("agents: could not resolve the avatar of %s", row.get("id"), exc_info=True)
-        return None
-
-
-def _template_look_hint(template_id: str) -> dict[str, str] | None:
-    if not template_id:
-        return None
-    from app.agent_avatar import glass_colour, glass_shape
-    from app.agent_looks import builtin_looks
-
-    builtin = builtin_looks().get(template_id)
-    if builtin:
-        return {"colour": builtin["colour"], "accessory": builtin["accessory"], "shape": builtin["shape"]}
-    return {"colour": glass_colour(template_id), "shape": glass_shape(template_id)}
-
-
-def _attach_avatars(rows: list[dict[str, Any]], data: list[dict[str, Any]], writer: str | None = None) -> None:
-    if not rows or not avatars_enabled():
-        return
-    try:
-        looks = looks_for_agents(rows, writer=writer)
-    except Exception:
-        logger.warning("agents: could not resolve avatars for the agent list", exc_info=True)
-        return
-    for item in data:
-        item["avatar"] = looks.get(str(item["id"]))
 
 
 def _schedule_counts(owner_user_id: str) -> dict[str, int]:
@@ -1108,10 +1058,7 @@ async def create_agent(
     # builder router marked (Task C1.2) — v1 create had never marked it, so
     # an agent built through the (now sole) v1 path counts toward it too.
     mark_journey(user["id"], agent_created=True)
-    created = _serialize(row, uid=user["id"], auth=build_auth_context(user, conn=conn))  # type: ignore[arg-type]
-    if avatars_enabled() and row:
-        created["avatar"] = _avatar_for(row, _avatar_writer(user), _template_look_hint(template_id))
-    return created
+    return _serialize(row, uid=user["id"], auth=build_auth_context(user, conn=conn))  # type: ignore[arg-type]
 
 
 @router.get("", dependencies=[Depends(request_memo_scope)])
@@ -1345,8 +1292,6 @@ def _agent_rows_in_request(user: dict, runnable: bool, index_only: bool = False)
         for r in rows
     ]
     _lap("rows_serialize")
-    _attach_avatars(rows, data, _avatar_writer(user))
-    _lap("rows_avatars")
     sharing = sharing_summaries(
         [d["id"] for d in data if d.get("mine") and isinstance(d.get("card"), dict)],
         actor_is_admin=auth.is_admin,
@@ -1416,20 +1361,6 @@ class AgentIndexRow(BaseModel):
         default=False,
         description="One of the agent's schedules has its newest run still going after the stuck threshold.",
     )
-    avatar: AgentAvatarLook | None = Field(
-        default=None,
-        description=(
-            "The agent's glass-bot look. Present only while the avatar switch is on; null for the default agent, "
-            "which draws Agnes's own mark."
-        ),
-    )
-
-    @model_serializer(mode="wrap")
-    def _omit_unset_avatar(self, handler):
-        data = handler(self)
-        if "avatar" not in self.model_fields_set:
-            data.pop("avatar", None)
-        return data
 
 
 class AgentsIndexResponse(BaseModel):
@@ -1461,9 +1392,7 @@ def _index_row(
     management = card.get("management") or {}
     sharing = card.get("sharing")
     refs = [str(k) for k in d.get("knowledge") or []] + [str(p) for p in d.get("plugins") or []]
-    avatar = {"avatar": d["avatar"]} if "avatar" in d else {}
     return AgentIndexRow(
-        **avatar,
         id=d["id"],
         slug=d.get("slug"),
         name=d.get("name") or "",
@@ -1498,111 +1427,6 @@ def _index_row(
         failed=d["id"] in runs.failed,
         stuck=bool(d.get("mine")) and (health.get(d["id"]) or {}).get("state") == "stuck",
     )
-
-
-class AvatarLooksResponse(BaseModel):
-    v: int = Field(description="Shape version of the payload.")
-    looks: dict[str, list[str]] = Field(
-        description=(
-            "Agent id to [colour, accessory, shape] for every agent the caller can see, built-in templates included."
-        )
-    )
-
-
-class UpdateAvatarRequest(BaseModel):
-    colour: str | None = None
-    accessory: str | None = None
-    shape: str | None = None
-
-
-@router.get(
-    "/avatar-looks",
-    response_model=AvatarLooksResponse,
-)
-def agent_avatar_looks(
-    user: Annotated[dict, Depends(require_session_or_user_pat(allow_stack_surface=True))],
-) -> dict[str, Any]:
-    """The glass-bot look of every agent the caller can see, as `[colour, accessory, shape]` keyed by agent id.
-
-    Covers the caller's own agents, the agents shared with them and the built-in agent templates
-    (`builtin:<slug>`). The default agent is left out: it draws Agnes's own mark. Answers 404 while the
-    avatar switch is off.
-    """
-    from app.auth.view_as import active_ticket
-
-    _require_avatars_enabled()
-    return looks_payload_for_user(user, write=active_ticket() is None)
-
-
-@router.put(
-    "/{agent_id}/avatar",
-    response_model=AgentAvatarLook,
-)
-def set_agent_avatar(
-    agent_id: str,
-    payload: UpdateAvatarRequest,
-    user: Annotated[dict, Depends(require_session_or_user_pat())],
-) -> dict[str, str]:
-    """Pick an agent's avatar colour, accessory and/or shape by hand.
-
-    Allowed to whoever may edit the agent. A field left out keeps its current value. The choice is kept
-    (`source: owner`) until it is cleared with `DELETE`, whatever the agent's purpose later becomes. Needs a
-    Postgres-backed instance (501 otherwise); 404 while the avatar switch is off.
-    """
-    _require_avatars_enabled()
-    row = _load_agent(agent_id, user, None, require_owner=True)
-    repo = agent_avatars_repo()
-    if row.get("is_default"):
-        raise _err(400, "default_agent_avatar", "the default agent always wears Agnes's own mark")
-    if payload.colour is None and payload.accessory is None and payload.shape is None:
-        raise _err(400, "empty_update", "send a colour, an accessory, a shape or any of them together")
-    if payload.colour is not None and payload.colour not in GLASS_COLORS:
-        raise _err(400, "invalid_colour", f"colour must be one of {', '.join(GLASS_COLORS)}")
-    if payload.accessory is not None and payload.accessory not in ACCESSORIES:
-        raise _err(400, "invalid_accessory", f"accessory must be one of {', '.join(ACCESSORIES)}")
-    if payload.shape is not None and payload.shape not in GLASS_SHAPES:
-        raise _err(400, "invalid_shape", f"shape must be one of {', '.join(GLASS_SHAPES)}")
-    current = look_for_agent(row, allow_ai=False) or {}
-    colour = payload.colour or current.get("colour") or GLASS_COLORS[0]
-    accessory = payload.accessory or current.get("accessory") or ROLES["general"]
-    shape = payload.shape or current.get("shape") or GLASS_SHAPES[0]
-    role = next((key for key, value in ROLES.items() if value == accessory), None)
-    repo.upsert(
-        agent_id,
-        colour=colour,
-        accessory=accessory,
-        shape=shape,
-        role=role,
-        source="owner",
-        basis=purpose_basis(row),
-    )
-    return {"colour": colour, "accessory": accessory, "shape": shape, "source": "owner"}
-
-
-@router.delete(
-    "/{agent_id}/avatar",
-    response_model=AgentAvatarLook,
-)
-def reset_agent_avatar(
-    agent_id: str,
-    user: Annotated[dict, Depends(require_session_or_user_pat())],
-) -> dict[str, str]:
-    """Let Agnes choose the agent's avatar again.
-
-    Clears the stored look and picks a fresh one from the agent's purpose (a keyword rule first, refined by a
-    model when one is available). Returns the new look. Same permission as `PUT`; 501 on a DuckDB-backed
-    instance; 404 while the avatar switch is off.
-    """
-    _require_avatars_enabled()
-    row = _load_agent(agent_id, user, None, require_owner=True)
-    repo = agent_avatars_repo()
-    if row.get("is_default"):
-        raise _err(400, "default_agent_avatar", "the default agent always wears Agnes's own mark")
-    repo.delete(agent_id)
-    look = look_for_agent(row, writer=_avatar_writer(user))
-    if look is None:
-        raise _err(404, "agent_not_found", "Agent not found")
-    return look
 
 
 @router.get("/index", response_model=AgentsIndexResponse, dependencies=[Depends(request_memo_scope)])
@@ -1676,8 +1500,6 @@ async def get_agent(
     auth = build_auth_context(user, conn=conn)
     out = _serialize(row, scope_rows=scope_rows, uid=user["id"], auth=auth)
     _attach_sharing(out, user, auth)
-    if avatars_enabled():
-        out["avatar"] = _avatar_for(row, _avatar_writer(user))
     # Detail view carries the scope items so callers (the CLI's replace-not-
     # merge warning, the wiring runbooks) can see what a scope PUT would drop
     # without a second bespoke endpoint. List view stays lean.
@@ -2047,13 +1869,10 @@ async def update_agent(
         )
 
     auth = build_auth_context(user, conn=conn)
-    updated = agents_repo().get_by_id(agent_id)
-    out = _serialize(updated, uid=user["id"], auth=auth)  # type: ignore[arg-type]
+    out = _serialize(agents_repo().get_by_id(agent_id), uid=user["id"], auth=auth)  # type: ignore[arg-type]
     if action_policy_warnings:
         out["action_policy_warnings"] = action_policy_warnings
     _attach_sharing(out, user, auth)
-    if avatars_enabled() and updated:
-        out["avatar"] = _avatar_for(updated, _avatar_writer(user))
     return out
 
 
@@ -2504,11 +2323,6 @@ def _cascade_delete_agent_resources(agent_id: str) -> None:
 
     try:
         agent_action_policy_repo().delete_for_agent(agent_id)
-    except RequiresPostgresBackend:
-        pass
-
-    try:
-        agent_avatars_repo().delete(agent_id)
     except RequiresPostgresBackend:
         pass
 

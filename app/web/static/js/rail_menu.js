@@ -674,7 +674,7 @@
 
   function syncUnreadBadge(counts, doc) {
     var c = {
-      needs_you: (counts.needs_you || 0) + (counts.agents_need_you || 0) + (counts.admin_signals || 0),
+      needs_you: counts.needs_you || 0,
       needs_you_new: counts.needs_you_new || 0,
       updates_unread: counts.updates_unread || 0,
     };

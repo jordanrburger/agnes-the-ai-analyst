@@ -2,7 +2,7 @@ import { Button, Label, Switch } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useId, useMemo, useState } from 'react'
 import type { ApiClient } from '../../api/client'
-import { ArtifactFrame, BriefCard } from '../../patterns'
+import { ActivityList, ArtifactFrame } from '../../patterns'
 import {
   baseline,
   readSeen,
@@ -12,6 +12,16 @@ import {
   type Seen,
   type ThreadLike,
 } from './model'
+
+function jumpTo(href: string) {
+  const target = document.getElementById(href.slice(1))
+  if (!target) return
+  const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+  target.scrollIntoView({ behavior: calm ? 'auto' : 'smooth', block: 'start' })
+  const heading = target.querySelector<HTMLElement>('h1, h2, h3, h4') ?? target
+  if (!heading.hasAttribute('tabindex')) heading.setAttribute('tabindex', '-1')
+  heading.focus({ preventScroll: true })
+}
 
 export const COMPARE_EVENT = 'agnes:artifact-compare'
 
@@ -120,12 +130,35 @@ export function ArtifactReading({ boot, api }: { boot: ReadingBoot; api: ApiClie
         </div>
       )}
       {!trashed && !dismissed && changes.items.length > 0 && (
-        <BriefCard
-          title={changes.title}
-          meta={changes.meta ?? undefined}
-          items={changes.items}
-          onDismiss={seen ? () => setDismissed(true) : undefined}
-        />
+        <section aria-label={changes.title} className="tw:flex tw:flex-col tw:gap-1">
+          <div className="tw:flex tw:items-center tw:gap-3">
+            <h2 className="tw:m-0 tw:text-base tw:font-semibold">{changes.title}</h2>
+            {changes.meta && (
+              <span className="tw:text-sm tw:text-muted-foreground">{changes.meta}</span>
+            )}
+            {seen && (
+              <Button
+                type="button"
+                variant="invisible"
+                size="small"
+                className="tw:ml-auto"
+                onClick={() => setDismissed(true)}
+              >
+                Got it
+              </Button>
+            )}
+          </div>
+          <ActivityList
+            label={changes.title}
+            layout="compact"
+            items={changes.items.map((item) => ({
+              id: item.id,
+              tone: item.tone,
+              title: item.text.charAt(0).toUpperCase() + item.text.slice(1),
+              onOpen: () => jumpTo(item.href),
+            }))}
+          />
+        </section>
       )}
       {!trashed && changes.items.length === 0 && changes.quiet && (
         <p className="artifact-reading__quiet">{changes.quiet}</p>

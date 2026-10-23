@@ -1,5 +1,11 @@
-import type { BriefItem } from '../../patterns/BriefCard'
 import { formatTimestamp, parseTimestamp } from '../../patterns/timeFormat'
+
+export interface ChangeItem {
+  id: string
+  text: string
+  href: string
+  tone: 'found' | 'needs-you'
+}
 
 export interface ReadingVersion {
   number: number
@@ -38,7 +44,7 @@ export interface Seen {
 export interface Changes {
   title: string
   meta: string | null
-  items: BriefItem[]
+  items: ChangeItem[]
   quiet: string | null
   compare: { from: number; to: number } | null
 }
@@ -133,25 +139,25 @@ export function whatChanged(
           : 'Nothing new since you last looked.',
         compare,
       }
-    const items: BriefItem[] = fresh.slice(0, 3).map((v) => ({
+    const items: ChangeItem[] = fresh.slice(0, 3).map((v) => ({
       id: `v${v.number}`,
       text: versionText(v, now),
       href: '#pd-versions',
-      kind: 'page',
+      tone: 'found',
     }))
     if (fresh.length > 3)
       items.push({
         id: 'older',
         text: `${plural(fresh.length - 3, 'more version')} before that`,
         href: '#pd-versions',
-        kind: 'page',
+        tone: 'found',
       })
     if (comments > 0)
       items.push({
         id: 'comments',
         text: `${plural(comments, 'new comment')}${open ? `, ${open} still open` : ''}`,
         href: '#pd-comments-section',
-        kind: 'doc',
+        tone: 'needs-you',
       })
     return {
       title: 'What changed',
@@ -162,18 +168,18 @@ export function whatChanged(
     }
   }
 
-  const items: BriefItem[] = versions.slice(0, 3).map((v) => ({
+  const items: ChangeItem[] = versions.slice(0, 3).map((v) => ({
     id: `v${v.number}`,
     text: versionText(v, now),
     href: '#pd-versions',
-    kind: 'page',
+    tone: 'found',
   }))
   if (open > 0)
     items.push({
       id: 'comments',
       text: `${plural(open, 'open comment')}`,
       href: '#pd-comments-section',
-      kind: 'doc',
+      tone: 'needs-you',
     })
   const previous = versions.find((v) => head !== null && v.number < head)
   return {

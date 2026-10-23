@@ -5,7 +5,7 @@ import type { ApiClient } from '../../../api/client'
 import { ApiError } from '../../../api/errors'
 import { OutcomeView, StateView, Timestamp } from '../../../patterns'
 import type { NotificationItem } from '../api'
-import { InboxMark } from '../InboxMark'
+import { KindTile } from '../KindTile'
 import { artifactPanelApi } from './api'
 import { bodyParts } from './panelFor'
 import { Unavailable } from './Unavailable'
@@ -81,7 +81,13 @@ export function SharePanel({
         cover ? (
           <img className="outcome-view__thumb" src={cover} alt="" data-artifact-cover="" />
         ) : (
-          <InboxMark kind={item.kind} targetType={item.target_type} size={44} />
+          <KindTile
+            kind={item.kind}
+            targetType={item.target_type}
+            size={64}
+            glyph={28}
+            radius={16}
+          />
         )
       }
       title={sharer ? `${sharer} shared ${title} with you` : `${title} is shared with you`}

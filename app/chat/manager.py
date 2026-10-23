@@ -252,17 +252,6 @@ _ARTIFACT_STATE_RECHECK_S = 0.25
 # interval (app/coordination/leases.py) — a single missed reaper tick must
 # not lose the lease.
 _ROUTING_LEASE_TTL_SEC = 180
-TURN_FAILED_REASON = "turn_failed"
-_UNPERSISTED_TURN_ERRORS = frozenset(
-    {
-        "human_input_timeout",
-        "delivery_failed",
-        "agent_access",
-        "companion_access",
-        "job_session_busy",
-        "session_plugins_changed",
-    }
-)
 _ASSISTANT_MESSAGE_FIELDS = (
     "content",
     "tool_calls",
@@ -7155,7 +7144,6 @@ class ChatManager:
                 # The executing turn is over; the next queued one (if any)
                 # starts now, with its own delegation budget.
                 finished_turn_id = _executing_turn_id(live)
-                await self._persist_turn_failure(live, finished_turn_id)
                 answered_turn = bool(live.turns_undone)
                 self._capture_bound_turn_end(live, finished_turn_id)
                 self._record_turn_completion(live, finished_turn_id, frame.get("completion"), answered_turn)
@@ -10614,9 +10602,7 @@ class ChatManager:
         async with self._get_session_lock(chat_id):
             await self._kill_locked(chat_id, reason=reason, revoke_preview_tokens=revoke_preview_tokens)
 
-    async def _persist_interrupted_message(
-        self, live: LiveSession, *, reason: str, content: str, marker: dict[str, str] | None = None
-    ) -> bool:
+    async def _persist_interrupted_message(self, live: LiveSession, *, reason: str, content: str) -> bool:
         """Persist one assistant row for a turn that did not end normally:
         ``tool_calls=[{"interrupted": True, "reason": reason}]`` ahead of the
         ordered ``parts`` of whatever tool calls the turn had already made
@@ -10639,7 +10625,7 @@ class ChatManager:
         persist and leave the turn with none at all.
         """
         parts = build_message_parts(live.turn_buffer) if live.turn_buffer else None
-        tool_calls: list[dict] = [{"interrupted": True, "reason": reason, **(marker or {})}]
+        tool_calls: list[dict] = [{"interrupted": True, "reason": reason}]
         if parts:
             tool_calls.extend(parts_to_tool_calls(parts) or [])
         try:
@@ -10670,24 +10656,6 @@ class ChatManager:
             logger.exception("interrupted-turn persist failed for %s (reason=%s)", live.chat_id, reason)
             return False
         return stored
-
-    async def _persist_turn_failure(self, live: LiveSession, turn_id: str | None) -> None:
-        kind = live.turn_error_kind
-        if (
-            not kind
-            or kind in _UNPERSISTED_TURN_ERRORS
-            or not live.turn_in_flight
-            or live.turn_last_assistant is not None
-            or live.turn_interrupted_notice_persisted
-            or self._agent_job_turns.get(live.chat_id, turn_id) is not None
-        ):
-            return
-        await self._persist_interrupted_message(
-            live,
-            reason=TURN_FAILED_REASON,
-            content="",
-            marker={"error_kind": kind, "error_message": live.turn_error_message or kind},
-        )
 
     async def _save_crashed_lifetime(self, live: LiveSession) -> None:
         if not live.turn_in_flight and not live.turn_buffer:

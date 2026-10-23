@@ -124,41 +124,6 @@ describe('New artifact dialog', () => {
     await waitFor(() => expect(onCreated).toHaveBeenCalledWith({ id: 'art 1', title: 'Hello' }))
   }, 20_000)
 
-  it('opens on an answer handed over from chat and forgets the hand-over', async () => {
-    localStorage.setItem(
-      'agnes.newArtifact.draft',
-      JSON.stringify({ title: 'ARR by region', markdown: 'ARR grew 4.1%.', at: Date.now() }),
-    )
-    mount()
-    const dialog = await screen.findByRole('dialog')
-    expect(within(dialog).getByRole('tab', { name: 'Paste Markdown' })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    )
-    expect(screen.getByLabelText('Markdown')).toHaveValue('ARR grew 4.1%.')
-    expect(screen.getByLabelText('Title (optional)')).toHaveValue('ARR by region')
-    expect(localStorage.getItem('agnes.newArtifact.draft')).toBeNull()
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Publish' }))
-    expect(await createdBody()).toMatchObject({
-      title: 'ARR by region',
-      markdown: 'ARR grew 4.1%.',
-    })
-  }, 20_000)
-
-  it('ignores a stale hand-over', async () => {
-    localStorage.setItem(
-      'agnes.newArtifact.draft',
-      JSON.stringify({ title: 'Old', markdown: 'Old answer', at: Date.now() - 10 * 60 * 1000 }),
-    )
-    mount()
-    const dialog = await screen.findByRole('dialog')
-    expect(within(dialog).getByRole('tab', { name: 'Upload file' })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    )
-    localStorage.removeItem('agnes.newArtifact.draft')
-  })
-
   it('publishes nothing for a file it cannot publish', async () => {
     mount()
     const dialog = await screen.findByRole('dialog')

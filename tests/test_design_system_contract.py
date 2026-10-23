@@ -261,6 +261,45 @@ def _relative_luminance(rgb: tuple[float, float, float]) -> float:
     return 0.2126 * r + 0.7152 * g + 0.0722 * b
 
 
+def _dark_theme_tokens() -> dict[str, str]:
+    css = (STATIC / "css" / "design-tokens.css").read_text(encoding="utf-8")
+    tokens: dict[str, str] = {}
+    for m in re.finditer(r':root\[data-theme="dark"\]\s*\{', css):
+        block = css[m.end() : css.index("\n}", m.end())]
+        tokens.update({name: value.strip() for name, value in re.findall(r"(--ds-[\w-]+)\s*:\s*([^;]+);", block)})
+    return tokens
+
+
+def _rgb(value: str) -> tuple[float, float, float]:
+    m = re.fullmatch(r"rgba?\(([^)]+)\)", value.strip())
+    if m:
+        r, g, b = (float(p) for p in m.group(1).split(",")[:3])
+        return r, g, b
+    h = value.strip().lstrip("#")
+    if len(h) == 3:
+        h = "".join(c * 2 for c in h)
+    return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+
+
+def test_status_mark_words_are_readable_in_dark_theme() -> None:
+    tokens = _dark_theme_tokens()
+    inks = [
+        "--ds-accent-info-ink",
+        "--ds-accent-success-ink",
+        "--ds-accent-warn-ink",
+        "--ds-accent-danger-ink",
+        "--ds-text-secondary",
+    ]
+    failing = []
+    for ink in inks:
+        for card in ("--ds-surface", "--ds-surface-sunken"):
+            a, b = _relative_luminance(_rgb(tokens[ink])), _relative_luminance(_rgb(tokens[card]))
+            ratio = (max(a, b) + 0.05) / (min(a, b) + 0.05)
+            if ratio < 4.5:
+                failing.append(f"{ink} on {card}: {ratio:.2f}:1")
+    assert not failing, failing
+
+
 def test_no_unprefixed_primary_token_in_templates() -> None:
     """`var(--primary)` (no `--ds-` prefix) rides the legacy blue token via
     the compat shim in design-tokens.css. Explicit `var(--ds-primary)`
@@ -1494,9 +1533,7 @@ def test_a_fixed_layout_admin_table_has_a_width_floor() -> None:
 
     /admin/data-packages keeps its rules in a sheet of its own, shared with
     the page's React twin, so its floor is read from there."""
-    for path, selector in (
-        (STATIC / "css" / "admin_data_packages.css", ".adp-table"),
-    ):
+    for path, selector in ((STATIC / "css" / "admin_data_packages.css", ".adp-table"),):
         name = path.name
         src = path.read_text(encoding="utf-8")
         block = src[src.index(selector + " { table-layout: fixed") :][:120]

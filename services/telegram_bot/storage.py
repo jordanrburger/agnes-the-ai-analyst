@@ -1,97 +1,69 @@
-"""
-JSON file storage for Telegram user mappings and pending verification codes.
-
-Thread-safe file operations with atomic writes.
-"""
-
-import json
 import logging
-import os
 import secrets
 import string
-import tempfile
-import time
 
 from . import config
 
 logger = logging.getLogger(__name__)
 
 
-def _read_json(path: str) -> dict:
-    """Read a JSON file, return empty dict if not found or invalid."""
-    try:
-        with open(path, "r") as f:
-            return json.load(f)
-    except (FileNotFoundError, json.JSONDecodeError):
-        return {}
+class PairingThrottled(Exception):
+    pass
 
 
-def _write_json(path: str, data: dict) -> None:
-    """Atomically write JSON data to file."""
-    dir_path = os.path.dirname(path)
-    os.makedirs(dir_path, exist_ok=True)
-
-    fd, tmp_path = tempfile.mkstemp(dir=dir_path, suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w") as f:
-            json.dump(data, f, indent=2)
-        os.chmod(tmp_path, 0o660)  # group-readable for data-ops (webapp)
-        os.replace(tmp_path, path)
-    except Exception:
-        os.unlink(tmp_path)
-        raise
+class ChatLinkedElsewhere(Exception):
+    pass
 
 
-# --- Telegram Users ---
+def username_to_email(username: str, domain_suffix: str) -> str:
+    if domain_suffix and "@" not in username:
+        return f"{username}@{domain_suffix}"
+    return username
 
 
-def get_chat_id(username: str) -> int | None:
-    """Get Telegram chat_id for a linked username."""
-    users = _read_json(config.TELEGRAM_USERS_FILE)
-    entry = users.get(username)
-    if entry:
-        return entry.get("chat_id")
-    return None
+def email_to_username(email: str, domain_suffix: str) -> str:
+    if domain_suffix:
+        local, sep, domain = email.rpartition("@")
+        if sep and domain.lower() == domain_suffix.lower():
+            return local.lower()
+    return email
 
 
-def get_username_by_chat_id(chat_id: int) -> str | None:
-    """Reverse lookup: get username for a Telegram chat_id."""
-    users = _read_json(config.TELEGRAM_USERS_FILE)
-    for username, entry in users.items():
-        if entry.get("chat_id") == chat_id:
-            return username
-    return None
+def _active_user(user: dict | None) -> dict | None:
+    if not user or user.get("active") is False:
+        return None
+    return user
 
 
-def link_user(username: str, chat_id: int) -> None:
-    """Link a username to a Telegram chat_id."""
-    users = _read_json(config.TELEGRAM_USERS_FILE)
-    users[username] = {
-        "chat_id": chat_id,
-        "linked_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-    }
-    _write_json(config.TELEGRAM_USERS_FILE, users)
-    logger.info(f"Linked user '{username}' to chat_id {chat_id}")
+def get_chat_id(username: str, domain_suffix: str) -> int | None:
+    from src.repositories import notifications_telegram_repo, users_repo
+
+    user = _active_user(users_repo().get_by_email_ci(username_to_email(username, domain_suffix)))
+    if not user:
+        return None
+    link = notifications_telegram_repo().get_link(user["id"])
+    if not link or int(link["chat_id"]) <= 0:
+        return None
+    return int(link["chat_id"])
 
 
-def unlink_user(username: str) -> bool:
-    """Unlink a username from Telegram. Returns True if was linked."""
-    users = _read_json(config.TELEGRAM_USERS_FILE)
-    if username in users:
-        del users[username]
-        _write_json(config.TELEGRAM_USERS_FILE, users)
-        logger.info(f"Unlinked user '{username}'")
-        return True
-    return False
+def get_linked_account(chat_id: int, domain_suffix: str) -> tuple[str, str] | None:
+    from src.repositories import notifications_telegram_repo, users_repo
+
+    if chat_id <= 0:
+        return None
+    link = notifications_telegram_repo().get_by_chat_id(chat_id)
+    if not link:
+        return None
+    user = _active_user(users_repo().get_by_id(link["user_id"]))
+    if not user or not user.get("email"):
+        return None
+    return user["id"], email_to_username(user["email"], domain_suffix)
 
 
-def get_user_status(username: str) -> dict | None:
-    """Get link status for a username. Returns dict with linked_at or None."""
-    users = _read_json(config.TELEGRAM_USERS_FILE)
-    return users.get(username)
-
-
-# --- Verification Codes ---
+def get_username_by_chat_id(chat_id: int, domain_suffix: str) -> str | None:
+    account = get_linked_account(chat_id, domain_suffix)
+    return account[1] if account else None
 
 
 def _generate_code() -> str:
@@ -105,48 +77,35 @@ def _generate_code() -> str:
     return "".join(secrets.choice(string.digits) for _ in range(config.CODE_LENGTH))
 
 
-def _cleanup_expired(codes: dict) -> dict:
-    """Remove expired codes."""
-    now = time.time()
-    return {code: data for code, data in codes.items() if now - data.get("created_at", 0) < config.CODE_TTL_SECONDS}
-
-
 def create_verification_code(chat_id: int) -> str:
-    """Create a new verification code for a Telegram chat_id."""
-    codes = _read_json(config.PENDING_CODES_FILE)
-    codes = _cleanup_expired(codes)
+    from src.repositories import notifications_pending_code_repo
 
-    # Remove any existing code for this chat_id
-    codes = {code: data for code, data in codes.items() if data.get("chat_id") != chat_id}
-
-    code = _generate_code()
-    # Ensure uniqueness
-    while code in codes:
+    repo = notifications_pending_code_repo()
+    for _ in range(config.CODE_ISSUE_ATTEMPTS):
         code = _generate_code()
-
-    codes[code] = {
-        "chat_id": chat_id,
-        "created_at": time.time(),
-    }
-    _write_json(config.PENDING_CODES_FILE, codes)
-    logger.info(f"Created verification code for chat_id {chat_id}")
-    return code
+        if repo.create_code(code, chat_id, config.CODE_TTL_SECONDS):
+            logger.info(f"Created verification code for chat_id {chat_id}")
+            return code
+    raise RuntimeError("could not issue a unique Telegram pairing code")
 
 
-def verify_code(code: str) -> int | None:
-    """Verify a code and return the chat_id if valid. Consumes the code."""
-    codes = _read_json(config.PENDING_CODES_FILE)
-    codes = _cleanup_expired(codes)
+def link_account(user_id: str, code: str) -> int | None:
+    from app.coordination.base import CoordinationUnavailable
+    from app.coordination.factory import coordination
+    from src.repositories import notifications_telegram_repo
 
-    data = codes.get(code)
-    if data is None:
+    coord = coordination()
+    attempts_key = f"telegram-pair:attempts:{user_id}"
+    if coord.incr(attempts_key, ttl_s=config.REDEEM_WINDOW_SECONDS) > config.MAX_REDEEM_ATTEMPTS:
+        raise PairingThrottled(user_id)
+    status, chat_id = notifications_telegram_repo().link_with_code(user_id, code, config.CODE_TTL_SECONDS)
+    if status == "taken":
+        raise ChatLinkedElsewhere(user_id)
+    if status != "linked":
         return None
-
-    chat_id = data["chat_id"]
-
-    # Consume the code
-    del codes[code]
-    _write_json(config.PENDING_CODES_FILE, codes)
-
-    logger.info(f"Verified code for chat_id {chat_id}")
+    try:
+        coord.kv_delete(attempts_key)
+    except CoordinationUnavailable:
+        logger.warning("Could not clear the Telegram pairing attempt counter after a successful link")
+    logger.info(f"Linked chat_id {chat_id}")
     return chat_id

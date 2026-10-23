@@ -29,7 +29,6 @@ export interface StateViewProps {
   message?: ReactNode
   action?: ReactNode
   asRow?: { colSpan: number }
-  /** A whole page, a whole list or an empty detail pane: the roomy layout with an icon and a title. */
   size?: 'page' | 'inline'
   title?: string
   icon?: ReactNode

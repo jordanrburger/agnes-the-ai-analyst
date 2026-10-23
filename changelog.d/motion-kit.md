@@ -1,3 +1,0 @@
-### Internal
-
-- **Motion kit for the new look.** `web/src/patterns/motion` adds `AiBeam` (Agnes is working on this, one per screen), `Iridescence` (a liquid surface behind a landing hero that stirs under the cursor, tinted by the instance accent), a still `ready` ring on `AiBeam` while someone writes, `ThinkingOrb` (Agnes is thinking), `VoiceGlow` (a voice is being heard) and `useAvatarLife` (an agent hops, blinks, flinches, dozes and glances at the newest message). Each effect shows only under `data-look="next"`, holds still under reduced motion, pauses in a hidden tab and loads its library on first use; `app/web/static/css/motion.css` gives Jinja pages the beam as a class. Direct imports of `thinking-orbs` and `voice-glow` outside the kit are lint errors (D54).

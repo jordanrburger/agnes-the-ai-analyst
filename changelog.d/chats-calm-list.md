@@ -1,2 +1,0 @@
-### Changed
-- **Chats reads as a conversation list.** `/chats` now groups conversations by day (Today, Yesterday, earlier this week and month, then by month), and each row shows the agent's mark, the title, a plain-text preview of the newest message and when it was last active, with pinned and shared marked by quiet icons. Selection checkboxes appear on hover, keyboard focus or once anything is selected. The previous table stays available under Display → Table and is remembered in this browser. `GET /api/chat/overview` rows carry a new `last_message_preview` field.

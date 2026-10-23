@@ -473,10 +473,6 @@ def _latest_turn_result(manager, chat_id: str, expected_turn_id: str | None = No
         None,
     )
     if interrupted is not None:
-        failed_kind = interrupted.get("error_kind")
-        if failed_kind:
-            message = interrupted.get("error_message") or failed_kind
-            return {"answer": None, "error": {"kind": str(failed_kind), "message": str(message)}}
         reason = str(interrupted.get("reason") or "interrupted")
         return {"answer": None, "error": {"kind": "interrupted", "message": reason}}
     content = getattr(message, "content", None)

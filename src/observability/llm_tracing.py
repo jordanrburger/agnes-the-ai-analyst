@@ -271,6 +271,7 @@ def trace_generation(
             # allowlist) — a builder generation can carry content while a
             # chat one stays silent under the same base mode.
             workload=context.workload,
+            session_id=context.session_id,
         )
         if record is not None:
             record_call(record)

@@ -341,7 +341,7 @@ def test_m2_plugin_browser_fallback_matches_hreffor(monkeypatch):
     assert with_marketplace == "/marketplace/curated/curated-mp/billing-helper"
 
     without_marketplace = ks._result_web_path({"type": "plugin", "name": "billing-helper"})
-    assert without_marketplace == "/plugins?view=plugins"
+    assert without_marketplace == "/library?section=plugin"
 
 
 def test_m5_open_less_native_fallback_prints_nothing(monkeypatch):

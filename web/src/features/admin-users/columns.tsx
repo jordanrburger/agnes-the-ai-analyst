@@ -71,7 +71,11 @@ function DataAccess({ user }: { user: AdminUser }) {
 }
 
 function LastPull({ user, now }: { user: AdminUser; now: number }) {
-  if (!user.last_pull_at) return <span className="tw:text-muted-foreground">Never</span>
+  if (!user.last_pull_at) {
+    if (user.active !== false && (user.data_package_count ?? 0) > 0)
+      return <StatusMark tone="needs-you" label="Never pulled" />
+    return <span className="tw:text-muted-foreground">Never</span>
+  }
   const age = ageInDays(user.last_pull_at, now)
   const stale = user.active !== false && age !== null && age > STALE_PULL_DAYS
   return (

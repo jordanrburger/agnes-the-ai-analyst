@@ -3853,7 +3853,7 @@ async def get_data_app_readiness(slug: str, request: Request, response: Response
     from app.api.data_apps_proxy import _resolve_proxy_caller
 
     _feature_gate()
-    user, via_preview = await run_in_threadpool(_resolve_proxy_caller, request, slug, None)
+    user, via_preview, _lineage = await run_in_threadpool(_resolve_proxy_caller, request, slug, None)
     if user is None:
         raise HTTPException(status_code=401, detail=MISSING_AUTH_HEADER_DETAIL)
     row = _get_row_or_404(slug)

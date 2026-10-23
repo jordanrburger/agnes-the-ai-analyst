@@ -1286,14 +1286,7 @@
 
   async function load() {
     try {
-      const pending = api("/api/chat/sessions?collapse=1");
-      const seen = { at: 0, promise: pending };
-      window.agnesSessionsSeen = seen;
-      const sessions = await pending.catch((err) => {
-        if (window.agnesSessionsSeen === seen) window.agnesSessionsSeen = null;
-        throw err;
-      });
-      seen.at = Date.now();
+      const sessions = await api("/api/chat/sessions");
       // A retry that succeeds must clear a failed state left over from an
       // earlier attempt — otherwise a transient blip stays on screen forever.
       if (failedEl) failedEl.hidden = true;

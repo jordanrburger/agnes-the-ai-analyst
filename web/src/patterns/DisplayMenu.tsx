@@ -58,7 +58,6 @@ export interface DisplayMenuProps {
   onReset?: () => void
   /** Icon-only trigger; on by default at phone width. */
   compact?: boolean
-  /** Keeps the trigger in its slot on a view it does not apply to. */
   disabled?: boolean
 }
 

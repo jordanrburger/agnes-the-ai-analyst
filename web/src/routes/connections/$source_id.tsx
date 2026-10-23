@@ -15,7 +15,7 @@ import {
 import type { SourceDetail } from '../../features/connection-detail/types'
 import { mcpHeaderMedia } from '../../features/mcp-sources/McpIcon'
 
-const FALLBACK_BACK = { href: '/plugins?view=connections', label: 'All connections' }
+const FALLBACK_BACK = { href: '/library?section=mcp_source', label: 'All connections' }
 
 export const Route = createFileRoute('/connections/$source_id')({
   component: ConnectionDetailRoute,

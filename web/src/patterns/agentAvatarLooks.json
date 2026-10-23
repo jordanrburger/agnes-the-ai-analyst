@@ -2,456 +2,326 @@
   {
     "seed": "",
     "hash": 4261097152,
-    "colour": "green",
-    "glass": "emerald",
-    "shape": "loaf"
+    "colour": "green"
   },
   {
     "seed": "\u017dlu\u0165ou\u010dk\u00fd k\u016f\u0148",
     "hash": 511225757,
-    "colour": "violet",
-    "glass": "violet",
-    "shape": "loaf"
+    "colour": "violet"
   },
   {
     "seed": "agent-0",
     "hash": 2496668530,
-    "colour": "sky",
-    "glass": "cobalt",
-    "shape": "egg"
+    "colour": "sky"
   },
   {
     "seed": "agent-1",
     "hash": 1825743899,
-    "colour": "slate",
-    "glass": "midnight",
-    "shape": "cloud"
+    "colour": "slate"
   },
   {
     "seed": "agent-2",
     "hash": 1477534113,
-    "colour": "teal",
-    "glass": "teal",
-    "shape": "loaf"
+    "colour": "teal"
   },
   {
     "seed": "agent-3",
     "hash": 3095664323,
-    "colour": "peach",
-    "glass": "pearl",
-    "shape": "bean"
+    "colour": "peach"
   },
   {
     "seed": "agent-4",
     "hash": 2445528713,
-    "colour": "teal",
-    "glass": "teal",
-    "shape": "dome"
+    "colour": "teal"
   },
   {
     "seed": "agent-5",
     "hash": 3665167124,
-    "colour": "lime",
-    "glass": "lime",
-    "shape": "pebble"
+    "colour": "lime"
   },
   {
     "seed": "agent-6",
     "hash": 1366145956,
-    "colour": "pink",
-    "glass": "rose",
-    "shape": "egg"
+    "colour": "pink"
   },
   {
     "seed": "agent-7",
     "hash": 893828488,
-    "colour": "green",
-    "glass": "emerald",
-    "shape": "cloud"
+    "colour": "green"
   },
   {
     "seed": "agent-8",
     "hash": 1083360940,
-    "colour": "pink",
-    "glass": "rose",
-    "shape": "loaf"
+    "colour": "pink"
   },
   {
     "seed": "agent-9",
     "hash": 3529611255,
-    "colour": "amber",
-    "glass": "amber",
-    "shape": "bean"
+    "colour": "amber"
   },
   {
     "seed": "agent-10",
     "hash": 417595183,
-    "colour": "amber",
-    "glass": "amber",
-    "shape": "bean"
+    "colour": "amber"
   },
   {
     "seed": "agent-11",
     "hash": 4148388946,
-    "colour": "sky",
-    "glass": "cobalt",
-    "shape": "loaf"
+    "colour": "sky"
   },
   {
     "seed": "agent-12",
     "hash": 4103771632,
-    "colour": "green",
-    "glass": "emerald",
-    "shape": "pebble"
+    "colour": "green"
   },
   {
     "seed": "agent-13",
     "hash": 366720210,
-    "colour": "sky",
-    "glass": "cobalt",
-    "shape": "dome"
+    "colour": "sky"
   },
   {
     "seed": "agent-14",
     "hash": 1524256993,
-    "colour": "teal",
-    "glass": "teal",
-    "shape": "cloud"
+    "colour": "teal"
   },
   {
     "seed": "agent-15",
     "hash": 960090928,
-    "colour": "green",
-    "glass": "emerald",
-    "shape": "egg"
+    "colour": "green"
   },
   {
     "seed": "agent-16",
     "hash": 491198828,
-    "colour": "pink",
-    "glass": "rose",
-    "shape": "bean"
+    "colour": "pink"
   },
   {
     "seed": "agent-17",
     "hash": 1986849033,
-    "colour": "teal",
-    "glass": "teal",
-    "shape": "loaf"
+    "colour": "teal"
   },
   {
     "seed": "agent-18",
     "hash": 2031233621,
-    "colour": "violet",
-    "glass": "violet",
-    "shape": "pebble"
+    "colour": "violet"
   },
   {
     "seed": "agent-19",
     "hash": 2675568814,
-    "colour": "orchid",
-    "glass": "magenta",
-    "shape": "dome"
+    "colour": "orchid"
   },
   {
     "seed": "agent-20",
     "hash": 1824447530,
-    "colour": "sky",
-    "glass": "cobalt",
-    "shape": "egg"
+    "colour": "sky"
   },
   {
     "seed": "agent-21",
     "hash": 1301392435,
-    "colour": "slate",
-    "glass": "midnight",
-    "shape": "cloud"
+    "colour": "slate"
   },
   {
     "seed": "agent-22",
     "hash": 2086212135,
-    "colour": "amber",
-    "glass": "amber",
-    "shape": "egg"
+    "colour": "amber"
   },
   {
     "seed": "agent-23",
     "hash": 6888469,
-    "colour": "violet",
-    "glass": "violet",
-    "shape": "cloud"
+    "colour": "violet"
   },
   {
     "seed": "agent-24",
     "hash": 105532638,
-    "colour": "orchid",
-    "glass": "magenta",
-    "shape": "loaf"
+    "colour": "orchid"
   },
   {
     "seed": "agent-25",
     "hash": 1255733045,
-    "colour": "lime",
-    "glass": "lime",
-    "shape": "bean"
+    "colour": "lime"
   },
   {
     "seed": "agent-26",
     "hash": 1218636140,
-    "colour": "pink",
-    "glass": "rose",
-    "shape": "dome"
+    "colour": "pink"
   },
   {
     "seed": "agent-27",
     "hash": 1294339398,
-    "colour": "orchid",
-    "glass": "magenta",
-    "shape": "pebble"
+    "colour": "orchid"
   },
   {
     "seed": "agent-28",
     "hash": 764860350,
-    "colour": "orchid",
-    "glass": "magenta",
-    "shape": "dome"
+    "colour": "orchid"
   },
   {
     "seed": "agent-29",
     "hash": 3129061029,
-    "colour": "violet",
-    "glass": "violet",
-    "shape": "pebble"
+    "colour": "violet"
   },
   {
     "seed": "agent-30",
     "hash": 2204811682,
-    "colour": "lime",
-    "glass": "lime",
-    "shape": "cloud"
+    "colour": "lime"
   },
   {
     "seed": "agent-31",
     "hash": 1190872025,
-    "colour": "teal",
-    "glass": "teal",
-    "shape": "egg"
+    "colour": "teal"
   },
   {
     "seed": "agent-32",
     "hash": 2638265749,
-    "colour": "violet",
-    "glass": "violet",
-    "shape": "pebble"
+    "colour": "violet"
   },
   {
     "seed": "agent-33",
     "hash": 2892777419,
-    "colour": "slate",
-    "glass": "midnight",
-    "shape": "dome"
+    "colour": "slate"
   },
   {
     "seed": "agent-34",
     "hash": 2793489764,
-    "colour": "peach",
-    "glass": "pearl",
-    "shape": "bean"
+    "colour": "peach"
   },
   {
     "seed": "agent-35",
     "hash": 1405184516,
-    "colour": "pink",
-    "glass": "rose",
-    "shape": "loaf"
+    "colour": "pink"
   },
   {
     "seed": "agent-36",
     "hash": 1493861582,
-    "colour": "orchid",
-    "glass": "magenta",
-    "shape": "cloud"
+    "colour": "orchid"
   },
   {
     "seed": "agent-37",
     "hash": 3106690703,
-    "colour": "amber",
-    "glass": "amber",
-    "shape": "egg"
+    "colour": "amber"
   },
   {
     "seed": "agent-38",
     "hash": 1212918651,
-    "colour": "slate",
-    "glass": "midnight",
-    "shape": "cloud"
+    "colour": "slate"
   },
   {
     "seed": "agent-39",
     "hash": 2451973928,
-    "colour": "green",
-    "glass": "emerald",
-    "shape": "egg"
+    "colour": "green"
   },
   {
     "seed": "agent-40",
     "hash": 3844197908,
-    "colour": "pink",
-    "glass": "rose",
-    "shape": "egg"
+    "colour": "pink"
   },
   {
     "seed": "agent-41",
     "hash": 2934529375,
-    "colour": "amber",
-    "glass": "amber",
-    "shape": "cloud"
+    "colour": "amber"
   },
   {
     "seed": "agent-42",
     "hash": 1415603143,
-    "colour": "amber",
-    "glass": "amber",
-    "shape": "dome"
+    "colour": "amber"
   },
   {
     "seed": "agent-43",
     "hash": 506002192,
-    "colour": "green",
-    "glass": "emerald",
-    "shape": "pebble"
+    "colour": "green"
   },
   {
     "seed": "agent-44",
     "hash": 683932783,
-    "colour": "amber",
-    "glass": "amber",
-    "shape": "loaf"
+    "colour": "amber"
   },
   {
     "seed": "agent-45",
     "hash": 3527063493,
-    "colour": "violet",
-    "glass": "violet",
-    "shape": "bean"
+    "colour": "violet"
   },
   {
     "seed": "agent-46",
     "hash": 750465260,
-    "colour": "pink",
-    "glass": "rose",
-    "shape": "egg"
+    "colour": "pink"
   },
   {
     "seed": "agent-47",
     "hash": 2093997835,
-    "colour": "slate",
-    "glass": "midnight",
-    "shape": "cloud"
+    "colour": "slate"
   },
   {
     "seed": "agent-48",
     "hash": 4030457272,
-    "colour": "green",
-    "glass": "emerald",
-    "shape": "dome"
+    "colour": "green"
   },
   {
     "seed": "agent-49",
     "hash": 692248514,
-    "colour": "sky",
-    "glass": "cobalt",
-    "shape": "pebble"
+    "colour": "sky"
   },
   {
     "seed": "agent-50",
     "hash": 1898671704,
-    "colour": "green",
-    "glass": "emerald",
-    "shape": "cloud"
+    "colour": "green"
   },
   {
     "seed": "builtin:account-brief",
     "hash": 1337003953,
-    "colour": "amber",
-    "glass": "amber",
-    "shape": "cloud"
+    "colour": "amber"
   },
   {
     "seed": "builtin:anomaly-watcher",
     "hash": 3013841430,
-    "colour": "teal",
-    "glass": "teal",
-    "shape": "pebble"
+    "colour": "teal"
   },
   {
     "seed": "builtin:board-metrics-pack",
     "hash": 1394027935,
-    "colour": "violet",
-    "glass": "violet",
-    "shape": "cloud"
+    "colour": "violet"
   },
   {
     "seed": "builtin:churn-early-warning",
     "hash": 2338117521,
-    "colour": "peach",
-    "glass": "pearl",
-    "shape": "dome"
+    "colour": "peach"
   },
   {
     "seed": "builtin:cohort-retention",
     "hash": 3105385460,
-    "colour": "green",
-    "glass": "emerald",
-    "shape": "pebble"
+    "colour": "green"
   },
   {
     "seed": "builtin:data-freshness-monitor",
     "hash": 2711552773,
-    "colour": "slate",
-    "glass": "midnight",
-    "shape": "dome"
+    "colour": "slate"
   },
   {
     "seed": "builtin:metric-explainer",
     "hash": 285565559,
-    "colour": "pink",
-    "glass": "rose",
-    "shape": "loaf"
+    "colour": "pink"
   },
   {
     "seed": "builtin:month-end-close-check",
     "hash": 1937160247,
-    "colour": "lime",
-    "glass": "lime",
-    "shape": "cloud"
+    "colour": "lime"
   },
   {
     "seed": "builtin:pipeline-hygiene-review",
     "hash": 3836661703,
-    "colour": "sky",
-    "glass": "cobalt",
-    "shape": "dome"
+    "colour": "sky"
   },
   {
     "seed": "builtin:sql-helper",
     "hash": 3536046951,
-    "colour": "orchid",
-    "glass": "magenta",
-    "shape": "loaf"
+    "colour": "orchid"
   },
   {
     "seed": "builtin:support-ticket-triage",
     "hash": 2773801639,
-    "colour": "amber",
-    "glass": "amber",
-    "shape": "egg"
+    "colour": "amber"
   },
   {
     "seed": "builtin:weekly-kpi-digest",
     "hash": 2721522061,
-    "colour": "teal",
-    "glass": "teal",
-    "shape": "dome"
+    "colour": "teal"
   }
 ]

@@ -80,6 +80,7 @@ def mention_hint(mention_id: str) -> dict[str, Any] | None:
 def run_mention_delivery(payload: dict) -> None:
     from app.auth._common import smtp_configured
     from app.notifications import publish_notification, record_in_inbox
+    from app.worker.kinds_artifact_replies import mention_email_wanted
     from src.artifacts import share_notify
     from src.personal_agent.notices import mention_owned
     from src.repositories import artifact_comments_repo, users_repo
@@ -105,7 +106,12 @@ def run_mention_delivery(payload: dict) -> None:
     if not agent_owned:
         record_in_inbox(recipient_id, hint)
 
-    if mention.get("email_sent_at") is None and smtp_configured() and (recipient or {}).get("email"):
+    if (
+        mention.get("email_sent_at") is None
+        and smtp_configured()
+        and (recipient or {}).get("email")
+        and mention_email_wanted(recipient_id)
+    ):
         subject, text, body = _email(prepared["sender"], prepared["title"], prepared["short"], prepared["link"])
         if not share_notify.send_user_email(recipient, subject, text, body):
             raise RuntimeError(f"artifact-mention-deliver: email to {recipient_id} failed")

@@ -1017,9 +1017,8 @@ describe('What the panel says', () => {
       '/agents?open=a2',
     )
     const heading = await screen.findByRole('heading', { level: 1, name: 'Pipeline digest' })
-    const panel = heading.closest<HTMLElement>('.agent-detail')!
-    expect(await within(panel).findByText('Flags unreconciled ledger lines')).toBeInTheDocument()
-    expect(panel).not.toHaveTextContent('Check the ledger.')
+    expect(await screen.findByText('Flags unreconciled ledger lines')).toBeInTheDocument()
+    expect(heading.closest('.agent-detail')).not.toHaveTextContent('Check the ledger.')
     expect(screen.queryByRole('heading', { name: 'About' })).toBeNull()
     expect(asked).toEqual([])
   })

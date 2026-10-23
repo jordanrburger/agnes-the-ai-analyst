@@ -10,21 +10,13 @@ const SRC = join(__dirname, '..')
 const PATTERNS = __dirname
 
 const STATUS_GLYPHS = new Set([
-  'TriangleAlert',
-  'OctagonAlert',
-  'CircleAlert',
-  'MessageCircleQuestion',
-  'LoaderCircle',
-  'CircleStop',
-  'CircleCheck',
-  'AlertTriangle',
-  'AlertOctagon',
-  'AlertCircle',
-  'CheckCircle',
-  'CheckCircle2',
-  'CircleCheckBig',
-  'StopCircle',
-  'Loader2',
+  'TriangleAlertIcon',
+  'OctagonAlertIcon',
+  'CircleAlertIcon',
+  'MessageCircleQuestionIcon',
+  'LoaderCircleIcon',
+  'CircleStopIcon',
+  'CircleCheckIcon',
 ])
 
 function sourceFiles(dir: string): string[] {
@@ -46,7 +38,7 @@ export function statusGlyphImports(source: string): string[] {
     if (!named || !ts.isNamedImports(named)) return
     for (const el of named.elements) {
       const name = (el.propertyName ?? el.name).text
-      if (STATUS_GLYPHS.has(name.replace(/Icon$/, ''))) found.push(name)
+      if (STATUS_GLYPHS.has(name)) found.push(name)
     }
   })
   return found
@@ -64,11 +56,6 @@ describe('one-meaning-one-word-one-mark: status glyph guard', () => {
     expect(
       statusGlyphImports(`import { TriangleAlertIcon, XIcon } from '@keboola/design/icons'`),
     ).toEqual(['TriangleAlertIcon'])
-    expect(
-      statusGlyphImports(
-        `import { CircleCheck, AlertTriangle, Loader2Icon, CircleX } from '@keboola/design/icons'`,
-      ),
-    ).toEqual(['CircleCheck', 'AlertTriangle', 'Loader2Icon'])
     expect(statusGlyphImports(`import { XIcon } from '@keboola/design/icons'`)).toEqual([])
     expect(statusGlyphImports(`import { TriangleAlertIcon } from 'lucide-react'`)).toEqual([])
   })

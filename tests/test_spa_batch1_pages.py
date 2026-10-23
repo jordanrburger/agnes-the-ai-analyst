@@ -50,8 +50,8 @@ def test_store_moderation_off_sends_the_shell_home(seeded_app, monkeypatch):
 
     monkeypatch.setitem(spa.GUARDS, "store_moderation", lambda: False)
     resp = seeded_app["client"].get("/admin/store", headers=_auth(seeded_app["admin_token"]), follow_redirects=False)
-    assert resp.status_code == 404
-    assert '"feature_off"' in resp.text
+    assert resp.status_code == 302
+    assert resp.headers["location"] == "/"
 
 
 def test_issue_reports_unavailable_sends_the_shell_home(seeded_app, monkeypatch):
@@ -60,8 +60,8 @@ def test_issue_reports_unavailable_sends_the_shell_home(seeded_app, monkeypatch)
     monkeypatch.setitem(spa.GUARDS, "issue_reports", lambda: False)
     for path, token_key in (("/admin/issues", "admin_token"), ("/me/issues", "analyst_token")):
         resp = seeded_app["client"].get(path, headers=_auth(seeded_app[token_key]), follow_redirects=False)
-        assert resp.status_code == 404, path
-        assert '"feature_off"' in resp.text, path
+        assert resp.status_code == 302, path
+        assert resp.headers["location"] == "/", path
 
 
 def test_agent_profiles_off_sends_the_schedules_shell_home(seeded_app, monkeypatch):
@@ -71,5 +71,5 @@ def test_agent_profiles_off_sends_the_schedules_shell_home(seeded_app, monkeypat
     resp = seeded_app["client"].get(
         "/agents/schedules", headers=_auth(seeded_app["analyst_token"]), follow_redirects=False
     )
-    assert resp.status_code == 404
-    assert '"feature_off"' in resp.text
+    assert resp.status_code == 302
+    assert resp.headers["location"] == "/"

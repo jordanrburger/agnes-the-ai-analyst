@@ -81,8 +81,8 @@ REDIRECTED_UNDER_RAIL = {
     # stop the pages being orphans after the rail retired their nav entries. The
     # rows are gone now, and the fold is what makes their absence correct rather
     # than a stranded surface.
-    "/catalog": "/library?view=data",
-    "/marketplace": "/plugins",
+    "/catalog": "/library?scope=available",
+    "/marketplace": "/library?scope=available",
 }
 
 _ROUTE_RE = re.compile(r'@router\.get\("(/[^"{}]*)"[^)]*response_class=HTMLResponse')

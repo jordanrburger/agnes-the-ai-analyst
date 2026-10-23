@@ -445,8 +445,15 @@ function AdminTablesRoute() {
       onDismiss: dismissNudge,
       dismissLabel: 'Not now',
     })
+  notices.push({
+    id: 'sharing-per-package',
+    tone: 'neutral',
+    title: 'Sharing is managed per data package',
+    detail:
+      'A table reaches people through the packages that carry it, so grants are set on the package, never on a row here.',
+  })
   const ordered = byUrgency(notices)
-  const notice = ordered.length > 0 ? <Note items={ordered} /> : null
+  const notice = <Note items={ordered} />
 
   const rowMenu = (t: TableRow) => [
     { label: 'Edit table…', href: editHref(t.id) },

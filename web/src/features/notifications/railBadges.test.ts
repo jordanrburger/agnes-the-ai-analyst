@@ -77,19 +77,6 @@ describe('rail badges', () => {
     expect(badge('nav-notifications')?.className).toBe('rail-i-attn')
   })
 
-  it('the refreshed count adds the agents that need you, like Home and the Inbox list', () => {
-    rail()
-    syncRailBadge({ ...counts(5, 0, 0), agents_need_you: 2 })
-    expect(badge('nav-notifications')?.textContent).toBe('7')
-    expect(bell()?.getAttribute('aria-label')).toBe('Inbox — 7 need you')
-  })
-
-  it('the refreshed count adds the admin checks that need an admin, like Home', () => {
-    rail()
-    syncRailBadge({ ...counts(5, 0, 0), agents_need_you: 2, admin_signals: 3 })
-    expect(badge('nav-notifications')?.textContent).toBe('10')
-  })
-
   it('unread updates show a dot, not a number', () => {
     rail()
     syncRailBadge(counts(0, 0, 3))

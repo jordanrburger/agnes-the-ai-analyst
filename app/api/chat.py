@@ -120,6 +120,7 @@ from app.cursor import (
 )
 from app.resource_types import ResourceType
 from app.services.chats_list import ChatsList, build_chats_list
+from app.web.look import look_next
 from src.audit_helpers import log_safe
 from src.chat_cost import build_payload as build_chat_cost_payload
 from src.chat_cost import window_since
@@ -1464,7 +1465,7 @@ async def get_chats_overview(
     page's filters offer.
     """
     _reject_restricted_principal(user, "list conversations")
-    return await asyncio.to_thread(build_chats_list, request.app, user)
+    return await asyncio.to_thread(build_chats_list, request.app, user, look_next(request))
 
 
 @router.get(
@@ -1582,7 +1583,7 @@ def list_sessions(
             ),
             user,
         )
-        heads = read_heads(repo, sessions)
+        heads = read_heads(repo, sessions) if look_next(request) else None
         sessions = curate_history(
             sessions,
             heads,

@@ -233,6 +233,15 @@ def _caller_may_search_conversations() -> bool:
     return user_memory.caller_may_search_conversations(f"Bearer {access.token}")
 
 
+def _caller_may_read_repository() -> bool:
+    access = get_access_token()
+    if access is None or not access.token:
+        return False
+    from app.api.knowledge_repository import caller_may_read_repository
+
+    return caller_may_read_repository(access.token)
+
+
 def _caller_in_artifact_chat() -> bool:
     access = get_access_token()
     if access is None or not access.token:
@@ -265,23 +274,7 @@ class _PublicClientRevocationRequest(RevocationRequest):
 
 
 class _PublicClientRevocationHandler(RevocationHandler):
-    """The SDK's RevocationHandler with the lenient request model above.
-
-    ``handle`` mirrors the SDK implementation except for the model swap —
-    client *authentication* is already auth-method-aware
-    (``ClientAuthenticator.authenticate_request`` skips the secret check for
-    public clients), so only the post-auth form validation needed fixing.
-    Confidential clients are unaffected: a stored secret is still enforced by
-    the authenticator before the form is ever validated.
-
-    Maintenance: the ``mcp>=1.28.1`` floor in pyproject.toml is load-bearing
-    here — older SDK lines have no ``authenticate_request`` (only
-    ``authenticate(client_id, client_secret)``, with form validation running
-    *before* client auth). On an SDK bump, re-diff this method against the
-    SDK's ``RevocationHandler.handle`` (kept 1:1 minus the model) so semantics
-    the SDK adds are not silently dropped, and delete the whole patch once
-    upstream makes ``client_secret`` truly optional.
-    """
+    provider: AgnesMCPOAuthProvider
 
     async def handle(self, request: Request) -> Response:
         from collections.abc import Awaitable, Callable
@@ -318,7 +311,7 @@ class _PublicClientRevocationHandler(RevocationHandler):
             )
 
         loaders: list[Callable[[str], Awaitable[AccessToken | RefreshToken | None]]] = [
-            self.provider.load_access_token,
+            self.provider.load_access_token_for_revocation,
             partial(self.provider.load_refresh_token, client),
         ]
         if revocation_request.token_type_hint == "refresh_token":
@@ -762,6 +755,7 @@ def _register_dynamic_tools(mcp: MCPServer) -> None:
             passthrough_caller_fn=_current_passthrough_caller,
             caller_graph_disabled_fn=_caller_graph_disabled,
             caller_may_search_fn=_caller_may_search_conversations,
+            caller_may_read_repository_fn=_caller_may_read_repository,
         )
     except Exception:
         logger.exception("Streamable MCP: passthrough tool serving install failed")

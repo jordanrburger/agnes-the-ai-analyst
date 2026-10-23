@@ -1,21 +1,22 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { MessageSquare } from '@keboola/design/icons'
-import { AuthorTrust, IconFlag, TagChip, TrustBadge } from './ResourceMarks'
+import { AuthorTrust, IconFlag, StatusLabel, TagChip, TrustBadge } from './ResourceMarks'
 
 const meta = {
   title: 'Patterns/ResourceMarks',
-  component: TagChip,
-  args: { children: 'finance' },
-} satisfies Meta<typeof TagChip>
+  component: StatusLabel,
+  args: { status: 'success', label: 'Final' },
+} satisfies Meta<typeof StatusLabel>
 
 export default meta
 type Story = StoryObj<typeof meta>
 
-export const Tag: Story = {}
+export const Status: Story = {}
 
 export const Vocabulary: Story = {
   render: () => (
     <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 16 }}>
+      <StatusLabel status="neutral" label="Draft" size="large" />
       <TagChip>finance</TagChip>
       <TagChip active>q4</TagChip>
       <IconFlag tooltip="2 open comments">

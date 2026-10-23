@@ -20,6 +20,7 @@ export const STATUS_LABELS: Record<string, string> = {
   verified: 'Waiting',
   applied: 'Applied',
   rejected: 'Rejected',
+  merged: 'Merged',
 }
 
 export const ACTION_LABELS: Record<string, string> = {
@@ -83,7 +84,7 @@ export function statusTone(status: string): StatusTone {
 
 export function statusColor(status: string): BadgeColor {
   if (status === 'applied') return 'green-inverse'
-  if (status === 'rejected') return 'gray-inverse'
+  if (status === 'rejected' || status === 'merged') return 'gray-inverse'
   return 'orange-inverse'
 }
 
@@ -288,7 +289,11 @@ export function nextStep(
 }
 
 export type DecisionWarningCode =
-  'check_failed' | 'check_incomplete' | 'check_pending' | 'directive' | 'admins_only'
+  | 'check_failed'
+  | 'check_incomplete'
+  | 'check_pending'
+  | 'directive'
+  | 'admins_only'
 
 export interface DecisionWarning {
   code: DecisionWarningCode

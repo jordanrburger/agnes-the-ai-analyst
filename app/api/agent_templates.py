@@ -5,10 +5,9 @@ from typing import Any, Literal
 
 import duckdb
 from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException, Request
-from pydantic import BaseModel, Field, model_serializer
+from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from app.agent_looks import AgentAvatarLook, avatars_enabled, builtin_looks, keyword_look
 from app.agent_templates import BUILTIN_PREFIX, list_builtins, load_builtin, template_fields
 from app.auth.access import granted_store_entity_ids, is_user_admin, require_agent_profiles_enabled
 from app.auth.dependencies import _get_db, require_session_or_user_pat, require_session_token
@@ -51,17 +50,6 @@ class AgentTemplateItem(BaseModel):
     source_agent_id: str | None = None
     source_agent_name: str | None = None
     pending_review: bool = False
-    avatar: AgentAvatarLook | None = Field(
-        default=None,
-        description="The glass-bot look an agent made from this template starts with. Present only while the avatar switch is on.",
-    )
-
-    @model_serializer(mode="wrap")
-    def _omit_unset_avatar(self, handler):
-        data = handler(self)
-        if self.avatar is None:
-            data.pop("avatar", None)
-        return data
 
 
 class AgentTemplateSection(BaseModel):
@@ -210,21 +198,7 @@ def template_item(
     doc: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     doc = doc if doc is not None else template_doc(entity["id"])
-    avatar = (
-        {
-            "avatar": keyword_look(
-                entity["id"],
-                name=entity.get("title") or entity["name"],
-                role=doc.get("role"),
-                description=entity.get("description"),
-                instructions=doc.get("instructions"),
-            )
-        }
-        if avatars_enabled()
-        else {}
-    )
     return {
-        **avatar,
         "id": entity["id"],
         "name": entity.get("title") or entity["name"],
         "description": entity.get("description") or None,
@@ -248,20 +222,9 @@ def own_template_item(entity: dict[str, Any], shares: ShareView, owner_names: di
     }
 
 
-def _builtin_avatar(builtin_id: str, b: dict[str, Any]) -> dict[str, Any]:
-    if not avatars_enabled():
-        return {}
-    look = builtin_looks().get(builtin_id) or keyword_look(
-        builtin_id, name=b.get("title") or b["slug"], description=b.get("description"), role=b.get("role")
-    )
-    return {"avatar": look}
-
-
 def builtin_item(b: dict[str, Any]) -> dict[str, Any]:
-    builtin_id = f"{BUILTIN_PREFIX}{b['slug']}"
     return {
-        **_builtin_avatar(builtin_id, b),
-        "id": builtin_id,
+        "id": f"{BUILTIN_PREFIX}{b['slug']}",
         "name": b["title"] or b["slug"],
         "description": b["description"] or None,
         "owner_name": None,

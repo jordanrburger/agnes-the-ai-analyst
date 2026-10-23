@@ -142,8 +142,8 @@ def test_admin_dashboard_signals_do_not_point_at_the_hidden_hub(seeded_app):
 def test_page_redirects_home_by_default(seeded_app, label):
     _, page = SURFACES[label]
     resp = seeded_app["client"].get(page, headers=_auth(seeded_app["admin_token"]), follow_redirects=False)
-    assert resp.status_code == 404, page
-    assert "isn’t turned on here" in resp.text or '"feature_off"' in resp.text, page
+    assert resp.status_code in (302, 307), page
+    assert resp.headers.get("location") == "/", page
 
 
 @pytest.mark.parametrize("label", sorted(SURFACES))
@@ -158,5 +158,5 @@ def test_news_reader_redirects_too(seeded_app):
     """Not just the admin editor: /news is the reader half of the same
     surface, and its content source is the editor."""
     resp = seeded_app["client"].get("/news", headers=_auth(seeded_app["analyst_token"]), follow_redirects=False)
-    assert resp.status_code == 404
-    assert '"feature_off"' in resp.text
+    assert resp.status_code in (302, 307)
+    assert resp.headers.get("location") == "/"
