@@ -223,7 +223,6 @@ def _wait_for_server(
     timeout_s: float = 120.0,
     proc: subprocess.Popen | None = None,
 ) -> None:
-    """Poll /api/health until the server answers 200, its process exits, or timeout."""
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
         if proc is not None and proc.poll() is not None:
