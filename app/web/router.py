@@ -10534,11 +10534,19 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
     ):
         web_editor_state = "final" if pub.get("status") == "final" else "edit"
 
+    from app.web.spa import _personal_agent_available
+
+    try:
+        personal_agent_available = bool(_personal_agent_available(request, user))
+    except Exception:
+        personal_agent_available = False
+
     return templates.TemplateResponse(
         request,
         "artifact_detail.html",
         {
             **_chrome_ctx(request, user),
+            "personal_agent_available": personal_agent_available,
             "web_editor_state": web_editor_state,
             "list_href": _artifact_list_return(request.query_params.get("return")),
             "my_tags": my_tags,

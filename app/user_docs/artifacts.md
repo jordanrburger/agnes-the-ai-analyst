@@ -809,9 +809,21 @@ watch the eye sits on a filled background; select it again to stop.
 A channel that posts to a URL of yours can send one extra request header with
 every delivery, for a receiver that wants an API key (`Authorization` or an
 `X-…` header). The watches page shows the header's name, never its value. You
-set or remove it with the command line (`agnes artifact channel add` and
-`agnes artifact channel update`, with `--header-stdin` so the value stays out
-of your shell history) or by asking your agent.
+set it in the dialog or on the watches page by filling **Auth header name** and
+**Auth header value** when you choose a URL; leave both empty for no header. To
+replace or remove it later, use the command line (`agnes artifact channel add`
+and `agnes artifact channel update`, with `--header-stdin` so the value stays
+out of your shell history) or ask your agent.
+
+On your own artifact's page, the **Webhooks** section sends a signed notice to a
+URL of yours when a version is published, someone comments or reads, or the
+artifact is about to expire. Enter the receiver URL, pick the events and select
+**Add webhook**; **Send test** tries the URL first. When the personal artifact
+agent is on, the form is for URLs only, because that agent already follows your
+own artifacts; webhooks that point to your agent from before stay listed and can
+be removed. A receiver that needs its own key takes the same optional **Auth
+header** (name and value) as a channel: it is stored encrypted and never shown
+again, and the table lists only its name. The value is sent with the test too.
 
 ### An artifact's details page
 

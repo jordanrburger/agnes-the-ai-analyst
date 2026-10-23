@@ -29,6 +29,20 @@ export const WATCH_CHANNEL_KEYS = {
 
 export const NEW_CHANNEL = '__new'
 
+export const AUTH_HEADER_HELP =
+  'For receivers that need their own key, e.g. Authorization: Bearer … Stored encrypted, never shown again.'
+
+export function authHeaderFrom(
+  name: string,
+  value: string,
+): { name: string; value: string } | null {
+  const n = name.trim()
+  const v = value.trim()
+  if (!n && !v) return null
+  if (!n || !v) throw new Error('Fill in both the header name and its value, or leave both empty.')
+  return { name: n, value: v }
+}
+
 export const DEFAULT_INSTRUCTION =
   'When an artifact I watch changes, read the change, tell me in two sentences what changed and whether it affects me.'
 
