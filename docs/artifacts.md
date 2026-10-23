@@ -2765,6 +2765,35 @@ failure) and a live `publish_notification` hint, then stamps `delivered_at`. A
 failed email raises and the job retries (5 attempts, 60 s apart); a settled
 row is never sent again. No Slack or Telegram.
 
+**Reply emails** (switch `artifact_comment_emails`, off by default). A reply
+emails, at once, everyone who started the thread or replied in it before,
+except the person replying and anyone the reply mentions (they get the mention
+email, so one email each). The recipients are taken from the thread as it was
+when the reply was written; one `artifact-reply-deliver` job is enqueued per
+recipient after the reply commits (idempotency key
+`artifact-reply:<reply_id>:<user_id>`, 5 attempts, 60 s apart). The job sends
+nothing when the switch is off, SMTP is unconfigured, the reply, thread or
+artifact is gone, the artifact is trashed, the thread is dismissed, the
+recipient chose `mentions` or `none`, or `user_can_read_thread` no longer holds;
+a failed email raises and the job retries. Delivery is at least once: a worker
+that dies after the relay accepted the email sends it again, and a reply whose
+enqueue fails three times sends no reply email. The email carries the sender,
+the artifact title, a 160-character excerpt and the reply's deep link; no Slack,
+Telegram or in-app notice. An artifact owner who never took part in the thread
+is not emailed. Neither is a participant who reads only through a public link
+without access of their own: the email carries the current link, and a
+rotated link or a password must keep cutting such readers off.
+
+**Comment email preference.** Each person chooses `all` (the default),
+`mentions` or `none` on their Notifications settings
+(`GET`/`PUT /api/me/preferences/artifact-comment-emails`, stored in
+`user_preferences.artifact_comment_emails`, migration `0381_user_comment_emails`). `none` also stops
+the mention email; the mention's in-app notice is unchanged. The choice is read
+when each email is sent. With the switch off the route answers
+`409 artifact_comment_emails_disabled`, the profile hides the choice and mention
+emails go out as before. Postgres only: on a DuckDB app-state instance the
+switch has no effect.
+
 **Deep links.** `url` on a thread is `<reader>/p/<share>/review#rv-thread-<id>`;
 on a reply it is `#rv-reply-<id>`, which expands the thread and highlights the
 reply. Both open the head's review page. Every thread and reply has **Copy
@@ -3121,6 +3150,110 @@ says which case applies ("Slides by the author" with the slide count, or
 using the same rule server-side (`src/artifacts/slides.py`). **Links to share**
 carries the `#present` link, which enters presentation mode whatever the
 setting is.
+
+### Slides from Markdown
+
+A Markdown document opts in to slides with namespaced front matter:
+
+```
+---
+agnes:
+  mode: slides
+---
+```
+
+The front matter is parsed as YAML (`agnes.mode == "slides"`, block or flow style; a `mode` key elsewhere does not count). The builder (`src/artifacts/builder.py`) then splits the Markdown parser's
+token stream at thematic breaks at the top level of the document and wraps
+each part in `<section class="slide">`, so rule 1 above applies and the first
+version sets `presentation` to `start`. A `---` inside a fenced block, raw
+HTML, a quote or a list is content, not a page break; front matter keys other
+than `agnes` are kept; empty parts are dropped. A one-page deck renders as a
+single section and is not auto-started (rule 1 needs two). Without the key,
+the output is unchanged. The key is honoured only while the `artifact_web_editor`
+switch is on, on every surface that builds Markdown (REST, MCP, CLI, chat
+publish, the editor's preview). The web editor moves `presentation` itself only
+when a publish changes the document between Document and Slides.
+
+### Image width in Markdown
+
+An image can carry a width as a percentage of the text column, written directly
+after it: `![alt](data:image/png;base64,...){width=50%}` (Pandoc attribute
+style). Only `width` with a whole percent from 10 to 100 is honoured; any other
+`{...}`, a `{width=...}` that does not follow an image, and every other
+attribute stay plain text. The builder (`src/artifacts/builder.py`, the
+`image_width` core rule) turns a valid one into `style="width:NN%"` on the
+`<img>` and nothing else, so the reader page, the editor preview and the
+published page render the same size. The web editor writes it when a person
+drags the corner handle of an image; the percentage keeps the proportions on a
+narrow screen.
+
+## Working copies (web editor)
+
+Behind the `artifact_web_editor` switch (#5334), a person writes a Markdown
+artifact in the browser. The text lives in a **working copy**: a private draft
+in `artifact_working_copies` that only its owner can read, with a `revision`
+counter, an optional `artifact_id` (empty for a new document that has not been
+published) and the `base_version` it was taken from. Nothing about a working
+copy is visible to anyone else, is searched, shared, or counted until it is
+published.
+
+- **Autosave** (`PUT /api/artifacts/working-copies/{id}`) is one atomic
+  `UPDATE ... WHERE revision = :expected RETURNING`: of two writers with the
+  same expected revision exactly one wins and the other gets `409
+  stale_revision` with the current revision. The Markdown is capped at
+  `min(artifacts.limits.max_working_copy_bytes, artifacts.limits.max_html_bytes)`
+  UTF-8 bytes (`413 too_large`); the built HTML is capped again by the publish.
+  The body is refused with `413` before it is parsed once it is over
+  `3 * that cap + 64 KiB` (`ArtifactsBodyLimitMiddleware`, path prefix
+  `/api/artifacts/working-copies`). A person holds at most
+  `artifacts.limits.max_working_copies_per_user` copies (`409
+  working_copy_limit` on create). Ownership and access checks read the row
+  without its Markdown, and the `PUT` answer omits the text (the client holds it);
+  only `GET /{id}` returns it.
+- **Open an artifact** (`POST` with `artifact_id`): needs Editor level, a
+  head that is Markdown-source, and an artifact that is neither Final (`409
+  finalized`) nor trashed. The text is the stored `source.md` of the head; for
+  a pinned head it is the newest live version and the response says `pinned`.
+  One working copy per (artifact, person).
+- **Publish** (`POST .../publish {revision}`) goes through
+  `ArtifactsService.create` (new document) or `submit_version` with
+  `require_head` (existing artifact), so `_write_version` stays the only
+  writer of versions. The version row carries `publish_token =
+  "wc:<working copy id>:<revision>"` in the same transaction that reserves it
+  (unique per artifact, indexed for the first-publish lookup). A retry looks the
+  token up first and returns the version already made, then repairs the working
+  copy's receipt (`artifact_id`, `base_version`, `published_revision`,
+  `published_version`); a reserved version with the token answers `409
+  publish_in_progress`. A session advisory lock per working copy serialises
+  concurrent publishes of the same copy. The receipt never touches `markdown` or
+  `revision`, so a later autosave is not overwritten. A newer version than the
+  working copy's base answers `409 base_not_head` and the working copy is
+  kept. A base version that was deleted answers the same code with
+  `base_deleted: true`.
+- **Behind the newest version**: `POST .../rebase {to_version, expected_revision,
+  markdown?, title?}` moves `base_version` onto the artifact's newest live
+  version (`to_version` must equal it, else `409 base_not_head` with
+  `head_version`), optionally replacing the text (the mode follows the new
+  text's front matter) and the title, and bumps the revision in the same
+  compare-and-set as autosave (`409 stale_revision`). It needs the same Editor
+  level as publishing and an artifact that is not Final or trashed. The editor
+  offers it as three choices next to a visual and a Markdown comparison of the
+  newest version with the copy: switch to the new version (text replaced),
+  take parts of it (the picked changes compiled into the text), or publish
+  the copy on top (text kept, base moved). The newest version's Markdown is read
+  through `GET /api/artifacts/{id}/content?representation=source`.
+- **Preview**: `POST .../preview-code {revision}` mints a single-use 120 s code
+  in the coordination store (its own `artifacts:wc-preview:` key prefix),
+  bound to the caller's credential, the reader host, the main origin, the
+  working copy and the revision. `GET https://<reader host>/w/{id}/preview?c=`
+  renders exactly that saved revision through the same builder, with the embed
+  content policy (`embed_csp(..., ask=False)`, no live-data token, framable by
+  the main origin only, no cookie), and re-checks the switch, ownership, Editor
+  level and revision when the code is spent.
+- **Switch off**: create, save, publish and preview-code answer `404
+  artifact_web_editor_disabled`; the owner's list and read stay open so no one
+  loses their text. Audit: `artifact.working_copy.create|delete|publish|rebase|preview_code`;
+  autosave is `exempt:noise`.
 
 ## Design systems
 
@@ -5202,6 +5335,9 @@ the table below except the form response cap, are set in
 |---|---|
 | built HTML per version (and a stored Markdown source) | 30 MiB (`max_html_bytes`) |
 | request body of a write to `/api/artifacts` | `6 × max_html_bytes + 1 MiB` (html + source, allowing for JSON-escaped non-ASCII), refused with `413 too_large` before it is read |
+| working copies per person (`max_working_copies_per_user`) | 100 |
+| Markdown of one working copy (`max_working_copy_bytes`, never above `max_html_bytes`) | 30 MiB |
+| request body of a write to `/api/artifacts/working-copies` | `3 × the working copy cap + 64 KiB`, refused with `413 too_large` before it is read |
 | versions per artifact per actor per day | 200 |
 | comments + replies per artifact per actor per hour | 100 |
 | versions per artifact | 50 |

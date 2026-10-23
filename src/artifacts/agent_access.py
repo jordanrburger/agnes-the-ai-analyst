@@ -245,6 +245,7 @@ def read_query(
     hold_version: int | None = None,
     schedule_review: bool = True,
     http_request: Any = None,
+    compute: bool = True,
 ) -> dict:
     """One published query's current result, as ``viewer`` would see it.
 
@@ -323,7 +324,7 @@ def read_query(
         if http_request is not None:
             live.require_person_session(artifact, viewer, http_request)
         snapshot = live.snapshot(artifact, name, viewer=viewer)
-        if snapshot is None:
+        if snapshot is None and compute:
             refreshed = live.refresh_viewer(artifact, viewer=viewer, http_request=http_request)
             snapshot = (refreshed.get("results") or {}).get(name)
     else:

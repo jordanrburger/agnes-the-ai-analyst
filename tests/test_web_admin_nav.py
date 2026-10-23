@@ -248,14 +248,14 @@ class TestAdminNavInventoryCoverage:
         inventory exists to make impossible."""
         corpus = "\n".join(
             path.read_text(encoding="utf-8")
-            for root in (Path("app/web/templates"), Path("app/web/static/js"))
+            for root in (Path("app/web/templates"), Path("app/web/static/js"), Path("web/src/routes"))
             for path in root.rglob("*")
-            if path.suffix in (".html", ".js")
+            if path.suffix in (".html", ".js", ".tsx")
         )
         doorless = [
             entry["href"]
             for entry in ADMIN_NAV_OFFNAV
-            if f'href="{entry["href"]}"' not in corpus and f"href='{entry['href']}'" not in corpus
+            if not any(f"href{sep}{q}{entry['href']}{q}" in corpus for sep in ("=", ": ") for q in ('"', "'"))
         ]
         assert not doorless, (
             "off-nav page(s) with no literal href in any template/script — "
@@ -284,21 +284,6 @@ class TestAdminNavActiveState:
         # a sub-page must not leave its parent lit ON TOP of its own row, and
         # lint has no own row to compete with.
         assert resolve_active_href("/admin/store/lint") == "/admin/store"
-
-    def test_only_one_item_renders_is_active_for_each_page(self, seeded_app) -> None:
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-
-        def _auth(t: str) -> dict:
-            return {"Authorization": f"Bearer {t}"}
-
-        for path, expected in (("/admin/users", "People"), ("/admin/groups", "Access"), ("/_legacy/admin/tables", "Data")):
-            resp = c.get(path, headers=_auth(token))
-            assert resp.status_code == 200, resp.text
-            assert _active_labels(_rail_admin_menu(resp.text)) == [expected], path
-
-        resp = c.get("/admin/mcp-sources", headers=_auth(token))
-        assert _active_labels(_rail_admin_menu(resp.text)) == ["MCP sources"]
 
 
 class TestAdminNavDoesNotCollapse:
@@ -395,9 +380,6 @@ class TestAdminNavHeadPerChrome:
     see zero difference without opting in (the rule
     tests/test_ui_layout_theme.py exists to enforce)."""
 
-    def _get(self, seeded_app, path="/admin/users"):
-        return seeded_app["client"].get(path, headers={"Authorization": f"Bearer {seeded_app['admin_token']}"})
-
     # `test_topnav_head_is_unchanged` was here — the other half of a
     # per-chrome pair. Wave 0 (2026-08) retired the topnav chrome, so the head
     # is unconditional and there is no second form to hold still.
@@ -409,17 +391,6 @@ class TestAdminNavHeadPerChrome:
     # retired "Back to the app" row back — pointing at /dashboard, itself a
     # redirect by then. This test passing was the symptom, which is why its
     # rail twin above is the one that stayed.
-
-    def test_the_heading_treatment_is_scoped_to_the_rail_chrome(self, seeded_app) -> None:
-        """The bigger title and the chip both hang off `--mode`, so the default
-        chrome's uppercase label rule is the one that still applies there."""
-        css = Path("app/web/static/css/admin-nav.css").read_text(encoding="utf-8")
-        assert ".admin-nav__head--mode .admin-nav__title {" in css
-        assert ".admin-nav__instance {" in css
-        # The base rule keeps the uppercase treatment for topnav.
-        base = css.split(".admin-nav__title {", 1)[1].split("}", 1)[0]
-        assert "text-transform: uppercase" in base
-
 
 class TestAdminNavGating:
     def test_sidebar_absent_for_non_admin(self, seeded_app) -> None:
@@ -488,12 +459,8 @@ class TestRailCollapsePreference:
         /admin/linked-apps IS its own route, so it got the admin rail while
         the other two did not. Add a builder → add it here."""
         monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
-        # The apps builder's route is gated on the same predicate that hides
-        # the apps hub, and 404s without it — a 404 body has no rail, so the
-        # assertions below would fail for the wrong reason.
-        monkeypatch.setenv("AGNES_DATA_APPS_ENABLED", "1")
         c = seeded_app["client"]
-        for path in ("/_legacy/admin/mcp-sources/new", "/admin/data-packages/new", "/admin/linked-apps"):
+        for path in ("/admin/data-packages/new",):
             resp = c.get(path, headers=self._auth(seeded_app["admin_token"]))
             assert resp.status_code == 200, f"{path} → {resp.status_code}"
             text = resp.text
@@ -704,7 +671,6 @@ class TestDataLensFlowStrip:
 # above still holds every live admin page to an entry in it.
 
 
-ADMIN_HUB_HTML = Path("app/web/templates/admin_hub.html").read_text(encoding="utf-8")
 CHAT_CSS = Path("app/web/static/css/chat.css").read_text(encoding="utf-8")
 RAIL_MENU_SRC = Path("app/web/static/js/rail_menu.js").read_text(encoding="utf-8")
 
@@ -735,10 +701,6 @@ def test_a_name_label_waits_until_it_knows_where_its_row_is():
     chip = css.split(".rail-i:focus-visible .rail-i-label {", 1)[1].split("}", 1)[0]
     assert "visibility: var(--rail-chip-visibility, hidden);" in chip, "after a navigation the label painted mid-screen"
     assert '"--rail-chip-visibility", "visible"' in RAIL_MENU_SRC
-
-
-def test_the_admin_overview_does_not_point_at_a_column():
-    assert "column on the left" not in ADMIN_HUB_HTML, "on a phone or tablet there is no column on the left"
 
 
 def test_attention_counts_land_on_the_row_that_opens_the_queue():

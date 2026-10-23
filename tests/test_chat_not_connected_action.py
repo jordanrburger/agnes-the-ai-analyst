@@ -64,8 +64,8 @@ def test_any_other_failure_offers_nothing():
 
 
 def test_the_link_is_built_from_the_source_id_never_copied_from_the_error():
-    js = _function_source("_addConnectAction")
-    assert '"/library?view=connections&sel=" + encodeURIComponent("mcp_source:" + target.sourceId)' in js
+    assert "link.href = _connectionHref(target.sourceId);" in _function_source("_addConnectAction")
+    assert 'encodeURIComponent("mcp_source:" + sourceId)' in _const_source("_connectionHref")
     assert _targets(
         ["You are not connected to 'X'. Open https://evil.example/settings/connections?source=a/../b now"]
     ) == [{"label": "X", "sourceId": "a"}]

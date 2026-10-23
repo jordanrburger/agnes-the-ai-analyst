@@ -29,7 +29,8 @@ All your artifacts, and the ones shared with you, are listed at
 
 ## Creating one
 
-There are four ways in:
+There are four ways in (five where your administrator has turned on the browser editor, see
+[Writing and editing in the browser](#writing-and-editing-in-the-browser)):
 
 - **From a chat.** Ask {{ brand }} to write the result as an HTML or
   Markdown file ("put this analysis in a one-page HTML report"). An `.html`
@@ -122,6 +123,69 @@ panel has a ready prompt to copy. Likewise, **New › New design system** on the
 [Systems](/artifacts?view=systems) tab leads with a prompt for
 building one with an agent, and still offers an empty design system if you
 prefer to start from scratch.
+
+## Writing and editing in the browser
+
+Where your administrator has turned on the browser editor, you can write a
+Markdown document, or edit one you published, without leaving {{ brand }}. At
+[Artifacts](/artifacts), choose **New** → **New artifact**, then **Write it myself**. On the page
+of an artifact, choose **Edit**; you need to be an Editor of it. **Edit** opens the
+editor when the page can be edited by hand, and becomes **Edit with {{ brand }}** otherwise (an HTML page, or
+Markdown the editor cannot keep safely, such as text with HTML inside it). The document
+menu of a draft shows the same **Edit** to an Editor.
+
+What you type lives in a **working copy**: your private text, visible to nobody
+else. It is saved as you type and the header of the editor says where it stands: *Saving*,
+*Saved privately*, *Offline, kept on this device* or *Save failed*. Closing the
+tab loses nothing; the next time you open the working copy, {{ brand }} offers to restore what
+this browser still held. Your working copies are listed under **Open in the editor, not
+published** at the top of [Artifacts](/artifacts), where you can open or
+discard them. Each says when it was last saved: *Unpublished changes* for an
+edit of a published artifact, *New page, never published* for a new document.
+An artifact you have unpublished changes in also shows the status
+**Unpublished changes** in the list, to you only; nobody else sees it, and it
+goes away when you publish or discard the working copy.
+
+- **Formatting.** Use the toolbar for headings, bold, italic, links, lists,
+  checklists, tables, images, quotes, code and dividers. Select text to get the
+  short formatting menu. **Insert** (+) adds a table, image, divider, code block,
+  checklist or quote. An image is stored inside the document and shrunk if it is
+  large; pictures from other websites are not shown. Click an image and drag the
+  round handle at its corner to resize it; the size is kept as a share of the
+  page width, so it scales down on a phone.
+- **Slides.** Switch **Document** to **Slides** to turn the document into a deck.
+  Every divider becomes a *page break* and starts a new slide.
+- **Preview.** **Preview** shows the saved text exactly as a reader would see
+  it. Nothing is published.
+- **Publish.** **Publish** makes a new version of the artifact, or, for a new
+  document, a new artifact. You can add a short note on what changed and
+  keywords; they start from the previous version's. If someone published a newer
+  version while you were editing, you are shown what differs and choose how to
+  go on (see below). Your working copy is never lost.
+- **Comments.** On an existing artifact, the comments button lists its open
+  comments. **Show in text** highlights the passage a comment is about, or says
+  the text has changed since.
+- **If a newer version exists.** When someone, or an agent, published a newer
+  version after you started (or the version you started from was deleted), the
+  editor shows both side by side: a **Visual** view with the paragraphs, headings
+  and tables only one side has marked, and a **Code** view with the Markdown
+  lines that differ. You choose one of three ways on:
+  **Switch to the new version** discards your changes and starts again from the
+  newest version; **Take parts of it** lets you pick, change by change, whether to
+  keep your text or take the newest version's, and puts the result in the editor
+  so you can keep editing; **Publish mine on top** keeps your text as it is and
+  publishes it as the next version, and the newer version stays in the history.
+  You can download your text first, or decide later and keep editing.
+- **If it changed somewhere else.** If the same working copy was saved from
+  another tab, you choose between the other version and yours. You can download
+  your text first.
+
+Some documents cannot be edited here without risking changes you did not make:
+documents with HTML written inside the text, footnotes, or special-character
+codes such as `&copy;`. {{ brand }} says so before you can change anything, and you
+can edit them with {{ brand }} instead. Diagrams (` ```mermaid `) and whole HTML blocks are
+shown as locked blocks and kept exactly as written. A **Final** artifact cannot
+be edited; reopen it as a draft first.
 
 ## Sharing
 
@@ -249,15 +313,21 @@ section of the same document still scroll to it.
 The side panel lists comments newest first, so a comment you just posted
 appears right below the box you wrote it in.
 
+Write a comment and press **Post**; under a comment, **Reply** opens the reply
+box and **Post** sends it. Every time on the artifact's pages reads the same
+way: "just now", "12 min ago", the clock for today, "Yesterday 23:10",
+"6 days ago", then the date. Hover a time to see the exact date and time with
+its time zone.
+
 The side panel shows comments of every status until you pick one. The
-**Filter and sort threads** button, marked with a dot while it hides
+**Filter and sort comments** button, marked with a dot while it hides
 something, opens a small menu: choose **Open**, **Addressed** or
 **Dismissed** under *Status* to see only those. While a status is chosen, the
-others are hidden along with their highlights in the document, the thread
-count reads "3 of 12 threads", and a **Status: …** label under the button
+others are hidden along with their highlights in the document, the comment
+count reads "3 of 12 comments", and a **Status: …** label under the button
 names the choice; its × or **Clear filters** shows everything again. Your
 choice is remembered in this browser. A comment you post is always shown, even
-when the chosen status would hide it. The highlights in the document always match the threads the
+when the chosen status would hide it. The highlights in the document always match the comments the
 list shows. Under *Order*, switch to **Oldest first** to read the comments in
 the order they were written; a comment you post then lands at the end of the
 list and the panel scrolls to it. A link to one comment always shows that
@@ -267,22 +337,22 @@ your browser for every artifact you review.
 Click a passage comment in the side panel to scroll the document to the
 quoted passage; its highlight flashes briefly so you can spot it.
 
-When a thread list has comments from at least two people, the **Filter and
-sort threads** menu has a *People* field; click into it and the list of
+When the list has comments from at least two people, the **Filter and
+sort comments** menu has a *People* field; click into it and the list of
 people drops down. Pick
-one or more people to see only the threads
+one or more people to see only the comments
 they wrote or replied to (a mention does not count), search the list by name,
-or choose **Me** for your own threads. You can combine it with the status
-filter. Clicking an author's name in a thread or reply filters to that person
-too. The threads that match stay whole, with the matching replies marked, and
+or choose **Me** for your own comments. You can combine it with the status
+filter. Clicking an author's name in a comment or reply filters to that person
+too. The comments that match stay whole, with the matching replies marked, and
 the highlights in the document follow the filter. Remove a person with the
 chip above the list, or use **Clear filters**.
 
 On a phone the document fills the screen with a bar at the bottom. Tap the
-thread count to read the comments full screen, and **Add comment** to write
-one on the whole document. Select text in the document and the action becomes
-**Comment on selection**. Tapping a comment that quotes a passage takes you
-back to the document at that passage, and **Back to thread** returns you to the
+comment count to read the comments full screen, and **Comment** to write
+one on the whole document; with text selected in the document, **Comment**
+writes one on that passage instead. Tapping a comment that quotes a passage takes you
+back to the document at that passage, and **Back to comment** returns you to the
 comment. A comment you have not sent yet is kept when you close the dialog.
 
 If {{ brand }} is restarting for an update when you send a comment or reply,
@@ -290,10 +360,12 @@ the review page says so, keeps your text and sends it on its own as soon as
 {{ brand }} is back (it keeps trying for about three minutes).
 
 As the author, read the open comments, publish a new version that takes
-them into account, and mark each comment **addressed** in that version (or
-dismiss it with a note). An Editor can **pin** a specific version as the one
-the link shows, go back to the latest, and **compare** any version with the
-current one.
+them into account, and mark each comment **Addressed** in that version (or
+**Dismiss** it with a note). Readers of the link see the **current version**:
+the newest one, unless an Editor chose **Make current version** on an older
+one in **Version history**; going back to the newest is the same choice. **Compare
+with current version** shows what changed between any version and the current
+one.
 
 A comparison can show the two versions side by side, as they look: the
 blocks of text that changed are highlighted (green in the newer version, red
@@ -338,6 +410,14 @@ come from their agent instead (see [Agents](/documentation/agents)). You can onl
 if comments are visible to everyone who can open the artifact, that is
 everyone with access; otherwise only Editors and the person who started the
 thread. The suggestions list offers an {{ brand }} administrator only when they have access of their own (owner, shared with them or one of their groups, and for a private thread, at Editor level); an administrator you type in by hand is still accepted. To bring in someone else, share the artifact with them first.
+
+When someone replies in a comment thread you started or replied in, you may
+also get an email with their reply and a link to it, if your administrator has
+turned reply emails on. You never get an email about your own reply, and a reply
+that mentions you sends you only the mention email. In **Settings →
+Notifications**, under **Artifact comments**, choose what emails you: mentions
+and replies (the default), mentions only, or nothing. Nothing also stops mention
+emails; mentions still reach you in {{ brand }}.
 
 Every comment and every reply has **Copy link**. The link opens the review
 page on that comment; it does not give anyone access they do not already have.
@@ -671,7 +751,9 @@ count with a + means more may match further down.
 artifact is a card that opens with a small preview of how it looks now, or
 **List** (a table). The layout you pick applies on every tab and is remembered
 in this browser. A preview loads once its card comes on screen and is let go
-when it scrolls away, so a long grid stays quick. It is read
+when it scrolls away, so a long grid stays quick. When the
+`artifact_static_previews` switch is on, a card shows its cover image, or a
+placeholder when it has none, and loads no live preview. A preview is read
 only: live data and the reader menu load only when you open the artifact
 itself. Select a card or a row, anywhere outside its checkbox and buttons,
 to open the artifact in a new tab; its **…** menu has **Open settings** for its page.
@@ -696,14 +778,18 @@ readership on; off by default), and when it was created or last edited. An artif
 several tags appears under each of them, and tags are ordered as in your
 **Tags** list, most used first. {{ brand }} remembers your display
 choices in this browser, and **Reset to default** brings back the usual view.
-**New artifact** opens a dialog to upload an HTML or Markdown file or paste
+**New page** opens a dialog to upload an HTML or Markdown file or paste
 Markdown, with who can open the link, a document type, a writing style and a
 design system. Publishing opens the new artifact. On the Systems tab,
 **New › New design system** creates a design system instead.
 
-**What can artifacts do?** (the ⓘ button) shows six situations, each with a
-prompt to copy and hand your assistant. When All I can see or My
-work is empty, the same situations show in full, with **New artifact**.
+**What can you make here?** (the ⓘ button) lists what you can ask for, under
+**Pages** (Report, Deck, Living page, Live dashboard) and **Apps** (Team tool,
+Form). Pointing at one shows a short animation of the result and the prompt;
+**Ask Agnes** opens a new chat with that prompt filled in, and the copy button
+copies it. Where Apps are off it's called **What can artifacts do?** and lists
+the pages only. When All I can see or My work is empty, the same choices show
+in full, with **New page**.
 **My watches**, above the list, opens your [watches page](/me/artifact-watches), where
 you choose where notifications go.
 
@@ -733,9 +819,21 @@ watch the eye sits on a filled background; select it again to stop.
 A channel that posts to a URL of yours can send one extra request header with
 every delivery, for a receiver that wants an API key (`Authorization` or an
 `X-…` header). The watches page shows the header's name, never its value. You
-set or remove it with the command line (`agnes artifact channel add` and
-`agnes artifact channel update`, with `--header-stdin` so the value stays out
-of your shell history) or by asking your agent.
+set it in the dialog or on the watches page by filling **Auth header name** and
+**Auth header value** when you choose a URL; leave both empty for no header. To
+replace or remove it later, use the command line (`agnes artifact channel add`
+and `agnes artifact channel update`, with `--header-stdin` so the value stays
+out of your shell history) or ask your agent.
+
+On your own artifact's page, the **Webhooks** section sends a signed notice to a
+URL of yours when a version is published, someone comments or reads, or the
+artifact is about to expire. Enter the receiver URL, pick the events and select
+**Add webhook**; **Send test** tries the URL first. When the personal artifact
+agent is on, the form is for URLs only, because that agent already follows your
+own artifacts; webhooks that point to your agent from before stay listed and can
+be removed. A receiver that needs its own key takes the same optional **Auth
+header** (name and value) as a channel: it is stored encrypted and never shown
+again, and the table lists only its name. The value is sent with the test too.
 
 ### An artifact's details page
 

@@ -14,6 +14,7 @@ from src.models.admin_queue_notification_state import AdminQueueNotificationStat
 from src.models.agent_notify_outbox import AgentNotifyOutbox
 from src.models.agent_credentials import AgentCredential
 from src.models.agent_execution_profiles import AgentExecutionProfile
+from src.models.agent_avatars import AgentAvatar
 from src.models.agent_pauses import AgentPause
 from src.models.agent_questions import AgentContact, AgentQuestion
 from src.models.agent_tasks import AgentTask, AgentTaskRun
@@ -58,6 +59,7 @@ from src.models.artifacts import (
     ArtifactWatch,
     ArtifactWatchChannel,
     ArtifactWebhook,
+    ArtifactWorkingCopy,
     PersonalAgentSetting,
 )
 from src.models.audit import AuditLog
@@ -86,7 +88,12 @@ from src.models.data_app_files import DataAppFile
 from src.models.data_app_tables import DataAppTable
 from src.models.data_app_usage_days import DataAppUsageDay
 from src.models.data_apps import DataApp
-from src.models.knowledge_repositories import KnowledgeRepository
+from src.models.knowledge_repositories import (
+    KnowledgeRepository,
+    KnowledgeRepositoryChunk,
+    KnowledgeRepositoryFile,
+    KnowledgeRepositoryLink,
+)
 from src.models.knowledge_repository_leases import KnowledgeRepositoryLease
 from src.models.data_packages import DataPackage, DataPackageTable, DataPackageTool
 from src.models.agent_action_policy import AgentActionTool
@@ -113,6 +120,8 @@ from src.models.source_access import (
     SourceUserCredential,
 )
 from src.models.group_sync_state import GroupSyncState
+from src.models.home_layouts import HomeLayout
+from src.models.home_pins import HomePin
 from src.models.issue_reports import IssueComment, IssueCommentAttachment, IssueReport
 from src.models.jobs import Job
 from src.models.knowledge import (
@@ -183,6 +192,7 @@ from src.models.personal_agent import (
     PersonalAgentRule,
     PersonalAgentSpend,
 )
+from src.models.ops_export import OpsExportState
 from src.models.product_events import McpClientName, ProductEvent, ProductEventsState
 from src.models.push import PushDelivery, PushDevice
 from src.models.process_restart import ProcessRestartRequest
@@ -287,6 +297,7 @@ __all__ = [
     "AgentCredential",
     "AgentExecutionProfile",
     "AgentContact",
+    "AgentAvatar",
     "AgentPause",
     "AgentQuestion",
     "AgentTask",
@@ -323,6 +334,7 @@ __all__ = [
     "ArtifactUserGrant",
     "ArtifactUserTag",
     "ArtifactVersion",
+    "ArtifactWorkingCopy",
     "ArtifactWatch",
     "ArtifactWatchChannel",
     "ArtifactWebhook",
@@ -361,6 +373,9 @@ __all__ = [
     "DataApp",
     "DataAppCollaborator",
     "KnowledgeRepository",
+    "KnowledgeRepositoryChunk",
+    "KnowledgeRepositoryFile",
+    "KnowledgeRepositoryLink",
     "KnowledgeRepositoryLease",
     "DataAppDeployment",
     "DataAppFile",
@@ -403,6 +418,8 @@ __all__ = [
     "InstanceTemplate",
     "IssueComment",
     "IssueCommentAttachment",
+    "HomeLayout",
+    "HomePin",
     "IssueReport",
     "Job",
     "KnowledgeDigest",
@@ -539,6 +556,7 @@ __all__ = [
     "WebJourneySample",
     "McpClientName",
     "ProductEvent",
+    "OpsExportState",
     "ProductEventsState",
     "PushDelivery",
     "PushDevice",

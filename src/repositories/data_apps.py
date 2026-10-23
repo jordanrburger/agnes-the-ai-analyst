@@ -217,6 +217,16 @@ class DataAppsRepository:
         self.conn.execute(f"UPDATE data_apps SET {sets}, updated_at = now() WHERE id = ?", [*fields.values(), app_id])
         return True
 
+    def transfer_owner(self, app_id: str, new_owner_id: str) -> int:
+        count = self.conn.execute(
+            "SELECT count(*) FROM data_apps WHERE id = ? OR parent_app_id = ?", [app_id, app_id]
+        ).fetchone()[0]
+        self.conn.execute(
+            "UPDATE data_apps SET owner_user_id = ?, updated_at = now() WHERE id = ? OR parent_app_id = ?",
+            [new_owner_id, app_id, app_id],
+        )
+        return int(count)
+
     def set_state(self, app_id: str, state: str, detail: str = "") -> None:
         self.conn.execute(
             "UPDATE data_apps SET state = ?, state_detail = ?, updated_at = now() WHERE id = ?", [state, detail, app_id]

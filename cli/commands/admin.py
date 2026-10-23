@@ -16,6 +16,7 @@ from cli.commands.admin_config import admin_config_app
 from cli.commands.admin_connection import admin_connection_app
 from cli.commands.admin_conversations import app as admin_conversations_app
 from cli.commands.admin_data_app_files import admin_data_app_files_secret_app
+from cli.commands.admin_data_apps import admin_data_apps_app
 from cli.commands.admin_data_package import admin_data_package_app
 from cli.commands.admin_digest import admin_digest_app
 from cli.commands.admin_directory import admin_directory_app
@@ -34,6 +35,7 @@ from cli.commands.admin_memory_domain import admin_memory_domain_app
 from cli.commands.admin_metrics import admin_metrics_app
 from cli.commands.admin_news import admin_news_app
 from cli.commands.admin_process import admin_process_app
+from cli.commands.admin_ops_export import admin_ops_export_app
 from cli.commands.admin_product_events import admin_product_events_app
 from cli.commands.admin_push import admin_push_secret_app
 from cli.commands.admin_semantic import admin_semantic_app
@@ -153,6 +155,12 @@ admin_app.add_typer(
     rich_help_panel=_SECTION_CONTENT,
 )
 admin_app.add_typer(
+    admin_ops_export_app,
+    name="ops-export",
+    help="Configure and monitor the ops export to Keboola Storage.",
+    rich_help_panel=_SECTION_MONITORING,
+)
+admin_app.add_typer(
     admin_product_events_app,
     name="product-events",
     help="Configure and test product-event reporting.",
@@ -230,6 +238,12 @@ admin_app.add_typer(
     name="support-secret",
     help="Set the shared secrets for mirroring issue reports to a support tracker.\n\nWrite-only; the values are kept in the server's vault.",
     rich_help_panel=_SECTION_INSTANCE,
+)
+admin_app.add_typer(
+    admin_data_apps_app,
+    name="apps",
+    help="See every app, hand one to another owner, remove unused ones.",
+    rich_help_panel=_SECTION_CONTENT,
 )
 admin_app.add_typer(
     admin_data_app_files_secret_app,

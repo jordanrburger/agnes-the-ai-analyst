@@ -303,6 +303,23 @@ goes to the model like any other. When the model itself chooses `attach` and
 the proposal it named has since been decided, the attach is refused and the
 lesson becomes its own reviewable proposal instead.
 
+With the `memory_proposal_merge` switch on, a lesson the model decides to
+`create` is first offered to the nearest open `create` proposals with exactly
+the same domains and scope (at most three of the candidates the model already
+saw; one with running checks, a conflict, a reopened rejection or upstream
+approval is left out). One more model call
+(`src/corporate_memory/proposal_combine.py`, purpose
+`memory_improvement_combine`) decides whether the lesson is about the same task
+or subject, for example a caveat to a recipe, and writes one statement that
+keeps every fact of both, three sentences and 70 words at most; a reply that
+names no shown proposal or would need a longer statement opens a new proposal
+as before. A combination rewrites the open proposal's statement, adds the
+lesson's evidence and entities, retires the checks drafted for the old
+statement and requeues it, and the run counts it as `combined`. Reviewers
+merge two waiting proposals of one domain and scope with
+`POST /api/memory/proposals/{id}/merge`: the other proposal closes with status
+`merged` and `merged_into`, so it never reaches an approval or delivery.
+
 Consumption is tracked per conversation (`memory_signal_captures.consumed_end`,
 migration `0243_memory_signal_consumption`). Any new capture of the same
 conversation makes it eligible again, even one with an unchanged end time, and

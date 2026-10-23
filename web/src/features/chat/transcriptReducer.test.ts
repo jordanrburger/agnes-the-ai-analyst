@@ -65,7 +65,7 @@ describe('transcript reducer', () => {
       frame({ type: 'token', text: 'Done.', turn_id: 'turn-1' }),
     ])
     const [user, answer] = messages(state)
-    expect(user).toMatchObject({ id: 'db-1', status: undefined })
+    expect(user).toMatchObject({ persistedId: 'db-1', status: undefined })
     expect(answer?.streaming).toBe(true)
     expect(answer?.parts).toEqual([
       { type: 'text', text: 'Let me check.' },
@@ -154,7 +154,7 @@ describe('transcript reducer', () => {
       ],
       pending,
     )
-    expect(messages(reloaded).map((m) => [m.id, m.status])).toEqual([
+    expect(messages(reloaded).map((m) => [m.persistedId ?? m.id, m.status])).toEqual([
       ['db-2', undefined],
       ['local-m1', 'failed'],
     ])
@@ -238,5 +238,130 @@ describe('transcript reducer', () => {
   it('takes a live rename', () => {
     const state = run([frame({ type: 'session_renamed', chat_id: 'c1', title: 'Orders' })])
     expect(state.title).toBe('Orders')
+  })
+
+  it('draws an answer once when the socket replays a turn history already has', () => {
+    const live = run([
+      { type: 'send', clientMsgId: 'm1', text: 'hi', at: 'now' },
+      frame({ type: 'token', text: 'Hello', turn_id: 't1' }),
+      frame({ type: 'assistant_message', content: 'Hello', turn_id: 't1' }),
+    ])
+    const liveKeys = messages(live).map((m) => m.id)
+    const reloaded = run(
+      [
+        {
+          type: 'history',
+          brand: 'Agnes',
+          messages: [
+            { id: 'u1', role: 'user', content: 'hi', client_msg_id: 'm1' },
+            { id: 'a1', role: 'assistant', content: 'Hello', turn_id: 't1' },
+          ],
+        },
+        frame({ type: 'assistant_message', content: 'Hello', turn_id: 't1', seq: 9 }),
+      ],
+      live,
+    )
+    expect(messages(reloaded).map((m) => m.id)).toEqual(liveKeys)
+    expect(messages(reloaded).filter((m) => m.role === 'assistant')).toHaveLength(1)
+  })
+
+  it('keeps older pages when the newest page is applied again', () => {
+    const row = (n: number) => ({ id: `r${n}`, role: 'user', content: `q${n}` })
+    const paged = run([
+      { type: 'history', brand: 'Agnes', messages: [row(3), row(4)] },
+      {
+        type: 'prepend',
+        brand: 'Agnes',
+        messages: [
+          row(1),
+          {
+            id: 'r2',
+            role: 'assistant',
+            content: 'partial',
+            tool_calls: [{ interrupted: true, reason: 'idle_ttl' }],
+          },
+        ],
+      },
+      { type: 'history', brand: 'Agnes', messages: [row(3), row(4), row(5)] },
+    ])
+    expect(messages(paged).map((m) => m.persistedId)).toEqual(['r1', 'r3', 'r4', 'r5'])
+    expect(notices(paged).map((n) => n.id)).toEqual(['interrupted-r2'])
+  })
+
+  it('keeps a waiting approval card when history is reloaded mid-turn', () => {
+    const waiting = run([
+      { type: 'send', clientMsgId: 'm1', text: 'clean up', at: 'now' },
+      frame({ type: 'tool_call', tool: 'Bash', tool_use_id: 'c1', args: {}, turn_id: 't1' }),
+      frame({
+        type: 'approval_request',
+        request_id: 'r1',
+        tool: 'Bash',
+        command: '{}',
+        reason: '',
+        timeout_seconds: 60,
+        tool_use_id: 'c1',
+        turn_id: 't1',
+      }),
+    ])
+    const reloaded = run(
+      [
+        {
+          type: 'history',
+          brand: 'Agnes',
+          messages: [
+            { id: 'u1', role: 'user', content: 'clean up', client_msg_id: 'm1' },
+            {
+              id: 'a1',
+              role: 'assistant',
+              content: '',
+              turn_id: 't1',
+              parts: [
+                {
+                  type: 'tool',
+                  tool: 'Bash',
+                  tool_use_id: 'c1',
+                  state: 'input-available',
+                  args: {},
+                },
+              ],
+            },
+          ],
+        },
+      ],
+      waiting,
+    )
+    const answer = messages(reloaded).find((m) => m.role === 'assistant')
+    expect(answer?.parts.some((p) => p.type === 'decision' && p.requestId === 'r1')).toBe(true)
+  })
+
+  it('does not copy a card onto another answer when its own answer is kept from an older page', () => {
+    const older = run([
+      { type: 'history', brand: 'Agnes', messages: [{ id: 'u0', role: 'user', content: 'go' }] },
+      frame({ type: 'tool_call', tool: 'Bash', tool_use_id: 'c1', args: {}, turn_id: 't1' }),
+      frame({
+        type: 'approval_request',
+        request_id: 'r1',
+        tool: 'Bash',
+        command: '{}',
+        reason: '',
+        timeout_seconds: 60,
+        tool_use_id: 'c1',
+        turn_id: 't1',
+      }),
+    ])
+    const reloaded = run(
+      [
+        {
+          type: 'history',
+          brand: 'Agnes',
+          messages: [{ id: 'a9', role: 'assistant', content: 'Other answer', turn_id: 't9' }],
+        },
+      ],
+      older,
+    )
+    const cards = messages(reloaded).flatMap((m) =>
+      m.parts.filter((p) => p.type === 'decision' && p.requestId === 'r1'),
+    )
+    expect(cards).toHaveLength(1)
   })
 })

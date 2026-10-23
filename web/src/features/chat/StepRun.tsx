@@ -1,8 +1,9 @@
-import { InlineStepGroup } from '@keboola/design'
+import { InlineStepGroup, Link } from '@keboola/design'
 import { useState } from 'react'
 import type { ToolPart } from './model'
 import { StepRow } from './StepRow'
 import { runFooter, runLabel, runVariant } from './steps'
+import { notConnectedTarget } from './toolText'
 import { useNow } from './useNow'
 
 export const StepRun = ({
@@ -18,7 +19,8 @@ export const StepRun = ({
   const now = useNow(running)
   const [expanded, setExpanded] = useState(false)
   const label = runLabel(parts, live, now, recovered)
-  const footer = runFooter(parts, live, recovered)
+  const connect = parts.map((p) => notConnectedTarget(p.result)).find((t) => t !== null) ?? null
+  const footer = connect ? null : runFooter(parts, live, recovered)
   return (
     <div className="tailwindcss-preflight tw:flex tw:flex-col tw:gap-1">
       <InlineStepGroup
@@ -33,6 +35,14 @@ export const StepRun = ({
           <StepRow key={part.tool_use_id} part={part} live={live} now={now} />
         ))}
       </InlineStepGroup>
+      {connect && !running && (
+        <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
+          {`${connect.label} isn't connected for you yet. `}
+          <Link href={connect.href} target="_blank" rel="noopener">
+            {`Connect ${connect.label}`}
+          </Link>
+        </p>
+      )}
       {footer && <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">{footer}</p>}
     </div>
   )

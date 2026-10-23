@@ -1,0 +1,77 @@
+---
+title: Ops export
+summary: What {{ brand }} sends once a day to the Storage bucket the operator set up, what is in it, and how an administrator stops it.
+section: Help and privacy
+order: 13
+requires: ops_export
+---
+
+The ops export is turned on for this instance. Once a day {{ brand }} computes
+the same operating numbers the operator can read through maintainer access and
+writes them to one Keboola Storage bucket that the operator chose, so the people
+who run the instance can see how it is doing: LLM spend and errors, sessions,
+tool and action counts, extraction runs, issue counts, counts of people, and the
+health of the company-memory loop. For everything else {{ brand }} keeps about
+your work, see [Privacy and your data](/documentation/privacy-and-your-data).
+
+## What is sent
+
+- **Totals per day** for the last days (a week on a normal run, up to 90 days
+  after a gap or on the first run), for example calls, tokens, cost, sessions,
+  tool calls and errors.
+- **A few lists of recent rows**, one row each, with opaque ids only: recent LLM
+  calls and errors, sessions, audit errors, signals, proposals, memory items and
+  checks. An administrator can turn the lists off and send totals only.
+- **One row of state per day**: the {{ brand }} version and build, whether the
+  instance reports itself healthy, and counts of accounts and active people.
+- **The name of this instance**, on every row, so rows of different instances
+  stay apart.
+
+## What never leaves the instance
+
+- No prompt, answer, message, title, comment, query, file name or document.
+- No e-mail address, no account id and no person's name. Counts of people are
+  counts, never a list.
+- No credential. The Storage token is stored encrypted and is never shown,
+  logged or sent anywhere except to the Storage service as its own sign-in.
+
+Opaque ids in the recent lists can be matched against logs the operator holds, so
+"no account id" does not mean "cannot be linked". On an instance with one active
+person, a day's totals are that person's numbers.
+
+## Where it goes
+
+Only to the Storage address your administrators or the operator entered, over
+HTTPS, and to the import service of the same Storage stack. Nothing else is
+contacted. The export runs on the server, not on your computer, once the instance has been
+provisioned: by the operator's provisioning call, or by `agnes admin ops-export
+setup` on an instance the operator cannot reach. Switching it on by hand is not
+enough to start it.
+
+## How an administrator sees and stops it
+
+The export is a switch and a few settings under `ops_export` in
+[Instance settings](/admin/server-config): the Storage address, the bucket, the
+name the instance uses, how often it runs and how many days each run re-sends.
+The Storage token is set with the commands below, never typed into the settings.
+
+```bash
+agnes admin ops-export status
+agnes admin ops-export run --days 90
+agnes admin ops-export token clear
+```
+
+- `status` shows whether the export is on, the Storage host, when it last ran and
+  last succeeded, how many runs in a row failed, and the outcome of each table.
+- `run` starts a run now. `--days` re-sends that many days of the daily tables.
+- `token set` stores a new token; `token clear` removes it **and switches the
+  export off for good**. Switching the setting off in Instance settings does the
+  same. The operator's provisioning never turns an export back on that an
+  administrator switched off or whose token an administrator cleared; turning it
+  on again is an administrator's decision.
+- `setup` configures a destination by hand, once, on an instance the operator
+  cannot reach. The Storage address, bucket and the name the instance uses are
+  fixed afterwards: only the operator's provisioning call changes them.
+
+The export needs the Postgres app-state backend. On an instance that does not run
+it, turning the export on sends nothing.

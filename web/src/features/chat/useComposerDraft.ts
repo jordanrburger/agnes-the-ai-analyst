@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
+import { withLinkedQuestion } from './linkedQuestion'
+import { takeSignInDraft } from './signIn'
 
 const draftKey = (email: string, chatId: string | null) =>
   `agnes-chat-composer:${email}:${chatId ?? 'new'}`
@@ -20,9 +22,25 @@ const write = (key: string, value: string) => {
   }
 }
 
+const initial = (key: string, chatId: string | null) => {
+  const saved = read(key)
+  const { text: stashed, attachments, artifacts } = takeSignInDraft(chatId)
+  const recovered = { attachments, artifacts }
+  if (!stashed) return { value: saved, recovered }
+  const merged = saved && !stashed.includes(saved) ? `${stashed}\n\n${saved}` : stashed
+  write(key, merged)
+  return { value: merged, recovered }
+}
+
+export const seedComposerDraft = (email: string, chatId: string, question: string) => {
+  const key = draftKey(email, chatId)
+  write(key, withLinkedQuestion(question, read(key)))
+}
+
 export const useComposerDraft = (email: string, chatId: string | null) => {
   const key = draftKey(email, chatId)
-  const [state, setState] = useState(() => ({ key, value: read(key) }))
+  const [boot] = useState(() => initial(key, chatId))
+  const [state, setState] = useState(() => ({ key, value: boot.value }))
   const value = state.key === key ? state.value : read(key)
 
   useEffect(() => {
@@ -47,5 +65,15 @@ export const useComposerDraft = (email: string, chatId: string | null) => {
     [key],
   )
 
-  return { value, setValue, restore }
+  const claim = useCallback(
+    (createdId: string) => {
+      const from = draftKey(email, null)
+      const text = read(from)
+      write(from, '')
+      if (text.trim()) write(draftKey(email, createdId), text)
+    },
+    [email],
+  )
+
+  return { value, setValue, restore, claim, recovered: boot.recovered }
 }

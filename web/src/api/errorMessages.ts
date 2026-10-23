@@ -198,6 +198,8 @@ const MESSAGES: Record<string, Message> = {
     "This app runs with its owner's data access, so a collaborator could read and show anything the owner can reach. Retry and confirm when asked.",
   collaborator_cannot_change_data_identity:
     'Only the app owner or an admin can change whose data the app reads.',
+  collaborator_cannot_change_data_packages:
+    "Only the app owner or an admin can change the data packages an app that reads the owner's data is built on.",
   owner_cannot_collaborate: 'The owner already has full control of the app.',
   unknown_group: 'No group with that name exists.',
   group_not_allowed: 'That group is too broad to hold edit rights. Pick a specific group.',
@@ -263,7 +265,8 @@ export function humanError(error: unknown): string {
     const known = MESSAGES[code]
     if (known) return typeof known === 'function' ? known(info) : known
   }
-  if (/^idle_timeout_s must be between/.test(text)) return MESSAGES.idle_timeout_range as string
+  if (text.startsWith('idle_timeout_s must be between'))
+    return MESSAGES.idle_timeout_range as string
   if (Array.isArray(error.detail)) {
     const first = error.detail[0] as { msg?: unknown } | undefined
     if (typeof first?.msg === 'string') return first.msg

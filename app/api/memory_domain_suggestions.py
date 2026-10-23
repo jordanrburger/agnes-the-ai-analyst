@@ -23,6 +23,7 @@ from typing import Any, Dict, Optional
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
+from sqlalchemy import exc as sa_exc
 
 from app.auth.access import require_admin
 from app.auth.dependencies import _get_db, get_current_user
@@ -190,7 +191,7 @@ async def approve_suggestion(
             color=payload.color,
             created_by=user.get("email") or user["id"],
         )
-    except duckdb.ConstraintException:
+    except (duckdb.ConstraintException, sa_exc.IntegrityError):
         raise HTTPException(status_code=409, detail="slug_exists")
     sugg_repo.resolve(
         sid,

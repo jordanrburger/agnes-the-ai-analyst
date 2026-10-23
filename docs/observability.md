@@ -160,11 +160,11 @@ their own usage with `agnes query` instead of an admin page:
 
 | Table | Source | Row scope |
 |---|---|---|
-| `agnes_sessions` | `usage_session_summary` | own rows (non-admin) / all (admin) |
-| `agnes_telemetry` | `usage_events` | own rows (non-admin) / all (admin) |
+| `agnes_sessions` | `usage_session_summary` | own rows (non-admin) / all (admin, or anyone with `usage_visible_to_everyone` on) |
+| `agnes_telemetry` | `usage_events` | own rows (non-admin) / all (admin, or anyone with `usage_visible_to_everyone` on) |
 | `agnes_audit` | `audit_log` | own rows (non-admin) / all (admin) |
-| `agnes_turns` | `usage_turns` | own rows (non-admin) / all (admin) |
-| `agnes_llm_calls` | `llm_calls` | own rows (non-admin) / all (admin), except another person's personal-memory calls |
+| `agnes_turns` | `usage_turns` | own rows (non-admin) / all (admin, or anyone with `usage_visible_to_everyone` on) |
+| `agnes_llm_calls` | `llm_calls` | own rows (non-admin) / all (admin, or anyone with `usage_visible_to_everyone` on), except another person's personal-memory calls |
 | `agnes_extraction_runs` | `extraction_runs` | **admin-only** — zero rows for any non-admin |
 | `agnes_facts_ingest_runs` | `facts_ingest_runs` | **admin-only** — zero rows for any non-admin |
 
@@ -261,7 +261,19 @@ What this does not cover:
   rows stay.
 
 The first five tables are filtered to the caller's own rows (a full-surface
-admin sees everyone; a `surface='stack'` admin credential sees its own rows). `agnes_extraction_runs` and `agnes_facts_ingest_runs` are
+admin sees everyone; a `surface='stack'` admin credential sees its own rows).
+With the `usage_visible_to_everyone` switch on (`features.usage_visible_to_everyone`,
+off by default), every signed-in person, on any credential surface, reads
+everyone's rows of the four usage tables — `agnes_sessions`, `agnes_telemetry`,
+`agnes_turns` and `agnes_llm_calls` — and the `row_scope` note no longer names
+them. `agnes_audit`, the issue tables, the two run tables and another person's
+personal-memory LLM calls are not covered; chat-agent, co-session and channel
+principals, service accounts and system identities keep their usual scope. The
+switch widens rows, never the table: whoever should see usage data still needs
+the `agnes-usage` grant, so for "everyone sees everything" grant the package to
+Everyone as well. A query by a non-admin over a whole usage table then copies every
+row of it per request, as an admin's query already does, up to the
+1,000,000-row materialisation cap. `agnes_extraction_runs` and `agnes_facts_ingest_runs` are
 **admin/operator data, not per-user data**: a crawl run belongs to a
 data-source connection and an ingest batch belongs to a set of collections —
 neither belongs to a person, so there is no "own rows" for a non-admin to
@@ -296,6 +308,10 @@ model: [`RBAC.md`](RBAC.md#internal-usage-tables-the-agnes-usage-package).
 `agnes-usage` to the groups that should keep it — granting it to `Everyone`
 restores the previous behaviour exactly, since the per-row filter was and
 remains what separates one user's rows from another's.
+
+### Operating numbers for maintainers — the `agnes-ops` package
+
+The instance-wide aggregates a Maintainer reads without Admin (LLM spend and errors, sessions, actions, extraction runs, issues, active users, people counts, analysed conversations, the memory loop, and lists of recent calls and failures) are the `agnes_ops_*` tables, read-only views over the ledgers above. See [`RBAC.md`](RBAC.md#maintainer-ops-tables-the-agnes-ops-package).
 
 ## Chat cost — measured, not modelled
 
@@ -1672,10 +1688,11 @@ How this differs from the other ways numbers leave the instance:
 | OTLP traces | pushed to a collector the operator sets | one span per LLM completion; text only under the content policy above | off |
 | Conversation corpus export | pulled by an admin, or pushed by the worker to an endpoint set in `instance.yaml` | conversation content, under the content policy above | the push is off; the pull is admin-only |
 | Maintainer ops tables (`maintainer_ops`) | **pulled** by the operator's service account over `POST /api/query` | operating numbers: daily totals and a few recent lists with opaque ids; no account ids, no message text | off |
+| Ops export (`ops_export`) | **pushed** once a day by the worker to a Keboola Storage bucket | the same operating numbers, plus version and health; every row tagged with the instance's name | off; an explicit off or a cleared token is never overwritten |
 
-The instance sends nothing for this feature and opens no connection of its
-own, so there is no endpoint to configure and no row in the instance's
-outbound allowlist. Each pull is recorded in the audit log as an internal query
+`maintainer_ops` sends nothing and opens no connection of its own, so there is
+no endpoint to configure and no row in the instance's outbound allowlist for the
+pull. Each pull is recorded in the audit log as an internal query
 (`query.internal`) by the service account, naming the tables it read, so an
 admin can see when it ran. Setting it up is the operator's one-time task:
 [`runbooks/maintainer-ops-service-account.md`](runbooks/maintainer-ops-service-account.md).
@@ -1684,13 +1701,42 @@ Who may reach the tables:
 service account is protected from removal by an organization admin:
 [`runbooks/protected-identity.md`](runbooks/protected-identity.md).
 
+## Ops export
+
+The `ops_export` switch (off by default) makes the worker push the maintainer
+tables' numbers instead of waiting for a pull. Once a day (`ops_export.interval_hours`,
+checked by an hourly `ops-export` job that the scheduler registers while the instance is provisioned, by the operator's provisioning call or `agnes admin ops-export setup`) it reads the `ops_*` views with the
+application's own database rights, takes each destination table's columns and
+primary key from the Storage API, and for every table sends one gzipped CSV of
+all its columns through the Storage import service: the daily tables are deleted
+for this instance's recent days and re-sent, so a status that moved leaves no
+stale row, and the snapshot and list tables are upserted (the `_active` list is replaced like a daily table). Each table has its own
+watermark, so one failing table neither stops the others nor widens their
+windows. Settings (`ops_export.endpoint`, `bucket`, `instance_slug`,
+`interval_hours`, `window_days`, `include_recent`) are read on every run and the
+token is the vault row `ops_export/token`. Status: `agnes admin ops-export
+status`. It needs the Postgres app-state backend.
+
+Every event is one JSON log line with a stable `message`, `logger=src.ops_export`
+and low-cardinality fields: `ops_export_push_ok`, `ops_export_push_failed`
+(`table`, `http_status`, `error_class`, `reason`, `tables_failed`, `paused`),
+`ops_export_table_failed`, `ops_export_table_missing`, `ops_export_tick` (every
+hourly check of a provisioned instance, with its `state`), `ops_export_disabled`
+(the instance opted out: switch off or token cleared), `ops_export_skipped`,
+`ops_export_overdue` (enabled, with a token, last success older than the interval
+plus two hours), `ops_export_paused` and `ops_export_resumed`. Lines carry the
+class and status of a failure, never a response body, a row or the token. A
+failed run backs off 1, 2, 4, 8 then 12 hours; after five failed runs in a row it
+is marked paused and keeps probing every 12 hours.
+
 ## No telemetry vendor
 
 Agnes sends nothing to a third-party analytics or error-tracking service, and
 has no key for one. The OTLP export above goes only where the operator
 points it, with the operator's credential, and is off until they do. The
-maintainer ops tables above are not sent anywhere either: the operator's
-service account pulls them, and only while `maintainer_ops` is on. An
+maintainer ops tables above are not pushed anywhere by `maintainer_ops`: the
+operator's service account pulls them, and only while it is on. The ops export
+below is the separate, opt-in push of the same numbers to a Storage bucket. An
 optional integration with a hosted product-analytics vendor existed until
 0.96 and was removed (see `CHANGELOG.md`): it was off on every deployment,
 it never saw the failures that mattered — a handled error is not a 500, so

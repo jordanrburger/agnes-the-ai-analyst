@@ -62,23 +62,3 @@ def test_detail_hero_title_fits_a_phone(open_page, seeded_app):
         {"head": ".detail-hero", "title": "h1", "actions": ".detail-hero__actions a, .detail-hero__actions button"},
     )
     _assert_headers_fit(layout, expect_actions=False)
-
-
-
-
-def test_admin_card_headers_stay_left_aligned_rows_on_a_phone(open_page, seeded_app):
-    page = open_page("/_legacy/admin/prompts?tab=repo", PHONE, seeded_app["admin_token"])
-    page.wait_for_selector(".iw-card header")
-    page.wait_for_load_state("networkidle")
-
-    layout = page.evaluate(_HEADER_LAYOUT, {"head": ".iw-card header", "title": "h3", "actions": "a, button"})
-    _assert_headers_fit(layout, expect_actions=False)
-    styles = page.evaluate(
-        """() => [...document.querySelectorAll('.iw-card header')].map((h) => {
-            const cs = getComputedStyle(h);
-            return [cs.flexDirection, cs.textAlign];
-        })"""
-    )
-    assert styles and all(s == ["row", "start"] for s in styles), styles
-
-

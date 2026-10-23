@@ -2,6 +2,7 @@ import { Button, FormGroup, Label, TextInput } from '@keboola/design'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { ConfirmAction, FactList, Note, type Fact } from '../../patterns'
+import type { FormSections } from '../../patterns/FormPage'
 import { toast } from '../../patterns/toast'
 import { profileKeys, type MeProfileApi, type Profile } from './api'
 
@@ -204,5 +205,46 @@ export function NotificationsBody({
       )}
       <FactList facts={facts} layout="columns" />
     </div>
+  )
+}
+
+export function CommentEmailsBody({
+  profile,
+  api,
+  form,
+}: {
+  profile: Profile
+  api: MeProfileApi
+  form: FormSections
+}) {
+  const queryClient = useQueryClient()
+  const current = profile.artifact_comment_emails ?? 'all'
+  return form.body(
+    {
+      id: 'artifact-comment-emails',
+      title: 'Artifact comment emails',
+      fields: [
+        {
+          kind: 'select',
+          name: 'choice',
+          label: 'Email me about',
+          options: [
+            { value: 'all', label: 'Mentions and replies in threads I am part of' },
+            { value: 'mentions', label: 'Mentions only' },
+            { value: 'none', label: 'Nothing' },
+          ],
+          help: 'This changes email only; mentions still reach you in the app.',
+        },
+      ],
+      values: { choice: current },
+      submitLabel: 'Save',
+      onSubmit: async (values) => {
+        const value = values.choice
+        await api.setArtifactCommentEmails(value === 'mentions' || value === 'none' ? value : 'all')
+        await queryClient.invalidateQueries({ queryKey: profileKeys.profile })
+        toast.success('Comment emails saved')
+      },
+    },
+    current,
   )
 }

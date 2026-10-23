@@ -282,6 +282,140 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="agent_glass_avatars",
+        purpose="rollout",
+        introduced="2026-10-21",
+        issue=5314,
+        config_keys=("features", "agent_glass_avatars_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Glass-bot avatars for named agents: a body colour and shape that identify the agent, "
+            "picked so an owner's agents are easy to tell apart. Owners can change the look or ask Agnes to choose "
+            "again. Off: agents keep the single-colour avatar they have today and the avatar "
+            "routes answer 404. Choices are stored only on a Postgres-backed instance; on DuckDB "
+            "the keyword look is computed on the fly and an owner's override is unavailable."
+        ),
+    ),
+    Switch(
+        name="home_dashboard",
+        purpose="rollout",
+        introduced="2026-10-21",
+        issue=5313,
+        config_keys=("features", "home_dashboard_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The Home page at /dashboard (what needs you, your agents' results, recent chats, "
+            "a calendar card) and its rail item above New chat. Off: /dashboard keeps "
+            "redirecting to Chat, or to the Library without a chat grant. Hides UI only."
+        ),
+    ),
+    Switch(
+        name="library_knowledge_map",
+        purpose="rollout",
+        introduced="2026-10-22",
+        issue=5315,
+        config_keys=("features", "library_knowledge_map"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A 'What Agnes knows' card at the top of the Library's All view: a live map of the "
+            "Knowledge Graph (entities and how they connect, only what the reader may see), with "
+            "a panel per entity listing its connections and the documents behind it. Needs `graph` "
+            "on; with an empty graph the card stays hidden. Hides UI only."
+        ),
+    ),
+    Switch(
+        name="new_look",
+        purpose="rollout",
+        introduced="2026-10-22",
+        issue=5321,
+        config_keys=("features", "new_look"),
+        env_var="",
+        kind="select",
+        options=("off", "preview", "on"),
+        default="off",
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The new look: a tinted shell with a raised content panel, one type scale and accent, "
+            "the sidebar ordered by use, and the chat, chat list, Inbox count and switched-off page "
+            "behaviours that come with it. off: nobody gets it and ?look=next does nothing. preview: "
+            "a person opts in per browser with ?look=next and back with ?look=current. on: everyone "
+            "gets it, and ?look=current still takes one browser back to today's look."
+        ),
+    ),
+    Switch(
+        name="artifacts_apps_merged",
+        purpose="rollout",
+        introduced="2026-10-22",
+        issue=5322,
+        config_keys=("features", "artifacts_apps_merged_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Apps folded into Artifacts: /apps opens Artifacts filtered to apps, the Apps rail row "
+            "hides, and Artifacts lists apps with Kind and Hosting filters. Needs Artifacts and data "
+            "apps on. Off: /apps is its own page and Artifacts lists only pages."
+        ),
+    ),
+    Switch(
+        name="plugins_destination",
+        purpose="rollout",
+        introduced="2026-10-22",
+        issue=5323,
+        config_keys=("features", "plugins_destination_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A Plugins page in the sidebar for skills, plugins and connections, with the Library "
+            "keeping data and knowledge only; old Library and marketplace links open Plugins, and a "
+            "skill or plugin a person publishes is added to their own stack. Off: /plugins is not "
+            "reachable and the Library keeps its Overview, skills, plugins and connections."
+        ),
+    ),
+    Switch(
+        name="agents_inbox_next",
+        purpose="rollout",
+        introduced="2026-10-22",
+        issue=5324,
+        config_keys=("features", "agents_inbox_next_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Agents and Inbox workflow: Inbox items resolved in place with Undo and keyboard keys "
+            "(j, k, a, Enter, Esc), a Today digest of agent runs on Agents and Inbox "
+            "(GET /api/v1/agent-runs/recent), and one-click fixes on a failed run card. Off: Inbox "
+            "and Agents work as before and the recent-runs endpoint answers 404."
+        ),
+    ),
+    Switch(
         name="chat_data_overview",
         purpose="rollout",
         introduced="2026-10-02",
@@ -387,6 +521,31 @@ SWITCHES: tuple[Switch, ...] = (
             "flight are lost, nothing is replayed) instead of pausing them. Needs a "
             "Postgres-backed instance; on DuckDB the switch does nothing. Off: today's "
             "behaviour. Takes effect for conversations started after the save."
+        ),
+    ),
+    Switch(
+        name="maintainer_ops",
+        purpose="config",
+        config_keys=("features", "maintainer_ops"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="restart",
+        category="product",
+        editable=True,
+        description=(
+            "Operating numbers for the people who run the instance, readable without Admin: tables named agnes_ops_* "
+            "(LLM spend and errors, session outcomes, tool and action counts, extraction runs, issue counts, people "
+            "counts, analysed-conversation outcomes, the memory loop) in a seeded agnes-ops data package, granted to a "
+            "seeded Maintainer group that starts with no members. Mostly totals per day, plus lists of the most "
+            "recent calls, sessions and failures with opaque ids: no account id, e-mail, prompt, message, title, "
+            "body or query-text column. On an instance with one active person a day's numbers "
+            "are that person's numbers, and text labels pass a short identifier-like filter, some of them reported by "
+            "clients. Turning it off blocks queries at once, admins included, but does not stop the ops export, which "
+            "reads the same views server-side under its own switch; the tables are unregistered only after "
+            "the next restart. Turning it on needs a restart, because the package, group and grant are seeded at "
+            "startup. Requires a Postgres-backed instance; on DuckDB the switch does nothing. The package and group "
+            "a previous run seeded stay and grant nothing while it is off."
         ),
     ),
     Switch(
@@ -770,6 +929,27 @@ SWITCHES: tuple[Switch, ...] = (
             "second person, when its memory check passes, it names one domain, has no conflict or directive "
             "finding and an organisation-wide audience. Inert until memory checks exist. Needs "
             "`corporate_memory_v2` on."
+        ),
+    ),
+    Switch(
+        name="memory_proposal_merge",
+        purpose="rollout",
+        issue=3258,
+        introduced="2026-10-21",
+        config_keys=("corporate_memory_v2", "proposal_merge"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Keeps one piece of knowledge in one memory proposal. When the improvement run finds new knowledge "
+            "about the same task as an open proposal in the same domain and scope, such as a caveat to a "
+            "recipe, a model check combines them into that proposal with the evidence of both instead of opening "
+            "a second one. Reviewers can also merge two open proposals of one domain and scope, editing the "
+            "combined statement; the other proposal closes as merged and never reaches anyone. Needs "
+            "`corporate_memory_v2` on. Off: every piece of knowledge opens its own proposal, as before."
         ),
     ),
     Switch(
@@ -2022,6 +2202,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="ops_export",
+        purpose="config",
+        config_keys=("ops_export", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Ops export: once a day Agnes computes the operating aggregates behind the `agnes_ops_*` views "
+            "(counts, rates, durations, labels and, unless `ops_export.include_recent` is off, the most recent "
+            "rows with opaque ids; never a prompt, message, title, query, file name or person) and writes them "
+            "to the Keboola Storage bucket set under `ops_export.endpoint` and `ops_export.bucket`, tagged with "
+            "this instance's name. The Storage token lives in the vault. Off by default; the operator's "
+            "provisioning call may turn it on once, and an explicit off, or clearing the token, is never "
+            "overwritten. Postgres only; on the DuckDB app-state backend the switch has no effect. Independent "
+            "of `maintainer_ops`."
+        ),
+    ),
+    Switch(
         name="knowledge_repository",
         purpose="rollout",
         introduced="2026-10-20",
@@ -2037,7 +2238,12 @@ SWITCHES: tuple[Switch, ...] = (
             "at /knowledge-repository.git, which only that person fetches and pushes with their own token. "
             "Admins see counts and sizes and can erase one, never its content. Members of "
             "`knowledge_repository.include_groups` may create one; the list is empty, so nobody, until set. "
-            "Off: the git route and /api/me/knowledge-repository answer 404; repositories already created "
+            "The owner searches and reads it (knowledge_repository_search/read/links, `agnes knowledge-repo "
+            "search|read|links`) through an index refreshed on every push; in chat only in a conversation that is "
+            "theirs alone, which the first read makes private, withholds from admin transcript routes and keeps "
+            "out of OTLP content export. "
+            "Off: the git route and /api/me/knowledge-repository answer 404 and the tools are not listed; "
+            "repositories already created "
             "stay on disk and the admin count and erase keep working. Postgres only. Read on every request."
         ),
     ),
@@ -2059,6 +2265,88 @@ SWITCHES: tuple[Switch, ...] = (
             "instance. A shared agent run by someone else only reaches what both people can open; "
             "Slack and team channels reach no artifacts. It never edits, publishes or manages an artifact it did not publish itself. "
             "Off: an agent sees only the artifacts it published and those named in its owner's artifact grants."
+        ),
+    ),
+    Switch(
+        name="artifact_web_editor",
+        purpose="rollout",
+        issue=5334,
+        introduced="2026-10-22",
+        config_keys=("features", "artifact_web_editor"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Write and edit a Markdown artifact in the browser. A person keeps a private working copy of a "
+            "document (new, or taken from the Markdown source of an artifact they can edit), saved as they type, "
+            "previews it on the reader host and publishes it as a version. A document whose front matter says "
+            "`agnes: {mode: slides}` renders each part between thematic breaks as one slide. "
+            "Off: creating, saving, previewing and publishing a working copy answer 404 and a Markdown document "
+            "renders as before; the owner can still list and read their existing working copies to recover their text."
+        ),
+    ),
+    Switch(
+        name="artifact_static_previews",
+        purpose="rollout",
+        issue=5411,
+        introduced="2026-10-23",
+        config_keys=("features", "artifact_static_previews"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The Artifacts grid shows each card as its stored cover image, or a generated placeholder when it has "
+            "none, and loads no live preview. "
+            "Off: a card without a stored cover renders a live preview of the artifact from the reader host."
+        ),
+    ),
+    Switch(
+        name="artifact_comment_emails",
+        purpose="rollout",
+        issue=2982,
+        introduced="2026-10-22",
+        config_keys=("features", "artifact_comment_emails"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Artifact comment emails: a reply in a comment thread emails at once everyone who started or replied "
+            "in that thread and can still read it, never the person who replied; a reply that also mentions "
+            "someone sends them one email, the mention. Each person picks All, Mentions only or None on their "
+            "profile (`/api/me/preferences/artifact-comment-emails`); None also stops the mention email. "
+            "Off: only mentions send an email, as before, and the preference route answers "
+            "`409 artifact_comment_emails_disabled`. Postgres only."
+        ),
+    ),
+    Switch(
+        name="usage_visible_to_everyone",
+        purpose="rollout",
+        issue=5376,
+        introduced="2026-10-23",
+        config_keys=("features", "usage_visible_to_everyone"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Every signed-in person reads everyone's rows of the usage tables in the agnes-usage package: "
+            "`agnes_sessions`, `agnes_telemetry`, `agnes_turns` and `agnes_llm_calls` (sessions, tools, tokens and "
+            "costs per person), on `agnes query`, the MCP `query` tool, `/api/query`, its dry run and the table "
+            "sample. The audit log, issue reports, extraction and ingest runs, another person's personal-memory LLM "
+            "calls and every transcript stay as they are, and chat agents, channels and service accounts keep their "
+            "own scope. Who sees the tables at all is still the agnes-usage package grant. "
+            "Off: a non-admin reads only their own rows."
         ),
     ),
 )
@@ -2148,6 +2436,8 @@ def switch_value(name: str) -> Any:
         except (TypeError, ValueError):
             return switch.default
 
+    if switch.kind == "select" and isinstance(raw, bool):
+        raw = "on" if raw else "off"
     value = str(raw).strip().lower()
     if switch.kind == "select" and value not in switch.options:
         if switch.on_invalid == "raise":

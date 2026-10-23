@@ -1,0 +1,352 @@
+from __future__ import annotations
+
+import inspect
+import json
+
+import pytest
+
+from app.chat.types import Surface
+from src.knowledge_repository.reader import RepositoryReader
+from src.repositories.knowledge_repository_index_pg import KnowledgeRepositoryIndexPgRepository
+from tests.db_pg.test_knowledge_repository_isolation_pg import (
+    ZERO,
+    _bearer,
+    _commit,
+    _create,
+    _git,
+    _push,
+    world,
+)
+
+pytestmark = pytest.mark.pg
+
+__all__ = ["world"]
+
+CANARY = "zebracorn7q2x"
+NOT_EVEN_A_PERSON = {"channel principal", "co-session"}
+INDEX_WRITES = {"replace_file", "move_file", "delete_files", "clear", "relabel", "index_lock"}
+VAULT = {
+    "knowledge-base/people/sam.md": (
+        f"---\nname: Sam\ntype: person\nvisibility: private\n---\n# Sam\n\n## Deals\n\nSam agreed the {CANARY} discount.\n"
+    ),
+    "knowledge-base/projects/widget/widget.md": "---\ntype: project\n---\n# Widget\n\nRollout run with [[sam]].\n",
+    "knowledge-base/personal/vet.md": "# Vet\n\nThe cat sees the vet on Friday.\n",
+    "knowledge-base/topics/broken.md": "---\nvisibility: [unclosed\n---\n# Broken\n",
+}
+
+
+def _index_now() -> dict:
+    from src.knowledge_repository.indexer import run
+
+    return run({"user_id": "analyst1"})
+
+
+@pytest.fixture
+def vault(world):
+    _create(world, world.tokens.owner)
+    head = _commit(world.work, VAULT, "vault")
+    pushed = _push(world, world.tokens.owner, ZERO, head)
+    assert b"ok refs/heads/main" in pushed.content, pushed.content
+    assert _index_now()["status"] == "indexed"
+    world.head = head
+    return world
+
+
+def _session(user_email: str, *, origin: str = "session", agent_id: str | None = None, surface=Surface.WEB):
+    from src.repositories import chat_session_repo
+
+    return chat_session_repo().create_session(user_email=user_email, surface=surface, origin=origin, agent_id=agent_id)
+
+
+def _session_token(user_email: str, session_id: str) -> str:
+    from app.auth.access import mint_session_jwt
+
+    return mint_session_jwt(user_email, session_id)
+
+
+def _search(world, headers: dict, q: str = CANARY):
+    return world.client.get("/api/me/knowledge-repository/search", params={"q": q}, headers=headers)
+
+
+def test_the_owner_finds_a_note_by_content_and_by_backlink(vault):
+    found = _search(vault, _bearer(vault.tokens.owner))
+    assert found.status_code == 200, found.text
+    hits = found.json()["results"]
+    assert hits and hits[0]["path"] == "knowledge-base/people/sam.md"
+    assert hits[0]["visibility"] == "private" and hits[0]["origin_label"] == "your repository"
+    assert hits[0]["section"] == "Sam > Deals" and hits[0]["commit"] == vault.head
+
+    links = vault.client.get(
+        "/api/me/knowledge-repository/links", params={"path": "sam"}, headers=_bearer(vault.tokens.owner)
+    ).json()
+    assert links["path"] == "knowledge-base/people/sam.md"
+    assert [row["path"] for row in links["incoming"]] == ["knowledge-base/projects/widget/widget.md"]
+
+    read = vault.client.get(
+        "/api/me/knowledge-repository/files/knowledge-base/people/sam.md", headers=_bearer(vault.tokens.owner)
+    ).json()
+    assert CANARY in read["text"] and read["frontmatter"]["type"] == "person"
+    assert read["label"]["visibility_source"] == "frontmatter"
+
+
+def test_labels_follow_the_scout_privacy_rules(vault):
+    from src.repositories import knowledge_repository_index_repo
+
+    index = knowledge_repository_index_repo()
+    reader = RepositoryReader.owner("analyst1")
+    vet = index.file(reader=reader, path="knowledge-base/personal/vet.md")
+    broken = index.file(reader=reader, path="knowledge-base/topics/broken.md")
+    widget = index.file(reader=reader, path="knowledge-base/projects/widget/widget.md")
+    assert (vet["visibility"], vet["label"]["visibility_source"]) == ("private", "path_default")
+    assert (broken["visibility"], broken["label"]["visibility_source"]) == ("private", "forced")
+    assert widget["visibility"] == "normal"
+
+
+def test_the_index_follows_head_after_a_push_and_a_server_commit(vault):
+    _git(vault.work, "mv", "knowledge-base/projects/widget/widget.md", "knowledge-base/projects/gadget.md")
+    _git(vault.work, "rm", "-q", "knowledge-base/topics/broken.md")
+    _git(vault.work, "commit", "-q", "-m", "move and delete")
+    moved = _git(vault.work, "rev-parse", "HEAD").decode().strip()
+    assert b"ok refs/heads/main" in _push(vault, vault.tokens.owner, vault.head, moved).content
+    assert _index_now()["moved"] == 1
+
+    links = vault.client.get(
+        "/api/me/knowledge-repository/links", params={"path": "sam"}, headers=_bearer(vault.tokens.owner)
+    ).json()
+    assert [row["path"] for row in links["incoming"]] == ["knowledge-base/projects/gadget.md"]
+
+    vault.client.put(
+        "/api/me/knowledge-repository/local-only-paths",
+        json={"paths": ["knowledge-base/people/"]},
+        headers=_bearer(vault.tokens.owner),
+    ).raise_for_status()
+    _index_now()
+    assert _search(vault, _bearer(vault.tokens.owner)).json()["results"] == []
+
+
+def test_the_owners_conversation_with_their_own_agent_becomes_private_on_the_first_read(vault):
+    from src.repositories import chat_session_repo
+
+    session = _session("analyst@test.com", agent_id="helper")
+    token = _session_token("analyst@test.com", session.id)
+
+    found = _search(vault, _bearer(token))
+
+    assert found.status_code == 200 and found.json()["results"][0]["path"] == "knowledge-base/people/sam.md"
+    after = chat_session_repo().get_session(session.id)
+    assert after.private_since is not None and after.knowledge_repository_touched_at is not None
+    withheld = vault.client.get(
+        f"/api/admin/sessions/analyst1/chat-{session.id}.jsonl/transcript",
+        headers=_bearer(vault.tokens.admin_session),
+    )
+    assert withheld.status_code == 403 and withheld.json()["detail"]["code"] == "transcript_withheld"
+
+
+def test_what_a_marked_conversation_hands_on_is_withheld_too(vault):
+    from src.repositories import chat_message_repo, chat_session_repo, resource_grants_repo, user_groups_repo
+
+    resource_grants_repo().create(user_groups_repo().get_by_name("Scouts")["id"], "chat", "chat", assigned_by="test")
+
+    parent = _session("analyst@test.com", agent_id="helper")
+    assert _search(vault, _bearer(_session_token("analyst@test.com", parent.id))).status_code == 200
+    child = chat_session_repo().create_session(
+        user_email="analyst@test.com",
+        surface=Surface.WEB,
+        origin="session",
+        agent_id="helper",
+        delegated_from=parent.id,
+        delegation_depth=1,
+        private=True,
+    )
+    chat_message_repo().append_message(
+        session_id=parent.id, role="assistant", content=f"Sam agreed the {CANARY} discount", sender_email=None
+    )
+    assert chat_session_repo().get_session(child.id).knowledge_repository_touched_at is not None
+    withheld = vault.client.get(
+        f"/api/admin/sessions/analyst1/chat-{child.id}.jsonl/transcript", headers=_bearer(vault.tokens.admin_session)
+    )
+    assert withheld.status_code == 403
+    by_agent_pat = vault.client.get(f"/api/v1/sessions/{parent.id}", headers=_bearer(vault.tokens.agent))
+    assert by_agent_pat.status_code == 404 and CANARY not in by_agent_pat.text
+
+
+@pytest.mark.parametrize("origin", ["slack_dm", "slack"])
+def test_a_slack_direct_message_reads_normal_notes_only(vault, origin):
+    from src.repositories import chat_session_repo
+
+    dm = _session("analyst@test.com", origin=origin, agent_id="helper", surface=Surface.SLACK_DM)
+    headers = _bearer(_session_token("analyst@test.com", dm.id))
+
+    private_hit = _search(vault, headers, q="discount")
+    normal_hit = _search(vault, headers, q="rollout")
+    reads = [
+        vault.client.get(f"/api/me/knowledge-repository/files/{path}", headers=headers)
+        for path in ("knowledge-base/people/sam.md", "knowledge-base/personal/vet.md")
+    ]
+    links = vault.client.get("/api/me/knowledge-repository/links", params={"path": "widget"}, headers=headers)
+
+    assert private_hit.status_code == 200 and private_hit.json()["results"] == []
+    assert private_hit.json()["private_notes_excluded"] is True
+    assert [hit["path"] for hit in normal_hit.json()["results"]] == ["knowledge-base/projects/widget/widget.md"]
+    assert [r.status_code for r in reads] == [404, 404]
+    assert links.status_code == 200 and links.json()["outgoing"] == []
+    for response in (private_hit, normal_hit, *reads, links):
+        assert CANARY not in response.text and "sam.md" not in response.text and "vet" not in response.text
+    assert (
+        vault.client.get("/api/me/knowledge-repository/links", params={"path": "sam"}, headers=headers).status_code
+        == 404
+    )
+    assert chat_session_repo().get_session(dm.id).knowledge_repository_touched_at is not None
+
+
+def test_a_slack_direct_message_follows_the_live_labels_before_the_index_does(vault):
+    dm = _session("analyst@test.com", origin="slack_dm", agent_id="helper", surface=Surface.SLACK_DM)
+    headers = _bearer(_session_token("analyst@test.com", dm.id))
+    hidden = _commit(
+        vault.work,
+        {
+            "knowledge-base/projects/widget/widget.md": "---\ntype: project\nvisibility: private\n---\n# Widget\n\n"
+            "Rollout run with [[sam]].\n",
+            "notes/summary.txt": "An ordinary plain text summary.\n",
+        },
+        "widget goes private",
+    )
+    assert b"ok refs/heads/main" in _push(vault, vault.tokens.owner, vault.head, hidden).content
+
+    stale = _search(vault, headers, q="rollout")
+    text = vault.client.get("/api/me/knowledge-repository/files/notes/summary.txt", headers=headers)
+    links = vault.client.get("/api/me/knowledge-repository/links", params={"path": "widget"}, headers=headers)
+
+    assert stale.json()["results"] == [] and stale.json()["index_pending"] is True
+    assert text.status_code == 200 and "ordinary plain text" in text.json()["text"]
+    assert links.status_code == 404
+
+
+def test_knowledge_search_is_unchanged_and_never_claims_the_session(vault):
+    from src.repositories import chat_session_repo
+
+    session = _session("analyst@test.com")
+    response = vault.client.get(
+        "/api/knowledge/search",
+        params={"q": "discount"},
+        headers=_bearer(_session_token("analyst@test.com", session.id)),
+    )
+
+    assert response.status_code == 200 and CANARY not in response.text
+    assert chat_session_repo().get_session(session.id).private_since is None
+
+
+def _other_agent() -> str:
+    from src.repositories import agents_repo
+
+    created = agents_repo().create(id="theirs", owner_user_id="other1", name="Theirs", slug="theirs")
+    return created["id"] if isinstance(created, dict) else "theirs"
+
+
+def _refusing_callers(world) -> dict[str, dict]:
+    from app.auth.access import mint_agent_session_jwt, mint_channel_session_jwt, mint_co_session_jwt
+
+    on_their_agent = _session("analyst@test.com", agent_id=_other_agent())
+    cos_thread = _session("analyst@test.com", origin="cos_thread", agent_id="helper")
+    cos_helper = _session("analyst@test.com", origin="cos_helper")
+    channel = _session("analyst@test.com", origin="channel", surface=Surface.CHANNEL)
+    slack_thread = _session("analyst@test.com", origin="slack_thread", surface=Surface.SLACK_THREAD)
+    shared = _session("analyst@test.com")
+    return {
+        "someone else's agent": _bearer(_session_token("analyst@test.com", on_their_agent.id)),
+        "someone else's agent, agent token": _bearer(mint_agent_session_jwt(on_their_agent.id)),
+        "cos_thread origin": _bearer(_session_token("analyst@test.com", cos_thread.id)),
+        "cos_helper origin": _bearer(_session_token("analyst@test.com", cos_helper.id)),
+        "channel principal": _bearer(mint_channel_session_jwt(channel.id, "turn-1", 1)),
+        "slack channel thread": _bearer(_session_token("analyst@test.com", slack_thread.id)),
+        "co-session": _bearer(mint_co_session_jwt(shared.id)),
+    }
+
+
+def test_a_session_that_cannot_be_private_is_refused_and_marked_nothing(vault):
+    for label, headers in _refusing_callers(vault).items():
+        response = _search(vault, headers, q="discount")
+        assert response.status_code in (401, 403), (label, response.status_code, response.text)
+        assert CANARY not in response.text, label
+        if label not in NOT_EVEN_A_PERSON:
+            assert response.json()["detail"]["reason"] == "session_not_private", (label, response.text)
+    import sqlalchemy as sa
+
+    from src.db_pg import get_engine
+
+    with get_engine().connect() as conn:
+        marked = conn.execute(
+            sa.text(
+                "SELECT count(*) FROM chat_sessions WHERE private_since IS NOT NULL "
+                "OR knowledge_repository_touched_at IS NOT NULL"
+            )
+        ).scalar_one()
+    assert marked == 0
+
+
+def _admin_callers(world) -> dict[str, dict]:
+    from app.auth.elevation import ELEVATION_COOKIE, PAUSED
+    from app.auth.view_as import VIEW_AS_COOKIE, sign_ticket
+
+    view_as = sign_ticket(
+        viewer_user_id="admin1",
+        viewer_email="admin@test.com",
+        target_user_id="analyst1",
+        target_email="analyst@test.com",
+    )
+    return {
+        "second person": {"headers": _bearer(world.tokens.other)},
+        "admin": {"headers": _bearer(world.tokens.admin_session)},
+        "admin PAT": {"headers": _bearer(world.tokens.admin)},
+        "paused admin": {"cookies": {"access_token": world.tokens.admin_session, ELEVATION_COOKIE: PAUSED}},
+        "view-as": {"cookies": {"access_token": world.tokens.admin_session, VIEW_AS_COOKIE: view_as}},
+        "agent token": {"headers": _bearer(world.tokens.agent)},
+    }
+
+
+def test_nobody_but_the_owner_reads_the_repository(vault):
+    _create(vault, vault.tokens.admin)
+    reads = (
+        ("GET", "/api/me/knowledge-repository/search", {"q": "discount"}),
+        ("GET", "/api/me/knowledge-repository/files/knowledge-base/people/sam.md", {}),
+        ("GET", "/api/me/knowledge-repository/links", {"path": "sam"}),
+    )
+    callers = {label: spec for label, spec in _admin_callers(vault).items()}
+    callers |= {label: {"headers": headers} for label, headers in _refusing_callers(vault).items()}
+    for label, spec in callers.items():
+        vault.client.cookies.clear()
+        vault.client.cookies.update(spec.get("cookies", {}))
+        for method, path, params in reads:
+            response = vault.client.request(method, path, params=params, headers=spec.get("headers", {}))
+            body = response.text
+            assert CANARY not in body and "sam.md" not in body and "widget" not in body, (label, path, body)
+            if response.status_code == 200:
+                assert json.loads(body).get("results", []) == [] or "results" not in json.loads(body), (label, path)
+    vault.client.cookies.clear()
+
+
+def test_the_tools_are_listed_only_where_the_repository_can_be_read(vault):
+    from app.api.knowledge_repository import caller_may_read_repository
+
+    own = _session("analyst@test.com", agent_id="helper")
+    theirs = _session("analyst@test.com", agent_id=_other_agent())
+    assert caller_may_read_repository(vault.tokens.owner)
+    assert caller_may_read_repository(_session_token("analyst@test.com", own.id))
+    assert not caller_may_read_repository(_session_token("analyst@test.com", theirs.id))
+    assert not caller_may_read_repository(vault.tokens.other)
+    assert not caller_may_read_repository(vault.tokens.agent)
+
+
+def test_every_index_read_takes_a_repository_reader():
+    missing = []
+    for name, method in inspect.getmembers(KnowledgeRepositoryIndexPgRepository, predicate=inspect.isfunction):
+        if name.startswith("_") or name in INDEX_WRITES:
+            continue
+        parameter = inspect.signature(method).parameters.get("reader")
+        if (
+            parameter is None
+            or parameter.kind is not inspect.Parameter.KEYWORD_ONLY
+            or parameter.annotation not in (RepositoryReader, "RepositoryReader")
+        ):
+            missing.append(name)
+    assert not missing, f"an index read without a keyword-only RepositoryReader: {missing}"

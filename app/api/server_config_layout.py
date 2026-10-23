@@ -440,6 +440,13 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Hours between full reconciliations of stored document permissions against SharePoint.",
     },
+    "sharepoint.access.drive_lock_wait_ms": {
+        "label": "How long a SharePoint change request waits for a busy library",
+        "area": "privacy",
+        "group": "Document permissions",
+        "tier": "advanced",
+        "help": "Milliseconds a change notification or scheduled check waits for a library that a permission walk is writing. After that it is skipped and made up later by the walk's own commit or a following scheduled check.",
+    },
     "sharepoint.access.max_age_hours": {
         "label": "When SharePoint permissions count as stale",
         "area": "privacy",
@@ -649,6 +656,16 @@ FIELDS: dict[str, _Field] = {
         "help": "How long a hosted app deploy waits for the new app to report "
         "healthy before answering, 0 to 120 seconds. Zero means do not "
         "wait.",
+    },
+    "data_apps.query_cache_seconds": {
+        "label": "Reuse app query results for",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "How long a result of a query an app made is reused for the same reader while the "
+        "data it read is unchanged, 0 to 3600 seconds. Zero turns reuse off. A change to a "
+        "reader's access can take this long to apply to a reused result.",
     },
     "certified_queries.check_time": {
         "label": "Certified query check time",
@@ -891,6 +908,61 @@ FIELDS: dict[str, _Field] = {
         "unit": "days",
         "help": "How long events are kept before the daily clean-up deletes them, sent or not. 7 to 365.",
     },
+    "ops_export.enabled": {
+        "label": "Export operating numbers",
+        "area": "integrations",
+        "group": "Ops export",
+        "tier": "advanced",
+        "help": "Once a day, writes the operating aggregates (counts, rates and durations, plus recent "
+        "rows with opaque ids) to the Storage bucket below. Never includes prompts, messages, titles, "
+        "queries, file names or people. Off by default. Needs the Postgres app-state backend.",
+    },
+    "ops_export.endpoint": {
+        "label": "Storage API URL",
+        "area": "integrations",
+        "group": "Ops export",
+        "tier": "advanced",
+        "help": "The https address of the Storage connection host, https://connection.<stack>. "
+        "Only Keboola stack hosts are accepted. Fixed once the export is provisioned.",
+    },
+    "ops_export.bucket": {
+        "label": "Storage bucket",
+        "area": "integrations",
+        "group": "Ops export",
+        "tier": "advanced",
+        "help": "The bucket id the tables live in, for example in.c-<name>. Fixed once the export is provisioned.",
+    },
+    "ops_export.instance_slug": {
+        "label": "Name in the export",
+        "area": "integrations",
+        "group": "Ops export",
+        "tier": "advanced",
+        "help": "The name every exported row carries: lower-case letters, digits and hyphens. Fixed once the export is provisioned.",
+    },
+    "ops_export.interval_hours": {
+        "label": "Export every",
+        "area": "integrations",
+        "group": "Ops export",
+        "tier": "advanced",
+        "unit": "hours",
+        "help": "Hours between runs, 1 to 168.",
+    },
+    "ops_export.window_days": {
+        "label": "Days re-sent each run",
+        "area": "integrations",
+        "group": "Ops export",
+        "tier": "advanced",
+        "unit": "days",
+        "help": "How many days of the daily tables each run re-sends, 1 to 90. Grows by itself after a gap.",
+    },
+    "ops_export.include_recent": {
+        "label": "Include recent rows",
+        "area": "integrations",
+        "group": "Ops export",
+        "tier": "advanced",
+        "help": "On by default. Turn off to send aggregates only, without the recent LLM calls, sessions, "
+        "audit errors, signals, proposals, memory items and checks.",
+    },
     "artifacts.download_mode": {
         "label": "Raw download delivery",
         "area": "server",
@@ -996,6 +1068,22 @@ FIELDS: dict[str, _Field] = {
         "group": "Integrations",
         "tier": "advanced",
         "help": "How many recent per-reader results of each query stay inspectable by id, 1 to 50.",
+    },
+    "artifacts.limits.max_working_copies_per_user": {
+        "label": "Working copies per person",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many web-editor working copies one person may hold at once, 1 to 10,000. Someone at the "
+        "cap deletes one before starting another.",
+    },
+    "artifacts.limits.max_working_copy_bytes": {
+        "label": "Largest working copy",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "The most Markdown text, in bytes, one web-editor working copy may hold, 1 KiB to 100 MiB. "
+        "The published page is still held to the HTML size cap.",
     },
     "artifacts.limits.max_rows_per_query": {
         "label": "Rows per live-data query",
@@ -1575,6 +1663,15 @@ FIELDS: dict[str, _Field] = {
         "help": "When a graph node is visible: if any of its supporting documents is "
         "readable (default), or only if all of them are, which hides more.",
     },
+    "graph.library_read_timeout_s": {
+        "label": "Library graph query time limit",
+        "area": "knowledge",
+        "group": "Node graph",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "How long each Library graph query (the type map's node count, its edge count, and the "
+        "facets) may run before it is cancelled and the caller gets a timeout error.",
+    },
     "sharepoint.read_model": {
         "label": "How SharePoint access is decided",
         "area": "privacy",
@@ -1876,6 +1973,55 @@ FIELDS: dict[str, _Field] = {
         "control": "toggle",
         "essential": 20,
     },
+    "features.home_dashboard_enabled": {
+        "label": "Home page",
+        "area": "look",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "A Home page with what needs each person, their meetings and their agents' results. Off: people land in Chat.",
+        "control": "toggle",
+    },
+    "features.new_look": {
+        "label": "New look",
+        "area": "look",
+        "group": "Navigation & home",
+        "tier": "advanced",
+        "help": "Off: nobody gets it. Preview: each person can try it with ?look=next. On: everyone gets it.",
+        "control": "seg",
+        "option_labels": {"off": ["Off", ""], "preview": ["Preview", ""], "on": ["On", ""]},
+    },
+    "features.artifacts_apps_merged_enabled": {
+        "label": "Apps inside Artifacts",
+        "area": "look",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "Lists apps in Artifacts with Kind and Hosting filters. Off: Apps keeps its own page.",
+        "control": "toggle",
+    },
+    "features.plugins_destination_enabled": {
+        "label": "Plugins page",
+        "area": "look",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "Skills, plugins and connections get their own page; the Library keeps data and knowledge.",
+        "control": "toggle",
+    },
+    "features.agents_inbox_next_enabled": {
+        "label": "Resolve in Inbox",
+        "area": "look",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "Approve, retry and fix from the Inbox with Undo, plus a Today digest of agent runs.",
+        "control": "toggle",
+    },
+    "features.library_knowledge_map": {
+        "label": "Knowledge map in Library",
+        "area": "knowledge",
+        "group": "Library",
+        "tier": "advanced",
+        "help": "A map of what Agnes knows at the top of the Library. Needs the Knowledge Graph on.",
+        "control": "toggle",
+    },
     "features.news_enabled": {
         "label": "Product news page",
         "area": "look",
@@ -1988,6 +2134,16 @@ FIELDS: dict[str, _Field] = {
         "help": "Shows Report a problem in the menus, along with the My reports "
         "and admin issues pages. Off by default. Also needs a support "
         "channel set up.",
+    },
+    "features.maintainer_ops": {
+        "label": "Maintainer operating numbers",
+        "area": "integrations",
+        "group": "Support",
+        "tier": "advanced",
+        "help": "Gives the Maintainer group operating numbers (spend, errors, "
+        "sessions, activity, memory loop), with no account or message columns. On a one-person "
+        "instance they are that person's numbers. Off by default. Needs a Postgres-backed "
+        "server. Turning it off blocks queries at once but does not stop the ops export, which has its own switch; turning it on needs a restart.",
     },
     "mcp.oauth_redirect_uri_allowlist": {
         "label": "Allowed MCP sign-in callbacks",
@@ -3171,6 +3327,42 @@ FIELDS: dict[str, _Field] = {
         "published. A shared agent only reaches what both people can open.",
         "control": "toggle",
     },
+    "features.artifact_static_previews": {
+        "label": "Static artifact previews",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Artifact cards in the list show the cover image or a placeholder instead of a live preview, "
+        "so the list opens faster.",
+        "control": "toggle",
+    },
+    "features.artifact_comment_emails": {
+        "label": "Email replies to comment threads",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "A reply in an artifact comment thread emails everyone who started or replied in it. Each person "
+        "can choose All, Mentions only or None on their profile.",
+        "control": "toggle",
+    },
+    "features.usage_visible_to_everyone": {
+        "label": "Everyone sees everyone's usage",
+        "area": "access",
+        "group": "Access policies",
+        "tier": "advanced",
+        "help": "Everyone who can open the Agnes Usage tables sees all people's sessions, tool use, tokens and "
+        "costs, not only their own. The audit log, issue reports and conversations stay private.",
+        "control": "toggle",
+    },
+    "features.artifact_web_editor": {
+        "label": "Browser editor for artifacts",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "People write and edit Markdown artifacts in the browser, with a private working copy, a preview "
+        "and slides. Agents keep publishing as before.",
+        "control": "toggle",
+    },
     "features.chat_data_overview": {
         "label": "Start chats with a data overview",
         "area": "chat",
@@ -3733,6 +3925,13 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "A team keeps one conversation with one agent that uses only data every member may read. Needs agent conversations. Off by default.",
     },
+    "features.agent_glass_avatars_enabled": {
+        "label": "Show glass-bot avatars for agents",
+        "area": "server",
+        "group": "AI",
+        "tier": "advanced",
+        "help": "Each agent gets a glass bot with its own colour and shape, and its owner can change it. Choices are saved only on a Postgres-backed instance. Off by default.",
+    },
     "features.agent_panel_enabled": {
         "label": "Show the agent panel",
         "area": "server",
@@ -3942,6 +4141,15 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Apply a note a Keboola Kai admin already approved without a second person, "
         "once its memory check passes.",
+        "control": "toggle",
+    },
+    "corporate_memory_v2.proposal_merge": {
+        "label": "Merge related memory proposals",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Keep one piece of knowledge in one proposal: combine a caveat into the open proposal on the same "
+        "task, and let reviewers merge two waiting proposals of one domain.",
         "control": "toggle",
     },
     "corporate_memory_v2.check_daily_budget_usd": {

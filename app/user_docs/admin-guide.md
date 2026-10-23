@@ -110,6 +110,11 @@ Build packages around a job or a team, for example "Sales pipeline" or
 description matter, because analysts see them in their
 [Library](/library).
 
+A table that a data app collects (named `app_<app>_<table>`) can be added to a
+package like any other table, and shows as **Server only**: members query it on
+the server and `agnes pull` does not copy it. The app writes the table, so check
+the package again after the app's owner changes the app's tables.
+
 ### Recipes
 
 A recipe is a ready-made, multi-table SQL query that analysts copy or adapt
@@ -321,6 +326,41 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   filters stay in the page address, so a reload or a shared link keeps them.
   Open a submission to read its review findings, override a blocked review,
   rescan it or download its bundle.
+
+### Let people build apps
+
+Opening an app someone shared with them needs no special permission, but
+creating, pushing and deploying one does. It is a capability that nobody has
+until you grant it, and admins always have it. When data apps are on and no
+group holds it, the [admin overview](/admin) lists a last step, **Let a team
+build apps**; **Choose a group** opens [Access](/admin/access) with one chip per
+group, and a click turns it on or off. You can also open a group in Access and
+use its **Can build apps** switch. Under **Grant access** the same permission is
+the item **Build apps**, listed first under **Capabilities**. Viewing a
+single app is a different grant, set by the app's owner in the share dialog or
+by you on the same page.
+
+This is separate from artifact live data. An artifact that runs its queries as
+each reader needs its publisher to be in the system group **Artifact live-data
+authors**, which is also managed in Access. Apps are turned on for the whole
+instance in the instance's configuration, not in the settings page.
+
+### See and tidy every app
+
+[Apps](/admin/apps) in the Content menu lists every app on the instance, whoever
+owns it, with its state, when it was last used, how often it was opened (when its
+owner switched on usage tracking) and whose data it reads. A row's menu has
+**Transfer ownership…**, which moves the app and its drafts to another person,
+and **Delete…**. Transferring revokes the app's credentials, so it must be
+redeployed, and an app that reads data as its owner needs your confirmation
+because afterwards it reads what the new owner can reach. Both the previous and
+the new owner get a notice in their Agnes inbox. When an app has collected
+tables, deleting it asks whether to delete them too; left unchecked, the tables
+stay in the catalog. **Remove unused apps** previews the apps nobody has used
+for a number of days (90 by default) and deletes them only after you confirm,
+with the same choice for their tables. The same is available as
+`agnes admin apps usage|transfer|gc` and as MCP tools. These actions are for
+admins only; the "Can build apps" permission does not include them.
 
 ## 8. Instance settings
 
@@ -766,7 +806,11 @@ that failed is tried again after 10 minutes, so content hidden during a
 Microsoft outage returns within about 15 minutes of the outage ending. Every
 `sharepoint.access.reconcile_interval_hours` each library is also
 reconciled: missed content changes and failed files are read again, and
-files without a binding are looked up. This runs in either read model. Document content keeps arriving
+files without a binding are looked up. While a walk saves a large library, the
+update with which a change notification or scheduled read asks for a new read
+of that library waits at most `sharepoint.access.drive_lock_wait_ms` for it and
+is then skipped; the walk's own save
+or a following scheduled read catches up later. This runs in either read model. Document content keeps arriving
 exactly as before (the connection's change notifications start an
 extraction) while the read model is `collection`.
 

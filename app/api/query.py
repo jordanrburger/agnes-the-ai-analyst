@@ -27,6 +27,7 @@ from app.api.v2_scan import _bq_dry_run_bytes, refuse_local_copy_in_passthrough
 from app.auth.access import is_unrestricted_admin, is_user_admin
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.session_principal import PRINCIPAL_TYPES
+from app.api import app_query_cache
 from app.instance_config import get_value
 from connectors.bigquery.access import (
     BqAccessError,
@@ -37,9 +38,11 @@ from connectors.bigquery.access import (
 )
 from connectors.bigquery.labels import job_labels_for
 from connectors.internal.access import (
+    USAGE_TABLE_IDS,
     InternalAccessError,
     execute_internal_query,
     find_internal_refs,
+    is_aggregate_table,
     is_internal_table,
 )
 from src.access_policy import (
@@ -920,6 +923,7 @@ def _run_internal_query(
     # filter yields zero rows for every internal table — correct behaviour
     # (co-sessions should not see any single user's internal rows).
     is_admin = is_unrestricted_admin(user, conn)
+    scoped_refs = _scoped_internal_refs(user, conn, internal_refs)
     if isinstance(user, PRINCIPAL_TYPES):
         filter_user = {"id": "session.none", "email": "session.none@internal"}
     try:
@@ -930,6 +934,7 @@ def _run_internal_query(
             sql=request.sql,
             limit=request.limit,
             timeout_s=timeout_s,
+            unscoped_tables=frozenset(internal_refs).difference(scoped_refs),
         )
     except InternalAccessError as exc:
         raise HTTPException(status_code=400, detail=f"Internal query rejected: {exc}")
@@ -970,12 +975,38 @@ def _run_internal_query(
         rows=serializable,
         row_count=len(serializable),
         truncated=truncated,
-        row_scope=None if is_admin else _internal_row_scope(internal_refs),
+        row_scope=_internal_row_scope(scoped_refs),
     )
 
 
-def _internal_row_scope(internal_refs: list[str]) -> dict:
-    ids = list(dict.fromkeys(internal_refs))
+def internal_rows_unscoped(user, table_id: str, conn) -> bool:
+    if table_id in USAGE_TABLE_IDS and _usage_visible_to(user):
+        return True
+    return is_unrestricted_admin(user, conn)
+
+
+def _usage_visible_to(user) -> bool:
+    from app.switches import switch_value
+    from src.service_accounts import is_service_account, is_system_identity
+
+    return (
+        isinstance(user, dict)
+        and not isinstance(user, PRINCIPAL_TYPES)
+        and bool(user.get("id"))
+        and not is_service_account(user)
+        and not is_system_identity(user)
+        and bool(switch_value("usage_visible_to_everyone"))
+    )
+
+
+def _scoped_internal_refs(user, conn, internal_refs: list[str]) -> list[str]:
+    return [ref for ref in internal_refs if not internal_rows_unscoped(user, ref, conn)]
+
+
+def _internal_row_scope(internal_refs: list[str]) -> dict | None:
+    ids = [i for i in dict.fromkeys(internal_refs) if not is_aggregate_table(i)]
+    if not ids:
+        return None
     names = ", ".join(f"'{i}'" for i in ids)
     return {
         "policied_tables": ids,
@@ -2265,6 +2296,13 @@ def _catalog_request_prelude(
     internal_refs = find_internal_refs(request.sql)
     if internal_refs:
         parsed = local_gate.enforce()
+        if isinstance(user, PRINCIPAL_TYPES):
+            for _rid in internal_refs:
+                if is_aggregate_table(_rid):
+                    raise HTTPException(
+                        status_code=403,
+                        detail=f"Table '{_rid}' is not available to chat and agent sessions.",
+                    )
         # Principals are skipped deliberately (spec §2 carve-out — see
         # `src.rbac.can_access_table`): they have no stack, and
         # `_run_internal_query` binds them to an identity shim that matches
@@ -2289,7 +2327,7 @@ def _catalog_request_prelude(
                 engine="duckdb",
                 estimated_bytes_note=_DRY_RUN_NOTE_LOCAL,
                 rewritten_sql=request.sql,
-                row_scope=None if is_unrestricted_admin(user, conn) else _internal_row_scope(internal_refs),
+                row_scope=_internal_row_scope(_scoped_internal_refs(user, conn, internal_refs)),
             )
             _audit_dry_run(user, request.sql, report, _t0)
             return request, sql_lower, QueryResult.planned(report, _t0)
@@ -3013,15 +3051,22 @@ def execute_query(
     ``rewritten_sql`` is withheld when a table the statement touches carries
     an access policy.
     """
-    result = run_catalog_query(
-        request.sql,
-        user=user,
-        max_rows=request.limit,
-        timeout_s=query_timeout_s(),
-        http_request=http_request,
-        conn=conn,
-        dry_run=request.dry_run,
-    )
+    def execute() -> QueryResult:
+        return run_catalog_query(
+            request.sql,
+            user=user,
+            max_rows=request.limit,
+            timeout_s=query_timeout_s(),
+            http_request=http_request,
+            conn=conn,
+            dry_run=request.dry_run,
+        )
+
+    app_scope = None if request.dry_run else app_query_cache.app_scope(user, http_request)
+    if app_scope is None:
+        result = execute()
+    else:
+        result = app_query_cache.run_for_app(request.sql, request.limit, app_scope, execute)
     if result.dry_run_report is not None:
         return result.dry_run_report
     return QueryResponse(

@@ -1230,6 +1230,38 @@ def get_news_enabled() -> bool:
     return feature_enabled("features", "news_enabled", env_var="AGNES_NEWS_ENABLED", default=False)
 
 
+def get_home_dashboard_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("home_dashboard"))
+
+
+def get_artifacts_apps_merged_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("artifacts_apps_merged"))
+
+
+def get_plugins_destination_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("plugins_destination"))
+
+
+def get_agents_inbox_next_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("agents_inbox_next"))
+
+
+def get_library_knowledge_map_enabled() -> bool:
+    from app.switches import switch_value
+
+    if not switch_value("library_knowledge_map"):
+        return False
+    return feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False)
+
+
 def get_knowledge_digests_ui_enabled() -> bool:
     """Whether the maintained-digests ADMIN PAGE
     (``/admin/knowledge-digests``) and its nav entry are exposed.
@@ -1288,7 +1320,7 @@ def get_onboarding_enabled() -> bool:
     guided coach-mark tours (the welcome walkthrough on ``/chat``, the
     ``/agents`` and Connect cards, the skill-builder mark) and the analyst
     checklist card in the rail foot, with its popover, its replay control and
-    the profile menu's "Start over onboarding" entry.
+    the Help menu's "Restart getting started" entry.
 
     **On by default** — a kill switch for a surface every instance already
     has, so an upgrade changes nothing and only an explicit ``false``
@@ -2589,6 +2621,27 @@ def _primary_button_hover_for(primary: str, ink: str, hover: str | None) -> str 
     return f"color-mix(in srgb, {primary} 90%, {away})"
 
 
+def get_look_next_accent() -> dict[str, str] | None:
+    import colorsys
+
+    from app.branding import hex_to_rgb_triplet, rgb_triplet_to_hex
+
+    primary = get_theme_css_overrides().get("--ds-primary")
+    if not primary:
+        return None
+    try:
+        triplet = hex_to_rgb_triplet(str(primary))
+    except ValueError:
+        return None
+    r, g, b = (int(c) / 255 for c in triplet.split())
+    hue, light, sat = colorsys.rgb_to_hls(r, g, b)
+    if sat < 0.3 or not 0.2 <= light <= 0.75:
+        return None
+    turned = colorsys.hls_to_rgb((hue + 0.1) % 1.0, light, sat)
+    secondary = rgb_triplet_to_hex(" ".join(str(round(c * 255)) for c in turned))
+    return {"primary": rgb_triplet_to_hex(triplet), "secondary": secondary}
+
+
 def get_auth_config() -> dict:
     return get_value("auth", default={})
 
@@ -2623,6 +2676,7 @@ _DATA_APPS_ENV_DEFAULTS = {
     # Mirrors `app/api/data_apps.py::_CONFIG_DEFAULTS` — seconds `POST .../deploy`
     # waits for the container's healthcheck (#2816); 0 = do not wait.
     "deploy_wait_seconds": 30,
+    "query_cache_seconds": 60,
     # App-owned tables (data-apps write-back path, task C) — flat caps, plain
     # ints, mirrored in `app/api/data_apps.py::_CONFIG_DEFAULTS` and
     # `src.data_apps.tables_service.TableLimits`.
@@ -3380,6 +3434,8 @@ _ARTIFACTS_LIMIT_DEFAULTS: dict[str, int] = {
     "max_concurrent_streams": 32,
     "max_exports_per_hour": 20,
     "diff_max_bytes": 2097152,
+    "max_working_copies_per_user": 100,
+    "max_working_copy_bytes": 31457280,
     # Live data (wave 2, spec §2.4). `max_rows_per_query` is the instance
     # default a query's own `max_rows` is clamped to; the hard ceiling no
     # setting can raise lives in `src/artifacts/queries.py`.

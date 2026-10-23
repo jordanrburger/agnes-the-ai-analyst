@@ -144,6 +144,35 @@ source the customer chooses to connect (BigQuery, Snowflake, Databricks,
 Keboola) — its SDK lives in `connectors/<name>/` — and the Terraform module
 under `infra/`, which is the managed-cloud path by definition.
 
+## Container images come from our private registries
+
+Every container image any component, instance, CI job, test harness or
+development environment pulls comes from a private registry Keboola controls:
+`agnes-upstream` for Agnes app builds, `agnes-releases` for everything a fleet
+release or platform runs, or another private Keboola Artifact Registry
+repository. That covers compose services and overlays, Terraform module
+defaults, startup and host scripts, images the app pulls at runtime (data-app
+runtimes, sandboxes) and `FROM` stages. A public registry — `ghcr.io/keboola/*`,
+Docker Hub, `gcr.io`, a public ACR — is not a place Agnes pulls from, including
+as a fallback default.
+
+- **During development** a branch may use a public image temporarily, when no
+  private copy exists yet. The pull request description says so.
+- **Before the merge to `main`** every reference the pull request adds or
+  bumps points at a private registry, and an automatic mechanism makes the
+  version the code names available there, so that raising the version in code
+  is enough. The preferred mechanism is the fleet's release and platform
+  manifests in keboola/agnes-fleet: they name each image by source and digest,
+  and the pull request that adds the manifest checks it and its merge copies it
+  into `agnes-releases`. The pull request description names the mechanism for
+  each image.
+- **A manual copy** is the exception: only with the explicit approval of the
+  person you work for, recorded in the pull request description, following
+  the documented procedure and listed in its register.
+
+Registries, mechanisms, the manual-copy procedure and the references still to
+migrate: [`docs/container-images.md`](docs/container-images.md).
+
 ## No comments in code
 
 Code explains itself: clear names, small well-named functions, explicit
@@ -628,7 +657,7 @@ The weekly `test-health` workflow (`.github/workflows/test-health.yml`) reports 
 
 **Coverage-based selection is opt-in per repository.** The weekly `coverage-map` workflow (`.github/workflows/coverage-map.yml`) records which tests execute which functions and uploads the map as the `coverage-map` artifact (90 days). `python3 -m scripts.ci.coverage_select --base <sha> --head <sha> [--map <map.json.gz>] --print-pytest-args` prints what that selection would run for a diff. Its rules are data in `scripts/ci/selection_rules.json`: the full-suite triggers, the path-to-test rules, the always-run guards, the Postgres-tier magnets, the patterns that read a migration's tables and the file-type tables. `python3 scripts/ci/selection_recall.py [--map <map.json.gz>]` replays `tests/fixtures/selection_recall_dataset.json` (faulty changes with the tests that failed, plus typical changes for size) through it and prints recall and selection size; without a map it evaluates the rule layer only. A new rule is justified by that output, not by a guess.
 
-The repository variable **`PR_SELECTION`** chooses what a pull request runs. Unset, or any value other than `coverage`, is today's impacted lane and sample, unchanged. `PR_SELECTION=coverage` makes `decide` download the latest `coverage-map` artifact of `main` and run `coverage_select` on the PR's diff: the shards run exactly the selected test files and test ids (plus what an ejection retest adds), a full-suite trigger from `selection_rules.json` still gives the full suite, and a markdown-only diff still takes the docs lane. With no artifact (never built, expired, download failed) the selector runs its rule layer only and the step summary says so. `scripts/ci/shard_files.py` packs a test id by its recorded duration (the sum over its parametrizations; an unrecorded id weighs the median test of its file, else of the suite), and `conftest.py` collects only that id from its file. The `decide` step summary lists the selector that ran, the selection size and its share of the recorded runtime. The `full-ci` label still wins. Change it with `gh variable set PR_SELECTION --body coverage`; `gh variable delete PR_SELECTION` reverts the next run.
+The repository variable **`PR_SELECTION`** chooses what a pull request runs. Unset, or any value other than `coverage`, is today's impacted lane and sample, unchanged. `PR_SELECTION=coverage` makes `decide` download the latest `coverage-map` artifact of `main` and run `coverage_select` on the PR's diff: the shards run exactly the selected test files and test ids (plus what an ejection retest adds; for a *hot scope*, a changed function so many tests pass through that its covering tests exceed the `hot_scopes` thresholds in `selection_rules.json`, the pull request runs only the covering tests close to it — a small footprint, or a test file that names the function or its module — plus a sample of the rest seeded by the head SHA, while `coverage_select` without `--sample-hot-scopes`, as the merge queue and the weekly replay call it, keeps every covering test), a full-suite trigger from `selection_rules.json` still gives the full suite, and a markdown-only diff still takes the docs lane. With no artifact (never built, expired, download failed) the selector runs its rule layer only and the step summary says so. `scripts/ci/shard_files.py` packs a test id by its recorded duration (the sum over its parametrizations; an unrecorded id weighs the median test of its file, else of the suite), and `conftest.py` collects only that id from its file. The `decide` step summary lists the selector that ran, the selection size and its share of the recorded runtime. The `full-ci` label still wins. Change it with `gh variable set PR_SELECTION --body coverage`; `gh variable delete PR_SELECTION` reverts the next run.
 
 **A merge-magnet change** — `src/db.py`, the repository factory,
 `tests/conftest.py` or `app/main.py` — gets a stratified sample of every area
@@ -746,6 +775,7 @@ mirror is missing.
 | New local client adapter (a coding client Agnes converges on a user's machine, next to Claude Code and Codex) | a `ClientDef` in `src/clients.py` `CLIENTS` + `cli/clients/<id>.py` registered in `cli/clients/__init__.py` + shim-based contract tests (model: `tests/test_client_codex.py`) + its row in the `docs/clients.md` capability table + a `scripts/dev/codex_compat_probe.py`-style probe of the real client | BLOCKING | `tests/test_clients_docs.py` (table vs `CLIENTS`) + `tests/test_client_adapter_boundary.py` + `tests/test_clients_registry.py` |
 | New Access Adapter (a Merchant whose prepaid access an agent can buy) | the adapter in `src/wallet/access_adapters.py` `ADAPTERS` with its pinned purchase URL, extraction pointer, MCP endpoint, balance URL and tool allowlist + its foundation tools in `app/api/mcp/foundation_tools.py` and its runtime tools in every agent runtime + the approval classification of each tool name + captured fixtures + `docs/on-prem-deployment.md` Appendix A row for its hosts + `app/user_docs/purchased-access.md` | BLOCKING | none — review only |
 | New dependency on a cloud provider's own service (Secret Manager, a native GCS/S3/Blob client, a managed queue, Cloud Logging, KMS, the metadata server, a `google.cloud.*`/`boto3`/`azure.*` import outside `connectors/`) | explicit approval before it is written, and the PR body states the on-prem outcome: the same code path through a portable seam (the default), an on-prem alternative behind the same interface, or deliberately unavailable on-prem with a clean failure and a row in `docs/on-prem-deployment.md` Appendix B. A new outbound destination adds a row to Appendix A. Full rule: [Cloud-agnostic by default — on-prem parity](#cloud-agnostic-by-default--on-prem-parity) | BLOCKING | none — review only |
+| New or bumped container image reference — a compose `image:` or `${VAR:-default}` fallback, a Terraform variable default, a startup or host script, a `FROM` line, a workflow, an image the app pulls at runtime | the reference points at a private Keboola registry (`agnes-upstream`, `agnes-releases` or another private Keboola Artifact Registry repository), and the PR body names the mechanism that makes that version available there (preferred: a keboola/agnes-fleet release or platform manifest); a manual copy only with recorded approval and a row in [`docs/container-images.md`](docs/container-images.md) | BLOCKING | none — review only |
 | New process, datastore or outside system; a new call between components, or from a component to a datastore or an outside system | a container (`docs/c4/l2/containers.dsl`), a software system (`docs/c4/model/external-systems.dsl`) or a relationship (`docs/c4/l3/<container>/relationships.dsl`) in the same PR, then `python3 scripts/c4.py generate` | BLOCKING for a process, datastore or outside system; advisory for a relationship | none — review only (`REVIEW.md` §5, `agnes-reviewer-rules` §12; `tests/test_c4_model.py` keeps the model itself sound) |
 | Any added or changed code line, in any language, tests included | no comment, `TODO`/`FIXME` or commented-out code — the why goes in the PR description. Runtime-consumed docstrings (FastAPI route/model, MCP tool, Typer/Click command) and tool directives (`# noqa`, `# type: ignore[...]`) are not comments. Full rule: [No comments in code](#no-comments-in-code) | BLOCKING | none — review only |
 | New configuration value or secret | a setting is an `instance.yaml` key read with `get_value(...)` on every call and editable in `/admin/server-config`; a secret is a `system_secrets` vault row (`<feature>/<name>`) read on every call and set through a write-only admin endpoint — never a new env var, Terraform variable, Secret Manager entry, `${VAR}` reference or `*_env` field, and never read once at import or in `create_app()`. Only tier-0 bootstrap values are exempt, and the PR says why. Full rule: [`docs/CONFIGURATION.md` → *Adding a configuration value or secret*](docs/CONFIGURATION.md#adding-a-configuration-value-or-secret) | BLOCKING | none — review only |
@@ -845,8 +875,9 @@ command that exists but calls the wrong endpoint).
 Only needed if your change touches `web/`. Node >= 22 with corepack
 (`corepack enable && corepack prepare pnpm@11.9.0 --activate`), then
 `pnpm --dir web install`. The one command that mirrors CI is
-`pnpm --dir web check` (eslint, prettier check, tsc, vitest, vite build).
-The post-edit hook runs eslint `--fix` + prettier on every edited
+`pnpm --dir web check` (`@keboola/agent-precheck` for oxfmt + oxlint, the
+Agnes ESLint rules, tsc, vitest, vite build; `pnpm --dir web precheck` applies
+the fixes). The post-edit hook runs eslint and oxlint `--fix` + oxfmt on every edited
 `web/src/**/*.ts(x)` when `web/node_modules` exists; without it the hook
 prints a one-line install hint and exits 0, so a checkout that has only ever
 run the Python side never fails an edit over a missing optional toolchain. `web/src/api/schema.d.ts` is generated, committed current and never

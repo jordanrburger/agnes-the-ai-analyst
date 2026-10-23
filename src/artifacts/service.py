@@ -589,8 +589,11 @@ class ArtifactsService:
                 if isinstance(source, str) and source.strip():
                     return document, source.encode("utf-8"), "source.md"
                 return document, None, None
+            from app.switches import switch_value
+
             markdown = content["markdown"]
-            document = build_from_markdown(markdown, title)
+            web_editor = bool(switch_value("artifact_web_editor"))
+            document = build_from_markdown(markdown, title, slides=web_editor, sized_images=web_editor)
             return document, markdown.encode("utf-8"), "source.md"
         except BuildError as exc:
             raise BuildFailed(str(exc)) from exc
@@ -742,6 +745,7 @@ class ArtifactsService:
         keywords: list[str] | None = None,
         rename_to: str | None = None,
         require_head: bool = False,
+        publish_token: str | None = None,
     ) -> dict:
         """The two-phase publish, used by both :meth:`create` and
         :meth:`submit_version`. See the module docstring for the ordering.
@@ -818,6 +822,7 @@ class ArtifactsService:
                 writing_style_digest=writing_style[1],
                 summary=summary,
                 keywords=keywords,
+                publish_token=publish_token,
             )
 
         try:  # upload
@@ -1134,6 +1139,7 @@ class ArtifactsService:
         comments_visible: bool = True,
         reader_menu_hidden: list[str] | str | None = None,
         cover: Any = None,
+        publish_token: str | None = None,
     ) -> dict:
         """Create an artifact and its first, ``live`` version."""
         self._check_visibility(visibility)
@@ -1182,6 +1188,7 @@ class ArtifactsService:
                 summary=summary,
                 keywords=keywords,
                 preassign_id=cover_key is not None,
+                publish_token=publish_token,
             )
         except Exception:
             if cover_key is not None:
@@ -1227,6 +1234,7 @@ class ArtifactsService:
         summary: Any,
         keywords: Any,
         preassign_id: bool = False,
+        publish_token: str | None = None,
     ) -> dict:
         preassigned = {"artifact_id": artifact_id} if preassign_id else {}
         artifact = self.repo.create(
@@ -1271,6 +1279,7 @@ class ArtifactsService:
             actions=actions,
             summary=summary,
             keywords=keywords,
+            publish_token=publish_token,
         )
         return artifact
 
@@ -1291,6 +1300,7 @@ class ArtifactsService:
         require_head: bool = False,
         content_system_ref: Any = None,
         writing_style_ref: Any = None,
+        publish_token: str | None = None,
     ) -> dict:
         """Publish a new ``live`` version — Editors only (the owner, the
         ``manage`` level, an admin). Everyone else contributes a comment.
@@ -1373,6 +1383,7 @@ class ArtifactsService:
             keywords=checked["keywords"],
             rename_to=title.strip() if title is not None else None,
             require_head=require_head,
+            publish_token=publish_token,
         )
         self.notify_changed(artifact_id, "version")
         usage_telemetry.emit(
@@ -1948,9 +1959,13 @@ class ArtifactsService:
             if effective_mode == "viewer" and (artifact.get("data_mode") or "none") != "viewer":
                 # Per-reader data hands each reader's rows to this artifact's
                 # script: only an approved author may switch it on.
+                from src.artifacts.owner_only_data import is_chat_pin, owner_only_chat_live_data
                 from src.artifacts.viewer_authors import require_approved_author
 
-                require_approved_author(self._user_id(actor, required=False))
+                if not is_chat_pin(artifact) or not owner_only_chat_live_data(
+                    artifact, self.repo.get_version(artifact_id, artifact.get("head_version") or 0), data_mode="viewer"
+                ):
+                    require_approved_author(self._user_id(actor, required=False))
             if effective_mode == "shared":
                 if not identity:
                     raise InvalidContent(
@@ -1965,7 +1980,15 @@ class ArtifactsService:
         if patch.get("data_mode") == "viewer":
             # Viewer data reaches the author's script; it waits for the
             # head version's security review (src/artifacts/code_review.py).
-            self._request_code_review(artifact_id)
+            from src.artifacts.owner_only_data import is_chat_pin, owner_only_chat_live_data
+
+            if not is_chat_pin(artifact):
+                self._request_code_review(artifact_id)
+            else:
+                fresh = self._require(artifact_id)
+                version = self.repo.get_version(artifact_id, fresh.get("head_version") or 0)
+                if not owner_only_chat_live_data(fresh, version):
+                    self._request_code_review(artifact_id)
         return self.data_settings(artifact_id)
 
     def _check_interval(self, value: Any) -> int:
@@ -2611,6 +2634,7 @@ class ArtifactsService:
         )
         self._events_committed()
         self._enqueue_mentions(added.get("mentions") or [])
+        self._enqueue_reply_emails(thread, added, user_id)
         self.notify_changed(artifact_id, "comment", comment_author=thread.get("author_user_id"))
         usage_telemetry.emit(
             usage_telemetry.EVENT_COMMENT, artifact_id, actor=actor, attributes={"agnes.comment.action": "reply"}
@@ -2623,6 +2647,17 @@ class ArtifactsService:
             attrs={"comment_action": "reply"},
         )
         return self._with_author_names([{"replies": [added]}])[0]["replies"][0]
+
+    def _enqueue_reply_emails(self, thread: dict, reply: dict, author_id: str) -> None:
+        from app.worker.kinds_artifact_replies import emails_enabled, enqueue_reply_jobs, reply_recipients
+
+        try:
+            if not emails_enabled():
+                return
+            mentioned = [m["user_id"] for m in reply.get("mentions") or [] if m.get("user_id")]
+            enqueue_reply_jobs(str(reply["id"]), reply_recipients(thread, author_id, mentioned))
+        except Exception:
+            log.warning("artifacts: could not enqueue reply emails for %s", reply.get("id"), exc_info=True)
 
     def _enqueue_mentions(self, mentions: list[dict]) -> None:
         ids = [m["id"] for m in mentions]

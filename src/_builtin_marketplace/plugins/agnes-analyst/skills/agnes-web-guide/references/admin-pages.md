@@ -127,6 +127,10 @@ who receives it:
 - `/admin/store` — store moderation: approve or reject published items. Hidden
   by default (`features.store_moderation_enabled`); redirects home when off.
 - `/admin/store/submissions` — community submissions queue.
+- `/admin/apps` — every app on the instance, whoever owns it, with its state, last
+  use and opens. A row's menu moves the app to another owner (it must then be
+  redeployed) or deletes it, with a choice to delete the tables it collected;
+  Remove unused apps previews and deletes apps nobody has used for a while.
 - `/admin/agents` — every agent people have built, whoever owns it: owner,
   how much of the owner's access it reaches, which groups can use it and
   whether agent tokens are still live for it. Flags agents whose owner has

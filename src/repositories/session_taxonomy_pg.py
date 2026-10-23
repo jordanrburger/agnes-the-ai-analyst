@@ -57,10 +57,10 @@ _CONVERSATION_OUTCOMES = sa.text(
 )
 
 
-def _health_sql(path_column: str) -> sa.TextClause:
-    return sa.text(
+def _health_ctes(node_column: str, scope: str) -> str:
+    return (
         "WITH conv AS (SELECT source, thread_id, user_id, task_succeeded, is_technical_failure, failure_type, "
-        f"{path_column} AS node_id, attributed FROM ({_WINDOW_CONVERSATIONS}) w WHERE {path_column} IS NOT NULL), "
+        f"{node_column} AS node_id, attributed FROM ({_WINDOW_CONVERSATIONS}) w WHERE {scope}), "
         "health AS (SELECT node_id, count(*) AS conversations, count(DISTINCT user_id) AS users, "
         "count(*) FILTER (WHERE task_succeeded) AS succeeded, "
         "count(*) FILTER (WHERE NOT task_succeeded) AS failures, "
@@ -73,15 +73,36 @@ def _health_sql(path_column: str) -> sa.TextClause:
         "ms.signal_kind, count(*) AS n FROM conv c JOIN memory_signals ms ON ms.source = c.source "
         f"AND ms.thread_id = c.thread_id WHERE {CURRENT_SIGNAL_SQL} "
         "AND ms.signal_kind = ANY(:kinds) GROUP BY c.node_id, ms.signal_kind) x GROUP BY node_id) "
-        "SELECT n.id AS node_id, n.name, n.parent_id, n.status, coalesce(h.conversations, 0) AS conversations, "
-        "coalesce(h.users, 0) AS users, coalesce(h.succeeded, 0) AS succeeded, coalesce(h.failures, 0) AS failures, "
-        "coalesce(h.behavioral_failures, 0) AS behavioral_failures, coalesce(h.attributed, 0) AS attributed, "
-        "coalesce(fm.mix, '{}'::jsonb) AS failure_types, coalesce(sm.mix, '{}'::jsonb) AS signals "
-        "FROM session_taxonomy_nodes n LEFT JOIN health h ON h.node_id = n.id "
+    )
+
+
+_HEALTH_COLUMNS = (
+    "coalesce(h.conversations, 0) AS conversations, "
+    "coalesce(h.users, 0) AS users, coalesce(h.succeeded, 0) AS succeeded, coalesce(h.failures, 0) AS failures, "
+    "coalesce(h.behavioral_failures, 0) AS behavioral_failures, coalesce(h.attributed, 0) AS attributed, "
+    "coalesce(fm.mix, '{}'::jsonb) AS failure_types, coalesce(sm.mix, '{}'::jsonb) AS signals "
+)
+
+
+def _health_sql(path_column: str) -> sa.TextClause:
+    return sa.text(
+        _health_ctes(path_column, f"{path_column} IS NOT NULL")
+        + "SELECT n.id AS node_id, n.name, n.parent_id, n.status, "
+        + _HEALTH_COLUMNS
+        + "FROM session_taxonomy_nodes n LEFT JOIN health h ON h.node_id = n.id "
         "LEFT JOIN failure_mix fm ON fm.node_id = n.id LEFT JOIN signal_mix sm ON sm.node_id = n.id "
         "WHERE n.level = :level AND n.status IN ('active', 'dormant') "
         "ORDER BY coalesce(h.conversations, 0) DESC, n.created_at, n.id"
     )
+
+
+_UNPLACED_HEALTH = sa.text(
+    _health_ctes("CAST(NULL AS TEXT)", "topic_id IS NOT NULL AND category_id IS NULL")
+    + "SELECT "
+    + _HEALTH_COLUMNS
+    + "FROM (SELECT 1) one LEFT JOIN health h ON TRUE LEFT JOIN failure_mix fm ON TRUE "
+    "LEFT JOIN signal_mix sm ON TRUE"
+)
 
 
 def _ratio(part: int, whole: int) -> float | None:
@@ -89,14 +110,20 @@ def _ratio(part: int, whole: int) -> float | None:
 
 
 def _node_health(row: dict[str, Any]) -> dict[str, Any]:
-    conversations = int(row["conversations"])
-    failures = int(row["failures"])
-    signals = {kind: int(row["signals"].get(kind, 0)) for kind in _HEALTH_SIGNAL_KINDS}
     return {
         "node_id": row["node_id"],
         "name": row["name"],
         "parent_id": row["parent_id"],
         "status": row["status"],
+        **_health_metrics(row),
+    }
+
+
+def _health_metrics(row: dict[str, Any]) -> dict[str, Any]:
+    conversations = int(row["conversations"])
+    failures = int(row["failures"])
+    signals = {kind: int(row["signals"].get(kind, 0)) for kind in _HEALTH_SIGNAL_KINDS}
+    return {
         "conversations": conversations,
         "users": int(row["users"]),
         "succeeded": int(row["succeeded"]),
@@ -451,6 +478,12 @@ class SessionTaxonomyPgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(_health_sql(path_column), params).mappings().all()
         return [_node_health(dict(row)) for row in rows]
+
+    def unplaced_health(self, *, since: datetime, until: datetime) -> dict[str, Any]:
+        params = {"since": since, "until": until, "kinds": list(_HEALTH_SIGNAL_KINDS)}
+        with self._engine.connect() as conn:
+            row = conn.execute(_UNPLACED_HEALTH, params).mappings().one()
+        return _health_metrics(dict(row))
 
     def conversation_outcomes(self, *, since: datetime, until: datetime) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:

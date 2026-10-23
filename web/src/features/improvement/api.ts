@@ -21,6 +21,8 @@ import type {
   ProposalPage,
   PromoteBody,
   ProposalSummary,
+  MergeBody,
+  MergeResult,
   RetargetBody,
   StatementEdit,
   StatementEditBody,
@@ -60,6 +62,13 @@ export function improvementApi(api: ApiClient) {
       unwrap(
         api.POST('/api/memory/proposals/{proposal_id}/evaluations', {
           params: { path: { proposal_id: id } },
+        }),
+      ),
+    merge: (id: string, body: MergeBody): Promise<MergeResult> =>
+      unwrap(
+        api.POST('/api/memory/proposals/{proposal_id}/merge', {
+          params: { path: { proposal_id: id } },
+          body,
         }),
       ),
     retarget: (id: string, body: RetargetBody): Promise<Proposal> =>

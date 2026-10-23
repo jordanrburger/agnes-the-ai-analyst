@@ -6,6 +6,8 @@ import { DetailPage, StateView } from '../../../../patterns'
 import { improvementApi } from '../../../../features/improvement/api'
 import { DecisionDialog } from '../../../../features/improvement/DecisionDialog'
 import { EditStatementDialog } from '../../../../features/improvement/EditStatementDialog'
+import { MergeDialog } from '../../../../features/improvement/MergeDialog'
+import { allWaiting, mergeMessage, mergeTargets } from '../../../../features/improvement/merge'
 import { statementEditMessage } from '../../../../features/improvement/edit-statement'
 import {
   errorCode,
@@ -45,6 +47,7 @@ import { listSearch } from '../../../../features/improvement/listState'
 import type {
   Decision,
   DecisionBody,
+  MergeBody,
   Proposal,
   PromoteBody,
   RetargetBody,
@@ -59,7 +62,7 @@ export const Route = createFileRoute('/admin/improvement/proposals/$proposal_id'
   component: ProposalRoute,
 })
 
-type Dialog = 'approve' | 'reject' | 'edit' | 'retarget' | 'promote' | null
+type Dialog = 'approve' | 'reject' | 'edit' | 'retarget' | 'promote' | 'merge' | null
 
 const decisionMessage = (decision: Decision, gap: boolean): string => {
   if (decision.proposal.status === 'applied') return 'Approved and applied.'
@@ -86,6 +89,11 @@ function ProposalRoute() {
   })
   const domains = useQuery({ queryKey: ['improvement', 'domains'], queryFn: client.domains })
   const audiences = useQuery({ queryKey: ['improvement', 'audiences'], queryFn: client.audiences })
+  const waiting = useQuery({
+    queryKey: ['improvement', 'proposals', 'open'],
+    queryFn: () => allWaiting(client),
+    enabled: dialog === 'merge',
+  })
   const isAdmin = bootstrap.user.is_admin
   const reviewHref = reviewListHref(search)
 
@@ -215,6 +223,18 @@ function ProposalRoute() {
     onError: failed('Could not promote it'),
   })
 
+  const merge = useMutation({
+    mutationFn: ({ keepId, body }: { keepId: string; body: MergeBody }) =>
+      client.merge(keepId, body),
+    onSuccess: (result) => {
+      setDialog(null)
+      toast(mergeMessage(result.checks), 'success')
+      void refresh()
+      void navigate({ to: proposalPath(result.proposal.id) })
+    },
+    onError: failed('Could not merge the proposals'),
+  })
+
   const handlers: ProposalHandlers = {
     isAdmin,
     approveLabel: proposal.data
@@ -228,6 +248,7 @@ function ProposalRoute() {
     edit: () => setDialog('edit'),
     retarget: () => setDialog('retarget'),
     promote: () => setDialog('promote'),
+    merge: () => setDialog('merge'),
   }
 
   return (
@@ -273,6 +294,15 @@ function ProposalRoute() {
               canDiscardOriginal={isAdmin}
               onCancel={() => setDialog(null)}
               onSave={(body) => editStatement.mutate(body)}
+            />
+          )}
+          {dialog === 'merge' && (
+            <MergeDialog
+              proposal={proposal.data}
+              targets={waiting.data ? mergeTargets(proposal.data, waiting.data) : undefined}
+              busy={merge.isPending}
+              onCancel={() => setDialog(null)}
+              onMerge={(keepId, body) => merge.mutate({ keepId, body })}
             />
           )}
           {proposal.data.target_kind === 'source_gap' && (

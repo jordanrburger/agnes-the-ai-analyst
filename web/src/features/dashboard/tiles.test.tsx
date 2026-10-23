@@ -1,0 +1,147 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { describe, expect, it, vi } from 'vitest'
+import type { homeDashboardApi } from './api'
+import { Tiles, packed } from './Tiles'
+
+type Client = ReturnType<typeof homeDashboardApi>
+
+const candidates = [
+  {
+    artifact_id: 'a1',
+    artifact_title: 'Finance pulse',
+    query_name: 'revenue_mtd',
+    description: 'Revenue MTD',
+    pinned: true,
+  },
+  {
+    artifact_id: 'a1',
+    artifact_title: 'Finance pulse',
+    query_name: 'open_receivables',
+    description: 'Open receivables',
+    pinned: false,
+  },
+]
+
+function client(pins: object[] = []): Client {
+  return {
+    pins: vi.fn().mockResolvedValue({ pins, limit: 8 }),
+    unpin: vi.fn().mockResolvedValue(undefined),
+    pin: vi.fn().mockResolvedValue({ id: 'pin-2' }),
+    candidates: vi.fn().mockResolvedValue(candidates),
+    tileData: vi.fn().mockImplementation((_id: string, name: string) =>
+      Promise.resolve({
+        columns: ['value', 'unit'],
+        rows: [[name === 'revenue_mtd' ? 1200 : 87, name === 'revenue_mtd' ? 'EUR' : null]],
+        refreshed_at: new Date().toISOString(),
+      }),
+    ),
+  } as unknown as Client
+}
+
+function renderTiles(onTrack = vi.fn(), api: Client = client()) {
+  const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(
+    <QueryClientProvider client={queries}>
+      <Tiles client={api} brand="Agnes" onTrack={onTrack} />
+    </QueryClientProvider>,
+  )
+  return onTrack
+}
+
+describe('Add a number', () => {
+  it('shows each number’s current value and which ones are already on Home', async () => {
+    renderTiles()
+    await userEvent.click(await screen.findByRole('button', { name: 'Add a number' }))
+    expect(await screen.findByText('€1,200')).toBeInTheDocument()
+    expect(await screen.findByText('87')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^Revenue MTD/, pressed: true })).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: /^Open receivables/, pressed: false }),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Finance pulse' })).toBeInTheDocument()
+  })
+
+  it('asks Agnes to track what was searched for', async () => {
+    const onTrack = renderTiles()
+    await userEvent.click(await screen.findByRole('button', { name: 'Add a number' }))
+    await userEvent.type(screen.getByRole('searchbox'), 'churn rate')
+    await userEvent.click(
+      await screen.findByRole('button', { name: /Ask Agnes to track “churn rate”/ }),
+    )
+    expect(onTrack).toHaveBeenCalledWith('Track churn rate for me')
+  })
+
+  it('unpins a number that is already on Home from the same list', async () => {
+    const api = client([
+      {
+        id: 'pin-1',
+        artifact_id: 'a1',
+        query_name: 'revenue_mtd',
+        query_description: 'Revenue MTD',
+        artifact_title: 'Finance pulse',
+        position: 0,
+        available: true,
+      },
+    ])
+    renderTiles(vi.fn(), api)
+    await userEvent.click(await screen.findByRole('button', { name: /^Add a number/ }))
+    await userEvent.click(
+      await screen.findByRole('button', { name: /^Revenue MTD/, pressed: true }),
+    )
+    expect(api.unpin).toHaveBeenCalledWith('pin-1')
+  })
+
+  it('pins a number from its card and keeps the dialog open to pick more', async () => {
+    const api = client()
+    renderTiles(vi.fn(), api)
+    await userEvent.click(await screen.findByRole('button', { name: 'Add a number' }))
+    await userEvent.click(
+      await screen.findByRole('button', { name: /^Open receivables/, pressed: false }),
+    )
+    expect(api.pin).toHaveBeenCalledWith('a1', 'open_receivables')
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /done/i })).toBeInTheDocument()
+  })
+})
+
+describe('Your numbers at the pin limit', () => {
+  it('still opens the gallery so a number can be unpinned to make room', async () => {
+    const pins = Array.from({ length: 8 }, (_, i) => ({
+      id: `pin-${i}`,
+      artifact_id: 'a1',
+      query_name: i === 0 ? 'revenue_mtd' : `q${i}`,
+      query_description: `Number ${i}`,
+      artifact_title: 'Finance pulse',
+      position: i,
+      available: true,
+    }))
+    renderTiles(vi.fn(), client(pins))
+    await userEvent.click(await screen.findByRole('button', { name: /edit numbers/i }))
+    expect(await screen.findByRole('button', { name: /^Revenue MTD/, pressed: true })).toBeEnabled()
+    expect(screen.getByRole('button', { name: /^Open receivables/, pressed: false })).toBeDisabled()
+  })
+})
+
+describe('the Add numbers gallery layout', () => {
+  const group = (id: string, n: number) => ({
+    id,
+    title: id,
+    items: Array.from({ length: n }, (_, i) => ({ artifact_id: id, query_name: `q${i}` })),
+  })
+
+  it('keeps every card one column wide and lets small groups share a row', () => {
+    const placed = packed(
+      [group('revenue', 2), group('pipeline', 2), group('support', 2), group('churn', 1)].map(
+        (g) => g as unknown as Parameters<typeof packed>[0][number],
+      ),
+    )
+    expect(placed.map((p) => [p.group.id, p.span])).toEqual([
+      ['revenue', 2],
+      ['churn', 1],
+      ['pipeline', 2],
+      ['support', 2],
+    ])
+  })
+})
