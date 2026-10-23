@@ -2,7 +2,7 @@ import { JumpToLatest, ThinkingIndicator } from '@keboola/design'
 import { Fragment, useLayoutEffect, useMemo, useRef } from 'react'
 import { activityLabel } from './activityLabel'
 import type { SendFeedback } from './AnswerFooter'
-import { AssistantMessage, type AssistantIdentity } from './AssistantMessage'
+import { AssistantMessage, type AssistantIdentity, type Suggest } from './AssistantMessage'
 import type { DecisionHandlers } from './DecisionView'
 import type { ChatNotice, TranscriptItem, TranscriptState } from './model'
 import { NoticeRow } from './NoticeRow'
@@ -33,6 +33,7 @@ export interface TranscriptProps {
   onAskAgain: (() => void) | null
   decisionHandlers: DecisionHandlers
   notes: NotesContext
+  suggest: Suggest | null
 }
 
 const isAnswering = (state: TranscriptState) => {
@@ -73,6 +74,7 @@ export const Transcript = ({
   onAskAgain,
   decisionHandlers,
   notes,
+  suggest,
 }: TranscriptProps) => {
   const standing = useMemo(
     () => standingByMessage(state.items, state.liveStanding),
@@ -146,6 +148,8 @@ export const Transcript = ({
                   viewer={viewer}
                   onRetry={onRetry}
                   onDiscard={onDiscard}
+                  client={notes.client}
+                  chatId={notes.chatId}
                 />
                 {(standing.get(message.persistedId ?? message.id) ?? []).map((event) => (
                   <StandingLine key={event.revisionId} event={event} context={notes} />
@@ -160,6 +164,7 @@ export const Transcript = ({
                 onAskAgain={index === lastAnswer && onAskAgain ? onAskAgain : undefined}
                 decisions={state.decisions}
                 decisionHandlers={decisionHandlers}
+                suggest={index === lastAnswer && index > lastUser && suggest ? suggest : undefined}
               />
             )
           })}

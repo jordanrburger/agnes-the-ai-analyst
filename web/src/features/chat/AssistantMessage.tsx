@@ -7,6 +7,8 @@ import { AnswerFooter, type SendFeedback } from './AnswerFooter'
 import { AnswerMarkdown } from './AnswerMarkdown'
 import { DecisionView, type DecisionHandlers } from './DecisionView'
 import type { ChatMessage, DecisionCard } from './model'
+import { SuggestedActions } from './SuggestedActions'
+import { nextActionsOf } from './nextActions'
 import { messageText, segmentsOf } from './segments'
 import { StepRun } from './StepRun'
 import { stripTrailerFences } from './trailerFences'
@@ -18,6 +20,11 @@ export interface AssistantIdentity {
   isDefault: boolean
 }
 
+export interface Suggest {
+  disabled: boolean
+  onPick: (text: string, turnId: string | null) => void
+}
+
 export const AssistantMessage = ({
   message,
   identity,
@@ -25,6 +32,7 @@ export const AssistantMessage = ({
   onAskAgain,
   decisions,
   decisionHandlers,
+  suggest,
 }: {
   message: ChatMessage
   identity: AssistantIdentity
@@ -32,9 +40,11 @@ export const AssistantMessage = ({
   onAskAgain: (() => void) | undefined
   decisions: Readonly<Record<string, DecisionCard>>
   decisionHandlers: DecisionHandlers
+  suggest: Suggest | undefined
 }) => {
   const live = message.streaming === true
   const segments = segmentsOf(message.parts)
+  const actions = suggest ? nextActionsOf(messageText(message.parts)) : []
   const copyText = live ? '' : stripTrailerFences(messageText(message.parts)).trim()
   return (
     <MessageBubble
@@ -91,6 +101,13 @@ export const AssistantMessage = ({
           ))}
         {message.agentQuestion && (
           <AgentQuestionCard question={message.agentQuestion} client={decisionHandlers.client} />
+        )}
+        {suggest && actions.length > 0 && (
+          <SuggestedActions
+            actions={actions}
+            disabled={suggest.disabled || live}
+            onPick={(text) => suggest.onPick(text, message.turnId ?? null)}
+          />
         )}
       </div>
     </MessageBubble>

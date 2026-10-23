@@ -741,19 +741,20 @@
          Empty and hidden until something is pasted; chat.js builds the chips
          with createElement + textContent (file names are user-supplied strings,
          never innerHTML). #}
-      {% if not look_next() %}
+      {% macro composer_strips() %}
       <div id="chat-attachments" class="cloud-chat-attachments" hidden
            aria-live="polite" aria-label="Attachments"></div>
-      {% endif %}
       {# Artifacts staged for the NEXT message ("+ → Artifact", #2983 PR D):
          the same strip geometry as the attachments above; chips are built by
          chat_artifact_picker.js with createElement + textContent (titles are
          author-written strings, never innerHTML). #}
-      {% if not look_next() %}
       <div id="chat-artifact-chips" class="cloud-chat-attachments" hidden
            aria-live="polite" aria-label="Attached artifacts"></div>
       <div id="chat-run-reply" class="cloud-chat-attachments" hidden
            aria-live="polite" aria-label="About a run"></div>
+      {% endmacro %}
+      {% if not look_next() %}
+      {{ composer_strips() }}
       {% endif %}
       <div id="chat-artifact-selection" class="cloud-chat-artifact-selection" hidden aria-live="polite">
         <span id="chat-artifact-selection-label" class="cloud-chat-artifact-selection-label">Selected</span>
@@ -775,12 +776,7 @@
         <span class="ai-beam-comet"></span>
         <span class="ai-beam-comet ai-beam-comet--second"></span>
       </span>
-      <div id="chat-attachments" class="cloud-chat-attachments" hidden
-           aria-live="polite" aria-label="Attachments"></div>
-      <div id="chat-artifact-chips" class="cloud-chat-attachments" hidden
-           aria-live="polite" aria-label="Attached artifacts"></div>
-      <div id="chat-run-reply" class="cloud-chat-attachments" hidden
-           aria-live="polite" aria-label="About a run"></div>
+      {{ composer_strips() }}
       {% endif %}
       <div class="cloud-chat-composer">
       {# "+" button + its upload menu, wrapped together in a position:relative
