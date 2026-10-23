@@ -134,7 +134,11 @@ class SharePointDriveSyncPgRepository:
         except sa.exc.OperationalError as exc:
             if not exceeded_statement_bound(exc):
                 raise
-            logger.info("sharepoint delta request for drive %s skipped: the drive row is locked by a commit", drive_id)
+            logger.info(
+                "sharepoint delta request for drive %s skipped: timed out or cancelled (sqlstate %s)",
+                drive_id,
+                getattr(getattr(exc, "orig", exc), "sqlstate", None),
+            )
             return None
         return int(gen) if gen is not None else None
 

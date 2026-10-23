@@ -809,7 +809,7 @@ reconciled: missed content changes and failed files are read again, and
 files without a binding are looked up. While a walk saves a large library, a
 change notification or scheduled read of that library waits at most
 `sharepoint.access.drive_lock_wait_ms` and is then skipped; the walk's own save
-or the next 5-minute read catches up. This runs in either read model. Document content keeps arriving
+or a following scheduled read catches up later. This runs in either read model. Document content keeps arriving
 exactly as before (the connection's change notifications start an
 extraction) while the read model is `collection`.
 
