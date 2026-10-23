@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { intentOf, parseVersion } from './discussLink'
+import { intentKey, intentOf, parseVersion } from './discussLink'
 
 describe('intentOf', () => {
   it('reads an artifact link with its ask, version and comment', () => {
@@ -33,5 +33,16 @@ describe('intentOf', () => {
     expect(parseVersion('0')).toBeNull()
     expect(parseVersion('2147483648')).toBeNull()
     expect(parseVersion('12')).toBe(12)
+  })
+})
+
+describe('intentKey', () => {
+  it('differs per link and is null without one', () => {
+    const a = intentKey(intentOf({ artifact: 'a' }))
+    expect(a).not.toBeNull()
+    expect(intentKey(intentOf({ artifact: 'a' }))).toBe(a)
+    expect(intentKey(intentOf({ artifact: 'b' }))).not.toBe(a)
+    expect(intentKey(intentOf({ artifact: 'a', ask: '1' }))).not.toBe(a)
+    expect(intentKey(intentOf({}))).toBeNull()
   })
 })
