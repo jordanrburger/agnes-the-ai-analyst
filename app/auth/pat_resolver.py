@@ -222,6 +222,7 @@ def lineage_refusal(tokens_repo: Any, token_ids: Iterable[str]) -> ResolutionRea
 
 
 SESSION_CLAIM = "parent_session"
+_SHA256_HEX_RE = re.compile(r"[0-9a-f]{64}")
 OAUTH_TOKEN_HASH_CLAIM = "parent_oauth_token_hash"
 
 
@@ -242,7 +243,7 @@ def _session_anchor_refusal(user: Mapping[str, Any], session: Any) -> Resolution
     if not isinstance(session, Mapping):
         return "invalid_token"
     sub, iat = session.get("sub"), session.get("iat")
-    if not isinstance(sub, str) or not sub or isinstance(iat, bool) or not isinstance(iat, int):
+    if not isinstance(sub, str) or not sub or "\x00" in sub or isinstance(iat, bool) or not isinstance(iat, int):
         return "invalid_token"
     try:
         issued_at = datetime.fromtimestamp(iat, tz=UTC)
@@ -268,7 +269,9 @@ def credential_anchor_refusal(user: Mapping[str, Any], payload: Mapping[str, Any
         from app.auth.mcp_oauth import access_token_hash_is_live
 
         oauth_token_hash = payload[OAUTH_TOKEN_HASH_CLAIM]
-        if not isinstance(oauth_token_hash, str) or not access_token_hash_is_live(oauth_token_hash):
+        if not isinstance(oauth_token_hash, str) or not _SHA256_HEX_RE.fullmatch(oauth_token_hash):
+            return "invalid_token"
+        if not access_token_hash_is_live(oauth_token_hash):
             return "invalid_token"
     return None
 

@@ -262,7 +262,7 @@ def _access_token_row_is_live(row: dict) -> bool:
     if row.get("revoked_at") is not None:
         return False
     exp = row.get("expires_at")
-    return exp is None or exp >= int(time.time())
+    return exp is None or exp > int(time.time())
 
 
 def access_token_hash_is_live(token_hash: str) -> bool:
