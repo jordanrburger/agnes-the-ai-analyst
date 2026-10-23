@@ -239,7 +239,7 @@ class WorkingCopies:
         try:
             version, _ = self._seed_version(artifact)
         except NotFound:
-            return "agnes", None
+            return "none", None
         if version.get("source_type") != "markdown":
             return "agnes", None
         stored = self.artifacts.read_source(artifact["id"], int(version["number"]))

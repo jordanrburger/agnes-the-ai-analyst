@@ -7,7 +7,10 @@ import { EditorPage } from './EditorPage'
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => vi.fn(),
   useRouteContext: () => ({
-    bootstrap: { instance: { brand_short: 'Agnes' }, artifacts: { edit_prompt: 'Edit "{title}" ({url})' } },
+    bootstrap: {
+      instance: { brand_short: 'Agnes' },
+      artifacts: { edit_prompt: 'Edit "{title}" ({url})' },
+    },
   }),
 }))
 

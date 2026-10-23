@@ -51,6 +51,8 @@ def edit_entry(app: Any, user: Any, artifact: dict, level: str | None) -> EditEn
         route, reason = working_copies().edit_route(human_id(user), artifact)
     except Exception:
         route, reason = "agnes", None
+    if route == "none":
+        return None
     if route == "editor":
         return EditEntry(state="edit")
     if not user_may_start_chat(app, user):
