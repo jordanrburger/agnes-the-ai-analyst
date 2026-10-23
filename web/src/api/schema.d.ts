@@ -18500,9 +18500,9 @@ export interface paths {
          * Get Data App Query Cost
          * @description Queries a hosted data app sent, the data they scanned and billed, an estimated spend and who ran them.
          *
-         *     Owner, collaborator or Admin only. Counts only queries stamped with the app's slug, so it is empty
-         *     until the ``data_app_query_cost`` switch is on. Spend is an estimate: billed bytes times the configured
-         *     price per TiB, and only BigQuery reports billed bytes.
+         *     Owner, collaborator or Admin only, and ``404 query_cost_disabled`` until an admin turns on the
+         *     ``data_app_query_cost`` switch. Counts only queries stamped with the app's slug. Spend is an estimate:
+         *     billed bytes times the configured price per TiB, and only BigQuery reports billed bytes.
          */
         get: operations["get_data_app_query_cost_api_data_apps__slug__query_cost_get"];
         put?: never;
@@ -43709,6 +43709,11 @@ export interface components {
             parent_app_id?: string | null;
             /** Parent Slug */
             parent_slug?: string | null;
+            /**
+             * Query Cost Enabled
+             * @default false
+             */
+            query_cost_enabled: boolean;
             /** Reachable */
             reachable: boolean;
             /** Repo Branch */
@@ -43936,6 +43941,11 @@ export interface components {
             parent_app_id?: string | null;
             /** Parent Slug */
             parent_slug?: string | null;
+            /**
+             * Query Cost Enabled
+             * @default false
+             */
+            query_cost_enabled: boolean;
             /** Reachable */
             reachable: boolean;
             /** Repo Branch */
@@ -44035,6 +44045,11 @@ export interface components {
             parent_app_id?: string | null;
             /** Parent Slug */
             parent_slug?: string | null;
+            /**
+             * Query Cost Enabled
+             * @default false
+             */
+            query_cost_enabled: boolean;
             /** Reachable */
             reachable: boolean;
             /** Redeploy */
@@ -44100,8 +44115,6 @@ export interface components {
              * @enum {string}
              */
             data_identity: "owner" | "viewer";
-            /** Enabled */
-            enabled: boolean;
             /**
              * Period
              * @enum {string}

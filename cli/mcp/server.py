@@ -1464,6 +1464,33 @@ def data_app_usage(slug: str, days: int = 30) -> dict:
         raise ValueError(_mcp_error(f"data_app_usage({slug})", exc)) from exc
 
 
+@tool(read_only=True)
+def data_app_query_cost(slug: str, period: str = "last_7_days") -> dict:
+    """Show what a hosted data app's queries cost - owner, collaborator or Admin only.
+
+    Available only after an admin turns on "Track query cost per data app" in Server
+    settings; until then it answers ``query_cost_disabled``. Counts the queries the app
+    sent, the data they scanned and BigQuery billed, an estimated spend (billed bytes
+    times a price per TiB; only BigQuery reports billed bytes) and who was using the app.
+
+    Args:
+        slug: The app's slug.
+        period: ``today``, ``yesterday``, ``last_7_days`` (default), ``last_30_days`` or
+            ``last_90_days``.
+
+    Returns ``{slug, period, since, until, data_identity, usd_per_tib, summary: {queries,
+    failed, bytes_scanned, bytes_billed, people, spend_usd}, daily: [{day, queries,
+    bytes_billed, spend_usd}], by_user: [{name, email, queries, bytes_scanned,
+    bytes_billed, spend_usd, share}]}``. An app with ``data_identity`` ``owner`` runs
+    every query as its owner, so ``by_user`` holds one person. Mirrors
+    ``GET /api/data-apps/{slug}/query-cost`` and ``agnes app query-cost``.
+    """
+    try:
+        return api_get_json(f"/api/data-apps/{_app_segment(slug, 'slug')}/query-cost", period=period)
+    except V2ClientError as exc:
+        raise ValueError(_mcp_error(f"data_app_query_cost({slug})", exc)) from exc
+
+
 @tool(read_only=False, idempotent=True)
 def data_app_set_description(slug: str, description: str) -> dict:
     """Set the admin description override on a managed (linked) data app.

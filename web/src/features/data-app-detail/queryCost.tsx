@@ -115,21 +115,6 @@ export function QueryCostSection({
     <StateView state="loading" message="Loading query cost…" />
   ) : cost.isError ? (
     <StateView state="failed" message={humanError(cost.error)} />
-  ) : !cost.data.enabled ? (
-    <StateView
-      state="empty"
-      message={
-        isAdmin ? (
-          <>
-            Query cost tracking is off on this instance.{' '}
-            <AppLink href={SETTINGS_HREF}>Turn it on</AppLink> in Server settings, under Advanced
-            settings, Integrations.
-          </>
-        ) : (
-          'Query cost tracking is off on this instance. An admin can turn it on in Server settings.'
-        )
-      }
-    />
   ) : (
     <QueryCostReport cost={cost.data} isAdmin={isAdmin} />
   )

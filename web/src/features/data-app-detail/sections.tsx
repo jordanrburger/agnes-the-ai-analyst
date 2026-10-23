@@ -71,7 +71,13 @@ import {
   TABLES_QUERY_KEY,
   FILES_QUERY_KEY,
 } from './keys'
-import type { DataAppDetail, DataAppFile, DataAppPatchResult, DataAppTable } from './types'
+import {
+  queryCostEnabledOf,
+  type DataAppDetail,
+  type DataAppFile,
+  type DataAppPatchResult,
+  type DataAppTable,
+} from './types'
 
 const IDENTITY_OPTIONS: SelectOption[] = [
   {
@@ -1299,14 +1305,16 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
         collapsible: 'closed',
         body: <UsageSection api={ctx.api} app={app} form={ctx.form} />,
       })
-      sections.push({
-        id: 'query-cost',
-        icon: <Coins aria-hidden size={16} />,
-        title: 'Query cost',
-        meta: 'Queries the app ran, data scanned and who was using it',
-        collapsible: 'closed',
-        body: <QueryCostSection api={ctx.api} app={app} isAdmin={ctx.isAdmin} />,
-      })
+      if (queryCostEnabledOf(app)) {
+        sections.push({
+          id: 'query-cost',
+          icon: <Coins aria-hidden size={16} />,
+          title: 'Query cost',
+          meta: 'Queries the app ran, data scanned and who was using it',
+          collapsible: 'closed',
+          body: <QueryCostSection api={ctx.api} app={app} isAdmin={ctx.isAdmin} />,
+        })
+      }
     }
     sections.push({
       id: 'logs',

@@ -39,7 +39,6 @@ export type QueryCostPeriod =
 
 export interface DataAppQueryCost {
   slug: string
-  enabled: boolean
   period: QueryCostPeriod
   since: string
   until: string
@@ -64,6 +63,10 @@ export interface DataAppQueryCost {
     spend_usd: number
     share: number
   }[]
+}
+
+export function queryCostEnabledOf(app: object): boolean {
+  return (app as { query_cost_enabled?: boolean | null }).query_cost_enabled === true
 }
 
 export function usageTrackingOf(app: object): boolean {

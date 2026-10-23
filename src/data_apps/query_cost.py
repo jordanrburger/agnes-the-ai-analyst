@@ -110,7 +110,6 @@ def build_report(row: Mapping[str, Any], period: str) -> dict[str, Any]:
 
     return {
         "slug": row["slug"],
-        "enabled": enabled(),
         "period": period,
         "since": first.isoformat(),
         "until": (end - timedelta(days=1)).isoformat(),

@@ -65,7 +65,6 @@ def test_report_counts_only_this_apps_queries_per_person(seeded_app, switch_on):
 
     report = query_cost.build_report({"slug": "sales"}, "today")
 
-    assert report["enabled"] is True
     assert report["summary"]["queries"] == 3
     assert report["summary"]["failed"] == 1
     assert report["summary"]["bytes_billed"] == 3 * tib

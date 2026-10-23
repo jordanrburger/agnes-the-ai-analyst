@@ -292,11 +292,17 @@ The chat assistant can switch tracking on or off and read the numbers for you.
 
 ## Seeing what an app's queries cost
 
-When an admin turns on **Track query cost per data app** in Server settings, the app's page gets a **Query cost** section under Usage. Pick Today, Yesterday, Last 7 days, Last 30 days or Last 90 days. It shows an estimated spend, how many queries the app ran (and how many failed), how much data they scanned, and a chart of spend by person. The owner, collaborators and admins see it.
+When an admin turns on **Track query cost per data app** in Server settings, the app's page gets a **Query cost** section under Usage. Until then the section is not on the page, and the command and chat tool below answer that tracking is off. Pick Today, Yesterday, Last 7 days, Last 30 days or Last 90 days. It shows an estimated spend, how many queries the app ran (and how many failed), how much data they scanned, and a chart of spend by person. The owner, collaborators and admins see it.
 
 Estimated spend is the data BigQuery billed for the app's queries times a price per TiB. Admins see the price next to the number, with a link to change it in Server settings. It is an estimate: only BigQuery reports billed data, so queries on other sources count as $0, and it ignores any discount or flat-rate plan you have with your cloud provider.
 
 The chart splits by person only for an app whose data identity is **viewer**. An app that reads data as its owner runs every query as the owner, so all of its spend shows under the owner. Queries sent while tracking was off are not counted, and turning it on does not count them afterwards.
+
+```bash
+agnes app query-cost <slug> --period last_7_days   # also: today, yesterday, last_30_days, last_90_days
+```
+
+The chat assistant can read the same numbers for you.
 
 On BigQuery, each of the app's jobs also carries a `data_app` label with the app's name, so the cost can be read in your Google Cloud billing export as well.
 

@@ -30200,6 +30200,11 @@
             ],
             "title": "Parent Slug"
           },
+          "query_cost_enabled": {
+            "default": false,
+            "title": "Query Cost Enabled",
+            "type": "boolean"
+          },
           "reachable": {
             "title": "Reachable",
             "type": "boolean"
@@ -30944,6 +30949,11 @@
             ],
             "title": "Parent Slug"
           },
+          "query_cost_enabled": {
+            "default": false,
+            "title": "Query Cost Enabled",
+            "type": "boolean"
+          },
           "reachable": {
             "title": "Reachable",
             "type": "boolean"
@@ -31320,6 +31330,11 @@
             ],
             "title": "Parent Slug"
           },
+          "query_cost_enabled": {
+            "default": false,
+            "title": "Query Cost Enabled",
+            "type": "boolean"
+          },
           "reachable": {
             "title": "Reachable",
             "type": "boolean"
@@ -31556,10 +31571,6 @@
             "title": "Data Identity",
             "type": "string"
           },
-          "enabled": {
-            "title": "Enabled",
-            "type": "boolean"
-          },
           "period": {
             "enum": [
               "today",
@@ -31593,7 +31604,6 @@
         },
         "required": [
           "slug",
-          "enabled",
           "period",
           "since",
           "until",
@@ -148907,7 +148917,7 @@
     },
     "/api/data-apps/{slug}/query-cost": {
       "get": {
-        "description": "Queries a hosted data app sent, the data they scanned and billed, an estimated spend and who ran them.\n\nOwner, collaborator or Admin only. Counts only queries stamped with the app's slug, so it is empty\nuntil the ``data_app_query_cost`` switch is on. Spend is an estimate: billed bytes times the configured\nprice per TiB, and only BigQuery reports billed bytes.",
+        "description": "Queries a hosted data app sent, the data they scanned and billed, an estimated spend and who ran them.\n\nOwner, collaborator or Admin only, and ``404 query_cost_disabled`` until an admin turns on the\n``data_app_query_cost`` switch. Counts only queries stamped with the app's slug. Spend is an estimate:\nbilled bytes times the configured price per TiB, and only BigQuery reports billed bytes.",
         "operationId": "get_data_app_query_cost_api_data_apps__slug__query_cost_get",
         "parameters": [
           {

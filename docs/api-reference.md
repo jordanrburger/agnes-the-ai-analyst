@@ -7285,15 +7285,16 @@ query cost per data app" in Server settings), every query a hosted app sends thr
 the `params` of its `query.remote` / `query.local` audit row, and its BigQuery jobs carry a
 `data_app` label. `GET /{slug}/query-cost?period=` (`today`, `yesterday`, `last_7_days`
 (default), `last_30_days`, `last_90_days`; owner, collaborator or Admin, `403` otherwise,
-`400 linked_app_not_hosted` for a linked app) returns `{slug, enabled, period, since,
+`400 linked_app_not_hosted` for a linked app) returns `{slug, period, since,
 until, data_identity, usd_per_tib, summary: {queries, failed, bytes_scanned,
 bytes_billed, people, spend_usd}, daily: [{day, queries, bytes_billed, spend_usd}],
 by_user: [{user_id, name, email, queries, bytes_scanned, bytes_billed, spend_usd,
 share}]}`. `spend_usd` is `bytes_billed` times the price per TiB
 (`features.data_app_query_cost_usd_per_tib`, default 6.25), an estimate that only BigQuery
-can fill; with the switch off `enabled` is `false` and rows written before it was turned on
-carry no slug. An owner-identity app runs every query as its owner, so `by_user` holds one
-person.
+can fill; rows written before the switch was turned on carry no slug. An owner-identity app runs every query as its owner, so `by_user` holds one
+person. `404 query_cost_disabled` while the switch is off. CLI: `agnes app query-cost <slug>
+[--period P] [--json]`. MCP: `data_app_query_cost(slug, period)`. Audit read action
+`data_app.query_cost_read`.
 
 **Usage statistics (Postgres-backed instances only).** Off by default per
 app: the owner or an Admin switches it on with `PATCH /{slug}` `{"usage_tracking":

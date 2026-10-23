@@ -380,6 +380,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     "/api/data-apps/{slug}/deploy": ("app deploy", "data_app_deploy"),
     "/api/data-apps/{slug}/logs": ("app logs", "data_app_logs"),
     "/api/data-apps/{slug}/usage": ("app usage", "data_app_usage"),
+    "/api/data-apps/{slug}/query-cost": ("app query-cost", "data_app_query_cost"),
     # "Add artifacts to My Stack" — Stack membership for personal file
     # Collections (permission = ownership/sharing, not admin-RBAC grants).
     # POST (add) → stack_artefact_add; DELETE (remove) → stack_artefact_remove
@@ -1337,10 +1338,6 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
-    "/api/data-apps/{slug}/query-cost": (
-        "the Query cost section on a hosted app's page reads it, behind the data_app_query_cost rollout switch; "
-        "a CLI command and an MCP tool follow once the section has proven itself"
-    ),
     "/api/me/knowledge-repository": (
         "a person creates, reads the status of and deletes their own Personal Knowledge Repository with "
         "`agnes knowledge-repo create|status|delete`; no MCP tool, because an agent never creates or deletes "

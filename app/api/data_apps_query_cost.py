@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
 from app.api.data_apps import _feature_gate, _get_row_or_404, _reject_linked, _require_app_editor
@@ -43,7 +43,6 @@ class DataAppQueryCostPerson(BaseModel):
 
 class DataAppQueryCostOut(BaseModel):
     slug: str
-    enabled: bool
     period: QueryCostPeriod
     since: str
     until: str
@@ -62,11 +61,13 @@ def get_data_app_query_cost(
 ) -> dict[str, Any]:
     """Queries a hosted data app sent, the data they scanned and billed, an estimated spend and who ran them.
 
-    Owner, collaborator or Admin only. Counts only queries stamped with the app's slug, so it is empty
-    until the ``data_app_query_cost`` switch is on. Spend is an estimate: billed bytes times the configured
-    price per TiB, and only BigQuery reports billed bytes.
+    Owner, collaborator or Admin only, and ``404 query_cost_disabled`` until an admin turns on the
+    ``data_app_query_cost`` switch. Counts only queries stamped with the app's slug. Spend is an estimate:
+    billed bytes times the configured price per TiB, and only BigQuery reports billed bytes.
     """
     _feature_gate()
+    if not query_cost.enabled():
+        raise HTTPException(status_code=404, detail="query_cost_disabled")
     row = _get_row_or_404(slug)
     _require_app_editor(user, row)
     _reject_linked(row)

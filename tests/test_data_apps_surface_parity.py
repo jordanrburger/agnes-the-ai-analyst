@@ -22,6 +22,7 @@ CAPABILITIES: dict[str, tuple[str, str, str]] = {
     "stop": ("POST /api/data-apps/{slug}/stop", "app stop", "data_app_stop"),
     "logs": ("GET /api/data-apps/{slug}/logs", "app logs", "data_app_logs"),
     "usage": ("GET /api/data-apps/{slug}/usage", "app usage", "data_app_usage"),
+    "query_cost": ("GET /api/data-apps/{slug}/query-cost", "app query-cost", "data_app_query_cost"),
     "set_usage_tracking": ("PATCH /api/data-apps/{slug}", "app set", "data_app_set_settings"),
     "readiness": ("GET /api/data-apps/{slug}/readiness", "app readiness", "data_app_readiness"),
     "draft_create": ("POST /api/data-apps/{slug}/drafts", "app draft create", "data_app_create_draft"),
@@ -107,6 +108,7 @@ UI_SURFACE: dict[str, tuple[str, str]] = {
     "stop": ("data_app_detail.html", "dda-stop-btn"),
     "logs": ("data_app_detail.html", "dda-logs"),
     "usage": ("", "exempt: usage is shown in the Usage section of the React app page"),
+    "query_cost": ("", "exempt: query cost is shown in the Query cost section of the React app page"),
     "set_usage_tracking": ("", "exempt: the Usage tracking switch lives in the React app page settings"),
     "readiness": ("data_app_detail.html", "dda-readiness"),
     "draft_create": ("", "exempt: drafts are created from a coding session, never from the detail page"),
@@ -142,7 +144,6 @@ EXEMPT_ROUTES: dict[str, str] = {
     "POST /api/data-apps/runner-events": "apps-runner sidecar report channel, authenticated by a shared runner token",
     "POST /api/data-apps/compact-tables": "scheduler-triggered app-owned-tables compaction sweep",
     "POST /api/data-apps/rotate-credentials": "scheduler-triggered credential renewal sweep",
-    "GET /api/data-apps/{slug}/query-cost": "the app page's Query cost section reads it; a CLI command and an MCP tool follow once the section has proven itself behind its rollout switch",
 }
 
 HTTP_ONLY_TOOLS: frozenset[str] = frozenset({"data_app_link", "agnes_data_app_preview"})
