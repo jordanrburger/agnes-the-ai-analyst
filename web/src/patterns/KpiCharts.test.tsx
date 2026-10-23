@@ -44,6 +44,24 @@ describe('KpiTiles', () => {
     expect(history.location.search).toBe('?only_errors=1')
   })
 
+  it('keeps the number itself as the link in today’s look', () => {
+    render(
+      <KpiTiles
+        label="Needs you"
+        tiles={[
+          {
+            label: 'Submissions to review',
+            value: 3,
+            valueLink: { href: '/admin/store', label: 'Review: Submissions to review (3)' },
+          },
+        ]}
+      />,
+    )
+    expect(
+      screen.getByRole('link', { name: 'Review: Submissions to review (3)' }),
+    ).toHaveTextContent('3')
+  })
+
   it('renders nothing without tiles', () => {
     render(<KpiTiles label="Your activity" tiles={[]} />)
     expect(screen.queryByRole('group')).not.toBeInTheDocument()
@@ -107,6 +125,26 @@ describe('KpiTiles in the new look', () => {
       'bad',
     )
     expect(container.querySelector('svg.sparkline')).not.toBeNull()
+  })
+
+  it('makes the whole card the link when the number links somewhere', () => {
+    document.documentElement.dataset.look = 'next'
+    render(
+      <KpiTiles
+        label="Needs you"
+        tiles={[
+          {
+            label: 'Submissions to review',
+            value: 3,
+            valueLink: { href: '/admin/store', label: 'Review: Submissions to review (3)' },
+          },
+        ]}
+      />,
+    )
+    const link = screen.getByRole('link', { name: 'Review: Submissions to review (3)' })
+    expect(link).toHaveAttribute('href', '/admin/store')
+    expect(link).toHaveClass('metric-tile__link')
+    expect(screen.getAllByRole('link')).toHaveLength(1)
   })
 
   it('puts a chart on the same card surface', () => {

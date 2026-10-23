@@ -21,6 +21,7 @@ export interface KpiTile {
   spark?: { data: ChartDatum[]; xKey: string; dataKey: string; name: string }
   href?: string
   current?: boolean
+  valueLink?: { href: string; label: string }
 }
 
 export interface KpiTilesProps {
@@ -51,7 +52,8 @@ function KpiCards({
           key={tile.label}
           label={tile.label}
           value={tile.value}
-          href={tile.href}
+          href={tile.href ?? tile.valueLink?.href}
+          linkLabel={tile.href ? undefined : tile.valueLink?.label}
           current={tile.current}
           delta={
             tile.trend
@@ -83,7 +85,15 @@ export function KpiTiles({ label, tiles, columns }: KpiTilesProps) {
         const card = (
           <StatCard key={tile.label}>
             <StatCard.Label className="kpi-tile__label">{tile.label}</StatCard.Label>
-            <StatCard.Value>{tile.value}</StatCard.Value>
+            <StatCard.Value>
+              {tile.valueLink ? (
+                <AppLink href={tile.valueLink.href} aria-label={tile.valueLink.label}>
+                  {tile.value}
+                </AppLink>
+              ) : (
+                tile.value
+              )}
+            </StatCard.Value>
             {tile.trend ? (
               <StatCard.Trend direction={tile.trend.direction}>{tile.trend.text}</StatCard.Trend>
             ) : null}
