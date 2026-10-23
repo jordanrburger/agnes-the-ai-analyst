@@ -8427,8 +8427,11 @@ Behind the `home_dashboard` switch (default off): every route answers `404 {"err
 
 `GET /api/me/home/tile-candidates` — `200 {candidates}`: live-data queries the caller could pin, newest artifact first, at most 200, each `{artifact_id, artifact_title, query_name, description, data_mode, pinned, artifact_updated_at}`.
 
+`GET /api/me/home/day/{kind}?tz=&fresh=` — `kind` is `meetings` or `tasks`. `200 {state, items, message, more_url}`: today's meetings from the caller's Google Calendar connection, or their open assigned Linear issues, read through the caller's own connection with the same grant, sign-in, rate-limit and audit path as a passthrough tool call. `state` is `ready`, `not_connected`, `expired` (sign in again), `unavailable` (the connection offers nothing Home can list) or `error` (the upstream read failed; `message` says so). `tz` is the viewer's IANA zone and sets what today means (`422 unknown_time_zone` when not recognised); answers are kept two minutes per user, zone and day unless `fresh=true`. Each item is `{id, title, url, start, end, all_day, join_url, context, status, due, project}`; all-day events start and end at local midnight. `404` while Home is off.
+
 REST + web UI only: Home is a page a person arranges for themselves, so there is no CLI or MCP surface.
 
+- /api/me/home/day/{kind}
 - /api/me/home/layout
 - /api/me/home/pins
 - /api/me/home/pins/from-query
