@@ -110,7 +110,7 @@ export const ArtifactPickerDialog = ({
           setText(next)
         }}
         onKeyDown={(event) => {
-          if (event.key === 'Enter' && link) {
+          if (event.key === 'Enter' && pasted) {
             event.preventDefault()
             attachPasted()
           }

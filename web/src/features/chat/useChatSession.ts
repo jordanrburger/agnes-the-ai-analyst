@@ -611,7 +611,7 @@ export const useChatSession = ({
           const done = frame.client_msg_id
           updatePending(id, (list) => list.filter((s) => s.id !== done))
           if (/^artifact/i.test(frame.kind)) giveBackRefused(done)
-          else {
+          else if (frame.persisted !== false) {
             submitExtras.current.delete(done)
             submitContext.current.delete(done)
           }
