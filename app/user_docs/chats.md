@@ -298,6 +298,7 @@ Every answer keeps a quiet row of actions in view:
 - **Copy** copies the answer.
 - **Save as artifact** opens the new artifact form with the answer, titled with your question.
 - **Make it an agent** opens the agent builder with your question as the brief.
+- **Pin to Home** appears when the answer is a single number from a query; see [Home](/documentation/home).
 - The thumbs tell {{ brand }} whether the answer helped. **Ask again** stays on the latest answer.
 
 ### Pointing at a table, artifact or person

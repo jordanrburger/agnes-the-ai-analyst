@@ -8385,6 +8385,31 @@ sharepoint-refresh`.
 - /api/me/stats/sync
 - /api/me/stats/tokens
 
+### `/api/me/home` — Home layout and pins
+
+Behind the `home_dashboard` switch (default off): every route answers `404 {"error": "not_found"}` while it is off. A person's own session or personal token only (`require_person_credential`); an agent credential is refused. Postgres app-state only. Everything here is scoped to the caller and never reads another person's Home.
+
+`GET /api/me/home/layout` — `200 {layout, updated_at}`: the caller's saved arrangement of Home, or `layout: null` when nothing is saved (the client uses its default). `PUT /api/me/home/layout` — body `{layout, if_updated_at?}`. `layout` is an opaque JSON object with an integer `version` and optional `sections` (object), `widths` (object) and `order` (array), at most 16 KiB; a wrong shape is `422 {"error": "invalid_layout"}`, too large is `413 {"error": "layout_too_large"}`. When `if_updated_at` is sent and a newer arrangement was saved since, the write is refused with `409 {"error": "layout_conflict"}` instead of overwriting the other tab's change. `DELETE /api/me/home/layout` — `204`, back to the default. Audited as `home.layout.save` and `home.layout.reset`.
+
+`GET /api/me/home/pins?with_values=` — `200 {pins, limit}`: the caller's pinned live-data queries in their order, at most 8. Each pin is `{id, artifact_id, query_name, position, artifact_title, query_description, available, unavailable_reason, last_value}`; a pin whose artifact was trashed, unshared or lost the query stays listed with `available: false` and a reason, so the tile can say why. `with_values=true` adds each available pin's last stored result as the caller may read it; it never runs the query. Also needs the artifacts feature.
+
+`POST /api/me/home/pins` — body `{artifact_id, query_name}`: pin one named query of a live-data artifact the caller can open. `201` with the pin, or `200` with the existing pin when it was already pinned. `404 artifact_not_found` (missing, trashed or not readable), `400 no_live_data`, `400 unknown_query`, `409 pin_limit`. Audited as `home.pin.add`.
+
+`POST /api/me/home/pins/from-query` — body `{sql, title?}`: pin a chat answer's single number. Runs the read-only statement as the caller (never more than they could query in chat) and refuses a result that is not one row with one number (`422 not_a_single_number`). It then creates a private, script-free live-data artifact owned by the caller and pins it. While that artifact stays private to its owner and script-free its value shows without the live-data author approval and code review; sharing it or adding code ends that exemption. The same statement pinned again reuses the artifact and the pin (`200`). `403 view_as_read_only` in a view-as session, `409 pin_limit`, `409 chat_pin_artifact_limit` (at most 20 numbers pinned from chat), `429 rate_limited` with `Retry-After`. Removing the pin trashes the artifact it created. Audited as `artifact.create` and `home.pin.add`.
+
+`PUT /api/me/home/pins/order` — body `{ids}`: the caller's pin ids in their new order; `400 ids_mismatch` unless it is exactly the current set. Audited as `home.pin.reorder`. `DELETE /api/me/home/pins/{pin_id}` — `204`, or `404 pin_not_found`. Audited as `home.pin.remove`.
+
+`GET /api/me/home/tile-candidates` — `200 {candidates}`: live-data queries the caller could pin, newest artifact first, at most 200, each `{artifact_id, artifact_title, query_name, description, data_mode, pinned, artifact_updated_at}`.
+
+REST + web UI only: Home is a page a person arranges for themselves, so there is no CLI or MCP surface.
+
+- /api/me/home/layout
+- /api/me/home/pins
+- /api/me/home/pins/from-query
+- /api/me/home/pins/order
+- /api/me/home/pins/{pin_id}
+- /api/me/home/tile-candidates
+
 ### `/api/me/knowledge-repository` — Personal Knowledge Repository
 
 A person's own git copy of their Scout vault, hosted by Agnes for them alone,

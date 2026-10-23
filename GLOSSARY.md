@@ -848,8 +848,12 @@ _Avoid_: Alert, insight, problem topic
 The page a person starts their day on.
 
 **Home**:
-A person's own start page: what needs them, what their agents reported, recent chats and artifacts, arranged as they choose. Only that person sees it; it repeats what lives elsewhere and is the record of nothing.
+A person's own start page: what needs them, what their agents reported, recent chats and artifacts, and their Home pins, arranged as they choose and kept with their account. Only that person sees it; it repeats what lives elsewhere and is the record of nothing.
 _Avoid_: Dashboard (on its own), overview, landing page
+
+**Home pin**:
+One live-data query of an Artifact that a person put on their Home, shown as a number tile with its last value. It never runs the query on its own: the value is the one the Artifact last stored for that person. A pin made from a chat answer creates a private Artifact that only its owner sees.
+_Avoid_: Widget, KPI, favourite, tile (on its own)
 
 ## Notifications
 

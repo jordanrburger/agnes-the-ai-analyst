@@ -1,6 +1,6 @@
 ---
 title: Home
-summary: Your start page in {{ brand }} — what needs you, what your agents reported, and a box to ask the next question.
+summary: Your start page in {{ brand }} — what needs you, what your agents reported, the numbers you pinned, and a box to ask the next question.
 section: Getting started
 order: 15
 requires: home_dashboard
@@ -10,14 +10,32 @@ requires: home_dashboard
 
 ## What Home shows
 
-- **A greeting and one line about your day**: how many things need you, a meeting starting soon and overdue tasks. Each part links to its section, and the line is hidden when there is nothing to say.
+- **A greeting and one line about your day**: how many things need you, a meeting starting soon, the number that moved most and overdue tasks. Each part links to its section, and the line is hidden when there is nothing to say.
 - **An ask box.** Type a question, attach a data file or a document, and press **Enter**. {{ brand }} opens a new chat and sends it once. The suggestions under the box start from what changed for you today, then the questions people in your role usually ask.
 - **Your day**: the agents that need an action from you, each with the action first (Answer, Allow tool, Reconnect, Retry), and the things waiting in your [Inbox](/inbox).
 - **From your agents**: the latest report of each of your schedules from the last seven days, as one headline sentence.
+- **Your numbers**: the numbers you pinned, each with its value, change, trend and how fresh it is.
 - **Recent chats and artifacts** to pick up where you left off.
 
 ## Arranging Home
 
 Choose **Customize** to arrange the page in place. Drag a section by its handle, set it to half or full width, or hide it with its eye; hidden sections come back from **Add section**. **Layouts** offers a few starting arrangements. Every change shows a toast with **Undo**, and **Reset** puts the default back.
 
-Your arrangement is kept in this browser.
+Your arrangement is kept with your account, so it follows you to another browser or device.
+
+## Pinning a number
+
+A pinned number is one named query of an [artifact](/documentation/artifacts) that has live data. **Add a number** on Home lists every such query you can read; pick one and it becomes a tile. You can pin up to eight.
+
+- A tile shows the value the artifact last stored for you, with your own access. It never shows more than you could see by opening the artifact.
+- **Open** goes to the artifact, and **Ask why** starts a chat about the number.
+- If you can no longer read the artifact, or the query was removed, the tile says so in plain words instead of a number. A number waiting for an admin to approve its live data says that too.
+- Drag tiles to reorder them, and remove one from its menu (with **Undo**).
+
+## Pinning a number from a chat answer
+
+When a chat answer comes from a query that returned exactly one number, **Pin to Home** appears among the answer's actions. One click makes a private artifact for that query, owned by you and visible to nobody else, and pins it to your Home. The value shows at once.
+
+The query runs with your own data access. As long as the artifact stays private to you and has no code of its own, it needs no extra approval. If you share it, publish it or add HTML or scripts to it, it follows the usual rules for live data and its value may wait for an admin's approval, for you too.
+
+Pinning the same query again reuses the same artifact and tile. Removing the tile moves an unshared pinned artifact to the bin.
