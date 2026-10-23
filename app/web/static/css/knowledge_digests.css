@@ -21,15 +21,6 @@
     font-size: var(--fs-12, 12px); color: var(--ds-text-secondary);
   }
 
-  .status-pill {
-    display: inline-block; padding: 2px 8px; border-radius: 999px;
-    font-size: 11px; font-weight: 600; text-transform: uppercase;
-    letter-spacing: 0.4px; cursor: default;
-  }
-  .status-fresh   { background: var(--ds-accent-success-bg); color: var(--ds-accent-success-ink); }
-  .status-stale   { background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-ink); }
-  .status-pending { background: var(--ds-surface-dim); color: var(--ds-text-secondary); }
-
   .kd-sources-count {
     display: inline-block; min-width: 22px; padding: 2px 8px;
     border-radius: 999px; background: var(--ds-kind-plugin-soft, #ede9fe); color: var(--ds-kind-plugin, #5b21b6);

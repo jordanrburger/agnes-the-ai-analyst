@@ -817,7 +817,7 @@
             <span class="rail-setupchain-title">Finish setup</span>
             <span class="rail-setupchain-sub">{{ _setup_chain.done }} done · {{ _setup_chain.remaining }} left</span>
             <button type="button" class="cloud-chat-journey-iconbtn" data-rail-popover-collapse
-                    title="Collapse" aria-label="Collapse setup steps">&#8964;</button>
+                    data-tip="Close the setup steps" aria-label="Close the setup steps"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
         </div>
         <ul class="rail-setupchain-list">
             {% for st in _setup_chain.steps %}
@@ -1101,7 +1101,7 @@
                         id="rail-show-setup" aria-controls="{{ 'rail-setupchain-panel' if _setup_card else 'admin-setup' }}">{{ _mi('checklist') }}<span>Show setup steps</span></button>
                 {% elif can_chat and not _admin_page and onboarding_enabled() %}
                 <button type="button" class="rail-help-item has-ico" role="menuitem"
-                        id="rail-restart-onboarding">{{ _mi('checklist') }}<span>Start over onboarding</span></button>
+                        id="rail-restart-onboarding">{{ _mi('checklist') }}<span>Restart getting started</span></button>
                 {% endif %}
                 <div class="rail-help-sep rail-help-foot-sep" role="separator"></div>
                 {% with footer_class = 'rail-help-foot', footer_skip_modal = true, footer_build = (session.user.is_admin and 'member' not in dev_preview_on), footer_build_plain = true %}{% include '_footer.html' %}{% endwith %}

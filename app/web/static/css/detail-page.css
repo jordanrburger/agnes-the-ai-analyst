@@ -590,15 +590,9 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
     color: var(--ds-accent-danger-ink);
 }
 
-/* "✓ In stack" — deliberately inline text on both pages, not a control, so
-   it takes muted ink rather than the chip treatment `.detail-status` gets. */
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .item-detail .detail-hero__actions .status-pill,
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .plugin-detail .status-pill {
-    color: var(--ds-text-muted);
-}
-
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .plugin-detail .status-pill.is-system {
-    color: var(--ds-accent-warn-ink);
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .item-detail .detail-hero__actions .status-pill .status-mark__label,
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .plugin-detail .status-pill .status-mark__label {
+    color: var(--ds-accent-success-ink);
 }
 
 /* The post-add hint — a white-glass panel that only made sense floating on

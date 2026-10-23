@@ -1245,11 +1245,8 @@ html[data-ui-layout="rail"] .rail-history .cloud-chat-list-label {
    COLLAPSED rail needs no rule of its own: `.rail-collapsible` hides this
    whole region, dot included. */
 html[data-ui-layout="rail"] .rail-history .cloud-chat-list-status {
+    display: inline-flex;
     flex-shrink: 0;
-    width: 8px;
-    height: 8px;
-    border-radius: var(--ds-radius-pill);
-    background: var(--ds-text-muted);
     pointer-events: none;
 }
 
@@ -2240,6 +2237,21 @@ html[data-ui-layout="rail"] .cloud-chat-journey-iconbtn::before {
 html[data-ui-layout="rail"] .cloud-chat-journey-iconbtn:hover {
     color: var(--ds-text-primary);
     border-color: var(--ds-text-muted);
+}
+
+html[data-ui-layout="rail"][data-look="next"] .cloud-chat-journey-iconbtn {
+    width: 28px;
+    height: 28px;
+    border: 0;
+    border-radius: var(--ds-radius-sm);
+}
+
+html[data-ui-layout="rail"][data-look="next"] .cloud-chat-journey-iconbtn::before {
+    inset: -8px -2px;
+}
+
+html[data-ui-layout="rail"][data-look="next"] .cloud-chat-journey-iconbtn:hover {
+    background: var(--ds-state-hover);
 }
 
 /* "N of 5 done", in place of the slogan this line used to hold. No bar: the

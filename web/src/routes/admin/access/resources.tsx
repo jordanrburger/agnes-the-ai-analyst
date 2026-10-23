@@ -23,6 +23,7 @@ import {
   reachText,
   resourceSearchText,
   withFoundItems,
+  withOwnerNames,
   type ResourceRow,
 } from '../../../features/admin-access/model'
 import { ResourceHolders, ShareButton } from '../../../features/admin-access/ResourceHolders'
@@ -64,6 +65,11 @@ function AccessResourcesRoute() {
   const client = useMemo(() => accessApi(api), [api])
   const queryClient = useQueryClient()
   const overview = useQuery({ queryKey: OVERVIEW_KEY, queryFn: client.overview })
+  const people = useQuery({
+    queryKey: ['admin-access-people'],
+    queryFn: client.peopleNames,
+    staleTime: 5 * 60_000,
+  })
   const navigate = Route.useNavigate()
   const search = Route.useSearch()
   const setSearch = (next: ResourcesSearch) =>
@@ -79,14 +85,17 @@ function AccessResourcesRoute() {
   const sections = useMemo(
     () =>
       overview.data
-        ? withFoundItems(
-            overview.data,
-            buildSections(overview.data),
-            'corpus_file',
-            files.data ?? [],
+        ? withOwnerNames(
+            withFoundItems(
+              overview.data,
+              buildSections(overview.data),
+              'corpus_file',
+              files.data ?? [],
+            ),
+            people.data,
           )
         : [],
-    [overview.data, files.data],
+    [overview.data, files.data, people.data],
   )
   const facets = useMemo(() => resourceFacets(sections), [sections])
   const selected = findRow(sections, search.resource)
@@ -151,7 +160,7 @@ function AccessResourcesRoute() {
       sharedToolbar={{
         search: {
           label: 'Search everything that can be granted',
-          placeholder: 'Search by name, owner or kind…',
+          placeholder: 'Search resources…',
           value: search.q ?? '',
           onChange: (q) => setSearch({ q: q === '' ? undefined : q }),
         },

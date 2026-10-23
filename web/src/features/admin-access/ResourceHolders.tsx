@@ -78,7 +78,6 @@ export function ResourceHolders({
     {
       id: 'group',
       header: 'Group',
-      col: { width: '55%' },
       cell: (holder) => (
         <ResourceName
           title={holder.name}
@@ -104,6 +103,7 @@ export function ResourceHolders({
       selectColumn<Holder, GrantTier>({
         id: 'tier',
         header: 'Tier',
+        col: { width: '11rem' },
         options: TIERS,
         value: (holder) => holder.tier,
         label: (holder) => `Tier for ${holder.name}`,

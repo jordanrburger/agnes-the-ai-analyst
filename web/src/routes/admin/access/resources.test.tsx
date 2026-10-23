@@ -132,8 +132,8 @@ describe('/admin/access/resources', () => {
     const { history } = mount()
     await user.click(await screen.findByText('Sales core'))
     await waitFor(() => expect(history.location.search).toContain('resource='))
-    await user.click(await screen.findByRole('combobox', { name: 'Tier for Finance' }))
-    await user.click(await screen.findByRole('option', { name: 'Automatic' }))
+    const tier = await screen.findByRole('radiogroup', { name: 'Tier for Finance' })
+    await user.click(within(tier).getByRole('radio', { name: 'Automatic' }))
     await waitFor(() =>
       expect(calls).toContainEqual(
         expect.objectContaining({
@@ -149,13 +149,10 @@ describe('/admin/access/resources', () => {
     tierStatus = 409
     const user = userEvent.setup()
     mount('/admin/access/resources?resource=data_package:sales')
-    const select = await screen.findByRole('combobox', { name: 'Tier for Finance' })
-    await user.click(select)
-    await user.click(await screen.findByRole('option', { name: 'Automatic' }))
+    const tier = await screen.findByRole('radiogroup', { name: 'Tier for Finance' })
+    await user.click(within(tier).getByRole('radio', { name: 'Automatic' }))
     await waitFor(() =>
-      expect(screen.getByRole('combobox', { name: 'Tier for Finance' })).toHaveTextContent(
-        'Optional',
-      ),
+      expect(within(tier).getByRole('radio', { name: 'Optional', checked: true })).toBeTruthy(),
     )
   })
 })

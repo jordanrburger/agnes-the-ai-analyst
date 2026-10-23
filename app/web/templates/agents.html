@@ -51,8 +51,7 @@
   .ag-share-btn .ui-ico { flex: 0 0 auto; }
   .ag-share-chip { display: inline-block; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 8px; border-radius: var(--ds-radius-pill); background: var(--ds-surface-sunken); color: var(--ds-text-secondary); font-size: var(--fs-11-5, 11.5px); font-weight: var(--fw-600, 600); line-height: 18px; vertical-align: middle; }
   .ag-share-chip--shared { color: var(--ds-text-primary); }
-  .ag-share-chip--waiting { background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-ink); }
-  .ag-share-chip--declined { background: var(--ds-accent-danger-bg); color: var(--ds-accent-danger-ink); }
+  .ag-share-chip.status-mark { display: inline-flex; padding: 0; background: none; font-size: 11.5px; font-weight: 600; line-height: 18px; }
   /* Non-interactive group heading inside the skill picker's branded menu —
      mirrors the native <optgroup label> the select itself still carries
      (ds_dropdown.js's item-scan is `[role="menuitemradio"]`, so a
@@ -968,10 +967,10 @@
   };
   function isPaused(a) { return !!a && a.mine === false && (cardOf(a).ownership || {}).owner_active === false; }
   function statusPill(a) {
-    if (isPaused(a)) return '<span class="ag-status ag-status--paused">Unavailable</span>';
+    if (isPaused(a)) return window.runStatus.mark('unavailable', 'Unavailable', { klass: 'ag-status ag-status--paused' });
     return cardOf(a).status === 'ready'
-      ? '<span class="ag-status ag-status--ready">● Ready</span>'
-      : '<span class="ag-status ag-status--draft">○ Draft</span>';
+      ? window.runStatus.mark('ready', 'Ready', { klass: 'ag-status ag-status--ready' })
+      : window.runStatus.mark('draft', 'Draft', { klass: 'ag-status ag-status--draft' });
   }
 
   var runStatus = {};
@@ -1004,7 +1003,7 @@
   function headerStatusPill(a) {
     var run = isPaused(a) ? null : runStatusWords(a);
     if (!run) return statusPill(a);
-    return '<span class="ag-status ag-status--' + run.kind + '" data-ag-run-status="' + run.kind + '">' + esc(run.label) + '</span>';
+    return window.runStatus.mark(run.kind, run.label, { klass: 'ag-status ag-status--' + run.kind, attrs: ' data-ag-run-status="' + run.kind + '"' });
   }
 
   /* A row the caller does not own (shared into one of their groups) names its
@@ -1102,7 +1101,9 @@
     return { label: sharingChips(s, sh).map(function (c) { return c.label; }).join(', ') };
   }
   function sharingChipHtml(s, sh) {
+    var marks = { waiting: 'draft', declined: 'stopped' };
     return sharingChips(s, sh).map(function (c) {
+      if (marks[c.tone]) return window.runStatus.mark(marks[c.tone], c.label, { klass: 'ag-share-chip ag-share-chip--' + c.tone });
       return '<span class="ag-share-chip ag-share-chip--' + c.tone + '">' + esc(c.label) + '</span>';
     }).join('');
   }
@@ -1381,7 +1382,7 @@
       '<div class="ag-card-role">' + (esc(cardOf(a).role) || '<span style="color:var(--ds-text-muted)">No role yet — open to configure.</span>') + '</div>' +
       attentionLineHtml(a) +
       (isRecipient(a) && cardOf(a).status !== 'ready'
-        ? '<div class="ag-card-warnrow"><span class="ag-status ag-status--draft">Draft · may still change</span></div>' : '') +
+        ? '<div class="ag-card-warnrow">' + window.runStatus.mark('draft', 'Draft · may still change', { klass: 'ag-status ag-status--draft' }) + '</div>' : '') +
       withheldCardLine(a) +
       ((facts || alt) ? '<div class="ag-card-foot">' +
         (facts ? '<span class="ag-facts">' + facts + '</span>' : '') +
@@ -2828,12 +2829,12 @@
     var st = row.last_status;
     if (!st) return '';
     if (st === 'backlogged') {
-      return '<span class="ag-sch-status ag-sch-status--backlogged" title="The previous run is still queued — no worker is picking up agent_response jobs. Ask an admin to check that a worker process is running.">Still queued</span>';
+      return window.runStatus.mark('stuck', 'Still queued', { klass: 'ag-sch-status', title: 'The previous run is still queued — no worker is picking up agent_response jobs. Ask an admin to check that a worker process is running.' });
     }
     if (st === 'failed_enqueue') {
-      return '<span class="ag-sch-status ag-sch-status--failed" title="The last due tick could not queue a run — check the server logs.">Could not queue</span>';
+      return window.runStatus.mark('failed', 'Could not queue', { klass: 'ag-sch-status', title: 'The last due tick could not queue a run — check the server logs.' });
     }
-    return '<span class="ag-sch-status ag-sch-status--enqueued" title="The last due tick queued a run.">' + (st === 'enqueued' ? 'Queued' : esc(st)) + '</span>';
+    return window.runStatus.mark(st === 'enqueued' ? 'ready' : 'draft', st === 'enqueued' ? 'Queued' : window.runStatus.label(st), { klass: 'ag-sch-status', title: 'The last due tick queued a run.' });
   }
 
   /* How this schedule's last run went — the same facts, in the same words, as
@@ -2857,7 +2858,7 @@
   function scheduleLastHtml(s) {
     var history = '<a class="ag-sch-history" href="/agents/schedules#schedule-' + encodeURIComponent(s.id) + '">History →</a>';
     if (s.last_run) {
-      var badge = window.runStatus ? window.runStatus.badgeHtml(s.last_run.status) : esc(s.last_run.status);
+      var badge = window.runStatus.markHtml(s.last_run.status, s.last_run.report_kind);
       var n = s.attention_count || 0;
       return badge + ' <span>' + esc(agoText(s.last_run.started_at)) + '</span>' +
         (n ? ' · <strong class="ag-sch-needs">' + n + ' need' + (n === 1 ? 's' : '') + ' you</strong>' : '') +

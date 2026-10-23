@@ -76,7 +76,7 @@ function ConditionBanner({ item }: { item: LiveCondition }) {
       <Note tone="warn" action={action}>
         <div className="tw:flex tw:flex-col tw:gap-1">
           <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
-            <Badge color={item.severity === 'urgent' ? 'red' : 'amber-inverse'}>
+            <Badge color={item.severity === 'urgent' ? 'orange-inverse' : 'amber-inverse'}>
               {item.severity === 'urgent' ? 'Urgent' : 'Warning'}
             </Badge>
             <strong>{item.title}</strong>

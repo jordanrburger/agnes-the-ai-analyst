@@ -3758,10 +3758,15 @@ function renderSourcesChips(bubble, verdict) {
   const unverified = provenance.filter((c) => c.verified === false).length;
   if (unverified) {
     const flag = document.createElement("span");
-    flag.className = "msg-source-flag";
+    flag.className = "msg-source-flag status-mark";
+    flag.setAttribute("data-tone", "needs-you");
+    flag.setAttribute("data-colour", "warning");
     flag.title = "No tool call in this turn touched these — the answer named them, nothing ran on them.";
-    flag.appendChild(iconEl("triangle-alert"));
-    flag.appendChild(document.createTextNode(`${unverified} unverified`));
+    flag.appendChild(iconEl("triangle-alert", "status-mark__shape"));
+    const flagWord = document.createElement("span");
+    flagWord.className = "status-mark__label";
+    flagWord.textContent = `${unverified} unverified`;
+    flag.appendChild(flagWord);
     wrap.appendChild(flag);
   }
   if (showsSources) _placeInTail(bubble, wrap, ".msg-sources");
@@ -6255,7 +6260,15 @@ function _makeSidebarItem(s) {
   if (s.paused) {
     const pausedBadge = document.createElement("span");
     pausedBadge.className = "cloud-chat-paused-badge";
-    pausedBadge.textContent = "paused";
+    const pausedMark = document.createElement("span");
+    pausedMark.className = "status-mark";
+    pausedMark.setAttribute("data-tone", "paused");
+    pausedMark.setAttribute("data-colour", "neutral");
+    const pausedWord = document.createElement("span");
+    pausedWord.className = "status-mark__label";
+    pausedWord.textContent = "Paused";
+    pausedMark.appendChild(pausedWord);
+    pausedBadge.appendChild(pausedMark);
     pausedBadge.setAttribute("aria-label", "session paused");
     link.appendChild(pausedBadge);
   }

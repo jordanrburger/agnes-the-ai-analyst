@@ -3971,13 +3971,8 @@ html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden]
 }
 .cloud-chat-conversion-badge {
   align-self: flex-start;
-  padding: 1px 8px;
-  border: 1px solid var(--ds-border);
-  border-radius: var(--ds-radius-btn);
-  background: var(--ds-surface);
-  color: var(--ds-text-secondary);
+  display: inline-flex;
   font-size: var(--text-xs);
-  white-space: nowrap;
 }
 .cloud-chat-conversion-badge[data-conversion="ready"] {
   border-color: var(--ds-accent-success-line);
@@ -7143,6 +7138,8 @@ span.cloud-chat-cite-ref.is-dead {
 .cloud-chat-cite-verdict svg { width: 13px; height: 13px; flex: 0 0 auto; margin-top: 1px; }
 .cloud-chat-cite-verdict.is-ok { color: var(--ds-text-muted); }
 .cloud-chat-cite-verdict.is-unverified { color: var(--ds-accent-warn-ink); }
+.cloud-chat-cite-verdict.is-unverified svg { color: var(--ds-accent-warn-icon); }
+
 /* A table's columns. Two columns of text, not a data table: the panel is
    narrow and the answer to "what is in here" is the names. */
 .cloud-chat-cite-cols {

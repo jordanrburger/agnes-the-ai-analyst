@@ -336,7 +336,7 @@
     flex: 0 0 auto; font-size: var(--fs-11, 11px); font-weight: var(--fw-600, 600);
     padding: 1px 6px; border-radius: var(--ds-radius-pill);
   }
-  .ax-orig--system { background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-ink); }
+  .ax-orig--system { background: var(--ds-surface-dim); color: var(--ds-text-secondary); }
   .ax-orig--custom { background: var(--ds-kind-agent-soft); color: var(--ds-kind-agent); }
   .ax-orig--google_sync { background: var(--ds-accent-success-bg); color: var(--ds-accent-success-ink); }
   /* In the header the same pill sits beside a 17px title, so it earns a
@@ -623,7 +623,7 @@
      compact render of the target's shared bands (same StackResolver.browse
      projection the /library page uses), so the Simulate lens shows the
      RESULT above the why-chain. Reads as a quiet card: band label + count,
-     one row per resource, the state chip reusing the .ax-chip vocabulary. */
+     one row per resource. */
   .ax-preview {
     margin: 12px 0 4px;
     padding: 12px 14px;
@@ -1708,8 +1708,8 @@
     flex: none; display: inline-flex; font-size: var(--fs-12, 12px); white-space: nowrap;
   }
   .ax-nobody .ax-gs__wait { margin: 0 6px; }
-  button.ax-gs__wait { border: 0; font-family: inherit; line-height: inherit; cursor: pointer; }
-  button.ax-gs__wait:hover { filter: brightness(.96); text-decoration: underline; }
+  button.ax-gs__wait { border: 0; background: none; padding: 0; font-family: inherit; line-height: inherit; cursor: pointer; }
+  button.ax-gs__wait:hover { text-decoration: underline; }
   button.ax-gs__wait:focus-visible { outline: 2px solid var(--ds-primary); outline-offset: 2px; }
 
   /* A bundle's rows name AUDIENCES, so the kind column has nothing to put in
@@ -2732,10 +2732,14 @@
   .ax-onebar .fbar__search { flex: 0 1 360px; max-width: 360px; margin: 0; }
   .ax-onebar .fbar__search input {
     height: 36px;
+    padding: 0 12px 0 49px;
+    font-size: var(--fs-14, 14px);
     background: var(--ds-surface-dim);
     border: 1px solid var(--ds-border);
     border-radius: var(--ds-radius-lg, 10px);
   }
+  .ax-onebar .fbar__search svg { left: 17px; width: 16px; height: 16px; }
+  .ax-filter .fbar-filter__btn:disabled { opacity: .4; cursor: not-allowed; }
   .ax-browse__state:not(:has(> :not([hidden]))) { display: none; }
   .ax-by .tab-strip__item { flex-direction: row; align-items: center; gap: 0; }
   .ax-by__for, .ax-by__n { display: none; }
@@ -2766,6 +2770,18 @@
     padding: 0 12px 6px;
     background: none;
     border-bottom: 0;
+    color: var(--ds-text-muted);
+    font-size: var(--fs-12, 12px);
+    font-weight: var(--fw-600, 600);
+    letter-spacing: var(--ls-label, 0.06em);
+    line-height: 16px;
+    text-transform: uppercase;
+  }
+  .ax-glist__label .ax-glist__n {
+    margin-left: 6px;
+    color: var(--ds-text-muted);
+    font-weight: var(--fw-400, 400);
+    letter-spacing: 0;
   }
   .ax-newrow,
   .ax-newrow:hover,

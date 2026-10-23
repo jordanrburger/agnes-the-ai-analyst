@@ -5,6 +5,27 @@ import { describe, expect, it, vi } from 'vitest'
 import { Note } from './Note'
 
 describe('Note', () => {
+  it('draws a calm failure: grey surface, red mark, details folded, one retry', async () => {
+    const retry = vi.fn()
+    const { container } = render(
+      <Note
+        tone="neutral"
+        icon="danger"
+        details={{ summary: 'Technical details', body: 'engine_error: 503' }}
+        actions={[{ label: 'Retry', onClick: retry }]}
+      >
+        It could not answer.
+      </Note>,
+    )
+    expect(container.firstChild).toHaveClass('note--neutral')
+    expect(container.querySelector('.note__icon')).toHaveAttribute('data-icon', 'danger')
+    const details = container.querySelector('details')!
+    expect(details.open).toBe(false)
+    expect(within(details).getByText('engine_error: 503')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(retry).toHaveBeenCalledOnce()
+  })
+
   it('opens a fix link where the page asks', () => {
     render(
       <Note tone="danger" actions={[{ label: 'Connect', href: '/connect', target: '_top' }]}>

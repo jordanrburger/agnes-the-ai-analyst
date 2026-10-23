@@ -105,3 +105,8 @@ export function signInStatus(state: SignInState): {
     color: state === 'connected' ? 'green-inverse' : 'amber-inverse',
   }
 }
+
+export const sentenceWord = (word: string): string => {
+  const text = word.replace(/_/g, ' ').trim()
+  return text.charAt(0).toUpperCase() + text.slice(1)
+}

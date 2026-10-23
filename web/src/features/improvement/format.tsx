@@ -1,3 +1,4 @@
+import type { StatusTone } from '../../patterns/statusWords'
 import { Badge } from '@keboola/design'
 import type { ComponentProps } from 'react'
 import { checkState, checkText, checkWaitText, isPending, type CheckSubject } from './check-state'
@@ -73,6 +74,13 @@ const EVIDENCE_VERBS: Record<string, string> = {
 }
 
 const REVIEWER_KIND = 'reviewer'
+
+export function statusTone(status: string): StatusTone {
+  if (status === 'applied' || status === 'verified') return 'ready'
+  if (status === 'rejected') return 'stopped'
+  if (status === 'drafted' || status === 'evaluating') return 'running'
+  return 'needs-you'
+}
 
 export function statusColor(status: string): BadgeColor {
   if (status === 'applied') return 'green-inverse'
