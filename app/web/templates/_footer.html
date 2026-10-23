@@ -87,7 +87,7 @@
         var short = String(v.version).split('+')[0];
         var plain = (/^\d/.test(short) ? 'v' + short : short) + (age ? ' · updated ' + age : '');
         var label = ver + (age ? ' · updated ' + age : '') + ' · What\u2019s new';
-        Array.prototype.forEach.call(slots, function (el) {
+        Array.prototype.forEach.call(document.querySelectorAll('[data-agnes-build]'), function (el) {
             el.textContent = el.hasAttribute('data-agnes-build-plain') ? plain : label;
             el.title = 'version ' + v.version
                 + '\nchannel ' + v.channel
