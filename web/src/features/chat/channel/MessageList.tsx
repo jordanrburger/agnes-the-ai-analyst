@@ -1,9 +1,16 @@
 import { Button } from '@keboola/design'
-import { Fragment, type RefObject } from 'react'
+import { Fragment, type CSSProperties, type RefObject } from 'react'
 import type { ChannelMessage as Message } from './channelApi'
 import { ChannelMessage } from './ChannelMessage'
 import type { NewDivider } from './divider'
 import type { MentionKind } from './mentions'
+
+const DIVIDER_RULE: CSSProperties = {
+  backgroundColor: 'color-mix(in srgb, var(--ds-primary) 30%, transparent)',
+}
+const DIVIDER_HIGHLIGHT: CSSProperties = {
+  backgroundColor: 'color-mix(in srgb, var(--ds-primary) 5%, transparent)',
+}
 
 export const MessageList = ({
   scrollRef,
@@ -42,9 +49,9 @@ export const MessageList = ({
       role="separator"
       className="tw:flex tw:items-center tw:gap-2 tw:text-xs tw:font-medium tw:text-primary"
     >
-      <span className="tw:h-px tw:flex-1 tw:bg-primary/30" />
+      <span className="tw:h-px tw:flex-1" style={DIVIDER_RULE} />
       {divider.label}
-      <span className="tw:h-px tw:flex-1 tw:bg-primary/30" />
+      <span className="tw:h-px tw:flex-1" style={DIVIDER_RULE} />
     </li>
   )
   return (
@@ -76,7 +83,8 @@ export const MessageList = ({
             {divider && divider.beforeSeq === message.seq && separator}
             <li
               ref={register(message.seq)}
-              className={`tw:rounded-lg tw:transition-colors${highlight && divider?.seqs.has(message.seq) ? ' tw:bg-primary/5' : ''}`}
+              className="tw:rounded-lg tw:transition-colors"
+              style={highlight && divider?.seqs.has(message.seq) ? DIVIDER_HIGHLIGHT : undefined}
             >
               <ChannelMessage
                 message={message}
