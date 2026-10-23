@@ -170,7 +170,8 @@ describe('MetricTile Why', () => {
       <MetricTile
         label={`${tone}${stale ? ' stale' : ''}`}
         state={{ kind: 'ready', value: '1', change: { movement: 'up', tone, text: '+1' } }}
-        source={{ label: 'Report', href: '/r' }}
+        href="/r"
+        source="Report"
         stale={stale}
         onAsk={() => undefined}
       />
@@ -201,9 +202,43 @@ describe('MetricTile anatomy', () => {
         problem={{ text: 'Couldn’t refresh', action: <button type="button">Retry</button> }}
       />,
     )
-    expect(screen.getByText('8.0% vs previous')).toBeInTheDocument()
+    expect(screen.getByText(/better than before/)).toHaveTextContent(/8\.0% vs previous/)
     expect(screen.getByText('+8.0%')).toHaveAttribute('aria-hidden', 'true')
     expect(screen.getByText('Couldn’t refresh')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+  })
+})
+
+describe('MetricTile card', () => {
+  it('opens the artifact from the whole card and removes it from Home without a menu', async () => {
+    const onRemove = vi.fn()
+    await mount(
+      <MetricTile
+        label="Revenue"
+        href="/artifacts/a1"
+        source="Revenue pulse"
+        state={{ kind: 'ready', value: '€1.2M' }}
+        onRemove={onRemove}
+      />,
+    )
+    expect(screen.getByRole('link', { name: 'Revenue' })).toHaveAttribute('href', '/artifacts/a1')
+    expect(screen.queryByRole('button', { name: /actions/ })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /remove revenue/i }))
+    expect(onRemove).toHaveBeenCalledOnce()
+  })
+
+  it('never offers Why on a number that could not load', async () => {
+    await mount(
+      <MetricTile
+        label="Win rate"
+        href="/artifacts/a2"
+        state={{ kind: 'unavailable', title: 'Couldn’t load' }}
+        onAsk={() => undefined}
+        onRemove={() => undefined}
+      />,
+    )
+    expect(screen.getByText('Couldn’t load')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Ask why/ })).toBeNull()
+    expect(screen.getByRole('button', { name: /remove win rate/i })).toBeInTheDocument()
   })
 })

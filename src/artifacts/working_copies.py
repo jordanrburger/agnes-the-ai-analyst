@@ -186,11 +186,18 @@ class WorkingCopies:
     def get(self, user: Any, user_id: str, working_copy_id: str) -> dict:
         return self.readable(user, user_id, working_copy_id, body=True)
 
-    def delete(self, user_id: str, working_copy_id: str) -> dict:
+    def delete(self, user_id: str, working_copy_id: str, expected_revision: int | None = None) -> dict:
         self.require_enabled()
         row = self.owned(user_id, working_copy_id)
-        if not self.repo.delete(working_copy_id, user_id):
-            raise WorkingCopyNotFound("no such working copy")
+        if not self.repo.delete(working_copy_id, user_id, expected_revision):
+            latest = self.repo.get(working_copy_id)
+            if latest is None:
+                raise WorkingCopyNotFound("no such working copy")
+            raise StaleRevision(
+                f"the working copy is at revision {latest['revision']}, not {expected_revision}, or was published",
+                hint="it was kept",
+                extra={"current_revision": latest["revision"]},
+            )
         return row
 
     def _editable_artifact(self, user: Any, artifact_id: str) -> tuple[dict, str]:

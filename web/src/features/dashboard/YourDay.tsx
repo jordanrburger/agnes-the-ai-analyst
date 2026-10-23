@@ -1,11 +1,12 @@
 import { Button, Skeleton } from '@keboola/design'
-import { ChevronRight, Circle, CircleDot } from '@keboola/design/icons'
+import { ChevronRight, Circle, CircleDot, Sparkles } from '@keboola/design/icons'
 import type { ReactNode } from 'react'
 import { AppLink, ListRow, StatusMark, clock, toDate } from '../../patterns'
 import { ConnectTile } from '../../patterns/ConnectTile'
 import { LandingCard, LandingGroup, LandingList, LandingRunRow } from '../../patterns/LandingPage'
 import { SectionFailed } from '../../patterns/SectionEmpty'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
+import { askInChat } from '../../patterns/askHandoff'
 import { agentStatus } from '../agents-list/model'
 import { McpIcon } from '../mcp-sources/McpIcon'
 import { connectionsHref, usePluginsDestination } from '../library-classic/switch'
@@ -45,6 +46,19 @@ const AVATAR_STATE: Record<string, 'error' | 'attention' | 'working'> = {
 const CONNECT_VALUE: Record<'meeting' | 'task', string> = {
   meeting: 'Connect your calendar so your agents can use it',
   task: 'Connect Linear so your agents can use it',
+}
+
+const CONNECTED: Record<'meeting' | 'task', { line: string; ask: string; question: string }> = {
+  meeting: {
+    line: 'Home doesn’t list meetings yet. Ask in chat and it reads your calendar for you.',
+    ask: 'Ask about today’s meetings',
+    question: 'What’s on my calendar today? List my meetings with times and who’s attending.',
+  },
+  task: {
+    line: 'Home doesn’t list issues yet. Ask in chat and it reads Linear for you.',
+    ask: 'Ask about my open issues',
+    question: 'Which Linear issues are assigned to me right now, and which should I do first?',
+  },
 }
 
 const AGENT_RUNS: DayGroup = { kind: 'agent', source: AGNES_SOURCE, state: 'ready', items: [] }
@@ -237,6 +251,30 @@ export function ConnectGroupTile({ group }: { group: DayGroup }) {
   )
 }
 
+export function ConnectedSoon({ group }: { group: DayGroup }) {
+  const copy = CONNECTED[group.kind === 'meeting' ? 'meeting' : 'task']
+  return (
+    <div className="landing-day__connected">
+      <SourceMark source={group.source} />
+      <div className="landing-day__connected-text">
+        <p className="landing-day__connected-title">{group.source.name} is connected</p>
+        <p className="landing-day__connected-line">{copy.line}</p>
+        <div className="landing-day__connected-actions">
+          <Button variant="secondary" size="small" onClick={() => void askInChat(copy.question)}>
+            <Sparkles size={14} aria-hidden />
+            {copy.ask}
+          </Button>
+          {group.source.connectHref && (
+            <AppLink href={group.source.connectHref} className="landing-card__link">
+              Manage connection
+            </AppLink>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
 function GroupBody({ group, now, onRetry }: { group: DayGroup; now: Date; onRetry?: () => void }) {
   if (group.state === 'not-offered' || group.state === 'not-connected' || group.state === 'expired')
     return <ConnectGroupTile group={group} />
@@ -257,7 +295,7 @@ function GroupBody({ group, now, onRetry }: { group: DayGroup; now: Date; onRetr
         </AppLink>
       </div>
     ) : (
-      <Calm>{DAY_EMPTY[group.kind]}</Calm>
+      <ConnectedSoon group={group} />
     )
   if (group.kind !== 'agent')
     return (

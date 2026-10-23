@@ -255,10 +255,17 @@ def rebase_working_copy(
 
 @router.delete("/{working_copy_id}", status_code=204)
 def delete_working_copy(
-    working_copy_id: str, who: tuple[Any, str] = Depends(_person), svc: WorkingCopies = Depends(_wc)
+    working_copy_id: str,
+    expected_revision: int | None = Query(
+        default=None,
+        ge=1,
+        description="Delete only if the copy is still at this revision and was never published; otherwise 409 stale_revision and the copy is kept.",
+    ),
+    who: tuple[Any, str] = Depends(_person),
+    svc: WorkingCopies = Depends(_wc),
 ) -> Response:
     _user, user_id = who
-    row = _run(lambda: svc.delete(user_id, working_copy_id))
+    row = _run(lambda: svc.delete(user_id, working_copy_id, expected_revision))
     log_safe(
         user_id=user_id,
         action="artifact.working_copy.delete",
