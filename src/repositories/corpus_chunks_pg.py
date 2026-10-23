@@ -7,8 +7,10 @@ by ``tests/db_pg/test_corpus_chunks_contract.py``.
 
 from __future__ import annotations
 
+import logging
 import re
 import secrets
+import time
 from typing import TYPE_CHECKING, Any
 
 import sqlalchemy as sa
@@ -33,6 +35,9 @@ _SELECT_CC_NO_EMBED = ", ".join(f"cc.{c}" for c in _SELECT_NO_EMBED.split(", "))
 # ``_EMBED_DIM`` above rather than cross-imported from a sibling repo's
 # private constant.
 _STATEMENT_TIMEOUT_MS = 5_000
+_ALL_TERMS_TIMEOUT_MS = 35_000
+_ANY_TERM_TIMEOUT_MS = 10_000
+_QUERY_CANCELED = "57014"
 
 # Ranking cap for ``search_candidates`` (P1 perf fix, 2026-09 — see that
 # method's docstring for the live finding). A plain multiplier + floor, not
@@ -68,6 +73,20 @@ _FTS_CONFIG = "simple"
 # in ``src.ingest.retrieval``, which imports THIS module, and a hand-copied
 # second list is the kind of duplication that drifts silently.
 _MAX_FTS_TERMS = 8
+
+
+logger = logging.getLogger(__name__)
+
+
+def _sqlstate(exc: sa.exc.DBAPIError) -> str | None:
+    orig = exc.orig
+    return getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
+
+
+def _without_stop_words(terms: list[str]) -> list[str]:
+    from src.ingest.retrieval import _QUERY_STOP_TOKENS
+
+    return [t for t in terms if t not in _QUERY_STOP_TOKENS]
 
 
 def _fts_terms(query: str) -> list[str]:
@@ -555,6 +574,7 @@ class CorpusChunksPgRepository:
         }
         with self._engine.connect() as conn:
             scope.tune_search_connection(conn)
+            conn.execute(sa.text(f"SET LOCAL statement_timeout = {_ALL_TERMS_TIMEOUT_MS}"))
             rows = (
                 conn.execute(
                     sa.text(
@@ -586,17 +606,33 @@ class CorpusChunksPgRepository:
                 # A single-term query's AND pass IS its any-term pass —
                 # re-running it would return the identical rows.
                 return out
-            out.extend(
-                self._any_term_candidates(
-                    conn,
-                    scope,
-                    terms,
-                    limit=limit - len(out),
-                    rank_cap=rank_cap,
-                    exclude_ids=[str(r["id"]) for r in out],
-                    path_prefix=path_prefix,
+            terms = _without_stop_words(terms)
+            if not terms:
+                return out
+            started = time.monotonic()
+            try:
+                conn.execute(sa.text(f"SET LOCAL statement_timeout = {_ANY_TERM_TIMEOUT_MS}"))
+                out.extend(
+                    self._any_term_candidates(
+                        conn,
+                        scope,
+                        terms,
+                        limit=limit - len(out),
+                        rank_cap=rank_cap,
+                        exclude_ids=[str(r["id"]) for r in out],
+                        path_prefix=path_prefix,
+                    )
                 )
-            )
+            except sa.exc.OperationalError as exc:
+                if _sqlstate(exc) != _QUERY_CANCELED:
+                    raise
+                conn.rollback()
+                logger.warning(
+                    "any-term top-up timed out after %.1fs (terms=%d, all-terms rows=%d); returning the all-terms rows",
+                    time.monotonic() - started,
+                    len(terms),
+                    len(out),
+                )
         return out
 
     @staticmethod
