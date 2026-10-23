@@ -57,7 +57,8 @@ been switched to the new backend, cancel is refused with a conflict error,
 because the migration has already completed. Do not edit configuration files by
 hand to undo it. Moving from side-car to cloud Postgres, or back, is another
 migration from this page. Returning to DuckDB is not available from the page;
-ask your operator, who can do it from the host (see below).
+ask your operator. Going back from the host resumes the old DuckDB file as it
+was at cutover, so anything written to Postgres since then is not carried over.
 
 ## If a migration looks stuck
 
