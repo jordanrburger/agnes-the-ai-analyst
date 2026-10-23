@@ -129,8 +129,10 @@ prefer to start from scratch.
 Where your administrator has turned on the browser editor, you can write a
 Markdown document, or edit one you published, without leaving {{ brand }}. At
 [Artifacts](/artifacts), choose **New** → **New artifact**, then **Write it myself**. On the page
-of an artifact written in Markdown, choose **Edit**; you need to be an Editor of
-it.
+of an artifact, choose **Edit**; you need to be an Editor of it. **Edit** opens the
+editor when the page can be edited by hand, and {{ brand }} otherwise (an HTML page, or
+Markdown the editor cannot keep safely, such as text with HTML inside it). The document
+menu of a draft shows the same **Edit** to an Editor.
 
 What you type lives in a **working copy**: your private text, visible to nobody
 else. It is saved as you type and the header of the editor says where it stands: *Saving*,

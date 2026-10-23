@@ -10526,13 +10526,30 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
     from app.switches import switch_value
 
     web_editor_state: str | None = None
-    if (
-        at_least(level, "manage")
-        and pub.get("status") != "trashed"
-        and head_row.get("source_type") == "markdown"
-        and bool(switch_value("artifact_web_editor"))
-    ):
-        web_editor_state = "final" if pub.get("status") == "final" else "edit"
+    web_editor_route = "editor"
+    web_editor_reason: str | None = None
+    if at_least(level, "manage") and pub.get("status") != "trashed" and bool(switch_value("artifact_web_editor")):
+        if pub.get("status") == "final":
+            web_editor_state = "final"
+        else:
+            web_editor_route = "agnes"
+            import asyncio
+
+            if head_row.get("source_type") == "markdown":
+                from src.artifacts.editor_editability import REASON_TEXT, editor_editability
+
+                try:
+                    stored = await asyncio.to_thread(svc.read_source, pub["id"], int(head_row["number"]))
+                except Exception:  # noqa: BLE001 - advisory, falls back to editing with Agnes
+                    stored = None
+                if stored is not None:
+                    editable, reason = editor_editability(stored[1])
+                    if editable:
+                        web_editor_route = "editor"
+                    else:
+                        web_editor_reason = REASON_TEXT.get(reason or "")
+            if web_editor_route == "editor" or ask_url:
+                web_editor_state = "edit"
 
     from app.web.spa import _personal_agent_available
 
@@ -10548,6 +10565,8 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
             **_chrome_ctx(request, user),
             "personal_agent_available": personal_agent_available,
             "web_editor_state": web_editor_state,
+            "web_editor_route": web_editor_route,
+            "web_editor_reason": web_editor_reason,
             "list_href": _artifact_list_return(request.query_params.get("return")),
             "my_tags": my_tags,
             "pub": decorated,

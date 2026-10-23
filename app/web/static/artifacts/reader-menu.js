@@ -374,6 +374,10 @@ html.agnes-presenting .pubmenu { display: none; }
   if (manageUrl.indexOf("https:") !== 0 && manageUrl.indexOf("http:") !== 0) {
     manageUrl = "";
   }
+  var editUrl = script.getAttribute("data-edit") || "";
+  if (editUrl.indexOf("https:") !== 0 && editUrl.indexOf("http:") !== 0) {
+    editUrl = "";
+  }
   if (!share) { return; }
 
   /* "Available until {date}" (status bars design 2026-09-25 §2): the ONE
@@ -779,6 +783,11 @@ html.agnes-presenting .pubmenu { display: none; }
      presence is decided entirely server side by `data-manage`. "About
      artifacts" is the one remaining hideable item here. */
   var footItems = [];
+  if (editUrl) {
+    var editLink = el("a", null, "Edit");
+    editLink.href = editUrl;
+    footItems.push(editLink);
+  }
   if (manageUrl) {
     var manageLink = el("a", null, "Manage document");
     manageLink.href = manageUrl;

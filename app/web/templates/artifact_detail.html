@@ -539,7 +539,11 @@
   <button type="button" class="btn btn-primary" id="pd-restore" data-pd-restore>Restore from trash</button>
   {% endif %}
   {% if web_editor_state == 'edit' %}
+  {% if web_editor_route == 'agnes' %}
+  <a class="btn btn-secondary" id="pd-edit" href="{{ ask_url }}" title="{{ ('This page is edited with ' ~ (instance_brand_short or 'Agnes') ~ ', because ' ~ web_editor_reason ~ ', which the editor cannot keep safely.') if web_editor_reason else ('This page is edited with ' ~ (instance_brand_short or 'Agnes')) }}">Edit</a>
+  {% else %}
   <button type="button" class="btn btn-secondary" id="pd-edit">Edit</button>
+  {% endif %}
   {% elif web_editor_state == 'final' %}
   <button type="button" class="btn btn-secondary" id="pd-edit-final" disabled>Reopen as draft to edit</button>
   {% endif %}

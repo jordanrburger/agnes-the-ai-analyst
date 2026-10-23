@@ -1807,6 +1807,7 @@ def _menu_tail(ctx: ReaderContext, request: Request, number: int | None = None) 
     # the status bar's own "may_finalize" resolves through -- and never for
     # a view-as (read-only) session, same as Discuss/Ask above.
     manage_url: str | None = None
+    edit_url: str | None = None
     if ctx.actor is not None and not ctx.read_only:
         from app.artifacts.access import at_least
 
@@ -1814,6 +1815,10 @@ def _menu_tail(ctx: ReaderContext, request: Request, number: int | None = None) 
             origin = main_origin()
             if origin:
                 manage_url = origin + "/artifacts/" + quote(str(pub["id"]), safe="")
+                from app.switches import switch_value
+
+                if pub.get("status") != "final" and bool(switch_value("artifact_web_editor")):
+                    edit_url = manage_url + "?edit=1"
     tag = pages.reader_menu_script_tag(
         str(pub["share_id"]),
         readership_enabled=bool(pub.get("readership_enabled")),
@@ -1828,6 +1833,7 @@ def _menu_tail(ctx: ReaderContext, request: Request, number: int | None = None) 
         version=number if number is not None else pub.get("head_version"),
         hidden=hidden,
         manage_url=manage_url,
+        edit_url=edit_url,
         brand=get_instance_brand_short(),
         numbers=_has_verifiable_numbers(ctx),
     )
@@ -2602,9 +2608,7 @@ def review_frame(request: Request, v: int | None = None, vs: str = "", ctx: Read
     if ctx.artifact.get("form_responses"):
         forms_tail = (
             "\n"
-            + pages.live_data_script_tag(
-                str(ctx.artifact["share_id"]), "", form_responses=True, version=int(number)
-            )
+            + pages.live_data_script_tag(str(ctx.artifact["share_id"]), "", form_responses=True, version=int(number))
         ).encode("utf-8")
     return _document_response(
         stream,

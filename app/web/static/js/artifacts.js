@@ -702,7 +702,7 @@
     });
 
     const editBtn = $("pd-edit");
-    if (editBtn) editBtn.addEventListener("click", async function () {
+    if (editBtn && editBtn.tagName === "BUTTON") editBtn.addEventListener("click", async function () {
       setBusy(editBtn, true, "Opening…");
       try {
         const res = await postJSON("/api/artifacts/working-copies", { artifact_id: pubId });
@@ -713,6 +713,10 @@
         setBusy(editBtn, false, "Edit");
       }
     });
+    if (editBtn && new URLSearchParams(window.location.search).get("edit") === "1") {
+      if (editBtn.tagName === "BUTTON") editBtn.click();
+      else window.location.replace(editBtn.href);
+    }
 
     const tagsList = $("pd-tags-list");
     const tagsInput = $("pd-tags-input");
