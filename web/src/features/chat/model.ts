@@ -123,6 +123,7 @@ export interface ChatNotice {
   text: string
   details?: string
   resumable?: boolean
+  retry?: boolean
   action?: { label: string; run: () => void }
 }
 

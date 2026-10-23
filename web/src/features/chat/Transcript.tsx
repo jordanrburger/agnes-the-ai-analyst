@@ -12,6 +12,7 @@ import type { Citations } from './citation'
 import type { DecisionHandlers } from './DecisionView'
 import type { FileChipsContext } from './FileChips'
 import type { ChatNotice, TranscriptItem, TranscriptState } from './model'
+import { questionBefore } from './answerHandoff'
 import { NoticeRow } from './NoticeRow'
 import type { NotesContext } from './notesContext'
 import { END, placeRuns } from './runCards'
@@ -159,6 +160,7 @@ export const Transcript = ({
           key={item.notice.id}
           notice={item.notice}
           onContinue={index > lastUser ? onContinue : null}
+          onRetry={index > lastUser ? onAskAgain : null}
         />
       )
     }
@@ -184,6 +186,7 @@ export const Transcript = ({
         identity={identity}
         onFeedback={onFeedback}
         onAskAgain={index === lastAnswer && onAskAgain ? onAskAgain : undefined}
+        question={questionBefore(state.items, index)}
         decisions={state.decisions}
         decisionHandlers={decisionHandlers}
         suggest={index === lastAnswer && index > lastUser && suggest ? suggest : undefined}
@@ -213,7 +216,7 @@ export const Transcript = ({
         inert={revalidating}
       >
         <div className="tw:mx-auto tw:flex tw:max-w-4xl tw:flex-col tw:gap-6">
-          {topNotice && <NoticeRow notice={topNotice} onContinue={null} />}
+          {topNotice && <NoticeRow notice={topNotice} onContinue={null} onRetry={null} />}
           {shown.map((item, offset) => (
             <Fragment key={itemKey(item)}>
               {cardsAt(offset + hidden)}

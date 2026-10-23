@@ -1,6 +1,7 @@
 import { Badge, ModeChip, PromptInput } from '@keboola/design'
 import { useState, type ReactNode, type RefObject } from 'react'
 import type { ApiClient } from '../../api/client'
+import { AiBeam } from '../../patterns/motion'
 import type { SessionRow } from './api'
 import { overCapLabel } from './artifactPick'
 import { ComposerAttachmentStrip } from './ComposerAttachmentStrip'
@@ -8,12 +9,14 @@ import { ComposerContextChips } from './ComposerContextChips'
 import { ComposerDialogs } from './ComposerDialogs'
 import type { MediaUpload } from './mediaAccept'
 import { PAUSED_PLACEHOLDER } from './errorCopy'
+import { mentionGroupHeading } from './mentions'
 import { MEMORY_OFF_LABEL, MEMORY_OFF_TITLE, memoryHint } from './memory'
 import { MemoryToggle } from './MemoryToggle'
 import { PlusMenu, type UploadAction } from './PlusMenu'
 import type { ComposerAttachments } from './useComposerAttachments'
 import type { ComposerContextState } from './useComposerContext'
 import type { MemoryChoice } from './useMemoryChoice'
+import { useMentions } from './useMentions'
 import type { useSlashCommands } from './useSlashCommands'
 
 export interface ComposerProps {
@@ -41,6 +44,7 @@ export interface ComposerProps {
   slash: ReturnType<typeof useSlashCommands>
   mediaUpload: MediaUpload | undefined
   canArtifacts: boolean
+  canMentionPeople: boolean
   dragActive: boolean
   idlePlaceholder?: string | null
   call?: ReactNode
@@ -84,11 +88,14 @@ export const Composer = ({
   slash,
   mediaUpload,
   canArtifacts,
+  canMentionPeople,
   dragActive,
   idlePlaceholder,
   call,
 }: ComposerProps) => {
   const [dialog, setDialog] = useState<UploadAction | null>(null)
+  const [focused, setFocused] = useState(false)
+  const mentions = useMentions(api, canMentionPeople, value, onValueChange, textareaRef)
   const overCap = overCapLabel(attachments.artifacts.length) !== ''
   const hasContext = context.selection !== null || context.run !== null
   const hint = memory.inPlay ? memoryHint(memory.off, memoryNotes) : ''
@@ -98,72 +105,81 @@ export const Composer = ({
       className={`tw:mx-auto tw:w-full tw:max-w-4xl tw:px-4 tw:pb-4${dragActive ? ' tw:rounded-xl tw:ring-2 tw:ring-primary' : ''}`}
       onFocus={() => {
         slash.want()
+        mentions.want()
+        setFocused(true)
         onFocus()
       }}
+      onBlur={() => setFocused(false)}
       onKeyDownCapture={(event) => {
         if (event.key === 'Escape') onEscape()
       }}
     >
-      <PromptInput
-        value={value}
-        onValueChange={onValueChange}
-        onSend={(text) => {
-          if ((!text.trim() && attachments.count === 0) || paused || overCap) return
-          onSend(text)
-          onValueChange('')
-        }}
-        onAbort={onStop}
-        textareaRef={textareaRef}
-        status={streaming ? 'streaming' : 'ready'}
-        busy={busy}
-        disabled={readOnly || paused}
-        blurOnEscape
-        canSubmitEmpty={attachments.count > 0}
-        commands={slash.commands}
-        commandsLoading={slash.loading}
-        commandsEmptyText={slash.emptyText}
-        slashTrigger="typed"
-        disableSubmit={overCap}
-        onPasteFiles={attachments.addFiles}
-        suffix={
-          <div className="tw:flex tw:flex-1 tw:items-center tw:gap-1">
-            <PlusMenu
-              brand={brand}
-              artifacts={canArtifacts}
-              disabled={locked}
-              mediaHint={mediaUpload?.hint}
-              onChoose={(action) => {
-                if (action !== 'artifact' && attachments.refuseIfCoDrive()) return
-                setDialog(action)
-              }}
-            />
-            {call}
-            {memory.canToggle && (
-              <MemoryToggle off={memory.off} disabled={locked} onToggle={memory.toggle} />
-            )}
-            {memory.off &&
-              (memory.canToggle ? (
-                <ModeChip removeLabel={MEMORY_OFF_TITLE} onRemove={memory.toggle}>
-                  {MEMORY_OFF_LABEL}
-                </ModeChip>
-              ) : (
-                <Badge color="gray-inverse">{MEMORY_OFF_LABEL}</Badge>
-              ))}
-          </div>
-        }
-        attachments={
-          attachments.count > 0 || hasContext ? (
-            <div className="tw:flex tw:flex-col tw:gap-1">
-              {hasContext && <ComposerContextChips context={context} />}
-              {attachments.count > 0 && <ComposerAttachmentStrip attachments={attachments} />}
+      <AiBeam active={streaming} ready={!streaming && (focused || value.length > 0)} radius={26}>
+        <PromptInput
+          value={value}
+          onValueChange={onValueChange}
+          onSend={(text) => {
+            if ((!text.trim() && attachments.count === 0) || paused || overCap) return
+            onSend(text)
+            onValueChange('')
+          }}
+          onAbort={onStop}
+          textareaRef={textareaRef}
+          status={streaming ? 'streaming' : 'ready'}
+          busy={busy}
+          disabled={readOnly || paused}
+          blurOnEscape
+          canSubmitEmpty={attachments.count > 0}
+          commands={slash.commands}
+          commandsLoading={slash.loading}
+          commandsEmptyText={slash.emptyText}
+          slashTrigger="typed"
+          mentions={mentions.commands}
+          onMentionSelect={mentions.onSelect}
+          mentionsGroupHeading={mentionGroupHeading}
+          mentionsEmptyText={mentions.loading ? 'Loading…' : 'Nothing you can see matches'}
+          disableSubmit={overCap}
+          onPasteFiles={attachments.addFiles}
+          suffix={
+            <div className="tw:flex tw:flex-1 tw:items-center tw:gap-1">
+              <PlusMenu
+                brand={brand}
+                artifacts={canArtifacts}
+                disabled={locked}
+                mediaHint={mediaUpload?.hint}
+                onChoose={(action) => {
+                  if (action !== 'artifact' && attachments.refuseIfCoDrive()) return
+                  setDialog(action)
+                }}
+              />
+              {call}
+              {memory.canToggle && (
+                <MemoryToggle off={memory.off} disabled={locked} onToggle={memory.toggle} />
+              )}
+              {memory.off &&
+                (memory.canToggle ? (
+                  <ModeChip removeLabel={MEMORY_OFF_TITLE} onRemove={memory.toggle}>
+                    {MEMORY_OFF_LABEL}
+                  </ModeChip>
+                ) : (
+                  <Badge color="gray-inverse">{MEMORY_OFF_LABEL}</Badge>
+                ))}
             </div>
-          ) : undefined
-        }
-        history={history}
-        placeholder={placeholderFor(readOnly, paused, waitingOn, idlePlaceholder)}
-        aria-label="Message"
-        autoFocus
-      />
+          }
+          attachments={
+            attachments.count > 0 || hasContext ? (
+              <div className="tw:flex tw:flex-col tw:gap-1">
+                {hasContext && <ComposerContextChips context={context} />}
+                {attachments.count > 0 && <ComposerAttachmentStrip attachments={attachments} />}
+              </div>
+            ) : undefined
+          }
+          history={history}
+          placeholder={placeholderFor(readOnly, paused, waitingOn, idlePlaceholder)}
+          aria-label="Message"
+          autoFocus
+        />
+      </AiBeam>
       {hint && (
         <p aria-live="polite" className="tw:mt-1 tw:px-1 tw:text-xs tw:text-muted-foreground">
           {hint}

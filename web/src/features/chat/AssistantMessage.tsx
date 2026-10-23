@@ -44,6 +44,7 @@ export const AssistantMessage = ({
   identity,
   onFeedback,
   onAskAgain,
+  question,
   decisions,
   decisionHandlers,
   suggest,
@@ -56,6 +57,7 @@ export const AssistantMessage = ({
   identity: AssistantIdentity
   onFeedback: SendFeedback
   onAskAgain: (() => void) | undefined
+  question: string
   decisions: Readonly<Record<string, DecisionCard>>
   decisionHandlers: DecisionHandlers
   suggest: Suggest | undefined
@@ -81,6 +83,7 @@ export const AssistantMessage = ({
         live ? undefined : (
           <AnswerFooter
             copyText={copyText}
+            question={question}
             turnId={message.turnId}
             onFeedback={onFeedback}
             onAskAgain={onAskAgain}
