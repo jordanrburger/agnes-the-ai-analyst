@@ -215,7 +215,7 @@ def admin_data_apps_usage(_admin: dict = Depends(require_admin)) -> AdminUsageRe
                 created_at=_aware(r.get("created_at")),
                 last_deploy_at=_aware(r.get("last_deploy_at")),
                 last_request_at=_aware(r.get("last_request_at")),
-                idle_days=_idle_days(r, now),
+                idle_days=None if r.get("repo_mode") == "linked" else _idle_days(r, now),
                 usage_tracking=bool(r.get("usage_tracking")),
                 opens_total=found["opens"] if found else None,
                 opens_unique=found["unique"] if found else None,
