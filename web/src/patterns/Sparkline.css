@@ -52,7 +52,6 @@
   }
 }
 
-
 @media (prefers-reduced-motion: reduce) {
   .sparkline {
     animation: none;

@@ -125,3 +125,21 @@ export const Grid: Story = {
     </MetricTileGrid>
   ),
 }
+
+export const Selectable: Story = {
+  args: {
+    href: undefined,
+    onAsk: undefined,
+    onRemove: undefined,
+    select: { pressed: false, onToggle: () => undefined },
+  },
+}
+
+export const Selected: Story = {
+  args: {
+    href: undefined,
+    onAsk: undefined,
+    onRemove: undefined,
+    select: { pressed: true, onToggle: () => undefined },
+  },
+}

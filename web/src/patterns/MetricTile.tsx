@@ -1,5 +1,5 @@
 import { Button, Skeleton, Tooltip, TooltipProvider } from '@keboola/design'
-import { CircleAlert, PinOff, Plus, Sparkles } from '@keboola/design/icons'
+import { Check, CircleAlert, Pin, PinOff, Plus, Sparkles } from '@keboola/design/icons'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { AppLink } from './AppLink'
 import { CtaTile } from './ConnectTile'
@@ -58,6 +58,14 @@ export interface MetricTileProps {
   onAsk?: () => void
   onRemove?: () => void
   problem?: MetricProblem
+  select?: MetricTileSelect
+}
+
+export interface MetricTileSelect {
+  pressed: boolean
+  onToggle: () => void
+  disabled?: boolean
+  busy?: boolean
 }
 
 const COUNT_MS = 700
@@ -204,6 +212,45 @@ function Actions({
   )
 }
 
+function selectProps(label: string, select?: MetricTileSelect) {
+  if (!select) return {}
+  return {
+    pressed: select.pressed,
+    onPress: select.onToggle,
+    disabled: select.disabled,
+    linkLabel: select.pressed ? `${label}, on Home` : `${label}, pin to Home`,
+    mark: select.pressed ? (
+      <>
+        <Check size={12} aria-hidden />
+        On Home
+      </>
+    ) : undefined,
+    actions: select.disabled ? undefined : (
+      <Button
+        variant="invisible"
+        size="small"
+        className="metric-tile__toggle"
+        tabIndex={-1}
+        aria-hidden="true"
+        disabled={select.busy}
+        onClick={select.onToggle}
+      >
+        {select.pressed ? (
+          <>
+            <PinOff size={14} aria-hidden />
+            Unpin
+          </>
+        ) : (
+          <>
+            <Pin size={14} aria-hidden />
+            Pin
+          </>
+        )}
+      </Button>
+    ),
+  }
+}
+
 function ReadyTile({
   props,
   state,
@@ -211,10 +258,11 @@ function ReadyTile({
   props: MetricTileProps
   state: Extract<MetricTileState, { kind: 'ready' }>
 }) {
-  const { label, href, source, updated, stale, onAsk, onRemove, problem } = props
+  const { label, href, source, updated, stale, onAsk, onRemove, problem, select } = props
   const shown = useCountUp(state.count, state.value)
   return (
     <MetricCard
+      {...selectProps(label, select)}
       label={label}
       href={href}
       state="ready"
@@ -228,7 +276,11 @@ function ReadyTile({
         ) : undefined
       }
       actions={
-        onAsk || onRemove ? <Actions label={label} onAsk={onAsk} onRemove={onRemove} /> : undefined
+        select ? (
+          selectProps(label, select).actions
+        ) : onAsk || onRemove ? (
+          <Actions label={label} onAsk={onAsk} onRemove={onRemove} />
+        ) : undefined
       }
     >
       {state.note && <p className="metric-tile__why">{state.note}</p>}
@@ -238,17 +290,25 @@ function ReadyTile({
 }
 
 export function MetricTile(props: MetricTileProps) {
-  const { label, state, href, source, updated, stale, onRemove } = props
+  const { label, state, href, source, updated, stale, onRemove, select } = props
   if (state.kind === 'ready') return <ReadyTile props={props} state={state} />
   const fresh = source || updated || stale
+  const picked = selectProps(label, select)
   return (
     <MetricCard
+      {...picked}
       label={label}
       href={href}
       state={state.kind}
       stale={stale}
       foot={fresh ? <Foot source={source} updated={updated} stale={stale} /> : undefined}
-      actions={onRemove ? <Actions label={label} onRemove={onRemove} /> : undefined}
+      actions={
+        select ? (
+          picked.actions
+        ) : onRemove ? (
+          <Actions label={label} onRemove={onRemove} />
+        ) : undefined
+      }
     >
       {state.kind === 'loading' ? (
         <div className="metric-tile__figure" aria-busy="true">

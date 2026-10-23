@@ -28,6 +28,7 @@ function client(pins: object[] = []): Client {
   return {
     pins: vi.fn().mockResolvedValue({ pins, limit: 8 }),
     unpin: vi.fn().mockResolvedValue(undefined),
+    pin: vi.fn().mockResolvedValue({ id: 'pin-2' }),
     candidates: vi.fn().mockResolvedValue(candidates),
     tileData: vi.fn().mockImplementation((_id: string, name: string) =>
       Promise.resolve({
@@ -55,8 +56,15 @@ describe('Add a number', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Add a number' }))
     expect(await screen.findByText('€1,200')).toBeInTheDocument()
     expect(await screen.findByText('87')).toBeInTheDocument()
-    expect(screen.getByText('On Home')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Pin Open receivables to Home' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Revenue MTD, on Home' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+    expect(screen.getByRole('button', { name: 'Open receivables, pin to Home' })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    )
+    expect(screen.getByRole('heading', { name: 'Finance pulse' })).toBeInTheDocument()
   })
 
   it('asks Agnes to track what was searched for', async () => {
@@ -83,9 +91,19 @@ describe('Add a number', () => {
     ])
     renderTiles(vi.fn(), api)
     await userEvent.click(await screen.findByRole('button', { name: /^Add a number/ }))
-    await userEvent.click(
-      await screen.findByRole('button', { name: 'Remove Revenue MTD from Home' }),
-    )
+    await userEvent.click(await screen.findByRole('button', { name: 'Revenue MTD, on Home' }))
     expect(api.unpin).toHaveBeenCalledWith('pin-1')
+  })
+
+  it('pins a number from its card and keeps the dialog open to pick more', async () => {
+    const api = client()
+    renderTiles(vi.fn(), api)
+    await userEvent.click(await screen.findByRole('button', { name: 'Add a number' }))
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Open receivables, pin to Home' }),
+    )
+    expect(api.pin).toHaveBeenCalledWith('a1', 'open_receivables')
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Done' })).toBeInTheDocument()
   })
 })

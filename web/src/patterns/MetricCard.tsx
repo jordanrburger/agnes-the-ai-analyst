@@ -11,7 +11,12 @@ export interface MetricCardProps {
   spark?: number[]
   sparkTone?: SparklineTone
   href?: string
+  linkLabel?: string
   current?: boolean
+  pressed?: boolean
+  onPress?: () => void
+  disabled?: boolean
+  mark?: ReactNode
   foot?: ReactNode
   actions?: ReactNode
   state?: string
@@ -26,7 +31,12 @@ export function MetricCard({
   spark,
   sparkTone,
   href,
+  linkLabel,
   current,
+  pressed,
+  onPress,
+  disabled,
+  mark,
   foot,
   actions,
   state,
@@ -38,14 +48,28 @@ export function MetricCard({
       className="metric-tile"
       data-state={state}
       data-stale={stale ? '' : undefined}
-      data-link={href ? '' : undefined}
+      data-link={href || onPress ? '' : undefined}
       data-current={current ? '' : undefined}
+      data-pressed={pressed ? '' : undefined}
+      data-disabled={disabled ? '' : undefined}
     >
       <h3 className="metric-tile__label">
-        {href ? (
+        {onPress ? (
+          <button
+            type="button"
+            className="metric-tile__link"
+            aria-pressed={pressed ?? false}
+            aria-label={linkLabel}
+            disabled={disabled}
+            onClick={onPress}
+          >
+            {label}
+          </button>
+        ) : href ? (
           <AppLink
             href={href}
             className="metric-tile__link"
+            aria-label={linkLabel}
             aria-current={current ? 'true' : undefined}
           >
             {label}
@@ -54,6 +78,7 @@ export function MetricCard({
           label
         )}
       </h3>
+      {mark && <span className="metric-tile__mark">{mark}</span>}
       {value !== undefined && (
         <div className="metric-tile__figure">
           <p className="metric-tile__value">{value}</p>
@@ -81,12 +106,7 @@ export function MetricCardGrid({
 }) {
   return (
     <div className={className ? `metric-tile-frame ${className}` : 'metric-tile-frame'}>
-      <div
-        className="metric-tile-grid"
-        role="group"
-        aria-label={label}
-        data-columns={columns}
-      >
+      <div className="metric-tile-grid" role="group" aria-label={label} data-columns={columns}>
         {children}
       </div>
     </div>

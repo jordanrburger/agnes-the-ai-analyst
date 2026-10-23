@@ -7442,6 +7442,13 @@ button.resource-chip:active {
   margin-top: 0;
 }
 
+@media (min-width: 641px) {
+  [role='dialog'].dialog-shell--wide {
+    width: min(1040px, calc(100vw - 48px));
+    max-width: none;
+  }
+}
+
 @media (max-width: 640px) {
   .dialog-shell--large {
     top: 0;
