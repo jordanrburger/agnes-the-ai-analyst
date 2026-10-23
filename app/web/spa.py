@@ -243,6 +243,14 @@ def _agents_builder_redirect(request: Request, _user: dict[str, Any] | None) -> 
     return None
 
 
+def _chat_conversation_redirect(request: Request, user: dict[str, Any] | None) -> str | None:
+    if user is None:
+        return None
+    from app.web.router import _agent_conversation_redirect, _upgrade_discuss_to_bound
+
+    return _upgrade_discuss_to_bound(request, user) or _agent_conversation_redirect(request, user)
+
+
 _CONNECT_RESULT_PARAMS: Final = ("connected", "connect_error", "retry")
 
 
@@ -346,6 +354,7 @@ REDIRECTS: dict[str, Callable[[Request, dict[str, Any] | None], str | None]] = {
     "password_setup": _password_setup_redirect,
     "instance_initialized": _instance_initialized_redirect,
     "agents_builder": _agents_builder_redirect,
+    "chat_conversation": _chat_conversation_redirect,
     "library_named": _library_named_redirect,
     "semantic_layer_tabs": _semantic_layer_redirect,
 }

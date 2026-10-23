@@ -40,6 +40,9 @@ import { uploadsApi } from './uploadsApi'
 import { useComposerShortcuts } from './useComposerShortcuts'
 import { useIdlePrefetch } from './useIdlePrefetch'
 import { useLanding } from './useLanding'
+import { useRailSync } from './useRailSync'
+import { useReleaseEmpty } from './useReleaseEmpty'
+import { landingApi } from './landingApi'
 import { useViewportRest } from './useViewportRest'
 import { AutoNoted } from './AutoNoted'
 import { flushDeletes } from './userNotes'
@@ -60,6 +63,7 @@ export interface ChatPageProps {
   userMemory: UserMemory | undefined
   mediaUpload: MediaUpload | undefined
   onCreated: (chatId: string) => void
+  onOpen: (chatId: string) => void
   onNewChat: () => void
 }
 
@@ -80,6 +84,7 @@ export const ChatPage = ({
   userMemory,
   mediaUpload,
   onCreated,
+  onOpen,
   onNewChat,
 }: ChatPageProps) => {
   const client = useMemo(() => chatApi(api), [api])
@@ -339,6 +344,32 @@ export const ChatPage = ({
     agent: landingAgent,
     topic: isTopic ? { closed: topicClosed } : null,
   })
+  const lifecycle = useMemo(() => landingApi(api), [api])
+  useRailSync({ chatId, sessionsUpdatedAt: sessions.dataUpdatedAt, onOpen })
+  useReleaseEmpty({
+    chatId,
+    releasable:
+      chatId !== null &&
+      !session.loading &&
+      session.state.items.length === 0 &&
+      !session.state.turnInFlight &&
+      threadKind !== 'main' &&
+      threadKind !== 'topic',
+    release: (id) => {
+      lifecycle.release(id).then(
+        () => void queryClient.invalidateQueries({ queryKey: ['chat', 'sessions'] }),
+        () => undefined,
+      )
+    },
+  })
+  const topicView = topic.data
+  useEffect(() => {
+    if (!topicView?.unread || document.visibilityState !== 'visible') return
+    lifecycle.markThreadRead(topicView.session_id, topicView.agent_post_seq).then(
+      () => void queryClient.invalidateQueries({ queryKey: ['chat', 'rail'] }),
+      () => undefined,
+    )
+  }, [lifecycle, queryClient, topicView])
   const showLanding =
     embeddedAgent === null && !hasTurns && !session.topNotice && !session.state.turnInFlight
 

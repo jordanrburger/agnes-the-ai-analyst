@@ -19,6 +19,20 @@ export const landingApi = (api: ApiClient) => ({
   journey: (): Promise<Journey> => unwrap(api.GET('/api/chat/journey')),
   patchJourney: (body: JourneyPatch): Promise<Journey> =>
     unwrap(api.PUT('/api/chat/journey', { body })),
+  markThreadRead: (sessionId: string, seq: number): Promise<unknown> =>
+    unwrap(
+      api.POST('/api/v1/agent-threads/{session_id}/read', {
+        params: { path: { session_id: sessionId } },
+        body: { seq },
+      }),
+    ),
+  release: (chatId: string): Promise<unknown> =>
+    unwrap(
+      api.PUT('/api/chat/sessions/{chat_id}/archived', {
+        params: { path: { chat_id: chatId } },
+        body: { archived: true },
+      }),
+    ),
   agentReach: (agentId: string): Promise<SharedAgentReach> =>
     unwrap(api.GET('/api/v1/agents/{agent_id}/reach', { params: { path: { agent_id: agentId } } })),
 })

@@ -39,6 +39,7 @@ function ChatRoute() {
       userMemory={bootstrap.user_memory}
       mediaUpload={bootstrap.chat_media_upload}
       onCreated={(id) => void navigate({ search: { session: id }, replace: true })}
+      onOpen={(id) => void navigate({ search: { session: id } })}
       onNewChat={() => void navigate({ search: {} })}
     />
   )
