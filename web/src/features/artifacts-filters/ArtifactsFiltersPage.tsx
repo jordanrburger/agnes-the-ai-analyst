@@ -1580,7 +1580,12 @@ export function ArtifactsFiltersPage({
                 closeOnPick
                 onToggle={(tag) => runBulk('tag', tag)}
                 trigger={
-                  <Button type="button" variant="secondary" size="small" disabled={bulk.isPending}>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="small"
+                    disabled={bulk.isPending || !canBulk('tag')}
+                  >
                     Add tag…
                   </Button>
                 }

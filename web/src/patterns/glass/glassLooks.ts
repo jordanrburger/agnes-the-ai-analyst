@@ -145,8 +145,25 @@ function readBootstrap(): Store {
   }
 }
 
+let channel: BroadcastChannel | null = null
+
+function lookChannel(): BroadcastChannel | null {
+  if (channel || typeof BroadcastChannel === 'undefined') return channel
+  channel = new BroadcastChannel('agnes-agent-looks')
+  channel.onmessage = (event: MessageEvent) => {
+    const { seed, look } = (event.data ?? {}) as { seed?: unknown; look?: unknown }
+    if (typeof seed !== 'string') return
+    const parsed = parseLook(seed, look)
+    if (parsed) applyPick(seed, parsed)
+  }
+  return channel
+}
+
 function current(): Store {
-  if (!store) store = readBootstrap()
+  if (!store) {
+    store = readBootstrap()
+    if (store.on) lookChannel()
+  }
   return store
 }
 
@@ -168,9 +185,14 @@ export function lookFor(seed: string, override?: LookHint | null): GlassLook {
   return { colour, accessory, shape }
 }
 
-export function pickLook(seed: string, look: GlassLook): void {
+function applyPick(seed: string, look: GlassLook): void {
   current().picked.set(seed, look)
   rememberLook(seed, look, true)
+}
+
+export function pickLook(seed: string, look: GlassLook): void {
+  applyPick(seed, look)
+  lookChannel()?.postMessage({ seed, look: [look.colour, look.accessory, look.shape] })
 }
 
 export function rememberLook(seed: string, look: GlassLook, force = false): void {
@@ -225,6 +247,8 @@ export function subscribeLooks(listener: () => void): () => void {
 export const looksVersion = () => version
 
 export function resetLooksForTests(): void {
+  channel?.close()
+  channel = null
   store = null
   lastFetch = 0
   version++
