@@ -282,6 +282,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="new_look",
+        purpose="rollout",
+        introduced="2026-10-22",
+        issue=5321,
+        config_keys=("features", "new_look"),
+        env_var="",
+        kind="select",
+        options=("off", "preview", "on"),
+        default="off",
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The new look: a tinted shell with a raised content panel, one type scale and accent, "
+            "the sidebar ordered by use, and the chat, chat list, Inbox count and switched-off page "
+            "behaviours that come with it. off: nobody gets it and ?look=next does nothing. preview: "
+            "a person opts in per browser with ?look=next and back with ?look=current. on: everyone "
+            "gets it, and ?look=current still takes one browser back to today's look."
+        ),
+    ),
+    Switch(
         name="chat_data_overview",
         purpose="rollout",
         introduced="2026-10-02",
@@ -2219,6 +2240,8 @@ def switch_value(name: str) -> Any:
         except (TypeError, ValueError):
             return switch.default
 
+    if switch.kind == "select" and isinstance(raw, bool):
+        raw = "on" if raw else "off"
     value = str(raw).strip().lower()
     if switch.kind == "select" and value not in switch.options:
         if switch.on_invalid == "raise":

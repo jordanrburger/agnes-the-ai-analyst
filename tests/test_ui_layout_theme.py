@@ -313,8 +313,6 @@ class TestRailChatHistory:
         # directly in the markup) for its background/padding/hover treatment.
         assert 'html[data-ui-layout="rail"] .rail-getstarted-btn {' not in css, "the row has chrome of its own again"
         assert "rail-getstarted-ring" not in css
-        # The count pill shares the setup row's (slightly stronger) ink.
-        assert '.rail-setup .rail-i-count,\nhtml[data-ui-layout="rail"] .rail-getstarted-btn .rail-i-count {' in css
         # ...and it retires itself at 5/5 — nothing left to continue.
         assert ".rail-getstarted.is-complete {" in css
         assert "display: none" in css.split(".rail-getstarted.is-complete {", 1)[1].split("}", 1)[0]

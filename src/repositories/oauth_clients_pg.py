@@ -197,11 +197,14 @@ class OAuthClientsPgRepository:
             )
 
     def get_access_token(self, token: str) -> Optional[dict[str, Any]]:
+        return self.get_access_token_by_hash(_hash(token))
+
+    def get_access_token_by_hash(self, token_hash: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
             row = (
                 conn.execute(
                     sa.text("SELECT * FROM oauth_access_tokens WHERE token = :t"),
-                    {"t": _hash(token)},
+                    {"t": token_hash},
                 )
                 .mappings()
                 .first()
