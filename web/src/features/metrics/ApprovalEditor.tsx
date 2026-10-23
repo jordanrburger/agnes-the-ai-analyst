@@ -331,7 +331,6 @@ export function ApprovalEditor({
               <Label>Convert text to date</Label>
               <Select
                 aria-label="Convert text to date"
-                sizing="medium"
                 items={CAST_ITEMS}
                 value={draft.time_column_cast || 'none'}
                 disabled={busy}
@@ -423,7 +422,6 @@ export function ApprovalEditor({
               </FormGroup.Help>
               <Select
                 aria-label="Maximum age of a number"
-                sizing="medium"
                 items={ageItems(draft.maxAgeS)}
                 value={String(draft.maxAgeS)}
                 disabled={busy}

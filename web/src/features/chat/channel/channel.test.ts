@@ -4,7 +4,7 @@ import type { ChannelMessage } from './channelApi'
 import { lockCodeOf } from './channelCopy'
 import { newDividerOf } from './divider'
 import { earlierLabel, markTarget, stateMoved, type Feed } from './feed'
-import { insertMention, splitMentions } from './mentions'
+import { splitMentions } from './mentions'
 import { pollDelay } from './poll'
 import { freshUnreadFrom, initialNewFrom, rememberUnreadFrom } from './unreadFrom'
 
@@ -129,12 +129,5 @@ describe('mentions', () => {
       { type: 'mention', handle: 'helper', target: 'agent' },
       { type: 'text', text: '.' },
     ])
-  })
-
-  it('puts a picked handle where the typed token was', () => {
-    expect(insertMention('hello @da', 'hello ', 'dana')).toEqual({
-      value: 'hello @dana ',
-      caret: 12,
-    })
   })
 })

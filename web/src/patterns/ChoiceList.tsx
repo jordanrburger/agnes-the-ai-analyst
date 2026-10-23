@@ -106,7 +106,6 @@ export function ChoiceList<T extends string>({
     <div className="choice-list__filtered">
       <SearchInput
         type="search"
-        sizing="small"
         placeholder="Search…"
         aria-label={`Search ${label}`}
         autoComplete="off"

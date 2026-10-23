@@ -1,10 +1,10 @@
 import { PromptInput, type PromptCommand } from '@keboola/design'
-import { useMemo, useRef, useState } from 'react'
+import { useMemo, useState } from 'react'
 import type { Channel, ChannelMember } from '../../channels/api'
 import { NO_MENTION_MATCH, agentNameOf } from './channelCopy'
 import { helpLineOf, placeholderOf, type AskState } from './composerState'
 import { MentionRow } from './MentionRow'
-import { insertMention, memberOptions, type MentionOption } from './mentions'
+import { memberOptions, type MentionOption } from './mentions'
 
 const optionsOf = (
   channel: Channel,
@@ -45,9 +45,6 @@ export const ChannelComposer = ({
   onRefused: (reason: string) => void
 }) => {
   const [value, setValue] = useState('')
-  const valueRef = useRef('')
-  const previousRef = useRef('')
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null)
   const archived = channel.status === 'archived'
   const options = useMemo(() => optionsOf(channel, members, ask), [channel, members, ask])
   const mentions = useMemo<PromptCommand[]>(
@@ -61,37 +58,23 @@ export const ChannelComposer = ({
       })),
     [options, channel.agent_id, onRefused],
   )
-  const change = (next: string) => {
-    previousRef.current = valueRef.current
-    valueRef.current = next
-    setValue(next)
-  }
-  const mentioned = (item: PromptCommand) => {
-    const inserted = insertMention(previousRef.current, valueRef.current, item.value.slice(1))
-    valueRef.current = inserted.value
-    setValue(inserted.value)
-    requestAnimationFrame(() =>
-      textareaRef.current?.setSelectionRange(inserted.caret, inserted.caret),
-    )
-  }
   return (
     <div className="tw:flex tw:flex-col tw:gap-1">
       <PromptInput
         value={value}
-        onValueChange={change}
+        onValueChange={setValue}
         onSend={(text) => {
           const trimmed = text.trim()
           if (!trimmed) return
           void onSend(trimmed).then((sent) => {
-            if (sent) change('')
+            if (sent) setValue('')
           })
         }}
-        textareaRef={textareaRef}
         status="ready"
         disabled={archived || closed}
         disableSubmit={sending}
         mentions={mentions}
-        onMentionSelect={mentioned}
+        mentionInsert={(item) => `${item.value} `}
         mentionsEmptyText={NO_MENTION_MATCH}
         placeholder={placeholderOf(archived, closed)}
         aria-label="Message"

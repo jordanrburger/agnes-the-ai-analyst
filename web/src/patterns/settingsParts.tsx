@@ -749,7 +749,6 @@ function Control(props: ControlProps) {
     return (
       <Switch
         id={id}
-        size="small"
         checked={value === true}
         disabled={disabled}
         aria-label={item.label}

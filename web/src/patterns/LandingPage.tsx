@@ -394,7 +394,6 @@ function ToggleRow({
         {item.description && <span className="landing-toggle__hint">{item.description}</span>}
       </span>
       <Switch
-        size="small"
         aria-labelledby={id}
         checked={item.checked}
         disabled={item.disabled}

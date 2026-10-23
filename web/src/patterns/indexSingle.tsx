@@ -368,7 +368,6 @@ export function SingleList<T>({
       <SearchInput
         ref={searchRef}
         type="search"
-        sizing="medium"
         className="index-toolbar__search"
         placeholder={placeholder}
         aria-label={search.label}

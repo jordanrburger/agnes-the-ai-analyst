@@ -283,3 +283,34 @@
     opacity: 1;
   }
 }
+
+.composer-shell {
+  border-radius: 26px;
+}
+
+.composer-shell > form {
+  padding: 6px 6px 6px 10px;
+  border: 1px solid var(--ds-border);
+  border-radius: 26px;
+  background: var(--ds-surface);
+  box-shadow: var(--ds-shadow-md);
+  transition:
+    border-color 0.2s ease,
+    box-shadow 0.2s ease;
+}
+
+.composer-shell > form textarea {
+  font-size: 15px;
+  line-height: 20px;
+  padding-block: 10px;
+}
+
+.composer-shell > form textarea::placeholder {
+  color: var(--ds-text-muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer-shell > form {
+    transition: none;
+  }
+}

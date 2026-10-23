@@ -105,7 +105,6 @@ export function userColumns({ now, writing, onToggle }: UserColumnContext): Colu
       header: 'Active',
       cell: (user) => (
         <Switch
-          size="small"
           aria-label={`Active — ${user.email}`}
           checked={user.active !== false}
           disabled={writing.includes(user.id)}
@@ -190,7 +189,6 @@ export function serviceAccountColumns({
       header: 'Active',
       cell: (account) => (
         <Switch
-          size="small"
           aria-label={`Active — ${account.email}`}
           checked={account.active !== false}
           disabled={writing.includes(account.id)}

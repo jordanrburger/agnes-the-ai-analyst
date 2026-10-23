@@ -28,7 +28,6 @@ export function PeriodPicker({ period, onChange }: PeriodPickerProps) {
         <Select
           id="wallet-recon-period"
           aria-label="Period"
-          sizing="small"
           items={items}
           value={presetFor(period, presets)}
           onValueChange={(value) => {

@@ -40,7 +40,6 @@ function Picker({
       <Select
         id={id}
         aria-label={label}
-        sizing="medium"
         items={items}
         value={value}
         disabled={disabled}
@@ -51,7 +50,6 @@ function Picker({
     <Combobox<Option>
       id={id}
       aria-label={label}
-      sizing="medium"
       items={items}
       value={items.find((item) => item.value === value) ?? null}
       allowClear={false}

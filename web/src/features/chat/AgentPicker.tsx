@@ -89,7 +89,7 @@ export const AgentPicker = ({
               </Button>
             </Popover.Trigger>
             <Popover.Content align="start" collisionPadding={16} className="tw:w-80 tw:p-0">
-              <Command variant="default" loop shouldFilter={false}>
+              <Command loop shouldFilter={false}>
                 <Command.Content>
                   <Command.Input
                     aria-label="Filter agents"

@@ -99,7 +99,6 @@ export function TokenFilterBar({
       <Select
         className="tok-sort-select tw:w-52 tw:shrink-0"
         aria-label={currentSortLabel ? `Sort tokens ${currentSortLabel}` : 'Sort tokens'}
-        sizing="medium"
         items={SORT_OPTIONS}
         value={sortValue}
         onValueChange={(value) => {
