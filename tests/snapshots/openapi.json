@@ -27742,6 +27742,7 @@
           "description": {
             "anyOf": [
               {
+                "maxLength": 2000,
                 "type": "string"
               },
               {
@@ -48664,6 +48665,110 @@
         "title": "LibraryPageDefinitions",
         "type": "object"
       },
+      "LibraryPageDestination": {
+        "properties": {
+          "add_label": {
+            "title": "Add Label",
+            "type": "string"
+          },
+          "empty": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LibraryPageEmpty"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "h1": {
+            "title": "H1",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "received_items": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Received Items"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "h1",
+          "add_label",
+          "empty"
+        ],
+        "title": "LibraryPageDestination",
+        "type": "object"
+      },
+      "LibraryPageEmpty": {
+        "properties": {
+          "actions": {
+            "items": {
+              "$ref": "#/components/schemas/LibraryPageEmptyAction"
+            },
+            "title": "Actions",
+            "type": "array"
+          },
+          "body": {
+            "title": "Body",
+            "type": "string"
+          },
+          "body_admin": {
+            "title": "Body Admin",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "body",
+          "body_admin",
+          "actions"
+        ],
+        "title": "LibraryPageEmpty",
+        "type": "object"
+      },
+      "LibraryPageEmptyAction": {
+        "properties": {
+          "admin_only": {
+            "default": false,
+            "title": "Admin Only",
+            "type": "boolean"
+          },
+          "href": {
+            "title": "Href",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "href",
+          "label"
+        ],
+        "title": "LibraryPageEmptyAction",
+        "type": "object"
+      },
       "LibraryPageEntityFacet": {
         "properties": {
           "key": {
@@ -48702,6 +48807,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/LibraryPageDefinitions"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "destination": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LibraryPageDestination"
               },
               {
                 "type": "null"
@@ -92701,6 +92816,7 @@
           "description": {
             "anyOf": [
               {
+                "maxLength": 2000,
                 "type": "string"
               },
               {
@@ -159332,9 +159448,29 @@
     },
     "/api/library/page": {
       "get": {
-        "description": "The data the `/library` page renders, for the same caller and the same\nauthorization context as the server-rendered page. Interactive session\nonly: a personal access token is refused (403).",
+        "description": "The data the `/library` page renders, for the same caller and the same\nauthorization context as the server-rendered page. Interactive session\nonly: a personal access token is refused (403). `destination` narrows it\nto a named browse destination (`/data-packages`, `/memory`) and adds that\npage's heading, empty state and add label.",
         "operationId": "get_library_page_api_library_page_get",
         "parameters": [
+          {
+            "in": "query",
+            "name": "destination",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "data_packages",
+                    "memory"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Destination"
+            }
+          },
           {
             "in": "header",
             "name": "authorization",

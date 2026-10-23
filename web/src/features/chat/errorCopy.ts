@@ -162,6 +162,28 @@ export const agentStartMessage = (brand: string, code: string, message: string):
   return AGENT_START_FALLBACK
 }
 
+export const ARTIFACT_START_FALLBACK =
+  'Could not open a conversation about this artifact — you may not have access to it.'
+
+export const artifactStartMessage = (brand: string, code: string, message: string): string => {
+  if (code === 'concurrency_cap') return say(brand).conversationCap
+  if (code || message.includes('429')) return chatErrorCopy(brand, message, code)
+  return ARTIFACT_START_FALLBACK
+}
+
+export const ACTION_START_FALLBACK =
+  'Could not open this action in chat. Prepare it again from the report.'
+
+export const actionStartMessage = (
+  brand: string,
+  code: string,
+  detail: { message: string; hint: string },
+): string => {
+  if (code === 'concurrency_cap') return say(brand).conversationCap
+  if (detail.message) return detail.hint ? `${detail.message} (${detail.hint})` : detail.message
+  return ACTION_START_FALLBACK
+}
+
 export const SESSION_EXPIRED_COPY = 'Your session expired — taking you to sign in…'
 export const NO_CHAT_ACCESS_COPY =
   'You do not have access to chat — ask an administrator to grant it.'

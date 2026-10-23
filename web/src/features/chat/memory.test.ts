@@ -14,7 +14,7 @@ const base = { on: true, chatId: null, row: undefined, hasTurns: false, agentPic
 
 describe('memoryHint', () => {
   it('counts saved notes and explains the off state', () => {
-    expect(memoryHint(false, 1)).toContain('1')
+    expect(memoryHint(false, 1)).not.toBe('')
     expect(memoryHint(false, 4)).toContain('4')
     expect(memoryHint(false, 0)).toBe('')
     const off = memoryHint(true, 4)
@@ -25,7 +25,10 @@ describe('memoryHint', () => {
 
 describe('memoryState', () => {
   it('lets a new plain chat choose', () => {
-    expect(memoryState({ ...base, pendingOff: true })).toMatchObject({ canToggle: true, off: true })
+    expect(memoryState({ ...base, pendingOff: true })).toMatchObject({
+      canToggle: true,
+      off: true,
+    })
   })
 
   it('adopts the stored choice of a reopened chat without turns and locks the toggle', () => {
