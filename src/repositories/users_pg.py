@@ -16,7 +16,6 @@ from sqlalchemy.engine import Engine
 # both backends run the same SQL and the contract test asserts identical
 # structure, so reimplementing the fold here would be two chances to drift.
 from src.repositories.users import _DUPLICATE_SQL, SlackIdentityConflictError, _group_case_variants
-from src.service_accounts import ProtectedIdentityError
 
 
 class UsersPgRepository:
@@ -337,12 +336,6 @@ class UsersPgRepository:
                 },
             )
 
-    @staticmethod
-    def _refuse_if_protected(conn, user_id: str, action: str) -> None:
-        managed_by = conn.execute(sa.text("SELECT managed_by FROM users WHERE id = :id"), {"id": user_id}).scalar()
-        if managed_by:
-            raise ProtectedIdentityError(user_id, action)
-
     def update(self, id: str, **kwargs) -> None:
         allowed = {
             "email",
@@ -366,8 +359,6 @@ class UsersPgRepository:
         updates["updated_at"] = datetime.now(timezone.utc)
         set_clause = ", ".join(f"{k} = :{k}" for k in updates)
         with self._engine.begin() as conn:
-            if updates.get("active") is False:
-                self._refuse_if_protected(conn, id, "deactivate")
             conn.execute(
                 sa.text(f"UPDATE users SET {set_clause} WHERE id = :user_id"),
                 {**updates, "user_id": id},
@@ -468,7 +459,6 @@ class UsersPgRepository:
 
     def delete(self, user_id: str) -> None:
         with self._engine.begin() as conn:
-            self._refuse_if_protected(conn, user_id, "delete")
             conn.execute(
                 sa.text("DELETE FROM user_group_members WHERE user_id = :user_id"),
                 {"user_id": user_id},
@@ -561,26 +551,6 @@ class UsersPgRepository:
         """
         with self._engine.connect() as conn:
             rows = conn.execute(sa.text(sql)).mappings().all()
-        return [dict(r) for r in rows]
-
-    def set_managed_by(self, user_id: str, label: Optional[str]) -> None:
-        with self._engine.begin() as conn:
-            conn.execute(
-                sa.text("UPDATE users SET managed_by = :label, updated_at = :now WHERE id = :id"),
-                {"label": label, "now": datetime.now(timezone.utc), "id": user_id},
-            )
-
-    def list_protected(self) -> List[Dict[str, Any]]:
-        with self._engine.connect() as conn:
-            rows = (
-                conn.execute(
-                    sa.text(
-                        "SELECT id, email, active, managed_by FROM users WHERE managed_by IS NOT NULL ORDER BY email"
-                    )
-                )
-                .mappings()
-                .all()
-            )
         return [dict(r) for r in rows]
 
     # -----------------------------------------------------------------

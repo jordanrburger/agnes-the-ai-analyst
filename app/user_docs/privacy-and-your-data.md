@@ -300,12 +300,11 @@ organization has agreed to it. When it is on:
   identifier-like text, and some are reported by clients. On an instance with
   one active person, a day's totals are that person's numbers, so a small team
   should weigh that before agreeing.
-- The reading is done by a service account that an admin has added to the
-  seeded **Maintainer** group (an admin can add a person too), through the same
-  query API as any other table.
-  Maintainer access itself sends nothing out: the operator reads. A service
-  account can never be an admin, and your chats and agents cannot read these
-  tables.
+- The reading is done by a person an admin has added to the seeded
+  **Maintainer** group, through the same query API as any other table.
+  Membership grants no admin authority, and your chats and agents cannot
+  read these tables. Maintainer access itself sends nothing out; the
+  separate ops export controls sending these numbers to Storage.
 - Turning it off applies at once: nothing can query the tables then, admins
   included. Turning it on applies after a restart. Admins can also revoke the
   account's tokens or its grant at any time.
