@@ -474,11 +474,16 @@ export function recentArtifacts(
 export function seesNoData({
   summary,
   tables,
+  needs,
+  updates,
 }: {
   summary: HomeSummary
   tables: { source_type?: string | null }[] | undefined
+  needs: number | undefined
+  updates: number | undefined
 }): boolean {
   if (!tables || !summary.schedules || !summary.agents) return false
+  if (needs !== 0 || updates !== 0) return false
   if (agentResults(summary.schedules).length > 0) return false
   if (agentDayRows(summary).length > 0) return false
   return tables.every((t) => t.source_type === 'internal')
