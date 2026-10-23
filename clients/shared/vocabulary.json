@@ -679,7 +679,7 @@
       }
     },
     "search.group_pages": {
-      "text": "Places",
+      "text": "Pages",
       "vars": [],
       "web": {
         "file": "app/web/static/js/global_search.js",
