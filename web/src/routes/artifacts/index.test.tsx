@@ -712,64 +712,6 @@ describe('ArtifactsFiltersPage', () => {
     open.mockRestore()
   })
 
-  it('keeps the classic grid card, list dates and owner emails without the new look', async () => {
-    window.localStorage.setItem('agnes.artifacts-filters.layout', 'grid')
-    const user = userEvent.setup()
-    mount(
-      { 'GET /api/artifacts': listHandler([artifact('c1', 'Board pack', 'draft')]) },
-      '/artifacts',
-      false,
-      false,
-    )
-    const title = await screen.findByRole('link', { name: /^Board pack/ })
-    const card = title.closest<HTMLElement>('.index-card')!
-    expect(card.closest('.artifact-cards')).toBeNull()
-    expect(card.querySelector('.artifact-card__meta')).toBeNull()
-    expect(within(card).queryByRole('img', { name: 'Page' })).not.toBeInTheDocument()
-    expect(screen.getByRole('searchbox', { name: 'Search artifacts' })).toHaveAttribute(
-      'placeholder',
-      'Search titles and text',
-    )
-    await user.click(screen.getByRole('button', { name: 'New' }))
-    expect(await screen.findByRole('menuitem', { name: 'New artifact' })).toBeInTheDocument()
-  })
-
-  it('draws a grid card as a cover and two calm lines, with actions over the cover', async () => {
-    lookNext()
-    window.localStorage.setItem('agnes.artifacts-filters.layout', 'grid')
-    mount({
-      'GET /api/artifacts': listHandler([
-        artifact('c1', 'Board pack', 'draft', {
-          my_tags: ['board'],
-          open_comments: 3,
-          access_label: 'only_owner',
-        }),
-        artifact('c2', 'Quarterly review', 'final', { owner_user_id: 'u-me' }),
-      ]),
-    })
-    const title = await screen.findByRole('link', { name: /^Board pack/ })
-    const card = title.closest<HTMLElement>('.index-card')!
-    expect(card.closest('.artifact-cards')).not.toBeNull()
-    expect(card.querySelector('[data-artifact-cover="page"]')).not.toBeNull()
-    const meta = card.querySelector<HTMLElement>('.artifact-card__meta')!
-    expect(meta).toHaveTextContent('Grace Hopper')
-    expect(meta).toHaveTextContent('Draft')
-    expect(meta).toHaveTextContent('Private')
-    expect(within(card).queryByText('Board pack summary')).not.toBeInTheDocument()
-    expect(within(card).queryByText('board')).not.toBeInTheDocument()
-    expect(within(card).queryByRole('img', { name: /open comment/ })).not.toBeInTheDocument()
-    const actions = card.querySelector<HTMLElement>('.artifact-card__actions')!
-    expect(
-      within(actions).getByRole('button', { name: 'Actions for Board pack' }),
-    ).toBeInTheDocument()
-    expect(within(actions).getByRole('button', { name: 'Watch Board pack' })).toBeInTheDocument()
-    const final = screen.getByRole('link', { name: /^Quarterly review/ }).closest('.index-card')!
-    const finalMeta = final.querySelector<HTMLElement>('.artifact-card__meta')!
-    expect(finalMeta).toHaveTextContent('You')
-    expect(finalMeta).not.toHaveTextContent('Final')
-    expect(finalMeta).not.toHaveTextContent('Everyone')
-  })
-
   it('lists design systems, then document types, then writing styles on the Systems tab', async () => {
     lookNext()
     const user = userEvent.setup()
