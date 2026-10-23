@@ -102,7 +102,7 @@
      put the pill a few pixels above the name it labels.) Only the horizontal
      margin pulls the 26px trigger into the card's padding. */
   .ag-card-side { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; height: 38px; margin: 0 -8px 0 0; }
-  .ag-card-side .ag-status { font-size: 11px; padding: 1px 8px; line-height: 1.5; }
+  .ag-card-side .ag-status { font-size: var(--fs-11, 11px); line-height: 1.5; }
   .ag-card-menu { flex: 0 0 auto; display: flex; align-items: center; }
   /* A draft card as a whole: a dashed outline says "not finished yet" before
      the pill is read, in the same surface as every other card — a different
@@ -218,11 +218,6 @@
   /* Body ink: the run's red "failed" chip already carries the colour — red on
      the sentence too made one failure read as two (the Schedules tab rule). */
   .aa-err-text { color: var(--ds-text-primary); }
-  .aa-tone--ok { color: var(--ds-accent-success-ink); background: var(--ds-accent-success-bg); border: 1px solid var(--ds-accent-success-line); }
-  .aa-tone--bad { color: var(--ds-accent-danger-ink); background: var(--ds-accent-danger-bg); border: 1px solid var(--ds-accent-danger-line); }
-  .aa-tone--warn { color: var(--ds-accent-warn-ink); background: var(--ds-accent-warn-bg); border: 1px solid var(--ds-accent-warn-line); }
-  .aa-tone--info { color: var(--ds-accent-info-ink); background: var(--ds-accent-info-bg); border: 1px solid var(--ds-accent-info-line); }
-  .aa-tone--muted { color: var(--ds-text-secondary); background: var(--ds-surface-sunken); border: 1px solid var(--ds-border); }
   .aa-chipset { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
   .ag-field .aa-chipset input.aa-chip-in { width: auto; flex: 1 1 160px; min-width: 120px; padding: 6px 10px; }
   .aa-chip { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-12-5, 12.5px); font-family: var(--ds-font-mono); color: var(--ds-text-primary); background: var(--ds-surface-sunken); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-pill); padding: 1px 4px 1px 9px; }
@@ -648,6 +643,7 @@
       // the local copy must pick it up, or the card's Chat link (built from
       // `a.slug`) keeps pointing at the pre-rename address until a reload.
       if (updated && updated.slug) a.slug = updated.slug;
+      document.dispatchEvent(new CustomEvent('agnes:agent-looks-stale'));
       // The status toggle (`data-ag-status`) mutates `a.status` locally and
       // saves immediately — refresh `a.card` from the server's own response
       // too, or statusPill/the Ready-Drafts split (which read `a.card.status`)
@@ -2203,7 +2199,9 @@
     } else if (!mine) {
       line = {
         each_person: 'Signs in with <strong>your own account</strong>. If it does not work, connect your account in ' +
-          '<a href="/library?view=connections&sel=' + encodeURIComponent('mcp_source:' + c.id) + '">Library</a>.',
+          (document.getElementById('nav-plugins')
+            ? '<a href="/plugins?sel=' + encodeURIComponent('mcp_source:' + c.id) + '">Plugins</a>.'
+            : '<a href="/library?view=connections&sel=' + encodeURIComponent('mcp_source:' + c.id) + '">Library</a>.'),
         owner: 'Signs in with <strong>its owner’s account</strong> — here you act as them.',
         owner_only: 'Kept to its owner — these tools are not available to you in this agent.'
       }[signInMode(a, c.id)];

@@ -8409,6 +8409,31 @@ sharepoint-refresh`.
 - /api/me/stats/sync
 - /api/me/stats/tokens
 
+### `/api/me/home` — Home layout and pins
+
+Behind the `home_dashboard` switch (default off): every route answers `404 {"error": "not_found"}` while it is off. A person's own session or personal token only (`require_person_credential`); an agent credential is refused. Postgres app-state only. Everything here is scoped to the caller and never reads another person's Home.
+
+`GET /api/me/home/layout` — `200 {layout, updated_at}`: the caller's saved arrangement of Home, or `layout: null` when nothing is saved (the client uses its default). `PUT /api/me/home/layout` — body `{layout, if_updated_at?}`. `layout` is an opaque JSON object with an integer `version` and optional `sections` (object), `widths` (object) and `order` (array), at most 16 KiB; a wrong shape is `422 {"error": "invalid_layout"}`, too large is `413 {"error": "layout_too_large"}`. When `if_updated_at` is sent and a newer arrangement was saved since, the write is refused with `409 {"error": "layout_conflict"}` instead of overwriting the other tab's change. `DELETE /api/me/home/layout` — `204`, back to the default. Audited as `home.layout.save` and `home.layout.reset`.
+
+`GET /api/me/home/pins?with_values=` — `200 {pins, limit}`: the caller's pinned live-data queries in their order, at most 8. Each pin is `{id, artifact_id, query_name, position, artifact_title, query_description, available, unavailable_reason, last_value}`; a pin whose artifact was trashed, unshared or lost the query stays listed with `available: false` and a reason, so the tile can say why. `with_values=true` adds each available pin's last stored result as the caller may read it; it never runs the query. Also needs the artifacts feature.
+
+`POST /api/me/home/pins` — body `{artifact_id, query_name}`: pin one named query of a live-data artifact the caller can open. `201` with the pin, or `200` with the existing pin when it was already pinned. `404 artifact_not_found` (missing, trashed or not readable), `400 no_live_data`, `400 unknown_query`, `409 pin_limit`. Audited as `home.pin.add`.
+
+`POST /api/me/home/pins/from-query` — body `{sql, title?}`: pin a chat answer's single number. Runs the read-only statement as the caller (never more than they could query in chat) and refuses a result that is not one row with one number (`422 not_a_single_number`). It then creates a private, script-free live-data artifact owned by the caller and pins it. While that artifact stays private to its owner and script-free its value shows without the live-data author approval and code review; sharing it or adding code ends that exemption. The same statement pinned again reuses the artifact and the pin (`200`). `403 view_as_read_only` in a view-as session, `409 pin_limit`, `409 chat_pin_artifact_limit` (at most 20 numbers pinned from chat), `429 rate_limited` with `Retry-After`. Removing the pin trashes the artifact it created. Audited as `artifact.create` and `home.pin.add`.
+
+`PUT /api/me/home/pins/order` — body `{ids}`: the caller's pin ids in their new order; `400 ids_mismatch` unless it is exactly the current set. Audited as `home.pin.reorder`. `DELETE /api/me/home/pins/{pin_id}` — `204`, or `404 pin_not_found`. Audited as `home.pin.remove`.
+
+`GET /api/me/home/tile-candidates` — `200 {candidates}`: live-data queries the caller could pin, newest artifact first, at most 200, each `{artifact_id, artifact_title, query_name, description, data_mode, pinned, artifact_updated_at}`.
+
+REST + web UI only: Home is a page a person arranges for themselves, so there is no CLI or MCP surface.
+
+- /api/me/home/layout
+- /api/me/home/pins
+- /api/me/home/pins/from-query
+- /api/me/home/pins/order
+- /api/me/home/pins/{pin_id}
+- /api/me/home/tile-candidates
+
 ### `/api/me/knowledge-repository` — Personal Knowledge Repository
 
 A person's own git copy of their Scout vault, hosted by Agnes for them alone,
@@ -10662,6 +10687,21 @@ No CLI command: the owner confirms on the page at `/agents/schedule-proposals/{p
 
 - /api/v1/agents/index
 
+### `/api/v1/agents/avatar-looks` and `/api/v1/agents/{agent_id}/avatar` — agent avatars
+
+Behind the `agent_glass_avatars` rollout switch: while it is off every route here answers `404 not_found`, agent payloads carry no `avatar` field and the rail renders no look bootstrap. Each named agent wears a glass-bot avatar: a body colour and shape that identify it. The look also carries an `accessory`, a role tag the bot does not draw; the role is read from the agent's name, role, description, instructions and attached plugins and knowledge, by a keyword rule that a model call refines in the background when a credential is available. The default agent has no look (it draws Agnes's own mark).
+
+`GET /api/v1/agents/avatar-looks` — `200 {v: 1, looks: {<agent_id>: [colour, accessory, shape], ...}}` for every agent the caller can see (an admin sees all agents), plus the built-in templates as `builtin:<slug>`.
+
+`PUT /api/v1/agents/{agent_id}/avatar` — body `{colour?, accessory?, shape?}` with at least one of them; whoever may edit the agent (the owner; `403`/`404` otherwise, as for `PUT /api/v1/agents/{agent_id}`). `colour` is one of `cobalt, violet, magenta, rose, amber, lime, emerald, teal, pearl, midnight`, `accessory` one of `glasses, monocle, flower, headset, antenna, visor, cap, bowtie, pencil, sprout`, `shape` one of `pebble, loaf, bean, egg, cloud, dome` (`400 invalid_colour` / `invalid_accessory` / `invalid_shape` / `empty_update`). A field left out keeps its current value. `200 {colour, accessory, shape, source: "owner"}`; the choice stays until cleared. The default agent answers `400 default_agent_avatar`.
+
+`DELETE /api/v1/agents/{agent_id}/avatar` — "let Agnes choose again": clears the stored look and resolves a fresh one. `200 {colour, accessory, shape, source}`. Until an owner picks one, the shape follows from the agent id, and Agnes picks a colour so no two of the owner's agents share both shape and colour.
+
+The agent items of `GET /api/v1/agents`, `GET /api/v1/agents/index` and `GET /api/v1/agents/{agent_id}`, and the agent template items, carry `avatar: {colour, accessory, shape, source}` (`source` is `auto`, `ai`, `owner` or `builtin`) while the switch is on. Choices are stored in `agent_avatars` (Postgres-only): on a DuckDB-backed instance the keyword look is computed per request and `PUT`/`DELETE` answer `501 requires_postgres_backend`. No CLI or MCP surface: it is a presentation setting.
+
+- /api/v1/agents/avatar-looks
+- /api/v1/agents/{agent_id}/avatar
+
 ### `/api/v1/agent-templates` and saving an agent as a template
 
 `GET /api/v1/agent-templates` — `200 {sections: [{key, templates: [...]}], categories, share_approval_required}` with sections `team` (agent templates shared with the caller's groups or with everyone, not their own), `mine` (the caller's own, any state but archived) and `builtin` (the starters shipped with the product). Each template is `{id, name, description, owner_name, access, used_count, category, schedule_text}`, and the caller's own also carry `shared_with`, `waiting_for`, `declined_for` (group names), `source_agent_id`, `source_agent_name` and `pending_review`; `access` is `private`, `groups`, `in_review` (a share waits for an admin), `everyone` or `builtin`, and a built-in's `id` is `builtin:<slug>`. Either id can be passed as `template_entity_id` to `POST /api/v1/agents`. `share_approval_required` is true when sharing a template with a new group waits for an admin, the same rule as sharing an agent.
@@ -10841,6 +10881,9 @@ One `agent_runs` row per agent execution, whatever triggered it (wave 1 of `docs
 
 `GET /api/v1/agent-runs/attention?limit=` — `200 {count, data: [...]}`: unacknowledged questions, failures and `needs_attention` runs (finished, but an unattended turn auto-denied a tool call) across every agent the caller OWNS, from runs `/agents/schedules` can show a row for — `trigger_kind` in `src.agent_runs.ATTENTION_TRIGGER_KINDS` (today `schedule` alone; `webhook` and `delegation` join when they record runs and get a row) AND, for a schedule run, a schedule that still exists. A `chat`, `manual` or `api` run that failed did so in front of whoever asked, and a deleted schedule's run has nothing left to pause, edit or open; counting either lit the badge with a number the page could not show. The one query behind the rail's attention badge. It is deliberately NOT at `/api/v1/agents/attention`: `agents_admin` owns that prefix, declares `GET /{agent_id}`, and registers first, so `/agents/attention` would resolve as `agent_id="attention"` and 404 — and the path it has reads better anyway, since "what needs me" spans an owner's agents rather than belonging to any one of them.
 
+`GET /api/v1/agent-runs/recent?since=&limit=` — `200 {since, data: [...]}`: what the caller's own agents did since a moment, the Agents page's "Today" digest. Every run of an agent the caller OWNS that started or finished at or after `since`, newest first, whatever started it except a chat turn. Rows have the same shape as `/api/v1/agents/{slug}/runs`. `since` without a timezone is read as UTC and is clamped to the last seven days; the clamped value comes back as `since`. Scoped to `owner_user_id` like `/agent-runs/attention`, and a person only: an agent's or a sandbox's credential gets `403 {"code": "session_required"}`. REST + web UI only.
+
+
 `POST /api/v1/agent-runs/{run_id}/cancel` — request a stop of one agent run, by its run id alone (no agent slug). Behind the `agent_run_cancel` switch (default off; `409 {"code": "feature_disabled"}` while off) and Postgres app-state only (typed `501` on DuckDB). Allowed for the person who started the run, the agent's owner for runs under the owner's own permissions (runs nobody started, or the owner started), and an Admin; anyone else, and any agent credential, gets a uniform `404 {"code": "run_not_found"}`, whether or not the run exists. Responses: `200 {state: "stopped", run, payments}` — the run never reached a runner and is closed `cancelled`; `202 {state: "requested", ...}` — it had been handed to a runner, so a stop was signalled and the run counts as stopped only on evidence (the runner's own end of that turn, or a provider-verified teardown of its sandbox). A dispatched run stays `requested` until then, possibly for good on a provider that cannot verify termination (the Kai engine). From the moment the request is recorded, the run's further purchases are refused (`run_cancelled`). `200 {state: "already_cancelled", ...}` — a repeat once the stop was confirmed; a repeat before that is again `202 requested`. `409 {"code": "run_already_finished", run}` — the run finished on its own verified end of turn before the request; a run recorded finished without that proof (an answer settled from the record alone) accepts the request instead and answers `202` with `run.completion_verified: false`, its status and notifications left as they were. `409 {"code": "run_is_chat_turn"}` — a chat turn; use Stop in the conversation. `run` is `{id, status, session_id, dispatched, confirmed, completion_verified}`. `payments` lists what the run's turn bought: `paid` (settled), `remaining_exposure` (signed but not yet settled), `reserved` (each `{count, amount_usd}`), `refused` (a count), and `amounts_visible` — amounts are shown to the person who funded the purchases and to an Admin; everyone else sees `amount_usd: null`. It is shown whatever the wallet switches say. A synchronous `POST /api/v1/agents/{slug}/responses` waiting on a run that is stopped answers `409 {code: "run_cancelled", message, session_id, usage, partial_answer}`, and a background job ends `failed` with the same `code` in `error`. Notifications are delivered at least once (dedupe on `event_id`). Audited as `agent_run.cancel` with the outcome state, never content. CLI: `agnes agent run cancel <run_id> [--json]`. MCP: `agent_run_cancel`.
 
 `POST /api/v1/agent-runs/attention/acknowledge` — body `{schedule_id?: str}` (optional; omitted = everything) → `200 {acknowledged, count}`. Dismisses, in one request, every run the attention feed above lists — or only one schedule's, which is a row's Dismiss on `/agents/schedules`. It reuses that feed's predicate verbatim, so it can only clear what the badge counts; a `schedule_id` that is not yours clears nothing (`acknowledged: 0`) rather than a 404 that would confirm it exists. Runs keep their status (`cleared_by: person`). `count` is the badge's number afterwards, the same field the GET returns. An interactive session only: every PAT (a personal one included) is refused, and there is deliberately no CLI or MCP surface — dismissing is a reader's "I have seen this", and a tool an agent can call would let it silence the notices that exist to reach its owner, all of them at once (the same reason the per-run acknowledge has none). Typed `501` on the DuckDB backend. Audited as `agent_run.acknowledge_bulk`.
@@ -10856,6 +10899,7 @@ CLI: `agnes agent runs <slug>` / `agnes agent runs --attention` / `agnes agent r
 - /api/v1/agents/{slug}/runs/{run_id}/outcome
 - /api/v1/agent-runs/attention
 - /api/v1/agent-runs/attention/acknowledge
+- /api/v1/agent-runs/recent
 
 ### `/api/v2` — v2 catalog and query APIs
 

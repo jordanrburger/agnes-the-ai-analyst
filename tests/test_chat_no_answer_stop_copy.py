@@ -167,7 +167,7 @@ class TestTheButtonIsWired:
         js = (CHAT_ERRORS_JS.parent / "chat.js").read_text()
         assert "function _retireNoteAction()" in js
         body = js[js.index("function renderMessage(m) {") :][:2000]
-        assert 'if (m.role === "user") _retireNoteAction();' in body, (
+        assert 'if (m.role === "user" && !_renderingOlder) _retireNoteAction();' in body, (
             "a user bubble no longer withdraws the resume offer"
         )
 

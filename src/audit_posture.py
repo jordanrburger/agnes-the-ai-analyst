@@ -527,6 +527,14 @@ POSTURE: dict[str, str] = {
     "POST /api/v1/agents/{agent_id}/tokens": "agent.token_create",
     "PUT /api/v1/agents/{agent_id}": "agent.update",
     "PUT /api/v1/agents/{agent_id}/scope": "agent.scope_update",
+    "PUT /api/v1/agents/{agent_id}/avatar": "agent.avatar.set",
+    "DELETE /api/v1/agents/{agent_id}/avatar": "agent.avatar.reset",
+    "PUT /api/me/home/layout": "home.layout.save",
+    "DELETE /api/me/home/layout": "home.layout.reset",
+    "POST /api/me/home/pins": "home.pin.add",
+    "POST /api/me/home/pins/from-query": "home.pin.add",
+    "PUT /api/me/home/pins/order": "home.pin.reorder",
+    "DELETE /api/me/home/pins/{pin_id}": "home.pin.remove",
     "PUT /api/v1/agents/{agent_id}/instruction-artifact": "agent.instructions.bind_artifact",
     "DELETE /api/v1/agents/{agent_id}/instruction-artifact": "agent.instructions.unbind_artifact",
     "PUT /api/v1/agents/{agent_id}/voice-settings": "agent.voice_settings.update",
@@ -1302,6 +1310,9 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/users/{user_id}/memberships": "exempt:ui_support",
     "GET /api/admin/users/{user_id}/shares": "exempt:ui_support",
     "GET /api/me/effective-access": "exempt:self",
+    "GET /api/me/home/layout": "exempt:self",
+    "GET /api/me/home/pins": "exempt:self",
+    "GET /api/me/home/tile-candidates": "exempt:self",
     # -- app.api.activity --
     "GET /api/admin/activity": "activity.read",
     "GET /api/admin/activity/health": "activity.read",
@@ -1616,6 +1627,7 @@ READ_POSTURE: dict[str, str] = {
     # attention feed is scoped to `owner_user_id` — so `self` throughout,
     # same as `/usage` and `/schedules` beside it.
     "GET /api/v1/agent-runs/attention": "exempt:self",
+    "GET /api/v1/agent-runs/recent": "exempt:self",
     "GET /api/notifications": "exempt:self",
     "GET /api/notifications/unread-count": "exempt:self",
     # The owner's own schedules across their own agents — `self`, like the
@@ -1686,6 +1698,7 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.agents_admin --
     "GET /api/v1/agents": "exempt:self",
     "GET /api/v1/agents/index": "exempt:self",
+    "GET /api/v1/agents/avatar-looks": "exempt:ui_support",
     "GET /api/v1/agent-templates": "exempt:ui_support",
     "GET /api/v1/agent-templates/{template_id}": "exempt:ui_support",
     "GET /api/v1/agents/{agent_id}": "exempt:self",
@@ -2344,6 +2357,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /whats-new": "exempt:static",
     "GET /install": "exempt:ui_support",
     "GET /library": "exempt:ui_support",
+    "GET /plugins": "exempt:ui_support",
     # The "search facets" typeahead JSON endpoint (round 3 of the 2026-09-03
     # incident) — reads the same entity-facet vocabulary the index's own
     # Filter menu renders (`_entity_facet_spec`), scoped to collections the

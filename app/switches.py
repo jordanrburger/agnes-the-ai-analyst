@@ -282,6 +282,63 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="agent_glass_avatars",
+        purpose="rollout",
+        introduced="2026-10-21",
+        issue=5314,
+        config_keys=("features", "agent_glass_avatars_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Glass-bot avatars for named agents: a body colour and shape that identify the agent, "
+            "picked so an owner's agents are easy to tell apart. Owners can change the look or ask Agnes to choose "
+            "again. Off: agents keep the single-colour avatar they have today and the avatar "
+            "routes answer 404. Choices are stored only on a Postgres-backed instance; on DuckDB "
+            "the keyword look is computed on the fly and an owner's override is unavailable."
+        ),
+    ),
+    Switch(
+        name="home_dashboard",
+        purpose="rollout",
+        introduced="2026-10-21",
+        issue=5313,
+        config_keys=("features", "home_dashboard_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The Home page at /dashboard (what needs you, your agents' results, recent chats, "
+            "a calendar card) and its rail item above New chat. Off: /dashboard keeps "
+            "redirecting to Chat, or to the Library without a chat grant. Hides UI only."
+        ),
+    ),
+    Switch(
+        name="library_knowledge_map",
+        purpose="rollout",
+        introduced="2026-10-22",
+        issue=5315,
+        config_keys=("features", "library_knowledge_map"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A 'What Agnes knows' card at the top of the Library's All view: a live map of the "
+            "Knowledge Graph (entities and how they connect, only what the reader may see), with "
+            "a panel per entity listing its connections and the documents behind it. Needs `graph` "
+            "on; with an empty graph the card stays hidden. Hides UI only."
+        ),
+    ),
+    Switch(
         name="new_look",
         purpose="rollout",
         introduced="2026-10-22",
@@ -318,6 +375,44 @@ SWITCHES: tuple[Switch, ...] = (
             "Apps folded into Artifacts: /apps opens Artifacts filtered to apps, the Apps rail row "
             "hides, and Artifacts lists apps with Kind and Hosting filters. Needs Artifacts and data "
             "apps on. Off: /apps is its own page and Artifacts lists only pages."
+        ),
+    ),
+    Switch(
+        name="plugins_destination",
+        purpose="rollout",
+        introduced="2026-10-22",
+        issue=5323,
+        config_keys=("features", "plugins_destination_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A Plugins page in the sidebar for skills, plugins and connections, with the Library "
+            "keeping data and knowledge only; old Library and marketplace links open Plugins, and a "
+            "skill or plugin a person publishes is added to their own stack. Off: /plugins is not "
+            "reachable and the Library keeps its Overview, skills, plugins and connections."
+        ),
+    ),
+    Switch(
+        name="agents_inbox_next",
+        purpose="rollout",
+        introduced="2026-10-22",
+        issue=5324,
+        config_keys=("features", "agents_inbox_next_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Agents and Inbox workflow: Inbox items resolved in place with Undo and keyboard keys "
+            "(j, k, a, Enter, Esc), a Today digest of agent runs on Agents and Inbox "
+            "(GET /api/v1/agent-runs/recent), and one-click fixes on a failed run card. Off: Inbox "
+            "and Agents work as before and the recent-runs endpoint answers 404."
         ),
     ),
     Switch(

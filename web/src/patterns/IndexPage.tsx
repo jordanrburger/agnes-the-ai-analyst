@@ -159,6 +159,7 @@ export interface IndexCards<T> {
   switchable?: boolean
   view?: IndexView
   onViewChange?: (view: IndexView) => void
+  className?: string
 }
 
 type IndexBodyMessages<T> = Omit<IndexBodyProps<T>['messages'], 'empty' | 'nothingFound'> & {

@@ -292,12 +292,18 @@
     {% set _on_memory = _path.startswith('/memory') if named_browse_destinations
                         else (rail_library_bands and _band_on_memory) %}
     {% set _rail_next = look_next() %}
+    {% set _show_plugins = plugins_destination_enabled() and not named_browse_destinations %}
+    {% set _on_plugins = _show_plugins and (
+                             _path.startswith('/plugins') or _path.startswith('/marketplace')
+                             or _path == '/skills' or _path.startswith('/store/')
+                             or _path.startswith('/connections/')) %}
     {% set _on_library = (_path.startswith('/library') or _path == '/artefacts'
                          or (not named_browse_destinations and _on_definitions)
                          or (not named_browse_destinations and (
-                             _path.startswith('/catalog') or _path.startswith('/memory/d') or _path.startswith('/marketplace')
+                             _path.startswith('/catalog') or _path.startswith('/memory/d')
+                             or (not _show_plugins and _path.startswith('/marketplace'))
                          )))
-                         and not (_on_marketplace or _on_data_packages or _on_memory) %}
+                         and not (_on_marketplace or _on_data_packages or _on_memory or _on_plugins) %}
     {# Both halves of the Agents surface light the same row — /agents/schedules
        is its second tab, not a different destination. #}
     {% set _on_agents = _path == '/agents' or _path.startswith('/agents/') %}
@@ -416,6 +422,12 @@
         {% endif %}
         {% if not _rail_next %}{{ _inbox_row }}{% endif %}
         {{ _search_row }}
+        {% if home_dashboard_enabled() %}
+        <a class="rail-i {% if _path == '/dashboard' %}on{% endif %}" id="nav-home" href="/dashboard"{% if _path == '/dashboard' %} aria-current="page"{% endif %}>
+            {{ agnes.icon('home') }}
+            <span class="rail-i-label">Home</span>
+        </a>
+        {% endif %}
         {% if _rail_next %}{{ _inbox_row }}{% endif %}
         {% if named_browse_destinations or not _rail_next %}{{ _chats_row }}{% endif %}
         {% if named_browse_destinations and can_agent_profiles %}{{ _agents_row }}{% endif %}
@@ -477,6 +489,12 @@
         <a class="rail-i {% if _on_wallet %}on{% endif %}" href="/wallet" id="nav-wallet"{% if _on_wallet %} aria-current="page"{% endif %}>
             {{ agnes.icon('wallet') }}
             <span class="rail-i-label">Wallet</span>
+        </a>
+        {% endif %}
+        {% if _show_plugins %}
+        <a class="rail-i {% if _on_plugins %}on{% endif %}" href="/plugins" id="nav-plugins"{% if _on_plugins %} aria-current="page"{% endif %}>
+            {{ agnes.icon('plugin') }}
+            <span class="rail-i-label">Plugins</span>
         </a>
         {% endif %}
         {% if _rail_next and not named_browse_destinations %}{{ _chats_row }}{% endif %}
@@ -1109,9 +1127,11 @@
 {% if data_apps_enabled() and artifacts_apps_merged_enabled() %}{{ _sp('Apps', '/apps', 'Page', 'data apps tools dashboards hosted linked') }}{% endif %}
 {% if can_company_decisions %}{{ _sp('Decisions', '/decisions', 'Page', 'decision log policy') }}{% endif %}
 {% if can_agent_profiles %}{{ _sp('Agents', '/agents', 'Page', 'assistants') }}{{ _sp('Agents › Schedules', '/agents/schedules', 'Page', 'scheduled runs automations recurring') }}{{ _sp('New agent', '/agents?new=1', 'Page', 'create build agent') }}{% endif %}
-{{ _sp('Library', '/library', 'Page', 'data knowledge skills plugins files') }}
+{% if plugins_destination_enabled() %}{{ _sp('Library', '/library', 'Page', 'data knowledge files documents memory definitions metrics') }}{% else %}{{ _sp('Library', '/library', 'Page', 'data knowledge skills plugins files') }}{% endif %}
 {% if named_browse_destinations %}
 {{ _sp('Marketplace', '/marketplace', 'Page', 'plugins skills install') }}{{ _sp('Data packages', '/data-packages', 'Page', 'tables datasets') }}{{ _sp('Memory', '/memory', 'Page', 'knowledge facts') }}
+{% elif plugins_destination_enabled() %}
+{{ _sp('Plugins', '/plugins', 'Page', 'skills plugins connections tools integrations sign in') }}{{ _sp('Plugins › Connections', '/plugins?view=connections', 'Page', 'connections tools sign in oauth integrations linear slack') }}
 {% else %}
 {{ _sp('Library › Not added yet', '/library?scope=available', 'Page', 'browse install add available marketplace plugins skills') }}
 {% endif %}
@@ -1298,6 +1318,7 @@
 <script src="{{ static_url('js/components/chat_row_menu.js') }}" defer></script>
 <script src="{{ static_url('js/components/agent_mark.js') }}" defer></script>
 {{ spa_island_tags('src/islands/agent-avatar/main.ts') }}
+{% if can_chat %}{{ spa_island_tags('src/islands/ask-anywhere/main.ts') }}{% endif %}
 <script src="{{ static_url('js/rail_history.js') }}" defer></script>
 {# No topbar-specific history module. In the bar the conversation history is
    not on screen at all: "Chats" sits inside the "…" menu and simply

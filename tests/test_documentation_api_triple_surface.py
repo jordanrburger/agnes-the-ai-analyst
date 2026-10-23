@@ -1473,8 +1473,7 @@ _EXEMPT: dict[str, str] = {
         "page chrome, so a CLI or MCP caller reads `agnes library list` / `library_list` instead"
     ),
     "/api/library/folders/{collection_id}/files": (
-        "the Library page's lazy folder peek, a UI-only projection of `agnes collections show` / "
-        "`collection_get` rows"
+        "the Library page's lazy folder peek, a UI-only projection of `agnes collections show` / `collection_get` rows"
     ),
     "/api/library/facets/{facet}": (
         "the Library page's facet typeahead, a typed alias of the HTML page's own endpoint with no "
@@ -2335,6 +2334,12 @@ _EXEMPT: dict[str, str] = {
         "registering the number the phone channel trusts as the caller is an "
         "identity binding, session-only"
     ),
+    "/api/me/home/layout": "caller's own saved Home arrangement, synced across their devices - a web-only preference of the Home page, not data an agent reads or changes",
+    "/api/me/home/pins": "caller's own Home layout (pinned tiles) - a web-only arrangement of the Home page, not data an agent reads or changes",
+    "/api/me/home/pins/from-query": "pins a chat answer's single number to the caller's own Home from the chat page's Pin to Home action - a person-only, web-only gesture; agents and CLI publish artifacts through the artifact tools instead",
+    "/api/me/home/pins/order": "reorders the caller's own pinned Home tiles - drag-and-drop on the Home page only",
+    "/api/me/home/pins/{pin_id}": "removes one of the caller's own pinned Home tiles - Home page only",
+    "/api/me/home/tile-candidates": "lists what the caller can pin to their Home - feeds the Home customise picker only",
     "/api/me/preferences/language": (
         "caller's own preferred language for the phone-number verification "
         "call and voice calls - profile page only; a personal setting of the "
@@ -2988,6 +2993,11 @@ _EXEMPT: dict[str, str] = {
     # over many runs at once — exempt for the same reason, and more so: one
     # call would silence every notice the owner has.
     "/api/v1/agent-runs/attention/acknowledge": _AGENT_RUN_ACK_REASON,
+    "/api/v1/agent-runs/recent": (
+        "the Agents page's 'Today' digest, a web summary of runs the person can already read run by run with "
+        "`agnes agent runs` and the `agent_runs`/`agent_attention` MCP tools; a second CLI and MCP door onto "
+        "the same rows would add no capability"
+    ),
     "/api/v1/sessions/{session_id}": _AGENT_SESSION_REASON,
     "/api/v1/sessions/{session_id}/messages": _AGENT_SESSION_REASON,
     "/api/v1/sessions/{session_id}/cancel": _AGENT_SESSION_REASON,
@@ -4068,6 +4078,14 @@ _EXEMPT: dict[str, str] = {
         "— sync_history / llm_usage / agent_scope_snapshots) — admin/scheduler "
         "maintenance op, mirrors the run-audit-prune exemption; no analyst "
         "CLI/MCP analogue"
+    ),
+    "/api/v1/agents/avatar-looks": (
+        "presentation read model for the glass-bot avatar the web UI draws next to an agent; "
+        "behind a rollout switch, no agent-reachable data, so no CLI/MCP surface"
+    ),
+    "/api/v1/agents/{agent_id}/avatar": (
+        "owner's presentation choice (colour and accessory of the avatar the web UI draws) "
+        "behind a rollout switch; nothing an agent or script needs, so no CLI/MCP surface"
     ),
     "/api/v1/agents/index": (
         "read model for the /agents web page — the caller's own and shared agents "

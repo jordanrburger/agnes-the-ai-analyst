@@ -1229,10 +1229,36 @@ def get_news_enabled() -> bool:
     return feature_enabled("features", "news_enabled", env_var="AGNES_NEWS_ENABLED", default=False)
 
 
+def get_home_dashboard_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("home_dashboard"))
+
+
 def get_artifacts_apps_merged_enabled() -> bool:
     from app.switches import switch_value
 
     return bool(switch_value("artifacts_apps_merged"))
+
+
+def get_plugins_destination_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("plugins_destination"))
+
+
+def get_agents_inbox_next_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("agents_inbox_next"))
+
+
+def get_library_knowledge_map_enabled() -> bool:
+    from app.switches import switch_value
+
+    if not switch_value("library_knowledge_map"):
+        return False
+    return feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False)
 
 
 def get_knowledge_digests_ui_enabled() -> bool:

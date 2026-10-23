@@ -9,8 +9,10 @@ export const ARCHETYPES = [
   'SettingsOverview',
   'SettingsArea',
   'BuilderShell',
+  'LandingPage',
 ] as const
 
+export { BranchItem, BranchList } from './BranchList'
 export {
   CollapsibleList,
   type CollapsibleListItem,
@@ -129,6 +131,18 @@ export {
 export { ViewTabs, type ViewPlace, type ViewTab, type ViewTabsProps } from './ViewTabs'
 export { ToolbarButton, type ToolbarButtonProps } from './ToolbarButton'
 export { IconButton, InfoTip, type IconButtonProps } from './IconButton'
+export {
+  KnowledgeMap,
+  KnowledgeMapExcerpt,
+  KnowledgeMapExplorer,
+  knowledgeMapColor,
+  type KnowledgeMapExplorerProps,
+  type KnowledgeMapPanel,
+  type KnowledgeMapGroup,
+  type KnowledgeMapLink,
+  type KnowledgeMapNode,
+  type KnowledgeMapProps,
+} from './KnowledgeMap'
 export { DialogShell, type DialogShellProps } from './DialogShell'
 export {
   PageSkeleton,
@@ -170,13 +184,10 @@ export {
 } from './sharing'
 export {
   IconFlag,
-  StatusLabel,
   TagChip,
   TrustBadge,
   AuthorTrust,
   type IconFlagProps,
-  type MarkStatus,
-  type StatusLabelProps,
   type TagChipProps,
   type TrustLevel,
 } from './ResourceMarks'
@@ -415,3 +426,17 @@ export {
   parseTimestamp,
   type TimestampInput,
 } from './timeFormat'
+export {
+  Composer,
+  type ComposerHandle,
+  type ComposerMenuItem,
+  type ComposerProps,
+} from './Composer'
+export {
+  RunDigest,
+  type RunDigestCount,
+  type RunDigestItem,
+  type RunDigestProps,
+} from './RunDigest'
+export { InlineAnswer, ResolveRow, type InlineAnswerProps, type ResolveRowProps } from './Resolve'
+export { RESOLVE_LEAVE_MS } from './resolveTiming'

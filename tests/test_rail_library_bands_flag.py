@@ -17,6 +17,8 @@ from __future__ import annotations
 
 import re
 
+import pytest
+
 ROW_IDS = ("nav-marketplace", "nav-data-packages", "nav-memory")
 LIBRARY_ID = "nav-artefacts"
 
@@ -88,17 +90,10 @@ class TestLibraryAbsorbsTheBandHighlightWhenOff:
         monkeypatch.delenv("AGNES_RAIL_LIBRARY_BANDS", raising=False)
         assert _is_on(self._library_row(seeded_app, "/library"))
 
-    def test_section_data_package_lights_library_when_off(self, seeded_app, monkeypatch):
+    @pytest.mark.parametrize("query", ["section=data_package", "section=memory_domain", "scope=available"])
+    def test_a_band_url_lights_library_when_off(self, seeded_app, monkeypatch, query):
         monkeypatch.delenv("AGNES_RAIL_LIBRARY_BANDS", raising=False)
-        assert _is_on(self._library_row(seeded_app, "/library?section=data_package"))
-
-    def test_section_memory_domain_lights_library_when_off(self, seeded_app, monkeypatch):
-        monkeypatch.delenv("AGNES_RAIL_LIBRARY_BANDS", raising=False)
-        assert _is_on(self._library_row(seeded_app, "/library?section=memory_domain"))
-
-    def test_scope_available_lights_library_when_off(self, seeded_app, monkeypatch):
-        monkeypatch.delenv("AGNES_RAIL_LIBRARY_BANDS", raising=False)
-        assert _is_on(self._library_row(seeded_app, "/library?scope=available"))
+        assert _is_on(self._library_row(seeded_app, f"/library?{query}"))
 
     def test_section_data_package_does_not_light_library_once_on(self, seeded_app, monkeypatch):
         """Sanity check on the flip side, so this file alone proves the gate

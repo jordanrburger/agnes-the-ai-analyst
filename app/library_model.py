@@ -1814,6 +1814,16 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     except Exception as e:  # noqa: BLE001 — a lost grant read must not lose the sweep
         logger.warning("/library: could not resolve granted store entities: %s", e)
         _granted_entity_ids = frozenset()
+    _required_entity_ids: frozenset[str] = frozenset()
+    from app.instance_config import get_plugins_destination_enabled
+
+    if _sweep_needed("skill", "plugin") and get_plugins_destination_enabled():
+        try:
+            from app.auth.access import required_store_entity_ids
+
+            _required_entity_ids = required_store_entity_ids(uid)
+        except Exception as e:  # noqa: BLE001 — a lost grant read must not lose the sweep
+            logger.warning("/library: could not resolve required store entities: %s", e)
 
     # Per-entity sharing state, tallied in ONE pass — same shape as
     # `file_shared_groups` above. `resource_grants` is the live truth of who a
@@ -1958,13 +1968,21 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
             # Stack membership: the install row, addable and removable by the
             # caller either way — including on their own entity.
             _inst = installed_store.get(s["id"])
+            _required = s["id"] in _required_entity_ids
             items[-1]["stack_endpoint"] = f"/api/store/entities/{s['id']}/install"
             # The endpoint is ``/install`` and a store entity was never a stack
             # member (``/api/stack`` takes only data_package and memory_domain),
             # so the row says what the click actually does.
             items[-1]["stack_action"] = _AGENT_ADD
             items[-1]["stack_undo"] = _AGENT_REMOVE
-            if _inst:
+            if _required:
+                items[-1]["stack_state"] = "in_stack"
+                items[-1]["stack_pill"] = _AGENT_HAS
+                items[-1]["stack_locked"] = True
+                items[-1]["stack_removable"] = False
+                items[-1]["requirement"] = "required"
+                items[-1]["stack_title"] = _LOCKED_STACK_TOOLTIP
+            elif _inst:
                 items[-1]["stack_state"] = "in_stack"
                 items[-1]["stack_pill"] = _AGENT_HAS
                 items[-1]["stack_removable"] = True

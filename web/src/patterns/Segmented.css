@@ -110,3 +110,14 @@
 :root[data-theme='dark'] .segmented__drop {
   background: color-mix(in srgb, var(--ds-text-primary) 20%, var(--ds-surface));
 }
+
+:root[data-look='next'] .segmented > button:hover,
+:root[data-look='next'] .segmented > [role='radio']:hover {
+  background: transparent;
+  color: var(--ds-text-primary);
+}
+
+:root[data-look='next'] .segmented > button:focus-visible,
+:root[data-look='next'] .segmented > [role='radio']:focus-visible {
+  box-shadow: 0 0 0 2px var(--ds-primary);
+}
