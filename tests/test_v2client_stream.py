@@ -213,9 +213,7 @@ def test_long_calls_follow_agnes_query_timeout(target, invoke, response, env, ex
 
 
 def test_a_gzip_encoded_error_body_is_not_decoded_twice():
-    """TEAG-577: the error branch rebuilt the response from already-decoded
-    bytes while keeping `content-encoding: gzip`, so a compressed 4xx crashed
-    with DecodingError instead of surfacing the server's typed error."""
+    """A compressed 4xx body surfaces as the server's typed error."""
     import gzip
     import json
 
