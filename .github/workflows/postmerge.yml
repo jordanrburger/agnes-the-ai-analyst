@@ -13,6 +13,10 @@ on:
         description: "Run the full suite even when it already passed on main's head"
         type: boolean
         default: false
+      run_id:
+        description: "Triage this completed ci.yml run instead of dispatching a new full suite"
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -53,9 +57,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           FORCE: ${{ inputs.force }}
+          ADOPT_RUN_ID: ${{ inputs.run_id }}
         run: |
           python3 -m scripts.ci.postmerge_bisect resolve --repo "$GITHUB_REPOSITORY"
-          if [ "$FORCE" = true ]; then
+          if [ "$FORCE" = true ] || [ -n "$ADOPT_RUN_ID" ]; then
             echo "already_green=false" >> "$GITHUB_OUTPUT"
           fi
 
@@ -78,11 +83,17 @@ jobs:
           ref: main
           persist-credentials: false
 
-      - name: Dispatch the full suite on main and wait for it
+      - name: Dispatch the full suite on main and wait for it, or adopt the given run
         id: ci
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 -m scripts.ci.postmerge_bisect dispatch --repo "$GITHUB_REPOSITORY" --ref main --timeout 9600
+          ADOPT_RUN_ID: ${{ inputs.run_id }}
+        run: |
+          if [ -n "$ADOPT_RUN_ID" ]; then
+            python3 -m scripts.ci.postmerge_bisect adopt --repo "$GITHUB_REPOSITORY" --run-id "$ADOPT_RUN_ID"
+          else
+            python3 -m scripts.ci.postmerge_bisect dispatch --repo "$GITHUB_REPOSITORY" --ref main --timeout 9600
+          fi
 
   triage:
     needs: suite
@@ -95,7 +106,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.suite.outputs.run_sha }}
+          ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
 
