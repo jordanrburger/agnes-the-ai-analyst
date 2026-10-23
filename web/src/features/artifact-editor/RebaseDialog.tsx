@@ -217,7 +217,15 @@ export function RebaseDialog({
             : undefined
         }
         actions={
-          <>
+          <div
+            style={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              gap: 8,
+              justifyContent: 'flex-end',
+              width: '100%',
+            }}
+          >
             <Button type="button" variant="invisible" onClick={onClose}>
               Decide later
             </Button>
@@ -245,7 +253,7 @@ export function RebaseDialog({
             >
               {rebase.isPending ? 'Applying…' : 'Publish mine on top'}
             </Button>
-          </>
+          </div>
         }
       >
         {newest.isPending && <StateView state="loading" message="Loading the newest version" />}
