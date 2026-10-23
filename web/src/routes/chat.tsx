@@ -48,6 +48,7 @@ function ChatRoute() {
       readerOrigin={bootstrap.artifacts?.origin ?? ''}
       publicLinks={bootstrap.artifacts?.public_links ?? true}
       journeyMetrics={bootstrap.web_journey_metrics === true}
+      admin={user.is_admin}
       userMemory={bootstrap.user_memory}
       mediaUpload={bootstrap.chat_media_upload}
       onCreated={(id) => void navigate({ search: { session: id }, replace: true })}

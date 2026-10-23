@@ -320,6 +320,35 @@ export const chatApi = (api: ApiClient) => {
     uploads: (): Promise<UploadRow[]> => call(api.GET('/api/chat/uploads')),
     skills: (): Promise<SkillsCatalog> => call(api.GET('/api/chat/skills')),
     rail: (): Promise<RailConversation[]> => call(api.GET('/api/v1/agent-conversations')),
+    agentRuns: (agentRef: string, sessionId: string | null) =>
+      call(
+        api.GET('/api/chat/agents/{agent_ref}/runs', {
+          params: {
+            path: { agent_ref: agentRef },
+            query: sessionId ? { session_id: sessionId } : undefined,
+          },
+        }),
+      ),
+    agentConversations: (agentRef: string) =>
+      call(
+        api.GET('/api/chat/agents/{agent_ref}/conversations', {
+          params: { path: { agent_ref: agentRef } },
+        }),
+      ),
+    runConversation: (agentRef: string, runId: string) =>
+      call(
+        api.GET('/api/chat/agents/{agent_ref}/runs/{run_id}/conversation', {
+          params: { path: { agent_ref: agentRef, run_id: runId } },
+        }),
+      ),
+    cancelRun: (runId: string) =>
+      call(api.POST('/api/v1/agent-runs/{run_id}/cancel', { params: { path: { run_id: runId } } })),
+    runNow: (slug: string, scheduleId: string) =>
+      call(
+        api.POST('/api/v1/agents/{slug}/schedules/{schedule_id}/runs', {
+          params: { path: { slug, schedule_id: scheduleId } },
+        }),
+      ),
     answerQuestion: (questionId: string, text: string) =>
       call(
         api.POST('/api/v1/agent-questions/{question_id}/answer', {
