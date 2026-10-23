@@ -1,4 +1,5 @@
 import { clock, daysFrom, keepAcronyms, relativeAgo, toDate } from '../../patterns'
+import type { ChatAbout } from '../../patterns/askHandoff'
 import { needsAttention } from '../agent-schedules/attention'
 import type { ScheduleRow } from '../agent-schedules/types'
 import { agentStatusLabel, needsYou, type AgentIndexRow } from '../agents-list/model'
@@ -162,6 +163,7 @@ export interface PersonalSuggestion {
   reason: string
   tone: SuggestionTone
   kind: 'number' | 'report' | 'task' | 'meeting' | 'agent'
+  about?: ChatAbout
 }
 
 export interface LastChat {
@@ -208,6 +210,7 @@ export interface DayMeeting {
   title: string
   start: string
   end?: string
+  about?: Extract<ChatAbout, { kind: 'meeting' }>
 }
 
 export interface DayTask {
@@ -215,6 +218,16 @@ export interface DayTask {
   title: string
   due?: string | null
   status?: string
+  about?: Extract<ChatAbout, { kind: 'issue' }>
+}
+
+const SHORT_MEETING_MS = 5 * 60_000
+
+const worthABrief = (meeting: DayMeeting) => {
+  if (meeting.about && !meeting.about.attendees?.length) return false
+  const start = toDate(meeting.start)?.getTime()
+  const end = toDate(meeting.end)?.getTime()
+  return start === undefined || end === undefined || end - start > SHORT_MEETING_MS
 }
 
 const SOON_MS = 3 * 60 * 60 * 1000
@@ -283,6 +296,7 @@ function taskQuestion(tasks: DayTask[], now: Date): PersonalSuggestion | null {
     label: `What’s blocking ${taskSubject(overdue.title)}?`,
     reason: 'Overdue task',
     tone: 'bad',
+    about: overdue.about,
   }
 }
 
@@ -297,7 +311,7 @@ function meetingQuestion(meetings: DayMeeting[], now: Date): PersonalSuggestion 
   const next = meetings
     .filter((m) => {
       const start = toDate(m.start)?.getTime()
-      return start !== undefined && start > at && start - at <= SOON_MS
+      return start !== undefined && start > at && start - at <= SOON_MS && worthABrief(m)
     })
     .sort((a, b) => Date.parse(a.start) - Date.parse(b.start))[0]
   if (!next) return null
@@ -307,6 +321,7 @@ function meetingQuestion(meetings: DayMeeting[], now: Date): PersonalSuggestion 
     label: briefLabel(keepAcronyms(next.title.trim())),
     reason: `Meeting at ${clock(toDate(next.start)!)}`,
     tone: 'info',
+    about: next.about,
   }
 }
 

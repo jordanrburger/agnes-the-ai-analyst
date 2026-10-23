@@ -257,3 +257,47 @@ def test_failures_still_link_to_the_tool(client, connected):
         assert (
             c.get("/api/me/home/day/meetings", headers=h).json()["more_url"].startswith("https://calendar.google.com/")
         )
+
+
+def test_meetings_carry_who_and_the_agenda_as_plain_text():
+    event = _event(
+        description="Agenda:<br>1. Q4 &amp; churn<p>Notes</p>",
+        location="Room 2",
+        attendees=[
+            {"email": "me@example.com", "self": True},
+            {"email": "a@example.com", "displayName": "Ana"},
+            {"email": "b@example.com"},
+            {"email": "room@example.com", "resource": True},
+        ],
+    )
+    [item] = parse_meetings({"events": [event]})
+    assert item.attendees == ["Ana", "b@example.com"]
+    assert item.organizer == "Petr" and item.location == "Room 2"
+    assert item.description == "Agenda:\n1. Q4 & churn\nNotes"
+
+
+def test_an_issue_marked_blocked_by_status_or_label_reads_blocked():
+    items = parse_issues(
+        {
+            "issues": [
+                {"id": "A-1", "title": "One", "status": "Blocked", "statusType": "started"},
+                {"id": "A-2", "title": "Two", "statusType": "unstarted", "labels": [{"name": "Blocked"}]},
+                {"id": "A-3", "title": "Three", "statusType": "started", "labels": ["Bug"], "description": "Why"},
+            ]
+        }
+    )
+    assert [i.status for i in items] == ["blocked", "blocked", "in_progress"]
+    assert items[2].labels == ["Bug"] and items[2].description == "Why"
+    assert items[0].status_name == "Blocked"
+
+
+def test_markdown_and_comparisons_survive_the_tag_strip():
+    [item] = parse_issues(
+        {"issues": [{"id": "A-1", "title": "t", "description": "See <https://example.com/x> when a < b, c > d"}]}
+    )
+    assert item.description == "See <https://example.com/x> when a < b, c > d"
+
+
+def test_a_label_that_only_mentions_blocked_is_not_blocked():
+    [item] = parse_issues({"issues": [{"id": "A-1", "title": "t", "statusType": "unstarted", "labels": ["Not blocked"]}]})
+    assert item.status == "todo"

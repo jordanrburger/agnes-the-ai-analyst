@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import html
 import logging
 import re
 from datetime import UTC, date, datetime, time, timedelta
@@ -36,6 +37,11 @@ CALENDAR_URL = "https://calendar.google.com/calendar/r/day"
 LINEAR_HOME = "https://linear.app"
 FALLBACK_URL: dict[str, str] = {"meetings": CALENDAR_URL, "tasks": LINEAR_HOME}
 LINEAR_URL = re.compile(r"^(https://linear\.app/[^/]+)/")
+LINE_BREAK = re.compile(r"<(?:br|/?p|/?div|/?li)\b[^>]*>", re.IGNORECASE)
+TAG = re.compile(r"</?(?:a|b|i|u|em|strong|span|font|ul|ol|li|p|div|br|h[1-6]|code|pre|blockquote)\b[^>]*>", re.IGNORECASE)
+
+DESCRIPTION_MAX = 1500
+ATTENDEES_MAX = 20
 
 _cache = TTLCache(maxsize=2048, ttl_seconds=120)
 
@@ -49,7 +55,13 @@ class DayFeedItem(BaseModel):
     all_day: bool = False
     join_url: str | None = None
     context: str | None = None
-    status: Literal["todo", "in_progress"] | None = None
+    organizer: str | None = None
+    location: str | None = None
+    attendees: list[str] = Field(default=[], description="The other people invited, by name or email.")
+    description: str | None = Field(default=None, description="The agenda or issue text, plain, clipped.")
+    status: Literal["todo", "in_progress", "blocked"] | None = None
+    status_name: str | None = None
+    labels: list[str] = []
     due: str | None = None
     project: str | None = None
 
@@ -127,6 +139,7 @@ def _arguments(kind: str, zone: ZoneInfo | None) -> dict[str, Any]:
                 "id",
                 "identifier",
                 "title",
+                "description",
                 "url",
                 "status",
                 "statusType",
@@ -134,6 +147,7 @@ def _arguments(kind: str, zone: ZoneInfo | None) -> dict[str, Any]:
                 "dueDate",
                 "project",
                 "team",
+                "labels",
             ],
         }
     zone = zone or ZoneInfo("UTC")
@@ -178,6 +192,19 @@ def _text(value: Any) -> str | None:
     return str(value).strip() or None if isinstance(value, str | int) else None
 
 
+def _plain(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    text = html.unescape(TAG.sub("", LINE_BREAK.sub("\n", value)))
+    text = re.sub(r"[ \t]+", " ", text)
+    text = re.sub(r"\n\s*\n+", "\n\n", text).strip()
+    return text[:DESCRIPTION_MAX] or None
+
+
+def _person(attendee: dict) -> str | None:
+    return _text(attendee.get("displayName")) or _text(attendee.get("email"))
+
+
 def parse_meetings(data: Any, zone: ZoneInfo | None = None) -> list[DayFeedItem]:
     items: list[DayFeedItem] = []
     for event in _rows(data, "events"):
@@ -192,11 +219,12 @@ def parse_meetings(data: Any, zone: ZoneInfo | None = None) -> list[DayFeedItem]
         all_day = "dateTime" not in start and "date" in start
         others = [a for a in attendees if not a.get("self") and not a.get("resource")]
         organizer = event.get("organizer") or {}
+        organizer_name = None if organizer.get("self") else _text(organizer)
         context = " · ".join(
             part
             for part in (
                 f"{len(others) + 1} people" if len(others) > 1 else None,
-                None if organizer.get("self") else _text(organizer),
+                organizer_name,
                 _text(event.get("location")),
             )
             if part
@@ -222,6 +250,10 @@ def parse_meetings(data: Any, zone: ZoneInfo | None = None) -> list[DayFeedItem]
                 all_day=all_day,
                 join_url=None if all_day else join,
                 context=context or None,
+                organizer=organizer_name,
+                location=_text(event.get("location")),
+                attendees=[p for a in others[:ATTENDEES_MAX] if (p := _person(a))],
+                description=_plain(event.get("description")),
             )
         )
     items.sort(key=lambda i: (not i.all_day, _instant(i.start)))
@@ -241,18 +273,39 @@ def _status_type(issue: dict) -> str:
     return str(raw or "").lower()
 
 
+def _labels(issue: dict) -> list[str]:
+    raw = issue.get("labels")
+    if isinstance(raw, dict):
+        raw = raw.get("nodes")
+    return [name for label in raw if (name := _text(label))] if isinstance(raw, list) else []
+
+
+def _status_name(issue: dict) -> str | None:
+    return _text(issue.get("status"))
+
+
+def _task_status(issue: dict, labels: list[str]) -> Literal["todo", "in_progress", "blocked"]:
+    if any(name.strip().lower() == "blocked" for name in [_status_name(issue) or "", *labels]):
+        return "blocked"
+    return "in_progress" if _status_type(issue) == "started" else "todo"
+
+
 def parse_issues(data: Any) -> list[DayFeedItem]:
     issues = [i for i in _rows(data, "issues") if _status_type(i) in OPEN_ISSUE_TYPES or not _status_type(i)]
     issues.sort(key=lambda i: (i.get("dueDate") is None, i.get("dueDate") or "", _priority(i)))
     items = []
     for issue in issues[:MAX_ITEMS]:
         ref = str(issue.get("identifier") or issue.get("id") or "")
+        labels = _labels(issue)
         items.append(
             DayFeedItem(
                 id=ref,
                 title=_text(issue.get("title")) or ref,
                 url=_web(issue.get("url")),
-                status="in_progress" if _status_type(issue) == "started" else "todo",
+                status=_task_status(issue, labels),
+                status_name=_status_name(issue),
+                labels=labels,
+                description=_plain(issue.get("description")),
                 due=issue.get("dueDate"),
                 project=_text(issue.get("project")) or _text(issue.get("team")),
                 context=ref or None,

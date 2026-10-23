@@ -28,7 +28,7 @@ import { toolHref } from '../my-connections/toolCard'
 import { toast } from '../../patterns/toast'
 import { movedOrder, urgentSections, useUrgentDay, type MovedUp } from './urgent'
 import { ConnectGroupTile, NeedsYouCard, TasksCard, TodayCard } from './YourDay'
-import { connectionGroup, withFeed, type DayGroup } from './dayModel'
+import { connectionGroup, withFeed, withMentions, type DayGroup } from './dayModel'
 import { useNeedsYou } from './needsYouSource'
 import { dayLine } from './dayLine'
 import { useLivePins } from './livePins'
@@ -149,10 +149,17 @@ export function dayGroups(summary: HomeSummary, layout: HomeLayout): DayGroup[] 
 }
 
 export function tasksGroup(summary: HomeSummary): DayGroup {
-  return withFeed(
-    connectionGroup('task', summary.connections, connectHref),
-    summary.tasks,
-    summary.retries?.tasks,
+  const meetings = withFeed(
+    connectionGroup('meeting', summary.connections, connectHref),
+    summary.meetings,
+  )
+  return withMentions(
+    withFeed(
+      connectionGroup('task', summary.connections, connectHref),
+      summary.tasks,
+      summary.retries?.tasks,
+    ),
+    meetings,
   )
 }
 

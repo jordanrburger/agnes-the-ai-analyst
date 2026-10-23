@@ -4652,6 +4652,10 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
                             frame.get("reply_to_run_id"),
                             text,
                         )
+                    elif frame.get("about") is not None and frame.get("selection") is None and isinstance(text, str):
+                        from app.chat import day_context
+
+                        text = day_context.compose(frame.get("about"), text)
                     # Ask Agnes (C3): a companion page's staged quote rides
                     # as `selection`; grounded server-side or the frame is
                     # refused (`_compose_user_msg`). The composer's
