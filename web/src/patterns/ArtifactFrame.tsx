@@ -16,6 +16,7 @@ export interface ArtifactFrameProps {
   note?: ReactNode
   className?: string
   bare?: boolean
+  onFrame?: (frame: HTMLIFrameElement | null) => void
   style?: CSSProperties
   onState?: (state: ArtifactFrameState) => void
 }
@@ -31,6 +32,7 @@ export function ArtifactFrame({
   note,
   className,
   bare = false,
+  onFrame,
   style,
   onState,
 }: ArtifactFrameProps) {
@@ -94,7 +96,10 @@ export function ArtifactFrame({
     >
       {src && !stopped && (
         <iframe
-          ref={frame}
+          ref={(node) => {
+            frame.current = node
+            onFrame?.(node)
+          }}
           key={src}
           src={src}
           title={title}

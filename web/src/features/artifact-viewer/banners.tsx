@@ -13,6 +13,8 @@ export interface BannerInput {
   onHighlight: (on: boolean) => void
   onDismissChanges: () => void
   onOpenComments: () => void
+  onCompare: (from: number, to: number) => void
+  onCompareOlder: (n: number) => void
   requests: AccessRequest[]
   onDecide: (id: string, decision: 'approve' | 'decline') => void
 }
@@ -38,6 +40,7 @@ export function Banners(input: BannerInput) {
     onDismiss: () => input.onDecide(r.id, 'decline'),
     dismissLabel: 'Decline',
   }))
+  const extra: { older?: NoteAction; compare?: NoteAction } = {}
   const viewingOld = input.showing !== null && input.head !== null && input.showing !== input.head
   if (viewingOld) {
     items.push({
@@ -46,6 +49,10 @@ export function Banners(input: BannerInput) {
       title: `Viewing v${input.showing}${input.showingNote ? `: ${input.showingNote}` : ''}`,
       action: { label: `Back to v${input.head}`, onClick: input.onBackToCurrent },
     })
+    extra.older = {
+      label: `Compare with v${input.head}`,
+      onClick: () => input.showing !== null && input.onCompareOlder(input.showing),
+    }
   } else if (input.changes && input.changes.items.length > 0) {
     const lines = input.changes.items.map((i) => i.text).join(' · ')
     const action: NoteAction = input.changes.compare
@@ -54,6 +61,12 @@ export function Banners(input: BannerInput) {
           onClick: () => input.onHighlight(!input.highlight),
         }
       : { label: 'Open comments', onClick: input.onOpenComments }
+    const pair = input.changes.compare
+    if (pair)
+      extra.compare = {
+        label: `Compare v${pair.from} → v${pair.to}`,
+        onClick: () => input.onCompare(pair.from, pair.to),
+      }
     items.push({
       id: 'changes',
       tone: 'neutral',
@@ -70,6 +83,8 @@ export function Banners(input: BannerInput) {
     const actions: NoteAction[] = only.action ? [only.action] : []
     const request = only.id.startsWith('request-') && only.onDismiss
     if (request) actions.push({ label: 'Decline', onClick: only.onDismiss! })
+    if (only.id === 'older' && extra.older) actions.push(extra.older)
+    if (only.id === 'changes' && extra.compare) actions.push(extra.compare)
     if (
       only.id === 'changes' &&
       input.changes?.compare &&

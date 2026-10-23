@@ -122,4 +122,30 @@ describe('artifact viewer', () => {
     expect(screen.getByRole('button', { name: 'Restore' })).toBeInTheDocument()
     expect(screen.getByText('Hidden while it’s in the trash')).toBeInTheDocument()
   })
+
+  it('lists versions and compares an older one with the current version', async () => {
+    const user = userEvent.setup()
+    handlers.set(`GET /api/artifacts/${ID}/diff/1..2`, () =>
+      json({
+        from: 1,
+        to: 2,
+        kind: 'markdown',
+        stats: { added: 1, removed: 1 },
+        unified: '',
+        queries_diff: null,
+      }),
+    )
+    handlers.set(`GET /api/artifacts/${ID}/content`, (req) =>
+      json({
+        content: new URL(req.url).searchParams.get('version') === '1' ? 'old line' : 'new line',
+      }),
+    )
+    mount('owner')
+    await screen.findByRole('heading', { name: 'Q3 revenue review' })
+    await user.click(screen.getByRole('button', { name: 'Versions' }))
+    expect(await screen.findByText('Added EMEA')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Compare with current version' }))
+    expect(await screen.findByRole('dialog', { name: 'Compare versions' })).toBeInTheDocument()
+    expect(await screen.findByText(/new line/)).toBeInTheDocument()
+  })
 })

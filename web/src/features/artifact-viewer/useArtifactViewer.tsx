@@ -1,5 +1,5 @@
 import { Button, copyToClipboard } from '@keboola/design'
-import { MessageSquare } from '@keboola/design/icons'
+import { History, MessageSquare } from '@keboola/design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
@@ -13,6 +13,7 @@ import { ShareDialog } from '../share-dialog/ShareDialog'
 import { viewerApi, VIEWER_KEYS, type ArtifactView, type VersionRow } from './api'
 import { Banners } from './banners'
 import { CommentComposer, CommentsBody, useComments } from './CommentsPanel'
+import { CompareDialog, VersionsBody } from './VersionsPanel'
 import { AskButton, Lead, Marks, VersionChip, at, viewerMenu } from './bar'
 import { ConfirmDialog, TextDialog, type ConfirmKind, type ViewerDialog } from './dialogs'
 
@@ -87,6 +88,7 @@ export function useArtifactViewer(
   const [dialog, setDialog] = useState<ViewerDialog>(null)
   const [sharing, setSharing] = useState(false)
   const [watching, setWatching] = useState(false)
+  const [comparing, setComparing] = useState<{ from: number; to: number } | null>(null)
   const [seen, setSeen] = useState<Seen | null | undefined>(undefined)
 
   useEffect(() => {
@@ -199,6 +201,18 @@ export function useArtifactViewer(
     onShowVersion: (n: number) => setPicked(n === head ? null : n),
   }
   const comments = useComments(commentsCtx)
+  const versionsCtx = {
+    api,
+    id,
+    url: data?.url ?? null,
+    manage,
+    trashed,
+    head,
+    showing,
+    versions: versions.data ?? [],
+    onView: (n: number) => setPicked(n === head ? null : n),
+    onCompare: (from: number, to: number) => setComparing({ from, to }),
+  }
   const panels: ViewerPanel[] = [
     {
       value: 'comments',
@@ -207,6 +221,13 @@ export function useArtifactViewer(
       count: comments.counts?.open || undefined,
       body: <CommentsBody ctx={commentsCtx} state={comments} />,
       footer: <CommentComposer state={comments} head={head} trashed={trashed} />,
+    },
+    {
+      value: 'versions',
+      label: 'Versions',
+      icon: <History aria-hidden size={18} />,
+      wideOnly: true,
+      body: <VersionsBody ctx={versionsCtx} />,
     },
   ]
 
@@ -263,11 +284,13 @@ export function useArtifactViewer(
         head={head}
         showingNote={showingRow?.note}
         onBackToCurrent={() => setPicked(null)}
+        onCompareOlder={(n) => head !== null && setComparing({ from: n, to: head })}
         changes={changesShut ? null : changes}
         highlight={highlight}
         onHighlight={setHighlight}
         onDismissChanges={() => setChangesShut(true)}
         onOpenComments={() => setPanel('comments')}
+        onCompare={(from, to) => setComparing({ from, to })}
         requests={requests.data ?? []}
         onDecide={(rid, decision) => decide.mutate({ id: rid, decision })}
       />
@@ -377,6 +400,9 @@ export function useArtifactViewer(
             void refresh()
           }}
         />
+      )}
+      {comparing && (
+        <CompareDialog ctx={versionsCtx} pair={comparing} onClose={() => setComparing(null)} />
       )}
       {watching && (
         <WatchChannelDialog
