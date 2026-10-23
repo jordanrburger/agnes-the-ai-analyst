@@ -30,7 +30,6 @@ export const FACET_KEYS = [
   'tags',
   'state',
   'data',
-  'content',
   'owner',
   'agent',
   'topic',
@@ -135,7 +134,7 @@ export function splitValues(raw: unknown): string[] {
   return out
 }
 
-function joinValues(values: readonly string[]): string | undefined {
+export function joinValues(values: readonly string[]): string | undefined {
   return values.length > 0
     ? values.map((v) => v.replace(/\\/g, '\\\\').replace(/,/g, '\\,')).join(',')
     : undefined
@@ -292,7 +291,8 @@ export function listQuery(search: FiltersSearch): ListQuery {
   if (search.watching) query.watching = true
   const tags = tagsOf(search)
   if (tags.length > 0 && search.tagmatch !== 'any') query.tag = tags[0]
-  if (splitValues(search.content).includes(REPORT)) query.report = true
+  const kinds = splitValues(search.kind)
+  if (kinds.includes(REPORT) && !kinds.includes('Page')) query.report = true
   const topics = splitValues(search.topic)
   if (topics.length === 1 || (topics.length > 1 && search.topicmatch === 'all'))
     query.keyword = topics[0]

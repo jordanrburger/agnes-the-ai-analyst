@@ -130,6 +130,7 @@ import {
   PLACE_TITLES,
   SORT_LABELS,
   clearFilters,
+  joinValues,
   splitValues,
   tagsOf,
   isFiltered,
@@ -182,9 +183,9 @@ export function bulkEligible(action: BulkAction, row: ArtifactRowData): boolean 
 }
 
 function withoutAppFacets(selection: FacetSelection): FacetSelection {
-  return Object.fromEntries(
-    Object.entries(selection).filter(([key]) => key !== 'kind' && key !== 'hosting'),
-  )
+  const kinds = (selection.kind ?? []).filter((kind) => kind !== APP)
+  const rest = Object.entries(selection).filter(([key]) => key !== 'kind' && key !== 'hosting')
+  return Object.fromEntries(kinds.length > 0 ? [...rest, ['kind', kinds]] : rest)
 }
 
 function readableError(error: unknown): string {
@@ -276,15 +277,15 @@ export function ArtifactsFiltersPage({
   onSearch,
 }: ArtifactsFiltersPageProps) {
   const reportsOn = instanceSettings?.metric_governance === true
-  const search = useMemo<FiltersSearch>(
-    () =>
-      reportsOn || !routedSearch.content ? routedSearch : { ...routedSearch, content: undefined },
-    [reportsOn, routedSearch],
-  )
+  const staleReport = !reportsOn && splitValues(routedSearch.kind).includes(REPORT)
+  const search = useMemo<FiltersSearch>(() => {
+    if (!staleReport) return routedSearch
+    const kept = splitValues(routedSearch.kind).filter((kind) => kind !== REPORT)
+    return { ...routedSearch, kind: joinValues(kept) }
+  }, [staleReport, routedSearch])
   useEffect(() => {
-    if (!reportsOn && routedSearch.content)
-      onSearch({ ...routedSearch, content: undefined }, { replace: true })
-  }, [reportsOn, routedSearch, onSearch])
+    if (staleReport) onSearch(search, { replace: true })
+  }, [staleReport, search, onSearch])
   const api = useMemo(() => artifactsFiltersApi(client), [client])
   const watchApi = useMemo(() => watchChannelApi(client), [client])
   const queryClient = useQueryClient()
@@ -546,6 +547,7 @@ export function ArtifactsFiltersPage({
   const appsOff = !appsMerged || apps.data?.enabled === false
   const itemNoun = appsMerged ? 'page' : 'artifact'
   const kinds = lookNext || appsMerged
+  const kindOptions = [PAGE, ...(reportsOn ? [REPORT] : []), ...(appsOff ? [] : [APP])]
   const facets = rowFacets(
     me,
     place,
@@ -559,12 +561,13 @@ export function ArtifactsFiltersPage({
     },
     undefined,
     lookNext,
-  ).filter(
-    (f) =>
-      !(appsOff && f.key === 'kind') &&
-      !(f.key === 'content' && !reportsOn) &&
-      !(APP_ONLY_FACETS.has(f.key) && (appsOff || (appRows.length === 0 && !search[f.key]))),
   )
+    .filter(
+      (f) =>
+        !(appsOff && !reportsOn && f.key === 'kind') &&
+        !(APP_ONLY_FACETS.has(f.key) && (appsOff || (appRows.length === 0 && !search[f.key]))),
+    )
+    .map((f) => (f.key === 'kind' ? { ...f, order: kindOptions, options: kindOptions } : f))
   const selection = appsOff ? withoutAppFacets(selectionOf(search)) : selectionOf(search)
   for (const row of baseRows) {
     const name = ownerName(row, me, lookNext)
@@ -600,12 +603,7 @@ export function ArtifactsFiltersPage({
     apply: (intent) => {
       const base = intent.scope ? placeSearch(intent.scope as Place) : placeSearch(place)
       const next: Record<string, string[]> = {}
-      const others = intent.kinds.filter((kind) => kind !== REPORT)
-      const onlyReports = intent.kinds.includes(REPORT) && others.length === 0
-      const kinds =
-        intent.kinds.includes(REPORT) && !others.includes(PAGE) ? [...others, PAGE] : others
-      if (onlyReports) next.content = [REPORT]
-      else if (kinds.length) next.kind = kinds
+      if (intent.kinds.length) next.kind = intent.kinds
       if (intent.people.length) next.owner = intent.people
       if (intent.sinceDays !== null)
         next.edited = [

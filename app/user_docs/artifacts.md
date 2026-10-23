@@ -717,8 +717,8 @@ document, the matching passage is shown under the title.
 
 **Filter** (or press F) works like the filter on the [Library](/library). It
 lists the things you can filter by: **My labels** (your own, private),
-**Status** (draft or final), **Data** (live or static), **Content** (reports,
-when your instance has metric governance on), **Owner**, **Agent**,
+**Kind** (page, report or app; report only when your instance has metric
+governance on), **Status** (draft or final), **Data** (live or static), **Owner**, **Agent**,
 **Tags** (the public tags an artifact carries, the same for everyone, unlike
 your labels), **Access** (private, selected
 people, everyone or a public link), **Edited** (today, the last 7 days, the
@@ -814,8 +814,8 @@ at least one query bound to an approved metric or a certified query is a
 **report**, and its row says "Report · 3 verifiable numbers". The count is the
 number of bound queries, so two on one metric count twice. It tells you the
 page can show verified numbers, not that they are verified right now: that is
-judged each time the page is opened. Pick **Content: Report** in the filter to
-see only reports; a page that only uses its own SQL is not one.
+judged each time the page is opened. Pick **Kind: Report** in the filter to
+see only reports (pages still include them); a page that only uses its own SQL is not one.
 
 The eye at the end of a row watches the artifact, your own included: you hear
 about new versions and comments on your default notification channel, which
