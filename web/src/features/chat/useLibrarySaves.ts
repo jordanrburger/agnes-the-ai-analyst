@@ -39,10 +39,9 @@ export const useLibrarySaves = (client: ChatApi, chatId: string | null): Library
           toast.success('Saved to your Library')
         },
         (failure: unknown) => {
-          setStates((current) => {
-            const { [key]: _gone, ...rest } = current
-            return rest
-          })
+          setStates((current) =>
+            Object.fromEntries(Object.entries(current).filter(([name]) => name !== key)),
+          )
           if (surface === 'chip') toast.error('Could not save to Library')
           else setError(fileErrorMessage(failure, 'Could not save to Library.'))
         },

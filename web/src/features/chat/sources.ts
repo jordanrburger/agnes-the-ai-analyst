@@ -1,4 +1,5 @@
 import type { SourceState } from '@keboola/design'
+import { formatAbsolute } from '../../patterns'
 import type { SourceClaim } from './model'
 
 export const CITATION_KINDS = ['table', 'metric', 'glossary', 'document'] as const
@@ -103,12 +104,8 @@ export const claimName = (claim: SourceClaim): string =>
       ? recordName(claim)
       : claim.ref
 
-const asOf = (iso: string): string => {
-  const date = new Date(iso)
-  return Number.isNaN(date.getTime())
-    ? iso
-    : date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
-}
+const asOf = (iso: string): string =>
+  Number.isNaN(new Date(iso).getTime()) ? iso : formatAbsolute(iso)
 
 export const claimLabel = (claim: SourceClaim): string => {
   if (claim.kind !== 'artifact') return claimName(claim)
