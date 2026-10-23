@@ -82,11 +82,13 @@ class TestBuildFromMarkdown:
         result = build_from_markdown(
             '![a](x.png){width=50% style="x" .cls #id onerror=alert(1)}\n![b](y.png){width=50%}{.cls}\n'
         )
-        assert "{width=50% style" in result.html
-        assert result.html.count("style=") == 1
-        assert "class=" not in result.html
-        assert " id=" not in result.html
-        assert "<img onerror" not in result.html
+        images = re.findall(r"<img[^>]*>", result.html)
+        assert images == [
+            '<img src="x.png" alt="a" />',
+            '<img src="y.png" alt="b" style="width:50%" />',
+        ]
+        assert "{width=50% style=" in result.html
+        assert "{.cls}" in result.html
 
     def test_width_attribute_outside_an_image_stays_text(self):
         result = build_from_markdown("Some text {width=50%} and [link](u){width=50%}\n")

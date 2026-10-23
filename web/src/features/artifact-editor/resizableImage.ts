@@ -48,7 +48,7 @@ class ResizableImageView implements NodeView {
   constructor(
     node: PmNode,
     private readonly getPos: () => number | undefined,
-    isEditable: () => boolean,
+    private readonly isEditable: () => boolean,
     private readonly commit: (pos: number, width: number | null) => void,
   ) {
     this.node = node
@@ -67,7 +67,7 @@ class ResizableImageView implements NodeView {
     wrapper.append(img)
     this.img = img
     this.dom = wrapper
-    if (isEditable()) this.buildHandle(wrapper)
+    this.buildHandle(wrapper)
     this.sync()
   }
 
@@ -143,6 +143,7 @@ class ResizableImageView implements NodeView {
   }
 
   selectNode() {
+    if (!this.isEditable()) return
     if (this.handle) this.handle.style.display = 'block'
     this.dom.style.outline = '2px solid var(--ds-primary)'
   }
