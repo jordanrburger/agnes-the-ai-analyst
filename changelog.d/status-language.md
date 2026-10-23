@@ -17,6 +17,8 @@
   such as Studio while its switch is off shows one calm page: what the feature does, and
   for an admin a Turn on button that opens that switch in Server settings. A member reads
   that an admin can turn it on. The page answers 404. Today's look keeps its redirects.
+  Wallet shows the page only while no wallet exists; once one does, a member without
+  wallet access still gets access denied.
 - Admin Access drops the By person tab that left the section; Admin Tables says again
   that sharing is set per data package; Admin Users marks Never pulled for someone with
   data packages who never pulled; the Semantic layer page links to Sources from its menu.

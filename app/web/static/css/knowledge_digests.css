@@ -51,7 +51,7 @@
   .modal-card h3 { margin: 0 0 6px; font-size: var(--fs-17, 17px); font-weight: var(--fw-600, 600); }
   .modal-card p.sub { margin: 0 0 18px; font-size: var(--fs-13, 13px); color: var(--ds-text-secondary); }
   .modal-card label { display: block; font-size: var(--fs-12, 12px); font-weight: var(--fw-500, 500); color: var(--ds-text-secondary); margin: 12px 0 6px; }
-  .modal-card .help { font-size: var(--fs-11, 11px); color: var(--ds-text-muted); margin-top: 4px; }
+  .modal-card .help { font-size: var(--fs-11, 11px); color: var(--ds-text-secondary); margin-top: 4px; }
   .modal-card input[type="text"], .modal-card select, .modal-card textarea {
     width: 100%; padding: 9px 12px; border: 1px solid var(--border, #e5e7eb);
     border-radius: 8px; font-size: var(--fs-13, 13px); box-sizing: border-box;
