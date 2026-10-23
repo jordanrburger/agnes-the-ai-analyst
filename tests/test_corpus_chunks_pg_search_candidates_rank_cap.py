@@ -220,19 +220,21 @@ def test_any_term_top_up_timeout_keeps_the_all_terms_rows_and_logs(caplog):
     assert len(timeouts) == 2 and timeouts[0] != timeouts[1]
 
 
-def test_any_term_top_up_timeout_with_no_rows_is_an_error_not_an_empty_result():
-    repo = CorpusChunksPgRepository(_TopUpFailsEngine("57014"))
-    with pytest.raises(sa.exc.OperationalError):
-        repo.search_candidates(collection_scope(["col_1"]), "quarterly report", limit=20)
-
-
 def test_searches_that_finish_without_a_timeout_and_find_nothing_return_an_empty_result():
     repo = CorpusChunksPgRepository(_FakeEngine())
     assert repo.search_candidates(collection_scope(["col_1"]), "quarterly report", limit=20) == []
 
 
-def test_any_term_top_up_error_other_than_a_timeout_propagates():
-    repo = CorpusChunksPgRepository(_TopUpFailsEngine("08006"))
+@pytest.mark.parametrize(
+    ("sqlstate", "all_terms_rows"),
+    [
+        pytest.param("57014", [], id="timeout-and-nothing-found-is-an-error-not-an-empty-result"),
+        pytest.param("08006", [{"id": "c1"}], id="other-db-error-with-rows"),
+        pytest.param("08006", [], id="other-db-error-without-rows"),
+    ],
+)
+def test_any_term_top_up_error_propagates_unless_a_timeout_left_rows(sqlstate, all_terms_rows):
+    repo = CorpusChunksPgRepository(_TopUpFailsEngine(sqlstate, all_terms_rows))
     with pytest.raises(sa.exc.OperationalError):
         repo.search_candidates(collection_scope(["col_1"]), "quarterly report", limit=20)
 
