@@ -172,9 +172,9 @@ def list_notifications(
 
 
 def _needs_you_extras_on() -> bool:
-    from app.instance_config import get_home_dashboard_enabled
+    from app.instance_config import get_agents_inbox_next_enabled, get_home_dashboard_enabled
 
-    return get_home_dashboard_enabled()
+    return get_home_dashboard_enabled() or get_agents_inbox_next_enabled()
 
 
 def _cached_admin_signals(user: dict) -> int | None:
@@ -192,7 +192,7 @@ def unread_count(user: dict = Depends(_caller), repo: Any = Depends(_repo)) -> U
     ``count`` is every unread, unhandled notification. ``needs_you`` is how
     many items still wait on you, read or not, and ``needs_you_new`` how many
     of those arrived or came back since you last called ``POST /seen``. ``updates_unread`` counts unread
-    items that ask nothing of you. With the Home page on, ``agents_need_you`` and, for an admin,
+    items that ask nothing of you. With the Home page or the agents Inbox on, ``agents_need_you`` and, for an admin,
     ``admin_signals`` are the agent runs and admin checks waiting on you; Home adds both to
     ``needs_you``. ``admin_signals`` is left out until the admin checks have been worked out once,
     so this poll never runs them itself.

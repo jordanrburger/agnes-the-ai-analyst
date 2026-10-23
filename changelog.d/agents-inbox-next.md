@@ -6,7 +6,8 @@
   Undo for five seconds that keeps running if you leave the Inbox. A fix clears only the
   run it fixed, never another question or failure on the same schedule. The Inbox lists
   agents and admin checks that need you, and the sidebar's Inbox count includes them,
-  with or without the new look. `j` and `k` move between rows and Enter acts only on a focused row.
+  with or without the new look (`GET /api/notifications/unread-count` returns
+  `agents_need_you` and `admin_signals` while the switch is on). `j` and `k` move between rows and Enter acts only on a focused row.
 - **A Today digest of your agents** on the Agents list and above the Inbox's agents, with
   the same one-click fixes, served by `GET /api/v1/agent-runs/recent` (404 while the
   switch is off). A conversation's run card offers Allow tool and Sign in again.
