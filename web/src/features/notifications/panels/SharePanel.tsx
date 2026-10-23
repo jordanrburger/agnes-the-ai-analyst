@@ -81,7 +81,12 @@ export function SharePanel({
         cover ? (
           <img className="outcome-view__thumb" src={cover} alt="" data-artifact-cover="" />
         ) : (
-          <InboxMark kind={item.kind} targetType={item.target_type} size={44} />
+          <InboxMark
+            kind={item.kind}
+            targetType={item.target_type}
+            size={44}
+            classic={{ size: 64, glyph: 28, radius: 16 }}
+          />
         )
       }
       title={sharer ? `${sharer} shared ${title} with you` : `${title} is shared with you`}

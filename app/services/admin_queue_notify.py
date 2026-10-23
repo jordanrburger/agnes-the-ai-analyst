@@ -196,8 +196,7 @@ def _readable_version(version: Any) -> str | None:
 
 
 def _submission_card(row: dict) -> dict:
-    title = keep_acronyms(str(row.get("title") or "")) or display_name(row.get("name"))
-    name = _join(title, _readable_version(row.get("version")), sep=" ")
+    name = _join(row.get("title") or display_name(row.get("name")), _readable_version(row.get("version")), sep=" ")
     name = name or "Untitled"
     event = _SUBMISSION_EVENTS.get(row.get("status"), "Blocked before publishing")
     return {

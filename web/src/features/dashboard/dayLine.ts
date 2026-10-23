@@ -1,4 +1,5 @@
-import { daysFrom, toDate, type LineFact } from '../../patterns'
+import { daysFrom, toDate } from '../../patterns'
+import type { LineFact } from '../../patterns/FactLine'
 import type { HomePin } from './api'
 import type { DayItem } from './dayModel'
 import { NEEDS_ID, NUMBERS_ID, TASKS_ID, TODAY_ID, subjectOf } from './model'

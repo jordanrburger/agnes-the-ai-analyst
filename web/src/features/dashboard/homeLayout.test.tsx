@@ -28,7 +28,7 @@ import {
   widened,
   writeLayout,
 } from './homeLayout'
-import { arrangeSpans } from '../../patterns'
+import { arrangeSpans } from '../../patterns/LandingArrange'
 
 const source = (over: Partial<ConnectionSource>) =>
   ({ id: 'x', name: 'X', offered: true, ...over }) as ConnectionSource

@@ -7339,6 +7339,9 @@ Linked rows come from two places, and which one a row came from is the
    admin `description` override is the one field it will not clobber.
 
 - /api/data-apps
+- /api/admin/data-apps/usage — `GET` (admin) → `{apps, total}`: every app on the instance with `owner_email`, `state`, `data_identity`, `last_request_at`, `idle_days` and, for tracked apps, `opens_total` and `opens_unique`, longest-idle first. `GET /api/data-apps?view=instance` (admin; `mine | shared | all`) lists the same apps in the ordinary app shape. CLI `agnes admin apps usage`, MCP `admin_data_apps_usage`.
+- /api/admin/data-apps/{slug}/transfer-ownership — `POST {to, confirm_owner_data_access}` (admin): moves a hosted app and its drafts to another active person, drops that person from the collaborators, revokes the app's service token and git credentials, and answers `{slug, previous_owner_email, new_owner_email, drafts_moved, redeploy_required, new_owner_can_deploy}`. `409 transfer_needs_confirmation` while the app runs as `owner` identity and the flag is missing. CLI `agnes admin apps transfer`, MCP `admin_data_app_transfer`.
+- /api/admin/data-apps/gc — `POST {idle_days (7-3650, default 90), dry_run (default true), confirm, slugs, delete_tables (default false)}` (admin): lists, or with `dry_run=false` and `confirm=true` deletes, hosted apps idle for at least `idle_days` (basis: last request, else last deploy, else creation), each exactly as `DELETE /api/data-apps/{slug}`; `delete_tables=false` leaves the tables each app collected in the catalog, and each candidate carries its `tables` count. CLI `agnes admin apps gc`, MCP `admin_data_apps_gc`.
 - /api/data-apps/compact-tables
 - /api/data-apps/reap-idle
 - /api/data-apps/rotate-credentials

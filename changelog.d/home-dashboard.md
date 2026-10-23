@@ -19,9 +19,12 @@
   rules; someone new gets two gentle first questions.
 - `GET /api/v1/agent-schedules?include_last_success=true` adds each schedule's newest
   succeeded run, and `GET /api/notifications/unread-count` adds `agents_need_you` and
-  `admin_signals`, so Home reads one needs-you list. Connecting a tool from Home returns
+  `admin_signals` while Home is on, so Home reads one needs-you list. The admin count
+  comes only from already-worked-out checks, so the sidebar's poll stays as cheap as
+  before; off, the response is unchanged. Connecting a tool from Home returns
   to Home; a failed connect opens Settings → Connections with the reason and Retry.
 
 ### Internal
 - Landing patterns `LandingPage`, `LandingArrange`, `BriefCard`, `FactLine`, `StartHere`,
-  `SectionEmpty`, `ConnectTile`, `AskBar` and `MetricTile`.
+  `SectionEmpty`, `ConnectTile`, `AskBar` and `MetricTile`, imported from their own files
+  so other pages don't load Home's styles.

@@ -1,7 +1,7 @@
 import { FileSpreadsheet, FileText, History, Image, Puzzle } from '@keboola/design/icons'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { AskBar, type AskSuggestion } from '../../patterns'
+import { AskBar, type AskSuggestion } from '../../patterns/AskBar'
 import { askInChat, openChatTool, type ChatTool } from '../../patterns/askHandoff'
 import { toast } from '../../patterns/toast'
 

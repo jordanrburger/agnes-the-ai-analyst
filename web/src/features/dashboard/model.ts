@@ -4,7 +4,7 @@ import type { ScheduleRow } from '../agent-schedules/types'
 import { agentStatusLabel, needsYou, type AgentIndexRow } from '../agents-list/model'
 import type { AgentResult, HomePin, HomeSummary, InboxItem } from './api'
 import { changeOf, tileLabel, tileView } from './tileView'
-import type { MetricChange } from '../../patterns'
+import type { MetricChange } from '../../patterns/MetricTile'
 
 export const DAY_ROWS_SHOWN = 4
 export const AGENT_RESULTS_SHOWN = 4

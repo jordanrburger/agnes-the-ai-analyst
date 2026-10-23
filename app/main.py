@@ -635,6 +635,7 @@ from app.api.admin_chat import router as admin_chat_router
 from app.api.admin_contributed_skills import router as admin_contributed_skills_router
 from app.api.admin_dashboard import router as admin_dashboard_router
 from app.api.admin_data_app_files_secrets import router as admin_data_app_files_secrets_router
+from app.api.admin_data_apps import router as admin_data_apps_router
 from app.api.admin_datasource_secrets import router as admin_datasource_secrets_router
 from app.api.admin_doctor import router as admin_doctor_router
 from app.api.admin_extraction import router as admin_extraction_router
@@ -3826,6 +3827,7 @@ def create_app() -> FastAPI:
     app.include_router(wallet_finance_access_router)
     app.include_router(admin_support_secrets_router)
     app.include_router(admin_data_app_files_secrets_router)
+    app.include_router(admin_data_apps_router)
     app.include_router(admin_ai_key_router)
     app.include_router(admin_voice_secrets_router)
     app.include_router(admin_push_secrets_router)

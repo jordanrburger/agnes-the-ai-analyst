@@ -1815,7 +1815,9 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         logger.warning("/library: could not resolve granted store entities: %s", e)
         _granted_entity_ids = frozenset()
     _required_entity_ids: frozenset[str] = frozenset()
-    if _sweep_needed("skill", "plugin"):
+    from app.instance_config import get_plugins_destination_enabled
+
+    if _sweep_needed("skill", "plugin") and get_plugins_destination_enabled():
         try:
             from app.auth.access import required_store_entity_ids
 

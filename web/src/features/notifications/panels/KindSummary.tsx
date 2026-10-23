@@ -19,7 +19,14 @@ export function KindSummary({ item, now, onOpenPage, onMarkRead }: KindSummaryPr
   const at = activityAt(item)
   return (
     <OutcomeView
-      mark={<InboxMark kind={item.kind} targetType={item.target_type} size={44} />}
+      mark={
+        <InboxMark
+          kind={item.kind}
+          targetType={item.target_type}
+          size={44}
+          classic={{ size: 64, glyph: 28, radius: 16 }}
+        />
+      }
       title={view.headline}
       description={
         <>

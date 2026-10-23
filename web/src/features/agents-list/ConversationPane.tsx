@@ -3,6 +3,7 @@ import { ChevronLeftIcon } from '@keboola/design/icons'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { StateView } from '../../patterns'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
+import { useLookNext } from '../../patterns/look'
 import type { ScheduleRow } from '../agent-schedules/types'
 import type { TopicItem } from '../agent-conversation/model'
 import type { AgentIndexRow } from './model'
@@ -277,6 +278,7 @@ export function ConversationPane({
     ],
   )
 
+  const lookNext = useLookNext()
   const coverAgent = context?.agent
   const cover = !headerShown && coverAgent && !coverAgent.is_default ? coverAgent : null
 
@@ -292,6 +294,16 @@ export function ConversationPane({
       ) : null}
       {unavailable ? (
         <StateView state="failed" message="This conversation could not be opened here." />
+      ) : !lookNext ? (
+        <FramedPage
+          key={frame.epoch}
+          src={frame.src}
+          title={agentName ? `Conversation with ${agentName}` : 'Conversation'}
+          onLocation={ignore}
+          onEscape={ignore}
+          onUnavailable={() => setUnavailable(true)}
+          onMessage={onMessage}
+        />
       ) : (
         <div className="agents-conversation__frame">
           <FramedPage

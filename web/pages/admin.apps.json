@@ -1,0 +1,19 @@
+{
+  "path": "/admin/apps",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Apps",
+    "chrome": "admin",
+    "admin": true,
+    "legacy": false,
+    "guard": "data_apps"
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "skip": "Raises 404 unless data_apps.enabled is on; the gate server runs the default config."
+  }
+}

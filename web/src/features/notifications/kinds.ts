@@ -9,6 +9,26 @@ export interface KindStyle {
   tone: KindTone
 }
 
+export const TONES: Record<KindTone, { background: string; color: string }> = {
+  library: {
+    background: 'var(--ds-kind-library-soft)',
+    color: 'var(--ds-kind-library-mark, var(--ds-kind-library))',
+  },
+  plugin: {
+    background: 'var(--ds-kind-plugin-soft)',
+    color: 'var(--ds-kind-plugin-mark, var(--ds-kind-plugin))',
+  },
+  memory: {
+    background: 'var(--ds-kind-memory-soft)',
+    color: 'var(--ds-kind-memory-mark, var(--ds-kind-memory))',
+  },
+  agent: {
+    background: 'var(--ds-kind-agent-soft)',
+    color: 'var(--ds-kind-agent-mark, var(--ds-kind-agent))',
+  },
+  neutral: { background: 'var(--ds-surface-sunken)', color: 'var(--ds-text-secondary)' },
+}
+
 const KINDS: Record<string, KindStyle> = {
   admin_queue: { label: 'Admin queue', glyph: 'fallback', tone: 'neutral' },
   artifact_access_request: { label: 'Access request', glyph: 'doc', tone: 'library' },

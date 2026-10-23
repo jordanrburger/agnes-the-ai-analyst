@@ -52,8 +52,8 @@ class UnreadCount(BaseModel):
     needs_you: int = 0
     needs_you_new: int = 0
     updates_unread: int = 0
-    agents_need_you: int = 0
-    admin_signals: int = 0
+    agents_need_you: int | None = None
+    admin_signals: int | None = None
 
 
 class MarkedRead(BaseModel):
@@ -171,24 +171,41 @@ def list_notifications(
     return NotificationList(items=[_item(r, user["id"]) for r in rows], next_cursor=next_cursor)
 
 
-@router.get("/unread-count", response_model=UnreadCount)
+def _needs_you_extras_on() -> bool:
+    from app.instance_config import get_agents_inbox_next_enabled, get_home_dashboard_enabled
+
+    return get_home_dashboard_enabled() or get_agents_inbox_next_enabled()
+
+
+def _cached_admin_signals(user: dict) -> int | None:
+    from app.services.admin_dashboard import needs_fixing_if_cached
+
+    if needs_fixing_if_cached() is None:
+        return None
+    return admin_signal_count(user, wait=False)
+
+
+@router.get("/unread-count", response_model=UnreadCount, response_model_exclude_none=True)
 def unread_count(user: dict = Depends(_caller), repo: Any = Depends(_repo)) -> UnreadCount:
     """What the bell shows.
 
     ``count`` is every unread, unhandled notification. ``needs_you`` is how
     many items still wait on you, read or not, and ``needs_you_new`` how many
     of those arrived or came back since you last called ``POST /seen``. ``updates_unread`` counts unread
-    items that ask nothing of you. ``agents_need_you`` and, for an admin, ``admin_signals`` are the
-    agent runs and admin checks waiting on you; the Inbox badge adds both to ``needs_you``.
+    items that ask nothing of you. With the Home page or the agents Inbox on, ``agents_need_you`` and, for an admin,
+    ``admin_signals`` are the agent runs and admin checks waiting on you; Home adds both to
+    ``needs_you``. ``admin_signals`` is left out until the admin checks have been worked out once,
+    so this poll never runs them itself.
     """
     counts = repo.counts(user["id"], sorted(NEEDS_YOU_KINDS), sorted(ROLLED_UP_QUEUE_KEYS))
+    extras = _needs_you_extras_on()
     return UnreadCount(
         count=counts["unread"],
         needs_you=counts["needs_you"],
         needs_you_new=counts["needs_you_new"],
         updates_unread=counts["updates_unread"],
-        agents_need_you=agent_attention_count(user["id"]),
-        admin_signals=admin_signal_count(user),
+        agents_need_you=agent_attention_count(user["id"]) if extras else None,
+        admin_signals=_cached_admin_signals(user) if extras else None,
     )
 
 

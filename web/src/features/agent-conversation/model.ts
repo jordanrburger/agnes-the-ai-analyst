@@ -32,7 +32,8 @@ export const DUPLICATE_MESSAGE = 'agnes:agent-duplicate'
 export const DELETE_MESSAGE = 'agnes:agent-delete'
 export const LOOK_MESSAGE = 'agnes:agent-look'
 export const HEADER_SHOWN_MESSAGE = 'agnes:agent-header-shown'
-export const PANEL_DOCK_QUERY = '(min-width: 1440px)'
+export const PANEL_DOCK_QUERY = '(min-width: 1280px)'
+export const PANEL_DOCK_QUERY_NEXT = '(min-width: 1440px)'
 const PANEL_KEY = 'agnes.agent-conversation.panel'
 
 export interface ConversationDetail {

@@ -6,7 +6,7 @@ import { CustomizeLink, HomeArrangeBar } from '../features/dashboard/HomeCustomi
 import { DayLead, HomeBlocks, daySignals, useHomeSummary } from '../features/dashboard/HomePage'
 import { DEFAULT_LAYOUT, useHomeLayout, type HomeLayout } from '../features/dashboard/homeLayout'
 import { firstName, greeting } from '../features/dashboard/model'
-import { LandingPage } from '../patterns'
+import { LandingPage } from '../patterns/LandingPage'
 import { toast } from '../patterns/toast'
 
 export const Route = createFileRoute('/dashboard')({

@@ -1,7 +1,7 @@
 import { Button } from '@keboola/design'
 import { ChevronDown, ChevronRight, MoreHorizontal } from '@keboola/design/icons'
-import { useRouter } from '@tanstack/react-router'
-import { useState, type MouseEvent, type ReactNode } from 'react'
+import { Link, useRouter } from '@tanstack/react-router'
+import { useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
 import type { NotificationItem } from './api'
 import { isHandled, rowStatus, rowStatusLabel, type CellState, type RowStatus } from './state'
 import {
@@ -20,6 +20,8 @@ import { activityAt, cappedCount } from './format'
 import type { InboxSearch } from './inboxSearch'
 import { backlogCount, isRolledUp, olderLabel, queueArea, rolledUpCount } from './kinds'
 import { InboxMark } from './InboxMark'
+import { KindTile as ClassicKindTile } from './KindTile'
+import { useLookNext } from '../../patterns/look'
 import { readToggleLabel, type RowActions } from './rowActions'
 import { useRowGestures } from './useRowGestures'
 
@@ -53,6 +55,7 @@ export interface InboxListProps {
   onLongPress: (item: NotificationItem) => void
   rowRef: (id: string, el: HTMLElement | null) => void
   footer?: ReactNode
+  next?: boolean
   leaving?: ReadonlySet<string>
   rowAction?: (item: NotificationItem) => ReactNode
   rowBelow?: (item: NotificationItem) => ReactNode
@@ -126,9 +129,11 @@ function InboxRow({
   onLongPress,
   rowRef,
   inline,
+  actionable,
 }: {
   item: NotificationItem
   inline?: ReactNode
+  actionable: boolean
   open: boolean
   menuOpen: boolean
   state: CellState
@@ -149,7 +154,6 @@ function InboxRow({
   const isNew = state.isNew(item)
   const reveal = swipeReveal(item, state)
   const sliding = gestures.offset !== 0
-  const actionable = state.needsYouTab && !state.phone && !isHandled(item)
   return (
     <div
       data-row-wrap={item.id}
@@ -309,6 +313,335 @@ export function InboxLeadRow({
         )
       }
     />
+  )
+}
+
+const ONE_LINE: CSSProperties = {
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
+}
+const CLAMP_TWO: CSSProperties = {
+  display: '-webkit-box',
+  WebkitLineClamp: 2,
+  WebkitBoxOrient: 'vertical',
+  overflow: 'hidden',
+}
+const SELECTED_BAR = 'inset 2px 0 0 color-mix(in srgb, var(--ds-text-primary) 55%, transparent)'
+
+export function titleStyle(isNew: boolean): CSSProperties {
+  return isNew
+    ? { fontWeight: 600, color: 'var(--ds-text-primary)' }
+    : { fontWeight: 400, color: 'var(--ds-text-secondary)' }
+}
+
+export function detailColor(isNew: boolean): string {
+  return isNew ? 'var(--ds-text-secondary)' : 'var(--ds-text-muted)'
+}
+
+function rowBackground(open: boolean, hover: boolean): string {
+  if (open) return 'var(--ds-surface-sunken)'
+  return hover ? 'var(--ds-surface-dim)' : 'transparent'
+}
+
+function ClassicInboxRow({
+  item,
+  open,
+  menuOpen,
+  state,
+  now,
+  search,
+  actions,
+  onOpen,
+  onMenu,
+  onLongPress,
+  rowRef,
+  inline,
+}: {
+  item: NotificationItem
+  inline?: ReactNode
+  open: boolean
+  menuOpen: boolean
+  state: CellState
+  now: Date
+  search: InboxSearch
+  actions: RowActions
+  onOpen: (item: NotificationItem) => void
+  onMenu: (item: NotificationItem, x: number, y: number) => void
+  onLongPress: (item: NotificationItem) => void
+  rowRef: (id: string, el: HTMLElement | null) => void
+}) {
+  const [hover, setHover] = useState(false)
+  const [focused, setFocused] = useState(false)
+  const gestures = useRowGestures({
+    enabled: state.phone,
+    onLongPress: () => onLongPress(item),
+    onSwipe: () => actions.swipe(item),
+  })
+  const isNew = state.isNew(item)
+  const handled = isHandled(item)
+  const at = activityAt(item)
+  const showMore = !state.phone && (hover || focused || menuOpen)
+  const reveal = swipeReveal(item, state)
+  const sliding = gestures.offset !== 0
+  return (
+    <div
+      data-row-wrap={item.id}
+      style={{ position: 'relative', margin: '0 6px 2px', touchAction: 'pan-y' }}
+      onMouseEnter={() => setHover(true)}
+      onMouseLeave={() => setHover(false)}
+      onFocus={() => setFocused(true)}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocused(false)
+      }}
+      onContextMenu={(event) => {
+        event.preventDefault()
+        if (!state.phone) onMenu(item, event.clientX, event.clientY)
+      }}
+      {...gestures.handlers}
+    >
+      {sliding && (
+        <span
+          aria-hidden
+          data-swipe-reveal
+          style={{
+            position: 'absolute',
+            inset: 0,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'flex-end',
+            padding: '0 16px',
+            borderRadius: 8,
+            fontSize: 13,
+            fontWeight: 500,
+            background: reveal.background,
+            color: reveal.color,
+          }}
+        >
+          {reveal.label}
+        </span>
+      )}
+      <Link
+        to="/inbox"
+        search={{ ...search, item: item.id }}
+        ref={(el) => rowRef(item.id, el)}
+        data-inbox-row={item.id}
+        aria-current={open ? 'true' : undefined}
+        className="tw:no-underline tw:focus-visible:outline-none tw:focus-visible:ring-2 tw:focus-visible:ring-ring"
+        style={{
+          position: 'relative',
+          display: 'grid',
+          gridTemplateColumns: '28px minmax(0, 1fr)',
+          minHeight: 54,
+          padding: state.phone ? 12 : '8px 12px',
+          borderRadius: 8,
+          color: 'var(--ds-text-primary)',
+          background: sliding ? 'var(--ds-surface)' : rowBackground(open, hover),
+          boxShadow: open ? SELECTED_BAR : undefined,
+          transform: sliding ? `translateX(${gestures.offset}px)` : undefined,
+          transition: sliding ? 'none' : 'background-color 120ms, transform 120ms',
+        }}
+        onClick={(event) => {
+          if (gestures.swallowClick(event)) return
+          if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+          event.preventDefault()
+          onOpen(item)
+        }}
+      >
+        <ClassicKindTile
+          kind={item.kind}
+          targetType={item.target_type}
+          size={28}
+          glyph={16}
+          radius={8}
+          dimmed={handled}
+        />
+        <span style={{ display: 'flex', flexDirection: 'column', minWidth: 0, paddingLeft: 12 }}>
+          <span
+            style={{
+              display: 'flex',
+              alignItems: 'flex-start',
+              minWidth: 0,
+              paddingRight: showMore ? 24 : 0,
+            }}
+          >
+            <span
+              style={{
+                flex: '1 1 auto',
+                minWidth: 0,
+                fontSize: 13,
+                lineHeight: '18px',
+                ...(state.phone ? CLAMP_TWO : ONE_LINE),
+                ...titleStyle(isNew),
+              }}
+              title={item.title}
+            >
+              {isNew && <span className="tw:sr-only">Unread:</span>}
+              {item.title}
+            </span>
+            {!showMore && rowStatusLabel(item) ? (
+              <span style={{ display: 'inline-flex', flex: '0 0 auto', marginLeft: 6 }}>
+                <RowMark item={item} />
+              </span>
+            ) : null}
+          </span>
+          <span style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+            <span
+              style={{
+                flex: '1 1 auto',
+                minWidth: 0,
+                fontSize: 12,
+                lineHeight: '16px',
+                color: detailColor(isNew),
+                ...ONE_LINE,
+              }}
+            >
+              {contextLine(item)}
+            </span>
+            <time
+              dateTime={at}
+              title={formatExact(at)}
+              style={{
+                flex: '0 0 auto',
+                fontSize: 12,
+                lineHeight: '16px',
+                color: detailColor(isNew),
+                fontVariantNumeric: 'tabular-nums',
+                textAlign: 'right',
+              }}
+            >
+              {formatTimestamp(at, { now })}
+            </time>
+          </span>
+        </span>
+      </Link>
+      {inline && !state.phone && !handled && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '0 12px 8px 52px' }}>
+          {inline}
+        </div>
+      )}
+      {showMore && (
+        <span style={{ position: 'absolute', top: 6, right: 12 }}>
+          <Button
+            type="button"
+            variant="invisible"
+            size="icon-sm"
+            aria-label="More actions"
+            style={{ width: 24, height: 24, color: 'var(--ds-text-muted)' }}
+            onClick={(event) => {
+              const box = event.currentTarget.getBoundingClientRect()
+              onMenu(item, box.left, box.bottom)
+            }}
+          >
+            <MoreHorizontal aria-hidden size={16} />
+          </Button>
+        </span>
+      )}
+    </div>
+  )
+}
+
+function ClassicBacklogRow({
+  group,
+  backlog,
+  open,
+  search,
+  state,
+  now,
+  onOpen,
+  rowRef,
+}: {
+  group: InboxGroup
+  backlog: NotificationItem
+  open: boolean
+  search: InboxSearch
+  state: CellState
+  now: Date
+  onOpen: (item: NotificationItem) => void
+  rowRef: (id: string, el: HTMLElement | null) => void
+}) {
+  const [hover, setHover] = useState(false)
+  const count = backlogCount(backlog)
+  const at = activityAt(backlog)
+  return (
+    <div style={{ margin: '0 6px 2px' }}>
+      <Link
+        to="/inbox"
+        search={{ ...search, item: backlog.id }}
+        ref={(el) => rowRef(backlog.id, el)}
+        data-inbox-row={backlog.id}
+        data-backlog-row
+        aria-current={open ? 'true' : undefined}
+        className="tw:no-underline tw:focus-visible:outline-none tw:focus-visible:ring-2 tw:focus-visible:ring-ring"
+        style={{
+          display: 'grid',
+          gridTemplateColumns: '28px minmax(0, 1fr)',
+          minHeight: 54,
+          padding: state.phone ? 12 : '8px 12px',
+          borderRadius: 8,
+          color: 'var(--ds-text-primary)',
+          background: rowBackground(open, hover),
+          boxShadow: open ? SELECTED_BAR : undefined,
+          transition: 'background-color 120ms',
+        }}
+        onMouseEnter={() => setHover(true)}
+        onMouseLeave={() => setHover(false)}
+        onClick={(event) => {
+          if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+          event.preventDefault()
+          onOpen(backlog)
+        }}
+      >
+        <ClassicKindTile
+          kind="admin_queue"
+          targetType={group.key}
+          size={28}
+          glyph={16}
+          radius={8}
+          badge={count === null ? undefined : `+${cappedCount(count)}`}
+        />
+        <span style={{ display: 'flex', flexDirection: 'column', minWidth: 0, paddingLeft: 12 }}>
+          <span
+            style={{
+              fontSize: 13,
+              lineHeight: '18px',
+              fontWeight: 400,
+              color: 'var(--ds-text-secondary)',
+              ...ONE_LINE,
+            }}
+          >
+            {olderLabel(group.key, count)}
+          </span>
+          <span style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+            <span
+              style={{
+                flex: '1 1 auto',
+                minWidth: 0,
+                fontSize: 12,
+                lineHeight: '16px',
+                color: 'var(--ds-text-muted)',
+                ...ONE_LINE,
+              }}
+            >
+              Waiting since before the Inbox
+            </span>
+            <time
+              dateTime={at}
+              title={formatExact(at)}
+              style={{
+                flex: '0 0 auto',
+                fontSize: 12,
+                lineHeight: '16px',
+                color: 'var(--ds-text-muted)',
+                fontVariantNumeric: 'tabular-nums',
+              }}
+            >
+              {formatTimestamp(at, { now })}
+            </time>
+          </span>
+        </span>
+      </Link>
+    </div>
   )
 }
 
@@ -481,10 +814,12 @@ export function InboxList({
   onLongPress,
   rowRef,
   footer,
+  next = false,
   leaving,
   rowAction,
   rowBelow,
 }: InboxListProps) {
+  const lookNext = useLookNext()
   return (
     <div
       style={{
@@ -560,10 +895,46 @@ export function InboxList({
               <ul className="tw:list-none tw:p-0" style={{ margin: group.label ? '0 0 -2px' : 0 }}>
                 {group.rows.map((item) => (
                   <li key={item.id}>
-                    <ResolveRow leaving={leaving?.has(item.id)}>
+                    {next ? (
+                      <ResolveRow leaving={leaving?.has(item.id)}>
+                        {lookNext ? (
+                          <InboxRow
+                            item={item}
+                            inline={rowAction?.(item)}
+                            actionable={!state.phone && !isHandled(item) && state.needsYouTab}
+                            open={item.id === openId}
+                            menuOpen={item.id === menuId}
+                            state={state}
+                            now={now}
+                            search={search}
+                            actions={actions}
+                            onOpen={onOpen}
+                            onMenu={onMenu}
+                            onLongPress={onLongPress}
+                            rowRef={rowRef}
+                          />
+                        ) : (
+                          <ClassicInboxRow
+                            item={item}
+                            inline={rowAction?.(item)}
+                            open={item.id === openId}
+                            menuOpen={item.id === menuId}
+                            state={state}
+                            now={now}
+                            search={search}
+                            actions={actions}
+                            onOpen={onOpen}
+                            onMenu={onMenu}
+                            onLongPress={onLongPress}
+                            rowRef={rowRef}
+                          />
+                        )}
+                        {rowBelow?.(item)}
+                      </ResolveRow>
+                    ) : lookNext ? (
                       <InboxRow
                         item={item}
-                        inline={rowAction?.(item)}
+                        actionable={false}
                         open={item.id === openId}
                         menuOpen={item.id === menuId}
                         state={state}
@@ -575,21 +946,47 @@ export function InboxList({
                         onLongPress={onLongPress}
                         rowRef={rowRef}
                       />
-                      {rowBelow?.(item)}
-                    </ResolveRow>
+                    ) : (
+                      <ClassicInboxRow
+                        item={item}
+                        open={item.id === openId}
+                        menuOpen={item.id === menuId}
+                        state={state}
+                        now={now}
+                        search={search}
+                        actions={actions}
+                        onOpen={onOpen}
+                        onMenu={onMenu}
+                        onLongPress={onLongPress}
+                        rowRef={rowRef}
+                      />
+                    )}
                   </li>
                 ))}
                 {group.backlog && (
                   <li>
-                    <BacklogRow
-                      group={group}
-                      backlog={group.backlog}
-                      open={group.backlog.id === openId}
-                      search={search}
-                      now={now}
-                      onOpen={onOpen}
-                      rowRef={rowRef}
-                    />
+                    {lookNext ? (
+                      <BacklogRow
+                        group={group}
+                        backlog={group.backlog}
+                        open={group.backlog.id === openId}
+                        search={search}
+                        now={now}
+                        onOpen={onOpen}
+                        rowRef={rowRef}
+                      />
+                    ) : (
+                      <ClassicBacklogRow
+                        group={group}
+                        backlog={group.backlog}
+                        open={group.backlog.id === openId}
+                        search={search}
+                        state={state}
+                        now={now}
+                        onOpen={onOpen}
+                        rowRef={rowRef}
+                      />
+                    )}
                   </li>
                 )}
               </ul>

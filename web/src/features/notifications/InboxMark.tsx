@@ -1,6 +1,14 @@
 import { Wallet } from '@keboola/design/icons'
 import { KindGlyph, KindTile, type KindTileProps } from '../../patterns'
+import { useLookNext } from '../../patterns/look'
 import { kindStyle } from './kinds'
+import { KindTile as ClassicKindTile } from './KindTile'
+
+export interface ClassicTile {
+  size: number
+  glyph: number
+  radius: number
+}
 
 export function InboxMark({
   kind,
@@ -8,13 +16,28 @@ export function InboxMark({
   size = 32,
   dimmed = false,
   badge,
+  classic,
 }: {
   kind: string
   targetType?: string | null
   size?: KindTileProps['size']
   dimmed?: boolean
   badge?: string
+  classic?: ClassicTile
 }) {
+  const next = useLookNext()
+  if (classic && !next)
+    return (
+      <ClassicKindTile
+        kind={kind}
+        targetType={targetType}
+        size={classic.size}
+        glyph={classic.glyph}
+        radius={classic.radius}
+        dimmed={dimmed}
+        badge={badge}
+      />
+    )
   const { glyph, tone } = kindStyle(kind, targetType)
   if (glyph === 'wallet' || tone === 'neutral')
     return (

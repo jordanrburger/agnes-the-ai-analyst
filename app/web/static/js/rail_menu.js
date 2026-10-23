@@ -674,7 +674,7 @@
 
   function syncUnreadBadge(counts, doc) {
     var root = doc.documentElement;
-    var waiting = root.dataset.look === "next" && root.hasAttribute("data-agents-inbox-next") ? (counts.agents_need_you || 0) + (counts.admin_signals || 0) : 0;
+    var waiting = root.hasAttribute("data-agents-inbox-next") ? (counts.agents_need_you || 0) + (counts.admin_signals || 0) : 0;
     var c = {
       needs_you: (counts.needs_you || 0) + waiting,
       needs_you_new: counts.needs_you_new || 0,

@@ -13,20 +13,21 @@ import { apiErrorCode, humanError } from '../../api/errorMessages'
 import {
   AppLink,
   DialogShell,
-  LandingArrange,
   ListRow,
-  LandingSection,
+  StateView,
+  matchesAllTerms,
+  type OverflowMenuItem,
+} from '../../patterns'
+import { LandingArrange } from '../../patterns/LandingArrange'
+import { LandingSection } from '../../patterns/LandingPage'
+import {
   MetricTile,
   MetricTileAdd,
   MetricTileGrid,
   MetricTileNotice,
   MetricTileSuggested,
-  SectionEmpty,
-  SectionFailed,
-  StateView,
-  matchesAllTerms,
-  type OverflowMenuItem,
-} from '../../patterns'
+} from '../../patterns/MetricTile'
+import { SectionEmpty, SectionFailed } from '../../patterns/SectionEmpty'
 import { DebouncedSearchInput } from '../../patterns/DebouncedSearchInput'
 import { toast } from '../../patterns/toast'
 import {

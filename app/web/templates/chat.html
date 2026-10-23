@@ -741,10 +741,20 @@
          Empty and hidden until something is pasted; chat.js builds the chips
          with createElement + textContent (file names are user-supplied strings,
          never innerHTML). #}
+      {% if not look_next() %}
+      <div id="chat-attachments" class="cloud-chat-attachments" hidden
+           aria-live="polite" aria-label="Attachments"></div>
+      {% endif %}
       {# Artifacts staged for the NEXT message ("+ → Artifact", #2983 PR D):
          the same strip geometry as the attachments above; chips are built by
          chat_artifact_picker.js with createElement + textContent (titles are
          author-written strings, never innerHTML). #}
+      {% if not look_next() %}
+      <div id="chat-artifact-chips" class="cloud-chat-attachments" hidden
+           aria-live="polite" aria-label="Attached artifacts"></div>
+      <div id="chat-run-reply" class="cloud-chat-attachments" hidden
+           aria-live="polite" aria-label="About a run"></div>
+      {% endif %}
       <div id="chat-artifact-selection" class="cloud-chat-artifact-selection" hidden aria-live="polite">
         <span id="chat-artifact-selection-label" class="cloud-chat-artifact-selection-label">Selected</span>
         <span id="chat-artifact-selection-text" class="cloud-chat-artifact-selection-text"></span>
@@ -759,6 +769,7 @@
          so the green pill can live INSIDE the form while the form itself
          acts as the hero box's middle row in the dashboard empty state
          (chat_dashboard.css). #}
+      {% if look_next() %}
       <div id="chat-composer-beam" class="cloud-chat-beam ai-beam" data-ai-beam="off">
       <span class="ai-beam-trace" aria-hidden="true">
         <span class="ai-beam-comet"></span>
@@ -770,6 +781,7 @@
            aria-live="polite" aria-label="Attached artifacts"></div>
       <div id="chat-run-reply" class="cloud-chat-attachments" hidden
            aria-live="polite" aria-label="About a run"></div>
+      {% endif %}
       <div class="cloud-chat-composer">
       {# "+" button + its upload menu, wrapped together in a position:relative
          anchor so the popover attaches to the BUTTON (not the whole form).
@@ -936,7 +948,9 @@
       </div>
       {# Closes .cloud-chat-composer, opened above. #}
       </div>
+      {% if look_next() %}
       </div>
+      {% endif %}
       <p id="chat-memory-hint" class="cloud-chat-memory-hint" aria-live="polite" hidden></p>
 
       {# Composer footer — the strip UNDER the input, in both states.
@@ -1424,7 +1438,9 @@
   {{ spa_island_tags('src/islands/transcript-items/main.tsx') }}
   {{ spa_island_tags('src/islands/agent-conversation/main.tsx') }}
   {{ spa_island_tags('src/islands/run-cards/main.tsx') }}
+  {% if look_next() %}
   {{ spa_island_tags('src/islands/thinking-orb/main.tsx') }}
+  {% endif %}
   {% if can_agent_panel %}
   {{ spa_island_tags('src/islands/agent-panel/main.tsx') }}
   {{ spa_island_tags('src/islands/agent-avatar/main.ts') }}

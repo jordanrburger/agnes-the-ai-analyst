@@ -2689,6 +2689,19 @@ CATALOG: dict[str, AuditEvent] = {
         "An admin set or changed a table access policy while a shared data app in owner data identity "
         "declares a package containing that table; params carry the table id, package ids and group ids.",
     ),
+    "data_app.transfer_ownership": AuditEvent(
+        "data_app.transfer_ownership",
+        "mutation",
+        "An Admin moved a hosted data app, and its drafts, to another owner; the service token was revoked "
+        "and the app needs a redeploy. Params carry the previous and new owner ids and whether the "
+        "owner-identity data access was confirmed.",
+    ),
+    "data_app.gc_run": AuditEvent(
+        "data_app.gc_run",
+        "mutation",
+        "An Admin ran the idle-app cleanup; params carry the idle threshold, whether it was a dry run, "
+        "how many apps matched and the slugs deleted or that failed.",
+    ),
     "data_app.set_data_package_ids": AuditEvent(
         "data_app.set_data_package_ids",
         "mutation",
@@ -2764,6 +2777,11 @@ CATALOG: dict[str, AuditEvent] = {
         "data_app.deployment_read",
         "read",
         "One deployment's record of a hosted data app, including its captured runner log tail, was read.",
+    ),
+    "data_app.admin_apps_read": AuditEvent(
+        "data_app.admin_apps_read",
+        "read",
+        "An Admin listed every data app on the instance with owner, state and usage; params carry the number of apps.",
     ),
     "data_app.usage_read": AuditEvent(
         "data_app.usage_read",

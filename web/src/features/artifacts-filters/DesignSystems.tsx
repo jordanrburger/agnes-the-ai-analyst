@@ -6,9 +6,12 @@ import { AgentPrompt } from './AgentPrompt'
 import { T } from './styles'
 import { dateText } from './columns'
 import { readableName } from '../library/ask'
+import { useLookNext } from '../../patterns/look'
 
-const ownerOf = (row: Pick<DesignSystemRow, 'owner_name' | 'owner_email'>) =>
-  row.owner_name || (row.owner_email ? readableName(row.owner_email) : '')
+const ownerOf = (row: Pick<DesignSystemRow, 'owner_name' | 'owner_email'>, readable: boolean) =>
+  readable
+    ? row.owner_name || (row.owner_email ? readableName(row.owner_email) : '')
+    : (row.owner_email ?? '')
 
 export interface DesignSystemRow {
   id: string
@@ -205,7 +208,8 @@ export function DesignSystemCard({
   selected: boolean
   onSelect: () => void
 }) {
-  const { label, title } = dateText(row.updated_at)
+  const lookNext = useLookNext()
+  const { label, title } = dateText(row.updated_at, undefined, lookNext)
   return (
     <div className="tw:flex tw:h-full tw:flex-col tw:gap-2">
       {row.swatches ? (
@@ -250,7 +254,7 @@ export function DesignSystemCard({
       )}
       <span className="tw:mt-auto tw:truncate tw:text-xs" style={{ color: T.textMuted }}>
         <span title={title}>Updated {label}</span>
-        {ownerOf(row) && ` · ${ownerOf(row)}`}
+        {ownerOf(row, lookNext) && ` · ${ownerOf(row, lookNext)}`}
       </span>
     </div>
   )
@@ -338,7 +342,8 @@ export function DesignSystemDetails({
   onUse: (row: DesignSystemRow) => void
 }) {
   useDesignSystemFonts(row.font_links ?? [])
-  const { label, title } = dateText(row.updated_at)
+  const lookNext = useLookNext()
+  const { label, title } = dateText(row.updated_at, undefined, lookNext)
   const published = Boolean(row.head_version)
   return (
     <div className="tw:flex tw:flex-col tw:gap-6">
@@ -415,15 +420,15 @@ export function DesignSystemDetails({
         <dd className="tw:font-mono" style={{ color: T.text, margin: 0 }}>
           {row.slug}
         </dd>
-        {ownerOf(row) && (
+        {ownerOf(row, lookNext) && (
           <>
             <dt style={{ color: T.textMuted }}>Owner</dt>
             <dd
               className="tw:truncate"
               style={{ color: T.text, margin: 0 }}
-              title={row.owner_email ?? undefined}
+              title={lookNext ? (row.owner_email ?? undefined) : undefined}
             >
-              {ownerOf(row)}
+              {ownerOf(row, lookNext)}
             </dd>
           </>
         )}

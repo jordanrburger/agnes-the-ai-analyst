@@ -1,4 +1,5 @@
-import { keepAcronyms, type BriefItem } from '../../patterns'
+import { keepAcronyms } from '../../patterns'
+import type { BriefItem } from '../../patterns/BriefCard'
 import type { ScheduleRow } from '../agent-schedules/types'
 import type { HomePin, InboxItem } from './api'
 import { biggestMove } from './dayLine'

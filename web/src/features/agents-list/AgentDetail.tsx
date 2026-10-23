@@ -26,6 +26,7 @@ import {
   type ResourceKind,
 } from '../../patterns/ResourceChip'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
+import { useLookNext } from '../../patterns/look'
 import { useAvatarLife } from '../../patterns/motion'
 import { SHARING_LABEL, SHARING_PENDING } from '../../patterns/sharing'
 import { runStatus, STATUS_WORDS } from '../../patterns/statusWords'
@@ -337,6 +338,7 @@ export function AgentDetail({
     setDrawer({ mode: 'run', run, siblings, total })
   const status = agentStatus(agent)
   const life = useAvatarLife({ running: agent.running, outcome: runOutcome(agent) })
+  const lookNext = useLookNext()
   const name = agentDisplayName(agent, brand)
   const slug = agent.slug ?? ''
   const paused = status.key === 'paused'
@@ -1152,12 +1154,27 @@ export function AgentDetail({
         <div className="agent-detail__col">
           <ActorHeader
             face={
-              <span ref={life.ref} className={life.className}>
+              lookNext ? (
+                <span ref={life.ref} className={life.className}>
+                  <AgentAvatar
+                    seed={agent.id}
+                    kind={agent.is_default ? 'default' : paused ? 'gone' : 'named'}
+                    size={56}
+                    state={faceState(status)}
+                    awake
+                    track
+                    glow={live}
+                    flat={!live}
+                    outline={draft && !paused}
+                    look={agent.avatar}
+                  />
+                </span>
+              ) : (
                 <AgentAvatar
                   seed={agent.id}
                   kind={agent.is_default ? 'default' : paused ? 'gone' : 'named'}
                   size={56}
-                  state={faceState(status)}
+                  state={status.avatar}
                   awake
                   track
                   glow={live}
@@ -1165,7 +1182,7 @@ export function AgentDetail({
                   outline={draft && !paused}
                   look={agent.avatar}
                 />
-              </span>
+              )
             }
             glow={live}
             name={name}

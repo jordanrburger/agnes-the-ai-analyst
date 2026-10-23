@@ -143,7 +143,14 @@ export function InboxPane({
             Back
           </Button>
         )}
-        {item && <InboxMark kind={item.kind} targetType={item.target_type} size={20} />}
+        {item && (
+          <InboxMark
+            kind={item.kind}
+            targetType={item.target_type}
+            size={20}
+            classic={{ size: 20, glyph: 12, radius: 6 }}
+          />
+        )}
         {item && (
           <span
             title={displayTitle(item)}

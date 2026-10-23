@@ -1,4 +1,4 @@
-import type { AskSuggestion } from '../../patterns'
+import type { AskSuggestion } from '../../patterns/AskBar'
 import type { AgentResult, HomePin, Suggestion } from './api'
 import {
   dayOrder,

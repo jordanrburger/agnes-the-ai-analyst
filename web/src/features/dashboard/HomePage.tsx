@@ -2,21 +2,19 @@ import { Button, ButtonInline } from '@keboola/design'
 import { Bot, ChartLine, MessageCircle } from '@keboola/design/icons'
 import { useState, type ReactNode } from 'react'
 import { useQuery, type UseQueryResult } from '@tanstack/react-query'
+import { AppLink, ListRow, Timestamp } from '../../patterns'
+import { BriefCard } from '../../patterns/BriefCard'
+import { CtaTile } from '../../patterns/ConnectTile'
+import { FactLine } from '../../patterns/FactLine'
+import { LandingArrange } from '../../patterns/LandingArrange'
 import {
-  AppLink,
-  BriefCard,
-  CtaTile,
-  FactLine,
-  LandingArrange,
   LandingArtifacts,
   LandingCard,
   LandingEmpty,
   LandingSection,
-  ListRow,
-  SectionFailed,
-  StartHere,
-  Timestamp,
-} from '../../patterns'
+} from '../../patterns/LandingPage'
+import { SectionFailed } from '../../patterns/SectionEmpty'
+import { StartHere } from '../../patterns/StartHere'
 import { PINS_KEY, type HomeFeatures, type HomeSummary, type homeDashboardApi } from './api'
 import { authorizeHref } from '../my-connections/ConnectionCard'
 import type { ConnectionSource } from '../my-connections/api'

@@ -6327,7 +6327,7 @@ function _showsInRail(s) {
 }
 
 async function loadSidebar() {
-  const pending = api("/api/chat/sessions?collapse=1");
+  const pending = api(_lookNext() ? "/api/chat/sessions?collapse=1" : "/api/chat/sessions");
   const seen = { at: 0, promise: pending };
   window.agnesSessionsSeen = seen;
   let list;
@@ -8898,6 +8898,7 @@ const _RC_HIGHLIGHT_MS = 2000;
 const _RC_PENDING_GIVE_UP_MS = 20000;
 const _RC_STUCK_AFTER_MS = 60 * 60 * 1000;
 const _RC_LAND_HOLD_MS = 5000;
+const _rcNext = () => !!document.body && document.body.dataset.agentsInboxNext === "1";
 
 function _rcMomentOf(item) {
   const t = Date.parse(item.moment || item.finished_at || item.started_at || "");
@@ -9239,6 +9240,13 @@ function _createRunCards({ api: runApi, getHost, getSlot, getComposer, giveUpScr
     if (!historyReady(detail) || state.loadedFor !== keyOf(detail)) return;
     state.landedFor = keyOf(detail);
     const host = getHost();
+    if (!_rcNext()) {
+      const asks = host
+        ? [...host.children].filter((n) => n.dataset && (n.dataset.runCard === "failed" || n.dataset.runCard === "question" || n.dataset.runStuck === "1"))
+        : [];
+      landOn(asks.length ? asks[asks.length - 1] : null);
+      return;
+    }
     const cards = host ? [...host.children].filter((n) => n.dataset && n.dataset.runCard) : [];
     const latest = cards[cards.length - 1];
     const ask = latest && (latest.dataset.runCard === "failed" || latest.dataset.runCard === "question" || latest.dataset.runStuck === "1");
@@ -9315,7 +9323,7 @@ function _createRunCards({ api: runApi, getHost, getSlot, getComposer, giveUpScr
     watchHost();
     if (same) {
       const host = getHost();
-      if (host && state.nodes.size && ![...state.nodes.values()].some((n) => n.parentNode === host)) {
+      if (_rcNext() && host && state.nodes.size && ![...state.nodes.values()].some((n) => n.parentNode === host)) {
         state.landedFor = null;
         place();
         land();
@@ -9489,7 +9497,9 @@ function _landOnRunCard(card) {
   }
   const settle = () => {
     const floor = el.scrollHeight - el.clientHeight;
-    if (card.getBoundingClientRect().top - (floor - el.scrollTop) >= _clearBand(el).top) {
+    if (!_rcNext()) {
+      _scrollIntoClearBand(el, card);
+    } else if (card.getBoundingClientRect().top - (floor - el.scrollTop) >= _clearBand(el).top) {
       resumeFollowingStream();
       el.scrollTop = floor;
     } else {
@@ -14348,7 +14358,7 @@ function showThinkingPlaceholder() {
   thinkingEl.classList.add("is-thinking");
   const body = thinkingEl.querySelector(".msg-body");
   body.innerHTML =
-    '<span class="msg-thinking-orb" data-thinking-orb="thinking" aria-hidden="true"></span>' +
+    (_lookNext() ? '<span class="msg-thinking-orb" data-thinking-orb="thinking" aria-hidden="true"></span>' : "") +
     '<span class="msg-thinking-dot"></span>' +
     '<span class="msg-thinking-dot"></span>' +
     '<span class="msg-thinking-dot"></span>' +
@@ -19160,7 +19170,7 @@ function _originalTextDisclosure(content) {
   const details = document.createElement("details");
   details.className = "msg-artifact-original";
   const summary = document.createElement("summary");
-  summary.textContent = "Show the message as sent";
+  summary.textContent = _lookNext() ? "Show the message as sent" : "Show original text";
   details.appendChild(summary);
   const pre = document.createElement("pre");
   pre.className = "msg-artifact-original__text";
@@ -19208,7 +19218,7 @@ function _uploadChipsNode(files, createdAt) {
     chip.className = "msg-artifact-chip msg-upload-chip";
     chip.appendChild(iconEl("file-text", "msg-artifact-chip-icon"));
     const label = document.createElement("span");
-    label.textContent = ChatAttachments.readableUploadName(file.name, createdAt);
+    label.textContent = _lookNext() ? ChatAttachments.readableUploadName(file.name, createdAt) : file.name;
     if (label.textContent !== file.name) label.title = file.name;
     chip.appendChild(label);
     chips.appendChild(chip);
@@ -20556,7 +20566,7 @@ const ChatAttachments = (() => {
     const label = document.createElement("span");
     label.className = "cloud-chat-attachment-name";
     // textContent: the name is user-supplied and reaches the DOM as text only.
-    label.textContent = readableUploadName(item.uploadName);
+    label.textContent = _lookNext() ? readableUploadName(item.uploadName) : item.uploadName;
     label.setAttribute("data-tip", item.error || item.uploadName);
     if (item.status === "error" && _lookNext()) {
       const text = document.createElement("span");

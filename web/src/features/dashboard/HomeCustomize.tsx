@@ -14,7 +14,8 @@ import {
   SlidersHorizontal,
 } from '@keboola/design/icons'
 import type { ReactNode } from 'react'
-import { LandingArrangeBar, LandingArrangeMenu, LandingToggles } from '../../patterns'
+import { LandingArrangeBar, LandingArrangeMenu } from '../../patterns/LandingArrange'
+import { LandingToggles } from '../../patterns/LandingPage'
 import { usePointerOpen } from '../../patterns/triggerFocus'
 import type { ConnectionSource } from '../my-connections/api'
 import { ALL_FEATURES, type HomeFeatures } from './api'

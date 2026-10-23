@@ -374,6 +374,20 @@ def test_detail_page_marks_a_model_written_summary(web_client, owner_headers, fa
 # ---------------------------------------------------------------------------
 
 
+def test_detail_hero_and_my_watches_keep_the_classic_page_outside_the_new_look(
+    web_client, owner_headers, fake_service, monkeypatch
+):
+    pub = _make_pub(fake_service, "Look doc")
+    for look in (False, True):
+        monkeypatch.setattr("app.web.router.look_next", lambda request, look=look: look)
+        detail = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+        watches = web_client.get("/me/artifact-watches", headers=owner_headers).text
+        assert ('data-resource="page"' in detail) is look
+        assert ('data-resource="file"' in detail) is not look
+        assert ("Back to Settings" in watches) is not look
+        assert ('class="aw-card"' in watches) is look
+
+
 def test_my_watches_page_redirects_home_while_artifacts_are_off(web_client, viewer_headers, fake_config):
     fake_config["enabled"] = False
     r = web_client.get("/me/artifact-watches", headers=viewer_headers, follow_redirects=False)

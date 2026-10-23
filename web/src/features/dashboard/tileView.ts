@@ -1,5 +1,5 @@
 import type { components } from '../../api/schema'
-import type { MetricChange, MetricTileState } from '../../patterns'
+import type { MetricChange, MetricTileState } from '../../patterns/MetricTile'
 
 export type QueryResult = components['schemas']['ArtifactQueryResult']
 

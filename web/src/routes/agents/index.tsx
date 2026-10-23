@@ -36,6 +36,7 @@ import { ConversationPane } from '../../features/agents-list/ConversationPane'
 import { canChangeLook, useAgentLook } from '../../features/agents-list/AgentLookDialog'
 import { UnavailableAgentPane } from '../../features/agents-list/UnavailableAgentPane'
 import { usePaintGate } from '../../features/agents-list/usePaintGate'
+import { useRailHold } from '../../features/agents-list/useRailHold'
 import { useRailOpensHere } from '../../features/agents-list/useRailOpensHere'
 import { useRailAgentCount } from '../../features/agents-list/useRailAgentCount'
 import { AgentPanel } from '../../features/agent-conversation/AgentPanel'
@@ -687,6 +688,7 @@ function AgentsRoute() {
     setDetail({ agentId: openAgent.id, runId })
     agentPanel.set(true)
   }
+  useRailHold(openAgent !== null && !nextLook)
   useRailAgentCount(agents ? agents.length : null)
 
   const [topicsOn] = useState(() => document.getElementById('rail-agents')?.dataset.topics === '1')

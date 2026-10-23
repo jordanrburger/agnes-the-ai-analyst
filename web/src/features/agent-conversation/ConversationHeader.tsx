@@ -6,6 +6,7 @@ import { OverflowMenu, StatusMark, useNarrow, type OverflowMenuItem } from '../.
 import { toast } from '../../patterns/toast'
 import { ApiError } from '../../api/errors'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
+import { useLookNext } from '../../patterns/look'
 import { useAvatarLife } from '../../patterns/motion'
 import {
   agentDisplayName,
@@ -291,6 +292,7 @@ export function ConversationHeader({
   const recipient = isRecipient(agent)
   const owner = !recipient && agent.mine && agent.ownership.kind === 'mine'
   const phone = useNarrow()
+  const lookNext = useLookNext()
   const message = useNewestMessage()
   const life = useAvatarLife({
     running: agent.running,
@@ -398,17 +400,29 @@ export function ConversationHeader({
   ) : null
   return (
     <div className="agent-conv-header" data-tone={agentStatus(agent).tone}>
-      <span ref={life.ref} className={life.className}>
+      {lookNext ? (
+        <span ref={life.ref} className={life.className}>
+          <AgentAvatar
+            seed={agent.id}
+            kind={agent.is_default ? 'default' : 'named'}
+            size={40}
+            state={faceState(agentStatus(agent))}
+            flat={isUnpublished(agent)}
+            outline={isUnpublished(agent)}
+            look={agent.avatar}
+          />
+        </span>
+      ) : (
         <AgentAvatar
           seed={agent.id}
           kind={agent.is_default ? 'default' : 'named'}
-          size={40}
-          state={faceState(agentStatus(agent))}
+          size={32}
+          state={agentStatus(agent).avatar}
           flat={isUnpublished(agent)}
           outline={isUnpublished(agent)}
           look={agent.avatar}
         />
-      </span>
+      )}
       <div className="agent-conv-header__who">
         <h2 className="agent-conv-header__name">{name}</h2>
         {showSwitcher ? (

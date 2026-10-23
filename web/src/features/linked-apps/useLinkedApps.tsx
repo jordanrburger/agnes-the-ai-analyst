@@ -5,6 +5,7 @@ import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
 import { Note, StateView, builderErrorText, type BuilderShellContent } from '../../patterns'
 import { BuilderSection } from '../../patterns/BuilderShell'
+import { usePluginsDestination } from '../library-classic/switch'
 import { linkedAppsApi } from './api'
 import { AppsSection } from './AppsSection'
 import { GroupPicker } from './GroupPicker'
@@ -45,6 +46,7 @@ export function useLinkedApps(api: ApiClient, initialSource?: string) {
   })
   const groups = useQuery({ queryKey: ['linked-apps', 'groups'], queryFn: () => client.groups() })
 
+  const appsPage = usePluginsDestination()
   const [serverId, setServerId] = useState<string | null>(initialSource ?? null)
   const [seenSource, setSeenSource] = useState(initialSource)
   const [fetch, setFetch] = useState<FetchState>({ kind: 'idle' })
@@ -165,7 +167,7 @@ export function useLinkedApps(api: ApiClient, initialSource?: string) {
       setPublishing(false)
       return
     }
-    window.location.assign('/apps')
+    window.location.assign(appsPage ? '/apps' : '/library?section=data_app')
   }
 
   const reason = blockedReason(serverId, busy, fetch, onApps.length, pickedGroups.length)
@@ -222,6 +224,7 @@ export function useLinkedApps(api: ApiClient, initialSource?: string) {
         mapError={mapError}
         onSaveMap={() => void saveMap()}
         disabled={publishing}
+        appsPage={appsPage}
       />
       <BuilderSection
         number={3}
@@ -232,7 +235,11 @@ export function useLinkedApps(api: ApiClient, initialSource?: string) {
             : 'nobody'
         }
       >
-        <p className="tw:m-0">Everyone in a granted group sees these apps on their Apps page.</p>
+        <p className="tw:m-0">
+          {appsPage
+            ? 'Everyone in a granted group sees these apps on their Apps page.'
+            : 'Everyone in a granted group sees these apps in their Library.'}
+        </p>
         {groupsBody()}
       </BuilderSection>
       {publishError && <Note tone="warn">{publishError}</Note>}
@@ -244,7 +251,7 @@ export function useLinkedApps(api: ApiClient, initialSource?: string) {
     configLabel: 'Configuration',
     configHint: 'which server, which apps, and who gets them',
     preview: {
-      label: 'On the Apps page',
+      label: appsPage ? 'On the Apps page' : 'In the Library',
       hint: 'what the groups you chose will see',
       children: (
         <Preview
@@ -253,6 +260,7 @@ export function useLinkedApps(api: ApiClient, initialSource?: string) {
           draining={draining}
           chosen={chosenApps}
           groups={pickedGroups}
+          appsPage={appsPage}
         />
       ),
     },
@@ -266,7 +274,7 @@ export function useLinkedApps(api: ApiClient, initialSource?: string) {
         disabled={reason !== null || publishing}
         onClick={() => void publish()}
       >
-        {publishing ? 'Publishing…' : 'Publish to Apps'}
+        {publishing ? 'Publishing…' : appsPage ? 'Publish to Apps' : 'Publish to the Library'}
       </Button>
     </span>
   )
