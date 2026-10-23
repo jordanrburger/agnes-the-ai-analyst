@@ -198,6 +198,8 @@ const MESSAGES: Record<string, Message> = {
     "This app runs with its owner's data access, so a collaborator could read and show anything the owner can reach. Retry and confirm when asked.",
   collaborator_cannot_change_data_identity:
     'Only the app owner or an admin can change whose data the app reads.',
+  collaborator_cannot_change_data_packages:
+    "Only the app owner or an admin can change the data packages an app that reads the owner's data is built on.",
   owner_cannot_collaborate: 'The owner already has full control of the app.',
   unknown_group: 'No group with that name exists.',
   group_not_allowed: 'That group is too broad to hold edit rights. Pick a specific group.',
