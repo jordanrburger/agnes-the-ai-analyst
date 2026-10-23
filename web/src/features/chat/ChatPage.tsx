@@ -1,14 +1,21 @@
-import { Button, ChatNotice } from '@keboola/design'
+import { Button, ChatNotice, useFileDropTarget } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import { StateView } from '../../patterns'
 import type { OverflowMenuItem } from '../../patterns/OverflowMenu'
 import { toast } from '../../patterns/toast'
+import { AgentPicker } from './AgentPicker'
 import { isAgentPaused, isArtifactBound, pausedLine, sharedAgentLine } from './agentIdentity'
 import type { SendFeedback } from './AnswerFooter'
-import { chatApi, errorStatus } from './api'
+import { agentStartMessage } from './errorCopy'
+import { acceptBody, type ComposerSeed } from './nextActions'
+import { useAgentPick, type AgentPick } from './useAgentPick'
+import { chatApi, errorCode, errorStatus } from './api'
+import { addSubject, runAddCommand } from './addCommand'
 import { Composer } from './Composer'
+import { EMPTY_TAKEN } from './attachments'
+import type { MediaUpload } from './mediaAccept'
 import { createJourneys } from './journeys'
 import { RenameTopicDialog } from './RenameTopicDialog'
 import { SessionFilesPanel } from './SessionFilesPanel'
@@ -18,7 +25,13 @@ import { copyTranscript } from './transcriptExport'
 import { lastUserText } from './transcriptReducer'
 import { Transcript } from './Transcript'
 import { useChatSession } from './useChatSession'
+import { useComposerAttachments, type ComposerAttachments } from './useComposerAttachments'
+import { useComposerContext } from './useComposerContext'
 import { useComposerDraft } from './useComposerDraft'
+import { stackApi } from './stackApi'
+import { useMemoryChoice, type MemoryChoice } from './useMemoryChoice'
+import { useSlashCommands } from './useSlashCommands'
+import { uploadsApi } from './uploadsApi'
 import { useComposerShortcuts } from './useComposerShortcuts'
 import { useIdlePrefetch } from './useIdlePrefetch'
 import { useViewportRest } from './useViewportRest'
@@ -37,6 +50,7 @@ export interface ChatPageProps {
   embeddedAgent: string | null
   journeyMetrics: boolean
   userMemory: UserMemory | undefined
+  mediaUpload: MediaUpload | undefined
   onCreated: (chatId: string) => void
   onNewChat: () => void
 }
@@ -51,6 +65,7 @@ export const ChatPage = ({
   embeddedAgent,
   journeyMetrics,
   userMemory,
+  mediaUpload,
   onCreated,
   onNewChat,
 }: ChatPageProps) => {
@@ -60,6 +75,15 @@ export const ChatPage = ({
   const draft = useComposerDraft(viewer.email ?? '', chatId)
   const viewport = useViewportRest()
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
+  const attachmentsRef = useRef<ComposerAttachments | null>(null)
+  const memoryRef = useRef<MemoryChoice | null>(null)
+  const agentPickRef = useRef<AgentPick | null>(null)
+  const composerContext = useComposerContext()
+  const agentPick = useAgentPick(chatId)
+  const seedRef = useRef<ComposerSeed | null>(null)
+  const contextRestore = useRef(composerContext.restore)
+  const contextDiscard = useRef(composerContext.discard)
+  const lockedRef = useRef(false)
   const [renaming, setRenaming] = useState(false)
   const [filesOpen, setFilesOpen] = useState(false)
   const opened = useRef<string | null>(chatId)
@@ -155,10 +179,50 @@ export const ChatPage = ({
     },
     onLeave: onNewChat,
     onRestoreDraft: draft.restore,
-    onResubmitted: (text) => {
+    onResubmitted: (text, taken, context) => {
       if (draft.value.trim() === text.trim()) draft.setValue('')
+      attachmentsRef.current?.discard(taken)
+      contextDiscard.current(context)
     },
     draftText: () => draft.value,
+    composerAttachments: () => attachmentsRef.current?.snapshot() ?? EMPTY_TAKEN,
+    onRestoreAttachments: (taken) => attachmentsRef.current?.restore(taken),
+    memoryOff: () => memoryRef.current?.wantsOff() ?? false,
+    pickedAgent: () => agentPickRef.current?.key ?? null,
+    onAgentRefused: () => agentPickRef.current?.refuse(),
+    onRestoreContext: (taken) => contextRestore.current(taken),
+  })
+
+  const attachments = useComposerAttachments({
+    api,
+    brand,
+    chatId,
+    recovered: draft.recovered,
+    ensureChat: session.ensureChat,
+    currentChatId: session.currentChatId,
+  })
+
+  useEffect(() => {
+    attachmentsRef.current = attachments
+    agentPickRef.current = agentPick
+    contextRestore.current = composerContext.restore
+    contextDiscard.current = composerContext.discard
+  })
+
+  const canArtifacts = useQuery({
+    queryKey: ['chat', 'artifacts-enabled'],
+    queryFn: () => uploadsApi(api).probeArtifacts(),
+    staleTime: Infinity,
+    retry: false,
+    meta: { errorShownInline: true },
+  })
+
+  const drop = useFileDropTarget({
+    noClick: true,
+    noKeyboard: true,
+    onFilesChange: (files) => {
+      if (!lockedRef.current) attachments.addFiles(files)
+    },
   })
 
   useEffect(() => {
@@ -180,8 +244,23 @@ export const ChatPage = ({
   const title = session.state.title ?? topic.data?.title ?? row?.title ?? 'Untitled chat'
   const topicClosed = isTopic && !!topic.data?.closed_at
   const history = useMemo(() => lastUserText(session.state), [session.state])
+  const hasTurns = session.state.items.some((item) => item.kind === 'message')
+  const memory = useMemoryChoice({
+    on: userMemory?.on === true,
+    chatId,
+    row,
+    hasTurns,
+    agentPicked: embeddedAgent !== null || agentPick.key !== null,
+  })
+  const slash = useSlashCommands(client, draft.value)
+  const stack = useMemo(() => stackApi(api), [api])
+
+  useEffect(() => {
+    memoryRef.current = memory
+  })
   const busy = chatId !== null && BUSY_PHASES.has(session.phase)
   const readOnly = session.state.readOnly || topicClosed
+  lockedRef.current = readOnly || paused
 
   useIdlePrefetch({
     client,
@@ -215,6 +294,27 @@ export const ChatPage = ({
       )
       return false
     }
+  }
+
+  const setDraft = (value: string) => {
+    if (!value.trim()) seedRef.current = null
+    draft.setValue(value)
+  }
+
+  const suggest = {
+    disabled: readOnly || paused,
+    onPick: (text: string, turnId: string | null) => {
+      seedRef.current = { text, turnId }
+      draft.setValue(text)
+      textareaRef.current?.focus()
+    },
+  }
+
+  const recordAccept = (sent: string) => {
+    const seed = seedRef.current
+    seedRef.current = null
+    const body = seed && chatId ? acceptBody(seed, sent) : null
+    if (body && chatId) client.acceptNextAction(chatId, body).catch(() => undefined)
   }
 
   const lastQuestion = history[history.length - 1]
@@ -251,7 +351,14 @@ export const ChatPage = ({
                 onSelect: () => {
                   client.create(agentId).then(
                     (created) => onCreated(created.id),
-                    () => toast.error('Could not start a chat with that agent.'),
+                    (error: unknown) =>
+                      toast.error(
+                        agentStartMessage(
+                          brand,
+                          errorCode(error),
+                          error instanceof Error ? error.message : '',
+                        ),
+                      ),
                   )
                 },
               },
@@ -267,7 +374,7 @@ export const ChatPage = ({
 
   return (
     <div
-      ref={viewport.ref}
+      {...drop.getRootProps({ ref: viewport.ref })}
       style={{ height: viewport.height }}
       className="tw:flex tw:min-h-0 tw:flex-col tw:overflow-hidden"
     >
@@ -282,6 +389,7 @@ export const ChatPage = ({
                 agent={agent}
                 artifactBound={isArtifactBound(row)}
                 shared={sharedAgentLine(pickerAgent)}
+                memoryOff={memory.headerOff}
                 menu={menu}
               />
             </div>
@@ -333,14 +441,14 @@ export const ChatPage = ({
             hasOlder={session.hasOlder}
             onOlder={session.loadOlder}
             onRetry={(clientMsgId) => {
-              const text = session.resend(clientMsgId)
-              if (text && draft.value.trim() === text.trim()) draft.setValue('')
+              session.resend(clientMsgId)
             }}
             onDiscard={session.discard}
             onContinue={readOnly ? null : () => session.send('continue')}
             onFeedback={feedback}
             onAskAgain={askAgain}
             notes={{ client, chatId, agentId: agentId ?? null }}
+            suggest={suggest}
             decisionHandlers={{
               brand,
               client,
@@ -350,26 +458,51 @@ export const ChatPage = ({
               onDismiss: session.dismissQuestion,
             }}
           />
-          {!chatId && userMemory?.on && userMemory.agent_id && userMemory.auto_noted.length > 0 && (
-            <div className="tw:mx-auto tw:w-full tw:max-w-4xl tw:px-4 tw:pb-2">
-              <AutoNoted
-                notes={userMemory.auto_noted}
-                agentId={userMemory.agent_id}
-                client={client}
-              />
-            </div>
-          )}
+          {!chatId &&
+            !memory.off &&
+            userMemory?.on &&
+            userMemory.agent_id &&
+            userMemory.auto_noted.length > 0 && (
+              <div className="tw:mx-auto tw:w-full tw:max-w-4xl tw:px-4 tw:pb-2">
+                <AutoNoted
+                  notes={userMemory.auto_noted}
+                  agentId={userMemory.agent_id}
+                  client={client}
+                />
+              </div>
+            )}
           {session.line && (
             <div className="tw:mx-auto tw:w-full tw:max-w-4xl tw:px-4 tw:pb-2">
               <ChatNotice tone={session.line.tone}>{session.line.text}</ChatNotice>
             </div>
           )}
+          {!chatId && (
+            <AgentPicker
+              agents={agents.data ?? []}
+              sessions={sessions.data ?? []}
+              brand={brand}
+              selectedId={agentPick.id}
+              refused={agentPick.refused}
+              onPick={(choice) => agentPick.pick(choice.id, choice.key)}
+            />
+          )}
           <Composer
             value={draft.value}
-            onValueChange={draft.setValue}
+            onValueChange={setDraft}
             onSend={(text) => {
               flushDeletes(false)
-              session.send(text)
+              const sendToAgent = () => {
+                recordAccept(text)
+                session.send(text, attachments.take(), composerContext.take(text.trim() !== ''))
+              }
+              if (attachments.count > 0 || !addSubject(text)) {
+                sendToAgent()
+                return
+              }
+              void runAddCommand(stack, text).then(
+                (reply) => (reply ? session.localExchange(text, reply) : sendToAgent()),
+                sendToAgent,
+              )
             }}
             onStop={session.stop}
             onFocus={session.prewarm}
@@ -381,6 +514,18 @@ export const ChatPage = ({
             paused={paused}
             waitingOn={waitingOn(session.state)}
             history={history}
+            api={api}
+            brand={brand}
+            chatId={chatId}
+            sessions={sessions.data ?? []}
+            attachments={attachments}
+            context={composerContext}
+            memory={memory}
+            memoryNotes={userMemory?.notes ?? 0}
+            slash={slash}
+            mediaUpload={mediaUpload}
+            canArtifacts={canArtifacts.data === true}
+            dragActive={drop.isDragActive}
           />
           {chatId && (
             <SessionFilesPanel
