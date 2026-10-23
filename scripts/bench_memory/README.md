@@ -37,7 +37,7 @@ Judges:
 | `publication` | all 10 | `_s`, all 500 | none | public numbers |
 | `smoke` | — | oracle variant, 1 per type (6 questions) | 1 per question | checking a stack or harness change in about 15 minutes, a few dollars |
 | `regression-locomo` | `conv-26` only, the LoCoMo half of `regression` | — | none | the B2 bar (#4846): `--arms a1,b1i,b2` |
-| `dev` | the first 6 sessions of `conv-26`, 21 questions (up to 6 per category 1–4) | oracle variant, 10 answerable questions covering all six types | none | everyday development of memory code: under $10 a run, about 15–20 minutes |
+| `dev` | the first 6 sessions of `conv-26`, 21 questions (up to 6 per category 1–4) | oracle variant, 10 answerable questions covering all six types | all 31, asked only when `--arms` names `b1e2e` | everyday development of memory code: under $10 a run, about 15–20 minutes |
 
 ## The dev tier
 
