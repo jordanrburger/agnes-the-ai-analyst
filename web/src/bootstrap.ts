@@ -51,6 +51,7 @@ export const BootstrapSchema = z.object({
       host: z.string().nullable(),
       origin: z.string().nullable().optional(),
       apps: z.boolean().optional(),
+      metric_governance: z.boolean().optional(),
     })
     .optional(),
   password: z.object({ has_password: z.boolean() }).optional(),

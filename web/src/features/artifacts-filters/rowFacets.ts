@@ -2,7 +2,16 @@ import type { Facet, FacetMatch } from '../../patterns/facets'
 import type { ArtifactRowData } from './types'
 import { APP_STATES, HOSTING, KINDS, appStateWord, hostingOf, kindOf } from './appRows'
 import { accessShort, ownerName } from './columns'
-import { DRAFT, FINAL, LIVE_DATA, STATIC_DATA, YOU, type FacetKey, type Place } from './state'
+import {
+  DRAFT,
+  FINAL,
+  LIVE_DATA,
+  REPORT,
+  STATIC_DATA,
+  YOU,
+  type FacetKey,
+  type Place,
+} from './state'
 
 const DAY_MS = 86_400_000
 
@@ -33,6 +42,7 @@ export type RowFacet = Facet<ArtifactRowData> & { key: FacetKey }
 export const PAGE_ONLY_FACETS: ReadonlySet<FacetKey> = new Set([
   'tags',
   'data',
+  'content',
   'topic',
   'comments',
 ])
@@ -102,6 +112,13 @@ export function rowFacets(
         row.app ? [] : [row.data_mode && row.data_mode !== 'none' ? LIVE_DATA : STATIC_DATA],
       order: [LIVE_DATA, STATIC_DATA],
       options: [LIVE_DATA, STATIC_DATA],
+    },
+    {
+      key: 'content',
+      label: 'Content',
+      values: (row) => (!row.app && (row.verifiable_numbers ?? 0) > 0 ? [REPORT] : []),
+      order: [REPORT],
+      options: [REPORT],
     },
     {
       key: 'owner',

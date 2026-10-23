@@ -76,7 +76,7 @@ from app.artifacts import access as pub_access
 from app.artifacts import links_view
 from app.artifacts.access import human_id, require_agent_read_level, require_artifact_level
 from app.auth.dependencies import get_current_user
-from app.instance_config import artifacts_config
+from app.instance_config import artifacts_config, get_metric_governance_enabled
 from src.artifacts import covers
 from src.artifacts.errors import ArtifactError
 from src.artifacts.links import enqueue_index, snippet_html
@@ -535,6 +535,7 @@ def list_artifacts(
     agent: str | None = Query(default=None, max_length=200),
     id: str | None = Query(default=None, max_length=200),
     made_by_agents: bool = False,
+    report: bool = False,
     watching: bool = False,
     has_live_data: bool | None = None,
     include_trashed: bool = True,
@@ -566,7 +567,11 @@ def list_artifacts(
     ``created_by_agent_name``. ``keyword`` matches the normalized topic;
     ``agent`` is an exact creating-agent id, ``made_by_agents`` keeps the
     caller's own artifacts made by an agent, ``watching`` the ones the
-    caller watches. ``id`` is an exact artifact id, still subject to the
+    caller watches. ``report=true`` keeps only reports: artifacts whose
+    current version holds at least one query bound to an approved metric or
+    a certified query; each row's ``verifiable_numbers`` counts those bound
+    queries (0 when the metric governance switch is off, in which case
+    ``report`` is ignored). ``id`` is an exact artifact id, still subject to the
     caller's visibility. A restricted principal gets ``400 person_only_filter``
     for ``tag``, ``watching`` and ``made_by_agents``.
     """
@@ -577,8 +582,10 @@ def list_artifacts(
     if searching and svc.repo.has_stale_index():
         enqueue_index()
     filters = _list_filters(user, view=view, tag=tag, keyword=keyword, watching=watching, made_by_agents=made_by_agents)
+    governed = get_metric_governance_enabled()
     rows, total = svc.repo.list_view(
         uid,
+        report=report and governed,
         q=q,
         status=status,
         include_trashed=include_trashed,
@@ -601,6 +608,7 @@ def list_artifacts(
         if not public_links and row.get("access_label") == "public" and signed_in_label:
             row["access_label"] = signed_in_label
         row.update(covers.cover_fields(row))
+        row["verifiable_numbers"] = int(row.get("verifiable_numbers") or 0) if governed else 0
         row["head_topics"] = row_topics(row.get("head_keywords"))
         row["all_topics"] = row_topics(row.get("head_keywords"), limit=None)
         row["search_snippet"] = snippet_html(row.get("search_snippet"))
@@ -639,6 +647,7 @@ def list_facets(
     owner: str | None = Query(default=None, max_length=200),
     agent: str | None = Query(default=None, max_length=200),
     made_by_agents: bool = False,
+    report: bool = False,
     watching: bool = False,
     has_live_data: bool | None = None,
     include_trashed: bool = True,
@@ -652,12 +661,14 @@ def list_facets(
     ``status`` counts ignore ``status`` and ``include_trashed`` so every state
     shows at once. Topics are the head version's keywords, normalized, top 20,
     counted per distinct artifact. ``my_labels`` is the caller's private labels
-    and is ``null`` for an agent or shared-session credential.
+    and is ``null`` for an agent or shared-session credential. ``report`` keeps
+    only reports, as on the list.
     """
     uid = human_id(user)
     filters = _list_filters(user, view=view, tag=tag, keyword=keyword, watching=watching, made_by_agents=made_by_agents)
     return svc.repo.list_view_facets(
         uid,
+        report=report and get_metric_governance_enabled(),
         q=q,
         status=status,
         include_trashed=include_trashed,
@@ -1841,7 +1852,12 @@ def create_filtered_run(
     responses={202: {"model": ArtifactFilteredRun, "description": "The run is still in flight."}},
 )
 def get_filtered_run(
-    artifact_id: str, name: str, run_key: str, request: Request, response: Response, ctx: Any = Depends(_require_agent_read)
+    artifact_id: str,
+    name: str,
+    run_key: str,
+    request: Request,
+    response: Response,
+    ctx: Any = Depends(_require_agent_read),
 ) -> dict:
     """One filtered run's state: `202` while it runs, `200` with rows and the
     verification projection when ready (or failed, with `error`). Only the

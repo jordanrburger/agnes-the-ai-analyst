@@ -13356,7 +13356,11 @@ export interface paths {
          *     ``created_by_agent_name``. ``keyword`` matches the normalized topic;
          *     ``agent`` is an exact creating-agent id, ``made_by_agents`` keeps the
          *     caller's own artifacts made by an agent, ``watching`` the ones the
-         *     caller watches. ``id`` is an exact artifact id, still subject to the
+         *     caller watches. ``report=true`` keeps only reports: artifacts whose
+         *     current version holds at least one query bound to an approved metric or
+         *     a certified query; each row's ``verifiable_numbers`` counts those bound
+         *     queries (0 when the metric governance switch is off, in which case
+         *     ``report`` is ignored). ``id`` is an exact artifact id, still subject to the
          *     caller's visibility. A restricted principal gets ``400 person_only_filter``
          *     for ``tag``, ``watching`` and ``made_by_agents``.
          */
@@ -13489,7 +13493,8 @@ export interface paths {
          *     ``status`` counts ignore ``status`` and ``include_trashed`` so every state
          *     shows at once. Topics are the head version's keywords, normalized, top 20,
          *     counted per distinct artifact. ``my_labels`` is the caller's private labels
-         *     and is ``null`` for an agent or shared-session credential.
+         *     and is ``null`` for an agent or shared-session credential. ``report`` keeps
+         *     only reports, as on the list.
          */
         get: operations["list_facets_api_artifacts_facets_get"];
         put?: never;
@@ -37585,6 +37590,12 @@ export interface components {
             updated_at?: string | null;
             /** Url */
             url?: string | null;
+            /**
+             * Verifiable Numbers
+             * @description How many queries of the current version are bound to an approved metric or a certified query. A count of bound queries, not of metrics or numbers; it does not say the numbers are currently verified. An artifact with at least one is a report. Always 0 while metric governance is off.
+             * @default 0
+             */
+            verifiable_numbers: number;
             /** Versions Url */
             versions_url?: string | null;
             /** Via Group Ids */
@@ -93843,6 +93854,7 @@ export interface operations {
                 agent?: string | null;
                 id?: string | null;
                 made_by_agents?: boolean;
+                report?: boolean;
                 watching?: boolean;
                 has_live_data?: boolean | null;
                 include_trashed?: boolean;
@@ -94197,6 +94209,7 @@ export interface operations {
                 owner?: string | null;
                 agent?: string | null;
                 made_by_agents?: boolean;
+                report?: boolean;
                 watching?: boolean;
                 has_live_data?: boolean | null;
                 include_trashed?: boolean;

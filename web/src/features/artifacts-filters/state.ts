@@ -30,6 +30,7 @@ export const FACET_KEYS = [
   'tags',
   'state',
   'data',
+  'content',
   'owner',
   'agent',
   'topic',
@@ -87,6 +88,7 @@ export const ROW_LIMIT = 200
 export const YOU = 'You'
 export const LIVE_DATA = 'Live data'
 export const STATIC_DATA = 'Static'
+export const REPORT = 'Report'
 export const DRAFT = 'Draft'
 export const FINAL = 'Final'
 
@@ -290,6 +292,7 @@ export function listQuery(search: FiltersSearch): ListQuery {
   if (search.watching) query.watching = true
   const tags = tagsOf(search)
   if (tags.length > 0 && search.tagmatch !== 'any') query.tag = tags[0]
+  if (splitValues(search.content).includes(REPORT)) query.report = true
   const topics = splitValues(search.topic)
   if (topics.length === 1 || (topics.length > 1 && search.topicmatch === 'all'))
     query.keyword = topics[0]

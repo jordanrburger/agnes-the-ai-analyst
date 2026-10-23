@@ -257,13 +257,14 @@ export interface ArtifactSettings {
   host: string | null
   origin?: string | null
   apps?: boolean
+  metric_governance?: boolean
 }
 
 const SEEN_OWNERS = new Map<string, Set<string>>()
 
 export function ArtifactsFiltersPage({
   client,
-  search,
+  search: routedSearch,
   currentUserId: me,
   isAdmin,
   instanceName,
@@ -272,6 +273,12 @@ export function ArtifactsFiltersPage({
   canChat = false,
   onSearch,
 }: ArtifactsFiltersPageProps) {
+  const reportsOn = instanceSettings?.metric_governance === true
+  const search = useMemo<FiltersSearch>(
+    () =>
+      reportsOn || !routedSearch.content ? routedSearch : { ...routedSearch, content: undefined },
+    [reportsOn, routedSearch],
+  )
   const api = useMemo(() => artifactsFiltersApi(client), [client])
   const watchApi = useMemo(() => watchChannelApi(client), [client])
   const queryClient = useQueryClient()
@@ -549,6 +556,7 @@ export function ArtifactsFiltersPage({
   ).filter(
     (f) =>
       !(appsOff && f.key === 'kind') &&
+      !(f.key === 'content' && !reportsOn) &&
       !(APP_ONLY_FACETS.has(f.key) && (appsOff || (appRows.length === 0 && !search[f.key]))),
   )
   const selection = appsOff ? withoutAppFacets(selectionOf(search)) : selectionOf(search)
@@ -564,7 +572,7 @@ export function ArtifactsFiltersPage({
     vocabulary: {
       kinds: {
         page: PAGE,
-        report: PAGE,
+        ...(reportsOn ? {} : { report: PAGE }),
         deck: PAGE,
         document: PAGE,
         doc: PAGE,
@@ -615,7 +623,9 @@ export function ArtifactsFiltersPage({
   useReturnScroll(settled && !apps.isPending, !isLibrary)
 
   const serverNarrowed =
-    listQuery(search).tag !== undefined || listQuery(search).keyword !== undefined
+    listQuery(search).tag !== undefined ||
+    listQuery(search).keyword !== undefined ||
+    listQuery(search).report !== undefined
   const placeTotal =
     sharedPlace || serverNarrowed || list.isPlaceholderData || listTotal === undefined
       ? undefined

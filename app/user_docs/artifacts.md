@@ -717,7 +717,8 @@ document, the matching passage is shown under the title.
 
 **Filter** (or press F) works like the filter on the [Library](/library). It
 lists the things you can filter by: **Tags** (your own), **Status** (draft
-or final), **Data** (live or static), **Owner**, **Agent**, **Topic** (the
+or final), **Data** (live or static), **Content** (reports, when your
+instance has metric governance on), **Owner**, **Agent**, **Topic** (the
 topics {{ brand }} picks out of each artifact, shared by everyone, unlike your
 tags), **Access** (private, selected
 people, everyone or a public link), **Edited** (today, the last 7 days, the
@@ -807,6 +808,14 @@ and how long ago it was last edited; hover a date to see the exact time. Small
 marks appear only when they apply: **New** (shared with you and not opened
 yet), live data, the number of open comments, and for your own artifacts a
 password or a public link that expires soon.
+
+When your instance has metric governance on, a page whose current version has
+at least one query bound to an approved metric or a certified query is a
+**report**, and its row says "Report · 3 verifiable numbers". The count is the
+number of bound queries, so two on one metric count twice. It tells you the
+page can show verified numbers, not that they are verified right now: that is
+judged each time the page is opened. Pick **Content: Report** in the filter to
+see only reports; a page that only uses its own SQL is not one.
 
 The eye at the end of a row watches the artifact, your own included: you hear
 about new versions and comments on your default notification channel, which
@@ -1138,6 +1147,7 @@ agnes artifact create --markdown notes.md
 agnes artifact update <id> --html report.html --base-version 3 \
     --summary "Q3 revenue by region." --keywords revenue,q3
 agnes artifact list --status draft
+agnes artifact list --reports       # only pages with metric- or certified-query-bound numbers
 agnes artifact list --exclude-trashed --limit 24 --offset 24 --envelope --json   # one page with its total; plain --json prints only the rows
 agnes artifact read <id> --all --raw > report.md.tmp && mv report.md.tmp report.md   # the whole text, checked first
 agnes artifact share <id> --group <group-id> --level commenter
