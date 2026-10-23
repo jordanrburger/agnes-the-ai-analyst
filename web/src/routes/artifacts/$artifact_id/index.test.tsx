@@ -92,6 +92,11 @@ function mount(level: string, extra: Record<string, unknown> = {}) {
   )
 }
 
+async function openTab(user: ReturnType<typeof userEvent.setup>, name: string) {
+  await user.click(screen.getByRole('button', { name: 'Show panel' }))
+  await user.click(await screen.findByRole('radio', { name: new RegExp(`^${name}`) }))
+}
+
 describe('artifact viewer', () => {
   it('gives the owner Share and every link and lifecycle action in ⋯', async () => {
     const user = userEvent.setup()
@@ -122,7 +127,9 @@ describe('artifact viewer', () => {
     mount('read', hidden)
     await screen.findByRole('heading', { name: 'Q3 revenue review' })
     expect(screen.queryByRole('button', { name: /^Present/ })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Versions' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Show panel' }))
+    expect(await screen.findByRole('radio', { name: /^Comments/ })).toBeInTheDocument()
+    expect(screen.queryByRole('radio', { name: /^Versions/ })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'More actions' }))
     expect(await screen.findByRole('menuitem', { name: 'Watch…' })).toBeInTheDocument()
     expect(screen.queryByRole('menuitem', { name: 'Copy link' })).not.toBeInTheDocument()
@@ -130,7 +137,8 @@ describe('artifact viewer', () => {
     mount('manage', hidden)
     await screen.findByRole('heading', { name: 'Q3 revenue review' })
     expect(screen.getByRole('button', { name: /^Present/ })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Versions' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Show panel' }))
+    expect(await screen.findByRole('radio', { name: /^Versions/ })).toBeInTheDocument()
   })
 
   it('shows a trashed artifact with Restore and its preview hidden', async () => {
@@ -159,7 +167,7 @@ describe('artifact viewer', () => {
     )
     mount('owner')
     await screen.findByRole('heading', { name: 'Q3 revenue review' })
-    await user.click(screen.getByRole('button', { name: 'Versions' }))
+    await openTab(user, 'Versions')
     expect(await screen.findByText(/Added EMEA/)).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Actions for v1' }))
     await user.click(await screen.findByRole('menuitem', { name: 'Compare with current version' }))
@@ -196,16 +204,16 @@ describe('artifact viewer', () => {
     handlers.set('GET /api/artifacts/tags', () => json({ data: [] }))
     mount('owner', { head_summary: 'Q3 by region.', head_keywords: ['revenue'] })
     await screen.findByRole('heading', { name: 'Q3 revenue review' })
-    await user.click(screen.getByRole('button', { name: 'Decisions' }))
+    await openTab(user, 'Decisions')
     expect(await screen.findByText('Report EMEA at constant currency')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Record a decision' })).toBeInTheDocument()
-    await user.click(screen.getAllByRole('button', { name: 'Details' })[0]!)
+    await user.click(screen.getByRole('radio', { name: /^Details/ }))
     expect(await screen.findByText('Q3 by region.')).toBeInTheDocument()
     expect(screen.getByText('Your role')).toBeInTheDocument()
-    expect(screen.getByText(/^Nothing linked yet\./)).toBeInTheDocument()
+    expect(screen.getByText('Nothing linked to or from it yet.')).toBeInTheDocument()
   })
 
-  it('opens Settings from ⋯ with its sections and one Save', async () => {
+  it('opens Settings from ⋯ with its sections and no Save', async () => {
     const user = userEvent.setup()
     handlers.set(`GET /api/artifacts/${ID}/data-settings`, () =>
       json({
@@ -256,6 +264,6 @@ describe('artifact viewer', () => {
     expect(await screen.findByText('Who sees what')).toBeInTheDocument()
     expect(await screen.findByText('Lifecycle')).toBeInTheDocument()
     expect(screen.getByText('For readers')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
+    expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument()
   })
 })

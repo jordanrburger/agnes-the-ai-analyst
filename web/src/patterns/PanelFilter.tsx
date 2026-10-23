@@ -27,10 +27,19 @@ export function PanelFilter<T>({ search, filter, end }: PanelFilterProps<T>) {
   const applied = filter
     ? Object.values(filter.selection).some((values) => values && values.length > 0)
     : false
+  const chips =
+    filter && applied ? (
+      <FacetChips
+        facets={filter.facets}
+        selection={filter.selection}
+        onChange={filter.onChange}
+        onEdit={(key) => menu.openAt(key)}
+      />
+    ) : null
   return (
     <div className="panel-filter">
       <div className="panel-filter__row">
-        {search && (
+        {search ? (
           <SearchInput
             type="search"
             sizing="small"
@@ -43,6 +52,8 @@ export function PanelFilter<T>({ search, filter, end }: PanelFilterProps<T>) {
             allowClear
             onValueChange={search.onChange}
           />
+        ) : (
+          <div className="panel-filter__chips">{chips}</div>
         )}
         {filter && (
           <FacetFilter
@@ -58,14 +69,7 @@ export function PanelFilter<T>({ search, filter, end }: PanelFilterProps<T>) {
         )}
         {end}
       </div>
-      {filter && applied && (
-        <FacetChips
-          facets={filter.facets}
-          selection={filter.selection}
-          onChange={filter.onChange}
-          onEdit={(key) => menu.openAt(key)}
-        />
-      )}
+      {search && chips}
     </div>
   )
 }

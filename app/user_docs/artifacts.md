@@ -782,15 +782,17 @@ on the Artifacts page opens it in {{ brand }} on the whole screen, with live
 data and forms working as on its own link. A slim bar on top has Back, the
 title, its status, the version picker (pick an older version to read it in
 place), **Ask {{ brand }}**, **Present** (full screen, Escape to leave),
-**Share** and a **⋯** menu with the links to copy, **Watch…**, **Settings…**,
-**Rename…**, the link and password actions and the trash. One notice under
-the bar tells you what changed since you last looked, that you are on an
-older version, that someone asked for access, or that the artifact is in the
-trash. The panel on the right has four tabs: **Comments**, **Versions** (with
-**Compare**), **Decisions** and **Details** (summary, related artifacts, facts
-and your tags). **Settings…** opens one sheet for lifecycle, readers, Ask
-{{ brand }}, comment rules and live data, saved together with **Save**;
-**Who opened it**, notifications and ownership apply at once. On the
+**Share**, a **⋯** menu with the links to copy, **Watch…**, **Settings…**,
+**Rename…**, the link and password actions and the trash, and the panel
+button at the far right. One notice under the bar tells you what changed
+since you last looked, that you are on an older version, that someone asked
+for access, or that the artifact is in the trash. The panel button opens the
+panel on the right with four tabs: **Comments** (narrow them with the filter
+button), **Versions** (with **Compare**), **Decisions** and **Details**
+(summary, related artifacts, facts and your tags). **Settings…** opens one
+sheet for who sees it, comment rules, lifecycle, readers, Ask {{ brand }},
+live data, who opened it and notifications; each change applies as soon as
+you make it, with no Save button. On the
 Artifacts page, Space (or the expand button on a row) opens a **Quick look**
 of the artifact, and ← and → step through the list.
 

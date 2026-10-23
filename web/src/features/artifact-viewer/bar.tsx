@@ -1,6 +1,6 @@
 import { Badge, Button, DropdownMenu, Tooltip, TooltipProvider } from '@keboola/design'
-import { ChevronDown, Sparkles } from '@keboola/design/icons'
-import { AppLink, KindTile, relativeAgo, StatusMark, type OverflowMenuItem } from '../../patterns'
+import { ChevronDown } from '@keboola/design/icons'
+import { KindTile, relativeAgo, StatusMark, type OverflowMenuItem } from '../../patterns'
 import type { ArtifactView, VersionRow, ViewerContext } from './api'
 
 export function at(level: string | undefined, required: 'contribute' | 'manage' | 'owner') {
@@ -61,7 +61,8 @@ export function VersionChip({
       <DropdownMenu.Trigger asChild>
         <Button
           type="button"
-          variant="secondary"
+          variant="invisible"
+          size="small"
           aria-label={`Version ${showing}${showing === head ? ', the current version' : ''}. Pick another version`}
         >
           {fresh && showing === head && (
@@ -95,19 +96,8 @@ export function versionWhen(v: VersionRow): string {
   return iso ? relativeAgo(String(iso)) : ''
 }
 
-export function AskButton({ href }: { href: string }) {
-  return (
-    <Button variant="secondary" asChild>
-      <AppLink href={href}>
-        <Sparkles aria-hidden size={15} />
-        Ask Agnes
-      </AppLink>
-    </Button>
-  )
-}
-
 export function Lead() {
-  return <KindTile kind="page" size={28} />
+  return <KindTile kind="page" size={20} />
 }
 
 export interface MenuHandlers {

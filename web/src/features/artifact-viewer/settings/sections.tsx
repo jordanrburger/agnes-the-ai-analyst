@@ -1,15 +1,26 @@
-import { Button, Checkbox, FormGroup, Label, Select, TextInput, Textarea } from '@keboola/design'
-import { useId } from 'react'
-import { AppLink, CopyValue, FactList, Note, SidePanelSection } from '../../../patterns'
-import type { ArtifactWithSettings, Draft, Presentation, SettingsContext } from './model'
+import { Button } from '@keboola/design'
+import { useState } from 'react'
+import type { ApiClient } from '../../../api/client'
+import { AppLink, Note, SidePanelSection, StateView } from '../../../patterns'
+import { SettingGroup, SettingRow } from '../../../patterns/SettingRow'
+import { toast } from '../../../patterns/toast'
+import { SelectRow, SwitchRow, TextRow, useArtifactSave } from './autosave'
+import {
+  hiddenKeys,
+  presentationOf,
+  questionsBody,
+  readersBody,
+  remindDaysBody,
+  type ArtifactWithSettings,
+  type Presentation,
+  type SettingsContext,
+} from './model'
 
-export interface SectionProps {
-  draft: Draft
-  set: (patch: Partial<Draft>) => void
-  editable: boolean
+interface SaveProps {
+  api: ApiClient
+  id: string
+  a: ArtifactWithSettings
 }
-
-const HINT = 'tw:m-0 tw:text-sm tw:text-muted-foreground'
 
 export function ReachSection({
   ctx,
@@ -28,55 +39,55 @@ export function ReachSection({
 }) {
   const r = ctx.reach
   const account = isAdmin && r.data.account_id && r.data.account_name ? r.data : null
+  const sentence = (t: string) => (/[.!?]$/.test(t.trim()) ? t.trim() : `${t.trim()}.`)
+  const who = [r.who.text, r.who.detail, r.password_badge, r.password_inert_note]
+    .filter((t): t is string => !!t && t.trim() !== '')
+    .map(sentence)
+    .join(' ')
   return (
     <SidePanelSection title="Who sees what">
-      <FactList
-        layout="rows"
-        wrapLabels
-        facts={[
-          {
-            label: 'Who can open it',
-            value: (
-              <span className="tw:flex tw:flex-col tw:gap-1">
-                <span>{r.who.text}</span>
-                {r.who.detail && <span className={HINT}>{r.who.detail}</span>}
-                {owner && !trashed && (
-                  <span>
-                    <Button variant="inline" onClick={onShare}>
-                      Change sharing
-                    </Button>
-                  </span>
-                )}
-              </span>
-            ),
-          },
-          {
-            label: 'Live data',
-            value: (
-              <span className="tw:flex tw:flex-col tw:gap-1">
-                <span>
-                  {account ? (
-                    <AppLink
-                      href={`/admin/users/${encodeURIComponent(account.account_id!)}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-                      {r.data.text}
-                    </AppLink>
-                  ) : (
-                    r.data.text
-                  )}
-                </span>
-                {manage && !trashed && (
-                  <span>
-                    <AppLink href="#pd-data">Change data</AppLink>
-                  </span>
-                )}
-              </span>
-            ),
-          },
-        ]}
-      />
+      <SettingGroup>
+        <SettingRow
+          label="Who can open it"
+          description={who}
+          control={() =>
+            owner && !trashed ? (
+              <Button variant="secondary" size="small" onClick={onShare}>
+                Change sharing
+              </Button>
+            ) : null
+          }
+        />
+        <SettingRow
+          label="Live data"
+          description={
+            account ? (
+              <AppLink
+                href={`/admin/users/${encodeURIComponent(account.account_id!)}`}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {r.data.text}
+              </AppLink>
+            ) : (
+              r.data.text
+            )
+          }
+          control={() =>
+            manage && !trashed ? (
+              <Button
+                variant="secondary"
+                size="small"
+                onClick={() =>
+                  document.getElementById('sheet-pd-data')?.scrollIntoView({ block: 'start' })
+                }
+              >
+                Change data
+              </Button>
+            ) : null
+          }
+        />
+      </SettingGroup>
       {r.checks
         .filter((c) => c.tone !== 'ok')
         .map((c) => (
@@ -84,176 +95,125 @@ export function ReachSection({
             {c.text}
           </Note>
         ))}
-      {r.checks
-        .filter((c) => c.tone === 'ok')
-        .map((c) => (
-          <p key={c.text} className={HINT}>
-            {c.text}
-          </p>
-        ))}
-      {r.password_badge && <p className={HINT}>{r.password_badge}</p>}
-      {r.password_inert_note && <p className={HINT}>{r.password_inert_note}</p>}
     </SidePanelSection>
   )
 }
 
-function CheckField({
-  checked,
-  disabled,
-  onChange,
-  label,
-  hint,
-}: {
-  checked: boolean
-  disabled?: boolean
-  onChange: (on: boolean) => void
-  label: string
-  hint?: string
-}) {
-  return (
-    <div className="tw:flex tw:flex-col tw:gap-1">
-      <Checkbox checked={checked} disabled={disabled} onCheckedChange={(v) => onChange(v === true)}>
-        {label}
-      </Checkbox>
-      {hint && <p className={`${HINT} tw:pl-6`}>{hint}</p>}
-    </div>
-  )
-}
-
-export function CommentRulesSection({ draft, set, editable }: SectionProps) {
+export function CommentRulesSection({ api, id, a, editable }: SaveProps & { editable: boolean }) {
+  const save = useArtifactSave(api, id)
+  const open = a.comments_open === true
+  const visible = a.comments_visible === true
   if (!editable)
     return (
       <SidePanelSection title="Comments">
-        <p className={HINT}>
-          {draft.comments_open
-            ? 'Anyone who can open it may comment.'
-            : 'Only Commenters and Editors may comment.'}{' '}
-          {draft.comments_visible
-            ? 'Comments are visible to everyone who can open it.'
-            : 'Each person sees only their own comments; Editors see all.'}
-        </p>
+        <SettingGroup>
+          <SettingRow
+            label="Who may comment"
+            description="Anyone who can open it, or only Commenters and Editors."
+            control={() => <span>{open ? 'Anyone' : 'Commenters and Editors'}</span>}
+          />
+          <SettingRow
+            label="Who sees comments"
+            description="Everyone, or each person only their own; Editors see all."
+            control={() => <span>{visible ? 'Everyone' : 'Own only'}</span>}
+          />
+        </SettingGroup>
       </SidePanelSection>
     )
   return (
-    <SidePanelSection title="Comments" description="Who may comment, and who sees the comments.">
-      <CheckField
-        checked={draft.comments_open}
-        onChange={(comments_open) => set({ comments_open })}
-        label="Anyone who can open it may comment"
-        hint="Off: only Commenters and Editors may comment."
-      />
-      <CheckField
-        checked={draft.comments_visible}
-        onChange={(comments_visible) => set({ comments_visible })}
-        label="Comments are visible to everyone who can open it"
-        hint="Off: each person sees only their own comments; Editors see all."
-      />
-      <CheckField
-        checked={draft.form_responses}
-        onChange={(form_responses) => set({ form_responses })}
-        label="The document may ask readers to send answers"
-        hint="On: the document can offer a send button; the reader confirms every answer, which is stored as a comment."
-      />
-    </SidePanelSection>
-  )
-}
-
-export function LinksSection({ a }: { a: ArtifactWithSettings }) {
-  if (!a.url) return null
-  const links = [
-    { label: 'Reader', value: a.url },
-    { label: 'Review', value: a.review_url },
-    { label: 'Presentation', value: `${a.url}#present` },
-    { label: 'Raw', value: a.raw_url },
-  ].filter((l): l is { label: string; value: string } => !!l.value)
-  return (
-    <SidePanelSection
-      title="Links to share"
-      description="Where this artifact can be opened: reader, review, presentation, raw."
-    >
-      {links.map((l) => (
-        <CopyValue key={l.label} label={l.label} value={l.value} />
-      ))}
+    <SidePanelSection title="Comments">
+      <SettingGroup>
+        <SwitchRow
+          label="Anyone can comment"
+          description="Off: only Commenters and Editors may comment."
+          checked={open}
+          save={(comments_open) => save({ comments_open })}
+        />
+        <SwitchRow
+          label="Everyone sees all comments"
+          description="Off: each person sees only their own; Editors see all."
+          checked={visible}
+          save={(comments_visible) => save({ comments_visible })}
+        />
+        <SwitchRow
+          label="Readers can send answers"
+          description="The document may offer a send button; the reader confirms every answer, which is stored as a comment."
+          checked={a.form_responses === true}
+          save={(form_responses) => save({ form_responses })}
+        />
+      </SettingGroup>
     </SidePanelSection>
   )
 }
 
 export function LifecycleSection({
-  draft,
-  set,
+  api,
+  id,
   a,
+  ctx,
   owner,
-}: SectionProps & { a: ArtifactWithSettings; owner: boolean }) {
-  const ids = { status: useId(), expires: useId(), days: useId(), agent: useId() }
+}: SaveProps & { ctx: SettingsContext; owner: boolean }) {
+  const save = useArtifactSave(api, id)
   const enforced = a.expiry_reminder_enforced === true
+  const status = a.status === 'final' ? 'final' : 'draft'
+  const withStatus = (body: Record<string, unknown>) => save({ status, ...body })
   return (
     <SidePanelSection
       title="Lifecycle"
-      description="Draft is work in progress you can still change. Final is the finished, agreed version; readers see a Final badge."
+      description="Draft is work in progress. Final is the agreed version; readers see a Final badge."
     >
-      <div id="lifecycle" className="tw:flex tw:flex-wrap tw:gap-3">
-        <FormGroup>
-          <Label htmlFor={ids.status}>Status</Label>
-          <Select
-            id={ids.status}
+      <div id="lifecycle">
+        <SettingGroup>
+          <SelectRow
+            label="Status"
+            value={status}
             items={[
               { value: 'draft', label: 'Draft' },
               { value: 'final', label: 'Final' },
             ]}
-            value={draft.status}
-            onValueChange={(status) => set({ status: status as Draft['status'] })}
+            save={(next) => save({ status: next })}
           />
-        </FormGroup>
-        <FormGroup>
-          <Label htmlFor={ids.expires}>Valid until</Label>
-          <TextInput
-            id={ids.expires}
+          <TextRow
+            label="Valid until"
+            description="Expiry marks the content as out of date; it does not remove access or stop live data."
             type="date"
-            disabled={draft.status !== 'final'}
-            value={draft.expires}
-            onValueChange={(expires) => set({ expires })}
+            disabled={status !== 'final'}
+            value={a.expires_at ? String(a.expires_at).slice(0, 10) : ''}
+            save={(next) => save({ status: 'final', expires_at: next || null })}
           />
-        </FormGroup>
+          <TextRow
+            label="Remind before expiry (days)"
+            description={
+              enforced
+                ? 'An admin enforces one reminder lead time for every artifact.'
+                : '0 turns reminders off; leave blank for the instance default.'
+            }
+            inputMode="numeric"
+            disabled={enforced}
+            placeholder={`Default (${a.effective_expiry_reminder_days ?? '—'})`}
+            value={a.expiry_reminder_days == null ? '' : String(a.expiry_reminder_days)}
+            validate={(next) => remindDaysBody(next).problem}
+            save={(next) => withStatus(remindDaysBody(next).body ?? {})}
+          />
+          <TextRow
+            label="Also tell one of your agents"
+            description={
+              owner
+                ? 'The agent’s short name, as in its address. Leave empty to skip.'
+                : 'Only the owner can choose the agent; it runs as the owner.'
+            }
+            placeholder="weekly-reporter"
+            disabled={!owner}
+            value={ctx.remind_agent_ref ?? ''}
+            save={(next) => withStatus({ expiry_reminder_agent_id: next.trim() || null })}
+          />
+          <SwitchRow
+            label="Also remind editors"
+            checked={a.expiry_remind_editors === true}
+            save={(expiry_remind_editors) => withStatus({ expiry_remind_editors })}
+          />
+        </SettingGroup>
       </div>
-      <FormGroup>
-        <Label htmlFor={ids.days}>Remind before expiry (days)</Label>
-        <TextInput
-          id={ids.days}
-          inputMode="numeric"
-          disabled={enforced}
-          placeholder={`Default (${a.effective_expiry_reminder_days ?? '—'})`}
-          value={draft.remind_days}
-          onValueChange={(remind_days) => set({ remind_days })}
-        />
-        <FormGroup.Help>
-          {enforced
-            ? 'An admin enforces one reminder lead time for every artifact.'
-            : '0 turns reminders off; leave blank for the instance default.'}
-        </FormGroup.Help>
-      </FormGroup>
-      <FormGroup>
-        <Label htmlFor={ids.agent}>Send to agent</Label>
-        <TextInput
-          id={ids.agent}
-          placeholder="Agent slug (optional)"
-          disabled={!owner}
-          value={draft.remind_agent}
-          onValueChange={(remind_agent) => set({ remind_agent })}
-        />
-        {!owner && (
-          <FormGroup.Help>
-            Only the owner can choose the agent — it runs as the owner.
-          </FormGroup.Help>
-        )}
-      </FormGroup>
-      <CheckField
-        checked={draft.remind_editors}
-        onChange={(remind_editors) => set({ remind_editors })}
-        label="Also remind editors"
-      />
-      <p className={HINT}>
-        Expiry marks the content as out of date; it does not remove access or stop live data.
-      </p>
     </SidePanelSection>
   )
 }
@@ -264,8 +224,20 @@ const PRESENTATION: { value: Presentation; label: string }[] = [
   { value: 'start', label: 'Open as a presentation' },
 ]
 
-export function ReadersSection({ draft, set, ctx }: SectionProps & { ctx: SettingsContext }) {
-  const presentationId = useId()
+export function ReadersSection({ api, id, a, ctx }: SaveProps & { ctx: SettingsContext }) {
+  const save = useArtifactSave(api, id)
+  const [saving, setSaving] = useState(false)
+  const apply = async (body: Record<string, unknown>) => {
+    setSaving(true)
+    try {
+      await save(body)
+    } finally {
+      setSaving(false)
+    }
+  }
+  const presentation = presentationOf(a)
+  const readerMenu = a.reader_menu !== false
+  const hidden = hiddenKeys(ctx)
   const groups = ctx.reader_menu_items.reduce<Record<string, typeof ctx.reader_menu_items>>(
     (acc, item) => {
       ;(acc[item.group_label] ??= []).push(item)
@@ -274,124 +246,115 @@ export function ReadersSection({ draft, set, ctx }: SectionProps & { ctx: Settin
     {},
   )
   const slides = ctx.author_slides
+  const presentationHelp =
+    slides == null
+      ? 'Whether readers can turn this document into slides.'
+      : slides > 0
+        ? `This document marks ${slides} slide${slides === 1 ? '' : 's'} of its own and plays them as written.${presentation !== 'start' ? ' Choose “Open as a presentation” so readers start in it.' : ''}`
+        : 'Not built as slides: presentation mode cuts the document into slides itself.'
   return (
     <SidePanelSection
       title="For readers"
-      description="What a reader sees when they open this document: whether it plays as slides, whether the document menu shows, and which shortcuts it offers."
+      description="What a reader sees when they open this document."
     >
-      {slides != null && (
-        <p className={HINT}>
-          {slides > 0
-            ? `Slides by the author: this document marks ${slides} slide${slides === 1 ? '' : 's'} of its own; presentation mode plays them exactly as written.${draft.presentation !== 'start' ? ' Choose “Open as a presentation” so readers start in it.' : ''}`
-            : 'Not built as slides: presentation mode cuts the document into slides itself.'}
-        </p>
-      )}
-      <FormGroup>
-        <Label htmlFor={presentationId}>Presentation</Label>
-        <Select
-          id={presentationId}
+      <SettingGroup>
+        <SelectRow
+          label="Presentation"
+          description={presentationHelp}
+          layout="stacked"
+          value={presentation}
           items={PRESENTATION}
-          value={draft.presentation}
-          onValueChange={(presentation) => set({ presentation: presentation as Presentation })}
+          save={(next) => apply(readersBody(a, ctx, { presentation: next as Presentation }))}
         />
-        <FormGroup.Help>
-          Whether readers can turn this document into a slide presentation.
-        </FormGroup.Help>
-      </FormGroup>
-      <CheckField
-        checked={draft.reader_menu}
-        onChange={(reader_menu) => set({ reader_menu })}
-        label="Show document menu"
-        hint="A small menu on the document: copy link, comment, versions, present and more."
-      />
-      <div className="tw:flex tw:flex-col tw:gap-2" role="group" aria-label="Menu shortcuts">
-        <div className="tw:flex tw:items-center tw:gap-2">
-          <span className="tw:text-sm tw:font-medium">Menu shortcuts</span>
-          <Button
-            variant="inline"
-            disabled={!draft.reader_menu || draft.hidden.length === 0}
-            onClick={() => set({ hidden: [] })}
-          >
-            Show all
-          </Button>
-        </div>
-        {Object.entries(groups).map(([group, items]) => (
-          <div key={group} className="tw:flex tw:flex-col tw:gap-1">
-            <span className={HINT}>{group}</span>
-            {items.map((item) => (
-              <CheckField
-                key={item.key}
-                disabled={!draft.reader_menu}
-                checked={!draft.hidden.includes(item.key)}
-                onChange={(on) =>
-                  set({
-                    hidden: on
-                      ? draft.hidden.filter((k) => k !== item.key)
-                      : [...draft.hidden, item.key],
-                  })
-                }
-                label={item.label}
-                hint={
-                  item.key === 'present' && draft.presentation === 'off'
-                    ? 'Unavailable: presentation is off'
-                    : (item.hint ?? undefined)
-                }
-              />
-            ))}
-          </div>
-        ))}
-        <p className={HINT}>
-          In Agnes, readers also lose Copy link (with the review, presentation and raw links),
-          Comment, Present, Version history and Ask; editors always see all of them. Hiding a
-          shortcut does not restrict access through its URL.
-        </p>
-      </div>
+        <SwitchRow
+          label="Show document menu"
+          description="A small menu on the document: copy link, comment, versions, present and more."
+          checked={readerMenu}
+          disabled={saving}
+          save={(next) => apply(readersBody(a, ctx, { reader_menu: next }))}
+        />
+      </SettingGroup>
+      <SettingGroup title="Menu shortcuts">
+        <SettingRow
+          label="Show all shortcuts"
+          description="Hiding one does not block its link. In Agnes, readers lose Copy link, Comment, Present, Version history and Ask; editors keep all."
+          disabled={!readerMenu}
+          control={() => (
+            <Button
+              variant="secondary"
+              size="small"
+              disabled={!readerMenu || hidden.length === 0 || saving}
+              onClick={() =>
+                void apply(readersBody(a, ctx, { hidden: [] })).catch((e) =>
+                  toast.error(e instanceof Error ? e.message : 'The setting couldn’t be saved.'),
+                )
+              }
+            >
+              Show all
+            </Button>
+          )}
+        />
+      </SettingGroup>
+      {Object.entries(groups).map(([group, items]) => (
+        <SettingGroup key={group} title={group}>
+          {items.map((item) => (
+            <SwitchRow
+              key={item.key}
+              label={item.label}
+              description={
+                item.key === 'present' && presentation === 'off'
+                  ? 'Unavailable: presentation is off'
+                  : (item.hint ?? undefined)
+              }
+              disabled={!readerMenu || saving}
+              checked={!hidden.includes(item.key)}
+              save={(on) =>
+                apply(
+                  readersBody(a, ctx, {
+                    hidden: on ? hidden.filter((k) => k !== item.key) : [...hidden, item.key],
+                  }),
+                )
+              }
+            />
+          ))}
+        </SettingGroup>
+      ))}
     </SidePanelSection>
   )
 }
 
-export function ChatSection({ draft, set, ctx }: SectionProps & { ctx: SettingsContext }) {
-  const agentId = useId()
-  const questionsId = useId()
+export function ChatSection({ api, id, a, ctx }: SaveProps & { ctx: SettingsContext }) {
+  const save = useArtifactSave(api, id)
   if (!ctx.chat_switch) return null
   return (
     <SidePanelSection
       title="Ask Agnes"
-      description="A companion chat beside the document, grounded in what the reader sees. Turning it on adds “Ask Agnes” to the reader menu and to this page."
+      description="A companion chat beside the document. Turning it on adds “Ask Agnes” to the reader menu and to this page."
     >
-      <CheckField
-        checked={draft.chat_enabled}
-        onChange={(chat_enabled) => set({ chat_enabled })}
-        label="Ask Agnes on this document"
-        hint="Readers can ask questions about the document, side by side with it."
-      />
-      <FormGroup>
-        <Label htmlFor={agentId}>Agent</Label>
-        <Select
-          id={agentId}
+      <SettingGroup>
+        <SwitchRow
+          label="Ask Agnes on this document"
+          description="Readers can ask questions about the document, side by side with it."
+          checked={a.chat_enabled === true}
+          save={(chat_enabled) => save({ chat_enabled })}
+        />
+        <SelectRow
+          label="Agent"
+          description="Optional. A pinned agent lends only its instructions; each reader chats with their own access. Only agents you own are listed."
+          layout="stacked"
+          value={a.chat_agent_id || 'none'}
           items={ctx.chat_agent_options.map((o) => ({ value: o.value || 'none', label: o.label }))}
-          value={draft.chat_agent || 'none'}
-          onValueChange={(v) => set({ chat_agent: v === 'none' ? '' : v })}
+          save={(next) => save({ chat_agent_id: next === 'none' ? null : next })}
         />
-        <FormGroup.Help>
-          Optional. A pinned agent lends only its instructions — each reader chats with their own
-          access, never the agent owner’s. Only agents you own are listed.
-        </FormGroup.Help>
-      </FormGroup>
-      <FormGroup>
-        <Label htmlFor={questionsId}>Suggested questions</Label>
-        <Textarea
-          id={questionsId}
-          minRows={4}
+        <TextRow
+          label="Suggested questions"
+          description={`One per line, up to ${ctx.chat_questions_max}, at most ${ctx.chat_question_max_chars} characters each. Readers get them as chips.`}
+          multiline
           placeholder="What changed since last quarter?"
-          value={draft.chat_questions}
-          onValueChange={(chat_questions) => set({ chat_questions })}
+          value={(a.chat_suggested_questions ?? []).join('\n')}
+          save={(next) => save(questionsBody(next))}
         />
-        <FormGroup.Help>
-          One question per line, up to {ctx.chat_questions_max}, at most{' '}
-          {ctx.chat_question_max_chars} characters each. Readers get them as chips.
-        </FormGroup.Help>
-      </FormGroup>
+      </SettingGroup>
     </SidePanelSection>
   )
 }

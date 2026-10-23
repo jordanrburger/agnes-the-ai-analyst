@@ -1,5 +1,4 @@
 import { Button } from '@keboola/design'
-import { History, Info, MessageSquare } from '@keboola/design/icons'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
 import { ArtifactCover } from './ArtifactCover'
@@ -48,22 +47,17 @@ function Demo({ startPanel = null }: { startPanel?: string | null }) {
           {
             value: 'comments',
             label: 'Comments',
-            icon: <MessageSquare aria-hidden size={18} />,
             count: 2,
             body: <p>Two open comments.</p>,
           },
           {
             value: 'versions',
             label: 'Versions',
-            icon: <History aria-hidden size={18} />,
-            wideOnly: true,
             body: <p>v3, v2, v1.</p>,
           },
           {
             value: 'details',
             label: 'Details',
-            icon: <Info aria-hidden size={18} />,
-            wideOnly: true,
             body: <p>Summary, related, about.</p>,
           },
         ]}

@@ -6,12 +6,15 @@ import type { components } from '../../api/schema'
 import {
   ConfirmAction,
   DialogShell,
+  FactList,
   ListRow,
+  Note,
   OverflowMenu,
   type OverflowMenuItem,
-  Segmented,
+  PanelFilter,
   StateView,
   relativeAgo,
+  type Facet,
 } from '../../patterns'
 import { ProseInline } from '../../patterns/ProseView'
 import { toast } from '../../patterns/toast'
@@ -21,12 +24,26 @@ type Thread = components['schemas']['ArtifactCommentThread']
 type Comments = components['schemas']['ArtifactCommentsResponse']
 type Filter = 'open' | 'addressed' | 'dismissed' | 'all'
 
-const FILTERS: { value: Filter; label: string }[] = [
-  { value: 'open', label: 'Open' },
-  { value: 'addressed', label: 'Addressed' },
-  { value: 'dismissed', label: 'Dismissed' },
-  { value: 'all', label: 'All' },
-]
+const STATUS_WORDS: Record<string, string> = {
+  open: 'Open',
+  addressed: 'Addressed',
+  dismissed: 'Dismissed',
+}
+
+function statusFacet(counts: Comments['counts'] | undefined): Facet<Thread> {
+  return {
+    key: 'status',
+    label: 'Status',
+    values: (t) => [String(t.status ?? '')],
+    options: ['open', 'addressed', 'dismissed'],
+    order: ['open', 'addressed', 'dismissed'],
+    single: true,
+    display: (v) => STATUS_WORDS[v] ?? v,
+    ...(counts
+      ? { counts: { open: counts.open, addressed: counts.addressed, dismissed: counts.dismissed } }
+      : {}),
+  }
+}
 
 export function commentsApi(api: ApiClient, id: string) {
   const path = { artifact_id: id }
@@ -123,29 +140,18 @@ export function CommentsBody({ ctx, state }: { ctx: CommentsContext; state: Comm
   const { query, counts, filter, setFilter } = state
   const data = query.data
   const scopeOwn = data?.scope === 'own'
+  const rows = data?.data ?? []
   return (
-    <div className="tw:flex tw:flex-col tw:gap-4">
-      <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
-        {scopeOwn
-          ? 'Only Editors see every comment here; you see your own.'
-          : ctx.manage
-            ? 'Fold open comments into a new version, then mark each addressed in that version.'
-            : 'Comments from everyone who works on this artifact.'}
-      </p>
-      <Segmented
-        type="single"
-        size="small"
-        aria-label="Which comments"
-        value={filter}
-        onValueChange={(v: string) => v && setFilter(v as Filter)}
-      >
-        {FILTERS.map((f) => (
-          <Segmented.Item key={f.value} value={f.value}>
-            {f.label}
-            {counts && f.value !== 'all' ? ` ${counts[f.value]}` : ''}
-          </Segmented.Item>
-        ))}
-      </Segmented>
+    <div className="tw:flex tw:flex-col tw:gap-3">
+      <PanelFilter<Thread>
+        filter={{
+          label: 'Filter comments',
+          facets: [statusFacet(counts)],
+          rows,
+          selection: filter === 'all' ? {} : { status: [filter] },
+          onChange: (next) => setFilter((next.status?.[0] as Filter | undefined) ?? 'all'),
+        }}
+      />
       {query.isPending ? (
         <StateView state="loading" message="Loading comments…" />
       ) : query.isError ? (
@@ -153,7 +159,7 @@ export function CommentsBody({ ctx, state }: { ctx: CommentsContext; state: Comm
       ) : data && data.data.length === 0 ? (
         <StateView
           state="empty"
-          message={`${filter === 'open' ? 'No open comments.' : 'No comments here.'}${scopeOwn ? ' You see only your own comments.' : ''}`}
+          message={`${filter === 'open' ? 'No open comments.' : 'No comments here.'}${scopeOwn ? ' You see only your own comments; editors see all of them.' : ''}`}
         />
       ) : (
         <div className="tw:flex tw:flex-col tw:gap-1">
@@ -295,7 +301,7 @@ function CommentRow({ t, ctx, state }: { t: Thread; ctx: CommentsContext; state:
         <div className="tw:flex tw:flex-col tw:gap-2 tw:pb-2 tw:pl-1">
           <ProseInline source={body} />
           {t.status_note && (
-            <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">Note: {t.status_note}</p>
+            <FactList layout="properties" facts={[{ label: 'Note', value: t.status_note }]} />
           )}
         </div>
       )}
@@ -366,56 +372,80 @@ export function CommentComposer({
   const bodyId = useId()
   const [title, setTitle] = useState('')
   const [body, setBody] = useState('')
+  const [open, setOpen] = useState(false)
   const post = useMutation({
     mutationFn: () => state.client.post({ body, ...(title.trim() ? { title: title.trim() } : {}) }),
     meta: { errorShownInline: true },
     onSuccess: () => {
       setTitle('')
       setBody('')
+      setOpen(false)
       toast.success('Comment posted')
       state.setFilter('open')
       void state.refresh()
     },
   })
   if (trashed)
-    return (
-      <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
-        It’s in the trash and takes no new comments.
-      </p>
-    )
+    return <StateView state="empty" message="It’s in the trash and takes no new comments." />
   if (state.query.data && !state.query.data.may_comment)
-    return (
-      <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
-        Your access lets you read comments but not write them.
-      </p>
-    )
+    return <StateView state="empty" message="You can read comments here but not write them." />
+  const expanded = open || body.trim() !== '' || title.trim() !== ''
   return (
     <div className="tw:flex tw:flex-col tw:gap-2">
+      {expanded && (
+        <FormGroup>
+          <Label htmlFor={titleId}>Title (optional)</Label>
+          <TextInput id={titleId} value={title} onValueChange={setTitle} />
+        </FormGroup>
+      )}
       <FormGroup>
-        <Label htmlFor={titleId}>Title (optional)</Label>
-        <TextInput id={titleId} value={title} onValueChange={setTitle} />
-      </FormGroup>
-      <FormGroup>
-        <Label htmlFor={bodyId}>Comment on the whole document</Label>
-        <Textarea id={bodyId} minRows={3} value={body} onValueChange={setBody} maxLength={204800} />
+        <Label htmlFor={bodyId} className="tw:sr-only">
+          Comment on the whole document
+        </Label>
+        <Textarea
+          id={bodyId}
+          minRows={expanded ? 3 : 1}
+          value={body}
+          placeholder="Comment on the whole document…"
+          onFocus={() => setOpen(true)}
+          onValueChange={setBody}
+          maxLength={204800}
+        />
+        {expanded && (
+          <FormGroup.Help>
+            About v{head ?? '—'}, the current version. Markdown works.
+          </FormGroup.Help>
+        )}
       </FormGroup>
       {post.error && (
-        <p className="tw:m-0 tw:text-sm tw:text-destructive" role="alert">
+        <Note tone="danger">
           {post.error instanceof Error ? post.error.message : 'The comment couldn’t be posted.'}
-        </p>
+        </Note>
       )}
-      <div className="tw:flex tw:items-center tw:gap-2">
-        <span className="tw:text-sm tw:text-muted-foreground">
-          About v{head ?? '—'} (the current version). Markdown works.
-        </span>
-        <Button
-          className="tw:ml-auto"
-          disabled={post.isPending || !body.trim()}
-          onClick={() => post.mutate()}
-        >
-          {post.isPending ? 'Posting…' : 'Post'}
-        </Button>
-      </div>
+      {expanded && (
+        <div className="tw:flex tw:justify-end tw:gap-2">
+          <Button
+            variant="invisible"
+            size="small"
+            disabled={post.isPending}
+            onClick={() => {
+              setOpen(false)
+              setTitle('')
+              setBody('')
+              post.reset()
+            }}
+          >
+            Cancel
+          </Button>
+          <Button
+            size="small"
+            disabled={post.isPending || !body.trim()}
+            onClick={() => post.mutate()}
+          >
+            {post.isPending ? 'Posting…' : 'Post'}
+          </Button>
+        </div>
+      )}
     </div>
   )
 }

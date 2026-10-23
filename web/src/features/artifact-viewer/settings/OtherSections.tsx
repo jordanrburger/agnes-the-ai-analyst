@@ -1,6 +1,6 @@
-import { Button, Checkbox, FormGroup, Label, Switch, TextInput } from '@keboola/design'
+import { Button, Switch, TextInput } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useId, useState } from 'react'
+import { useState } from 'react'
 import type { ApiClient } from '../../../api/client'
 import type { components } from '../../../api/schema'
 import {
@@ -8,19 +8,20 @@ import {
   ConfirmAction,
   KpiTiles,
   ListRow,
+  Note,
   OverflowMenu,
   SidePanelSection,
   StateView,
   relativeAgo,
 } from '../../../patterns'
+import { SettingGroup, SettingRow } from '../../../patterns/SettingRow'
 import { toast } from '../../../patterns/toast'
-import { WatchChannelDialog, WebhookGuideDialog } from '../../artifacts-filters/WatchChannelDialog'
+import { WebhookGuideDialog } from '../../artifacts-filters/WatchChannelDialog'
+import { SwitchRow, useArtifactSave } from './autosave'
 
 type Reads = components['schemas']['ArtifactReadsResponse']
 type Webhook = components['schemas']['ArtifactWebhook']
 type Watch = components['schemas']['ArtifactWatch']
-
-const HINT = 'tw:m-0 tw:text-sm tw:text-muted-foreground'
 
 function detailText(error: unknown, fallback: string): string {
   const d = (error as { detail?: unknown } | undefined)?.detail
@@ -48,9 +49,7 @@ export function AnalyticsSection({
   id: string
   enabled: boolean
 }) {
-  const switchId = useId()
-  const queryClient = useQueryClient()
-  const [on, setOn] = useState(enabled)
+  const save = useArtifactSave(api, id)
   const reads = useQuery({
     queryKey: ['artifact-viewer', id, 'reads'],
     queryFn: () =>
@@ -61,46 +60,18 @@ export function AnalyticsSection({
         'Could not load who opened it',
       ),
   })
-  const toggle = useMutation({
-    mutationFn: (next: boolean) =>
-      call(
-        api.PATCH('/api/artifacts/{artifact_id}', {
-          params: { path: { artifact_id: id } },
-          body: { readership_enabled: next },
-        } as never),
-        'Could not change the recording setting',
-      ),
-    onMutate: (next) => setOn(next),
-    onSuccess: (_r, next) => {
-      toast.success(next ? 'Recording turned on' : 'Recording turned off')
-      void queryClient.invalidateQueries({ queryKey: ['artifact-viewer', id] })
-    },
-    onError: (e, next) => {
-      setOn(!next)
-      toast.error(e instanceof Error ? e.message : 'Could not change the recording setting')
-    },
-  })
   const s = reads.data?.summary
   const readers = reads.data?.readers ?? []
   return (
-    <SidePanelSection
-      title="Who opened it"
-      description="Applies at once, without Save. Reads are recorded only while this is on: who opened the artifact and which version, at most once per reader every 15 minutes. Visitors of a public link are counted without a name."
-      end={
-        <span className="tw:flex tw:items-center tw:gap-2">
-          <Label htmlFor={switchId} className="tw:sr-only">
-            Record who opens this artifact
-          </Label>
-          <Switch
-            id={switchId}
-            size="small"
-            checked={on}
-            disabled={toggle.isPending}
-            onCheckedChange={(v) => toggle.mutate(v)}
-          />
-        </span>
-      }
-    >
+    <SidePanelSection title="Who opened it">
+      <SettingGroup>
+        <SwitchRow
+          label="Record who opens it"
+          description="Who opened it and which version, at most once per reader every 15 minutes. Visitors of a public link are counted without a name."
+          checked={enabled}
+          save={(readership_enabled) => save({ readership_enabled })}
+        />
+      </SettingGroup>
       {reads.isPending ? (
         <StateView state="loading" message="Loading who opened it…" />
       ) : reads.isError ? (
@@ -121,17 +92,21 @@ export function AnalyticsSection({
             ]}
           />
           {readers.length === 0 ? (
-            <p className={HINT}>
-              {on
-                ? 'Nobody has opened this artifact since recording was turned on.'
-                : 'Recording is off. Turn it on to see who opens this artifact.'}
-            </p>
+            <StateView
+              state="empty"
+              message={
+                enabled
+                  ? 'Nobody has opened this artifact since recording was turned on.'
+                  : 'Recording is off. Turn it on to see who opens this artifact.'
+              }
+            />
           ) : (
             <>
-              {!on && (
-                <p className={HINT}>
-                  Recording is off — these numbers stop growing until you turn it back on.
-                </p>
+              {!enabled && (
+                <StateView
+                  state="empty"
+                  message="Recording is off. These numbers stop growing until you turn it back on."
+                />
               )}
               {readers.map((r, i) => (
                 <ListRow
@@ -185,7 +160,6 @@ export function NotificationsSection({
   manager: boolean
   trashed: boolean
 }) {
-  const urlId = useId()
   const queryClient = useQueryClient()
   const path = { artifact_id: id }
   const key = ['artifact-viewer', id, 'notifications']
@@ -211,7 +185,6 @@ export function NotificationsSection({
   const [url, setUrl] = useState('')
   const [events, setEvents] = useState<string[]>(['version', 'comment'])
   const [secret, setSecret] = useState<string | null>(null)
-  const [watching, setWatching] = useState(false)
   const [removing, setRemoving] = useState<
     { kind: 'webhook'; item: Webhook } | { kind: 'watch'; item: Watch } | null
   >(null)
@@ -300,11 +273,14 @@ export function NotificationsSection({
       ) : lists.isError ? (
         <StateView state="failed" message="Could not load notifications." />
       ) : webhooks.length + watches.length === 0 ? (
-        <p className={HINT}>
-          {manager
-            ? 'Nothing yet — send changes to a URL or to your agent below.'
-            : 'You are not watching this artifact yet.'}
-        </p>
+        <StateView
+          state="empty"
+          message={
+            manager
+              ? 'Nothing yet. Send changes to a URL below, or use Watch in the ⋯ menu.'
+              : 'You are not watching this artifact yet. Use Watch in the ⋯ menu.'
+          }
+        />
       ) : (
         <div className="tw:flex tw:flex-col tw:gap-1">
           {webhooks.map((w) => (
@@ -385,47 +361,48 @@ export function NotificationsSection({
           ))}
         </div>
       )}
-      {!trashed && (
-        <div className="tw:flex tw:flex-col tw:gap-3">
-          <div>
-            <Button variant="secondary" size="small" onClick={() => setWatching(true)}>
-              {manager ? 'Send changes to my agent…' : 'Watch…'}
-            </Button>
-          </div>
-          {manager && (
-            <div className="tw:flex tw:flex-col tw:gap-2">
-              <FormGroup>
-                <Label htmlFor={urlId}>Send to a URL</Label>
-                <TextInput
-                  id={urlId}
-                  placeholder="https://example.com/hooks/agnes"
-                  autoComplete="off"
-                  value={url}
-                  onValueChange={setUrl}
+      {!trashed && manager && (
+        <SettingGroup title="Send to a URL">
+          <SettingRow
+            layout="stacked"
+            label="URL"
+            description="A signed POST to a system of yours."
+            control={({ controlId, descriptionId }) => (
+              <TextInput
+                id={controlId}
+                aria-describedby={descriptionId}
+                placeholder="https://example.com/hooks/agnes"
+                autoComplete="off"
+                value={url}
+                onValueChange={setUrl}
+              />
+            )}
+          />
+          {EVENTS.map((e) => (
+            <SettingRow
+              key={e.value}
+              label={e.label}
+              control={({ controlId }) => (
+                <Switch
+                  id={controlId}
+                  checked={events.includes(e.value)}
+                  onCheckedChange={(on) =>
+                    setEvents((cur) => (on ? [...cur, e.value] : cur.filter((x) => x !== e.value)))
+                  }
                 />
-                <FormGroup.Help>A signed POST to a system of yours.</FormGroup.Help>
-              </FormGroup>
-              <div className="tw:flex tw:flex-col tw:gap-1" role="group" aria-label="When">
-                {EVENTS.map((e) => (
-                  <Checkbox
-                    key={e.value}
-                    checked={events.includes(e.value)}
-                    onCheckedChange={(v) =>
-                      setEvents((cur) =>
-                        v === true ? [...cur, e.value] : cur.filter((x) => x !== e.value),
-                      )
-                    }
-                  >
-                    {e.label}
-                  </Checkbox>
-                ))}
-              </div>
-              {add.error && (
-                <p className="tw:m-0 tw:text-sm tw:text-destructive" role="alert">
-                  {add.error instanceof Error ? add.error.message : 'Could not add the webhook'}
-                </p>
               )}
-              <div className="tw:flex tw:gap-2">
+            />
+          ))}
+          {add.error && (
+            <Note tone="danger">
+              {add.error instanceof Error ? add.error.message : 'Could not add the webhook'}
+            </Note>
+          )}
+          <SettingRow
+            label="Add this webhook"
+            description="Test it first to see that it answers."
+            control={() => (
+              <span className="tw:flex tw:gap-2">
                 <Button
                   variant="secondary"
                   size="small"
@@ -442,27 +419,12 @@ export function NotificationsSection({
                 >
                   Add webhook
                 </Button>
-              </div>
-            </div>
-          )}
-          <p className={HINT}>
-            <AppLink href="/me/artifact-watches">All my watches</AppLink>
-          </p>
-        </div>
+              </span>
+            )}
+          />
+        </SettingGroup>
       )}
-      {watching && (
-        <WatchChannelDialog
-          open
-          quick
-          onOpenChange={setWatching}
-          client={api}
-          artifact={{ id, title }}
-          onWatched={() => {
-            toast.success('Watching')
-            void refresh()
-          }}
-        />
-      )}
+      {!trashed && <AppLink href="/me/artifact-watches">All my watches</AppLink>}
       <WebhookGuideDialog
         secret={secret}
         title="Webhook created"
@@ -486,7 +448,6 @@ export function NotificationsSection({
 }
 
 export function TransferSection({ api, id }: { api: ApiClient; id: string }) {
-  const fieldId = useId()
   const [owner, setOwner] = useState('')
   const [confirming, setConfirming] = useState(false)
   const transfer = useMutation({
@@ -508,20 +469,29 @@ export function TransferSection({ api, id }: { api: ApiClient; id: string }) {
       title="Transfer ownership"
       description="Admin only. The new owner gets full control; you keep your current level."
     >
-      <FormGroup>
-        <Label htmlFor={fieldId}>New owner user ID</Label>
-        <TextInput id={fieldId} placeholder="usr_…" value={owner} onValueChange={setOwner} />
-      </FormGroup>
-      <div>
-        <Button
-          variant="danger"
-          size="small"
-          disabled={!owner.trim()}
-          onClick={() => setConfirming(true)}
-        >
-          Transfer
-        </Button>
-      </div>
+      <SettingGroup>
+        <SettingRow
+          layout="stacked"
+          label="New owner user ID"
+          control={({ controlId }) => (
+            <TextInput id={controlId} placeholder="usr_…" value={owner} onValueChange={setOwner} />
+          )}
+        />
+        <SettingRow
+          label="Transfer this artifact"
+          description="You keep your current level."
+          control={() => (
+            <Button
+              variant="danger"
+              size="small"
+              disabled={!owner.trim()}
+              onClick={() => setConfirming(true)}
+            >
+              Transfer
+            </Button>
+          )}
+        />
+      </SettingGroup>
       {confirming && (
         <ConfirmAction
           open

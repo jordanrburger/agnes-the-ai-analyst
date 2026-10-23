@@ -1,10 +1,15 @@
 import { Button, copyToClipboard } from '@keboola/design'
-import { Gavel, History, Info, MessageSquare } from '@keboola/design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
-import { ArtifactFrame, StateView, type ViewerPageProps, type ViewerPanel } from '../../patterns'
+import {
+  ArtifactFrame,
+  AskAgnesButton,
+  StateView,
+  type ViewerPageProps,
+  type ViewerPanel,
+} from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { embedSrc } from './embed'
 import { baseline, readSeen, whatChanged, writeSeen, type Seen } from '../artifact-reading/model'
@@ -17,7 +22,7 @@ import { CompareDialog, VersionsBody } from './VersionsPanel'
 import { SHEET_TARGETS, SettingsSheet } from './settings/SettingsSheet'
 import { DecisionsBody } from './DecisionsPanel'
 import { DetailsBody } from './DetailsPanel'
-import { AskButton, Lead, Marks, VersionChip, at, readerHides, viewerMenu } from './bar'
+import { Lead, Marks, VersionChip, at, readerHides, viewerMenu } from './bar'
 import { ConfirmDialog, TextDialog, type ConfirmKind, type ViewerDialog } from './dialogs'
 
 function storage(): Storage | null {
@@ -101,6 +106,10 @@ export function useArtifactViewer(
   const [picked, setPicked] = useState<number | null>(null)
   const showing = picked ?? head
   const [panel, setPanel] = useState<string | null>(() => panelFor(window.location.hash))
+  const [lastPanel, setLastPanel] = useState<string | null>(null)
+  useEffect(() => {
+    if (panel) setLastPanel(panel)
+  }, [panel])
   const [presenting, setPresenting] = useState(false)
   const [highlight, setHighlight] = useState(false)
   const [changesShut, setChangesShut] = useState(false)
@@ -247,7 +256,6 @@ export function useArtifactViewer(
     {
       value: 'comments',
       label: 'Comments',
-      icon: <MessageSquare aria-hidden size={18} />,
       count: comments.counts?.open || undefined,
       body: <CommentsBody ctx={commentsCtx} state={comments} />,
       footer:
@@ -258,15 +266,11 @@ export function useArtifactViewer(
     {
       value: 'versions',
       label: 'Versions',
-      icon: <History aria-hidden size={18} />,
-      wideOnly: true,
       body: <VersionsBody ctx={versionsCtx} />,
     },
     {
       value: 'decisions',
       label: 'Decisions',
-      icon: <Gavel aria-hidden size={18} />,
-      wideOnly: true,
       body: (
         <DecisionsBody
           ctx={{
@@ -285,8 +289,6 @@ export function useArtifactViewer(
           {
             value: 'details',
             label: 'Details',
-            icon: <Info aria-hidden size={18} />,
-            wideOnly: true,
             body: (
               <DetailsBody
                 ctx={{
@@ -295,7 +297,6 @@ export function useArtifactViewer(
                   viewer,
                   manage,
                   head,
-                  publicLinks: bootstrap.artifacts?.public_links !== false,
                 }}
               />
             ),
@@ -313,6 +314,7 @@ export function useArtifactViewer(
     query: artifact,
     panel,
     onPanelChange: setPanel,
+    lastPanel,
     presenting,
     onPresentingChange: setPresenting,
     bar: (a) => ({
@@ -338,16 +340,20 @@ export function useArtifactViewer(
       ),
       secondaryAction:
         a.viewer?.ask_url && !trashed && !hides.has('chat') ? (
-          <AskButton href={a.viewer.ask_url} />
+          <AskAgnesButton href={a.viewer.ask_url} label="Ask Agnes" />
         ) : undefined,
       present:
         !trashed && head !== null && !!a.url && a.presentation !== 'off' && !hides.has('present'),
       primaryAction: trashed ? (
         at(a.viewer?.level, 'manage') ? (
-          <Button onClick={() => setDialog({ kind: 'confirm', action: 'restore' })}>Restore</Button>
+          <Button size="small" onClick={() => setDialog({ kind: 'confirm', action: 'restore' })}>
+            Restore
+          </Button>
         ) : undefined
       ) : at(a.viewer?.level, 'owner') ? (
-        <Button onClick={() => setSharing(true)}>Share</Button>
+        <Button size="small" onClick={() => setSharing(true)}>
+          Share
+        </Button>
       ) : undefined,
       menu: viewerMenu(a, a.viewer, {
         settings: () => setSettings('pd-sheet'),

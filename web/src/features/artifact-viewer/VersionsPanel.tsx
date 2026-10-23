@@ -11,6 +11,7 @@ import {
   ListRow,
   OverflowMenu,
   Segmented,
+  SettingGroup,
   StateView,
 } from '../../patterns'
 import { toast } from '../../patterns/toast'
@@ -131,9 +132,6 @@ export function VersionsBody({ ctx }: { ctx: VersionsContext }) {
           )
         })}
       </div>
-      <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
-        Older versions stay readable. The current version is the one readers see.
-      </p>
       {pending && (
         <ConfirmAction
           open
@@ -294,12 +292,6 @@ export function CompareDialog({
           <Segmented.Item value="changes">Changes</Segmented.Item>
           <Segmented.Item value="side">Side by side</Segmented.Item>
         </Segmented>
-        {stats && !same && (
-          <span className="tw:text-sm tw:text-muted-foreground">
-            +{stats.added ?? 0} −{stats.removed ?? 0} lines · comparing the{' '}
-            {diff.data?.kind === 'markdown' ? 'Markdown source' : 'built HTML'}
-          </span>
-        )}
       </div>
       {same ? (
         <StateView state="empty" message="Pick two different versions." />
@@ -311,34 +303,42 @@ export function CompareDialog({
             <StateView state="failed" message="These versions couldn’t be read." />
           ) : (
             <CodeBlock
-              label={`v${a} → v${b}`}
+              label={[
+                `v${a} → v${b}`,
+                stats ? `+${stats.added ?? 0} −${stats.removed ?? 0} lines` : null,
+                diff.data?.kind === 'markdown' ? 'Markdown source' : 'built HTML',
+              ]
+                .filter(Boolean)
+                .join(' · ')}
               code={texts.data?.after ?? ''}
               compareTo={texts.data?.before ?? ''}
               wrap
             />
           )}
           {queries && (
-            <div className="tw:flex tw:flex-col tw:gap-2">
-              <span className="tw:font-medium">Data queries</span>
+            <SettingGroup title="Data queries">
               {!queries.changed ? (
-                <span className="tw:text-sm tw:text-muted-foreground">
-                  The data queries did not change.
-                </span>
+                <StateView state="empty" message="The data queries did not change." />
               ) : typeof queries.unified === 'string' ? (
                 <CodeBlock label="Data queries diff" code={queries.unified} />
               ) : (
-                <span className="tw:text-sm tw:text-muted-foreground">
-                  {[
-                    ['Added', queries.queries?.added],
-                    ['Removed', queries.queries?.removed],
-                    ['Changed', queries.queries?.changed],
-                  ]
-                    .filter(([, names]) => Array.isArray(names) && names.length > 0)
-                    .map(([label, names]) => `${String(label)}: ${(names as string[]).join(', ')}`)
-                    .join(' · ') || 'The data queries changed.'}
-                </span>
+                <StateView
+                  state="empty"
+                  message={
+                    [
+                      ['Added', queries.queries?.added],
+                      ['Removed', queries.queries?.removed],
+                      ['Changed', queries.queries?.changed],
+                    ]
+                      .filter(([, names]) => Array.isArray(names) && names.length > 0)
+                      .map(
+                        ([label, names]) => `${String(label)}: ${(names as string[]).join(', ')}`,
+                      )
+                      .join(' · ') || 'The data queries changed.'
+                  }
+                />
               )}
-            </div>
+            </SettingGroup>
           )}
         </div>
       ) : (
@@ -346,16 +346,12 @@ export function CompareDialog({
           <Checkbox id={syncId} checked={together} onCheckedChange={(v) => setTogether(v === true)}>
             Scroll together
           </Checkbox>
-          <div className="tw:flex tw:flex-wrap tw:gap-3" style={{ minHeight: '60vh' }}>
+          <div className="tw:grid tw:gap-3 tw:md:grid-cols-2">
             {[a, b].map((n, i) => (
-              <div
-                key={n}
-                className="tw:flex tw:flex-col tw:gap-1"
-                style={{ flex: '1 1 320px', minHeight: '50vh' }}
-              >
-                <span className="tw:text-sm tw:font-medium">v{n}</span>
+              <div key={n} className="tw:flex tw:h-128 tw:flex-col">
                 <ArtifactFrame
                   title={`Version ${n}`}
+                  note={`v${n}`}
                   seed={`${ctx.id}-${n}`}
                   openHref={ctx.url ? `${ctx.url}/v/${n}` : null}
                   loadKey={`${n}:${i === 0 ? b : a}`}
@@ -363,7 +359,6 @@ export function CompareDialog({
                   onFrame={(node) => {
                     frames.current[i === 0 ? 'left' : 'right'] = node
                   }}
-                  style={{ flex: '1 1 auto' }}
                 />
               </div>
             ))}

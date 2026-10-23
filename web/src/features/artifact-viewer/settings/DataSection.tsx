@@ -1,6 +1,6 @@
-import { Button, Checkbox, FormGroup, Label, RadioGroup, Select, Textarea } from '@keboola/design'
+import { Button, RadioGroup, Textarea } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useId, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { ApiClient } from '../../../api/client'
 import type { components } from '../../../api/schema'
 import {
@@ -12,13 +12,20 @@ import {
   StateView,
   relativeAgo,
 } from '../../../patterns'
+import { SettingGroup, SettingRow } from '../../../patterns/SettingRow'
 import { toast } from '../../../patterns/toast'
-import type { DataMode, Draft, SettingsContext } from './model'
+import { SelectRow, SwitchRow, errorText } from './autosave'
+import {
+  dataDraft,
+  dataPut,
+  type DataDraft,
+  type DataMode,
+  type DataSettings,
+  type SettingsContext,
+} from './model'
 
 type DataResponse = components['schemas']['ArtifactDataResponse']
 type Review = components['schemas']['ArtifactCodeReview']
-
-const HINT = 'tw:m-0 tw:text-sm tw:text-muted-foreground'
 
 function detailText(error: unknown, fallback: string): string {
   const d = (error as { detail?: unknown } | undefined)?.detail
@@ -31,23 +38,57 @@ function detailText(error: unknown, fallback: string): string {
 export function DataSection({
   api,
   id,
-  draft,
-  set,
+  settings,
   ctx,
   isAdmin,
-  savedMode,
 }: {
   api: ApiClient
   id: string
-  draft: Draft
-  set: (patch: Partial<Draft>) => void
+  settings: DataSettings | undefined
   ctx: SettingsContext
   isAdmin: boolean
-  savedMode: DataMode
 }) {
-  const ids = { identity: useId(), cadence: useId() }
   const queryClient = useQueryClient()
   const path = { artifact_id: id }
+  const server = useMemo(() => dataDraft(settings), [settings])
+  const savedMode = server.data_mode
+  const [draft, setDraft] = useState<DataDraft>(server)
+  const [problem, setProblem] = useState<{ kind: 'missing' | 'failed'; message: string } | null>(
+    null,
+  )
+  const [saving, setSaving] = useState(false)
+  useEffect(() => {
+    setDraft(server)
+    setProblem(null)
+  }, [server])
+  const apply = async (next: DataDraft) => {
+    setDraft(next)
+    setProblem(null)
+    const put = dataPut(next, {
+      hasAccounts: ctx.backing_accounts.length > 0,
+      remoteShown: ctx.remote_tables_available && next.data_mode !== 'none',
+    })
+    if (put.problem || !put.body) {
+      setProblem({ kind: 'missing', message: put.problem ?? '' })
+      return
+    }
+    setSaving(true)
+    try {
+      const { error, response } = await api.PUT('/api/artifacts/{artifact_id}/data-settings', {
+        params: { path },
+        body: put.body,
+      } as never)
+      if (error || !response.ok)
+        throw new Error(errorText(error, 'The data settings couldn’t be saved.'))
+      toast.success('Saved')
+      await queryClient.invalidateQueries({ queryKey: ['artifact-viewer', id] })
+    } catch (e) {
+      setDraft(server)
+      throw e
+    } finally {
+      setSaving(false)
+    }
+  }
   const data = useQuery({
     queryKey: ['artifact-viewer', id, 'data'],
     queryFn: async () => {
@@ -95,124 +136,152 @@ export function DataSection({
   const account = ctx.backing_accounts.find((a) => a.id === draft.identity)
   const authors = ctx.viewer_authors
   const viewerLocked = !!authors && !authors.approved && !isAdmin && savedMode !== 'viewer'
-  const cadenceItems = ctx.cadence_choices.some((c) => c.value === draft.cadence)
-    ? ctx.cadence_choices
-    : [
-        { value: draft.cadence, label: `Every ${draft.cadence} seconds (current)` },
-        ...ctx.cadence_choices,
-      ]
+  const cadenceItems = (
+    ctx.cadence_choices.some((c) => c.value === draft.cadence)
+      ? ctx.cadence_choices
+      : [
+          { value: draft.cadence, label: `Every ${draft.cadence} seconds (current)` },
+          ...ctx.cadence_choices,
+        ]
+  ).map((c) => ({ value: c.value, label: c.label }))
+  const authorsText = authors
+    ? isAdmin
+      ? `You’re an Admin, so you can always choose “Each reader sees their own”. Other authors need to be in the “${authors.group}” group.`
+      : authors.approved
+        ? `You can choose “Each reader sees their own”: you’re in the “${authors.group}” group.`
+        : `Only members of the “${authors.group}” group and Admins can choose “Each reader sees their own”. Ask an admin to add you.`
+    : null
   const d = data.data
+  const identityMissing = problem?.kind === 'missing' && draft.data_mode === 'shared'
   return (
     <SidePanelSection
       title="Data"
-      description="An artifact can show live numbers from the catalog. Choose whose access the numbers are fetched with."
+      description="An artifact can show live numbers from the catalog."
     >
-      <RadioGroup<DataMode>
-        variant="radio-block"
-        aria-label="Live data"
-        value={draft.data_mode}
-        onValueChange={(data_mode) => set({ data_mode })}
-      >
-        <RadioGroup.Item value="none" description="The artifact shows only what is written in it.">
-          No live data
-        </RadioGroup.Item>
-        <RadioGroup.Item
-          value="shared"
-          description="Runs under a technical account an admin set up. Everyone who can open the artifact sees the same numbers."
-        >
-          Same data for everyone
-        </RadioGroup.Item>
-        <RadioGroup.Item
-          value="viewer"
-          disabled={viewerLocked}
-          description="Runs as the person reading, with their own access. Two readers may see different numbers. Only authors an Admin approved may choose this, and each version's code is security-checked before readers' data appears."
-        >
-          Each reader sees their own
-        </RadioGroup.Item>
-      </RadioGroup>
-      {authors && (
-        <p className={HINT}>
-          {isAdmin
-            ? `You're an Admin, so you can always choose “Each reader sees their own”. Other authors need to be in the “${authors.group}” group.`
-            : authors.approved
-              ? `You can choose “Each reader sees their own” — you're in the “${authors.group}” group.`
-              : `Only members of the “${authors.group}” group and Admins can choose “Each reader sees their own”. Ask an admin to add you.`}{' '}
-          {isAdmin && authors.group_id && (
-            <AppLink href={`/admin/access?group=${encodeURIComponent(authors.group_id)}`}>
-              Manage group
-            </AppLink>
+      {problem?.kind === 'failed' && <Note tone="danger">{problem.message}</Note>}
+      <SettingGroup>
+        <SettingRow
+          layout="stacked"
+          label="Live data"
+          description={
+            <>
+              Whose access the numbers are fetched with. {authorsText}{' '}
+              {isAdmin && authors?.group_id && (
+                <AppLink href={`/admin/access?group=${encodeURIComponent(authors.group_id)}`}>
+                  Manage group
+                </AppLink>
+              )}
+            </>
+          }
+          control={({ controlId, descriptionId }) => (
+            <RadioGroup<DataMode>
+              id={controlId}
+              aria-describedby={descriptionId}
+              variant="radio-block"
+              value={draft.data_mode}
+              disabled={saving}
+              onValueChange={(data_mode) =>
+                void apply({ ...draft, data_mode }).catch((e) =>
+                  setProblem({
+                    kind: 'failed',
+                    message:
+                      e instanceof Error ? e.message : 'The data settings couldn’t be saved.',
+                  }),
+                )
+              }
+            >
+              <RadioGroup.Item
+                value="none"
+                description="The artifact shows only what is written in it."
+              >
+                No live data
+              </RadioGroup.Item>
+              <RadioGroup.Item
+                value="shared"
+                description="Runs under a technical account an admin set up. Everyone who can open the artifact sees the same numbers."
+              >
+                Same data for everyone
+              </RadioGroup.Item>
+              <RadioGroup.Item
+                value="viewer"
+                disabled={viewerLocked}
+                description="Runs as the person reading, with their own access. Two readers may see different numbers. Each version's code is security-checked before readers' data appears."
+              >
+                Each reader sees their own
+              </RadioGroup.Item>
+            </RadioGroup>
           )}
-        </p>
-      )}
-      {draft.data_mode === 'shared' &&
-        (ctx.backing_accounts.length > 0 ? (
-          <FormGroup>
-            <Label htmlFor={ids.identity}>Technical account</Label>
-            <Select
-              id={ids.identity}
+        />
+        {draft.data_mode === 'shared' &&
+          (ctx.backing_accounts.length > 0 ? (
+            <SelectRow
+              layout="stacked"
+              label="Technical account"
+              description={
+                <>
+                  {account
+                    ? account.audience_names.length
+                      ? `May serve readers in: ${account.audience_names.join(', ')}.`
+                      : 'This account may not serve any group yet.'
+                    : 'Pick the account the numbers are fetched with.'}{' '}
+                  Its access is used, not yours or the reader’s.{' '}
+                  {isAdmin && account && (
+                    <AppLink
+                      href={`/admin/users/${encodeURIComponent(account.id)}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      Open account ↗
+                    </AppLink>
+                  )}
+                </>
+              }
               placeholder="Choose an account…"
+              disabled={saving}
+              value={draft.identity}
               items={ctx.backing_accounts.map((a) => ({
                 value: a.id,
                 label: a.unreadable_tables?.length
                   ? `${a.label} (cannot read ${a.unreadable_tables.join(', ')})`
                   : a.label,
               }))}
-              value={draft.identity}
-              onValueChange={(identity) => set({ identity })}
+              save={(identity) => apply({ ...draft, identity })}
             />
-            <FormGroup.Help>
-              {account
-                ? account.audience_names.length
-                  ? `May serve readers in: ${account.audience_names.join(', ')}.`
-                  : 'This account may not serve any group yet.'
-                : 'Pick the account the numbers are fetched with.'}{' '}
-              The numbers are fetched with this account's access, not yours or the reader's.
-            </FormGroup.Help>
-            {account?.unreadable_tables?.length ? (
-              <Note tone="warn">
-                This account cannot read {account.unreadable_tables.join(', ')}, which your queries
-                use. An admin has to give it access.
-              </Note>
-            ) : null}
-            {isAdmin && account && (
-              <AppLink
-                href={`/admin/users/${encodeURIComponent(account.id)}`}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                Open account ↗
-              </AppLink>
-            )}
-          </FormGroup>
-        ) : (
-          <Note tone="neutral">
-            No technical account is available for artifacts yet. Ask an admin to allow a technical
-            account for artifacts — they choose which groups it may serve.
-          </Note>
-        ))}
+          ) : null)}
+      </SettingGroup>
+      {identityMissing && <Note tone="warn">{problem.message}</Note>}
+      {draft.data_mode === 'shared' && account?.unreadable_tables?.length ? (
+        <Note tone="warn">
+          This account cannot read {account.unreadable_tables.join(', ')}, which your queries use.
+          An admin has to give it access.
+        </Note>
+      ) : null}
       {draft.data_mode === 'shared' && isAdmin && ctx.other_service_accounts > 0 && (
-        <p className={HINT}>
-          {ctx.other_service_accounts} other service account
-          {ctx.other_service_accounts === 1 ? ' is' : 's are'} not enabled — enable one in Admin →
-          Users → Service accounts.
-        </p>
+        <StateView
+          state="empty"
+          message={`${ctx.other_service_accounts} other service account${ctx.other_service_accounts === 1 ? ' is' : 's are'} not enabled. Enable one in Admin → Users → Service accounts.`}
+        />
       )}
       {draft.data_mode !== 'none' && (
-        <FormGroup>
-          <Label htmlFor={ids.cadence}>Refresh at most</Label>
-          <Select
-            id={ids.cadence}
-            items={cadenceItems}
+        <SettingGroup>
+          <SelectRow
+            label="Refresh at most"
+            description="The shortest gap between two data refreshes."
+            disabled={saving}
             value={draft.cadence}
-            onValueChange={(cadence) => set({ cadence })}
+            items={cadenceItems}
+            save={(cadence) => apply({ ...draft, cadence })}
           />
-          <FormGroup.Help>The shortest gap between two data refreshes.</FormGroup.Help>
-        </FormGroup>
-      )}
-      {ctx.remote_tables_available && draft.data_mode !== 'none' && (
-        <Checkbox checked={draft.remote} onCheckedChange={(v) => set({ remote: v === true })}>
-          Allow queries on warehouse tables that are queried live (slower, may incur warehouse cost)
-        </Checkbox>
+          {ctx.remote_tables_available && (
+            <SwitchRow
+              label="Live warehouse tables"
+              description="Allow queries on tables queried live. Slower, and may incur warehouse cost."
+              disabled={saving}
+              checked={draft.remote}
+              save={(remote) => apply({ ...draft, remote })}
+            />
+          )}
+        </SettingGroup>
       )}
       <DataStatus
         data={d}
@@ -258,30 +327,38 @@ function DataStatus({
         ? "Each reader's numbers are fetched when they open the artifact."
         : `${latest ? `Data as of ${relativeAgo(latest)}` : 'Not refreshed yet — press Refresh now to fetch the first numbers.'}${data.queries.some((q) => q.last_error) ? ' · the last refresh of a query failed' : ''}`
   return (
-    <div className="tw:flex tw:flex-col tw:gap-2">
-      <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
-        <p className={`${HINT} tw:flex-1`}>{summary}</p>
-        {savedMode === 'shared' && (
-          <Button
-            variant="secondary"
-            size="small"
-            disabled={refreshing || !data.can_refresh}
-            onClick={onRefresh}
-          >
-            {refreshing ? 'Refreshing…' : 'Refresh now'}
-          </Button>
-        )}
-      </div>
+    <>
+      <SettingGroup>
+        <SettingRow
+          label="Latest data"
+          description={summary}
+          control={() =>
+            savedMode === 'shared' ? (
+              <Button
+                variant="secondary"
+                size="small"
+                disabled={refreshing || !data.can_refresh}
+                onClick={onRefresh}
+              >
+                {refreshing ? 'Refreshing…' : 'Refresh now'}
+              </Button>
+            ) : null
+          }
+        />
+      </SettingGroup>
       {data.queries.length === 0 ? (
-        <p className={HINT}>
-          {savedMode === 'none'
-            ? 'Turn live data on to see the queries this artifact asks for.'
-            : 'The current version asks for no data.'}
-        </p>
+        <StateView
+          state="empty"
+          message={
+            savedMode === 'none'
+              ? 'Turn live data on to see the queries this artifact asks for.'
+              : 'The current version asks for no data.'
+          }
+        />
       ) : (
         data.queries.map((q) => <QueryRow key={q.name} q={q} />)
       )}
-    </div>
+    </>
   )
 }
 
@@ -329,7 +406,6 @@ function SecurityCheck({
   review: Review
   isAdmin: boolean
 }) {
-  const reasonId = useId()
   const [reason, setReason] = useState('')
   const queryClient = useQueryClient()
   const reload = () =>
@@ -369,82 +445,89 @@ function SecurityCheck({
   const text = authorHeld
     ? 'Held — the author of this version is not approved for per-reader data.'
     : (REVIEW_TEXT[state] ?? 'Not checked yet — it starts when readers open this version.')
+  const findings = review.findings.map((f) =>
+    [
+      f.severity ? String(f.severity).charAt(0).toUpperCase() + String(f.severity).slice(1) : null,
+      [f.where, f.why].filter(Boolean).map(String).join(': '),
+    ]
+      .filter(Boolean)
+      .join(' · '),
+  )
   return (
-    <div className="tw:flex tw:flex-col tw:gap-2">
-      <span className="tw:text-sm tw:font-medium">Security check for per-reader data</span>
+    <SettingGroup title="Security check for per-reader data">
       <Note tone={state === 'approved' && !authorHeld ? 'neutral' : 'warn'}>
         {text}
         {state === 'needs_admin' && !review.automatic
           ? ' This instance has no automatic check, so an Admin approves each version.'
           : ''}
       </Note>
-      <p className={HINT}>
-        {review.author.approved
-          ? `Author of v${review.version ?? '—'}: approved for per-reader data.`
-          : `Held: the author of v${review.version ?? '—'} is not approved — they need to be in the “${review.author.group}” group in Admin → Access.`}
-      </p>
-      {review.reviewer_display && review.reviewed_at && (
-        <p className={HINT}>
-          Checked by {review.reviewer_display} {relativeAgo(review.reviewed_at)}
-          {review.note ? ` — ${review.note}` : ''}
-        </p>
-      )}
-      {review.findings.map((f, i) => (
-        <p key={i} className={HINT}>
-          {[
-            f.severity
-              ? String(f.severity).charAt(0).toUpperCase() + String(f.severity).slice(1)
-              : null,
-            [f.where, f.why].filter(Boolean).map(String).join(': '),
-          ]
-            .filter(Boolean)
-            .join(' · ')}
-        </p>
-      ))}
-      {(isAdmin || !state || state === 'error') && (
-        <div>
-          <Button
-            variant="secondary"
-            size="small"
-            disabled={rerun.isPending}
-            onClick={() => rerun.mutate()}
-          >
-            Re-run check
-          </Button>
-        </div>
-      )}
-      {isAdmin && (
-        <FormGroup>
-          <Label htmlFor={reasonId}>
-            Admin decision for this version — reason (required, stored on the version)
-          </Label>
-          <Textarea
-            id={reasonId}
-            minRows={2}
-            maxLength={1000}
-            value={reason}
-            onValueChange={setReason}
-          />
-          <div className="tw:flex tw:gap-2">
+      <SettingRow
+        label={`Author of v${review.version ?? '—'}`}
+        description={
+          review.author.approved
+            ? 'Approved for per-reader data.'
+            : `Held: not approved. They need to be in the “${review.author.group}” group in Admin → Access.`
+        }
+        control={() =>
+          isAdmin || !state || state === 'error' ? (
             <Button
               variant="secondary"
               size="small"
-              disabled={!reason.trim() || decide.isPending}
-              onClick={() => decide.mutate('approve')}
+              disabled={rerun.isPending}
+              onClick={() => rerun.mutate()}
             >
-              Approve anyway
+              Re-run check
             </Button>
-            <Button
-              variant="danger"
-              size="small"
-              disabled={!reason.trim() || decide.isPending}
-              onClick={() => decide.mutate('revoke')}
-            >
-              Revoke approval
-            </Button>
-          </div>
-        </FormGroup>
+          ) : null
+        }
+      />
+      {review.reviewer_display && review.reviewed_at && (
+        <SettingRow
+          label="Last check"
+          description={`By ${review.reviewer_display} ${relativeAgo(review.reviewed_at)}${review.note ? `: ${review.note}` : ''}`}
+          control={() => null}
+        />
       )}
-    </div>
+      {findings.map((finding, i) => (
+        <SettingRow key={i} label="Finding" description={finding} control={() => null} />
+      ))}
+      {isAdmin && (
+        <SettingRow
+          layout="stacked"
+          label="Admin decision for this version"
+          description="A reason is required and stored on the version."
+          control={({ controlId, descriptionId }) => (
+            <div className="tw:flex tw:flex-col tw:gap-2">
+              <Textarea
+                id={controlId}
+                aria-describedby={descriptionId}
+                minRows={2}
+                maxLength={1000}
+                value={reason}
+                onValueChange={setReason}
+              />
+              <div className="tw:flex tw:gap-2">
+                <Button
+                  variant="secondary"
+                  size="small"
+                  disabled={!reason.trim() || decide.isPending}
+                  onClick={() => decide.mutate('approve')}
+                >
+                  Approve anyway
+                </Button>
+                <Button
+                  variant="danger"
+                  size="small"
+                  disabled={!reason.trim() || decide.isPending}
+                  onClick={() => decide.mutate('revoke')}
+                >
+                  Revoke approval
+                </Button>
+              </div>
+            </div>
+          )}
+        />
+      )}
+    </SettingGroup>
   )
 }

@@ -1,21 +1,19 @@
-import { Badge } from '@keboola/design'
-import { ArrowLeft, Presentation, X } from '@keboola/design/icons'
+import { Presentation, X } from '@keboola/design/icons'
 import { useEffect, useRef, type ReactNode } from 'react'
 import { ApiError } from '../api/errors'
-import { AppLink } from './AppLink'
 import { IconButton } from './IconButton'
 import type { QueryLike } from './IndexPage'
-import { OverflowMenu, type OverflowMenuItem } from './OverflowMenu'
+import type { OverflowMenuItem } from './OverflowMenu'
 import { PageSkeleton } from './PageSkeleton'
+import { RecordBar } from './RecordBar'
 import { SidePanel } from './SidePanel'
 import './ViewerPage.css'
 
 export interface ViewerPanel {
   value: string
   label: string
-  icon: ReactNode
   count?: number
-  wideOnly?: boolean
+  flag?: boolean
   body: ReactNode
   footer?: ReactNode
 }
@@ -40,6 +38,7 @@ export interface ViewerPageProps<T> {
   panels?: (entity: T) => ViewerPanel[]
   panel: string | null
   onPanelChange: (panel: string | null) => void
+  lastPanel?: string | null
   presenting?: boolean
   onPresentingChange?: (presenting: boolean) => void
   loading: ReactNode
@@ -97,6 +96,7 @@ export function ViewerPage<T>({
   panels,
   panel,
   onPanelChange,
+  lastPanel = null,
   presenting = false,
   onPresentingChange,
   loading,
@@ -115,68 +115,41 @@ export function ViewerPage<T>({
   const active = tabs.find((t) => t.value === panel) ?? null
   const shown = canvas(entity)
   const notices = banners?.(entity)
-  const toggle = (value: string) => onPanelChange(panel === value ? null : value)
+  const reopen = tabs.find((t) => t.value === lastPanel) ?? tabs[0] ?? null
   return (
     <div className="viewer-page">
-      <header className="viewer-page__bar">
-        <IconButton label={head.back.label} variant="invisible" size="icon" asChild>
-          <AppLink href={head.back.href}>
-            <ArrowLeft aria-hidden size={18} />
-          </AppLink>
-        </IconButton>
-        <div className="viewer-page__title">
-          {head.lead}
-          <h1 className="viewer-page__name" title={head.title}>
-            {head.title}
-          </h1>
-          {head.marks && <div className="viewer-page__marks">{head.marks}</div>}
-        </div>
-        <div className="viewer-page__actions">
-          {head.secondaryAction && (
-            <span className="viewer-page__wide">{head.secondaryAction}</span>
-          )}
-          {tabs.map((t) => (
-            <span key={t.value} className={t.wideOnly ? 'viewer-page__wide' : undefined}>
-              <IconButton
-                label={t.count ? `${t.label}, ${t.count}` : t.label}
-                variant="invisible"
-                size="icon"
-                aria-pressed={panel === t.value}
-                className="viewer-page__toggle"
-                onClick={() => toggle(t.value)}
-              >
-                {t.icon}
-                {t.count ? (
-                  <Badge
-                    variant="pill"
-                    color="blue-inverse"
-                    className="viewer-page__count"
-                    aria-hidden
-                  >
-                    {t.count}
-                  </Badge>
-                ) : null}
-              </IconButton>
-            </span>
-          ))}
-          {head.present && onPresentingChange && (
-            <span className="viewer-page__wide">
-              <IconButton
-                label="Present"
-                variant="invisible"
-                size="icon"
-                onClick={() => onPresentingChange(true)}
-              >
-                <Presentation aria-hidden size={18} />
-              </IconButton>
-            </span>
-          )}
-          {head.primaryAction && <span className="viewer-page__primary">{head.primaryAction}</span>}
-          {head.menu && head.menu.length > 0 && (
-            <OverflowMenu label={head.menuLabel ?? 'More actions'} items={head.menu} />
-          )}
-        </div>
-      </header>
+      <RecordBar
+        back={head.back}
+        lead={head.lead}
+        title={head.title}
+        marks={head.marks}
+        secondaryAction={head.secondaryAction}
+        tools={
+          head.present && onPresentingChange ? (
+            <IconButton
+              label="Present"
+              variant="invisible"
+              size="icon-sm"
+              onClick={() => onPresentingChange(true)}
+            >
+              <Presentation aria-hidden size={16} />
+            </IconButton>
+          ) : undefined
+        }
+        primaryAction={head.primaryAction}
+        menu={head.menu}
+        menuLabel={head.menuLabel}
+        panel={
+          tabs.length > 0
+            ? {
+                open: active !== null,
+                onToggle: () => onPanelChange(active ? null : (reopen?.value ?? null)),
+                label: 'Panel',
+                flag: tabs.some((t) => t.flag),
+              }
+            : undefined
+        }
+      />
       <div className="viewer-page__body">
         <div className="viewer-page__stage">
           {notices && <div className="viewer-page__banners">{notices}</div>}

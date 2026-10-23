@@ -1,4 +1,14 @@
-import { Button, Checkbox, FormGroup, Label, Select, TextInput, Textarea } from '@keboola/design'
+import {
+  Button,
+  Checkbox,
+  DropdownMenu,
+  FormGroup,
+  Label,
+  Select,
+  TextInput,
+  Textarea,
+} from '@keboola/design'
+import { ChevronDownIcon, SparklesIcon } from '@keboola/design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useId, useState } from 'react'
 import type { ApiClient } from '../../api/client'
@@ -7,11 +17,14 @@ import {
   AppLink,
   ConfirmAction,
   DialogShell,
+  FactList,
   ListRow,
   OverflowMenu,
+  SettingGroup,
+  SidePanelSection,
   StateView,
   StatusMark,
-  shortDate,
+  relativeAgo,
   type OverflowMenuItem,
 } from '../../patterns'
 import { ProseInline } from '../../patterns/ProseView'
@@ -186,7 +199,6 @@ export function DecisionsBody({ ctx }: { ctx: DecisionsContext }) {
   const [deleting, setDeleting] = useState<Decision | null>(null)
   const [suggestFrom, setSuggestFrom] = useState(String(ctx.head ?? ctx.versions[0] ?? ''))
   const [drafts, setDrafts] = useState<{ version: number; drafts: Draft[] } | null>(null)
-  const suggestId = useId()
   const refresh = () => queryClient.invalidateQueries({ queryKey: k.list })
   const remove = useMutation({
     mutationFn: (d: Decision) => client.remove(d.id),
@@ -198,7 +210,7 @@ export function DecisionsBody({ ctx }: { ctx: DecisionsContext }) {
     },
   })
   const suggest = useMutation({
-    mutationFn: () => client.suggest(Number(suggestFrom)),
+    mutationFn: (n: number) => client.suggest(n),
     meta: { errorShownInline: true },
     onSuccess: (r) => setDrafts(r),
     onError: (e) => toast.error(e instanceof Error ? e.message : 'Could not get suggestions'),
@@ -208,52 +220,46 @@ export function DecisionsBody({ ctx }: { ctx: DecisionsContext }) {
   const writer = ctx.canWrite
   return (
     <div className="tw:flex tw:flex-col tw:gap-4">
-      <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
-        What was decided about this artifact, by whom and why. Decisions sit beside the versions and
-        never change the document.
-      </p>
       {writer && (
-        <div className="tw:flex tw:flex-col tw:gap-3">
-          <div>
-            <Button
-              variant="secondary"
-              size="small"
-              onClick={() => setEditing({ values: blank(ctx.head) })}
-            >
-              Record a decision
-            </Button>
-          </div>
-          {ctx.versions.length > 0 && (
-            <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
-              <Label htmlFor={suggestId}>Suggest from</Label>
-              <Select
-                id={suggestId}
-                items={ctx.versions.map((n) => ({ value: String(n), label: `v${n}` }))}
-                value={suggestFrom}
-                onValueChange={setSuggestFrom}
-              />
-              <Button
-                variant="secondary"
-                size="small"
-                disabled={!ctx.aiAvailable || suggest.isPending}
-                onClick={() => suggest.mutate()}
-              >
-                {suggest.isPending ? `Reading v${suggestFrom}…` : 'Suggest'}
-              </Button>
-            </div>
+        <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
+          <Button
+            variant="secondary"
+            size="small"
+            onClick={() => setEditing({ values: blank(ctx.head) })}
+          >
+            Record a decision
+          </Button>
+          {ctx.aiAvailable && ctx.versions.length > 0 && (
+            <DropdownMenu>
+              <DropdownMenu.Trigger asChild>
+                <Button variant="invisible" size="small" disabled={suggest.isPending}>
+                  <SparklesIcon aria-hidden size={14} />
+                  {suggest.isPending ? `Reading v${suggestFrom}…` : 'Suggest from comments'}
+                  <ChevronDownIcon aria-hidden size={14} />
+                </Button>
+              </DropdownMenu.Trigger>
+              <DropdownMenu.Content align="start">
+                {ctx.versions.map((n) => (
+                  <DropdownMenu.Item
+                    key={n}
+                    onSelect={() => {
+                      setSuggestFrom(String(n))
+                      suggest.mutate(n)
+                    }}
+                  >
+                    {`v${n}${n === ctx.head ? ' (current)' : ''}`}
+                  </DropdownMenu.Item>
+                ))}
+              </DropdownMenu.Content>
+            </DropdownMenu>
           )}
         </div>
       )}
-      {writer && !ctx.aiAvailable && ctx.versions.length > 0 && (
-        <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
-          AI suggestions aren’t set up on this instance. Ask an admin to turn them on.
-        </p>
-      )}
       {drafts && (
-        <div className="tw:flex tw:flex-col tw:gap-1">
-          <span className="tw:text-sm tw:font-medium">
-            Suggested decisions — nothing is saved until you record one
-          </span>
+        <SidePanelSection
+          title="Suggested decisions"
+          description="Nothing is saved until you record one."
+        >
           {drafts.drafts.length === 0 ? (
             <StateView
               state="empty"
@@ -308,7 +314,7 @@ export function DecisionsBody({ ctx }: { ctx: DecisionsContext }) {
               />
             ))
           )}
-        </div>
+        </SidePanelSection>
       )}
       {list.isPending ? (
         <StateView state="loading" message="Loading decisions…" />
@@ -319,8 +325,8 @@ export function DecisionsBody({ ctx }: { ctx: DecisionsContext }) {
           state="empty"
           message={
             writer
-              ? 'No decisions recorded yet. Record the first one with Record a decision.'
-              : 'No decisions recorded yet.'
+              ? 'Nothing decided yet. Record what was decided and why; it never changes the document.'
+              : 'Nothing decided yet.'
           }
         />
       ) : (
@@ -352,7 +358,7 @@ export function DecisionsBody({ ctx }: { ctx: DecisionsContext }) {
                     d.superseded ? 'superseded' : null,
                     d.version_number ? `v${d.version_number}` : null,
                     d.decided_by_name,
-                    d.decided_at ? shortDate(new Date(d.decided_at)) : null,
+                    d.decided_at ? relativeAgo(String(d.decided_at)) : null,
                   ]
                     .filter(Boolean)
                     .join(' · ')}
@@ -371,53 +377,70 @@ export function DecisionsBody({ ctx }: { ctx: DecisionsContext }) {
                   }
                 />
                 {expanded && (
-                  <div className="tw:flex tw:flex-col tw:gap-2 tw:pb-2 tw:pl-1 tw:text-sm">
+                  <div className="tw:flex tw:flex-col tw:gap-3 tw:pb-3">
                     {d.statement && <ProseInline source={d.statement} />}
-                    {d.rationale && (
-                      <>
-                        <span className="tw:font-medium">Rationale</span>
-                        <ProseInline source={d.rationale} />
-                      </>
-                    )}
-                    {d.superseded_by_id && (
-                      <span>
-                        Superseded by{' '}
-                        <Button variant="inline" onClick={() => setOpen(d.superseded_by_id!)}>
-                          {replacedBy?.title ?? 'a newer decision'}
-                        </Button>
-                        .
-                      </span>
-                    )}
-                    {d.supersedes_id && (
-                      <span>
-                        Replaces{' '}
-                        <Button variant="inline" onClick={() => setOpen(d.supersedes_id!)}>
-                          {replaces?.title ?? 'an earlier decision'}
-                        </Button>
-                        .
-                      </span>
-                    )}
-                    {d.source_threads.length > 0 && (
-                      <div className="tw:flex tw:flex-col tw:gap-1">
-                        <span className="tw:font-medium">Comments it came from</span>
-                        {d.source_threads.map((s, i) =>
-                          s.available && s.url ? (
-                            <AppLink key={s.id ?? i} href={s.url}>
-                              {`${s.label ?? 'Comment'}${s.version_number ? ` on v${s.version_number}` : ''}`}
-                            </AppLink>
-                          ) : (
-                            <span key={s.id ?? i} className="tw:text-muted-foreground">
-                              Source comment unavailable
-                            </span>
-                          ),
-                        )}
-                      </div>
-                    )}
-                    {d.recorded_by_name && (
-                      <span className="tw:text-muted-foreground">
-                        Recorded by {d.recorded_by_name}.
-                      </span>
-                    )}
+                    <FactList
+                      layout="properties"
+                      wrapLabels
+                      facts={[
+                        ...(d.rationale
+                          ? [{ label: 'Why', value: <ProseInline source={d.rationale} /> }]
+                          : []),
+                        ...(d.superseded_by_id
+                          ? [
+                              {
+                                label: 'Replaced by',
+                                value: (
+                                  <Button
+                                    variant="inline"
+                                    onClick={() => setOpen(d.superseded_by_id!)}
+                                  >
+                                    {replacedBy?.title ?? 'A newer decision'}
+                                  </Button>
+                                ),
+                              },
+                            ]
+                          : []),
+                        ...(d.supersedes_id
+                          ? [
+                              {
+                                label: 'Replaces',
+                                value: (
+                                  <Button
+                                    variant="inline"
+                                    onClick={() => setOpen(d.supersedes_id!)}
+                                  >
+                                    {replaces?.title ?? 'An earlier decision'}
+                                  </Button>
+                                ),
+                              },
+                            ]
+                          : []),
+                        ...(d.source_threads.length > 0
+                          ? [
+                              {
+                                label: 'From comments',
+                                value: (
+                                  <span className="tw:flex tw:flex-col tw:gap-1">
+                                    {d.source_threads.map((src, i) =>
+                                      src.available && src.url ? (
+                                        <AppLink key={src.id ?? i} href={src.url}>
+                                          {`${src.label ?? 'Comment'}${src.version_number ? ` on v${src.version_number}` : ''}`}
+                                        </AppLink>
+                                      ) : (
+                                        <span key={src.id ?? i}>No longer available</span>
+                                      ),
+                                    )}
+                                  </span>
+                                ),
+                              },
+                            ]
+                          : []),
+                        ...(d.recorded_by_name
+                          ? [{ label: 'Recorded by', value: d.recorded_by_name }]
+                          : []),
+                      ]}
+                    />
                   </div>
                 )}
               </div>
@@ -638,12 +661,7 @@ function DecisionForm({
             }
           />
         </FormGroup>
-        <div
-          className="tw:flex tw:flex-col tw:gap-2"
-          role="group"
-          aria-label="Comments it came from"
-        >
-          <span className="tw:text-sm tw:font-medium">Comments it came from</span>
+        <SettingGroup title="Comments it came from">
           {threads.isPending ? (
             <StateView state="loading" message="Loading comments…" />
           ) : threads.isError ? (
@@ -652,11 +670,12 @@ function DecisionForm({
               message="Comments couldn’t be loaded, so none can be picked."
             />
           ) : shown.length === 0 ? (
-            <span className="tw:text-sm tw:text-muted-foreground">No comments yet.</span>
+            <StateView state="empty" message="No comments yet." />
           ) : (
             shown.map((t) => (
               <Checkbox
                 key={t.id}
+                variant="boxed"
                 checked={v.source_thread_ids.includes(t.id)}
                 onCheckedChange={(on) =>
                   set({
@@ -671,7 +690,7 @@ function DecisionForm({
               </Checkbox>
             ))
           )}
-        </div>
+        </SettingGroup>
       </div>
     </DialogShell>
   )
