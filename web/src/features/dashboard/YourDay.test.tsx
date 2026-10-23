@@ -168,3 +168,26 @@ describe('withFeed', () => {
     expect(call).toMatchObject({ join: { label: 'Join', href: 'https://meet.example.com/x' } })
   })
 })
+
+describe('a read that keeps failing', () => {
+  const failed: DayFeed = {
+    state: 'error',
+    items: [],
+    message: 'Linear couldn’t be read right now.',
+    more_url: 'https://linear.example.com',
+  }
+
+  it('still links out to the tool', () => {
+    render(<TasksCard group={withFeed(connected('task'), failed)} onRetry={() => {}} />)
+    expect(screen.getByRole('link', { name: /issues/i }).getAttribute('href')).toBe(
+      'https://linear.example.com',
+    )
+    expect(screen.queryByText(/admin/i)).toBeNull()
+  })
+
+  it('points to an admin after repeated retries', () => {
+    render(<TasksCard group={withFeed(connected('task'), failed, 2)} onRetry={() => {}} />)
+    expect(screen.getByText(/admin/i)).toBeTruthy()
+    expect(screen.getByRole('button', { name: /retry/i })).toBeTruthy()
+  })
+})

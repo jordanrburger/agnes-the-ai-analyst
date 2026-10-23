@@ -218,3 +218,13 @@ def test_real_gates_refuse_a_tool_the_caller_was_not_granted(client, monkeypatch
         c, h = client
         assert c.get("/api/me/home/day/meetings", headers=h).json()["state"] == "unavailable"
     upstream.assert_not_awaited()
+
+
+def test_failures_still_link_to_the_tool(client, connected):
+    c, h = client
+    call = AsyncMock(side_effect=HTTPException(status_code=502, detail="boom"))
+    with patch("app.api.mcp_passthrough.invoke_passthrough_tool", new=call):
+        assert c.get("/api/me/home/day/tasks", headers=h).json()["more_url"] == "https://linear.app"
+        assert (
+            c.get("/api/me/home/day/meetings", headers=h).json()["more_url"].startswith("https://calendar.google.com/")
+        )

@@ -479,7 +479,7 @@ export function TasksCard({
     <LandingCard
       id={TASKS_ID}
       title="Tasks"
-      link={ready && group.more ? { label: 'All issues', href: group.more } : undefined}
+      link={group.more ? { label: 'All issues', href: group.more } : undefined}
       count={ready ? group.items.length || undefined : undefined}
     >
       <GroupBody group={group} now={now} onRetry={onRetry} />

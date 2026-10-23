@@ -32,6 +32,8 @@ OPEN_ISSUE_TYPES = {"triage", "backlog", "unstarted", "started"}
 SKIPPED_EVENT_TYPES = {"workinglocation", "birthday", "outofoffice"}
 
 CALENDAR_URL = "https://calendar.google.com/calendar/r/day"
+LINEAR_HOME = "https://linear.app"
+FALLBACK_URL: dict[str, str] = {"meetings": CALENDAR_URL, "tasks": LINEAR_HOME}
 LINEAR_URL = re.compile(r"^(https://linear\.app/[^/]+)/")
 
 _cache = TTLCache(maxsize=2048, ttl_seconds=120)
@@ -249,7 +251,7 @@ def parse_issues(data: Any) -> list[DayFeedItem]:
 
 def linear_my_issues(items: list[DayFeedItem]) -> str:
     workspace = next((m.group(1) for i in items if i.url and (m := LINEAR_URL.match(i.url))), None)
-    return f"{workspace}/my-issues/assigned" if workspace else "https://linear.app"
+    return f"{workspace}/my-issues/assigned" if workspace else LINEAR_HOME
 
 
 async def _read(kind: str, request: Request, user: dict, zone: ZoneInfo | None) -> DayFeed:
@@ -261,7 +263,7 @@ async def _read(kind: str, request: Request, user: dict, zone: ZoneInfo | None) 
         return DayFeed(state="expired" if state == "expired" else "not_connected")
     tool = _tool_for(source, kind)
     if tool is None:
-        return DayFeed(state="unavailable")
+        return DayFeed(state="unavailable", more_url=FALLBACK_URL[kind])
     try:
         result = await invoke_passthrough_tool(
             tool["tool_id"], InvokeRequest(arguments=_arguments(kind, zone)), request, user
@@ -270,12 +272,16 @@ async def _read(kind: str, request: Request, user: dict, zone: ZoneInfo | None) 
         if exc.status_code == 403 and user_may_use_tool(tool, user["id"]):
             return DayFeed(state="expired")
         if exc.status_code in (403, 404):
-            return DayFeed(state="unavailable")
+            return DayFeed(state="unavailable", more_url=FALLBACK_URL[kind])
         logger.info("home %s read failed with %s", kind, exc.status_code)
-        return DayFeed(state="error", message=f"{SOURCE_NAME[kind]} couldn’t be read right now.")
+        return DayFeed(
+            state="error", message=f"{SOURCE_NAME[kind]} couldn’t be read right now.", more_url=FALLBACK_URL[kind]
+        )
     if result.is_error:
         logger.info("home %s read returned an upstream error", kind)
-        return DayFeed(state="error", message=f"{SOURCE_NAME[kind]} couldn’t be read right now.")
+        return DayFeed(
+            state="error", message=f"{SOURCE_NAME[kind]} couldn’t be read right now.", more_url=FALLBACK_URL[kind]
+        )
     if kind == "meetings":
         return DayFeed(state="ready", items=parse_meetings(result.data, zone), more_url=CALENDAR_URL)
     items = parse_issues(result.data)

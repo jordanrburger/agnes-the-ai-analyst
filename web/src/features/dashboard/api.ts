@@ -40,6 +40,7 @@ export interface HomeSummary {
   signals?: Loaded<AdminSignal[]>
   meetings?: Loaded<DayFeed>
   tasks?: Loaded<DayFeed>
+  retries?: Partial<Record<DayFeedKind, number>>
 }
 
 export interface HomeFeatures {

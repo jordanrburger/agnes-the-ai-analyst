@@ -81,6 +81,7 @@ const DAY_KEY = (kind: DayFeedKind) => ['home-dashboard', 'day', kind] as const
 
 export function useHomeSummary(api: ApiClient, client: Client, isAdmin = false) {
   const queryClient = useQueryClient()
+  const [retries, setRetries] = useState<Partial<Record<DayFeedKind, number>>>({})
   const needs = useNeedsYou(api, isAdmin)
   const connections = useQuery({
     queryKey: ['home-dashboard', 'connections'],
@@ -106,9 +107,21 @@ export function useHomeSummary(api: ApiClient, client: Client, isAdmin = false) 
     connections: loaded(connections),
     meetings: loaded(meetings),
     tasks: loaded(tasks),
+    retries,
   }
-  const retryDay = (kind: DayFeedKind) => () =>
+  const meetingsOk = meetings.data?.state === 'ready'
+  const tasksOk = tasks.data?.state === 'ready'
+  useEffect(() => {
+    if (meetingsOk || tasksOk)
+      setRetries((prev) => {
+        const next = { ...prev, ...(meetingsOk && { meetings: 0 }), ...(tasksOk && { tasks: 0 }) }
+        return next.meetings === prev.meetings && next.tasks === prev.tasks ? prev : next
+      })
+  }, [meetingsOk, tasksOk])
+  const retryDay = (kind: DayFeedKind) => () => {
+    setRetries((prev) => ({ ...prev, [kind]: (prev[kind] ?? 0) + 1 }))
     void queryClient.fetchQuery({ queryKey: DAY_KEY(kind), queryFn: () => client.day(kind, true) })
+  }
   return {
     summary,
     retryMeetings: retryDay('meetings'),
@@ -130,12 +143,17 @@ export function dayGroups(summary: HomeSummary, layout: HomeLayout): DayGroup[] 
   const group = withFeed(
     connectionGroup('meeting', summary.connections, connectHref),
     summary.meetings,
+    summary.retries?.meetings,
   )
   return group.state === 'not-offered' && layout.today.meeting !== true ? [] : [group]
 }
 
 export function tasksGroup(summary: HomeSummary): DayGroup {
-  return withFeed(connectionGroup('task', summary.connections, connectHref), summary.tasks)
+  return withFeed(
+    connectionGroup('task', summary.connections, connectHref),
+    summary.tasks,
+    summary.retries?.tasks,
+  )
 }
 
 export function useNoData(client: Client, home: ReturnType<typeof useHomeSummary>): boolean {

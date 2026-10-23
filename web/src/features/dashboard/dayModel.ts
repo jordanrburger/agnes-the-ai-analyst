@@ -136,20 +136,26 @@ function feedItem(
   }
 }
 
-export function withFeed(group: DayGroup, feed: Loaded<DayFeed>): DayGroup {
+export const RETRIES_BEFORE_ADMIN = 2
+
+export function withFeed(group: DayGroup, feed: Loaded<DayFeed>, retries = 0): DayGroup {
   if (group.state !== 'ready' || group.kind === 'agent') return group
   const kind = group.kind
   if (feed === undefined) return { ...group, state: 'loading' }
+  const more = feed?.more_url ?? undefined
   if (feed === null || feed.state === 'error')
     return {
       ...group,
       state: 'error',
-      error: feed?.message ?? `${group.source.name} couldn’t be read right now.`,
+      more,
+      error:
+        retries >= RETRIES_BEFORE_ADMIN
+          ? `${group.source.name} still can’t be read. If it keeps failing, tell your admin.`
+          : (feed?.message ?? `${group.source.name} couldn’t be read right now.`),
     }
   if (feed.state === 'expired') return { ...group, state: 'expired' }
   if (feed.state === 'not_connected') return { ...group, state: 'not-connected' }
-  if (feed.state === 'unavailable') return { ...group, unreadable: true }
-  const more = feed.more_url ?? undefined
+  if (feed.state === 'unavailable') return { ...group, unreadable: true, more }
   return {
     ...group,
     more,
