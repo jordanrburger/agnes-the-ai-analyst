@@ -322,6 +322,7 @@ class FakeArtifactsRepo:
         html_sha256,
         cover_key=None,
         cover_sha256=None,
+        inherit_keywords=False,
     ) -> None:
         v = self._versions[(artifact_id, number)]
         v.update(

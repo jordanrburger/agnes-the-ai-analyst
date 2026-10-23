@@ -1376,6 +1376,7 @@ class ArtifactsPgRepository:
         html_sha256: str | None,
         cover_key: str | None = None,
         cover_sha256: str | None = None,
+        inherit_keywords: bool = False,
     ) -> None:
         """Flip a ``reserved`` row to ``live`` once the blob is up.
 
@@ -1384,7 +1385,25 @@ class ArtifactsPgRepository:
         takes the row lock first wins, and the other sees the outcome. Raises
         :class:`ReservationLost` when the reservation is gone — the caller's
         transaction then rolls back instead of publishing a row-less version.
+
+        ``inherit_keywords`` re-reads the served head's public tags under the
+        artifact row lock, which ``set_version_summary`` takes for a tag edit,
+        so an edit made while the upload ran is carried onto this version.
         """
+        if inherit_keywords:
+            conn.execute(sa.text("SELECT 1 FROM artifacts WHERE id = :id FOR UPDATE"), {"id": artifact_id})
+            conn.execute(
+                sa.text(
+                    "UPDATE artifact_versions SET keywords = h.keywords FROM ("
+                    "SELECT v.keywords FROM artifacts a JOIN artifact_versions v "
+                    "ON v.artifact_id = a.id AND v.number = a.head_version AND v.state = 'live' "
+                    "WHERE a.id = :id) h "
+                    "WHERE artifact_versions.artifact_id = :id AND artifact_versions.number = :n "
+                    "AND artifact_versions.state = 'reserved' AND h.keywords IS NOT NULL "
+                    "AND jsonb_array_length(h.keywords) > 0"
+                ),
+                {"id": artifact_id, "n": number},
+            )
         result = conn.execute(
             sa.text(
                 """
@@ -1438,6 +1457,8 @@ class ArtifactsPgRepository:
         if not assignments:
             return self.get_version(artifact_id, number)
         with self._engine.begin() as conn:
+            if "keywords" in fields:
+                conn.execute(sa.text("SELECT 1 FROM artifacts WHERE id = :pid FOR UPDATE"), params)
             row = (
                 conn.execute(
                     sa.text(

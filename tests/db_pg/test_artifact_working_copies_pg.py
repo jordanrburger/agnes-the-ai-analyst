@@ -219,6 +219,17 @@ def test_publish_of_an_existing_artifact_copies_the_summary_unless_told_otherwis
     assert not v3["summary"] and not v3["keywords"]
 
 
+def test_publish_inherits_the_tags_edited_after_the_copy_was_opened(env):
+    c, owner = env["c"], env["owner"]
+    pub = c.post("/api/artifacts", json={"markdown": "# Memo\n\nv1", "keywords": ["alpha"]}, headers=owner).json()
+    wc = c.post(BASE, json={"artifact_id": pub["id"]}, headers=owner).json()
+    saved = _save(env, wc, markdown="# Memo\n\nv2").json()
+    edit = c.patch(f"/api/artifacts/{pub['id']}/versions/1/summary", json={"keywords": ["beta"]}, headers=owner)
+    assert edit.status_code == 200
+    assert _publish(env, saved).status_code == 200
+    assert c.get(f"/api/artifacts/{pub['id']}/versions/2", headers=owner).json()["keywords"] == ["beta"]
+
+
 def test_a_pinned_head_seeds_from_the_newest_live_version_and_says_so(env):
     c, owner = env["c"], env["owner"]
     pub = c.post("/api/artifacts", json={"markdown": "# Memo\n\nv1"}, headers=owner).json()

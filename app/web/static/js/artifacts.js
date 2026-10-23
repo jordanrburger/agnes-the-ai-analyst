@@ -1599,6 +1599,12 @@
         try {
           const body = { summary: $("pd-summary-input").value.trim() || null };
           if (suggestionToken) body.suggestion_token = suggestionToken;
+          const tagsField = $("pd-public-tags-input");
+          if (tagsField && !$("pd-public-tags-form").hidden) {
+            body.keywords = tagsField.value.split(",")
+              .map(function (k) { return k.trim(); })
+              .filter(function (k) { return k; });
+          }
           const res = await patchJSON(
             base + "/versions/" + encodeURIComponent(summaryEditBtn.dataset.version) + "/summary",
             body

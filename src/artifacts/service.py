@@ -863,6 +863,7 @@ class ArtifactsService:
                     html_bytes=len(html_bytes),
                     source_bytes=len(source_bytes or b""),
                     html_sha256=hashlib.sha256(html_bytes).hexdigest(),
+                    inherit_keywords=inherit_keywords,
                     **({"cover_key": cover_key, "cover_sha256": cover_sha256} if cover_key else {}),
                 )
             except ReservationLost as exc:

@@ -28,6 +28,7 @@ import re
 from typing import Any
 
 from src.artifacts.errors import InvalidContent
+from src.artifacts.topics import TOPIC_STOPLIST
 from src.artifacts.links import enqueue_index
 
 log = logging.getLogger(__name__)
@@ -91,6 +92,8 @@ def normalize_keywords(value: Any) -> list[str] | None:
             continue
         if len(keyword) > MAX_KEYWORD_CHARS:
             raise InvalidContent(f"a keyword is over {MAX_KEYWORD_CHARS} characters")
+        if keyword in TOPIC_STOPLIST:
+            raise InvalidContent(f"'{keyword}' is too generic to be a public tag; choose a more specific word")
         out.append(keyword)
     if len(out) > MAX_KEYWORDS:
         raise InvalidContent(f"at most {MAX_KEYWORDS} keywords per version")
@@ -115,7 +118,7 @@ def clamp_llm_result(result: Any) -> tuple[str | None, list[str]]:
         if not isinstance(item, str):
             continue
         keyword = _clean_keyword(item)
-        if keyword and len(keyword) <= MAX_KEYWORD_CHARS and keyword not in keywords:
+        if keyword and len(keyword) <= MAX_KEYWORD_CHARS and keyword not in TOPIC_STOPLIST and keyword not in keywords:
             keywords.append(keyword)
         if len(keywords) >= LLM_MAX_KEYWORDS:
             break
