@@ -17,6 +17,7 @@ class AgentAvatar(Base):
     role: Mapped[str | None] = mapped_column(String, nullable=True)
     source: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'auto'"))
     basis: Mapped[str | None] = mapped_column(String, nullable=True)
+    shape: Mapped[str | None] = mapped_column(String, nullable=True)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=False
     )

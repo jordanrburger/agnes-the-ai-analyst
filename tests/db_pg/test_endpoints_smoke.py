@@ -5249,14 +5249,7 @@ class TestNotificationInboxSmoke:
                 _assert_issue_501(r)
             return
         assert listing.status_code == 200 and listing.json() == {"items": [], "next_cursor": None}
-        assert count.json() == {
-            "count": 0,
-            "needs_you": 0,
-            "needs_you_new": 0,
-            "updates_unread": 0,
-            "agents_need_you": 0,
-            "admin_signals": 0,
-        }
+        assert count.json() == {"count": 0, "needs_you": 0, "needs_you_new": 0, "updates_unread": 0}
         assert read_all.json() == {"marked": 0}
         assert seen.status_code == 204
         assert read_one.status_code == 404
