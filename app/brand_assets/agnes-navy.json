@@ -143,6 +143,8 @@
         "--ds-kind-memory-soft": "#f3e7dc",
         "--ds-kind-metric": "#4a5168",
         "--ds-kind-metric-soft": "#f0f2f6",
+        "--ds-kind-page": "#9c1264",
+        "--ds-kind-page-soft": "#fbe6f1",
         "--ds-kind-plugin": "#391c57",
         "--ds-kind-plugin-soft": "#f2e9fb",
         "--ds-kind-recipe": "#9c1264",

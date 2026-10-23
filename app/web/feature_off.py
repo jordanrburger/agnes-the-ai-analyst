@@ -58,6 +58,7 @@ FEATURES: dict[str, OffFeature] = {
         "Editor connection", "Connect your code editor or desktop assistant to Agnes.", "mcp_connector_ui"
     ),
     "data_apps": OffFeature("Apps", "Interactive tools built on your data, shared with your team.", "data_apps"),
+    "apps_page": OffFeature("Apps", "Interactive tools built on your data, shared with your team.", "data_apps"),
     "studio": OffFeature("Studio", "Build and suggest skills, definitions and other content for Agnes.", "studio"),
     "knowledge_digests": OffFeature(
         "Knowledge digests", "Regular summaries of what changed in your company's knowledge.", "knowledge_digests"

@@ -2144,6 +2144,9 @@ class DataAppOut(DataAppSerialized):
     resolved the same lookup itself; this is the first JSON caller)."""
 
     owner_email: str
+    owner_name: str | None = None
+    visibility: Literal["private", "shared", "workspace"] | None = None
+    sent_to_me: bool = False
     cover_url: str | None = None
     opens_total: int | None = None
     opens_unique: int | None = None
@@ -2300,10 +2303,25 @@ async def list_data_apps(
             continue
         serialized["my_role"] = _role_from_parts(user["id"], r, caller_is_admin, collaborates)
         serialized["can_edit"] = serialized["my_role"] != "viewer"
+        serialized["_collaborates"] = collaborates
         visible.append((serialized, r["owner_user_id"]))
-    owner_emails = users_repo().get_by_ids(list({owner_id for _, owner_id in visible}))
+    from app.services.library_sharing import share_group_ids_by_resource, visibility_from_group_ids
+    from src.grant_scopes import EVERYONE_TARGET_ID
+    from src.repositories import user_group_members_repo
+
+    shares = share_group_ids_by_resource(ResourceType.DATA_APP.value)
+    my_groups = set(user_group_members_repo().list_groups_for_user(user["id"]))
+    owners = users_repo().get_info_by_ids(list({owner_id for _, owner_id in visible}))
     for serialized, owner_id in visible:
-        serialized["owner_email"] = owner_emails.get(owner_id) or owner_id
+        owner = owners.get(owner_id) or {}
+        serialized["owner_email"] = owner.get("email") or owner_id
+        serialized["owner_name"] = owner.get("name") or None
+        granted = shares.get(serialized["slug"], set())
+        serialized["visibility"] = visibility_from_group_ids(granted)
+        collaborates = serialized.pop("_collaborates")
+        serialized["sent_to_me"] = owner_id != user["id"] and (
+            collaborates or bool((set(granted) - {EVERYONE_TARGET_ID}) & my_groups)
+        )
     terms = _fold_text(q).split() if q else []
     result = [serialized for serialized, _ in visible if not terms or _matches_query(serialized, terms)]
     covers = _cover_paths([a["id"] for a in result if a["kind"] == "hosted"])

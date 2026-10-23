@@ -6556,6 +6556,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "back. Takes effect on the next page load."
             ),
         },
+        "artifacts_apps_merged_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "artifacts_apps_merged_enabled", False),
+            "hint": (
+                "Apps listed inside Artifacts with Kind and Hosting filters; /apps opens that list "
+                "and the Apps sidebar row hides. OFF by default: Apps keeps its own page."
+            ),
+        },
         "agent_artifact_reach": {
             "kind": "bool",
             "default": _flag_default("features", "agent_artifact_reach", False),

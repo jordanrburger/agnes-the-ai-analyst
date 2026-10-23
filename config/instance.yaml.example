@@ -606,6 +606,8 @@ auth:
 #   new_look: "off"                  # The new look: "off" (default) for nobody,
 #                                    # "preview" lets a person opt in per browser
 #                                    # with ?look=next, "on" for everyone.
+#   artifacts_apps_merged_enabled: true  # Apps listed inside Artifacts; /apps opens
+#                                    # that list. Off (default): Apps keeps its page.
 #
 #   # Four surfaces the admin cleanup retired. All default false — the pages
 #   # and their APIs are intact, so setting one to true brings the surface

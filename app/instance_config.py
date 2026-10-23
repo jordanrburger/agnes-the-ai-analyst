@@ -1229,6 +1229,12 @@ def get_news_enabled() -> bool:
     return feature_enabled("features", "news_enabled", env_var="AGNES_NEWS_ENABLED", default=False)
 
 
+def get_artifacts_apps_merged_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("artifacts_apps_merged"))
+
+
 def get_knowledge_digests_ui_enabled() -> bool:
     """Whether the maintained-digests ADMIN PAGE
     (``/admin/knowledge-digests``) and its nav entry are exposed.
