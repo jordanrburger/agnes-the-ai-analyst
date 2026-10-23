@@ -309,9 +309,11 @@ turning it on applies after a restart and turning it off applies at once.
   member of the seeded `Maintainer` group, authenticating with a bearer token over the same
   `POST /api/query` every table uses. The group starts with no members; an
   admin adds the account (or a person, who then uses `agnes query` like for any
-  other table). The instance never sends these numbers anywhere; they
-  are pulled, and each pull is recorded in the audit log as a query by that
-  account.
+  other table). Maintainer access itself never sends these numbers anywhere;
+  they are pulled, and each pull is recorded in the audit log as a query by that
+  account. The same numbers can also be sent, once a day, to a Storage
+  destination the operator provisions, under the separate `ops_export` switch
+  (see [Ops export](#ops-export)); `maintainer_ops` governs only the pull.
 - **What it cannot do.** A service account can never join the `Admin` group,
   so the pull carries no admin authority.
 - **What it narrows.** The operator's service account can be marked as a
@@ -326,6 +328,49 @@ turning it on applies after a restart and turning it off applies at once.
   that applies at once.
 - **Who must agree.** Turn the switch on only when the organization that owns
   the instance has agreed.
+
+### Ops export
+
+The same operating numbers can leave the instance by push instead of pull. A
+worker job reads the `ops_*` views with the application's own database rights
+(no account, token or group is involved) and, once a day, writes them to one
+Keboola Storage bucket through the Storage API and its import service, over
+HTTPS only, to a host on a `keboola.com` or `keboola.cloud` stack. It sits
+behind its own switch (`ops_export`, an `instance.yaml` key an admin edits in
+`/admin/server-config`), off by default and independent of `maintainer_ops`:
+turning `maintainer_ops` off does not stop it.
+
+- **What is sent.** The same 30 aggregates with the same limits as the pull, the
+  instance's version, build and health, and, unless `ops_export.include_recent`
+  is turned off (it is on by default), the lists of recent calls, sessions and
+  memory items with opaque ids. Every row carries the instance's name, which
+  provisioning writes. No prompt, message, title, query, file name, account id
+  or e-mail address is in any table, and the credential is never logged.
+- **Where it goes, and the credential.** The destination is the Storage address
+  in the `ops_export` settings and the bucket named there. The Storage token is
+  a vault row (`ops_export/token`), set through a write-only admin endpoint,
+  and is limited by its issuer to writing one bucket. A holder of that token can
+  write, replace and delete rows in every table of that bucket and read them,
+  whichever instance name they carry: treat the token as a credential for the
+  whole bucket, and never give a token for a bucket shared with other
+  organizations to an instance operated by someone else.
+- **Provisioning.** The operator's provisioning call presents the instance's
+  `AGNES_BOOTSTRAP_TOKEN` (the same operator secret as the bootstrap escape
+  hatch, compared in constant time) to `POST /auth/ops-export/provision`. It
+  creates no account or session. It writes the settings and the token and sets
+  `ops_export.enabled` to `true` only when the instance has never stated a
+  value.
+- **The organization's control.** Switching `ops_export.enabled` off in
+  `/admin/server-config`, or clearing the token (`DELETE
+  /api/admin/ops-export/token`, which also writes `enabled: false`), stops the
+  export at once. Both are durable: a provisioning call never overwrites an
+  explicit `false` and answers `409 opted_out`, so an organization that has
+  refused stays refused through every later release and re-provisioning. Each
+  run, setup and token change is recorded in the audit log.
+- **Who must agree.** The same caveat as maintainer access, stronger because
+  the numbers leave the instance: on an instance with one active person a
+  day's totals are that person's numbers. Leave the switch off, or keep the
+  token cleared, unless the organization that owns the instance has agreed.
 
 ### The operator's host access is not recorded in the app
 

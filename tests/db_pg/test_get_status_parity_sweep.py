@@ -345,6 +345,12 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "GET /api/admin/artifacts/usage-telemetry/status": (
         "artifacts_repo() is PG-only (0169_usage_telemetry_state, A3 ratchet); see src/repositories/artifacts_pg.py"
     ),
+    "GET /api/admin/ops-export/status": (
+        "ops_export_repo() is PG-only (0384_ops_export_state, A3 ratchet); see src/repositories/ops_export_pg.py"
+    ),
+    "GET /api/admin/ops-export/token": (
+        "ops_export_repo() is PG-only (0384_ops_export_state, A3 ratchet); see src/repositories/ops_export_pg.py"
+    ),
     "GET /api/admin/product-events/status": (
         "product_events_repo() is PG-only (0360_product_events, A3 ratchet); see src/repositories/product_events_pg.py"
     ),

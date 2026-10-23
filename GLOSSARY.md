@@ -1243,6 +1243,10 @@ _Avoid_: deployment, environment, tenant
 The HTTPS destination an operator configures for product events, such as a Keboola Stream source. The instance sends nothing to it until reporting is turned on.
 _Avoid_: collector (that is the OTLP endpoint), sink (the outbox's own word)
 
+**Ops Export**:
+The once-a-day push of an instance's Ops Tables, as Storage rows tagged with the instance's name, to one Keboola Storage bucket an Operator chose. It reads the same aggregates a Maintainer pulls, under its own `ops_export` switch that `maintainer_ops` does not control. An admin who switches it off, or clears its Storage token, ends it for good: a provisioning call never turns it back on.
+_Avoid_: telemetry, beacon, phone-home, usage reporting (that is Product Events), maintainer push
+
 **MCP Client Name**:
 The name and version an MCP client declares in its `initialize` request, kept per credential so the tool calls that follow can say which client made them; the HTTP User-Agent stands in when a client declares none.
 _Avoid_: client identity (that is a coding-agent client's account id in session telemetry), user agent (one source of it, not the term)

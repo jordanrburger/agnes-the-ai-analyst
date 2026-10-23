@@ -38,7 +38,7 @@ def ops_export_status(user: dict = Depends(require_admin), _repo: Any = Depends(
     return status.build()
 
 
-@router.post("/run", status_code=202, response_model=OpsExportRunAccepted)
+@router.post("/runs", status_code=202, response_model=OpsExportRunAccepted)
 def run_ops_export(
     days: int | None = Query(default=None, ge=1, le=90),
     user: dict = Depends(require_admin),

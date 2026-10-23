@@ -25,6 +25,7 @@ wkPush -> apns "One push request per device, signed with an ES256 provider token
 wkPush -> appState "Devices, delivery ledger, PATs, sessions and the signing keys in the vault" "SQL"
 wkPush -> coordination "Reads presence and pending-card markers" "Redis"
 wkRuntime -> wkProductEventsJobs "product-events flush, prune and backfill jobs" "in-process"
+wkRuntime -> wkOpsExport "ops-export jobs" "in-process"
 wkRuntime -> wkPersonalAgent "personal-agent-provision, -sweep, -wake, -digest and -deliver jobs" "in-process"
 wkRuntime -> wkSessionAnalysis "session-facets, session-topics, session-taxonomy-name, session-failure-issues, conversation-export and client-session projection" "in-process"
 wkRuntime -> apiInstanceAdmin "analytics-rebuild materializes the BigQuery extract" "in-process"
@@ -67,6 +68,11 @@ wkDeliveries -> apiArtifactsSharing "Watch merge rules and share_notify email an
 wkProductEventsJobs -> usageReceiver "Product events as JSON batches" "HTTPS"
 wkProductEventsJobs -> appState "Claims, sends and prunes the outbox" "SQL"
 wkProductEventsJobs -> apiConfig "The switch, the settings and the receiver's vault secrets" "in-process"
+
+wkOpsExport -> keboola "Table description, row deletes and gzipped CSV uploads of the operating aggregates" "Storage API and import service, HTTPS"
+wkOpsExport -> appState "Reads the ops_* views; run state and per-table watermarks" "SQL"
+wkOpsExport -> apiConfig "The switch, the settings and the Storage token in the vault" "in-process"
+wkOpsExport -> apiEgressSafety "Pinned public address and no redirects on every Storage request" "in-process"
 
 wkKeboola -> keboola "Attaches the project and copies tables to parquet" "DuckDB Keboola extension"
 wkKeboola -> keboola "Export jobs, table metadata and change detection; signed-URL slice downloads" "Storage API, HTTPS"

@@ -15,13 +15,13 @@ from app.auth.jwt import create_access_token
 from app.auth.provider_registry import require_provider
 from app.auth.rate_limit import limiter as _rate_limiter
 from src.db import SYSTEM_ADMIN_GROUP
+from src.ops_export.schemas import OpsExportSetupBody, OpsExportSetupResult
 from src.repositories import (
     audit_repo,
     user_group_members_repo,
     user_groups_repo,
     users_repo,
 )
-from src.ops_export.schemas import OpsExportSetupBody, OpsExportSetupResult
 from src.user_identity import normalize_email
 
 logger = logging.getLogger(__name__)
@@ -439,9 +439,15 @@ async def refresh_groups(
     )
 
 
+def _ops_export_repo():
+    from src.repositories import ops_export_repo
+
+    return ops_export_repo()
+
+
 @router.post("/ops-export/provision", response_model=OpsExportSetupResult)
 @_rate_limiter.limit("3/minute")
-def ops_export_provision(request: Request, body: OpsExportSetupBody):
+def ops_export_provision(request: Request, body: OpsExportSetupBody, _repo=Depends(_ops_export_repo)):
     """Configure the ops export on this instance, authenticated by the
     instance's `X-Bootstrap-Token` (the same operator secret as the bootstrap
     escape hatch). Creates no account and no session. It writes the destination
@@ -451,9 +457,7 @@ def ops_export_provision(request: Request, body: OpsExportSetupBody):
     (`409 opted_out`)."""
     from src.audit_helpers import log_safe
     from src.ops_export import provision, status
-    from src.repositories import ops_export_repo
 
-    ops_export_repo()
     if not provision.bootstrap_token_matches(request.headers.get("x-bootstrap-token", "")):
         raise HTTPException(status_code=403, detail={"error": "forbidden"})
     try:

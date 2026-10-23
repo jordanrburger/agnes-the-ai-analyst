@@ -1688,10 +1688,11 @@ How this differs from the other ways numbers leave the instance:
 | OTLP traces | pushed to a collector the operator sets | one span per LLM completion; text only under the content policy above | off |
 | Conversation corpus export | pulled by an admin, or pushed by the worker to an endpoint set in `instance.yaml` | conversation content, under the content policy above | the push is off; the pull is admin-only |
 | Maintainer ops tables (`maintainer_ops`) | **pulled** by the operator's service account over `POST /api/query` | operating numbers: daily totals and a few recent lists with opaque ids; no account ids, no message text | off |
+| Ops export (`ops_export`) | **pushed** once a day by the worker to a Keboola Storage bucket | the same operating numbers, plus version and health; every row tagged with the instance's name | off; an explicit off or a cleared token is never overwritten |
 
-The instance sends nothing for this feature and opens no connection of its
-own, so there is no endpoint to configure and no row in the instance's
-outbound allowlist. Each pull is recorded in the audit log as an internal query
+`maintainer_ops` sends nothing and opens no connection of its own, so there is
+no endpoint to configure and no row in the instance's outbound allowlist for the
+pull. Each pull is recorded in the audit log as an internal query
 (`query.internal`) by the service account, naming the tables it read, so an
 admin can see when it ran. Setting it up is the operator's one-time task:
 [`runbooks/maintainer-ops-service-account.md`](runbooks/maintainer-ops-service-account.md).
@@ -1700,13 +1701,42 @@ Who may reach the tables:
 service account is protected from removal by an organization admin:
 [`runbooks/protected-identity.md`](runbooks/protected-identity.md).
 
+## Ops export
+
+The `ops_export` switch (off by default) makes the worker push the maintainer
+tables' numbers instead of waiting for a pull. Once a day (`ops_export.interval_hours`,
+checked by an hourly `ops-export` job) it reads the `ops_*` views with the
+application's own database rights, takes each destination table's columns and
+primary key from the Storage API, and for every table sends one gzipped CSV of
+all its columns through the Storage import service: the daily tables are deleted
+for this instance's recent days and re-sent, so a status that moved leaves no
+stale row, and the snapshot and list tables are upserted. Each table has its own
+watermark, so one failing table neither stops the others nor widens their
+windows. Settings (`ops_export.endpoint`, `bucket`, `instance_slug`,
+`interval_hours`, `window_days`, `include_recent`) are read on every run and the
+token is the vault row `ops_export/token`. Status: `agnes admin ops-export
+status`. It needs the Postgres app-state backend.
+
+Every event is one JSON log line with a stable `message`, `logger=src.ops_export`
+and low-cardinality fields: `ops_export_push_ok`, `ops_export_push_failed`
+(`table`, `http_status`, `error_class`, `tables_failed`, `paused`),
+`ops_export_table_failed`, `ops_export_table_missing`, `ops_export_tick` (every
+hourly check of a provisioned instance, with its `state`), `ops_export_disabled`
+(the instance opted out: switch off or token cleared), `ops_export_skipped`,
+`ops_export_overdue` (enabled, with a token, last success older than the interval
+plus two hours), `ops_export_paused` and `ops_export_resumed`. Lines carry the
+class and status of a failure, never a response body, a row or the token. A
+failed run backs off 1, 2, 4, 8 then 12 hours; after five failed runs in a row it
+is marked paused and keeps probing every 12 hours.
+
 ## No telemetry vendor
 
 Agnes sends nothing to a third-party analytics or error-tracking service, and
 has no key for one. The OTLP export above goes only where the operator
 points it, with the operator's credential, and is off until they do. The
-maintainer ops tables above are not sent anywhere either: the operator's
-service account pulls them, and only while `maintainer_ops` is on. An
+maintainer ops tables above are not pushed anywhere by `maintainer_ops`: the
+operator's service account pulls them, and only while it is on. The ops export
+below is the separate, opt-in push of the same numbers to a Storage bucket. An
 optional integration with a hosted product-analytics vendor existed until
 0.96 and was removed (see `CHANGELOG.md`): it was off on every deployment,
 it never saw the failures that mattered — a handled error is not a 500, so

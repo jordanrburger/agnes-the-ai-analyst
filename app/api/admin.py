@@ -6840,7 +6840,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Maintainer group that starts with no members. Mostly daily totals plus lists of recent "
                 "calls and failures with opaque ids, with no account, e-mail, prompt or message column; "
                 "on a one-person instance they are that person's numbers. OFF by default. Requires a Postgres-backed instance. "
-                "Turning it off blocks queries at once; turning it on needs the API server restarted."
+                "Turning it off blocks queries at once but does not stop the ops export, which has its own switch; turning it on needs the API server restarted."
             ),
         },
         "chat_pdf_conversion": {
