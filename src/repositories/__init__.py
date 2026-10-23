@@ -287,6 +287,7 @@ __all__ = [
     # Artifacts (port of the KBC Artifact Hub, issue #2502) — Postgres-only
     "artifacts_repo",
     "product_events_repo",
+    "ops_export_repo",
     "artifact_access_requests_repo",
     "artifact_comments_repo",
     "design_systems_repo",
@@ -1117,6 +1118,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "product_events": {
         PG: ("src.repositories.product_events_pg", "ProductEventsPgRepository"),
+    },
+    "ops_export": {
+        PG: ("src.repositories.ops_export_pg", "OpsExportPgRepository"),
     },
     "artifact_comments": {
         PG: ("src.repositories.artifact_comments_pg", "ArtifactCommentsPgRepository"),
@@ -2113,6 +2117,10 @@ def artifacts_repo() -> Any:
 
 def product_events_repo() -> Any:
     return _build("product_events")
+
+
+def ops_export_repo() -> Any:
+    return _build("ops_export")
 
 
 def artifact_access_requests_repo() -> Any:

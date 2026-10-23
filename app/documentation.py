@@ -187,6 +187,12 @@ def _gate_product_events() -> bool:
     return bool(switch_value("product_events"))
 
 
+def _gate_ops_export() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("ops_export"))
+
+
 def _gate_notifications() -> bool:
     from src.repositories import use_pg
 
@@ -271,6 +277,7 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "semantic_annotations": _gate_semantic_annotations,
     "company_decisions": _gate_company_decisions,
     "product_events": _gate_product_events,
+    "ops_export": _gate_ops_export,
     "knowledge_repository": _gate_knowledge_repository,
     "home_dashboard": _gate_home_dashboard,
 }

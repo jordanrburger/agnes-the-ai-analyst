@@ -1239,6 +1239,11 @@ POSTURE: dict[str, str] = {
     "PUT /api/admin/product-events/endpoint-secret": "product_events.endpoint_secret.set",
     "DELETE /api/admin/product-events/endpoint-secret": "product_events.endpoint_secret.clear",
     "POST /api/me/product-events": "exempt:noise",
+    "POST /api/admin/ops-export/runs": "ops_export.run_requested",
+    "POST /api/admin/ops-export/setup": "ops_export.setup",
+    "PUT /api/admin/ops-export/token": "ops_export.token.set",
+    "DELETE /api/admin/ops-export/token": "ops_export.token.clear",
+    "POST /auth/ops-export/provision": "ops_export.provisioned",
     # -- app.api.admin_otlp_headers (the OTLP trace collector's vault headers) --
     "PUT /api/admin/observability/otlp-headers": "observability.otlp_headers.set",
     "DELETE /api/admin/observability/otlp-headers": "observability.otlp_headers.clear",
@@ -2644,6 +2649,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/product-events/export": "product_events.export",
     "GET /api/admin/product-events/auth-header": "product_events.auth_header.read",
     "GET /api/admin/product-events/endpoint-secret": "product_events.endpoint_secret.read",
+    "GET /api/admin/ops-export/status": "ops_export.status.read",
+    "GET /api/admin/ops-export/token": "ops_export.token.read",
     # -- app.api.admin_otlp_headers --
     "GET /api/admin/observability/otlp-headers": "observability.otlp_headers.read",
     "GET /api/admin/observability/otlp-status": "observability.otlp_status.read",
@@ -2967,6 +2974,7 @@ JOB_POSTURE: dict[str, str] = {
     "product-events-flush": "job.run",
     "product-events-prune": "job.run",
     "product-events-backfill": "job.run",
+    "ops-export": "job.run",
     "wallet-reconcile": "job.run",
     "admin-queue-notifications": "job.run",
     "sharepoint-crawl-watch": "job.run",
