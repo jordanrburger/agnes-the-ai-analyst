@@ -348,7 +348,7 @@ One query of an Artifact's current version that is bound to an Approved Metric o
 _Avoid_: Verified number (that is the judged state), certified number
 
 **Report**:
-An Artifact whose current version contains at least one Verifiable number. It is a classification within a Page, not a separate kind, and does not mean its numbers are currently verified; a report starter qualifies once its bindings are published. Shown only while Metric governance is on.
+An Artifact whose current version contains at least one Verifiable number. It is a kind of Page: the list's Kind filter offers it next to Page and App, and a report also counts as a Page. It does not mean its numbers are currently verified; a report starter qualifies once its bindings are published. Shown only while Metric governance is on.
 _Avoid_: Verified report, dashboard (as the name)
 
 **Verified calculation** (state `verified_narrowed`):
