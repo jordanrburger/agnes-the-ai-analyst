@@ -52,7 +52,7 @@ from src.artifacts.action_dispatch import (
     prepare_guard,
 )
 from src.mcp_tool_shape import passthrough_schema_problem
-from src.mcp_tooling import passthrough_tool_result, tool_result_is_error
+from src.mcp_tooling import cap_passthrough_result, passthrough_tool_result, tool_result_is_error
 from src.repositories import mcp_sources_repo, tool_registry_repo
 from src.repositories.tool_registry import PASSTHROUGH
 
@@ -331,6 +331,7 @@ async def _forward_with_gates(
         from app.api.mcp_policy import redact_response
 
         text, data = redact_response(text=result.text, data=result.data, pii_fields=call.pii_fields)
+    text, data = cap_passthrough_result(text, data, tool_name=call.original_name)
     return passthrough_tool_result(text, data)
 
 
@@ -574,6 +575,17 @@ def _personal_history_hidden_tool_names(caller_may_search_fn: Optional[Callable[
     return set(PERSONAL_HISTORY_TOOL_NAMES)
 
 
+def _knowledge_repository_hidden_tool_names(caller_may_read_repository_fn: Optional[Callable[[], bool]]) -> set[str]:
+    from app.api.mcp.foundation_tools import KNOWLEDGE_REPOSITORY_TOOL_NAMES
+
+    try:
+        if caller_may_read_repository_fn is not None and caller_may_read_repository_fn():
+            return set()
+    except Exception:
+        logger.exception("knowledge repository tools/list filtering failed; hiding the repository tools")
+    return set(KNOWLEDGE_REPOSITORY_TOOL_NAMES)
+
+
 def _request_headers(context: Any) -> Any:
     try:
         headers = context.transport.headers
@@ -595,6 +607,7 @@ def _foundation_visible(
     caller_in_artifact_chat_fn: Optional[Callable[[], bool]] = None,
     caller_graph_disabled_fn: Optional[Callable[[], bool]] = None,
     caller_may_search_fn: Optional[Callable[[], bool]] = None,
+    caller_may_read_repository_fn: Optional[Callable[[], bool]] = None,
 ) -> list[Any]:
     try:
         caller_user_id = caller_id_fn() if caller_id_fn else None
@@ -613,6 +626,7 @@ def _foundation_visible(
         hidden |= _admin_hidden_tool_names(None)
     hidden |= _chat_session_hidden_tool_names(caller_may_remember_fn)
     hidden |= _personal_history_hidden_tool_names(caller_may_search_fn)
+    hidden |= _knowledge_repository_hidden_tool_names(caller_may_read_repository_fn)
     hidden |= _delegation_hidden_tool_names(caller_in_artifact_chat_fn)
     hidden |= _graph_hidden_tool_names(caller_graph_disabled_fn)
     if hidden:
@@ -630,6 +644,7 @@ def install_passthrough(
     passthrough_caller_fn: Optional[Callable[[], Any]] = None,
     caller_graph_disabled_fn: Optional[Callable[[], bool]] = None,
     caller_may_search_fn: Optional[Callable[[], bool]] = None,
+    caller_may_read_repository_fn: Optional[Callable[[], bool]] = None,
 ) -> Callable[[], Any]:
     sdk_list_tools = mcp_instance.__dict__.setdefault(_SDK_LIST_TOOLS_ATTR, mcp_instance.list_tools)
     sdk_call_tool = mcp_instance.__dict__.setdefault(
@@ -666,9 +681,8 @@ def install_passthrough(
             caller_in_artifact_chat_fn,
             caller_graph_disabled_fn,
             caller_may_search_fn,
-        ) + (
-            _passthrough_tools()
-        )
+            caller_may_read_repository_fn,
+        ) + (_passthrough_tools())
 
     async def _filtered_list_tools() -> list[Any]:
         return await asyncio.to_thread(_list, await sdk_list_tools())
@@ -722,6 +736,7 @@ def install_passthrough(
                 caller_in_artifact_chat_fn,
                 caller_graph_disabled_fn,
                 caller_may_search_fn,
+                caller_may_read_repository_fn,
             )
 
         if isinstance(result, ListToolsResult):

@@ -298,6 +298,18 @@ turn is in flight (e.g. an admin kill or idle-TTL expiry during streaming),
 the partial token output accumulated so far is persisted as an interrupted
 assistant message so the conversation history is never silently truncated.
 
+**Crash respawn.** When a native runner exits mid-turn, the manager respawns it
+up to twice (a third crash ends the session). The work the crashed sandbox had
+done in that turn is saved first, as an assistant message marked interrupted
+with reason `subprocess_crashed`, carrying its tool calls. A run's transcript
+therefore keeps every sandbox lifetime's tool calls. The unanswered request is
+then redelivered to the fresh runner with a note saying that the sandbox was
+restarted and listing the tool calls already made, so the agent continues the
+work instead of starting it again. The run record counts the restarts in
+`end_detail.sandbox_restarts`. The server log has a warning for each crash,
+with the runner's exit code and the container state the apps-runner reported:
+`absent` means something outside this gateway removed the container.
+
 **Kill-on-disconnect.** Set `chat.on_detach: kill` to hard-kill the
 sandbox when the last WS disconnects instead of pausing. (The removed
 `chat.e2b_kill_on_ws_disconnect` key no longer maps to this — see
@@ -1041,6 +1053,15 @@ deployment works once the host is in its `EGRESS_ALLOW_HOSTS`.
 
 ### Configuration
 
+The chat runtime reads its `chat:` section only from the admin overlay,
+`${STATE_DIR}/instance.yaml` (default `${DATA_DIR}/state/instance.yaml`).
+Unlike the rest of the app, it does not merge in the static
+`CONFIG_DIR/instance.yaml`, so a `chat:` block placed there is ignored and every
+`docker_*` key below runs on its default. When `provider: docker` is on and the
+overlay has no `chat:` section, startup logs a warning naming the path it
+read, the defaults in effect and, if the static file has a `chat:` section,
+that it was not read.
+
 ```yaml
 chat:
   enabled: true
@@ -1233,7 +1254,21 @@ server-side behind the broker, and per-session tickets arrive over stdin.
   of `chat.concurrency_per_user`; a spawn past it fails rather than
   oversubscribing the host.
 - Leftover containers from a crashed gateway are reconciled by ownership label
-  at gateway start and on the reaper tick.
+  at gateway start and on the reaper tick. The sweep removes only containers
+  this instance spawned: every sandbox carries an `agnes.instance` label with
+  the instance id (`instance.id`, else `AGNES_INSTANCE_ID`, else the id
+  persisted in `${STATE_DIR}/.instance_id`), and only containers on this
+  instance's `chat.docker_network` (or its internal sibling) are considered.
+  Two instances on one Docker daemon, even on the same `docker_network`,
+  therefore never sweep each other's sandboxes, though they share the
+  `docker_max_total_sandboxes` count for that network. A stack on an older
+  release still destroys the other stacks' sandboxes on its network (any
+  stack older than the network check does so on every network), so give such
+  stacks different networks until all of them are upgraded. A container
+  without the label, from a release before it existed, is never swept; remove
+  such leftovers with `docker rm`. The id is read once per process, so a
+  changed `instance.id` takes effect at the next restart, and the sandboxes
+  spawned under the old id are then unsweepable in the same way.
 
 ## kai-agent provider (embedded turn engine)
 
@@ -1812,10 +1847,12 @@ A refusal the engine answers on `POST /api/chat` is passed to the chat by name w
 | Engine answer | Frame |
 |---|---|
 | `429` with `type: rate_limit` (the per-person burst limit) | `{kind: "rate_limited", message, retry_after_seconds}` — the delay is the `Retry-After` header, else the largest number of seconds the body's top-level `message` names (a range such as "18-20 seconds" counts as its upper bound); the field is absent when the engine gave none. The web chat renders it as a wait ("Wait 18 seconds and try again"), not a failure |
-| `429` naming `run_budget_exhausted` | `{kind: "run_budget_exhausted", message}` |
+| `429` naming `run_budget_exhausted` or `budget_exhausted` | `{kind: "run_budget_exhausted" \| "budget_exhausted", message}` |
 | anything else | `{kind: "engine_error", message}` |
 
-A turn the engine accepted and later fails with a generic stream `error` event is `engine_error`, unless the LLM broker refused a completion of that chat session for its run budget in the preceding five minutes, in which case the frame is `run_budget_exhausted`. The broker records that refusal in the coordination backend (`agent-run-budget-refused:<session id>`) and the engine provider consumes it when the turn's error arrives, so the marker works across replicas and never leaves the instance. Every turn clears any marker left from before it started (a refused turn that was cancelled, or ended without an error event), so a stale marker can never name a later turn's unrelated failure.
+Before it sends a turn to the engine, the provider checks the session's agent against the same two budgets the broker enforces (`app/api/broker_agent_policy.py::session_budget_refusal`): an agent past its `token_budget_monthly` or a session past its `run_budget_usd` fails the turn at once with `budget_exhausted` or `run_budget_exhausted`, and the engine never receives the message. Without this the engine kept retrying the broker's refusal for about two minutes and then reported a generic failure. A failed check is logged and the turn goes ahead, because the broker still refuses every completion.
+
+A turn the engine accepted and later fails with a generic stream `error` event is `engine_error`, unless the LLM broker refused a completion of that chat session for its run budget or its agent's monthly token budget in the preceding five minutes, in which case the frame is `run_budget_exhausted` or `budget_exhausted`. Both broker refusals carry `x-should-retry: false`. The broker records that refusal in the coordination backend (`agent-run-budget-refused:<session id>`) and the engine provider consumes it when the turn's error arrives, so the marker works across replicas and never leaves the instance. Every turn clears any marker left from before it started (a refused turn that was cancelled, or ended without an error event), so a stale marker can never name a later turn's unrelated failure.
 
 ### Pre-warm — engine wire contract
 

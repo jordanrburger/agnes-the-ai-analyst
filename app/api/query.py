@@ -24,9 +24,10 @@ from app.api.access_policy_http import assert_no_empty_policy_mapping
 # leaves under app.api).
 from app.api.v2_quota import QuotaExceededError, _build_quota_tracker
 from app.api.v2_scan import _bq_dry_run_bytes, refuse_local_copy_in_passthrough
-from app.auth.access import is_user_admin
+from app.auth.access import is_unrestricted_admin, is_user_admin
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.session_principal import PRINCIPAL_TYPES
+from app.api import app_query_cache
 from app.instance_config import get_value
 from connectors.bigquery.access import (
     BqAccessError,
@@ -40,6 +41,7 @@ from connectors.internal.access import (
     InternalAccessError,
     execute_internal_query,
     find_internal_refs,
+    is_aggregate_table,
     is_internal_table,
 )
 from src.access_policy import (
@@ -911,8 +913,6 @@ def _run_internal_query(
     system_db_path = str(_get_state_dir() / "system.duckdb")
     audit_user_id, _audit_email = _identity_for_audit(user)
     filter_user = user
-    # is_user_admin takes (user_id, conn) — passing the dict raises
-    # TypeError, which is exactly the regression review #278/1 caught.
     # A Principal has no .get("id") — treat co-session / agent-session as non-admin
     # for internal row-level filter. build_filter_clause expects a dict
     # so pass a shim when user is a principal (mirrors v2_sample.py:131-137).
@@ -921,7 +921,7 @@ def _run_internal_query(
     # passes the username regex but matches no real session. Together the
     # filter yields zero rows for every internal table — correct behaviour
     # (co-sessions should not see any single user's internal rows).
-    is_admin = _internal_caller_is_admin(user, conn)
+    is_admin = is_unrestricted_admin(user, conn)
     if isinstance(user, PRINCIPAL_TYPES):
         filter_user = {"id": "session.none", "email": "session.none@internal"}
     try:
@@ -976,15 +976,10 @@ def _run_internal_query(
     )
 
 
-def _internal_caller_is_admin(user, conn) -> bool:
-    if isinstance(user, PRINCIPAL_TYPES):
-        return False
-    uid = user.get("id")
-    return is_user_admin(uid, conn) if uid else False
-
-
-def _internal_row_scope(internal_refs: list[str]) -> dict:
-    ids = list(dict.fromkeys(internal_refs))
+def _internal_row_scope(internal_refs: list[str]) -> dict | None:
+    ids = [i for i in dict.fromkeys(internal_refs) if not is_aggregate_table(i)]
+    if not ids:
+        return None
     names = ", ".join(f"'{i}'" for i in ids)
     return {
         "policied_tables": ids,
@@ -2274,6 +2269,13 @@ def _catalog_request_prelude(
     internal_refs = find_internal_refs(request.sql)
     if internal_refs:
         parsed = local_gate.enforce()
+        if isinstance(user, PRINCIPAL_TYPES):
+            for _rid in internal_refs:
+                if is_aggregate_table(_rid):
+                    raise HTTPException(
+                        status_code=403,
+                        detail=f"Table '{_rid}' is not available to chat and agent sessions.",
+                    )
         # Principals are skipped deliberately (spec §2 carve-out — see
         # `src.rbac.can_access_table`): they have no stack, and
         # `_run_internal_query` binds them to an identity shim that matches
@@ -2298,7 +2300,7 @@ def _catalog_request_prelude(
                 engine="duckdb",
                 estimated_bytes_note=_DRY_RUN_NOTE_LOCAL,
                 rewritten_sql=request.sql,
-                row_scope=None if _internal_caller_is_admin(user, conn) else _internal_row_scope(internal_refs),
+                row_scope=None if is_unrestricted_admin(user, conn) else _internal_row_scope(internal_refs),
             )
             _audit_dry_run(user, request.sql, report, _t0)
             return request, sql_lower, QueryResult.planned(report, _t0)
@@ -3025,15 +3027,22 @@ def execute_query(
     ``rewritten_sql`` is withheld when a table the statement touches carries
     an access policy.
     """
-    result = run_catalog_query(
-        request.sql,
-        user=user,
-        max_rows=request.limit,
-        timeout_s=query_timeout_s(),
-        http_request=http_request,
-        conn=conn,
-        dry_run=request.dry_run,
-    )
+    def execute() -> QueryResult:
+        return run_catalog_query(
+            request.sql,
+            user=user,
+            max_rows=request.limit,
+            timeout_s=query_timeout_s(),
+            http_request=http_request,
+            conn=conn,
+            dry_run=request.dry_run,
+        )
+
+    app_scope = None if request.dry_run else app_query_cache.app_scope(user, http_request)
+    if app_scope is None:
+        result = execute()
+    else:
+        result = app_query_cache.run_for_app(request.sql, request.limit, app_scope, execute)
     if result.dry_run_report is not None:
         return result.dry_run_report
     return QueryResponse(

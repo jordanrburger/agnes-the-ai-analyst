@@ -87,7 +87,7 @@ function WhatsNewRoute() {
     queryKey: ['news'],
     queryFn: () => news.published(),
     retry: false,
-    enabled: shownNumber === 1,
+    enabled: shownNumber === 1 && bootstrap.news === true,
   })
   useScrollToHash(changelog.data !== undefined)
 

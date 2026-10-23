@@ -693,6 +693,33 @@ _COMPOSE_EGRESS_NETWORK = "agnes-apps"
 _COMPOSE_EGRESS_PROXY_URL = "http://agnes-egress-proxy:3128"
 
 
+def _chat_section(path: Path) -> dict | None:
+    try:
+        data = yaml.safe_load(path.read_text()) if path.is_file() else None
+    except (OSError, ValueError, yaml.YAMLError):
+        return None
+    chat = data.get("chat") if isinstance(data, dict) else None
+    return chat if isinstance(chat, dict) else None
+
+
+def docker_chat_config_warning(cfg: ChatConfig, instance_yaml: Path) -> str | None:
+    if not cfg.enabled or cfg.provider != "docker" or _chat_section(instance_yaml) is not None:
+        return None
+    from config.loader import CONFIG_DIR
+
+    message = (
+        f"chat.provider=docker but {instance_yaml} has no chat section: the chat runtime reads chat.* "
+        f"only from that file, so every chat.docker_* setting is its built-in default "
+        f"(docker_network={cfg.docker_network!r}, docker_image={cfg.docker_image!r})."
+    )
+    static_yaml = next(
+        (path for path in (CONFIG_DIR / "instance.yaml", Path("./config/instance.yaml")) if path.is_file()), None
+    )
+    if static_yaml is not None and _chat_section(static_yaml) is not None:
+        message += f" The chat section in {static_yaml} is not read by the chat runtime; move it to {instance_yaml}."
+    return message
+
+
 def sandbox_can_reach_directly(host: str) -> bool:
     """Is ``host`` reachable from a sandbox WITHOUT going through the proxy?
 

@@ -69,7 +69,9 @@ connection (the person who started the session), never the agent's or its
 owner's. A connection that does not sign in per person is refused, and a
 reader who has not connected it (or whose connection expired and cannot be
 renewed) gets the usual connect or reconnect message instead of a fallback.
-Nothing starts an action session yet; the entry point is
+Nothing starts an action session any more: report actions open an ordinary
+pre-filled chat, and every dispatch guard in action mode refuses (and retires
+its run) with `execution_retired`. The entry point remains
 `ChatManager.create_action_session`.
 
 ## CLI settings
@@ -99,9 +101,23 @@ the `/agents` builder as clients, and run one-shot with
   beyond its scope and never inherits its owner's Admin short-circuit. The one exception is
   an item a different admin granted to the agent directly, which is the agent's own
   authority.
+- **Artifacts follow the owner's reach (switch `agent_artifact_reach`).** With the switch on,
+  the artifact axis of an agent's authority is every non-trashed artifact its owner can reach
+  as a person (owned, shared through the artifact's own sharing, visible to everyone on the
+  instance) plus the owner's artifact grants, never an Admin short-circuit. It is intersected
+  with a different caller's reach, and gives `read` (which allows a comment while comments are
+  open; a comment by a shared agent is posted under the person running it); the agent never
+  edits or publishes a version of an artifact it did not publish itself. Channel intersections
+  carry only tables and collections, so in Slack or team channels an agent still reaches no
+  artifacts. Viewer-specific live data inside an artifact stays unavailable to agents (shared
+  snapshots are readable). An agent whose every mode is `all` already runs with its owner's own
+  sign-in, unchanged. Off: only what the agent published and what an artifact grant names.
 - **The broker enforces model and budget.** The secret broker holds each agent to its
   pinned model and to `token_budget_monthly` before forwarding to the LLM, refusing an
   exhausted budget with `429 budget_exhausted` (`app/api/broker_agent_policy.py::check_budget`).
+  The kai engine provider runs the same check before it sends a turn, so a run of an agent
+  past its budget fails at once with error code `budget_exhausted` (end reason
+  `budget_exhausted`) instead of waiting out the engine's retries.
 - **Private memory.** Each agent keeps a memory notebook, written according to
   `memory_write_mode` (`off` / `propose` / `auto`) and materialized into its sandbox before
   spawn, filtered to the run's reader: a non-owner caller gets only the notes their own

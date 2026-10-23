@@ -86,7 +86,15 @@ cannot read never appear.
 
 - **Markdown first.** `markdown=` renders with Agnes's own template: GFM
   tables, task lists, fenced `mermaid` diagrams, highlighted code, light
-  and dark mode, no CSS to write.
+  and dark mode, no CSS to write. Size an image with `{width=NN%}` right
+  after it (`![alt](url){width=50%}`, whole percent 10-100 of the page
+  width); no other attribute is honoured.
+- **Slides from Markdown.** Where the instance has the web editor switched on
+  (`features.artifact_web_editor`), a Markdown document whose front matter
+  says `agnes:` / `  mode: slides` renders each part between top-level `---`
+  rules as one slide (rules inside code fences, quotes and lists stay
+  content); the first version of such a deck opens as a presentation. Without
+  the key, or with the switch off, `---` is an ordinary rule.
 - **HTML when the layout needs it** (a dashboard, interactive charts, a
   branded design). Then ALWAYS send `markdown_source` — the same document
   as Markdown. Readers still see exactly your HTML; other agents and the
@@ -365,7 +373,10 @@ name people only if the user asked for it.
   `data-slide` attribute), at least two, never nested. A new artifact built
   that way opens as a presentation; for an existing one set
   `artifact_settings(id, presentation="start")` (`off` | `available` |
-  `start`).
+  `start`). Mark slides only: do not write your own slide navigation,
+  slide hiding or `.active` toggling, fullscreen toggle or slide hash -
+  Agnes presentation mode provides them, and a deck with its own engine
+  conflicts with it.
 - **Ask Agnes.** When the artifact has readers who will chat about it
   (`chat_enabled`), give them a head start: `artifact_settings(id,
   chat_suggested_questions=[...])` with 2-4 short, concrete questions a

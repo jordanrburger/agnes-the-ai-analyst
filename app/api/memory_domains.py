@@ -19,6 +19,7 @@ from typing import Any, Dict, List, Optional
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, field_validator
+from sqlalchemy import exc as sa_exc
 
 from app.api.data_packages import _validate_color
 from app.auth.access import require_admin
@@ -161,7 +162,7 @@ async def create_memory_domain(
             status=payload.status or "prod",
             created_by=user.get("email") or user["id"],
         )
-    except duckdb.ConstraintException:
+    except (duckdb.ConstraintException, sa_exc.IntegrityError):
         raise HTTPException(status_code=409, detail="slug_exists")
     _audit(
         conn,

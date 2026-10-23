@@ -134,6 +134,7 @@
    hero states the kind through its own colour and has no room for a menu,
    and a header the default instances render must not change. #}
 {% import "macros/_trustmark.html" as _detail_trust %}
+{% import "_components.html" as _detail_ds %}
 {% macro hero(kind='data', name='', color=None, cover_image_url=None, icon=None,
               eyebrow=None, badges=None, owner_name=None, owner_team=None,
               description=None, tags=None, meta=None,
@@ -530,11 +531,8 @@
 </ul>
 {% endmacro %}
 
-{# ── Status pill ───────────────────────────────────────────────────────
-   `tone`: '' (neutral) | 'ok' | 'warn' | 'danger' | 'info'. The label is
-   always spelled out, so the tone is decoration and never the signal. #}
-{% macro status(label, tone='') %}
-<span class="detail-status{% if tone %} detail-status--{{ tone }}{% endif %}">{{ label }}</span>
+{% macro status(label, tone='', mark=None) %}
+{{ _detail_ds.status_mark(mark or {'ok': 'ready', 'warn': 'needs-you', 'danger': 'failed'}.get(tone, 'draft'), label, klass='detail-status' ~ (' detail-status--' ~ tone if tone else '')) }}
 {% endmacro %}
 
 {# ── Pager ─────────────────────────────────────────────────────────────
@@ -835,7 +833,7 @@
   {%- if not is_current and v.restorable -%}
     {%- set action = '<button type="button" class="detail-timeline__btn" data-restore-version="' ~ v.n ~ '">Restore</button>' -%}
   {%- elif not is_current and v.state -%}
-    {%- set action = '<span class="detail-status detail-status--' ~ (v.state_tone or 'warn') ~ '" title="' ~ (v.state_title or '') ~ '">' ~ v.state ~ '</span>' -%}
+    {%- set action = _detail_ds.status_mark({'ok': 'ready', 'warn': 'needs-you', 'danger': 'failed'}.get(v.state_tone or 'warn', 'draft'), v.state, klass='detail-status', attrs='title="' ~ (v.state_title or '') | e ~ '"') -%}
   {%- endif -%}
   {%- set _ = events.append({
         'title': 'v' ~ v.n ~ (' · current' if is_current else ''),
@@ -1053,7 +1051,7 @@
   .detail-back {
     display: inline-flex; align-items: center; gap: 6px;
     color: var(--ds-text-secondary); text-decoration: none;
-    font-size: 13px; margin-bottom: 14px;
+    font-size: var(--fs-13, 13px); margin-bottom: 14px;
   }
   .detail-back:hover { color: var(--kind); }
   .detail-back svg { width: 15px; height: 15px; }
@@ -1200,11 +1198,11 @@
   .detail-hero__icon--cover { width: 132px; height: 74px; border-radius: 12px; }
   .detail-hero__body { flex: 1; min-width: 0; }
   .detail-hero__title-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-  .detail-hero__title-row h1 { margin: 0; font-size: 25px; font-weight: 600; letter-spacing: -0.5px; }
+  .detail-hero__title-row h1 { margin: 0; font-size: var(--fs-25, 25px); font-weight: var(--fw-600, 600); letter-spacing: -0.5px; }
 
   .detail-badge {
     display: inline-flex; align-items: center; padding: 2px 9px; border-radius: 999px;
-    font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px;
+    font-size: var(--fs-10, 10px); font-weight: var(--fw-700, 700); text-transform: var(--tt-label, uppercase); letter-spacing: var(--ls-label, 0.5px);
   }
   /* `.detail-badge--curated` stays as the DEFAULT-THEME spelling of the trust
      claim: `.ds-trust--org` (css/trustmark.css) is scoped to paper, so a blue
@@ -1215,22 +1213,22 @@
   .detail-badge--curated { background: #fef3c7; color: #92400e; }
   .detail-badge--new     { background: var(--kind-soft); color: var(--kind); }
 
-  .detail-hero__owner { margin-top: 5px; font-size: 13px; color: rgba(255, 255, 255, 0.82); }
+  .detail-hero__owner { margin-top: 5px; font-size: var(--fs-13, 13px); color: rgba(255, 255, 255, 0.82); }
   .detail-hero__owner strong { color: #fff; }
   .detail-hero__desc {
     margin: 9px 0 0; color: rgba(255, 255, 255, 0.92);
-    font-size: 14.5px; line-height: 1.5; max-width: 60ch;
+    font-size: var(--fs-14-5, 14.5px); line-height: 1.5; max-width: 60ch;
   }
   .detail-hero__meta {
     display: flex; gap: 16px; flex-wrap: wrap; margin-top: 13px;
-    font-size: 12.5px; color: rgba(255, 255, 255, 0.78);
+    font-size: var(--fs-12-5, 12.5px); color: rgba(255, 255, 255, 0.78);
   }
   .detail-hero__meta span { display: inline-flex; align-items: center; gap: 6px; }
   .detail-hero__meta svg { width: 14px; height: 14px; }
   .detail-hero__tags { display: flex; gap: 7px; flex-wrap: wrap; margin-top: 13px; }
   .detail-tag {
     display: inline-block; padding: 3px 10px; background: var(--kind-soft);
-    border-radius: 999px; font-size: 11.5px; font-weight: 500; color: var(--kind);
+    border-radius: 999px; font-size: var(--fs-11-5, 11.5px); font-weight: var(--fw-500, 500); color: var(--kind);
   }
   .detail-hero__actions { display: flex; gap: 9px; align-items: center; align-self: flex-start; flex-shrink: 0; }
   .detail-hero__title-row h1,
@@ -1269,7 +1267,7 @@
   .detail-ask {
     display: inline-flex; align-items: center; gap: 7px;
     padding: 9px 15px; border-radius: var(--radius-md, 8px);
-    font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap;
+    font-size: var(--fs-13, 13px); font-weight: var(--fw-600, 600); cursor: pointer; white-space: nowrap;
     background: var(--ds-assistant); border: 1px solid var(--ds-assistant); color: #fff; text-decoration: none;
   }
   .detail-ask:hover { background: var(--ds-assistant-dark); color: #fff; }
@@ -1336,7 +1334,7 @@
   .detail-section { border-radius: 16px; padding: 20px 22px; margin-bottom: 14px; }
   .detail-section__title {
     display: flex; align-items: center; gap: 9px; margin: 0 0 13px;
-    font-size: 15px; font-weight: 600; letter-spacing: -0.1px;
+    font-size: var(--fs-15, 15px); font-weight: var(--fw-600, 600); letter-spacing: -0.1px;
     color: var(--ds-text-primary); text-transform: none;
   }
   .detail-section__title svg { width: 18px; height: 18px; color: var(--kind); flex-shrink: 0; }
@@ -1355,7 +1353,7 @@
   .detail-section__label { flex: 0 1 auto; min-width: 0; }
   .detail-section__status {
     flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-    font-size: 13px; font-weight: 500; letter-spacing: 0; color: var(--ds-text-muted);
+    font-size: var(--fs-13, 13px); font-weight: var(--fw-500, 500); letter-spacing: 0; color: var(--ds-text-muted);
   }
   .detail-section__status:not(:empty)::before { content: "·"; margin-right: 7px; }
   .detail-section__toggle .detail-section__chevron { display: inline-flex; margin-left: auto; color: var(--ds-text-muted); }
@@ -1373,7 +1371,7 @@
   .ds-card.detail-section.detail-section--collapsible.is-collapsed { padding-top: 15px; padding-bottom: 15px; }
   .detail-section.is-collapsed > :not(.detail-section__title) { display: none !important; }
   @media (prefers-reduced-motion: reduce) { .detail-section__title .detail-section__toggle .detail-section__chevron svg { transition: none; } }
-  .detail-prose { color: var(--ds-text-secondary); font-size: 14px; line-height: 1.65; white-space: pre-wrap; }
+  .detail-prose { color: var(--ds-text-secondary); font-size: var(--fs-14, 14px); line-height: 1.65; white-space: pre-wrap; }
   /* `pre-wrap` exists for USER-entered copy (a package's long description,
      where the author's line breaks are meaning). Authored template copy is
      a `<p>`, where source indentation is not — so a paragraph wraps
@@ -1387,13 +1385,13 @@
   @media (max-width: 720px) { .detail-use-skip { grid-template-columns: 1fr; gap: 18px; } }
   .detail-use-skip h3 {
     display: flex; align-items: center; gap: 8px; margin: 0 0 11px;
-    font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em;
+    font-size: var(--fs-12, 12px); font-weight: var(--fw-700, 700); text-transform: var(--tt-label, uppercase); letter-spacing: var(--ls-label, 0.05em);
     color: var(--ds-text-muted);
   }
   .detail-use-skip h3 svg { width: 15px; height: 15px; flex-shrink: 0; }
   .detail-use-skip ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 9px; }
   .detail-use-skip li {
-    line-height: 1.45; font-size: 13.5px; color: var(--ds-text-secondary);
+    line-height: 1.45; font-size: var(--fs-13-5, 13.5px); color: var(--ds-text-secondary);
     display: flex; gap: 9px; align-items: flex-start;
   }
   .detail-use-skip li svg { width: 15px; height: 15px; flex-shrink: 0; margin-top: 2px; }
@@ -1413,7 +1411,7 @@
     display: flex; align-items: center; gap: 11px; text-decoration: none;
     padding: 11px 14px; border-radius: 10px; border: 1px solid var(--ds-border-light);
     background: var(--ds-surface); color: var(--ds-text-primary);
-    font-size: 13.5px; line-height: 1.4;
+    font-size: var(--fs-13-5, 13.5px); line-height: 1.4;
   }
   .detail-question:hover { border-color: var(--ds-border); box-shadow: var(--ds-shadow-md); }
   .detail-question__icon {
@@ -1423,12 +1421,12 @@
   }
   .detail-question__icon svg { width: 15px; height: 15px; }
   .detail-question__title {
-    flex: 1; min-width: 0; font-weight: 550; letter-spacing: -0.01em;
+    flex: 1; min-width: 0; font-weight: var(--fw-550, 550); letter-spacing: -0.01em;
     color: var(--ds-text-primary);
   }
   .detail-question__cta {
     flex-shrink: 0; margin-left: auto; display: inline-flex; align-items: center; gap: 5px;
-    font-size: 13px; font-weight: 600; color: var(--ds-primary-dark);
+    font-size: var(--fs-13, 13px); font-weight: var(--fw-600, 600); color: var(--ds-primary-dark);
   }
   .detail-question__cta svg { display: block; width: 14px; height: 14px; }
 
@@ -1436,7 +1434,7 @@
   .detail-rows { display: flex; flex-direction: column; }
   .detail-row {
     display: flex; align-items: center; gap: 12px; padding: 11px 2px;
-    border-bottom: 1px solid var(--ds-border-light); font-size: 13.5px;
+    border-bottom: 1px solid var(--ds-border-light); font-size: var(--fs-13-5, 13.5px);
   }
   .detail-row:last-child { border-bottom: 0; }
   .detail-row__key { color: var(--ds-text-muted); min-width: 150px; }
@@ -1456,7 +1454,7 @@
   .detail-side__rows { display: flex; flex-direction: column; }
   .detail-side__row {
     display: flex; align-items: baseline; gap: 12px; padding: 10px 2px;
-    border-bottom: 1px solid var(--ds-border-light); font-size: 13.5px;
+    border-bottom: 1px solid var(--ds-border-light); font-size: var(--fs-13-5, 13.5px);
   }
   .detail-side__row:last-child { border-bottom: 0; }
   .detail-side__row--stacked { display: block; }
@@ -1467,7 +1465,7 @@
   .detail-side__actions--spaced { margin-top: 14px; }
   /* The explanatory line under a rail block's chip or rows. Same role as
      `.detail-section__note` one level up, so the two read as one family. */
-  .detail-side__note { margin: 10px 0 0; font-size: 13px; line-height: 1.6; color: var(--ds-text-secondary); }
+  .detail-side__note { margin: 10px 0 0; font-size: var(--fs-13, 13px); line-height: 1.6; color: var(--ds-text-secondary); }
   /* Rail callout — baseline is a plain tinted block; the paper sheet tunes
      the radius and the chip inside it. */
   .detail-side__panel {
@@ -1487,7 +1485,7 @@
      is the one worth noticing. */
   .detail-vis {
     display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px;
-    font-size: 11.5px; font-weight: 700; border-radius: var(--ds-radius-pill);
+    font-size: var(--fs-11-5, 11.5px); font-weight: var(--fw-700, 700); border-radius: var(--ds-radius-pill);
     border: 1px solid var(--ds-border); background: var(--ds-surface-dim); color: var(--ds-text-muted);
   }
   .detail-vis--shared, .detail-vis--workspace {
@@ -1510,32 +1508,20 @@
   .detail-owner__avatar {
     flex: none; display: grid; place-items: center; width: 30px; height: 30px;
     border-radius: 999px; background: var(--kind-soft); color: var(--kind);
-    font-size: 12px; font-weight: 700; text-transform: uppercase;
+    font-size: var(--fs-12, 12px); font-weight: var(--fw-700, 700); text-transform: var(--tt-label, uppercase);
   }
-  .detail-owner__name { min-width: 0; font-size: 13.5px; font-weight: 600; color: var(--ds-text-primary); }
-  .detail-owner__sub { display: block; font-weight: 400; font-size: 12px; color: var(--ds-text-muted); }
+  .detail-owner__name { min-width: 0; font-size: var(--fs-13-5, 13.5px); font-weight: var(--fw-600, 600); color: var(--ds-text-primary); }
+  .detail-owner__sub { display: block; font-weight: var(--fw-400, 400); font-size: var(--fs-12, 12px); color: var(--ds-text-muted); }
 
   .detail-stats { display: flex; flex-wrap: wrap; gap: 8px 28px; margin: 0; padding: 0; list-style: none; }
   .detail-stat { min-width: 0; }
-  .detail-stat__value { display: block; font-size: 22px; font-weight: 600; color: var(--ds-text-primary); letter-spacing: -0.02em; }
+  .detail-stat__value { display: block; font-size: var(--fs-22, 22px); font-weight: var(--fw-600, 600); color: var(--ds-text-primary); letter-spacing: -0.02em; }
   .detail-stat__label {
-    display: block; margin-top: 3px; font-size: 11px; font-weight: 700;
-    letter-spacing: 0.05em; text-transform: uppercase; color: var(--ds-text-muted);
+    display: block; margin-top: 3px; font-size: var(--fs-11, 11px); font-weight: var(--fw-700, 700);
+    letter-spacing: var(--ls-label, 0.05em); text-transform: var(--tt-label, uppercase); color: var(--ds-text-muted);
   }
 
-  /* Status pill — the label always carries the meaning; the tint is
-     support. Each tone pairs a status background with its own ink, so it
-     survives the dark theme (both tokens flip together). */
-  .detail-status {
-    display: inline-flex; align-items: center; height: 22px; padding: 0 9px;
-    border-radius: 999px; font-size: 11.5px; font-weight: 600;
-    background: var(--ds-surface-dim); border: 1px solid var(--ds-border);
-    color: var(--ds-text-secondary); white-space: nowrap;
-  }
-  .detail-status--ok     { background: var(--ds-accent-success-bg); border-color: var(--ds-accent-success-line); color: var(--ds-accent-success-ink); }
-  .detail-status--warn   { background: var(--ds-accent-warn-bg);    border-color: var(--ds-accent-warn-line);    color: var(--ds-accent-warn-ink); }
-  .detail-status--danger { background: var(--ds-accent-danger-bg);  border-color: var(--ds-accent-danger-line);  color: var(--ds-accent-danger-ink); }
-  .detail-status--info   { background: var(--ds-accent-info-bg);    border-color: var(--ds-accent-info-line);    color: var(--ds-accent-info-ink); }
+  .detail-status { font-size: var(--fs-12-5, 12.5px); font-weight: var(--fw-500, 500); }
 
   /* ── Pager — shared control for every paginated section (Files, Facts, …).
      Both directions always render; the unavailable one is disabled rather
@@ -1543,13 +1529,13 @@
   .detail-pager {
     display: flex; align-items: center; justify-content: center; gap: 14px;
     margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--ds-border-light);
-    font-size: 12.5px; color: var(--ds-text-secondary);
+    font-size: var(--fs-12-5, 12.5px); color: var(--ds-text-secondary);
   }
   .detail-pager__btn {
     display: inline-flex; align-items: center; gap: 5px;
     padding: 5px 12px; border-radius: 999px; border: 1px solid var(--ds-border);
     background: var(--ds-surface); color: var(--kind); text-decoration: none;
-    font-weight: 600; white-space: nowrap;
+    font-weight: var(--fw-600, 600); white-space: nowrap;
   }
   .detail-pager__btn svg { width: 13px; height: 13px; }
   .detail-pager__btn--next svg { transform: rotate(180deg); }
@@ -1561,7 +1547,7 @@
   .detail-pager__status { flex: none; white-space: nowrap; }
   /* The show-more variant is buttons, not links. */
   .detail-pager--more { flex-wrap: wrap; }
-  .detail-pager--more .detail-pager__btn { font: inherit; font-weight: 600; cursor: pointer; }
+  .detail-pager--more .detail-pager__btn { font: inherit; font-weight: var(--fw-600, 600); cursor: pointer; }
   .detail-pager--more .detail-pager__btn:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
 
   .detail-timeline { margin: 0; padding: 0 0 0 20px; list-style: none; border-left: 1px solid var(--ds-border); }
@@ -1573,17 +1559,17 @@
   }
   .detail-timeline__item--current::before { background: var(--kind); border-color: var(--kind); }
   .detail-timeline__head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; }
-  .detail-timeline__title { font-size: 13.5px; font-weight: 600; color: var(--ds-text-primary); }
-  .detail-timeline__when { font-size: 12px; color: var(--ds-text-muted); }
-  .detail-timeline__body { margin: 3px 0 0; font-size: 13px; line-height: 1.6; color: var(--ds-text-secondary); }
+  .detail-timeline__title { font-size: var(--fs-13-5, 13.5px); font-weight: var(--fw-600, 600); color: var(--ds-text-primary); }
+  .detail-timeline__when { font-size: var(--fs-12, 12px); color: var(--ds-text-muted); }
+  .detail-timeline__body { margin: 3px 0 0; font-size: var(--fs-13, 13px); line-height: 1.6; color: var(--ds-text-secondary); }
   /* The quiet identifying line — a hash, a size. Never the thing you read
      first, which is why it is muted and one step down from the body. */
   .detail-timeline__meta {
-    margin: 3px 0 0; font-size: 12px; color: var(--ds-text-muted);
+    margin: 3px 0 0; font-size: var(--fs-12, 12px); color: var(--ds-text-muted);
     display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline;
   }
   .detail-timeline__meta code {
-    font-family: var(--ds-font-mono); font-size: 11.5px;
+    font-family: var(--ds-font-mono); font-size: var(--fs-11-5, 11.5px);
     background: var(--ds-surface-dim); padding: 1px 5px; border-radius: 4px;
   }
   .detail-timeline__action { margin-top: 7px; }
@@ -1592,7 +1578,7 @@
   .detail-timeline__btn {
     padding: 4px 11px; border-radius: var(--ds-radius-btn, 8px); cursor: pointer;
     border: 1px solid var(--ds-border); background: var(--ds-surface);
-    color: var(--ds-text-primary); font-size: 12px; font-weight: 600;
+    color: var(--ds-text-primary); font-size: var(--fs-12, 12px); font-weight: var(--fw-600, 600);
     font-family: inherit;
   }
   .detail-timeline__btn:hover { background: var(--ds-surface-dim); border-color: var(--ds-text-muted); }
@@ -1611,14 +1597,14 @@
   .detail-related__glyph svg { width: 15px; height: 15px; }
   .detail-related__text { flex: 1; min-width: 0; }
   .detail-related__name {
-    display: block; font-size: 13.5px; font-weight: 500; color: var(--ds-text-primary);
+    display: block; font-size: var(--fs-13-5, 13.5px); font-weight: var(--fw-500, 500); color: var(--ds-text-primary);
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
-  .detail-related__kind { display: block; font-size: 11.5px; font-weight: 600; color: var(--kind); }
+  .detail-related__kind { display: block; font-size: var(--fs-11-5, 11.5px); font-weight: var(--fw-600, 600); color: var(--kind); }
 
   .detail-empty {
     display: flex; align-items: center; gap: 10px; padding: 6px 0;
-    color: var(--ds-text-secondary); font-size: 13.5px;
+    color: var(--ds-text-secondary); font-size: var(--fs-13-5, 13.5px);
   }
   .detail-empty__glyph {
     flex: none; display: grid; place-items: center; width: 32px; height: 32px;
@@ -1628,10 +1614,10 @@
 
   /* Section note + table cell helpers — plain text roles, so the
      baseline is the whole styling on themes without the redesign. */
-  .detail-section__note { margin: -6px 0 13px; font-size: 13px; line-height: 1.6; color: var(--ds-text-muted); }
-  .detail-cell__name { font-weight: 600; color: var(--ds-text-primary); text-decoration: none; }
-  .detail-cell__sub { display: block; margin-top: 2px; font-size: 12px; color: var(--ds-text-muted); }
-  .detail-cell__mono { font-family: var(--ds-font-mono); font-size: 12.5px; color: var(--ds-text-secondary); }
+  .detail-section__note { margin: -6px 0 13px; font-size: var(--fs-13, 13px); line-height: 1.6; color: var(--ds-text-muted); }
+  .detail-cell__name { font-weight: var(--fw-600, 600); color: var(--ds-text-primary); text-decoration: none; }
+  .detail-cell__sub { display: block; margin-top: 2px; font-size: var(--fs-12, 12px); color: var(--ds-text-muted); }
+  .detail-cell__mono { font-family: var(--ds-font-mono); font-size: var(--fs-12-5, 12.5px); color: var(--ds-text-secondary); }
 
   /* Object list — the shared "what is inside this" row. Baseline is a plain
      hairline-separated list; the paper sheet turns it into the panel rhythm. */
@@ -1645,23 +1631,23 @@
   .detail-object__glyph {
     flex: none; display: grid; place-items: center; width: 32px; height: 32px;
     border-radius: 9px; background: var(--kind-soft); color: var(--kind);
-    font-size: 11px; font-weight: 700; text-transform: uppercase;
+    font-size: var(--fs-11, 11px); font-weight: var(--fw-700, 700); text-transform: var(--tt-label, uppercase);
   }
   .detail-object__glyph svg { width: 17px; height: 17px; }
   .detail-object__text { flex: 1; min-width: 0; }
   .detail-object__head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-  .detail-object__name { font-size: 13.5px; font-weight: 600; color: var(--ds-text-primary); }
+  .detail-object__name { font-size: var(--fs-13-5, 13.5px); font-weight: var(--fw-600, 600); color: var(--ds-text-primary); }
   .detail-object__kind {
-    font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em;
+    font-size: var(--fs-10, 10px); font-weight: var(--fw-700, 700); text-transform: var(--tt-label, uppercase); letter-spacing: var(--ls-label, 0.05em);
     color: var(--kind); background: var(--kind-soft); padding: 2px 7px; border-radius: 999px;
   }
   .detail-object__desc {
-    display: block; margin-top: 3px; font-size: 12.5px; line-height: 1.5;
+    display: block; margin-top: 3px; font-size: var(--fs-12-5, 12.5px); line-height: 1.5;
     color: var(--ds-text-secondary);
   }
   .detail-object__meta {
     flex: none; margin-left: auto; text-align: right;
-    font-size: 12px; color: var(--ds-text-muted);
+    font-size: var(--fs-12, 12px); color: var(--ds-text-muted);
   }
 
   .detail-list { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }

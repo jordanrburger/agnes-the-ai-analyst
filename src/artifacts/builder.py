@@ -39,6 +39,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+import yaml
 from markdown_it import MarkdownIt
 from mdit_py_plugins.anchors import anchors_plugin
 from mdit_py_plugins.front_matter import front_matter_plugin
@@ -53,6 +54,7 @@ __all__ = [
     "BuiltDocument",
     "build_from_html",
     "build_from_markdown",
+    "slides_mode",
 ]
 
 # --------------------------------------------------------------------------
@@ -144,6 +146,7 @@ PAGE_TEMPLATE = """<!DOCTYPE html>
 <link rel="stylesheet" href="__STATIC_BASE__/highlight.min.css">
 <style>
 :root {
+  color-scheme: light dark;
   --bg: #ffffff;
   --fg: #1f2328;
   --muted: #656d76;
@@ -332,7 +335,7 @@ def _linkify_available() -> bool:
     return True
 
 
-def make_markdown() -> MarkdownIt:
+def make_markdown(*, sized_images: bool = False) -> MarkdownIt:
     """Build the configured MarkdownIt instance used for every render."""
     linkify = _linkify_available()
     md = MarkdownIt(
@@ -343,7 +346,29 @@ def make_markdown() -> MarkdownIt:
     md.use(tasklists_plugin, enabled=True)
     md.use(anchors_plugin, max_level=ANCHOR_MAX_LEVEL)
     _install_mermaid_fence(md)
+    if sized_images:
+        md.core.ruler.after("inline", "image_width", _image_width_rule)
     return md
+
+
+_IMAGE_WIDTH_ATTR = re.compile(r"\{width=([1-9][0-9]|100)%\}")
+
+
+def _image_width_rule(state: Any) -> None:
+    for block in state.tokens:
+        if block.type != "inline" or not block.children:
+            continue
+        children = block.children
+        for idx in range(len(children) - 1):
+            image = children[idx]
+            following = children[idx + 1]
+            if image.type != "image" or following.type != "text":
+                continue
+            match = _IMAGE_WIDTH_ATTR.match(following.content)
+            if not match:
+                continue
+            image.attrSet("style", f"width:{int(match.group(1))}%")
+            following.content = following.content[match.end() :]
 
 
 def _install_mermaid_fence(md: MarkdownIt) -> None:
@@ -366,9 +391,56 @@ def _install_mermaid_fence(md: MarkdownIt) -> None:
     md.renderer.rules["fence"] = fence
 
 
-def _render_markdown_body(md_text: str) -> str:
+def _render_markdown_body(md_text: str, *, sized_images: bool = False) -> str:
     """Render Markdown source into an HTML fragment."""
-    return make_markdown().render(md_text)
+    return make_markdown(sized_images=sized_images).render(md_text)
+
+
+_SLIDES_FRONT_MATTER_MAX_CHARS = 4096
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _has_anchor_or_alias(block: str) -> bool:
+    for token in yaml.scan(block, Loader=yaml.SafeLoader):
+        if isinstance(token, (yaml.AnchorToken, yaml.AliasToken)):
+            return True
+    return False
+
+
+def slides_mode(md_text: str) -> bool:
+    block = _front_matter_block(md_text)
+    if block is None or len(block) > _SLIDES_FRONT_MATTER_MAX_CHARS:
+        return False
+    try:
+        if _has_anchor_or_alias(block):
+            return False
+        data = yaml.load(block, Loader=_YAML_LOADER)
+    except (yaml.YAMLError, RecursionError):
+        return False
+    if not isinstance(data, dict):
+        return False
+    agnes = data.get("agnes")
+    return isinstance(agnes, dict) and agnes.get("mode") == "slides"
+
+
+def _render_slides_body(md_text: str, *, sized_images: bool = False) -> str:
+    md = make_markdown(sized_images=sized_images)
+    env: dict[str, Any] = {}
+    tokens = md.parse(md_text, env)
+    pages: list[list[Any]] = [[]]
+    for token in tokens:
+        if token.type == "front_matter":
+            continue
+        if token.type == "hr" and token.level == 0:
+            pages.append([])
+            continue
+        pages[-1].append(token)
+    sections = [
+        '<section class="slide">\n' + md.renderer.render(page, md.options, env) + "</section>\n"
+        for page in pages
+        if page
+    ]
+    return "".join(sections)
 
 
 def _render_page(body_html: str, title: str, *, static_base: str) -> str:
@@ -587,7 +659,14 @@ def build_from_html(html: str, title: str | None = None) -> BuiltDocument:
     return BuiltDocument(html=html, title=resolved, source_type="html")
 
 
-def build_from_markdown(md: str, title: str | None = None, *, static_base: str = DEFAULT_STATIC_BASE) -> BuiltDocument:
+def build_from_markdown(
+    md: str,
+    title: str | None = None,
+    *,
+    static_base: str = DEFAULT_STATIC_BASE,
+    slides: bool = False,
+    sized_images: bool = False,
+) -> BuiltDocument:
     """Render Markdown into a full standalone HTML page.
 
     Title precedence: explicit argument, front-matter ``title:``, first
@@ -597,7 +676,11 @@ def build_from_markdown(md: str, title: str | None = None, *, static_base: str =
     CDN.
     """
     resolved = _clean(title) or _title_from_markdown(md) or DEFAULT_TITLE
-    body = _render_markdown_body(md)
+    body = (
+        _render_slides_body(md, sized_images=sized_images)
+        if slides and slides_mode(md)
+        else _render_markdown_body(md, sized_images=sized_images)
+    )
     page = _render_page(body, resolved, static_base=static_base)
     logger.debug("Built markdown artifact (title=%r, %d bytes)", resolved, len(page))
     return BuiltDocument(html=page, title=resolved, source_type="markdown")

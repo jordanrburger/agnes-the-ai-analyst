@@ -12,8 +12,8 @@ SEARCH = "/api/me/conversations/search"
 
 @pytest.fixture
 def world(tmp_path, monkeypatch, pg_engine):
-    import app.chat.user_memory as user_memory
     from app.auth.jwt import create_access_token
+    from app.chat import user_memory
     from src.db import SYSTEM_EVERYONE_GROUP
     from src.repositories import (
         agents_repo,
@@ -113,15 +113,20 @@ def test_searches_only_the_persons_own_plain_web_chats(world):
 
 
 def test_refused_wherever_someone_else_reads_the_answer_or_an_agent_sees_less(world):
-    from app.auth.jwt import create_access_token
     from app.chat.types import Surface
+    from tests.helpers.auth import mint_mcp_oauth_token
 
     callers = {
         "shared agent": _from(_chat(world, "hello", agent_id="bob-agent")[0].id, engine="broker"),
         "slack channel binding": _from(
-            _chat(world, "hi", agent_id="bob-agent", surface=Surface.SLACK_THREAD, slack_channel_id="C1", slack_thread_ts="1")[
-                0
-            ].id,
+            _chat(
+                world,
+                "hi",
+                agent_id="bob-agent",
+                surface=Surface.SLACK_THREAD,
+                slack_channel_id="C1",
+                slack_thread_ts="1",
+            )[0].id,
             engine="broker",
         ),
         "own scoped agent": _from(_chat(world, "hello", agent_id="own-agent")[0].id, engine="broker"),
@@ -130,10 +135,7 @@ def test_refused_wherever_someone_else_reads_the_answer_or_an_agent_sees_less(wo
         ),
         "slack dm": _from(_chat(world, "hi", surface=Surface.SLACK_DM, slack_channel_id="D2")[0].id),
         "scheduled run": _from(_chat(world, "hi", origin="schedule")[0].id),
-        "connector token": {
-            "Authorization": "Bearer "
-            + create_access_token("analyst1", "analyst@test.com", typ="session", extra_claims={"scope": "mcp-oauth"})
-        },
+        "connector token": {"Authorization": "Bearer " + mint_mcp_oauth_token("analyst1", "analyst@test.com")},
     }
     for label, headers in callers.items():
         response = world.client.get(SEARCH, params={"q": "hello"}, headers=headers)
@@ -151,3 +153,17 @@ def test_private_conversation_reaches_only_another_private_conversation_of_the_p
     for engine in ("kai", "broker"):
         found = _found(world, "quokka", _from(other_private.id, engine=engine))
         assert [r["message_id"] for r in found["results"]] == [secret.id], engine
+
+
+def test_a_conversation_that_read_the_repository_reaches_only_another_that_did(world):
+    from src.source_access.session_audience import mark_repository_touched
+
+    marked, secret = _chat(world, "wombat from my notes", private=True)
+    mark_repository_touched([marked.id])
+    private, _ = _chat(world, "a passthrough private chat", private=True)
+    other_marked, _ = _chat(world, "another chat that read my notes", private=True)
+    mark_repository_touched([other_marked.id])
+
+    assert _found(world, "wombat", _from(private.id))["results"] == []
+    found = _found(world, "wombat", _from(other_marked.id))
+    assert [r["message_id"] for r in found["results"]] == [secret.id]

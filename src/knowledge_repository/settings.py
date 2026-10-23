@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Any
 
 SECTION = "knowledge_repository"
@@ -9,9 +10,11 @@ DEFAULTS: dict[str, Any] = {
     "max_repository_mb": 500,
     "max_blob_mb": 20,
     "default_local_only_paths": (),
+    "lease_ttl_minutes": 20,
 }
 
 MAX_LOCAL_ONLY_PATHS = 200
+MAX_LEASE_TTL_MINUTES = 24 * 60
 
 
 def _names(value: Any) -> list[str]:
@@ -46,6 +49,10 @@ def max_repository_bytes() -> int:
 
 def max_blob_bytes() -> int:
     return int(setting("max_blob_mb")) * 1024 * 1024
+
+
+def lease_ttl() -> timedelta:
+    return timedelta(minutes=min(int(setting("lease_ttl_minutes")), MAX_LEASE_TTL_MINUTES))
 
 
 def in_rollout_audience(user_id: str) -> bool:

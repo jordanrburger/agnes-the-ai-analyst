@@ -1,0 +1,49 @@
+{
+  "account_id": "admin1",
+  "name": "Admin",
+  "first_name": "Admin",
+  "email": "admin@test.com",
+  "is_admin": true,
+  "admin_elevated": true,
+  "credential": "session",
+  "features": {
+    "can_chat": false,
+    "can_agent_profiles": true,
+    "can_news": false,
+    "can_agnes_features": false,
+    "password_auth": true,
+    "data_apps": false,
+    "can_agent_panel": false,
+    "can_agent_conversations": true,
+    "can_agent_topics": true,
+    "can_chat_channels": true,
+    "can_notifications": true,
+    "can_personal_agent": false,
+    "can_artifacts": true,
+    "can_wallet": false,
+    "can_user_memory": false,
+    "can_review_memory": false
+  },
+  "brand": {
+    "name": "Agnes",
+    "short": "Agnes"
+  },
+  "instance": {
+    "id": "<hex>",
+    "web_url": "http://testserver"
+  },
+  "journey": {
+    "started": false,
+    "completed_steps": 0,
+    "total_steps": 3
+  },
+  "external_identity": {
+    "linked": false
+  },
+  "conversations": null,
+  "telemetry": {
+    "required": false
+  },
+  "source": "server",
+  "profile": "default"
+}

@@ -241,18 +241,6 @@ class _AuthMiddleware:
             await _send_401(scope, send, PRINCIPAL_WRONG_SURFACE)
             return
 
-        # An MCP-OAuth connector token is a session JWT the resolver accepts on
-        # signature alone; the streamable transport additionally consults the
-        # OAuth row (RFC 7009 revocation, expiry, RFC 8707 audience) in
-        # load_access_token. Apply the same decision here, or this transport
-        # is a bypass for all three.
-        if isinstance(user, dict) and user.get("token_type") == "mcp_oauth":
-            from app.auth.mcp_oauth import AgnesMCPOAuthProvider
-
-            if await AgnesMCPOAuthProvider().load_access_token(raw_token) is None:
-                await _send_401(scope, send, "invalid_token")
-                return
-
         tok = _current_token.set(raw_token)
         uid = _current_user_id.set(str(user.get("id") or ""))
         # F2c (audit-full-coverage plan, Task 5): stamp the session's client
@@ -341,6 +329,15 @@ def _caller_may_search_conversations() -> bool:
     return user_memory.caller_may_search_conversations(f"Bearer {token}")
 
 
+def _caller_may_read_repository() -> bool:
+    token = _current_token.get()
+    if not token:
+        return False
+    from app.api.knowledge_repository import caller_may_read_repository
+
+    return caller_may_read_repository(token)
+
+
 def _register_dynamic_tools() -> None:
     try:
         from app.api.mcp.tools_generator import install_passthrough, install_tool_call_audit
@@ -349,7 +346,12 @@ def _register_dynamic_tools() -> None:
         return
     _caller_id = lambda: _current_user_id.get() or None
     try:
-        install_passthrough(mcp, caller_id_fn=_caller_id, caller_may_search_fn=_caller_may_search_conversations)
+        install_passthrough(
+            mcp,
+            caller_id_fn=_caller_id,
+            caller_may_search_fn=_caller_may_search_conversations,
+            caller_may_read_repository_fn=_caller_may_read_repository,
+        )
     except Exception:
         logger.exception("MCP HTTP: passthrough tool serving install failed")
     # F2c (audit-full-coverage plan, Task 5): one audit row per tool/call,

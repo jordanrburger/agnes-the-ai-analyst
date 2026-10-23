@@ -219,7 +219,8 @@ reply, and an Editor can set comment statuses, delete comments, or reopen it
 **Notifications** (an Editor, once per artifact):
 `artifact_webhook_add(<id>, url, events=["comment"])` /
 `agnes artifact webhook add <id> --url … --events comment` — the payload
-never carries the comment; read it back through the API. Details:
+never carries the comment; read it back through the API. A receiver that
+needs its own key gets one auth header (`header_name`, `header_value`). Details:
 `artifact-publisher` skill, `references/notifications.md`.
 
 ---

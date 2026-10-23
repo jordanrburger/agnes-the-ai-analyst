@@ -118,7 +118,7 @@ def _echo_json(payload) -> None:
 
 @proposals_app.command("list")
 def proposals_list(
-    status: Optional[str] = typer.Option(None, "--status", help="drafted, evaluating, unverified, verified, rejected or applied"),
+    status: Optional[str] = typer.Option(None, "--status", help="drafted, evaluating, unverified, verified, rejected, applied or merged"),
     limit: int = typer.Option(50, "--limit", min=1, max=200),
     as_json: bool = typer.Option(False, "--json"),
     target: Optional[str] = typer.Option(None, "--target", help="memory, semantic_model or source_gap"),
@@ -205,9 +205,19 @@ def proposals_approve(
     note: Optional[str] = typer.Option(None, "--note"),
     yes: bool = typer.Option(False, "--yes", "-y"),
     text: Optional[str] = typer.Option(None, "--text", help="Edited text for a semantic proposal"),
+    expected: Optional[str] = typer.Option(
+        None, "--expected", help="The statement you reviewed; the approval is refused if someone changed it since"
+    ),
+    as_new_item: bool = typer.Option(
+        False, "--as-new-item", help="The item it changes was retired: add the statement as a new item instead"
+    ),
 ):
     """Approve a memory proposal, optionally editing it first."""
     body: dict = {"decision": "approve"}
+    if expected is not None:
+        body["expected_statement"] = expected
+    if as_new_item:
+        body["as_new_item"] = True
     if text:
         body["new_text"] = text
     if statement:
@@ -262,6 +272,40 @@ def proposals_edit(
         _fail(resp, "edit memory proposal statement")
     result = resp.json()
     typer.echo(f"{proposal_id}: statement saved; checks {result['checks']}, {result['retired_checks']} retired")
+
+
+@proposals_app.command("merge")
+def proposals_merge(
+    keep_id: str = typer.Argument(..., help="The proposal that stays open and keeps both evidence sets"),
+    other_id: str = typer.Argument(..., help="The proposal merged into it; it closes as merged"),
+    statement: str | None = typer.Option(
+        None, "--statement", help="The combined statement; defaults to both statements, the kept one first"
+    ),
+    title: str | None = typer.Option(None, "--title"),
+):
+    """Merge a waiting memory proposal into another of the same domain."""
+    shown = {}
+    for proposal_id in (keep_id, other_id):
+        resp = api_get(f"/api/memory/proposals/{proposal_id}")
+        if resp.status_code != 200:
+            _fail(resp, "read memory proposal")
+        shown[proposal_id] = resp.json()["statement"]
+    body: dict = {
+        "other_id": other_id,
+        "statement": statement or f"{shown[keep_id]} {shown[other_id]}".strip(),
+        "expected_statement": shown[keep_id],
+        "expected_other_statement": shown[other_id],
+    }
+    if title:
+        body["title"] = title
+    resp = api_post(f"/api/memory/proposals/{keep_id}/merge", json=body)
+    if resp.status_code != 200:
+        _fail(resp, "merge memory proposals")
+    result = resp.json()
+    typer.echo(
+        f"{other_id}: merged into {keep_id}; {result['moved_evidence']} evidence moved, "
+        f"checks {result['checks']}, {result['retired_checks']} retired"
+    )
 
 
 @proposals_app.command("retarget")
@@ -327,13 +371,19 @@ def items_list(
     resp = api_get("/api/memory/items", params=params)
     if resp.status_code != 200:
         _fail(resp, "list memory items")
-    rows = resp.json()["items"]
+    body = resp.json()
+    rows = body["items"]
     if as_json:
         _echo_json(rows)
         return
     for row in rows:
         disputed = "  (disputed)" if row.get("disputed") else ""
         typer.echo(f"{row['id']}  {row['status']:<8}  r{row['revision']}  {_plain_excerpt(row['title'])}{disputed}")
+    total = body.get("total", len(rows))
+    if total > len(rows):
+        typer.echo(
+            f"Showing the {len(rows)} most recently updated of {total} items; raise --limit to see more.", err=True
+        )
 
 
 @items_app.command("show")
@@ -693,9 +743,10 @@ def memory_impact(
     days: int = typer.Option(14, "--days", min=1, max=90),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Show how corporate memory affects chat conversations.
+    """Show how corporate memory affects chat and analyst conversations.
 
-    Show corporate memory's impact on chat conversations: proposals, verification, delivery and success rates.
+    Show corporate memory's impact on conversations: proposals, verification, delivery and success rates,
+    per corpus and per Conversation Category and Topic.
     """
     resp = api_get("/api/memory/impact", params={"days": days})
     if resp.status_code != 200:
@@ -709,11 +760,26 @@ def memory_impact(
     typer.echo(f"share approved: {_percent(body['share_approved'])}")
     typer.echo(f"share verified: {_percent(body['share_verified'])}")
     typer.echo(f"items delivered: {body['items_delivered']}")
+    for corpus in body["corpora"]:
+        if not corpus["attributable"]:
+            typer.echo(f"{corpus['corpus']} conversations: {corpus['conversations']}  not attributable yet")
+            continue
+        typer.echo(
+            f"{corpus['corpus']} conversations that used an item: {corpus['conversations_attributed']}"
+            f" of {corpus['conversations']}  succeeded: {_percent(corpus['attributed_success_rate'])}"
+        )
     typer.echo(
-        f"chat conversations that used an item: {body['conversations_attributed']}  "
+        f"conversations that used an item: {body['conversations_attributed']}  "
         f"succeeded: {_percent(body['attributed_success_rate'])}"
     )
     typer.echo(
         f"compared with ({comparison['basis']}): {comparison['unattributed_conversations']}  "
         f"succeeded: {_percent(comparison['unattributed_success_rate'])}"
     )
+    for level, rows in (("theme", body["themes"]), ("category", body["categories"]), ("topic", body["topics"])):
+        for row in rows[:10]:
+            typer.echo(
+                f"  {level} {_plain_excerpt(row['name'] or row['node_id'][:8])}: {row['attributed']} used an item,"
+                f" {_percent(row['attributed_success_rate'])} succeeded; {row['unattributed']} did not,"
+                f" {_percent(row['unattributed_success_rate'])} succeeded"
+            )

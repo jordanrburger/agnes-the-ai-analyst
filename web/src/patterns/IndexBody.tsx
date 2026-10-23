@@ -51,7 +51,7 @@ export interface QuietRowActions<T> {
   /** Icon buttons ahead of the menu. `view` says whether the row is a table
       row or a card, for an action that only reads well in one of them. */
   quick?: (row: T, view: IndexView) => ReactNode
-  menu: (row: T) => OverflowMenuItem[]
+  menu?: (row: T) => OverflowMenuItem[]
   label?: (row: T) => string
   flush?: boolean
 }
@@ -77,7 +77,7 @@ function QuietActions<T>({
       <OverflowMenu
         variant="invisible"
         label={spec.label?.(row) ?? 'Actions'}
-        items={spec.menu(row)}
+        items={spec.menu?.(row) ?? []}
       />
     </span>
   )
@@ -138,6 +138,7 @@ export interface IndexBodyProps<T> {
       not declare it gets the footer. */
   view?: IndexView
   card?: (row: T, context: CardContext) => ReactNode
+  cardsClassName?: string
   onRowActivate?: (row: T) => void
   groups?: IndexGroup<T>[]
   selection?: RowSelection<T>
@@ -145,6 +146,7 @@ export interface IndexBodyProps<T> {
   nested?: (row: T) => NestedRows<T> | undefined
   rowProps?: (row: T) => HTMLAttributes<HTMLElement>
   compact?: boolean
+  hideLoneHeader?: boolean
   collapsed?: ReadonlySet<string>
   onCollapsedChange?: (next: ReadonlySet<string>) => void
   results?: never
@@ -290,6 +292,7 @@ export function IndexBody<T>({
   footer,
   view = 'table',
   card,
+  cardsClassName,
   onRowActivate,
   groups,
   selection,
@@ -297,6 +300,7 @@ export function IndexBody<T>({
   nested,
   rowProps,
   compact: compactProp,
+  hideLoneHeader = false,
   collapsed: controlledCollapsed,
   onCollapsedChange,
 }: IndexBodyProps<T>) {
@@ -474,8 +478,13 @@ export function IndexBody<T>({
       )}
     </Table.Row>
   )
-  const cardsClass =
-    selection && selection.selected.size > 0 ? 'index-cards index-cards--selecting' : 'index-cards'
+  const cardsClass = [
+    'index-cards',
+    selection && selection.selected.size > 0 && 'index-cards--selecting',
+    cardsClassName,
+  ]
+    .filter(Boolean)
+    .join(' ')
   if (view === 'cards' && card) {
     // `footer` follows the grid exactly as it follows the table: after the
     // state message or the rows, in every state.
@@ -561,7 +570,7 @@ export function IndexBody<T>({
             leaves, which carry no such finding. */}
         <thead>
           {groupHead && <GroupHeadRow colSpan={colSpan} {...groupHead} />}
-          <tr>
+          <tr hidden={(hideLoneHeader && columns.length === 1 && !selection) || undefined}>
             {selection && (
               <th className="index-select">
                 {selectableKeys.length > 0 && (
@@ -717,7 +726,6 @@ function SelectCell<V extends string>({
   return (
     <Select
       aria-label={label}
-      sizing="small"
       items={[...items]}
       value={shown}
       disabled={pending !== null}

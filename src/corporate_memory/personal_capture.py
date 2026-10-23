@@ -11,6 +11,7 @@ from app.switches import switch_value
 from connectors.llm.base import StructuredExtractor
 from src.audit_helpers import log_safe
 from src.corporate_memory.capture_gate import Gate
+from src.corporate_memory.check_judge import MAX_ANSWER_CHARS, ClaimJudge
 from src.corporate_memory.retrieval import lexical_score
 from src.corporate_memory.signal_routing import Notebook, route_batch, route_counts
 from src.repositories import agents_repo, chat_session_repo, memory_notes_repo, memory_signals_repo
@@ -24,6 +25,12 @@ PERSONAL_LOOKBACK_DAYS = 14
 NEAR_DUPLICATE_SCORE = 0.8
 
 TYPED_ORIGINS = frozenset({"session", "slack_dm"})
+
+KEPT_STATUSES = ("active", "pending", "archived")
+
+COVERED_PURPOSE = "personal_capture_covered"
+
+COVERED_QUESTION = "What has the person already saved to their notes in this conversation?"
 
 
 def personal_capture_on() -> bool:
@@ -78,12 +85,41 @@ def _duplicate(statement: str, owner_user_id: str) -> bool:
     notes = memory_notes_repo().list(reader=MemoryReader.notebook_of_user(owner_user_id))
     wanted = normalise_statement(statement)
     for note in notes:
-        if note.get("status") not in ("active", "pending", "archived"):
+        if note.get("status") not in KEPT_STATUSES:
             continue
         content = str(note.get("content") or "")
         if normalise_statement(content) == wanted or lexical_score(statement, content) >= NEAR_DUPLICATE_SCORE:
             return True
     return False
+
+
+def _covering_note(row: dict, statement: str, owner_user_id: str, gate: Gate) -> str | None:
+    if row.get("source") != "chat":
+        return None
+    ranked = sorted(
+        (
+            note
+            for note in memory_notes_repo().list(reader=MemoryReader.notebook_of_user(owner_user_id))
+            if note.get("source_session_id") == row["thread_id"] and note.get("status") in KEPT_STATUSES
+        ),
+        key=lambda note: lexical_score(statement, str(note.get("content") or "")),
+        reverse=True,
+    )
+    lines: list[str] = []
+    size = 0
+    for note in ranked:
+        line = f"- {note.get('content') or ''}"
+        size += len(line) + 1
+        if size > MAX_ANSWER_CHARS:
+            break
+        lines.append(line)
+    model = gate.model() if lines else None
+    if model is None:
+        return None
+    judge = ClaimJudge(model, purpose=COVERED_PURPOSE)
+    if not judge(question=COVERED_QUESTION, claim=statement, answer="\n".join(lines), session_id=None):
+        return None
+    return ranked[0]["id"]
 
 
 def route_personal(owner_user_id: str, *, extractor: StructuredExtractor | None = None) -> dict[str, int]:
@@ -169,4 +205,5 @@ def _notebook(signals, agent, owner_user_id: str) -> Notebook:
         mark_routed=signals.mark_personal_routed,
         session_id=lambda row: row["thread_id"] if row["source"] == "chat" else None,
         on_written=written,
+        covering_note=lambda row, statement, gate: _covering_note(row, statement, owner_user_id, gate),
     )

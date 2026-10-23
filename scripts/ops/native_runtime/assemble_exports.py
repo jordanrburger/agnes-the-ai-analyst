@@ -5,11 +5,23 @@ import json
 import re
 from pathlib import Path
 
-from migrate_workspaces import atomic_json, sha256, validate_exports
+from migrate_workspaces import atomic_json, sha256, validate_exports, validate_unavailable_source
 from workspace_export import verify_archive
 
 
-def assemble(candidates, root, capture_id, instance):
+def assemble(candidates, root, capture_id, instance, *, unavailable_sources=None):
+    approvals = {}
+    expected = {row["chat_id"]: row for row in candidates}
+    if unavailable_sources is not None and not isinstance(unavailable_sources, list):
+        raise ValueError("Unavailable sources must be an explicit list of conversation acceptances")
+    for approval in unavailable_sources or []:
+        if not isinstance(approval, dict):
+            raise TypeError("Invalid unavailable-source acceptance")
+        chat_id = approval.get("chat_id")
+        if not isinstance(chat_id, str) or chat_id not in expected or chat_id in approvals:
+            raise ValueError("Unavailable-source acceptance must name one unique migration candidate")
+        validate_unavailable_source(approval, expected[chat_id], instance, capture_id)
+        approvals[chat_id] = approval
     rows = []
     for candidate in candidates:
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}", candidate["chat_id"]):
@@ -35,10 +47,14 @@ def assemble(candidates, root, capture_id, instance):
                 "archive": candidate["chat_id"] + "/workspace.tar",
                 "archive_sha256": manifest["archive_sha256"],
                 "recovery_reference": receipt["recovery_reference"],
+                "source_kind": receipt.get("source_kind", "sandbox"),
+                **(
+                    {"unavailable_source": approvals[candidate["chat_id"]]} if candidate["chat_id"] in approvals else {}
+                ),
             }
         )
     result = {
-        "format": 1,
+        "format": 2 if approvals else 1,
         "instance": instance,
         "capture_id": capture_id,
         "sessions": rows,
@@ -53,12 +69,29 @@ def main():
     parser.add_argument("--inventory", type=Path, required=True)
     parser.add_argument("--exports", type=Path, required=True)
     parser.add_argument("--capture-id", required=True)
+    parser.add_argument("--unavailable-sources", type=Path, help="Operator-approved missing-source dispositions")
     args = parser.parse_args()
     if (args.exports / "index.json").exists():
         raise ValueError("A sealed export manifest cannot be overwritten")
-    result = assemble(json.loads(args.inventory.read_text()), args.exports, args.capture_id, args.instance)
+    result = assemble(
+        json.loads(args.inventory.read_text()),
+        args.exports,
+        args.capture_id,
+        args.instance,
+        unavailable_sources=json.loads(args.unavailable_sources.read_text()) if args.unavailable_sources else None,
+    )
     atomic_json(args.exports / "index.json", result)
-    print(json.dumps({"sealed": True, "conversations": len(result["sessions"])}))
+    print(
+        json.dumps(
+            {
+                "sealed": True,
+                "conversations": len(result["sessions"]),
+                "accepted_unavailable_sources": [
+                    row["chat_id"] for row in result["sessions"] if "unavailable_source" in row
+                ],
+            }
+        )
+    )
 
 
 if __name__ == "__main__":

@@ -54,7 +54,7 @@ who receives it:
   the groups that hold it; open one to change a group's tier, revoke a grant
   or share it with more groups.
 - `/admin/access` — the groups workspace: members and grants side by side.
-  The *Simulate a person* tab (`/admin/access?lens=simulate`) answers "what
+  A person's page (`/admin/users/<id>`) answers "what
   exactly does this user see?". The by-resource view now lives at
   `/admin/access/resources` (above) and lists every
   grantable thing on the instance including *Collections* and *Files in
@@ -106,8 +106,8 @@ who receives it:
     kind of signal, and whether retrieval is on the lexical fallback.
   - Impact (`/admin/improvement/impact`, admins only): proposals created and
     approved, the share their memory checks verified, items delivered, and the
-    success rate of chat conversations that used an item beside comparable
-    ones that did not.
+    success rate of chat and analyst conversations that used an item beside
+    comparable ones that did not, per Conversation Theme, Category and Topic.
   The same work is in the CLI as `agnes admin memory
   proposals|items|questions|pipeline|impact`.
 
@@ -120,6 +120,10 @@ who receives it:
 - `/admin/store` — store moderation: approve or reject published items. Hidden
   by default (`features.store_moderation_enabled`); redirects home when off.
 - `/admin/store/submissions` — community submissions queue.
+- `/admin/apps` — every app on the instance, whoever owns it, with its state, last
+  use and opens. A row's menu moves the app to another owner (it must then be
+  redeployed) or deletes it, with a choice to delete the tables it collected;
+  Remove unused apps previews and deletes apps nobody has used for a while.
 - `/admin/agents` — every agent people have built, whoever owns it: owner,
   how much of the owner's access it reaches, which groups can use it and
   whether agent tokens are still live for it. Flags agents whose owner has

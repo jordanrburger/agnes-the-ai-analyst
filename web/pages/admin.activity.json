@@ -7,27 +7,12 @@
     "spa": true,
     "title": "Audit log",
     "chrome": "admin",
-    "admin": true
-  },
-  "mirror": {
-    "legacy_route": "/_legacy/admin/activity",
-    "flipped": "2026-10-14",
-    "heads": {
-      "jinja": [
-        "app/web/templates/activity_center.html",
-        "app/web/static/css/activity_center.css",
-        "app/web/static/css/ds_dropdown.css"
-      ],
-      "react": [
-        "web/src/routes/admin/activity.tsx",
-        "web/src/features/admin-activity/"
-      ]
-    },
-    "shared": []
+    "admin": true,
+    "legacy": false
   },
   "gate": {
     "maxDiffRatio": 0.001,
     "masks": [],
-    "skip": "Self-referential: this is the audit log of the instance's own activity, and every page view the gate makes is audited. The table gains rows between the two renders \u2014 from this page's own visits and from the other pages rendering in parallel workers \u2014 so the capture changes HEIGHT, which a mask cannot stabilise. Comparable only against a frozen audit store."
+    "skip": "Self-referential: this is the audit log of the instance's own activity, and every page view the gate makes is audited. The table gains rows between the two renders — from this page's own visits and from the other pages rendering in parallel workers — so the capture changes HEIGHT, which a mask cannot stabilise. Comparable only against a frozen audit store."
   }
 }

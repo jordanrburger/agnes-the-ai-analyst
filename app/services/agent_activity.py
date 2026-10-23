@@ -43,6 +43,7 @@ from src.repositories import (
     agent_schedules_repo,
     agents_repo,
 )
+from src.request_memo import memoized
 from src.scheduler import describe_schedule, next_due_at
 
 logger = logging.getLogger(__name__)
@@ -117,16 +118,26 @@ def owner_agents(owner_user_id: str) -> list[dict[str, Any]]:
     return out
 
 
+def _successes(runs: list[dict[str, Any]]) -> dict[str, Any]:
+    return {
+        "last_success": _run(runs[0] if runs else None),
+        "previous_success": _run(runs[1] if len(runs) > 1 else None),
+    }
+
+
 def owner_schedules(
     owner_user_id: str,
     *,
     now: datetime | None = None,
     connections: list[dict[str, Any]] | None = None,
     only_agent_id: str | None = None,
+    with_last_success: bool = False,
 ) -> OwnerSchedules:
     """Assemble the activity view's rows for one owner."""
     now = now or datetime.now(UTC)
-    rows = agent_schedules_repo().list_for_owner(owner_user_id)
+    rows = memoized(
+        ("agent_schedules_for_owner", owner_user_id), lambda: agent_schedules_repo().list_for_owner(owner_user_id)
+    )
     # One agent's rows only (the builder's schedule list): the per-row reads
     # below then cost that agent's schedules, not the owner's whole stack.
     # The owner-level counts are single grouped queries either way.
@@ -151,6 +162,7 @@ def owner_schedules(
     lapsed = [c for c in lapsed if c["affected"]]
 
     latest: dict[str, dict[str, Any]] = {}
+    succeeded: dict[str, list[dict[str, Any]]] = {}
     # EVERY run still asking for this owner, not only each schedule's newest.
     # The rail badge counts all of them, and a page that marked only rows
     # whose LAST run failed sent the reader here for a "1" they could not
@@ -175,6 +187,8 @@ def owner_schedules(
     try:
         repo = agent_runs_repo()
         latest = repo.latest_for_triggers("schedule", [row["id"] for row in rows])
+        if with_last_success:
+            succeeded = repo.recent_succeeded_for_triggers("schedule", [row["id"] for row in rows])
         for run in repo.list_attention_for_owner(owner_user_id, limit=_ATTENTION_LIMIT):
             # The repository already narrows to runs a row here can carry; the
             # membership check only guards against a schedule deleted between
@@ -218,6 +232,7 @@ def owner_schedules(
                     attention_span=spans.get(r["id"]),
                     stuck=r["id"] in stuck,
                 )
+                | (_successes(succeeded.get(r["id"], [])) if with_last_success else {})
                 for r in rows
             ),
             key=_order,

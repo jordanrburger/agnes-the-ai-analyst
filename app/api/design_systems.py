@@ -234,9 +234,11 @@ def _enrich_rows(rows: list[dict], repo: Any = None) -> list[dict]:
     from src.repositories import users_repo
 
     cfg = artifacts_config()
-    emails = users_repo().get_by_ids(list({row["owner_user_id"] for row in rows}))
+    owners = users_repo().get_info_by_ids(list({row["owner_user_id"] for row in rows}))
     for row in rows:
-        row["owner_email"] = emails.get(row["owner_user_id"]) or row["owner_user_id"]
+        owner = owners.get(row["owner_user_id"]) or {}
+        row["owner_email"] = owner.get("email") or row["owner_user_id"]
+        row["owner_name"] = owner.get("name") or None
         row["guide_url"] = (
             f"{artifacts_origin(cfg['host'])}/ds/{row['slug']}" if cfg.get("host") and row.get("head_version") else None
         )

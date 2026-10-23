@@ -11,6 +11,27 @@ import { initChatDashboard, showSuggestionFailure, updateDashboardSuggestions } 
 import { applyInlineIcons, iconEl } from "./chat_icons.js";
 import { loadFoldCommentPrefill } from "./chat_fold_comment.js";
 import {
+  PIN_COPY,
+  derivedClaims,
+  mergeClaims,
+  pinCandidate,
+  pinFailureCopy,
+  pinToHome,
+  rowsLabel,
+  stepTitle,
+  trailSteps,
+} from "./chat_answer_trail.js";
+import { askContextHref, splitAskContext } from "./chat_ask_context.js";
+import {
+  artifactsFromList,
+  insertMention,
+  mentionKindWord,
+  mentionQuery,
+  peopleFromUsers,
+  rankMentions,
+  tablesFromCatalog,
+} from "./chat_mentions.js";
+import {
   QUIESCE_COPY,
   SOCKET_STOP_ACK_MS,
   SOCKET_STOP_SETTLING_FRAMES,
@@ -51,6 +72,7 @@ const _voiceRefresh = createVoiceRefresh({
 import {
   chatErrorCopy,
   chatErrorDetail,
+  chatErrorRetryable,
   chatErrorTone,
   refusalCopy,
   requestErrorCopy,
@@ -65,6 +87,10 @@ import {
 } from "./chat_citation_panel.js";
 
 const $ = (id) => document.getElementById(id);
+const _lookNext = () => document.documentElement?.dataset?.look === "next";
+const _pluginsOn = () => document.body?.dataset?.pluginsDestination === "1";
+const _connectionHref = (sourceId) =>
+  (_pluginsOn() ? "/plugins?sel=" : "/library?view=connections&sel=") + encodeURIComponent("mcp_source:" + sourceId);
 
 // ---------- Journey metrics (#2951) ------------------------------------------
 // Four web-chat journeys are timed in the reader's own browser and posted to
@@ -1725,6 +1751,14 @@ function _retireNoteAction() {
  *  message is drawn. The sentence stays — it is the record of what happened —
  *  and only the control goes. */
 function renderSystemNote(text, tone, { action, detail } = {}) {
+  const node = _systemNoteNode(text, tone, { action, detail });
+  _endToolGroup();
+  $("chat-messages").appendChild(node);
+  if (node.hasAttribute("data-agnes-transcript-item")) _followTranscriptSlot(node);
+  maybeScrollToBottom();
+}
+
+function _systemNoteNode(text, tone, { action, detail } = {}) {
   const kind = tone === "error" ? "error" : tone === "info" ? "info" : "warn";
   const item = _transcriptSlot();
   if (item) {
@@ -1736,11 +1770,7 @@ function renderSystemNote(text, tone, { action, detail } = {}) {
     document.dispatchEvent(new CustomEvent("agnes:transcript-notice", {
       detail: { id: item.id, slot: item.slot, text, tone: kind, detail: detail || undefined, actionLabel: action ? action.label : undefined },
     }));
-    _endToolGroup();
-    $("chat-messages").appendChild(item.slot);
-    _followTranscriptSlot(item.slot);
-    maybeScrollToBottom();
-    return;
+    return item.slot;
   }
   // window.agnesNotice (app.js) builds the shared .notice — one icon+message
   // layout for the transcript, the upload dialogs and every toast. The
@@ -1758,6 +1788,8 @@ function renderSystemNote(text, tone, { action, detail } = {}) {
       })();
   note.setAttribute("role", "status");
   note.dataset.liveNote = "1";
+  const glyph = kind === "error" ? note.querySelector(".notice__icon") : null;
+  if (glyph) glyph.replaceChildren(iconEl("octagon-alert"));
   if (detail) {
     const more = document.createElement("details");
     more.className = "cloud-chat-system-note-detail";
@@ -1772,7 +1804,7 @@ function renderSystemNote(text, tone, { action, detail } = {}) {
     _retireNoteAction();
     const btn = document.createElement("button");
     btn.type = "button";
-    btn.className = "btn btn-primary btn-sm notice__action";
+    btn.className = "btn btn-secondary btn-sm notice__action";
     btn.textContent = action.label;
     btn.addEventListener("click", () => {
       // Disabled as well as retired: `onClick` sends, and the send is what
@@ -1784,15 +1816,36 @@ function renderSystemNote(text, tone, { action, detail } = {}) {
     note.appendChild(btn);
     _liveNoteAction = btn;
   }
-  _endToolGroup();
-  $("chat-messages").appendChild(note);
-  maybeScrollToBottom();
+  return note;
+}
+
+function _retryTurnAction() {
+  return {
+    label: "Retry",
+    onClick: () => {
+      if (lastUserText) submitUserMessage(lastUserText, { keepComposer: true });
+    },
+  };
+}
+
+function _turnFailedMarker(m) {
+  const marker = Array.isArray(m.tool_calls)
+    ? m.tool_calls.find((tc) => tc && tc.interrupted === true && tc.reason === "turn_failed")
+    : null;
+  return marker ? { kind: marker.error_kind || "", message: marker.error_message || "" } : null;
+}
+
+function _turnFailedNode({ kind, message }) {
+  return _systemNoteNode(chatErrorCopy(message, kind), chatErrorTone(message, kind), {
+    action: chatErrorRetryable(kind) && !_renderingOlder ? _retryTurnAction() : undefined,
+    detail: chatErrorDetail(message, kind),
+  });
 }
 
 /** Show an ephemeral toast at the bottom-right. ``kind`` of "ok" /
  *  "warn" / "error" tints the chip. Auto-dismisses after 2.4s; can
  *  be dismissed early with a click. Multiple toasts stack. */
-function showToast(text, kind = "ok", { durationMs = 2400 } = {}) {
+function showToast(text, kind = "ok", { durationMs = 2400, link = null } = {}) {
   const stack = $("chat-toasts");
   if (!stack) return;
   // Same shared .notice as the transcript and the dialogs; `cloud-chat-toast`
@@ -1814,6 +1867,18 @@ function showToast(text, kind = "ok", { durationMs = 2400 } = {}) {
     setTimeout(() => toast.remove(), 160);
   };
   toast.onclick = dismiss;
+  if (link) {
+    const sep = document.createElement("span");
+    sep.className = "cloud-chat-toast-sep";
+    sep.setAttribute("aria-hidden", "true");
+    sep.textContent = "\u00b7";
+    const a = document.createElement("a");
+    a.className = "cloud-chat-toast-link";
+    a.href = link.href;
+    a.textContent = link.text;
+    a.addEventListener("click", (e) => e.stopPropagation());
+    toast.append(sep, a);
+  }
   stack.appendChild(toast);
   setTimeout(dismiss, durationMs);
 }
@@ -1954,6 +2019,7 @@ function _syncSubjectLine(subject) {
   if (!line || !link || !version) return;
   // The fold-request note rides on this line and is pinned per session.
   _syncFoldCommentNote();
+  if (typeof _syncActionNote === "function") _syncActionNote();
   if (!subject || subject.kind !== "artifact" || typeof subject.title !== "string") {
     line.hidden = true;
     // No subject, no starter chips (issue #2983): every reset path — a
@@ -2588,6 +2654,80 @@ function _syncFoldCommentNote() {
   let label = pinned.label.trim();
   if (label.length > SUBJECT_TITLE_MAX) label = label.slice(0, SUBJECT_TITLE_MAX - 1) + "…";
   note.textContent = `· incorporating comment “${label}”`;
+}
+
+let _actionNote = null;
+
+function _setActionNote(chatId, preview) {
+  const agent = preview.agent && (preview.agent.name || preview.agent.id);
+  _actionNote = { chatId, label: preview.action_label || preview.action_id, agent: agent || "" };
+  if (typeof _syncActionNote === "function") _syncActionNote();
+}
+
+function _dropActionNote() {
+  _actionNote = null;
+  _syncActionNote();
+}
+
+function _syncActionNote() {
+  const line = $("chat-action-note");
+  if (!line) return;
+  const pinned = _actionNote;
+  if (!pinned || pinned.chatId !== currentChatId) {
+    _actionNote = null;
+    line.hidden = true;
+    return;
+  }
+  const agent = pinned.agent ? ` · Agent: ${pinned.agent}` : "";
+  $("chat-action-note-text").textContent = `“${pinned.label}”${agent}. Review and edit it, then press Send.`;
+  line.hidden = false;
+}
+
+function _actionStartMessage(err) {
+  const code = String((err && err.code) || "");
+  if (code === "concurrency_cap") return SAY.conversationCap;
+  const detail = err && err.detail;
+  if (detail && typeof detail.message === "string" && detail.message) {
+    return detail.hint ? `${detail.message} (${detail.hint})` : detail.message;
+  }
+  return "Could not open this action in chat. Prepare it again from the report.";
+}
+
+function _prefillActionPreview(sessionId, preview, inputGenAtStart) {
+  if (!sessionId || currentChatId !== sessionId) return;
+  if (_sessionHasTurns || _turnInFlight) return;
+  if (Number.isInteger(inputGenAtStart) && _composerInputGen !== inputGenAtStart) return;
+  const ta = $("chat-input");
+  if (!ta) return;
+  if (ta.value.trim()) {
+    if (window.appToast) {
+      window.appToast({ kind: "warn", msg: "The message box already has text, so the task was not added. Open the action again to retry." });
+    }
+    return;
+  }
+  _setComposerText(ta, preview.task);
+  if (ta.value !== preview.task) return;
+  autosizeComposer();
+  if (!_composerFocusRaisesKeyboard()) ta.focus();
+  _setActionNote(sessionId, preview);
+}
+
+async function _openActionPreviewChat(ref) {
+  hideCapabilities();
+  const inputGenAtStart = _composerInputGen;
+  try {
+    const [artifact, action, previewId] = [ref.artifact, ref.action, ref.preview].map(encodeURIComponent);
+    const preview = await api(`/api/artifacts/${artifact}/actions/${action}/previews/${previewId}`);
+    const sessionId = await newChat(null, null, { actionPreview: ref });
+    _prefillActionPreview(sessionId, preview, inputGenAtStart);
+  } catch (err) {
+    console.error("chat: could not open the report action in a chat", err);
+    if (!handleExpiredSession(err) && window.appToast) {
+      window.appToast({ kind: requestErrorTone(err.status, err.code || err.message), msg: _actionStartMessage(err) });
+    }
+    if (!currentChatId) showCapabilities();
+    _syncAgentIdentity();
+  }
 }
 
 // ---------- Mermaid diagrams ----------------------------------------------
@@ -3410,29 +3550,6 @@ function _linkArtifactIds(bubble, claims) {
 /** Chips under an assistant turn. `verdict` is the server's, never recomputed
  *  here — the client has no record of what actually ran, and a second opinion
  *  derived from less information would be worse than none. */
-/** Did this answer render something a reader would want a source for?
- *  Checked in the DOM after rendering — mermaid may still be its `<pre>` at
- *  this point (rendering is async), so both forms count. Both names are
- *  load-bearing and neither is `mermaid`: the fence sanitizes to
- *  `<pre><code class="language-mermaid">`, and the rendered figure is
- *  `.msg-mermaid`. The earlier `pre.mermaid, .mermaid` pair matched neither,
- *  so a diagram-only answer was read as having no figure at all. */
-function _bubbleHasFigure(bubble) {
-  const body = bubble && bubble.querySelector(".msg-body");
-  if (!body) return false;
-  // Scoped to `.msg-body`, and CHROME is excluded: every code block gets a
-  // copy button with an icon, so a bare `svg, img` query matched a plain
-  // answer that merely contained a snippet — including greetings — and hung
-  // "Sources — none declared" under it. Only marks that came from the
-  // answer's own markdown count. (Devin Review.)
-  const candidates = body.querySelectorAll("table, svg, img, code.language-mermaid, .msg-mermaid");
-  for (const el of candidates) {
-    if (el.closest("button, .msg-actions, .code-actions, .tool-block")) continue;
-    return true;
-  }
-  return false;
-}
-
 //: The category icon a chip wears instead of spelling its category out. With
 //: five tables cited, "table" was read five times; the glyph says it in a
 //: fraction of the width, and the WORD survives in the chip's aria-label and
@@ -3478,6 +3595,8 @@ const _SOURCES_VISIBLE = 4;
 const _BUBBLE_TAIL_ORDER = [
   ".msg-sources",
   ".msg-sources.is-assumptions",
+  ".msg-trail",
+  ".msg-assumptions-list",
   ".msg-facts-scope",
   ".msg-actions",
   ".cloud-chat-notes",
@@ -3538,34 +3657,26 @@ function _renderAssumptionChip(c) {
   return chip;
 }
 
-function renderSourcesChips(bubble, verdict) {
-  if (!verdict) return;
-  const claims = verdict.claims || [];
-  // Nothing declared AND nothing claimed: stay silent. "No source declared"
-  // under a greeting or a clarifying question is noise, and the server cannot
-  // tell a figure from a sentence. The honest signal is the one below —
-  // shown only once an answer has claimed something, or has been asked to.
-  // Nothing declared: normally silent, EXCEPT when the answer rendered a
-  // figure. The comment above is right that the server cannot tell a figure
-  // from a sentence — but this runs after the body is in the DOM, so the
-  // client can: a table, a chart or an image is exactly the case this feature
-  // exists to expose, and staying quiet there showed an unsourced figure as
-  // an ordinary answer. A greeting still gets nothing. (Devin Review.)
-  if (!verdict.declared && claims.length === 0 && !_bubbleHasFigure(bubble)) return;
+function _bubbleHasFigure(bubble) {
+  const body = bubble && bubble.querySelector(".msg-body");
+  if (!body) return false;
+  const candidates = body.querySelectorAll("table, svg, img, code.language-mermaid, .msg-mermaid");
+  for (const el of candidates) {
+    if (el.closest("button, .msg-actions, .code-actions, .tool-block")) continue;
+    return true;
+  }
+  return false;
+}
 
-  // Two rows, not one. A `table:`, `metric:` or `document:` is something the
-  // answer READ; an `assumption:` is something it DECIDED. Filed together
-  // under one SOURCES label, six `assumes …` chips read as neither
-  // (TCRD-289) — and the "none declared" signal below is about provenance,
-  // so it is judged on the references alone: an answer that named only
-  // assumptions has, truthfully, declared no source.
-  //
-  // Which makes this split load-bearing for every kind, not just today's
-  // three: it keys on "not an assumption" rather than on a list of
-  // reference kinds, so `document:` — added because the vocabulary having
-  // no word for a file is what pushed five PDF citations into the
-  // assumptions row, under a "none declared" that was counting only SQL —
-  // landed here without a line of its own.
+function renderSourcesChips(bubble, verdict, steps) {
+  const classic = !_lookNext();
+  const hasSteps = !classic && Array.isArray(steps) && steps.length > 0;
+  if (!verdict && !hasSteps) return;
+  const claims = (verdict && verdict.claims) || [];
+  const hasFigure = _bubbleHasFigure(bubble);
+  if (classic && !verdict.declared && claims.length === 0 && !hasFigure) return;
+  if (!classic && claims.length === 0 && !hasSteps && !hasFigure) return;
+
   const provenance = claims.filter((c) => c.kind !== "assumption");
   const assumptions = claims.filter((c) => c.kind === "assumption");
   _linkArtifactIds(bubble, provenance.filter((c) => c.kind === "artifact"));
@@ -3573,18 +3684,24 @@ function renderSourcesChips(bubble, verdict) {
   const wrap = document.createElement("div");
   wrap.className = "msg-sources";
 
-  const label = document.createElement("span");
-  label.className = "msg-sources-label";
-  label.textContent = "Sources";
-  wrap.appendChild(label);
-
-  const showsSources = provenance.length > 0 || _bubbleHasFigure(bubble);
-  if (!provenance.length) {
+  const figureUncited = !classic && hasFigure && !provenance.length;
+  if (provenance.length || classic || figureUncited) {
+    const label = document.createElement("span");
+    label.className = "msg-sources-label";
+    label.textContent = "Sources";
+    wrap.appendChild(label);
+  }
+  if (figureUncited || (classic && !provenance.length)) {
     const none = document.createElement("span");
     none.className = "msg-source-chip is-none";
+    if (figureUncited) none.title = "This answer shows a table, chart or diagram but names no source for it.";
     none.textContent = "none declared";
     wrap.appendChild(none);
   }
+
+  const showsRow = classic
+    ? provenance.length > 0 || hasFigure
+    : provenance.length > 0 || hasSteps || assumptions.length > 0 || figureUncited;
 
   const list = document.createElement("span");
   list.className = "msg-sources-list";
@@ -3683,27 +3800,39 @@ function renderSourcesChips(bubble, verdict) {
   const unverified = provenance.filter((c) => c.verified === false).length;
   if (unverified) {
     const flag = document.createElement("span");
-    flag.className = "msg-source-flag";
+    flag.className = "msg-source-flag status-mark";
+    flag.setAttribute("data-tone", "needs-you");
+    flag.setAttribute("data-color", "warning");
     flag.title = "No tool call in this turn touched these — the answer named them, nothing ran on them.";
-    flag.appendChild(iconEl("triangle-alert"));
-    flag.appendChild(document.createTextNode(`${unverified} unverified`));
+    flag.appendChild(iconEl("triangle-alert", "status-mark__shape"));
+    const flagWord = document.createElement("span");
+    flagWord.className = "status-mark__label";
+    flagWord.textContent = `${unverified} unverified`;
+    flag.appendChild(flagWord);
     wrap.appendChild(flag);
   }
-  if (showsSources) _placeInTail(bubble, wrap, ".msg-sources");
+  if (classic) {
+    if (showsRow) _placeInTail(bubble, wrap, ".msg-sources");
+    if (assumptions.length) _placeInTail(bubble, _classicAssumptionsRow(assumptions), ".msg-sources.is-assumptions");
+    return;
+  }
+  let assumptionsPanel = null;
+  if (hasSteps || assumptions.length) {
+    const toggles = document.createElement("span");
+    toggles.className = "msg-foot-toggles";
+    if (hasSteps) toggles.appendChild(_trailToggle(bubble, steps));
+    if (assumptions.length) {
+      const [toggle, panel] = _assumptionsToggle(assumptions);
+      toggles.appendChild(toggle);
+      assumptionsPanel = panel;
+    }
+    wrap.appendChild(toggles);
+  }
+  if (showsRow) _placeInTail(bubble, wrap, ".msg-sources");
+  if (assumptionsPanel) _placeInTail(bubble, assumptionsPanel, ".msg-assumptions-list");
+}
 
-  // The assumptions row is TCRD-289's, not a prose line of mine: an origin
-  // badge and a rationale per assumption say strictly more than "Assumes: …"
-  // could. It only joins the tail contract here (_placeInTail) so it cannot
-  // land under the follow-ups when those arrive first.
-  //
-  // COLLAPSED by default, and the label is the control. An assumption is
-  // something you check when you doubt the number, not something you read on
-  // the way past it — expanded it was the tallest thing under the answer,
-  // which put the method caveats above the answer's own provenance in the
-  // reading order. The count is on the toggle so the row still says how much
-  // is behind it: collapsing a thing to nothing is how the "none declared"
-  // signal drifted in the first place.
-  if (!assumptions.length) return;
+function _classicAssumptionsRow(assumptions) {
   const arow = document.createElement("div");
   arow.className = "msg-sources is-assumptions is-collapsed";
 
@@ -3720,11 +3849,6 @@ function renderSourcesChips(bubble, verdict) {
   acount.textContent = String(assumptions.length);
   toggle.appendChild(acount);
 
-  // `judgment` is the one origin the reader most needs to notice — the
-  // answer's own choice, with nothing in the question, the definitions or the
-  // data behind it. Hiding that behind a collapse would undo the point of
-  // TCRD-289, so it is summarised ON the closed toggle, the same way the
-  // provenance row summarises "N unverified" once instead of per chip.
   const judged = assumptions.filter((c) => c.origin === "judgment").length;
   if (judged) {
     const flag = document.createElement("span");
@@ -3740,13 +3864,6 @@ function renderSourcesChips(bubble, verdict) {
   toggle.appendChild(chev);
   arow.appendChild(toggle);
 
-  // A class of its own, NOT the provenance row's `msg-sources-list`. That
-  // class is `display: contents`, which cannot be hidden — an element that
-  // generates no box has no box to suppress — so borrowing it forced an
-  // author `display` override, and an author `display` outranks the UA
-  // stylesheet's `[hidden] { display: none }` on cascade ORIGIN. The row
-  // then opened expanded with `hidden` set and ignored. A plain div is
-  // block by default and `hidden` just works.
   const alist = document.createElement("div");
   alist.className = "msg-assumptions-list";
   alist.hidden = true;
@@ -3759,7 +3876,60 @@ function renderSourcesChips(bubble, verdict) {
     alist.hidden = open;
     arow.classList.toggle("is-collapsed", open);
   };
-  _placeInTail(bubble, arow, ".msg-sources.is-assumptions");
+  return arow;
+}
+
+let _footSeq = 0;
+
+function _footToggle(kind, iconName, labelText, count) {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = `msg-foot-toggle msg-${kind}-toggle`;
+  btn.setAttribute("aria-expanded", "false");
+  btn.appendChild(iconEl(iconName, "msg-foot-toggle-icon"));
+  const words = document.createElement("span");
+  words.className = "msg-foot-toggle-label";
+  words.textContent = labelText;
+  btn.appendChild(words);
+  if (count != null) {
+    const badge = document.createElement("span");
+    badge.className = "msg-foot-toggle-count";
+    badge.textContent = String(count);
+    btn.appendChild(badge);
+  }
+  return btn;
+}
+
+function _footChevron(btn) {
+  btn.appendChild(iconEl("chevron-down", "msg-foot-toggle-chevron"));
+}
+
+function _assumptionsToggle(assumptions) {
+  const toggle = _footToggle("assumptions", "lightbulb", "Assumptions", assumptions.length);
+  const judged = assumptions.filter((c) => c.origin === "judgment").length;
+  if (judged) {
+    const flag = document.createElement("span");
+    flag.className = "msg-assumptions-judged";
+    flag.textContent = `${judged} on own judgment`;
+    flag.title = "Chosen by the answer itself — nothing in the question, the definitions or the data settles it.";
+    toggle.appendChild(flag);
+  }
+  _footChevron(toggle);
+
+  const alist = document.createElement("div");
+  alist.className = "msg-assumptions-list";
+  alist.id = `msg-assumptions-${++_footSeq}`;
+  alist.hidden = true;
+  for (const c of assumptions) alist.appendChild(_renderAssumptionChip(c));
+  toggle.setAttribute("aria-controls", alist.id);
+
+  toggle.onclick = (e) => {
+    e.stopPropagation();
+    const open = toggle.getAttribute("aria-expanded") !== "true";
+    toggle.setAttribute("aria-expanded", open ? "true" : "false");
+    alist.hidden = !open;
+  };
+  return [toggle, alist];
 }
 
 // ---------- Next-actions block ---------------------------------------------
@@ -3929,6 +4099,7 @@ function _setComposerText(ta, value) {
   _composerSeed = null;
   // A fold request replaced by anything else takes its note with it.
   _syncFoldCommentNote();
+  if (typeof _dropActionNote === "function") _dropActionNote();
 }
 
 //: True while a submit is waiting for an existing conversation's socket to come
@@ -4070,6 +4241,151 @@ function _clearNextActions() {
  *  removed, SVG fences drawn as charts, then sanitized. Streaming and both
  *  final render paths go through here so a fence can never reach the screen
  *  from one path and not another. */
+let _trailSeq = 0;
+
+const _TRAIL_ICON = {
+  query: "database",
+  metric: "chart-line",
+  glossary: "book-open",
+  "glossary-search": "book-open",
+  search: "search",
+  document: "file-text",
+  table: "table",
+};
+
+function renderAnswerTrail(bubble, verdict, toolParts) {
+  if (!_lookNext()) return renderSourcesChips(bubble, verdict);
+  const steps = trailSteps(toolParts);
+  const claims = mergeClaims(verdict && verdict.claims, derivedClaims(steps));
+  const merged = verdict || claims.length ? { ...(verdict || { declared: false }), claims } : null;
+  renderSourcesChips(bubble, merged, steps);
+}
+
+function _trailToggle(bubble, steps) {
+  const btn = _footToggle("trail", "list-checks", "How I got this", null);
+  _footChevron(btn);
+  let panel = null;
+  btn.onclick = (e) => {
+    e.stopPropagation();
+    if (!panel) {
+      panel = _trailPanel(steps);
+      panel.id = `msg-trail-${++_trailSeq}`;
+      btn.setAttribute("aria-controls", panel.id);
+      _placeInTail(bubble, panel, ".msg-trail");
+    }
+    const open = btn.getAttribute("aria-expanded") !== "true";
+    btn.setAttribute("aria-expanded", open ? "true" : "false");
+    panel.hidden = !open;
+  };
+  return btn;
+}
+
+function _trailPanel(steps) {
+  const panel = document.createElement("div");
+  panel.className = "msg-trail";
+  const list = document.createElement("ol");
+  list.className = "msg-trail-steps";
+  for (const step of steps) list.appendChild(_trailStep(step));
+  panel.appendChild(list);
+  enhanceCodeBlocks(panel);
+  return panel;
+}
+
+function _trailLink(text, href) {
+  const a = document.createElement("a");
+  a.className = "msg-trail-link";
+  a.href = href;
+  a.target = "_blank";
+  a.rel = "noopener";
+  a.textContent = text;
+  return a;
+}
+
+function _trailMeta(step) {
+  if (step.kind === "query") return rowsLabel(step);
+  if (step.failed) return "Didn't work";
+  if (step.kind === "search") return step.hits.length === 1 ? "1 document matched" : `${step.hits.length} documents matched`;
+  return "";
+}
+
+function _trailStep(step) {
+  const li = document.createElement("li");
+  li.className = `msg-trail-step${step.failed ? " is-failed" : ""}`;
+  const icon = document.createElement("span");
+  icon.className = "msg-trail-icon";
+  icon.appendChild(iconEl(_TRAIL_ICON[step.kind] || "circle-check"));
+  li.appendChild(icon);
+
+  const main = document.createElement("div");
+  main.className = "msg-trail-main";
+  const head = document.createElement("p");
+  head.className = "msg-trail-title";
+  const title = document.createElement("span");
+  title.textContent = stepTitle(step);
+  head.appendChild(title);
+  const metaText = _trailMeta(step);
+  if (metaText) {
+    const meta = document.createElement("span");
+    meta.className = "msg-trail-meta";
+    meta.textContent = metaText;
+    head.appendChild(meta);
+  }
+  main.appendChild(head);
+
+  if (step.kind === "query") {
+    if (step.filters) {
+      const filters = document.createElement("p");
+      filters.className = "msg-trail-detail";
+      const label = document.createElement("span");
+      label.className = "msg-trail-label";
+      label.textContent = "Filtered by";
+      const code = document.createElement("code");
+      code.textContent = step.filters;
+      filters.append(label, code);
+      main.appendChild(filters);
+    }
+    const pre = document.createElement("pre");
+    pre.className = "msg-trail-sql";
+    const code = document.createElement("code");
+    code.className = "language-sql";
+    code.textContent = step.sql;
+    pre.appendChild(code);
+    main.appendChild(pre);
+  } else if (step.kind === "metric" && !step.failed) {
+    const detail = document.createElement("p");
+    detail.className = "msg-trail-detail";
+    detail.appendChild(_trailLink("Open the definition", _claimHref({ kind: "metric", ref: step.id })));
+    main.appendChild(detail);
+  } else if (step.kind === "glossary" && !step.failed) {
+    const detail = document.createElement("p");
+    detail.className = "msg-trail-detail";
+    detail.appendChild(_trailLink("Open the term", _claimHref({ kind: "glossary", ref: step.id })));
+    main.appendChild(detail);
+  } else if (step.kind === "table" && !step.failed) {
+    const detail = document.createElement("p");
+    detail.className = "msg-trail-detail";
+    detail.appendChild(_trailLink("Open the table", _claimHref({ kind: "table", ref: step.id })));
+    main.appendChild(detail);
+  } else if (step.kind === "search" && step.hits.length) {
+    const hits = document.createElement("p");
+    hits.className = "msg-trail-detail msg-trail-hits";
+    for (const hit of step.hits) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "msg-trail-hit";
+      btn.append(iconEl("file-text"), document.createTextNode(hit.filename));
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        openCitationPanel({ kind: "document", ref: hit.filename, verified: true }, btn);
+      };
+      hits.appendChild(btn);
+    }
+    main.appendChild(hits);
+  }
+  li.appendChild(main);
+  return li;
+}
+
 function renderAnswerMarkdown(content) {
   return renderMarkdownSafe(stripNextActionsFence(stripSourcesFence(content)), answerParseOptions());
 }
@@ -5275,6 +5591,7 @@ function _transcriptAfterCompactPrefix(text, length) {
 
 const _TRANSCRIPT_INTERRUPTION_NOTICES = {
   turn_paused: 'This answer was paused to prevent runaway spend: it was using an unusually large amount of AI in one go. Any background tasks it had started were stopped. Send "continue" to pick up where it left off.',
+  subprocess_crashed: "The sandbox stopped at this point. Everything above is what ran before it stopped.",
 };
 
 function _transcriptFixedNotice(m) {
@@ -5536,6 +5853,11 @@ const SNAPSHOT_MAX_BYTES = 8 * 1024 * 1024;
 const PREFETCH_MAX_CONCURRENT = 2;
 const PREFETCH_FRESH_MS = 15 * 1000;
 const PREFETCH_MESSAGE = "agnes:prefetch";
+const IDLE_PREFETCH_MAX_AGENTS = 8;
+const IDLE_PREFETCH_SETTLE_MS = 2000;
+const IDLE_PREFETCH_IDLE_TIMEOUT_MS = 3000;
+const IDLE_PREFETCH_MAX_ATTEMPTS = IDLE_PREFETCH_MAX_AGENTS * 3;
+const IDLE_PREFETCH_FALLBACK_MS = 100;
 const IDENTITY_CHANNEL = "agnes-identity";
 
 function _stableStringify(value) {
@@ -5786,31 +6108,111 @@ function _paintProvisional(agentRef) {
 }
 
 function _prefetchAgent(agentId) {
-  if (!_snapshots.enabled() || typeof agentId !== "string" || !agentId || !_readerOwnsAgent(agentId)) return;
-  if (_prefetching.has(agentId) || _prefetching.size >= PREFETCH_MAX_CONCURRENT) return;
+  if (!_snapshots.enabled() || typeof agentId !== "string" || !agentId || !_readerOwnsAgent(agentId)) return null;
+  if (_prefetching.has(agentId) || _prefetching.size >= PREFETCH_MAX_CONCURRENT) return null;
   const known = _snapshots.hintFor(agentId);
   const cached = known ? _snapshots.get(known) : null;
-  if (cached && Date.now() - cached.storedAt < PREFETCH_FRESH_MS) return;
+  if (cached && Date.now() - cached.storedAt < PREFETCH_FRESH_MS) return null;
   const epoch = _snapshots.epoch();
   const job = (async () => {
     const lean = await _sharedGet(`/api/v1/agents/${encodeURIComponent(agentId)}/conversation`);
-    if (!lean || !lean.session_id || epoch !== _snapshots.epoch()) return;
+    if (!lean || !lean.session_id || epoch !== _snapshots.epoch()) return false;
     const envelope = await _sharedGet(_newestPagePath(lean.session_id));
-    if (epoch !== _snapshots.epoch() || !_snapshots.enabled()) return;
+    if (epoch !== _snapshots.epoch() || !_snapshots.enabled()) return false;
     if (_snapshots.put(lean.session_id, envelope)) {
       _mainSessionIds.add(lean.session_id);
       _snapshots.setHint([agentId, lean.agent_id], lean.session_id);
     }
+    return true;
   })()
     .catch((err) => {
       if (epoch === _snapshots.epoch()) _lookupFailed(agentId, err);
+      return err && err.status === 404 ? "none" : false;
     })
     .finally(() => {
       _prefetching.delete(agentId);
     });
   _prefetching.set(agentId, job);
+  return job;
 }
 
+const _idlePrefetch = { started: false, stopped: false, running: false, epoch: 0, tried: null, fetched: 0 };
+
+function _idlePrefetchBlocked() {
+  if (_idlePrefetch.stopped) return true;
+  const input = $("chat-input");
+  if (
+    document.visibilityState !== "visible" ||
+    _turnInFlight ||
+    !_snapshots.enabled() ||
+    (input && input.value)
+  ) {
+    _idlePrefetch.stopped = true;
+  }
+  return _idlePrefetch.stopped;
+}
+
+function _whenIdle(run) {
+  if (typeof requestIdleCallback === "function") requestIdleCallback(run, { timeout: IDLE_PREFETCH_IDLE_TIMEOUT_MS });
+  else setTimeout(run, IDLE_PREFETCH_FALLBACK_MS);
+}
+
+function _startIdlePrefetch() {
+  if (!_snapshots.enabled() || _idlePrefetch.running || _idlePrefetch.stopped) return;
+  const run = _idlePrefetch;
+  if (!run.started) {
+    run.started = true;
+    run.epoch = _snapshots.epoch();
+    run.tried = new Set();
+    run.fetched = 0;
+    const stop = () => { run.stopped = true; };
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState !== "visible") stop();
+    });
+    const input = $("chat-input");
+    if (input) input.addEventListener("input", stop, { once: true });
+  }
+  if (run.epoch !== _snapshots.epoch()) return;
+  run.running = true;
+  let waits = 0;
+  const end = () => { run.running = false; };
+  const foregroundIds = () => {
+    const refs = [_agentLanding && _agentLanding.agentRef, _agentConvDetail && _agentConvDetail.agentId];
+    const painted = _sessionsCache.find((x) => x.id === window.__agnesPaintedChat);
+    if (painted) refs.push(painted.agent_id);
+    const params = new URLSearchParams(window.location.search);
+    refs.push(params.get("open"), params.get("agent"));
+    const ids = new Set();
+    for (const ref of refs) {
+      if (!ref) continue;
+      const agent = _agentFromRef(ref);
+      if (agent) ids.add(agent.id);
+    }
+    return ids;
+  };
+  const step = async () => {
+    if (_idlePrefetchBlocked() || run.epoch !== _snapshots.epoch()) return end();
+    if (_prefetching.size || (currentChatId && window.__agnesPaintedChat !== currentChatId)) {
+      if ((waits += 1) > 30) return end();
+      await Promise.allSettled([..._prefetching.values()]);
+      return setTimeout(() => _whenIdle(step), IDLE_PREFETCH_SETTLE_MS);
+    }
+    if (run.fetched >= IDLE_PREFETCH_MAX_AGENTS || run.tried.size >= IDLE_PREFETCH_MAX_ATTEMPTS) return end();
+    const foreground = foregroundIds();
+    const next = _rankByRecency(_agentsCache.filter((a) => a.slug && a.mine === true))
+      .filter((a) => !run.tried.has(a.id) && !foreground.has(a.id))[0];
+    if (!next) return end();
+    run.tried.add(next.id);
+    const outcome = await _prefetchAgent(next.id);
+    if (outcome === false) {
+      run.stopped = true;
+      return end();
+    }
+    if (outcome === true) run.fetched += 1;
+    _whenIdle(step);
+  };
+  setTimeout(() => _whenIdle(step), IDLE_PREFETCH_SETTLE_MS);
+}
 
 async function api(path, init = {}) {
   const historyChatId = init.method ? null : _historyChatIdOf(path);
@@ -5925,7 +6327,7 @@ function _showsInRail(s) {
 }
 
 async function loadSidebar() {
-  const pending = api("/api/chat/sessions");
+  const pending = api(_lookNext() ? "/api/chat/sessions?collapse=1" : "/api/chat/sessions");
   const seen = { at: 0, promise: pending };
   window.agnesSessionsSeen = seen;
   let list;
@@ -6093,7 +6495,15 @@ function _makeSidebarItem(s) {
   if (s.paused) {
     const pausedBadge = document.createElement("span");
     pausedBadge.className = "cloud-chat-paused-badge";
-    pausedBadge.textContent = "paused";
+    const pausedMark = document.createElement("span");
+    pausedMark.className = "status-mark";
+    pausedMark.setAttribute("data-tone", "paused");
+    pausedMark.setAttribute("data-color", "neutral");
+    const pausedWord = document.createElement("span");
+    pausedWord.className = "status-mark__label";
+    pausedWord.textContent = "Paused";
+    pausedMark.appendChild(pausedWord);
+    pausedBadge.appendChild(pausedMark);
     pausedBadge.setAttribute("aria-label", "session paused");
     link.appendChild(pausedBadge);
   }
@@ -6376,6 +6786,70 @@ function _takeArtifactIdFromUrl() {
   }
 }
 
+const HOME_ASK_KEY = "agnes.home.ask";
+const HOME_ASK_MAX_AGE_MS = 60_000;
+
+let _homeAskFiles = 0;
+
+function _takeHomeAsk() {
+  try {
+    const raw = sessionStorage.getItem(HOME_ASK_KEY);
+    if (raw === null) return "";
+    sessionStorage.removeItem(HOME_ASK_KEY);
+    const { text, files, at } = JSON.parse(raw);
+    if (typeof text !== "string" || typeof at !== "number") return "";
+    if (Date.now() - at > HOME_ASK_MAX_AGE_MS) return "";
+    _homeAskFiles = Number.isInteger(files) && files > 0 ? files : 0;
+    return text.trim();
+  } catch (_) {
+    return "";
+  }
+}
+
+function _takeHomeFiles() {
+  return new Promise((resolve) => {
+    try {
+      const open = indexedDB.open("agnes-handoff", 1);
+      open.onupgradeneeded = () => open.result.createObjectStore("files");
+      open.onerror = () => resolve([]);
+      open.onsuccess = () => {
+        const db = open.result;
+        const tx = db.transaction("files", "readwrite");
+        const store = tx.objectStore("files");
+        const read = store.get("home");
+        read.onsuccess = () => {
+          const record = read.result;
+          store.delete("home");
+          const fresh =
+            record && Array.isArray(record.files) && Date.now() - record.at <= HOME_ASK_MAX_AGE_MS;
+          resolve(fresh ? record.files : []);
+        };
+        read.onerror = () => resolve([]);
+        tx.oncomplete = () => db.close();
+      };
+    } catch (_) {
+      resolve([]);
+    }
+  });
+}
+
+const HOME_TOOL_KEY = "agnes.home.tool";
+const HOME_TOOLS = new Set(["data", "media", "artifact", "store", "existing"]);
+
+function _takeHomeTool() {
+  try {
+    const raw = sessionStorage.getItem(HOME_TOOL_KEY);
+    if (raw === null) return null;
+    sessionStorage.removeItem(HOME_TOOL_KEY);
+    const { tool, draft, at } = JSON.parse(raw);
+    if (!HOME_TOOLS.has(tool) || typeof at !== "number") return null;
+    if (Date.now() - at > HOME_ASK_MAX_AGE_MS) return null;
+    return { tool, draft: typeof draft === "string" ? draft.trim() : "" };
+  } catch (_) {
+    return null;
+  }
+}
+
 function _takeArtifactAskFromUrl() {
   try {
     const url = new URL(window.location.href);
@@ -6419,6 +6893,29 @@ function _takeFoldCommentIdFromUrl() {
     url.searchParams.delete("comment");
     window.history.replaceState({}, "", url.toString());
     return id;
+  } catch (_) {
+    return null;
+  }
+}
+
+const ACTION_PREVIEW_PARAMS = ["action_preview", "artifact", "action"];
+const ACTION_PREVIEW_CONFLICTS = ["session", "comment", "ask", "q", "agent"];
+
+function _takeActionPreviewFromUrl() {
+  try {
+    const url = new URL(window.location.href);
+    const preview = url.searchParams.get("action_preview");
+    if (!preview) return null;
+    const artifact = url.searchParams.get("artifact");
+    const action = url.searchParams.get("action");
+    const conflict = !artifact || !action || ACTION_PREVIEW_CONFLICTS.some((key) => url.searchParams.has(key));
+    for (const key of [...ACTION_PREVIEW_PARAMS, ...ACTION_PREVIEW_CONFLICTS]) url.searchParams.delete(key);
+    window.history.replaceState({}, "", url.toString());
+    if (conflict) {
+      _linkedQuestionPending = "";
+      return { conflict: true };
+    }
+    return { artifact, action, preview };
   } catch (_) {
     return null;
   }
@@ -8400,6 +8897,8 @@ const _RC_WORKING_GIVE_UP_MS = 15 * 60 * 1000;
 const _RC_HIGHLIGHT_MS = 2000;
 const _RC_PENDING_GIVE_UP_MS = 20000;
 const _RC_STUCK_AFTER_MS = 60 * 60 * 1000;
+const _RC_LAND_HOLD_MS = 5000;
+const _rcNext = () => !!document.body && document.body.dataset.agentsInboxNext === "1";
 
 function _rcMomentOf(item) {
   const t = Date.parse(item.moment || item.finished_at || item.started_at || "");
@@ -8480,6 +8979,7 @@ function _createRunCards({ api: runApi, getHost, getSlot, getComposer, giveUpScr
     placing: false,
     unavailable: false,
     pending: null,
+    hold: null,
   };
 
   const isLive = () => !!state.detail && !state.detail.readOnly;
@@ -8740,10 +9240,36 @@ function _createRunCards({ api: runApi, getHost, getSlot, getComposer, giveUpScr
     if (!historyReady(detail) || state.loadedFor !== keyOf(detail)) return;
     state.landedFor = keyOf(detail);
     const host = getHost();
-    const asks = host
-      ? [...host.children].filter((n) => n.dataset && (n.dataset.runCard === "failed" || n.dataset.runCard === "question" || n.dataset.runStuck === "1"))
-      : [];
-    landOn(asks.length ? asks[asks.length - 1] : null);
+    if (!_rcNext()) {
+      const asks = host
+        ? [...host.children].filter((n) => n.dataset && (n.dataset.runCard === "failed" || n.dataset.runCard === "question" || n.dataset.runStuck === "1"))
+        : [];
+      landOn(asks.length ? asks[asks.length - 1] : null);
+      return;
+    }
+    const cards = host ? [...host.children].filter((n) => n.dataset && n.dataset.runCard) : [];
+    const latest = cards[cards.length - 1];
+    const ask = latest && (latest.dataset.runCard === "failed" || latest.dataset.runCard === "question" || latest.dataset.runStuck === "1");
+    landOn(ask ? latest : null);
+    holdLanding(host, ask ? latest : null);
+  }
+
+  function holdLanding(host, target) {
+    if (state.hold) state.hold();
+    if (!host || typeof ResizeObserver === "undefined") return;
+    const inputs = ["wheel", "touchstart", "pointerdown", "keydown"];
+    const observer = new ResizeObserver(() => landOn(target));
+    const end = () => {
+      observer.disconnect();
+      clearTimeout(timer);
+      for (const type of inputs) host.removeEventListener(type, end);
+      if (state.hold === end) state.hold = null;
+    };
+    const timer = setTimeout(end, _RC_LAND_HOLD_MS);
+    observer.observe(host);
+    for (const child of host.children) observer.observe(child);
+    for (const type of inputs) host.addEventListener(type, end, { passive: true });
+    state.hold = end;
   }
 
   function keyOf(detail) {
@@ -8771,6 +9297,7 @@ function _createRunCards({ api: runApi, getHost, getSlot, getComposer, giveUpScr
   }
 
   function stop() {
+    if (state.hold) state.hold();
     state.startGen++;
     if (state.timer) clearTimeout(state.timer);
     state.timer = null;
@@ -8795,6 +9322,12 @@ function _createRunCards({ api: runApi, getHost, getSlot, getComposer, giveUpScr
     }
     watchHost();
     if (same) {
+      const host = getHost();
+      if (_rcNext() && host && state.nodes.size && ![...state.nodes.values()].some((n) => n.parentNode === host)) {
+        state.landedFor = null;
+        place();
+        land();
+      }
       if (wasReadOnly !== !!detail.readOnly) {
         render();
         schedulePoll();
@@ -8825,6 +9358,7 @@ function _createRunCards({ api: runApi, getHost, getSlot, getComposer, giveUpScr
   }
 
   function reveal(node, runId) {
+    if (state.hold) state.hold();
     const entryKey = node.dataset.runIds.split(" ")[0];
     const needsExpand =
       (node.dataset.runCard === "quiet" || node.dataset.runCard === "failed") &&
@@ -8962,7 +9496,15 @@ function _landOnRunCard(card) {
     return;
   }
   const settle = () => {
-    _scrollIntoClearBand(el, card);
+    const floor = el.scrollHeight - el.clientHeight;
+    if (!_rcNext()) {
+      _scrollIntoClearBand(el, card);
+    } else if (card.getBoundingClientRect().top - (floor - el.scrollTop) >= _clearBand(el).top) {
+      resumeFollowingStream();
+      el.scrollTop = floor;
+    } else {
+      _scrollIntoClearBand(el, card);
+    }
     noteSelfScroll(el);
     if (!isNearBottom(el)) stopFollowingStream();
   };
@@ -9325,7 +9867,9 @@ async function _resolveAgentSession(agentRef) {
       if (lean && lean.session_id && lean.agent_id) {
         return { id: lean.session_id, agent_id: lean.agent_id, title: null, memory_off: lean.memory_off === true };
       }
-    } catch (_err) {}
+    } catch (err) {
+      if (_isNoConversationYet(err)) throw err;
+    }
   }
   const data = await api(`/api/chat/agents/${encodeURIComponent(agentRef)}/conversation`);
   return data.session;
@@ -9581,7 +10125,15 @@ function _paintTopicBanner(closed) {
 
 async function _syncTopicChrome(chatId) {
   if (!_agentTopicsOn()) return;
-  const meta = _sessionsCache.find(s => s.id === chatId);
+  let meta = _sessionsCache.find(s => s.id === chatId);
+  const listing = window.agnesSessionsSeen && window.agnesSessionsSeen.promise;
+  if (!meta && listing) {
+    try {
+      await listing;
+    } catch (_err) {}
+    if (chatId !== currentChatId) return;
+    meta = _sessionsCache.find(s => s.id === chatId);
+  }
   if (meta && !_isTopicMeta(meta)) {
     _openTopic = null;
     if (_openTopicClosed) _paintTopicBanner(false);
@@ -9883,13 +10435,15 @@ if (document.documentElement.dataset.embedded === "pane" && window.parent !== wi
   } catch (_) {}
 }
 
-async function newChat(agentSlug, artifactId, { ask = false, dockVersion = null, attachUploadIds = [], onAttached = null } = {}) {
+async function newChat(agentSlug, artifactId, options = {}) {
   _flushUserNoteDismissals();
   await _releaseEmptyCurrentSession();
+  const { ask = false, dockVersion = null, attachUploadIds = [], onAttached = null, actionPreview = null } = options;
   const following = _chipsThatFollowANewChat();
   const body = { surface: "web" };
   if (agentSlug) body.agent_slug = agentSlug;
-  if (_memoryOffForNewChat(agentSlug, artifactId)) body.memory_off = true;
+  if (!actionPreview && _memoryOffForNewChat(agentSlug, artifactId)) body.memory_off = true;
+  if (actionPreview) body.action_preview = actionPreview;
   if (artifactId) {
     // Seeds a normal, full-tool session that knows which artifact it is
     // about — see `_takeArtifactIdFromUrl` and `app/chat/profile_context.py`.
@@ -9945,7 +10499,7 @@ async function newChat(agentSlug, artifactId, { ask = false, dockVersion = null,
     subject: created.subject || null,
     artifact_chat: created.artifact_chat || null,
     memory_off: created.memory_off === true,
-    agent_is_default: _isDefaultAgentSlug(agentSlug),
+    agent_is_default: actionPreview ? (_agentById(created.agent_id) || {}).is_default === true : _isDefaultAgentSlug(agentSlug),
   });
   // A pending `chat_new` is this create's; the open below claims it.
   _journeyTag("chat_new", "opening");
@@ -10135,11 +10689,32 @@ async function reconcileHistory(chatId) {
 }
 
 const HISTORY_RETRY_WAIT = "Earlier messages will load when this answer finishes.";
+const HISTORY_LOAD_STATUS = "Couldn't refresh this conversation. Nothing is lost.";
 let _historyFailureNote = null;
+let _resumeFailedFor = null;
 let _historyRetryFor = null;
 
 function _clearHistoryRetryWait() {
   if ($("chat-status")?.textContent === HISTORY_RETRY_WAIT) setStatus("");
+}
+
+function _clearConnectionNote() {
+  if (_historyFailureNote) _historyFailureNote.remove();
+  _historyFailureNote = null;
+}
+
+function _insertAtTranscriptTop(host, node) {
+  const pinned = [...host.children].filter((child) => child.matches("[data-chat-pinned]")).pop();
+  if (pinned) pinned.after(node);
+  else host.prepend(node);
+}
+
+function _renderConnectionNote(text, onRetry, { atTop = false } = {}) {
+  _clearConnectionNote();
+  renderSystemNote(text, "warn", { action: { label: "Retry", onClick: onRetry } });
+  const host = $("chat-messages");
+  _historyFailureNote = host.lastElementChild;
+  if (atTop) _insertAtTranscriptTop(host, _historyFailureNote);
 }
 
 function _renderHistoryLoadFailure(chatId, { again = false } = {}) {
@@ -10147,13 +10722,7 @@ function _renderHistoryLoadFailure(chatId, { again = false } = {}) {
     ? "Still couldn't load the earlier messages. Try again in a moment."
     : "Couldn't load the earlier messages in this conversation. Nothing is lost.";
   _historyRetryFor = chatId;
-  if (_historyFailureNote) _historyFailureNote.remove();
-  renderSystemNote(text, "warn", {
-    action: { label: "Retry", onClick: () => _retryHistoryLoad(chatId, _openGeneration, false) },
-  });
-  const host = $("chat-messages");
-  _historyFailureNote = host.lastElementChild;
-  host.prepend(_historyFailureNote);
+  _renderConnectionNote(text, () => _retryHistoryLoad(chatId, _openGeneration, false), { atTop: true });
 }
 
 function _retryHistoryAfterTurn(frame) {
@@ -10191,6 +10760,11 @@ async function _retryHistoryLoad(chatId, gen, quiet) {
   _clearHistoryRetryWait();
   _historyFailureNote = null;
   _historyRetryFor = null;
+  if (_resumeFailedFor === chatId) {
+    _resumeFailedFor = null;
+    await openSession(chatId);
+    return;
+  }
   const result = await loadAndRenderHistory(chatId, { prefetched: history });
   if (result.ok && !result.superseded) await _redrawUnsentSubmits(chatId);
 }
@@ -10252,6 +10826,7 @@ function _readsNewestFirst(chatId) {
 }
 
 function _afterHistoryRendered(chatId) {
+  _startIdlePrefetch();
   _armOlderHistory(chatId);
   _syncTopicChrome(chatId);
   if (_historyPaging.has(chatId) || _readsNewestFirst(chatId)) _markMainConversationRead(chatId);
@@ -10314,6 +10889,7 @@ const PROGRESSIVE_MAX_TAIL = 12;
 const PROGRESSIVE_CHUNK = 1;
 const PROGRESSIVE_FRAME_BUDGET_MS = 10;
 let _progressive = null;
+let _renderingOlder = false;
 
 function _prependRenderedMessages(el, messages) {
   const firstBefore = el.firstElementChild;
@@ -10324,10 +10900,12 @@ function _prependRenderedMessages(el, messages) {
   const keepUserText = lastUserText;
   _endToolGroup();
   _autoScrollSuppressed = true;
+  _renderingOlder = !!firstBefore;
   try {
     for (const m of messages) renderMessage(m);
   } finally {
     _autoScrollSuppressed = false;
+    _renderingOlder = false;
   }
   _endToolGroup();
   const added = [];
@@ -10523,7 +11101,7 @@ async function loadAndRenderHistory(chatId, { prefetched = null, switching = fal
       }
     }
     if (!authHandled && !offerRetry) {
-      setStatus(`Could not load history: ${err.message}`, "warn");
+      setStatus(HISTORY_LOAD_STATUS, "warn");
     }
     // #1973: the outcome is the caller's to act on — a RESTORE that cannot
     // read its own history must show an error, not the empty-state hero.
@@ -10806,14 +11384,16 @@ function _renderRestoreFailure(detail) {
  *  `?session=` URL all stay exactly as they are, and the message says how to
  *  retry: both routes back (send a message, or reload this same URL) re-mint a
  *  ticket for this same session. */
-function _renderResumeFailure(detail) {
+function _renderResumeFailure(chatId) {
   setTurnInFlight(false);
-  renderSystemNote(
-    "Could not reconnect to this conversation just now. Nothing is lost — " +
-      "send a message or reload the page to try again." + (detail ? ` (${detail})` : ""),
-    "warn",
-  );
-  setStatus(`Could not resume chat: ${detail}`, "error");
+  _resumeFailedFor = chatId;
+  if ($("chat-status")?.textContent === HISTORY_LOAD_STATUS) setStatus("");
+  if (_historyRetryFor === chatId && _historyFailureNote && _historyFailureNote.isConnected) return;
+  _renderConnectionNote("Couldn't reach this conversation just now. Nothing is lost.", () => {
+    _clearConnectionNote();
+    _resumeFailedFor = null;
+    void openSession(chatId);
+  });
 }
 
 let _turnWatchOwnsSpinner = false;
@@ -11285,6 +11865,7 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
       const t = await api(`/api/chat/sessions/${chatId}/ticket`, { method: "POST", headers: { "X-Turn-Ids": _turnWatcher.trackedIds(chatId).join(",") } });
       if (openGen !== _openGeneration) return; // superseded while minting
       wsUrl = t.ws_url;
+      if (_resumeFailedFor === chatId) _resumeFailedFor = null;
       // #1973: the server knows whether an answer is being written right now.
       // Absent on an older server — falsy, i.e. today's behavior.
       turnInFlight = !!(t && t.turn_in_flight);
@@ -11305,7 +11886,7 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
       // is what the resume copy tells the reader to do — so it is handled
       // first and the retryable-failure panel is skipped.
       if (handleExpiredSession(err)) return;
-      _renderResumeFailure(err.message);
+      _renderResumeFailure(chatId);
       return;
     }
   }
@@ -11773,7 +12354,11 @@ function handleFrame(frame) {
         }),
         chatErrorTone(frame.message, frame.kind),
         {
-          action: canResume ? { label: "Continue", onClick: () => submitUserMessage("continue") } : undefined,
+          action: canResume
+            ? { label: "Continue", onClick: () => submitUserMessage("continue") }
+            : frame.client_msg_id || !chatErrorRetryable(frame.kind)
+              ? undefined
+              : _retryTurnAction(),
           detail: chatErrorDetail(frame.message, frame.kind),
         },
       );
@@ -12083,13 +12668,12 @@ function attachMessageActions(article, copyText) {
   };
   wrap.appendChild(copy);
 
-  // Thumbs up/down on a completed assistant turn (LLM observability design
-  // §3.5) — only when the article carries the turn id the client learns
-  // from the WS frames (finalizeAssistantMessage / renderMessage stamp it
-  // onto `article.dataset.turnId`). A row with no turn id (a synthetic
-  // system card, an orphaned/interrupted turn) gets no thumbs — there is
-  // nothing to key the rating on.
-  if (article.classList.contains("msg-assistant") && article.dataset.turnId) {
+  const answerTools = _lookNext();
+  const isAnswer = answerTools && article.classList.contains("msg-assistant") && !!(copyText || "").trim();
+  if (isAnswer) {
+    wrap.appendChild(_answerAction("file", "Save as artifact", () => _saveAnswerAsArtifact(article, copyText)));
+    wrap.appendChild(_answerAction("zap", "Make it an agent", () => _makeAnswerAnAgent(article)));
+  } else if (!answerTools && article.classList.contains("msg-assistant") && article.dataset.turnId) {
     wrap.appendChild(buildFeedbackControls(article.dataset.turnId));
   }
 
@@ -12119,7 +12703,77 @@ function attachMessageActions(article, copyText) {
     wrap.appendChild(regen);
   }
 
+  if (article.classList.contains("msg-assistant") && _turnPinCandidates.length) {
+    wrap.appendChild(_buildPinToHomeButton(_turnPinCandidates[_turnPinCandidates.length - 1]));
+    _turnPinCandidates = [];
+  }
+
+  if (answerTools && article.classList.contains("msg-assistant") && article.dataset.turnId) {
+    wrap.appendChild(buildFeedbackControls(article.dataset.turnId));
+  }
+
   appendRow();
+}
+
+const NEW_ARTIFACT_DRAFT_KEY = "agnes.newArtifact.draft";
+const AGENT_BUILDER_BRIEF_KEY = "agnes.agentBuilder.brief";
+
+function _answerAction(icon, label, run) {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "msg-action";
+  btn.title = label;
+  btn.setAttribute("aria-label", label);
+  btn.appendChild(iconEl(icon));
+  btn.onclick = (e) => {
+    e.stopPropagation();
+    run();
+  };
+  return btn;
+}
+
+function _questionFor(article) {
+  for (let node = article.previousElementSibling; node; node = node.previousElementSibling) {
+    if (!node.classList || !node.classList.contains("msg-user")) continue;
+    const words = node.querySelector(".msg-selection-question") || node.querySelector(".msg-body");
+    const text = words ? words.textContent.replace(/\s+/g, " ").trim() : "";
+    if (text) return text;
+  }
+  return (lastUserText || "").replace(/\s+/g, " ").trim();
+}
+
+function _answerTitle(question) {
+  if (!question) return "";
+  return question.length > 120 ? `${question.slice(0, 119).trimEnd()}…` : question;
+}
+
+function _saveAnswerAsArtifact(article, copyText) {
+  const draft = {
+    title: _answerTitle(_questionFor(article)),
+    markdown: stripSourcesFence(copyText || ""),
+    at: Date.now(),
+  };
+  try {
+    localStorage.setItem(NEW_ARTIFACT_DRAFT_KEY, JSON.stringify(draft));
+  } catch (_) {
+    showToast("Couldn't hand the answer to the new artifact form.", "warn");
+    return;
+  }
+  window.open("/artifacts?new=1", "_blank", "noopener");
+}
+
+function _makeAnswerAnAgent(article) {
+  const question = _questionFor(article);
+  const brief = question
+    ? `An agent that answers this for me and tells me what changed since last time: ${question}`
+    : "";
+  try {
+    if (brief) sessionStorage.setItem(AGENT_BUILDER_BRIEF_KEY, brief);
+  } catch (_) {
+    showToast("Couldn't hand the question to the agent builder.", "warn");
+    return;
+  }
+  window.location.assign("/agents/build?new=1");
 }
 
 /** Build the thumbs up/down control for one completed assistant turn (LLM
@@ -12290,8 +12944,16 @@ function renderMessage(m) {
   // Someone said something, so any "pick up from this point" offer standing
   // above is about a tail that no longer exists. Placed AFTER the duplicate
   // guard above — a row drawn twice must not count as a second message.
-  if (m.role === "user") _retireNoteAction();
+  if (m.role === "user" && !_renderingOlder) _retireNoteAction();
   const parts = Array.isArray(m.parts) && m.parts.length ? m.parts : null;
+  const failed = m.role === "assistant" ? _turnFailedMarker(m) : null;
+  if (failed && !parts && !(m.content || "").trim()) {
+    const node = _turnFailedNode(failed);
+    if (m.id) node.dataset.messageId = String(m.id);
+    $("chat-messages").appendChild(node);
+    maybeScrollToBottom();
+    return;
+  }
   //: DOM nodes in the order they will be appended. Built first, appended
   //: after, so the collapse cap can measure a node that is already in the
   //: document.
@@ -12357,6 +13019,14 @@ function renderMessage(m) {
       attachedFromContent = true;
     }
   }
+  let askContext = null;
+  if (m.role === "user" && !parts && _lookNext()) {
+    const asked = splitAskContext(attachedRest);
+    if (asked) {
+      askContext = asked.context;
+      attachedRest = asked.question;
+    }
+  }
   let uploadFiles = [];
   if (m.role === "user" && !parts) {
     const uploads = ChatAttachments.splitUploadLines(attachedRest);
@@ -12365,9 +13035,10 @@ function renderMessage(m) {
   }
   const grounded =
     m.role === "user" && !parts && window.GroundedSelection ? window.GroundedSelection.split(attachedRest) : null;
-  if ((attachedItems && window.ChatArtifactPicker) || uploadFiles.length || runAbout) {
+  if ((attachedItems && window.ChatArtifactPicker) || uploadFiles.length || runAbout || askContext) {
     const article = createMessageShell({ role: m.role, createdAt: m.created_at });
     const body = article.querySelector(".msg-body");
+    if (askContext) body.appendChild(_askContextChip(askContext));
     if (runAbout) body.appendChild(_runCards.aboutNode(runAbout.headline || runAbout.run_id));
     if (attachedItems && window.ChatArtifactPicker) body.appendChild(_artifactChipsNode(attachedItems));
     if (uploadFiles.length) body.appendChild(_uploadChipsNode(uploadFiles, m.created_at));
@@ -12384,7 +13055,7 @@ function renderMessage(m) {
       question.textContent = questionText;
       body.appendChild(question);
     }
-    if (attachedFromContent || uploadFiles.length) body.appendChild(_originalTextDisclosure(m.content));
+    if (attachedFromContent || (uploadFiles.length && !_lookNext())) body.appendChild(_originalTextDisclosure(m.content));
     primary = article;
     tailArticle = article;
     nodes.push(article);
@@ -12426,6 +13097,7 @@ function renderMessage(m) {
     }
   } else {
     let historyRun = null;
+    if (m.role === "assistant") _turnPinCandidates = [];
     const endHistoryRun = (recovered) => {
       if (historyRun && recovered) {
         document.dispatchEvent(new CustomEvent("agnes:transcript-run-update", { detail: { id: historyRun.id, recovered: true } }));
@@ -12440,6 +13112,9 @@ function renderMessage(m) {
         continue;
       }
       if (part.type === "tool" && _isStandingTool(part.tool)) continue;
+      if (part.type === "tool" && m.role === "assistant" && part.is_error !== true) {
+        _notePinCandidate(part.tool, part.args, part.result);
+      }
       if (part.type === "tool" && part.tool && !_isUserNoteTool(part.tool) && _islandStepsReady()) {
         if (!historyRun) {
           historyRun = _islandOpenRun({ live: false });
@@ -12507,7 +13182,7 @@ function renderMessage(m) {
   // live path (finalizeAssistantMessage) puts them — so they read as the end
   // of the answer on reload too, not a tail stapled after its first segment.
   const tailBubble = tailArticle.querySelector(".msg-bubble");
-  if (m.role === "assistant") renderSourcesChips(tailBubble, m.sources);
+  if (m.role === "assistant") renderAnswerTrail(tailBubble, m.sources, m.trail_parts && m.trail_parts.length ? m.trail_parts : _trailPartsOf(m));
 
   // The feedback thumbs (attachMessageActions, below) key off this — a
   // history row from GET /sessions/{id}/messages carries the same `turn_id`
@@ -12530,11 +13205,15 @@ function renderMessage(m) {
   // Agnes managed to write" from a finished answer — and the case that used to
   // persist nothing at all, a turn interrupted before its first token, now
   // leaves a row whose whole content is this line.
-  if (m.role === "assistant" && _isInterruptedRow(m)) {
+  if (failed) {
+    nodes.push(_turnFailedNode(failed));
+  } else if (m.role === "assistant" && _isInterruptedRow(m)) {
     const text = _interruptedReason(m) === "human_input_timeout"
       ? chatErrorCopy(m.content, "human_input_timeout")
       : _interruptedReason(m) === "turn_paused"
       ? chatErrorCopy("", "turn_paused")
+      : _interruptedReason(m) === "subprocess_crashed"
+      ? _TRANSCRIPT_INTERRUPTION_NOTICES.subprocess_crashed
       : (m.content || "").trim()
         ? "This answer was interrupted before it finished."
         : `This answer was interrupted before ${_speakerName()} wrote anything — ask again to retry.`;
@@ -13574,8 +14253,26 @@ async function _reconcilePendingSubmitsAfterReload(chatId) {
  *  acknowledge the keypress on the same tick, and so does a reattach that
  *  already knows a turn is running. Taking the signal down is never delayed.
  */
+function _syncComposerBeam() {
+  const form = $("chat-composer-beam");
+  if (!form || !form.dataset) return;
+  const input = $("chat-input");
+  const writing = !!input && (document.activeElement === input || input.value.trim().length > 0);
+  form.dataset.aiBeam = _turnInFlight ? "on" : writing ? "ready" : "off";
+}
+
+function _wireComposerBeam() {
+  const input = $("chat-input");
+  if (!input || typeof input.addEventListener !== "function") return;
+  ["focus", "blur", "input"].forEach((type) => input.addEventListener(type, _syncComposerBeam));
+  _syncComposerBeam();
+}
+_wireComposerBeam();
+
+
 function setTurnInFlight(on, { immediate = false } = {}) {
   _turnInFlight = !!on;
+  _syncComposerBeam();
   const cancelBtn = $("cancel-btn");
   if (cancelBtn) cancelBtn.hidden = !_turnInFlight;
   // A turn that has stopped is no longer a turn a reattach is guessing about
@@ -13661,6 +14358,7 @@ function showThinkingPlaceholder() {
   thinkingEl.classList.add("is-thinking");
   const body = thinkingEl.querySelector(".msg-body");
   body.innerHTML =
+    (_lookNext() ? '<span class="msg-thinking-orb" data-thinking-orb="thinking" aria-hidden="true"></span>' : "") +
     '<span class="msg-thinking-dot"></span>' +
     '<span class="msg-thinking-dot"></span>' +
     '<span class="msg-thinking-dot"></span>' +
@@ -13712,6 +14410,8 @@ function _syncThinkingLabel() {
   if (!thinkingEl) return;
   const label = thinkingEl.querySelector(".msg-thinking-label");
   if (label) label.textContent = _activityLabel();
+  const orb = thinkingEl.querySelector("[data-thinking-orb]");
+  if (orb && orb.dataset) orb.dataset.thinkingOrb = _activityHint && _activityHint.kind === "tool_input" ? "searching" : "thinking";
   _paintMessageAvatars();
 }
 
@@ -14211,7 +14911,7 @@ function finalizeAssistantMessage(frame) {
   if (!currentAssistantArticle && !tail.trim() && segmented) {
     const article = _turnSealedArticles[_turnSealedArticles.length - 1];
     const bubble = article.querySelector(".msg-bubble");
-    renderSourcesChips(bubble, frame && frame.sources);
+    renderAnswerTrail(bubble, frame && frame.sources, _takeTurnTrail());
     const modelActions = extractNextActions(content).actions;
     renderNextActions(bubble, modelActions);
     renderFactsScopeLine(bubble);
@@ -14239,7 +14939,7 @@ function finalizeAssistantMessage(frame) {
     // The live turn and a later reload must agree, so both read the SERVER's
     // verdict — stamped onto this frame before the fan-out and recomputed
     // identically by GET /sessions/{id}/messages.
-    renderSourcesChips(currentAssistantBody.closest(".msg-bubble"), frame && frame.sources);
+    renderAnswerTrail(currentAssistantBody.closest(".msg-bubble"), frame && frame.sources, _takeTurnTrail());
     const modelActions = extractNextActions(content).actions;
     renderNextActions(currentAssistantBody.closest(".msg-bubble"), modelActions);
     renderFactsScopeLine(currentAssistantBody.closest(".msg-bubble"));
@@ -14262,6 +14962,7 @@ function finalizeAssistantMessage(frame) {
       content: tail,
       tool_calls: frame && frame.tool_calls,
       sources: frame && frame.sources,
+      trail_parts: _takeTurnTrail(),
       created_at: new Date().toISOString(),
       // renderMessage stamps this onto the article for the feedback thumbs.
       turn_id: frame && frame.turn_id,
@@ -15741,7 +16442,7 @@ function _addConnectAction(wrap, result) {
   if (!target || !head || head.querySelector(".cloud-chat-tool-connect")) return;
   const link = document.createElement("a");
   link.className = "cloud-chat-tool-connect";
-  link.href = "/library?view=connections&sel=" + encodeURIComponent("mcp_source:" + target.sourceId);
+  link.href = _connectionHref(target.sourceId);
   link.target = "_blank";
   link.rel = "noopener";
   link.textContent = "Connect " + target.label;
@@ -16106,7 +16807,7 @@ function _islandStepOutcome(tool, args, result, isError) {
     resultNode,
     inputNodes,
     errorText: errorText || undefined,
-    connect: target ? { label: `Connect ${target.label}`, href: `/library?view=connections&sel=${encodeURIComponent("mcp_source:" + target.sourceId)}` } : undefined,
+    connect: target ? { label: `Connect ${target.label}`, href: _connectionHref(target.sourceId) } : undefined,
   };
 }
 
@@ -16139,6 +16840,7 @@ function _islandRecordStep(runId, part) {
 
 function renderToolCallStart(frame) {
   clearThinkingPlaceholder();
+  _turnTrail.set(_toolCallId(frame), { type: "tool", tool: frame.tool, args: frame.args || {} });
   // The card lands AFTER the streamed text so far and any further text
   // belongs below it — seal the streaming bubble first (#1504: the
   // transcript keeps the frame order, text → card → text).
@@ -16200,6 +16902,11 @@ function renderToolCallEnd(frame) {
   const wrap = inFlightToolCalls.get(id);
   if (!wrap) return;
   inFlightToolCalls.delete(id);
+  const traced = _turnTrail.get(id);
+  if (traced) {
+    traced.result = frame.result;
+    traced.is_error = typeof frame.is_error === "boolean" ? frame.is_error : _looksLikeToolError(frame.result);
+  }
   if (wrap.dataset.islandStep) {
     _settleIslandStep(wrap, frame);
     return;
@@ -16261,6 +16968,7 @@ function renderToolCallEnd(frame) {
   const body = _renderToolResultPreview(result, toolName, isError);
   if (body) wrap.appendChild(body);
   if (isError) _addConnectAction(wrap, result);
+  else _notePinCandidate(toolName, wrap._toolArgs, result);
 
   // The group header counts running / failed off its cards, so it has to be
   // recomputed the moment one of them settles.
@@ -16273,6 +16981,66 @@ function renderToolCallEnd(frame) {
     $("chat-messages").appendChild(_buildArtifactResultCard(artifact, { undoable: true }));
     maybeScrollToBottom();
   }
+}
+
+let _turnPinCandidates = [];
+let _turnTrail = new Map();
+
+function _takeTurnTrail() {
+  const parts = [..._turnTrail.values()];
+  _turnTrail = new Map();
+  return parts;
+}
+
+function _trailPartsOf(m) {
+  if (Array.isArray(m.parts) && m.parts.length) return m.parts.filter((p) => p && p.type === "tool");
+  return Array.isArray(m.tool_calls) ? m.tool_calls.filter((tc) => tc && tc.tool).map((tc) => ({ type: "tool", tool: tc.tool, args: tc.args || {} })) : [];
+}
+
+function _pinToHomeAvailable() {
+  const body = document.body;
+  return !!body && body.dataset.pinHome === "1" && body.dataset.viewAs !== "1";
+}
+
+function _notePinCandidate(toolName, args, result) {
+  if (!_pinToHomeAvailable()) return;
+  const found = pinCandidate({
+    tool: toolName,
+    args,
+    result,
+    question: lastUserText,
+    unwrap: _asToolResultObject,
+  });
+  if (found) _turnPinCandidates.push(found);
+}
+
+function _buildPinToHomeButton(candidate) {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "msg-pin-home";
+  btn.title = "Show this number on your Home page";
+  btn.append(iconEl("pin"));
+  const label = document.createElement("span");
+  label.textContent = PIN_COPY.label;
+  btn.append(label);
+  btn.onclick = async (e) => {
+    e.stopPropagation();
+    if (btn.disabled) return;
+    btn.disabled = true;
+    const outcome = await pinToHome(candidate);
+    if (!outcome.ok) {
+      btn.disabled = false;
+      showToast(pinFailureCopy(outcome.error), "warn");
+      return;
+    }
+    btn.classList.add("is-pinned");
+    label.textContent = PIN_COPY.pinned;
+    showToast(outcome.reused ? PIN_COPY.already : PIN_COPY.toast, "ok", {
+      durationMs: 6000,
+      link: { href: "/dashboard", text: PIN_COPY.open },
+    });
+  };
+  return btn;
 }
 
 const _ARTIFACT_RESULT_TOOLS = new Set(["artifact_create", "artifact_update"]);
@@ -17782,8 +18550,11 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   if (_composerHeld && !keepComposer) return;
   if (_agentConvDetail && _agentConvDetail.readOnly) return;
   _flushUserNoteDismissals();
+  _turnPinCandidates = [];
+  _turnTrail = new Map();
   if (currentChatId) _snapshots.drop(currentChatId);
   const submitId = givenId || _newSubmitId();
+  let sentActionNote = null;
   const picker = window.ChatArtifactPicker || null;
   // Over the artifact cap (a restore that must not drop anything can take the
   // picker there): the send waits until the reader removes some — said on
@@ -17880,6 +18651,10 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
     _saveComposerDraft(text, draftOwner);
     // A sent fold request is done with: its note goes with it.
     _syncFoldCommentNote();
+    if (typeof _dropActionNote === "function") {
+      sentActionNote = _actionNote;
+      _dropActionNote();
+    }
   }
   //    Part of that same synchronous feedback: if the newcomer coach-mark is
   //    up over this composer, take it down now. It sits BEFORE the socket
@@ -18017,6 +18792,10 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
     if (taFailed && !keepComposer && !taFailed.value) {
       taFailed.value = text;
       autosizeComposer();
+      if (sentActionNote && sentActionNote.chatId === currentChatId) {
+        _actionNote = sentActionNote;
+        _syncActionNote();
+      }
     }
     // Same reasoning for what was attached: the turn never started, so the
     // screenshot belongs to the retry, not to the void.
@@ -18367,11 +19146,31 @@ function _submitIdCarrying(artifacts, selection) {
  *  closed disclosure — the parse has no server marker, so what a row hides
  *  behind its chips is always one click away (review: a forged block from
  *  another sender must not be able to hide text from the owner). */
+function _askContextChip(context) {
+  const href = askContextHref(context);
+  const chip = document.createElement(href ? "a" : "span");
+  chip.className = "msg-ask-context";
+  if (href) {
+    chip.href = href;
+    chip.target = "_blank";
+    chip.rel = "noopener";
+  }
+  chip.title = `Asked from this ${context.kind}`;
+  const word = document.createElement("span");
+  word.className = "msg-ask-context-label";
+  word.textContent = "About:";
+  const name = document.createElement("span");
+  name.className = "msg-ask-context-name";
+  name.textContent = context.label;
+  chip.append(word, name);
+  return chip;
+}
+
 function _originalTextDisclosure(content) {
   const details = document.createElement("details");
   details.className = "msg-artifact-original";
   const summary = document.createElement("summary");
-  summary.textContent = "Show original text";
+  summary.textContent = _lookNext() ? "Show the message as sent" : "Show original text";
   details.appendChild(summary);
   const pre = document.createElement("pre");
   pre.className = "msg-artifact-original__text";
@@ -18419,7 +19218,8 @@ function _uploadChipsNode(files, createdAt) {
     chip.className = "msg-artifact-chip msg-upload-chip";
     chip.appendChild(iconEl("file-text", "msg-artifact-chip-icon"));
     const label = document.createElement("span");
-    label.textContent = file.name;
+    label.textContent = _lookNext() ? ChatAttachments.readableUploadName(file.name, createdAt) : file.name;
+    if (label.textContent !== file.name) label.title = file.name;
     chip.appendChild(label);
     chips.appendChild(chip);
     if (_sentConversions) _sentConversions.track(chip, file.name, createdAt);
@@ -18680,6 +19480,7 @@ $("chat-input").addEventListener("focus", () => prewarmSession(currentChatId));
 
 $("chat-input").addEventListener("keydown", (e) => {
   if (_isComposingEvent(e)) return;
+  if (_mentionMenu.open && _mentionKeydown(e)) return;
   if (_slashMenu.open) {
     if (e.key === "ArrowDown") {
       e.preventDefault();
@@ -18770,8 +19571,10 @@ $("chat-input").addEventListener("input", (e) => {
   autosizeComposer();
   _trackSlashSession(e);
   _onSlashInputChanged();
+  _onMentionInput();
   // An edited fold request is the reader's own text now; drop its note.
   _syncFoldCommentNote();
+  if (!e.target.value.trim() && typeof _dropActionNote === "function") _dropActionNote();
 });
 
 // ---------- Slash menu (skills/commands) ----------------------------------
@@ -18951,9 +19754,169 @@ function _onSlashInputChanged() {
   openSlashMenu(q);
 }
 
-$("chat-input").addEventListener("blur", () => closeSlashMenu());
+$("chat-input").addEventListener("blur", () => {
+  closeSlashMenu();
+  closeMentionMenu();
+});
+$("chat-input").addEventListener("click", () => _onMentionInput());
 $("chat-input").addEventListener("compositionstart", () => closeSlashMenu());
 $("chat-slash-menu")?.addEventListener("mousedown", (e) => e.preventDefault());
+
+const _mentionMenu = { open: false, selected: 0, filtered: [], query: null, gen: 0 };
+let _mentionBasePromise = null;
+let _mentionArtifactTimer = null;
+
+function _mentionBase() {
+  if (!_mentionBasePromise) {
+    const tables = api("/api/v2/catalog").then(tablesFromCatalog).catch(() => []);
+    const people = (_capabilitySnapshot() || {}).is_admin
+      ? api("/api/users").then(peopleFromUsers).catch(() => [])
+      : Promise.resolve([]);
+    _mentionBasePromise = Promise.all([tables, people]);
+  }
+  return _mentionBasePromise;
+}
+
+function _mentionArtifacts(needle) {
+  const query = needle ? `&q=${encodeURIComponent(needle)}` : "";
+  return api(`/api/artifacts?limit=6${query}`).then(artifactsFromList).catch(() => []);
+}
+
+function _currentMentionQuery() {
+  const ta = $("chat-input");
+  if (!ta || ta.selectionStart !== ta.selectionEnd || document.activeElement !== ta) return null;
+  return mentionQuery(ta.value, ta.selectionStart);
+}
+
+function _onMentionInput() {
+  if (!_lookNext()) return;
+  const query = _slashMenu.open || _composerHeld ? null : _currentMentionQuery();
+  if (!query) {
+    closeMentionMenu();
+    return;
+  }
+  const gen = ++_mentionMenu.gen;
+  _mentionMenu.query = query;
+  clearTimeout(_mentionArtifactTimer);
+  _mentionArtifactTimer = setTimeout(async () => {
+    const [[tables, people], artifacts] = await Promise.all([_mentionBase(), _mentionArtifacts(query.needle)]);
+    if (gen !== _mentionMenu.gen) return;
+    const items = [
+      ...rankMentions(tables, query.needle, 5),
+      ...rankMentions(artifacts, query.needle, 4),
+      ...rankMentions(people, query.needle, 3),
+    ];
+    _renderMentionMenu(items);
+  }, 120);
+}
+
+function _renderMentionMenu(items) {
+  const wrap = $("chat-slash-menu");
+  const ul = $("chat-slash-menu-results");
+  if (!wrap || !ul) return;
+  _mentionMenu.open = true;
+  _mentionMenu.filtered = items;
+  if (_mentionMenu.selected >= items.length) _mentionMenu.selected = 0;
+  wrap.setAttribute("aria-label", "Mention a table, artifact or person");
+  wrap.classList.add("is-mentions");
+  wrap.hidden = false;
+  ul.replaceChildren();
+  if (!items.length) {
+    const empty = document.createElement("li");
+    empty.className = "cloud-chat-slash-menu-empty";
+    empty.textContent = _mentionMenu.query && _mentionMenu.query.needle
+      ? `Nothing you can see matches "@${_mentionMenu.query.needle}"`
+      : "Type to find a table, artifact or person.";
+    ul.appendChild(empty);
+    return;
+  }
+  items.forEach((item, i) => {
+    const li = document.createElement("li");
+    li.setAttribute("role", "option");
+    li.classList.toggle("is-selected", i === _mentionMenu.selected);
+    li.setAttribute("aria-selected", i === _mentionMenu.selected ? "true" : "false");
+    const icon = document.createElement("span");
+    icon.className = "cloud-chat-mention-icon";
+    icon.appendChild(iconEl(item.kind === "table" ? "table" : item.kind === "artifact" ? "file" : "user"));
+    const name = document.createElement("span");
+    name.className = "cloud-chat-slash-menu-name cloud-chat-mention-name";
+    name.textContent = item.label;
+    const kind = document.createElement("span");
+    kind.className = "cloud-chat-slash-menu-source";
+    kind.textContent = mentionKindWord(item.kind);
+    li.append(icon, name, kind);
+    li.onmouseenter = () => {
+      _mentionMenu.selected = i;
+      _refreshMentionSelection();
+    };
+    li.onclick = () => _chooseMention(i);
+    ul.appendChild(li);
+  });
+}
+
+function _refreshMentionSelection() {
+  const ul = $("chat-slash-menu-results");
+  if (!ul) return;
+  ul.querySelectorAll("li:not(.cloud-chat-slash-menu-empty)").forEach((li, i) => {
+    const on = i === _mentionMenu.selected;
+    li.classList.toggle("is-selected", on);
+    li.setAttribute("aria-selected", on ? "true" : "false");
+    if (on) li.scrollIntoView({ block: "nearest" });
+  });
+}
+
+function _chooseMention(index) {
+  const item = _mentionMenu.filtered[index];
+  const ta = $("chat-input");
+  const query = _currentMentionQuery() || _mentionMenu.query;
+  if (!item || !ta || !query) {
+    closeMentionMenu();
+    return false;
+  }
+  const next = insertMention(ta.value, query, ta.selectionStart, item);
+  _setComposerText(ta, next.value);
+  autosizeComposer();
+  ta.focus();
+  ta.setSelectionRange(next.caret, next.caret);
+  closeMentionMenu();
+  return true;
+}
+
+function _mentionKeydown(e) {
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    const last = Math.max(_mentionMenu.filtered.length - 1, 0);
+    _mentionMenu.selected = e.key === "ArrowDown" ? Math.min(_mentionMenu.selected + 1, last) : Math.max(_mentionMenu.selected - 1, 0);
+    _refreshMentionSelection();
+    return true;
+  }
+  if (e.key === "Escape") {
+    e.preventDefault();
+    closeMentionMenu();
+    return true;
+  }
+  if ((e.key === "Enter" || e.key === "Tab") && !e.shiftKey && _mentionMenu.filtered.length) {
+    e.preventDefault();
+    _chooseMention(_mentionMenu.selected);
+    return true;
+  }
+  return false;
+}
+
+function closeMentionMenu() {
+  _mentionMenu.gen += 1;
+  clearTimeout(_mentionArtifactTimer);
+  if (!_mentionMenu.open) return;
+  _mentionMenu.open = false;
+  _mentionMenu.filtered = [];
+  _mentionMenu.selected = 0;
+  _mentionMenu.query = null;
+  const wrap = $("chat-slash-menu");
+  if (!wrap) return;
+  wrap.classList.remove("is-mentions");
+  wrap.setAttribute("aria-label", "Skills and commands");
+  if (!_slashMenu.open) wrap.hidden = true;
+}
 
 let _shortcutArmed = false;
 let _shortcutArmingEvent = null;
@@ -19331,10 +20294,48 @@ function renderCoPresence(host, participants) {
 // therefore resolves from the sandbox's working directory, for a file pasted
 // mid-conversation as much as one uploaded before it started.
 const ChatAttachments = (() => {
+  const _STORED_UPLOAD_NAME =
+    /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{32})(?:-(\d{8})-\d{6}(?:-\d+)?)?(?:\.([a-z0-9]{1,8}))?$/i;
+  const _UPLOAD_KIND_BY_EXT = {
+    png: "Image", jpg: "Image", jpeg: "Image", gif: "Image", webp: "Image", svg: "Image", heic: "Image",
+    pdf: "PDF", csv: "Spreadsheet", tsv: "Spreadsheet", xls: "Spreadsheet", xlsx: "Spreadsheet",
+    doc: "Document", docx: "Document", md: "Document", txt: "Document",
+  };
+
+  const _STAMPED_UPLOAD_NAME = /^(.+)-(\d{8})-\d{6}-\d+(\.([a-z0-9]{1,8}))?$/i;
+
+  function _stampDay(stamp) {
+    return new Date(Number(stamp.slice(0, 4)), Number(stamp.slice(4, 6)) - 1, Number(stamp.slice(6, 8)));
+  }
+
+  function _shortDay(at) {
+    const sameYear = at.getFullYear() === new Date().getFullYear();
+    return at.toLocaleDateString(undefined, sameYear ? { month: "short", day: "numeric" } : { month: "short", day: "numeric", year: "numeric" });
+  }
+
+  function readableUploadName(name, createdAt) {
+    const raw = String(name || "");
+    const match = _STORED_UPLOAD_NAME.exec(raw.trim());
+    if (!match) {
+      const stamped = _STAMPED_UPLOAD_NAME.exec(raw.trim());
+      if (!stamped) return raw;
+      if (stamped[1].toLowerCase() !== "pasted") return `${stamped[1]}${stamped[3] || ""}`;
+      const pastedKind = _UPLOAD_KIND_BY_EXT[String(stamped[4] || "").toLowerCase()] || "File";
+      return `${pastedKind} pasted ${_shortDay(_stampDay(stamped[2]))}`;
+    }
+    const kind = _UPLOAD_KIND_BY_EXT[String(match[2] || "").toLowerCase()] || "File";
+    const stamp = match[1];
+    const at = stamp ? _stampDay(stamp) : createdAt ? new Date(createdAt) : null;
+    if (!at || Number.isNaN(at.getTime())) return `${kind} upload`;
+    return `${kind} uploaded ${_shortDay(at)}`;
+  }
+
   // Mirrors MAX_CHAT_UPLOAD_BYTES in app/api/chat_uploads.py. Checked here so
   // a 40 MB paste fails instantly against a local number instead of after the
   // whole body has been pushed up the wire for the server to reject.
-  const MAX_BYTES = 20 * 1024 * 1024;
+  const MAX_MB = Number(document.body && document.body.dataset && document.body.dataset.uploadMaxMb) || 20;
+  const MAX_BYTES = MAX_MB * 1024 * 1024;
+  const _TABLE_EXTS = ["csv", "parquet", "xlsx"];
   // A composer holds a handful of screenshots, not a photo album. The cap is
   // about the strip staying readable above the pill.
   const MAX_ITEMS = 8;
@@ -19424,6 +20425,24 @@ const ChatAttachments = (() => {
     // names it at all — a filename that says nothing. Call it what it is.
     if (!stem || stem.toLowerCase() === "image") stem = "pasted";
     return `${stem}-${stampFor(date)}-${seq}.${ext}`;
+  }
+
+  function tableNameFor(name) {
+    const raw = String(name || "");
+    const dot = raw.lastIndexOf(".");
+    const stem = (dot > 0 ? raw.slice(0, dot) : raw)
+      .replace(/[^A-Za-z0-9_]+/g, "_")
+      .replace(/_+/g, "_")
+      .replace(/^_|_$/g, "");
+    if (!stem) return "upload";
+    return /^[0-9]/.test(stem) ? `t_${stem}` : stem;
+  }
+
+  function canSaveAsTable(item) {
+    if (!item || item.kind !== "data" || !item.file || item.status === "error") return false;
+    const name = String(item.file.name || item.uploadName || "");
+    const dot = name.lastIndexOf(".");
+    return dot > 0 && _TABLE_EXTS.includes(name.slice(dot + 1).toLowerCase());
   }
 
   /** The ``kind`` form field for this file — the same three-way split the
@@ -19547,9 +20566,22 @@ const ChatAttachments = (() => {
     const label = document.createElement("span");
     label.className = "cloud-chat-attachment-name";
     // textContent: the name is user-supplied and reaches the DOM as text only.
-    label.textContent = item.uploadName;
+    label.textContent = _lookNext() ? readableUploadName(item.uploadName) : item.uploadName;
     label.setAttribute("data-tip", item.error || item.uploadName);
-    chip.appendChild(label);
+    if (item.status === "error" && _lookNext()) {
+      const text = document.createElement("span");
+      text.className = "cloud-chat-attachment-text";
+      const reason = document.createElement("span");
+      reason.className = "cloud-chat-attachment-error";
+      reason.textContent = item.error || "Couldn't upload.";
+      text.appendChild(label);
+      text.appendChild(reason);
+      chip.appendChild(text);
+      chip.setAttribute("role", "group");
+      chip.setAttribute("aria-label", `${readableUploadName(item.uploadName)}: ${reason.textContent}`);
+    } else {
+      chip.appendChild(label);
+    }
 
     const conversion = typeof ChatConversionBadge !== "undefined" ? ChatConversionBadge.render(item.conversion) : null;
     if (conversion) chip.appendChild(conversion);
@@ -19586,9 +20618,66 @@ const ChatAttachments = (() => {
     return note;
   }
 
+  function _renderTableRow(item) {
+    const row = document.createElement("div");
+    row.className = "cloud-chat-attachment-table";
+    if (item.table) {
+      row.dataset.state = "saved";
+      row.textContent = `Saved as table ${item.table}. You can query it in this conversation.`;
+      return { row, input: null };
+    }
+    const saving = item.tableState === "saving";
+    const toggle = document.createElement("label");
+    toggle.className = "cloud-chat-attachment-table-toggle";
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.checked = !!item.tableWanted;
+    box.disabled = saving;
+    box.addEventListener("change", () => {
+      item.tableWanted = !!box.checked;
+      _render();
+    });
+    toggle.appendChild(box);
+    const caption = document.createElement("span");
+    caption.textContent = "Save as queryable table";
+    toggle.appendChild(caption);
+    row.appendChild(toggle);
+    if (!item.tableWanted) return { row, input: null };
+    const input = document.createElement("input");
+    input.type = "text";
+    input.className = "cloud-chat-attachment-table-name";
+    input.value = item.tableName || "";
+    input.disabled = saving;
+    input.spellcheck = false;
+    input.autocomplete = "off";
+    input.dataset.tableFor = item.id;
+    input.placeholder = "Table name (optional, defaults to filename)";
+    input.setAttribute("aria-label", "Table name");
+    input.addEventListener("input", () => {
+      item.tableName = input.value;
+    });
+    input.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter") return;
+      e.preventDefault();
+      saveAsTable(item.id);
+    });
+    const save = document.createElement("button");
+    save.type = "button";
+    save.className = "btn btn-secondary btn-sm";
+    save.disabled = saving;
+    save.textContent = saving ? "Saving…" : "Save table";
+    save.addEventListener("click", () => saveAsTable(item.id));
+    row.appendChild(input);
+    row.appendChild(save);
+    return { row, input };
+  }
+
   function _render() {
     const strip = _strip();
     if (!strip) return;
+    const active = document.activeElement;
+    const focusedTable = active && active.dataset ? active.dataset.tableFor : null;
+    let refocus = null;
     const nodes = [];
     for (const item of _items) {
       nodes.push(_renderChip(item));
@@ -19596,8 +20685,14 @@ const ChatAttachments = (() => {
         nodes.push(_renderDeliveryWarning(item));
         item.warningShown = true;
       }
+      if (_lookNext() && canSaveAsTable(item)) {
+        const { row, input } = _renderTableRow(item);
+        nodes.push(row);
+        if (input && focusedTable === item.id) refocus = input;
+      }
     }
     strip.replaceChildren(...nodes);
+    if (refocus && refocus.focus) refocus.focus();
     strip.hidden = _items.length === 0;
     _scheduleConversionPoll();
   }
@@ -19694,10 +20789,11 @@ const ChatAttachments = (() => {
         // surfaced next to the chip so the user learns it before sending,
         // not only from the agent's own note after the fact.
         item.deliveryWarning = data.delivery_warning || null;
+        if (_lookNext() && data.artefact_slug && data.hint) showToast(data.hint, "ok", { durationMs: 5000 });
         _announceUpload();
       } else {
         let msg = "Upload failed.";
-        if (res.status === 413) msg = "Too large — max 20 MB per attachment.";
+        if (res.status === 413) msg = `Too large — max ${MAX_MB} MB per attachment.`;
         // 415 used to be a fixed "that file type can't be attached" with no
         // reason and no accepted list — indistinguishable from every other
         // refusal. The server's own detail already names the rejected
@@ -19706,12 +20802,12 @@ const ChatAttachments = (() => {
         else msg = await requestErrorCopy(res, msg);
         item.status = "error";
         item.error = msg;
-        showToast(`${item.uploadName}: ${msg}`, requestErrorTone(res.status, msg), { durationMs: 6000 });
+        if (!_lookNext()) showToast(`${item.uploadName}: ${msg}`, requestErrorTone(res.status, msg), { durationMs: 6000 });
       }
     } catch (err) {
       item.status = "error";
-      item.error = String(err);
-      showToast(`${item.uploadName}: upload failed.`, "error", { durationMs: 6000 });
+      item.error = _lookNext() ? "Couldn't upload. Check your connection and try again." : String(err);
+      if (!_lookNext()) showToast(`${item.uploadName}: upload failed.`, "error", { durationMs: 6000 });
     } finally {
       _render();
     }
@@ -19726,7 +20822,7 @@ const ChatAttachments = (() => {
       return false;
     }
     if (file.size > MAX_BYTES) {
-      showToast(`${file.name || "That file"} is over the 20 MB attachment limit.`, "warn", {
+      showToast(`${file.name || "That file"} is over the ${MAX_MB} MB attachment limit.`, "warn", {
         durationMs: 6000,
       });
       return false;
@@ -19738,6 +20834,10 @@ const ChatAttachments = (() => {
       file,
       uploadName,
       kind: kindFor(file.name || uploadName, file.type),
+      tableName: tableNameFor(file.name || uploadName),
+      tableWanted: false,
+      tableState: null,
+      table: null,
       status: "uploading",
       path: null,
       error: null,
@@ -19796,6 +20896,64 @@ const ChatAttachments = (() => {
     return true;
   }
 
+  const _TEXT_COLUMNS_MARK = "every column was loaded as text";
+
+  async function _saveTable(item, upload) {
+    if (upload) await upload;
+    if (item.status !== "ready") {
+      item.tableState = null;
+      _render();
+      return;
+    }
+    const name = String(item.tableName || "").trim() || tableNameFor(item.file.name || item.uploadName);
+    let data = null;
+    try {
+      const fd = new FormData();
+      fd.append("file", item.file, item.uploadName);
+      fd.append("kind", "data");
+      fd.append("chat_id", item.uploadChatId || "");
+      fd.append("register_as_table", "true");
+      fd.append("table_name", name);
+      const res = await fetch("/api/chat/uploads", { method: "POST", body: fd, credentials: "same-origin" });
+      if (res.ok) data = await res.json();
+    } catch (_err) {
+      data = null;
+    }
+    if (data && data.upload_id) item.uploadId = data.upload_id;
+    if (data && data.workspace_path) item.path = data.workspace_path;
+    if (data && data.table_name) {
+      item.table = data.table_name;
+      item.tableName = data.table_name;
+      if (data.hint && data.hint.includes(_TEXT_COLUMNS_MARK)) showToast(data.hint, "warn", { durationMs: 9000 });
+    } else {
+      item.tableWanted = false;
+      const reason = data && data.registration_error ? ` ${String(data.registration_error).trim()}` : "";
+      showToast(
+        `Couldn't save ${readableUploadName(item.uploadName)} as a table.${reason} The file is still attached. Check that it's a valid CSV, Parquet or Excel export.`,
+        "warn",
+        { durationMs: 9000 },
+      );
+    }
+    item.tableState = null;
+    _render();
+  }
+
+  function _registerTable(item, upload) {
+    if (item.table) return Promise.resolve();
+    if (item.tableState === "saving") return item.tablePromise;
+    item.tableState = "saving";
+    _render();
+    item.tablePromise = _saveTable(item, upload);
+    return item.tablePromise;
+  }
+
+  function saveAsTable(id) {
+    const item = _items.find((i) => i.id === id);
+    if (!item || !canSaveAsTable(item)) return Promise.resolve();
+    item.tableWanted = true;
+    return _registerTable(item, item.promise);
+  }
+
   function remove(id) {
     const item = _items.find((i) => i.id === id);
     if (item && item.previewUrl) URL.revokeObjectURL(item.previewUrl);
@@ -19822,6 +20980,11 @@ const ChatAttachments = (() => {
    *  above an empty box reads as "this didn't go". */
   function take() {
     const taken = _items;
+    for (const item of taken) {
+      if (!item.tableWanted || item.table || !canSaveAsTable(item)) continue;
+      const upload = item.promise;
+      item.promise = item.tableState === "saving" ? item.tablePromise : _registerTable(item, upload);
+    }
     _items = [];
     _render();
     return taken;
@@ -20179,9 +21342,20 @@ const ChatAttachments = (() => {
     return safeUploadName(file && file.name, file && file.type, now, _seq);
   }
 
+  function addPicked(files) {
+    if (_refusedForCoDrive()) return 0;
+    const now = new Date();
+    let added = 0;
+    for (const f of files) if (add(f, now)) added += 1;
+    if (added) $("chat-input")?.focus();
+    return added;
+  }
+
   return {
     add,
+    addPicked,
     addUploaded,
+    saveAsTable,
     count,
     readyUploads,
     canAdd,
@@ -20198,11 +21372,12 @@ const ChatAttachments = (() => {
     composeText,
     splitUploadLines,
     uploadName,
+    readableUploadName,
     // Exposed for tests (tests/test_chat_paste_attachments_ui.py runs these
     // under node against the shipped source).
     _pure: {
     safeUploadName, kindFor, composeText, splitUploadLines, stripLines, filesFromTransfer, stampFor,
-    dragHasFiles: _dragHasFiles, urlFromTransfer,
+    dragHasFiles: _dragHasFiles, urlFromTransfer, tableNameFor, canSaveAsTable,
   },
   };
 })();
@@ -20252,11 +21427,6 @@ if (_recoveredDraftAttachments.length) {
 // ---------------------------------------------------------------------------
 // §6 "+" upload menu and file-upload dialogs
 // ---------------------------------------------------------------------------
-// Three upload paths:
-//   data   → POST /api/chat/uploads  kind=data   (+ optional register_as_table)
-//   store  → POST /api/store/entities             (mirrors store_upload.html)
-//   media  → POST /api/chat/uploads  kind=image|document
-//
 // Menu is a popover anchored inside the composer form (position: relative).
 // Dialogs are full-screen overlays (position: fixed, z-index: 50).
 
@@ -20515,8 +21685,6 @@ if (_recoveredDraftAttachments.length) {
     }
   }
 
-  // ── Dialog 1: Data file ───────────────────────────────────────────────────
-
   const DATA_OVERLAY = "chat-upload-data-overlay";
   wireCloseButtons(DATA_OVERLAY);
 
@@ -20531,7 +21699,6 @@ if (_recoveredDraftAttachments.length) {
 
   let _dataFile = null;
 
-  // Show/hide table-name field when checkbox changes.
   if (dataRegisterCb) {
     dataRegisterCb.addEventListener("change", () => {
       if (dataTableNameRow) dataTableNameRow.hidden = !dataRegisterCb.checked;
@@ -20559,7 +21726,6 @@ if (_recoveredDraftAttachments.length) {
     _dataFile = file;
     showDropFile(dataDropEl, dataFilenameEl, file);
     if (dataSubmitBtn) dataSubmitBtn.disabled = false;
-    // Auto-fill table name from filename stem.
     if (dataTableNameIn) {
       const stem = file.name.replace(/\.[^.]+$/, "").replace(/[^A-Za-z0-9_]/g, "_").replace(/_+/g, "_").replace(/^_|_$/g, "") || "upload";
       dataTableNameIn.value = stem;
@@ -20569,31 +21735,17 @@ if (_recoveredDraftAttachments.length) {
   if (dataSubmitBtn) {
     dataSubmitBtn.addEventListener("click", async () => {
       if (!_dataFile) return;
-      // A co-drive sandbox never mounts the personal workspace this endpoint
-      // writes to — the same refusal the paste/drop path already shows.
       if (ChatAttachments.refuseIfCoDrive()) return;
-      // Checked BEFORE uploading, not just at addUploaded() time: past this
-      // point the file is already saved server-side and the dialog closes on
-      // its own success toast, so a cap hit after the fact reads as "it
-      // worked" while the chip silently never lands.
       if (ChatAttachments.refuseIfFull()) return;
       clearDialogError(dataErrorEl);
       setSubmitBusy(dataSubmitBtn, true, "Uploading…");
 
       try {
-        // May run before any session exists (fresh landing page) — create
-        // one now so the upload's chat_id matches the one the user actually
-        // ends up in, rather than an empty id the real session (created on
-        // send) could never match (TEAG-212, #2869).
         const chatId = await _ensureUploadChatId();
         const uploadName = ChatAttachments.uploadName(_dataFile);
         const fd = new FormData();
-        // Third argument = the filename the server sees. Without it the OS's
-        // own name goes up and a space in it is a 400 (#2184).
         fd.append("file", _dataFile, uploadName);
         fd.append("kind", "data");
-        // `chat_id` is required server-side (TEAG-212) — `_ensureUploadChatId`
-        // above already creates one when none exists yet.
         fd.append("chat_id", chatId || "");
         if (dataRegisterCb && dataRegisterCb.checked) {
           fd.append("register_as_table", "true");
@@ -20615,15 +21767,9 @@ if (_recoveredDraftAttachments.length) {
           } else {
             showToast(data.hint || "File uploaded to your workspace.", "ok", { durationMs: 5000 });
           }
-          // Same sentence the composer chip shows: on an engine-backed instance
-          // a file over the per-turn ceiling cannot reach a conversation that is
-          // already running. The green toast alone read as "delivered".
           if (data.delivery_warning) {
             showToast(data.delivery_warning, "warn", { durationMs: 9000 });
           }
-          // Without this the upload succeeded but the conversation never
-          // learned about it: no chip, no attachment on the next message —
-          // just a toast that flashed and disappeared (TEAG-211).
           ChatAttachments.addUploaded({
             uploadName,
             path: data.workspace_path || `uploads/${uploadName}`,
@@ -20713,9 +21859,9 @@ if (_recoveredDraftAttachments.length) {
   }
 
   wireDropZone(storeDropEl, storeFileInput, (file) => {
-    const MAX = 50 * 1024 * 1024;
-    if (file.size > MAX) {
-      showDialogError(storeErrorEl, "File too large — max 50 MB for store submissions.", "warn");
+    const maxMb = Number(document.body.dataset.storeUploadMaxMb) || 50;
+    if (file.size > maxMb * 1024 * 1024) {
+      showDialogError(storeErrorEl, `File too large — max ${maxMb} MB for store submissions.`, "warn");
       return;
     }
     if (!/\.(zip|skill)$/i.test(file.name)) {
@@ -20814,14 +21960,14 @@ if (_recoveredDraftAttachments.length) {
           resetStoreDialog();
 
           let msg = share
-            ? "Submitted to the Store for review. It's in your Library now."
-            : "Saved to your Library, private to you.";
+            ? `Submitted to the Store for review. It's in your ${_pluginsOn() ? "Plugins" : "Library"} now.`
+            : `Saved to your ${_pluginsOn() ? "Plugins" : "Library"}, private to you.`;
           if (wantStack && stackOk) {
             msg += " Added to your stack.";
           } else if (wantStack && stackPending) {
             msg += " Add it to your stack once the review approves it.";
           } else if (wantStack) {
-            msg += " Could not add it to your stack — do it from the Library.";
+            msg += ` Could not add it to your stack — do it from ${_pluginsOn() ? "Plugins" : "the Library"}.`;
           }
           showToast(msg, "ok", { durationMs: 6000 });
           setTimeout(() => {
@@ -20861,8 +22007,6 @@ if (_recoveredDraftAttachments.length) {
     });
   }
 
-  // ── Dialog 3: Image / Document ────────────────────────────────────────────
-
   const MEDIA_OVERLAY = "chat-upload-media-overlay";
   wireCloseButtons(MEDIA_OVERLAY);
 
@@ -20874,14 +22018,13 @@ if (_recoveredDraftAttachments.length) {
 
   let _mediaFile = null;
 
-  // Derive kind from mime / extension.
   function _mediaKind(file) {
     const ct = (file.type || "").toLowerCase();
     if (ct.startsWith("image/")) return "image";
     if (ct === "application/pdf") return "document";
     const ext = (file.name || "").toLowerCase().match(/\.[^.]+$/);
     if (ext && [".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"].includes(ext[0])) return "image";
-    return "document";  // txt, md, pdf → document
+    return "document";
   }
 
   function resetMediaDialog() {
@@ -20907,32 +22050,18 @@ if (_recoveredDraftAttachments.length) {
   if (mediaSubmitBtn) {
     mediaSubmitBtn.addEventListener("click", async () => {
       if (!_mediaFile) return;
-      // A co-drive sandbox never mounts the personal workspace this endpoint
-      // writes to — the same refusal the paste/drop path already shows.
       if (ChatAttachments.refuseIfCoDrive()) return;
-      // Checked BEFORE uploading, not just at addUploaded() time: past this
-      // point the file is already saved server-side and the dialog closes on
-      // its own success toast, so a cap hit after the fact reads as "it
-      // worked" while the chip silently never lands.
       if (ChatAttachments.refuseIfFull()) return;
       clearDialogError(mediaErrorEl);
       setSubmitBusy(mediaSubmitBtn, true, "Uploading…");
 
       try {
-        // May run before any session exists (fresh landing page) — create
-        // one now so the upload's chat_id matches the one the user actually
-        // ends up in, rather than an empty id the real session (created on
-        // send) could never match (TEAG-212, #2869).
         const chatId = await _ensureUploadChatId();
         const kind = _mediaKind(_mediaFile);
         const uploadName = ChatAttachments.uploadName(_mediaFile);
         const fd = new FormData();
-        // Third argument = the filename the server sees. Without it the OS's
-        // own name goes up and a space in it is a 400 (#2184).
         fd.append("file", _mediaFile, uploadName);
         fd.append("kind", kind);
-        // `chat_id` is required server-side (TEAG-212) — `_ensureUploadChatId`
-        // above already creates one when none exists yet.
         fd.append("chat_id", chatId || "");
 
         const res = await fetch("/api/chat/uploads", {
@@ -20944,15 +22073,9 @@ if (_recoveredDraftAttachments.length) {
           closeOverlay(MEDIA_OVERLAY);
           resetMediaDialog();
           showToast(data.hint || "File uploaded to your workspace.", "ok", { durationMs: 5000 });
-          // Same sentence the composer chip shows: on an engine-backed instance
-          // a file over the per-turn ceiling cannot reach a conversation that is
-          // already running. The green toast alone read as "delivered".
           if (data.delivery_warning) {
             showToast(data.delivery_warning, "warn", { durationMs: 9000 });
           }
-          // Without this the upload succeeded but the conversation never
-          // learned about it: no chip, no attachment on the next message —
-          // just a toast that flashed and disappeared (TEAG-211).
           ChatAttachments.addUploaded({
             uploadName,
             path: data.workspace_path || `uploads/${uploadName}`,
@@ -20966,10 +22089,6 @@ if (_recoveredDraftAttachments.length) {
           if (res.status === 413) {
             msg = "File too large — max 20 MB per chat upload.";
           } else {
-            // 415 used to be a fixed list here that had already gone stale
-            // (it never mentioned Word, and would have needed a manual edit
-            // for every future addition like pptx/rtf — #2492). The server's
-            // detail names the rejected type and the real accepted list.
             msg = await requestErrorCopy(res.clone(), msg);
           }
           showDialogError(mediaErrorEl, msg, await _responseTone(res));
@@ -21368,7 +22487,10 @@ if (_recoveredDraftAttachments.length) {
       const action = item.dataset.uploadAction;
       const handler = () => {
         closePlusMenu();
-        if (action === "data") {
+        if ((action === "data" || action === "media") && _lookNext()) {
+          const picker = $(action === "data" ? "chat-pick-data" : "chat-pick-media");
+          if (picker && !ChatAttachments.refuseIfCoDrive()) picker.click();
+        } else if (action === "data") {
           resetDataDialog();
           openOverlay(DATA_OVERLAY);
         } else if (action === "store") {
@@ -21389,6 +22511,16 @@ if (_recoveredDraftAttachments.length) {
       item.addEventListener("keydown", (e) => {
         if (e.key === "Enter" || e.key === " ") { e.preventDefault(); handler(); }
       });
+    });
+  }
+
+  for (const id of ["chat-pick-data", "chat-pick-media"]) {
+    const picker = $(id);
+    if (!picker) continue;
+    picker.addEventListener("change", () => {
+      const files = Array.from(picker.files || []);
+      picker.value = "";
+      if (files.length) ChatAttachments.addPicked(files);
     });
   }
 
@@ -22583,6 +23715,7 @@ if (_recoveredDraftAttachments.length) {
   // Pre-seeded question (/chat?q=… — the detail pages' "Ask Agnes" links):
   // prefill the composer and focus, but never auto-send — a GET must stay
   // side-effect free (a reload would otherwise re-create sessions).
+  const _actionBoot = _takeActionPreviewFromUrl();
   const _seededQ = new URLSearchParams(window.location.search).get("q");
   const _composer = $("chat-input");
   if (_seededQ && _composer && !_composer.value) {
@@ -22597,6 +23730,37 @@ if (_recoveredDraftAttachments.length) {
     const _withoutQ = new URL(window.location.href);
     _withoutQ.searchParams.delete("q");
     window.history.replaceState(window.history.state, "", _withoutQ.pathname + _withoutQ.search + _withoutQ.hash);
+  }
+  const _homeAsk = _seededQ || !_composer ? "" : _takeHomeAsk();
+  const _homeAutoSend = !!_composer && !_composer.value && !_initialSessionId;
+  if (_homeAskFiles) {
+    const expected = _homeAskFiles;
+    if (_homeAsk && !_homeAutoSend) fillComposer(_withLinkedQuestion(_homeAsk, _composer.value));
+    _takeHomeFiles().then((files) => {
+      const now = new Date();
+      const added = files.filter((file) => ChatAttachments.add(file, now)).length;
+      if (added < expected)
+        showToast(
+          added === 0
+            ? "The files from Home did not arrive. Attach them again here."
+            : "Some files from Home could not be attached. Attach the rest here.",
+          "warn",
+          { durationMs: 6000 },
+        );
+      if (!_homeAutoSend) return;
+      if (_homeAsk) fillComposer(_homeAsk);
+      if (added || _homeAsk) $("chat-form")?.requestSubmit();
+    });
+  } else if (_homeAsk && _homeAutoSend) {
+    fillComposer(_homeAsk);
+    queueMicrotask(() => $("chat-form")?.requestSubmit());
+  } else if (_homeAsk) {
+    fillComposer(_withLinkedQuestion(_homeAsk, _composer.value));
+  }
+  const _homeTool = _seededQ || !_composer || _initialSessionId ? null : _takeHomeTool();
+  if (_homeTool) {
+    if (_homeTool.draft && !_composer.value) fillComposer(_homeTool.draft);
+    document.querySelector(`#chat-plus-menu [data-upload-action="${_homeTool.tool}"]`)?.click();
   }
   // The composer is usable from here: its handlers were wired as the module
   // evaluated, and this is the last synchronous step of the bootstrap before
@@ -22650,6 +23814,13 @@ if (_recoveredDraftAttachments.length) {
   // (a per-artifact agent is the phase-2 pin). Skipped when a session deep-link
   // already claimed the page, since that names a specific existing
   // conversation.
+  if (_actionBoot && _actionBoot.conflict) {
+    if (window.appToast) {
+      window.appToast({ kind: "warn", msg: "This link mixes a report action with another conversation, so nothing was opened. Open the action from the report again." });
+    }
+  } else if (_actionBoot && !_hadInitialSession && !currentChatId) {
+    _openActionPreviewChat(_actionBoot);
+  }
   const _agentSlug = _takeAgentSlugFromUrl();
   const _artifactId = _takeArtifactIdFromUrl();
   // `&comment=<thread id>` — "Incorporate into a new version" on an open
@@ -22657,7 +23828,7 @@ if (_recoveredDraftAttachments.length) {
   const _foldCommentId = _takeFoldCommentIdFromUrl();
   const _artifactAsk = _takeArtifactAskFromUrl();
   const _artifactVersion = _artifactId ? _takeArtifactVersionFromUrl() : null;
-  if (!(currentChatId || _hadInitialSession || _artifactId || _agentSlug || _embeddedAgentOpen)) _publishAgentConversation(null);
+  if (!(currentChatId || _hadInitialSession || _artifactId || _agentSlug || _embeddedAgentOpen || _actionBoot)) _publishAgentConversation(null);
   if ((_agentSlug || _artifactId) && !currentChatId && !_hadInitialSession) {
     if (_artifactId && _artifactAsk) {
       hideCapabilities();

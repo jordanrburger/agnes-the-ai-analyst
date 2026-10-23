@@ -631,6 +631,29 @@ def test_main_refuses_a_version_of_another_week_and_writes_nothing(tmp_path, cap
     assert pyproject.read_text(encoding="utf-8") == _PYPROJECT
 
 
+def test_main_refuses_a_patch_cut_outside_its_release_branch(tmp_path, capsys):
+    changelog = tmp_path / "CHANGELOG.md"
+    pyproject = tmp_path / "pyproject.toml"
+    changelog.write_text(_CL_WITH_BULLETS, encoding="utf-8")
+    pyproject.write_text(_PYPROJECT, encoding="utf-8")
+
+    rc = main(
+        [
+            "--changelog",
+            str(changelog),
+            "--pyproject",
+            str(pyproject),
+            "--no-server-json",
+            "--patch",
+            "--version",
+            "2026.43.2",
+        ]
+    )
+    assert rc == 1
+    assert "only on release/2026.43" in capsys.readouterr().err
+    assert changelog.read_text(encoding="utf-8") == _CL_WITH_BULLETS
+
+
 def test_main_rebaseline_rewrites_the_checksum_without_cutting(tmp_path):
     changelog = tmp_path / "CHANGELOG.md"
     pyproject = tmp_path / "pyproject.toml"
@@ -979,3 +1002,20 @@ def test_main_reports_a_malformed_fragment_and_writes_nothing(tmp_path, capsys):
     assert "changelog.d/bad.md" in capsys.readouterr().err
     assert changelog.read_text(encoding="utf-8") == _CL_EMPTY_UNRELEASED
     assert (fragments / "pr.md").exists()
+
+
+def test_a_patch_cut_takes_the_next_patch_of_an_earlier_week():
+    check_version("2026.43.2", previous_version="2026.43.1", today=date(2026, 11, 3), patch=True)
+
+
+@pytest.mark.parametrize(
+    "version, fragment",
+    [
+        ("2026.44.0", "is not a patch of"),
+        ("2026.43.3", "is not the next patch"),
+        ("2026.43.1", "is not the next patch"),
+    ],
+)
+def test_a_patch_cut_refuses_another_week_or_a_skipped_patch(version, fragment):
+    with pytest.raises(ValueError, match=fragment):
+        check_version(version, previous_version="2026.43.1", today=date(2026, 11, 3), patch=True)

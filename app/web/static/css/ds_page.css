@@ -36,7 +36,7 @@
   .ds-token-mismatch {
     display: flex; gap: 8px; align-items: flex-start;
     margin: 10px 16px; padding: 8px 10px; border-radius: 8px;
-    font-size: 12px; line-height: 1.5;
+    font-size: var(--fs-12, 12px); line-height: 1.5;
     background: var(--ds-accent-warn-bg);
     border: 1px solid var(--ds-accent-warn-line);
     color: var(--ds-accent-warn-ink);
@@ -44,7 +44,7 @@
 
   .ds-empty, .ds-loading {
     text-align: center; padding: 28px 20px;
-    font-size: 13px; color: var(--text-secondary, var(--ds-text-secondary));
+    font-size: var(--fs-13, 13px); color: var(--text-secondary, var(--ds-text-secondary));
     background: var(--surface, var(--ds-surface));
     border: 1px solid var(--border, var(--ds-border));
     border-radius: 10px;
@@ -92,7 +92,7 @@
   .ds-src__logo {
     width: 34px; height: 34px; border-radius: 9px; flex: 0 0 auto;
     display: inline-flex; align-items: center; justify-content: center;
-    font-size: 12px; font-weight: 800; letter-spacing: 0.02em;
+    font-size: var(--fs-12, 12px); font-weight: var(--fw-800, 800); letter-spacing: 0.02em;
   }
   .ds-src__logo--keboola    { background: var(--ds-kind-data-soft); color: var(--ds-kind-data); }
   .ds-src__logo--bigquery    { background: var(--ds-accent-info-bg); color: var(--ds-accent-info-ink); }
@@ -105,7 +105,7 @@
   .ds-src__id { min-width: 0; flex: 1 1 auto; }
   .ds-src__name {
     display: flex; align-items: center; gap: 8px;
-    font-size: 14.5px; font-weight: 700; letter-spacing: -0.01em;
+    font-size: var(--fs-14-5, 14.5px); font-weight: var(--fw-700, 700); letter-spacing: -0.01em;
     color: var(--text-primary, var(--ds-text-primary));
   }
   .ds-src__name > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -113,7 +113,7 @@
      nobody names one. Quiet — it is a fact about this row, not a warning. */
   .ds-src__tag {
     flex: 0 0 auto;
-    font-size: 10.5px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase;
+    font-size: var(--fs-10-5, 10.5px); font-weight: var(--fw-700, 700); letter-spacing: var(--ls-label, 0.04em); text-transform: var(--tt-label, uppercase);
     padding: 2px 7px; border-radius: var(--ds-radius-pill);
     background: var(--ds-surface-sunken); color: var(--ds-text-secondary);
   }
@@ -123,13 +123,13 @@
      identifying part sits. */
   .ds-src__sub {
     margin-top: 2px;
-    font-size: 12px; line-height: 1.4;
+    font-size: var(--fs-12, 12px); line-height: 1.4;
     color: var(--ds-text-muted);
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
   .ds-src__sub code {
     font-family: var(--font-mono, ui-monospace, monospace);
-    font-size: 11.5px; color: var(--ds-text-secondary);
+    font-size: var(--fs-11-5, 11.5px); color: var(--ds-text-secondary);
   }
 
   /* The card's ONE status word. Folded from the strip below it (see
@@ -138,7 +138,7 @@
   .ds-src__health {
     flex: 0 0 auto;
     display: inline-flex; align-items: center; gap: 6px;
-    font-size: 11.5px; font-weight: 700; white-space: nowrap;
+    font-size: var(--fs-11-5, 11.5px); font-weight: var(--fw-700, 700); white-space: nowrap;
     padding: 3px 10px; border-radius: var(--ds-radius-pill);
     border: 1px solid transparent;
   }
@@ -181,7 +181,7 @@
     display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
     padding: 9px 0;
     border-bottom: 1px solid var(--border-light, var(--ds-border-light));
-    font-size: 13px;
+    font-size: var(--fs-13, 13px);
   }
   .ds-src__fact:last-child { border-bottom: none; }
   .ds-src__fact-k {
@@ -189,13 +189,13 @@
   }
   .ds-src__fact-v { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 8px; }
   .ds-src__fact-a { flex: 0 0 auto; display: flex; align-items: center; gap: 6px; }
-  .ds-src__fact-a .btn { padding: 4px 11px; font-size: 12.5px; }
+  .ds-src__fact-a .btn { padding: 4px 11px; font-size: var(--fs-12-5, 12.5px); }
   @media (max-width: 640px) { .ds-src__fact-k { flex-basis: 100%; } }
 
   .ds-badge {
     display: inline-flex; align-items: center; gap: 5px;
-    font-size: 11px; font-weight: 600; letter-spacing: 0.03em;
-    text-transform: uppercase; padding: 3px 8px; border-radius: 6px;
+    font-size: var(--fs-11, 11px); font-weight: var(--fw-600, 600); letter-spacing: var(--ls-label, 0.03em);
+    text-transform: var(--tt-label, uppercase); padding: 3px 8px; border-radius: 6px;
   }
   .ds-badge::before { content: ''; display: inline-block; width: 6px; height: 6px; border-radius: 50%; }
   .ds-badge.badge-env   { background: var(--ds-accent-success-bg); color: var(--ds-accent-success-ink); }
@@ -234,7 +234,7 @@
     border-radius: 8px; overflow: hidden;
   }
   .ds-filesource-drawer__list li {
-    padding: 6px 12px; font-size: 12.5px;
+    padding: 6px 12px; font-size: var(--fs-12-5, 12.5px);
     border-bottom: 1px solid var(--border-light, var(--ds-border-light));
   }
   .ds-filesource-drawer__list li:last-child { border-bottom: none; }
@@ -243,7 +243,7 @@
      of the body under the fact it is about, not floating after a button in
      a strip that no longer exists. */
   .ds-conn-test-result {
-    font-size: 12.5px; display: none; align-items: center; gap: 6px;
+    font-size: var(--fs-12-5, 12.5px); display: none; align-items: center; gap: 6px;
     padding: 8px 16px;
     border-bottom: 1px solid var(--border-light, var(--ds-border-light));
   }
@@ -264,7 +264,7 @@
     flex: 1; padding: 7px 10px;
     border-radius: 8px; border: 1px solid var(--border, var(--ds-border));
     background: var(--surface, var(--ds-surface)); color: var(--text-primary, var(--ds-text-primary));
-    font-size: 12px; font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: var(--fs-12, 12px); font-family: var(--font-mono, ui-monospace, monospace);
   }
   .ds-rotate-row input:focus { outline: 2px solid var(--ds-primary, var(--ds-primary)); outline-offset: -1px; }
   /* A run-options checkbox (e.g. "Re-process everything") is not a text
@@ -278,24 +278,24 @@
     flex: 1; padding: 7px 10px; resize: vertical;
     border-radius: 8px; border: 1px solid var(--border, var(--ds-border));
     background: var(--surface, var(--ds-surface)); color: var(--text-primary, var(--ds-text-primary));
-    font-size: 12px; font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: var(--fs-12, 12px); font-family: var(--font-mono, ui-monospace, monospace);
   }
   .ds-rotate-row textarea:focus { outline: 2px solid var(--ds-primary, var(--ds-primary)); outline-offset: -1px; }
   /* "Split this site" panel's number/date/select inputs — not free-text
      tokens, so no monospace and no flex:1 stretch (the generic `input`
      rule above assumes both). */
   .ds-rotate-row input[type="number"], .ds-rotate-row input[type="date"], .ds-rotate-row select {
-    flex: 0 0 auto; padding: 7px 10px; font-family: inherit; font-size: 12px;
+    flex: 0 0 auto; padding: 7px 10px; font-family: inherit; font-size: var(--fs-12, 12px);
     border-radius: 8px; border: 1px solid var(--ds-border);
     background: var(--ds-surface); color: var(--ds-text-primary);
   }
-  .ds-rotate-row__note { flex-basis: 100%; margin: 0; font-size: 12px; line-height: 1.5; color: var(--ds-text-secondary); }
+  .ds-rotate-row__note { flex-basis: 100%; margin: 0; font-size: var(--fs-12, 12px); line-height: 1.5; color: var(--ds-text-secondary); }
   .ds-sp-split-result { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
-  .ds-sp-split-table { border-collapse: collapse; font-size: 12.5px; }
+  .ds-sp-split-table { border-collapse: collapse; font-size: var(--fs-12-5, 12.5px); }
   .ds-sp-split-table th, .ds-sp-split-table td {
     padding: 4px 10px; text-align: left; border-bottom: 1px solid var(--ds-border);
   }
-  .ds-sp-split-table th { color: var(--ds-text-muted); font-weight: 600; }
+  .ds-sp-split-table th { color: var(--ds-text-muted); font-weight: var(--fw-600, 600); }
   .ds-sp-split-table td { color: var(--ds-text-primary); }
 
   /* SharePoint card: ACL-snapshot "SharePoint says" drawer's per-scope list
@@ -324,9 +324,9 @@
   .ds-src__panel { padding: 12px 16px; border-bottom: 1px solid var(--border-light, var(--ds-border-light)); }
   .ds-src__panel:last-child { border-bottom: none; }
   .ds-src__panel-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
-  .ds-src__panel-title { margin: 0; font-size: 13px; font-weight: 700; color: var(--ds-text-primary); }
+  .ds-src__panel-title { margin: 0; font-size: var(--fs-13, 13px); font-weight: var(--fw-700, 700); color: var(--ds-text-primary); }
   .ds-src__panel-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
-  .ds-src__panel-tools .btn { padding: 4px 11px; font-size: 12.5px; }
+  .ds-src__panel-tools .btn { padding: 4px 11px; font-size: var(--fs-12-5, 12.5px); }
   .ds-src__panel .ds-src__fact { padding: 8px 0; }
   .ds-src__fact--danger .ds-src__fact-k { color: var(--ds-accent-danger-ink); }
 
@@ -346,18 +346,18 @@
   .ds-src__panel--settings .ds-src__fact,
   .ds-src__panel--settings .ds-rotate-row { padding-left: 16px; padding-right: 16px; }
   .ds-src__legacy { margin: 8px 16px 0; padding-top: 8px; border-top: 1px solid var(--border-light, var(--ds-border-light)); }
-  .ds-src__legacy > summary { cursor: pointer; font-size: 12.5px; font-weight: 600; color: var(--ds-text-secondary); }
+  .ds-src__legacy > summary { cursor: pointer; font-size: var(--fs-12-5, 12.5px); font-weight: var(--fw-600, 600); color: var(--ds-text-secondary); }
   .ds-src__legacy .ds-src__fact,
   .ds-src__legacy .ds-rotate-row { padding-left: 0; padding-right: 0; }
 
   /* Scopes panel table (§2.2) — `Since`/`(default)` marker badges reuse
      `.ds-badge`; the row's `⋯` actions are plain buttons in the last cell. */
-  .sp-scopes { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  .sp-scopes { width: 100%; border-collapse: collapse; font-size: var(--fs-12-5, 12.5px); }
   .sp-scopes th, .sp-scopes td {
     padding: 6px 8px; text-align: left; border-bottom: 1px solid var(--border-light, var(--ds-border-light));
     vertical-align: middle;
   }
-  .sp-scopes th { color: var(--ds-text-muted); font-weight: 500; font-size: 12px; line-height: 16px; }
+  .sp-scopes th { color: var(--ds-text-muted); font-weight: var(--fw-500, 500); font-size: var(--fs-12, 12px); line-height: 16px; }
   .sp-scopes td { color: var(--ds-text-primary); }
 
   /* Scopes list — grouping, filter, and the facts hoisted out of the table.
@@ -368,29 +368,29 @@
      (the few `var(--ds-space-*)` uses above resolve to nothing). */
   .sp-scopes__uniform {
     margin: 0 0 8px; display: flex; flex-wrap: wrap; gap: 14px;
-    align-items: baseline; font-size: 12.5px; color: var(--ds-text-secondary);
+    align-items: baseline; font-size: var(--fs-12-5, 12.5px); color: var(--ds-text-secondary);
   }
   .sp-scopes__fact { display: inline-flex; align-items: baseline; gap: 5px; }
   .sp-scopes__fact-k {
-    font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.02em;
-    color: var(--ds-text-muted); font-weight: 600;
+    font-size: var(--fs-11-5, 11.5px); text-transform: var(--tt-label, uppercase); letter-spacing: var(--ls-label, 0.02em);
+    color: var(--ds-text-muted); font-weight: var(--fw-600, 600);
   }
   .sp-scopes__filterbar { margin: 0 0 8px; }
   .sp-scopes__filter {
-    width: 100%; max-width: 320px; padding: 6px 10px; font-size: 12.5px;
+    width: 100%; max-width: 320px; padding: 6px 10px; font-size: var(--fs-12-5, 12.5px);
     color: var(--ds-text-primary); background: var(--ds-surface);
     border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn);
   }
   .sp-scopes__group + .sp-scopes__group { margin-top: 8px; }
   .sp-scopes__group-head {
     display: flex; align-items: center; gap: 8px; width: 100%;
-    padding: 6px 8px; text-align: left; cursor: pointer; font-size: 12.5px;
+    padding: 6px 8px; text-align: left; cursor: pointer; font-size: var(--fs-12-5, 12.5px);
     color: var(--ds-text-primary); background: var(--ds-surface-dim);
     border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn);
   }
   .sp-scopes__group-head:hover { border-color: var(--ds-primary); }
   .sp-scopes__group-caret { color: var(--ds-text-muted); width: 1em; }
-  .sp-scopes__group-name { font-weight: 600; }
+  .sp-scopes__group-name { font-weight: var(--fw-600, 600); }
   .sp-scopes__group-count {
     margin-left: auto; color: var(--ds-text-muted); font-variant-numeric: tabular-nums;
   }
@@ -406,27 +406,27 @@
     background: var(--ds-surface-dim);
   }
   .sp-popover[hidden] { display: none; }
-  .sp-popover-title { font-size: 13px; font-weight: 700; margin-bottom: 6px; }
-  .sp-popover-opt { display: flex; align-items: flex-start; gap: 8px; padding: 6px 0; font-size: 12.5px; }
+  .sp-popover-title { font-size: var(--fs-13, 13px); font-weight: var(--fw-700, 700); margin-bottom: 6px; }
+  .sp-popover-opt { display: flex; align-items: flex-start; gap: 8px; padding: 6px 0; font-size: var(--fs-12-5, 12.5px); }
   .sp-popover-opt input[type="checkbox"] { margin-top: 2px; accent-color: var(--ds-primary); }
   .sp-popover-opt--danger { color: var(--ds-accent-danger-ink); }
-  .sp-popover-advanced { margin: 6px 0; font-size: 12.5px; }
+  .sp-popover-advanced { margin: 6px 0; font-size: var(--fs-12-5, 12.5px); }
   .sp-popover-advanced summary { cursor: pointer; color: var(--ds-text-secondary); }
   .sp-popover-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
-  .sp-mapgroups-check { display: inline-flex; align-items: center; gap: 4px; margin-right: 10px; font-size: 12px; }
+  .sp-mapgroups-check { display: inline-flex; align-items: center; gap: 4px; margin-right: 10px; font-size: var(--fs-12, 12px); }
 
   /* Not indexed panel (§2.4, phase-1 reduced form) — one line per category. */
   .sp-notindexed-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
-  .sp-notindexed-list li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 4px 0; font-size: 12.5px; }
+  .sp-notindexed-list li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 4px 0; font-size: var(--fs-12-5, 12.5px); }
 
   /* File-source "Last run" drawer rows — each rejection's human subline
      under its resolved name/collection (or fallback sha16). */
   .ds-filesource-drawer__list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
   .ds-filesource-drawer__list li {
     padding: 8px 10px; border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn);
-    background: var(--ds-surface); font-size: 12.5px; color: var(--ds-text-primary);
+    background: var(--ds-surface); font-size: var(--fs-12-5, 12.5px); color: var(--ds-text-primary);
   }
-  .ds-filesource-drawer__reason { margin-top: 4px; font-size: 11.5px; color: var(--ds-text-muted); line-height: 1.4; }
+  .ds-filesource-drawer__reason { margin-top: 4px; font-size: var(--fs-11-5, 11.5px); color: var(--ds-text-muted); line-height: 1.4; }
 
   /* Table-browse panel (inline, per connection card) */
   .ds-browse-panel {
@@ -459,7 +459,7 @@
   .ds-browse-panel .ds-picker-bar { background: var(--ds-surface-dim); }
   .ds-picker-search {
     flex: 1 1 200px; min-width: 140px;
-    padding: 6px 10px; font: inherit; font-size: 12.5px;
+    padding: 6px 10px; font: inherit; font-size: var(--fs-12-5, 12.5px);
     border: 1px solid var(--border, var(--ds-border)); border-radius: 8px;
     background: var(--surface, var(--ds-surface)); color: var(--ds-text-primary);
   }
@@ -467,12 +467,12 @@
     outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset);
   }
   .ds-picker-count {
-    font-size: 12px; font-weight: 600; color: var(--ds-text-secondary);
+    font-size: var(--fs-12, 12px); font-weight: var(--fw-600, 600); color: var(--ds-text-secondary);
     font-variant-numeric: tabular-nums;
   }
-  .ds-picker-count .hid { font-weight: 500; color: var(--ds-accent-warn-ink); }
+  .ds-picker-count .hid { font-weight: var(--fw-500, 500); color: var(--ds-accent-warn-ink); }
   .ds-picker-link {
-    font: inherit; font-size: 12px; font-weight: 600;
+    font: inherit; font-size: var(--fs-12, 12px); font-weight: var(--fw-600, 600);
     padding: 4px 8px; border-radius: var(--ds-radius-btn);
     border: 1px solid transparent; background: none; cursor: pointer;
     color: var(--ds-primary-dark, var(--ds-primary));
@@ -513,33 +513,33 @@
   }
   .ds-bucket-caret {
     flex: 0 0 auto; width: 12px; color: var(--ds-text-muted);
-    font-size: 10px; line-height: 1;
+    font-size: var(--fs-10, 10px); line-height: 1;
     transition: transform 0.12s ease;
   }
   .ds-bucket-group.is-open .ds-bucket-caret { transform: rotate(90deg); }
   .ds-bucket-title {
-    font-size: 12px; font-weight: 600; color: var(--text-primary, var(--ds-text-primary));
+    font-size: var(--fs-12, 12px); font-weight: var(--fw-600, 600); color: var(--text-primary, var(--ds-text-primary));
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
   .ds-bucket-stage {
     flex: 0 0 auto;
-    font-size: 10px; text-transform: uppercase; letter-spacing: 0.03em;
+    font-size: var(--fs-10, 10px); text-transform: var(--tt-label, uppercase); letter-spacing: var(--ls-label, 0.03em);
     color: var(--text-secondary, var(--ds-text-secondary));
     background: var(--border-light, var(--ds-surface-dim)); border-radius: 4px; padding: 1px 6px;
   }
   .ds-bucket-meta {
     margin-left: auto; flex: 0 0 auto;
-    font-size: 11.5px; color: var(--ds-text-muted);
+    font-size: var(--fs-11-5, 11.5px); color: var(--ds-text-muted);
     font-variant-numeric: tabular-nums;
   }
   .ds-bucket-meta .on {
-    color: var(--ds-primary-dark, var(--ds-primary)); font-weight: 700;
+    color: var(--ds-primary-dark, var(--ds-primary)); font-weight: var(--fw-700, 700);
   }
   .ds-bucket-tables { padding: 4px 10px 8px 30px; }
   .ds-bucket-tables[hidden] { display: none; }
   .ds-table-row {
     display: flex; align-items: center; gap: 8px;
-    padding: 6px 4px; font-size: 12px;
+    padding: 6px 4px; font-size: var(--fs-12, 12px);
     border-radius: 6px;
   }
   .ds-table-row[hidden] { display: none; }
@@ -547,7 +547,7 @@
   .ds-table-row label { flex: 1; cursor: pointer; display: flex; align-items: center; gap: 8px; min-width: 0; }
   .ds-table-name { color: var(--text-primary, var(--ds-text-primary)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ds-table-name-input {
-    flex: 1; min-width: 0; font: inherit; font-size: 12px; padding: 2px 6px;
+    flex: 1; min-width: 0; font: inherit; font-size: var(--fs-12, 12px); padding: 2px 6px;
     border: 1px solid var(--ds-accent-warn-line); border-radius: 6px;
     background: var(--surface, var(--ds-surface)); color: var(--text-primary, var(--ds-text-primary));
   }
@@ -556,7 +556,7 @@
   }
   .ds-table-rows { color: var(--text-secondary, var(--ds-text-secondary)); flex-shrink: 0; font-variant-numeric: tabular-nums; }
   .ds-table-mode {
-    font: inherit; font-size: 11px; padding: 2px 6px;
+    font: inherit; font-size: var(--fs-11, 11px); padding: 2px 6px;
     border: 1px solid var(--border, var(--ds-border)); border-radius: 6px;
     background: var(--surface, var(--ds-surface)); color: var(--text-secondary, var(--ds-text-secondary));
   }
@@ -568,7 +568,7 @@
      .ds-dropdown wrapper, fighting its own ds_dropdown.css layout. */
   .ds-table-mode-wrap { flex: 0 0 auto; display: none; align-items: center; gap: 4px; }
   .ds-table-row.is-sel .ds-table-mode-wrap { display: inline-flex; }
-  .ds-table-status { font-size: 11px; flex-shrink: 0; min-width: 90px; text-align: right; }
+  .ds-table-status { font-size: var(--fs-11, 11px); flex-shrink: 0; min-width: 90px; text-align: right; }
   .ds-table-status.ok { color: var(--ds-accent-success-ink); }
   .ds-table-status.fail { color: var(--ds-accent-danger-ink); }
   /* TCRD-277 item 2: "registered (unverified)" — registered for a
@@ -579,9 +579,9 @@
     display: flex; align-items: center; gap: 8px; margin-top: 10px;
     padding-top: 10px; border-top: 1px solid var(--border, var(--ds-border));
   }
-  .ds-browse-error { font-size: 12px; color: var(--ds-accent-danger-ink); }
+  .ds-browse-error { font-size: var(--fs-12, 12px); color: var(--ds-accent-danger-ink); }
   .ds-scope-note {
-    font-size: 12px;
+    font-size: var(--fs-12, 12px);
     color: var(--ds-accent-info-ink);
     background: var(--ds-accent-info-bg);
     border-radius: 6px;
@@ -593,7 +593,7 @@
      shared drawer (css/drawer.css). What was ~60 lines of page-local modal
      CSS here is gone; only the pane switch below is this page's, because
      the wizard drives it by id rather than by the drawer's own class. */
-  .ds-wizard-lede { margin: 0 0 12px; font-size: 13px; color: var(--ds-text-secondary); }
+  .ds-wizard-lede { margin: 0 0 12px; font-size: var(--fs-13, 13px); color: var(--ds-text-secondary); }
 
   /* ── Step 1: connector picker ── */
   .ds-srcpick {
@@ -616,16 +616,16 @@
   .ds-srcopt .so-logo {
     width: 26px; height: 26px; border-radius: 7px;
     display: inline-flex; align-items: center; justify-content: center;
-    font-weight: 800; font-size: 12px;
+    font-weight: var(--fw-800, 800); font-size: var(--fs-12, 12px);
   }
   .ds-srcopt .so-logo--kbc  { background: var(--ds-kind-data-soft, #e1f3f1); color: var(--ds-kind-data, #185a57); }
   .ds-srcopt .so-logo--bq   { background: var(--ds-accent-info-bg); color: var(--ds-accent-info-ink); }
   .ds-srcopt .so-logo--sf   { background: var(--ds-accent-info-bg); color: var(--ds-accent-info-ink); }
   .ds-srcopt .so-logo--csv  { background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-ink); }
   .ds-srcopt .so-logo--jira { background: var(--ds-kind-plugin-soft, #f2e9fb); color: var(--ds-kind-plugin, #391c57); }
-  .ds-srcopt .so-logo--spo  { background: var(--ds-accent-info-bg); color: var(--ds-accent-info-ink); font-size: 10px; }
-  .ds-srcopt .so-name { font-weight: 700; font-size: 13px; }
-  .ds-srcopt .so-sub { font-size: 11.5px; color: var(--ds-text-muted); line-height: 1.3; }
+  .ds-srcopt .so-logo--spo  { background: var(--ds-accent-info-bg); color: var(--ds-accent-info-ink); font-size: var(--fs-10, 10px); }
+  .ds-srcopt .so-name { font-weight: var(--fw-700, 700); font-size: var(--fs-13, 13px); }
+  .ds-srcopt .so-sub { font-size: var(--fs-11-5, 11.5px); color: var(--ds-text-muted); line-height: 1.3; }
 
   /* ── The "already connected" offer ────────────────────────────────────
      It was a grey utility strip — one line of small secondary text, a bare
@@ -653,11 +653,11 @@
   /* Raw upstream text: available, not shouted. Genuinely useful to whoever
      escalates it, useless noise to the admin who needs to retype a token. */
   .ds-errdetail { margin-top: 8px; }
-  .ds-errdetail summary { cursor: pointer; font-size: 12px; color: var(--ds-text-muted); }
+  .ds-errdetail summary { cursor: pointer; font-size: var(--fs-12, 12px); color: var(--ds-text-muted); }
   .ds-errdetail pre {
     margin: 6px 0 0; padding: 8px 10px; overflow-x: auto;
     background: var(--ds-surface-dim); border: 1px solid var(--ds-border-light);
-    border-radius: 6px; font-size: 11.5px; white-space: pre-wrap; word-break: break-word;
+    border-radius: 6px; font-size: var(--fs-11-5, 11.5px); white-space: pre-wrap; word-break: break-word;
   }
   /* Registered but not usable. The default panel is a success shape — a soft
      brand fill and a forward CTA — and wearing it for a connection with no
@@ -686,26 +686,26 @@
     display: grid; place-items: center;
     background: var(--ds-kind-data-soft, #e1f3f1);
     color: var(--ds-kind-data, #185a57);
-    box-shadow: 0 2px 8px color-mix(in srgb, var(--ds-text-primary) 7%, transparent);
-    font-weight: 800; font-size: 13px; letter-spacing: -0.01em;
+    box-shadow: 0 2px 8px color-mix(in srgb, var(--ds-shadow-color) 7%, transparent);
+    font-weight: var(--fw-800, 800); font-size: var(--fs-13, 13px); letter-spacing: -0.01em;
   }
   /* Basis kept well under the sentence's own width: flexbox decides wrapping
      from the BASIS, so a basis wide enough to read the copy on one line broke
      the action onto a second row on the very width the drawer opens at. */
   .ds-wexisting__body { flex: 1 1 200px; min-width: 180px; }
   .ds-wexisting__title {
-    font-size: 15px; font-weight: 750; letter-spacing: -0.02em; line-height: 1.2;
+    font-size: var(--fs-15, 15px); font-weight: var(--fw-750, 750); letter-spacing: -0.02em; line-height: 1.2;
     color: var(--ds-text-primary); margin-bottom: 3px;
   }
   .ds-wexisting__copy {
-    margin: 0; font-size: 12.5px; line-height: 1.45; color: var(--ds-text-secondary);
+    margin: 0; font-size: var(--fs-12-5, 12.5px); line-height: 1.45; color: var(--ds-text-secondary);
   }
   .ds-wexisting__act {
     display: flex; align-items: center; gap: 8px; flex-shrink: 0;
     margin-left: auto;
   }
   .ds-wexisting select {
-    font: inherit; font-size: 12.5px; font-weight: 600; padding: 8px 10px;
+    font: inherit; font-size: var(--fs-12-5, 12.5px); font-weight: var(--fw-600, 600); padding: 8px 10px;
     max-width: 200px;
     border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn);
     background: var(--surface, var(--ds-surface)); color: var(--ds-text-primary);
@@ -717,7 +717,7 @@
     display: inline-flex; align-items: center; gap: 7px; flex-shrink: 0;
     background: var(--ds-primary); color: var(--ds-text-inverse);
     border: none; border-radius: var(--ds-radius-pill);
-    padding: 10px 20px; font: inherit; font-size: 14px; font-weight: 650;
+    padding: 10px 20px; font: inherit; font-size: var(--fs-14, 14px); font-weight: var(--fw-650, 650);
     letter-spacing: -0.01em; cursor: pointer; white-space: nowrap;
     box-shadow: 0 4px 12px color-mix(in srgb, var(--ds-primary) 25%, transparent);
     transition: background 0.15s, transform 0.1s;
@@ -754,8 +754,8 @@
      with the choice written on it. */
   .ds-wor {
     display: flex; align-items: center; gap: 12px;
-    margin: 0 0 16px; font-size: 12px; font-weight: 600;
-    letter-spacing: 0.02em; text-transform: uppercase;
+    margin: 0 0 16px; font-size: var(--fs-12, 12px); font-weight: var(--fw-600, 600);
+    letter-spacing: var(--ls-label, 0.02em); text-transform: var(--tt-label, uppercase);
     color: var(--ds-text-muted);
   }
   .ds-wor[hidden] { display: none; }
@@ -767,8 +767,8 @@
     border: 1px solid var(--border, var(--ds-border)); border-radius: 10px;
     padding: 14px 16px; background: var(--ds-surface-dim);
   }
-  .ds-wguide h4 { margin: 0 0 8px; font-size: 13.5px; color: var(--ds-text-primary); }
-  .ds-wguide p { margin: 0 0 10px; font-size: 13px; color: var(--ds-text-secondary); }
+  .ds-wguide h4 { margin: 0 0 8px; font-size: var(--fs-13-5, 13.5px); color: var(--ds-text-primary); }
+  .ds-wguide p { margin: 0 0 10px; font-size: var(--fs-13, 13px); color: var(--ds-text-secondary); }
   .ds-wguide p:last-child { margin-bottom: 0; }
   .ds-wguide a { color: var(--ds-primary); }
 
@@ -777,7 +777,7 @@
   /* ── Step 2 (BigQuery / Databricks): manual rows editor ── */
   .ds-bqrow, .ds-sfrow, .ds-dbxrow { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
   .ds-bqrow input, .ds-sfrow input, .ds-sfrow select, .ds-dbxrow input {
-    flex: 1; font: inherit; font-size: 13px; padding: 7px 10px;
+    flex: 1; font: inherit; font-size: var(--fs-13, 13px); padding: 7px 10px;
     border: 1px solid var(--border, var(--ds-border)); border-radius: 8px;
     background: var(--surface, var(--ds-surface)); color: var(--ds-text-primary);
   }
@@ -808,7 +808,7 @@
     padding: 9px 16px;
     border-right: 1px solid var(--border-light, var(--ds-border-light));
     display: flex; flex-direction: column; gap: 2px;
-    font-size: 12px; color: var(--ds-text-secondary);
+    font-size: var(--fs-12, 12px); color: var(--ds-text-secondary);
     text-decoration: none;
   }
   .ds-pipe__cell:last-child { border-right: none; }
@@ -829,11 +829,11 @@
     outline-offset: calc(var(--ds-focus-outline-offset) * -1);
   }
   .ds-pipe__k {
-    font-size: 10.5px; font-weight: 700; letter-spacing: 0.06em;
-    text-transform: uppercase; color: var(--ds-text-muted);
+    font-size: var(--fs-10-5, 10.5px); font-weight: var(--fw-700, 700); letter-spacing: var(--ls-label, 0.06em);
+    text-transform: var(--tt-label, uppercase); color: var(--ds-text-muted);
   }
   .ds-pipe__v {
-    font-weight: 600; color: var(--ds-text-primary);
+    font-weight: var(--fw-600, 600); color: var(--ds-text-primary);
     display: flex; align-items: center; gap: 5px;
   }
   .ds-pipe__v.is-ok   { color: var(--ds-accent-success-ink); }
@@ -858,7 +858,7 @@
     border-top: 1px solid var(--ds-accent-warn-line);
     background: var(--ds-accent-warn-bg);
     color: var(--ds-accent-warn-ink);
-    font-size: 12.5px; line-height: 1.45;
+    font-size: var(--fs-12-5, 12.5px); line-height: 1.45;
   }
   /* Zero basis, for the reason `.apg-strip`'s own sentence carries it: an
      auto basis makes flexbox wrap the line before it considers shrinking it,
@@ -872,7 +872,7 @@
      per state, and "did that work?" is a lens you open after acting, not an
      alternative to acting. */
   .ds-next__verify {
-    font-size: 12.5px; font-weight: 600;
+    font-size: var(--fs-12-5, 12.5px); font-weight: var(--fw-600, 600);
     color: inherit; text-decoration: underline;
   }
   .ds-next__verify:hover { text-decoration: none; }
@@ -891,28 +891,28 @@
   }
   .ds-wsl-opt__head {
     display: flex; align-items: center; gap: 9px;
-    font-weight: 600; font-size: 13px; color: var(--ds-text-primary);
+    font-weight: var(--fw-600, 600); font-size: var(--fs-13, 13px); color: var(--ds-text-primary);
     cursor: pointer;
   }
   .ds-wsl-opt__head input { width: 15px; height: 15px; accent-color: var(--ds-primary); }
-  .ds-wsl-opt p { margin: 6px 0 0 24px; font-size: 12.5px; color: var(--ds-text-secondary); }
+  .ds-wsl-opt p { margin: 6px 0 0 24px; font-size: var(--fs-12-5, 12.5px); color: var(--ds-text-secondary); }
   .ds-wsl-opt__field { margin: 10px 0 2px 24px; }
 
   /* ── Step 3: bundle board ── */
   .ds-seed-row {
     display: flex; gap: 8px; align-items: center; margin: 0 0 12px;
-    font-size: 12.5px; color: var(--ds-text-muted); flex-wrap: wrap;
+    font-size: var(--fs-12-5, 12.5px); color: var(--ds-text-muted); flex-wrap: wrap;
   }
   .ds-seed-chip {
     padding: 4px 12px; border-radius: 999px;
     border: 1px solid var(--border, var(--ds-border)); background: var(--surface, var(--ds-surface));
-    font-size: 12px; font-weight: 600; color: var(--ds-text-secondary); cursor: pointer;
+    font-size: var(--fs-12, 12px); font-weight: var(--fw-600, 600); color: var(--ds-text-secondary); cursor: pointer;
   }
   .ds-seed-chip:hover { border-color: var(--ds-primary); color: var(--ds-primary-dark, var(--ds-primary)); }
   .ds-seed-chip[disabled] { opacity: 0.45; cursor: not-allowed; }
   .ds-seed-chip[disabled]:hover { border-color: var(--border, var(--ds-border)); color: var(--ds-text-secondary); }
   .ds-tray-created {
-    font-size: 11px; font-weight: 700; letter-spacing: 0.02em;
+    font-size: var(--fs-11, 11px); font-weight: var(--fw-700, 700); letter-spacing: 0.02em;
     color: var(--ds-accent-success-ink); background: var(--ds-accent-success-bg);
     border-radius: 5px; padding: 1px 7px;
   }
@@ -924,11 +924,11 @@
   .ds-exist-sel {
     padding: 4px 10px; border-radius: 999px; max-width: 240px;
     border: 1px solid var(--border, var(--ds-border)); background: var(--surface, var(--ds-surface));
-    font-size: 12px; font-weight: 600; color: var(--ds-text-secondary); cursor: pointer;
+    font-size: var(--fs-12, 12px); font-weight: var(--fw-600, 600); color: var(--ds-text-secondary); cursor: pointer;
   }
   .ds-exist-sel:hover { border-color: var(--ds-primary); color: var(--ds-primary-dark, var(--ds-primary)); }
   .ds-tray-exist {
-    font-size: 11px; font-weight: 700; letter-spacing: 0.02em;
+    font-size: var(--fs-11, 11px); font-weight: var(--fw-700, 700); letter-spacing: 0.02em;
     color: var(--ds-accent-info-ink, var(--ds-text-secondary)); background: var(--ds-accent-info-bg, var(--ds-surface-dim));
     border-radius: 5px; padding: 1px 7px;
   }
@@ -944,9 +944,9 @@
     padding: 7px 12px; background: var(--ds-surface-dim);
     border-bottom: 1px solid var(--border-light, var(--ds-border-light));
   }
-  .ds-btray-hd .cnt { font-size: 11.5px; color: var(--ds-text-muted); font-weight: 600; }
+  .ds-btray-hd .cnt { font-size: var(--fs-11-5, 11.5px); color: var(--ds-text-muted); font-weight: var(--fw-600, 600); }
   .ds-tray-name {
-    font: inherit; font-weight: 700; font-size: 13px; width: 200px;
+    font: inherit; font-weight: var(--fw-700, 700); font-size: var(--fs-13, 13px); width: 200px;
     border: none; background: transparent; color: var(--ds-text-primary);
     padding: 2px 6px; border-radius: 5px;
   }
@@ -955,16 +955,16 @@
   .ds-btray-row {
     display: flex; align-items: center; gap: 9px;
     padding: 6px 12px; border-bottom: 1px solid var(--border-light, var(--ds-border-light));
-    font-size: 13px; color: var(--ds-text-primary);
+    font-size: var(--fs-13, 13px); color: var(--ds-text-primary);
   }
   .ds-btray-row:last-child { border-bottom: none; }
   .ds-btray-row input { width: 15px; height: 15px; accent-color: var(--ds-primary); }
   .ds-btray-row .bkt {
-    font-family: var(--font-mono, ui-monospace, monospace); font-size: 11px;
+    font-family: var(--font-mono, ui-monospace, monospace); font-size: var(--fs-11, 11px);
     background: var(--ds-surface-sunken); color: var(--ds-text-secondary);
     padding: 1px 6px; border-radius: 5px;
   }
-  .ds-btray-empty { padding: 9px 12px; font-size: 12.5px; color: var(--ds-text-muted); }
+  .ds-btray-empty { padding: 9px 12px; font-size: var(--fs-12-5, 12.5px); color: var(--ds-text-muted); }
   .ds-btray.out { border-style: dashed; border-color: var(--ds-accent-warn-line); }
   .ds-btray.out .ds-btray-hd {
     background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-ink);
@@ -988,10 +988,10 @@
     background: var(--surface, var(--ds-surface));
     border: 1px solid var(--ds-primary);
     border-radius: 10px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.10);
-    font-size: 12.5px; font-weight: 700; color: var(--ds-text-primary);
+    font-size: var(--fs-12-5, 12.5px); font-weight: var(--fw-700, 700); color: var(--ds-text-primary);
   }
   .ds-movebar[hidden] { display: none; }
-  .ds-movebar .mv-to { font-weight: 500; color: var(--ds-text-muted); }
+  .ds-movebar .mv-to { font-weight: var(--fw-500, 500); color: var(--ds-text-muted); }
   #ds-movebar-targets { display: flex; gap: 6px; flex-wrap: wrap; }
 
   /* ── Step 4: share cards ── */
@@ -1006,24 +1006,24 @@
     display: block; width: 100%; margin-top: 10px; padding: 10px 12px;
     border: 1px dashed var(--ds-border); border-radius: 10px;
     background: none; color: var(--ds-text-secondary);
-    font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+    font: inherit; font-size: var(--fs-13, 13px); font-weight: var(--fw-600, 600); cursor: pointer;
   }
   .ds-wshare-newgroup:hover, .ds-wshare-newgroup:focus-visible {
     border-style: solid; border-color: var(--ds-primary);
     color: var(--ds-primary); background: var(--ds-primary-light);
   }
   .ds-wshare-card__hd { display: flex; align-items: center; gap: 8px; padding: 9px 0 4px; }
-  .ds-wshare-card__hd b { font-size: 13.5px; color: var(--ds-text-primary); }
-  .ds-wshare-card__hd .m { font-size: 12px; color: var(--ds-text-muted); }
+  .ds-wshare-card__hd b { font-size: var(--fs-13-5, 13.5px); color: var(--ds-text-primary); }
+  .ds-wshare-card__hd .m { font-size: var(--fs-12, 12px); color: var(--ds-text-muted); }
   .ds-wshare-row {
     display: flex; align-items: center; gap: 10px;
     padding: 8px 0; border-bottom: 1px solid var(--border-light, var(--ds-border-light));
-    font-size: 13px;
+    font-size: var(--fs-13, 13px);
   }
   .ds-wshare-row:last-child { border-bottom: none; }
   .ds-wshare-row input[type="checkbox"] { width: 15px; height: 15px; accent-color: var(--ds-primary); }
-  .ds-wshare-row .g-name { font-weight: 600; color: var(--ds-text-primary); }
-  .ds-wshare-row .g-sub { font-size: 11.5px; color: var(--ds-text-muted); }
+  .ds-wshare-row .g-name { font-weight: var(--fw-600, 600); color: var(--ds-text-primary); }
+  .ds-wshare-row .g-sub { font-size: var(--fs-11-5, 11.5px); color: var(--ds-text-muted); }
   .ds-wshare-row .g-sub.everyone { color: var(--ds-accent-info-ink); }
   .ds-wtier {
     margin-left: auto; display: inline-flex; padding: 2px;
@@ -1031,7 +1031,7 @@
   }
   .ds-wtier button {
     border: none; background: transparent; padding: 3px 10px;
-    font-size: 12px; font-weight: 600; border-radius: 7px;
+    font-size: var(--fs-12, 12px); font-weight: var(--fw-600, 600); border-radius: 7px;
     color: var(--ds-text-muted); cursor: pointer;
   }
   .ds-wtier button.on { background: var(--surface, var(--ds-surface)); color: var(--ds-text-primary); box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08); }
@@ -1043,48 +1043,48 @@
   .ds-wdone-slab .big {
     width: 48px; height: 48px; margin: 0 auto 12px; border-radius: 50%;
     background: var(--ds-accent-success-bg); color: var(--ds-accent-success-ink);
-    display: flex; align-items: center; justify-content: center; font-size: 22px;
+    display: flex; align-items: center; justify-content: center; font-size: var(--fs-22, 22px);
   }
-  .ds-wdone-slab h3 { margin: 0 0 10px; font-size: 17px; color: var(--ds-text-primary); }
+  .ds-wdone-slab h3 { margin: 0 0 10px; font-size: var(--fs-17, 17px); color: var(--ds-text-primary); }
   .ds-wdone-slab ul {
     text-align: left; max-width: 460px; margin: 0 auto 16px; padding-left: 18px;
-    font-size: 13px; color: var(--ds-text-secondary);
+    font-size: var(--fs-13, 13px); color: var(--ds-text-secondary);
   }
   .ds-wdone-slab li { margin: 3px 0; }
   .ds-field { display: block; margin-bottom: 14px; }
   .ds-field:last-child { margin-bottom: 0; }
   .ds-field label {
-    display: block; font-size: 13px; font-weight: 500;
+    display: block; font-size: var(--fs-13, 13px); font-weight: var(--fw-500, 500);
     color: var(--text-primary, var(--ds-text-primary)); margin-bottom: 4px;
   }
-  .ds-field .field-hint { font-size: 11px; color: var(--text-secondary, var(--ds-text-secondary)); margin-top: 3px; }
+  .ds-field .field-hint { font-size: var(--fs-11, 11px); color: var(--text-secondary, var(--ds-text-secondary)); margin-top: 3px; }
   .ds-field input, .ds-field textarea {
     width: 100%; box-sizing: border-box; padding: 8px 10px;
     border-radius: 8px; border: 1px solid var(--border, var(--ds-border));
     background: var(--surface, var(--ds-surface)); color: var(--text-primary, var(--ds-text-primary));
-    font-size: 13px; font-family: inherit;
+    font-size: var(--fs-13, 13px); font-family: inherit;
   }
   .ds-field input:focus, .ds-field textarea:focus { outline: 2px solid var(--ds-primary, var(--ds-primary)); outline-offset: -1px; }
   /* The PEM box is the only textarea in a .ds-field; without this it renders
      with browser-default font/border/width next to the styled inputs. */
-  .ds-field textarea { font-family: var(--ds-font-mono, monospace); font-size: 12px; resize: vertical; }
+  .ds-field textarea { font-family: var(--ds-font-mono, monospace); font-size: var(--fs-12, 12px); resize: vertical; }
   .ds-field input[type="password"] { font-family: var(--font-mono, ui-monospace, monospace); }
 
   .ds-wizard-step { display: none; }
   .ds-wizard-step.active { display: block; }
   .ds-wizard-connected-banner {
     background: var(--ds-accent-success-bg); border: 1px solid var(--ds-accent-success-line); color: var(--ds-accent-success-ink);
-    border-radius: 8px; padding: 10px 12px; font-size: 12px; margin-bottom: 14px;
+    border-radius: 8px; padding: 10px 12px; font-size: var(--fs-12, 12px); margin-bottom: 14px;
   }
   .ds-wizard-connected-banner .rename-hint {
     display: block; margin-top: 4px; color: var(--text-secondary, var(--ds-text-secondary));
   }
   .ds-wizard-connected-banner .rename-hint button {
     background: none; border: none; padding: 0; color: var(--ds-primary, var(--ds-primary));
-    cursor: pointer; font-size: 12px; text-decoration: underline;
+    cursor: pointer; font-size: var(--fs-12, 12px); text-decoration: underline;
   }
   .ds-wizard-error {
-    display: none; font-size: 12px; color: var(--ds-accent-danger-ink); margin-top: 8px;
+    display: none; font-size: var(--fs-12, 12px); color: var(--ds-accent-danger-ink); margin-top: 8px;
   }
   /* #1616: step 2's "the connection itself is broken" banner — distinct from
      `.ds-wizard-error`'s plain highlighted line, which read as ordinary help
@@ -1093,9 +1093,9 @@
     display: none; align-items: center; gap: 10px;
     background: var(--ds-accent-danger-bg); border: 1px solid var(--ds-accent-danger-line);
     color: var(--ds-accent-danger-ink); border-radius: 8px; padding: 10px 12px;
-    font-size: 12px; margin-bottom: 14px;
+    font-size: var(--fs-12, 12px); margin-bottom: 14px;
   }
-  .ds-sf-conn-error__icon { font-size: 15px; line-height: 1; flex-shrink: 0; }
+  .ds-sf-conn-error__icon { font-size: var(--fs-15, 15px); line-height: 1; flex-shrink: 0; }
   .ds-sf-conn-error__msg { flex: 1; }
   /* The step-2 variant lives in the drawer's sticky foot, beside the button
      that refused, so it drops the stacked margin and rides the button row. */
@@ -1107,7 +1107,7 @@
   .ds-toast {
     position: fixed; bottom: 24px; right: 24px;
     padding: 10px 16px; border-radius: 8px;
-    font-size: 13px; font-weight: 500;
+    font-size: var(--fs-13, 13px); font-weight: var(--fw-500, 500);
     box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
     z-index: 9999; display: none; align-items: center; gap: 8px; max-width: 520px;
     /* The failure text carries the upstream reason ("HTTP 401: invalid token"),
@@ -1125,16 +1125,16 @@
      scope of collections IS the package). Shares the drawer chrome
      (drawer.css) and every other class already established above; only
      the scope-tree/share-preview rows below are new vocabulary. */
-  .sp-crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 0 0 10px; font-size: 12.5px; }
+  .sp-crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 0 0 10px; font-size: var(--fs-12-5, 12.5px); }
   .sp-crumbs button { border: none; background: none; padding: 2px 4px; font: inherit; color: var(--ds-primary); cursor: pointer; border-radius: 4px; }
   .sp-crumbs button:hover { background: var(--ds-state-hover); }
-  .sp-crumbs button[disabled] { color: var(--ds-text-primary); font-weight: 700; cursor: default; }
+  .sp-crumbs button[disabled] { color: var(--ds-text-primary); font-weight: var(--fw-700, 700); cursor: default; }
   .sp-crumbs .sep { color: var(--ds-text-muted); }
   .sp-tree { border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn); overflow: hidden; }
   .sp-tree__row {
     display: flex; align-items: center; gap: 10px;
     padding: 9px 12px; border-bottom: 1px solid var(--ds-border-light);
-    font-size: 12.5px;
+    font-size: var(--fs-12-5, 12.5px);
   }
   .sp-tree__row:last-child { border-bottom: none; }
   .sp-tree__row:hover { background: var(--ds-state-hover); }
@@ -1145,28 +1145,28 @@
      toggling `hidden` to actually hide a non-matching row. */
   .sp-tree__row[hidden] { display: none; }
   .sp-tree__name { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 6px; }
-  .sp-tree__name button { border: none; background: none; padding: 0; font: inherit; font-weight: 600; color: var(--ds-text-primary); cursor: pointer; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sp-tree__name button { border: none; background: none; padding: 0; font: inherit; font-weight: var(--fw-600, 600); color: var(--ds-text-primary); cursor: pointer; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .sp-tree__name button:hover { color: var(--ds-primary); }
-  .sp-tree__name span.leaf { font-weight: 600; color: var(--ds-text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sp-tree__name span.leaf { font-weight: var(--fw-600, 600); color: var(--ds-text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .sp-tree__name mark { background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-ink); border-radius: 3px; padding: 0 1px; }
-  .sp-tree__anon { display: flex; align-items: center; gap: 5px; flex: 0 0 auto; font-size: 11.5px; color: var(--ds-text-muted); }
+  .sp-tree__anon { display: flex; align-items: center; gap: 5px; flex: 0 0 auto; font-size: var(--fs-11-5, 11.5px); color: var(--ds-text-muted); }
   /* "Forget this site" (2026-09-01 manual-sites persistence fix) — a site
      added by URL that is not (or no longer) a confirmed scope. Deliberately
      quiet until hovered, same minimal-affordance idiom as the drawer close
      button, just inline and smaller. */
-  .sp-tree__unlink { flex: 0 0 auto; border: none; background: none; padding: 0 4px; font-size: 15px; line-height: 1; color: var(--ds-text-muted); cursor: pointer; }
+  .sp-tree__unlink { flex: 0 0 auto; border: none; background: none; padding: 0 4px; font-size: var(--fs-15, 15px); line-height: 1; color: var(--ds-text-muted); cursor: pointer; }
   .sp-tree__unlink:hover { color: var(--ds-accent-danger-ink); }
   .sp-search { margin-bottom: 14px; }
   .sp-search__row { display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; }
   .sp-search__q { flex: 1 1 240px; min-width: 200px; }
   .sp-search__mode { flex: 0 0 auto; min-width: 160px; }
-  .sp-search__selectall { display: flex; align-items: center; gap: 6px; padding: 9px 12px; font-size: 12.5px; font-weight: 600; border-bottom: 1px solid var(--ds-border-light); }
+  .sp-search__selectall { display: flex; align-items: center; gap: 6px; padding: 9px 12px; font-size: var(--fs-12-5, 12.5px); font-weight: var(--fw-600, 600); border-bottom: 1px solid var(--ds-border-light); }
   /* Permissions are a routine tenant fact, not a failure (TCRD-240 skip
      hardening) — deliberately quieter than `.ds-wizard-error`'s danger ink:
      one inaccessible site among several readable ones is not a stop sign. */
-  .sp-search__skipped { display: none; font-size: 12px; color: var(--ds-text-secondary); margin-top: 8px; }
+  .sp-search__skipped { display: none; font-size: var(--fs-12, 12px); color: var(--ds-text-secondary); margin-top: 8px; }
   .sp-badge {
-    flex: 0 0 auto; font-size: 11px; font-weight: 600; padding: 2px 8px;
+    flex: 0 0 auto; font-size: var(--fs-11, 11px); font-weight: var(--fw-600, 600); padding: 2px 8px;
     border-radius: var(--ds-radius-pill); background: var(--ds-accent-info-bg); color: var(--ds-accent-info-ink);
     white-space: nowrap;
   }
@@ -1180,12 +1180,12 @@
      Same warn tone as the "anonymization requested" badge — both are a
      wish/observation, not an earned or enforced state. */
   .sp-badge--unique-perms { background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-ink); }
-  .sp-note { margin: 10px 0 0; font-size: 11.5px; color: var(--ds-text-muted); line-height: 1.5; }
+  .sp-note { margin: 10px 0 0; font-size: var(--fs-11-5, 11.5px); color: var(--ds-text-muted); line-height: 1.5; }
   /* Informational aftermath of an untick (never an error): the collection
      stayed because it holds indexed files — tells the admin where the
      deliberate delete lives (the Library). */
   .sp-untick-notice {
-    margin: 10px 0 0; padding: 8px 12px; font-size: 12px; line-height: 1.5;
+    margin: 10px 0 0; padding: 8px 12px; font-size: var(--fs-12, 12px); line-height: 1.5;
     border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn);
     background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-ink);
   }
@@ -1203,13 +1203,13 @@
     overflow: hidden;
   }
   .sp-saved-scopes__title {
-    margin: 0; padding: 8px 12px; font-size: 11.5px; font-weight: 700;
-    text-transform: uppercase; letter-spacing: 0.02em; color: var(--ds-text-secondary);
+    margin: 0; padding: 8px 12px; font-size: var(--fs-11-5, 11.5px); font-weight: var(--fw-700, 700);
+    text-transform: var(--tt-label, uppercase); letter-spacing: var(--ls-label, 0.02em); color: var(--ds-text-secondary);
     background: var(--ds-surface-sunken); border-bottom: 1px solid var(--ds-border-light);
   }
   .sp-saved-scopes__row {
     display: flex; align-items: center; gap: 10px; padding: 9px 12px;
-    border-bottom: 1px solid var(--ds-border-light); font-size: 12.5px;
+    border-bottom: 1px solid var(--ds-border-light); font-size: var(--fs-12-5, 12.5px);
   }
   .sp-saved-scopes__row:last-child { border-bottom: none; }
   .sp-saved-scopes__path {
@@ -1223,7 +1223,7 @@
      operator to dismiss an expected, permanent state as a failure and
      buried the one working affordance below a red banner. */
   .sp-discovery-guidance {
-    margin: 0 0 10px; padding: 8px 12px; font-size: 12px; line-height: 1.5;
+    margin: 0 0 10px; padding: 8px 12px; font-size: var(--fs-12, 12px); line-height: 1.5;
     border: 1px solid var(--ds-accent-info-line); border-radius: var(--ds-radius-btn);
     background: var(--ds-accent-info-bg); color: var(--ds-accent-info-ink);
   }
@@ -1243,18 +1243,18 @@
      (`_spHighlightShareRow`) — brief, self-removing. */
   .sp-share-row--highlight { border-color: var(--ds-primary); box-shadow: 0 0 0 2px var(--ds-primary); }
   .sp-share-row__main { flex: 1 1 auto; min-width: 0; }
-  .sp-share-row__title { font-weight: 700; font-size: 13px; color: var(--ds-text-primary); }
+  .sp-share-row__title { font-weight: var(--fw-700, 700); font-size: var(--fs-13, 13px); color: var(--ds-text-primary); }
   .sp-share-row__badges { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
   .sp-share-row__groups { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
-  .sp-share-row__groups label { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--ds-text-secondary); }
+  .sp-share-row__groups label { display: inline-flex; align-items: center; gap: 5px; font-size: var(--fs-12, 12px); color: var(--ds-text-secondary); }
   /* TCRD-296 gap #80 — this scope's own "modified since" crawl filter,
      step-3 Share & finish. Same `field-hint` class the connection-level
      "Crawl filter (default)" panel on the source card uses for its own
      status/caveat lines, so the two controls read as one family. */
   .sp-share-row__minmod { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
-  .sp-share-row__minmod label { font-size: 12px; color: var(--ds-text-secondary); }
+  .sp-share-row__minmod label { font-size: var(--fs-12, 12px); color: var(--ds-text-secondary); }
   .sp-warn {
-    display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 600;
+    display: inline-flex; align-items: center; gap: 5px; font-size: var(--fs-11, 11px); font-weight: var(--fw-600, 600);
     padding: 2px 8px; border-radius: var(--ds-radius-pill);
     background: var(--ds-accent-danger-bg); color: var(--ds-accent-danger-ink);
   }
@@ -1282,12 +1282,12 @@
     .ext-dot--live { animation: none; }
   }
   .ext-lines { display: flex; flex-direction: column; gap: 3px; }
-  .ext-sub { font-size: 11.5px; color: var(--ds-text-muted); line-height: 1.45; }
+  .ext-sub { font-size: var(--fs-11-5, 11.5px); color: var(--ds-text-muted); line-height: 1.45; }
   .ext-warn { color: var(--ds-accent-warn-ink); }
   .ext-danger { color: var(--ds-accent-danger-ink); }
   .ext-stale {
     display: inline-block; margin-top: 2px; padding: 1px 8px;
-    border-radius: var(--ds-radius-pill); font-size: 11px; font-weight: 600;
+    border-radius: var(--ds-radius-pill); font-size: var(--fs-11, 11px); font-weight: var(--fw-600, 600);
     background: var(--ds-accent-danger-bg); color: var(--ds-accent-danger-ink);
   }
   .ext-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
@@ -1302,9 +1302,9 @@
   .ext-runs li {
     padding: 8px 10px; border: 1px solid var(--ds-border);
     border-radius: var(--ds-radius-btn); background: var(--ds-surface);
-    font-size: 12.5px; color: var(--ds-text-primary);
+    font-size: var(--fs-12-5, 12.5px); color: var(--ds-text-primary);
   }
-  .ext-run__head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12.5px; }
+  .ext-run__head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: var(--fs-12-5, 12.5px); }
   .ext-run__when { color: var(--ds-text-muted); }
   /* Shard roll-up (2026-09-03 auto-parallel-crawl design §4.7) — one line
      per shard, same list vocabulary `.ext-errors__list` already uses. */
@@ -1313,7 +1313,7 @@
     gap: 4px;
   }
   .ext-shards li {
-    font-size: 11px; color: var(--ds-text-muted); padding: 4px 8px;
+    font-size: var(--fs-11, 11px); color: var(--ds-text-muted); padding: 4px 8px;
     border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn);
     background: var(--ds-surface);
   }
@@ -1329,30 +1329,30 @@
     gap: 4px; max-height: 220px; overflow-y: auto;
   }
   .ext-errors__list li {
-    font-size: 11px; color: var(--ds-text-muted); padding: 4px 8px;
+    font-size: var(--fs-11, 11px); color: var(--ds-text-muted); padding: 4px 8px;
     border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn);
     background: var(--ds-surface);
   }
   .ext-errors__list code { color: var(--ds-text-primary); }
-  .ext-cfg { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  .ext-cfg { width: 100%; border-collapse: collapse; font-size: var(--fs-12-5, 12.5px); }
   .ext-cfg th, .ext-cfg td {
     text-align: left; padding: 6px 8px; vertical-align: top;
     border-bottom: 1px solid var(--ds-border);
   }
-  .ext-cfg th { font-weight: 600; color: var(--ds-text-secondary); white-space: nowrap; }
-  .ext-cfg td code { font-size: 11.5px; color: var(--ds-text-muted); }
-  .ext-cfg__note { display: block; margin-top: 3px; font-size: 11px; color: var(--ds-text-muted); line-height: 1.45; }
+  .ext-cfg th { font-weight: var(--fw-600, 600); color: var(--ds-text-secondary); white-space: nowrap; }
+  .ext-cfg td code { font-size: var(--fs-11-5, 11.5px); color: var(--ds-text-muted); }
+  .ext-cfg__note { display: block; margin-top: 3px; font-size: var(--fs-11, 11px); color: var(--ds-text-muted); line-height: 1.45; }
   /* Completeness drawer (TCRD-296 B.9) — reuses `.ext-cfg`'s table chrome;
      `.ext-num` right-aligns the count columns (admin_extraction.html's page
      table defines the same class for its own — separate — table). */
   .ext-num { text-align: right; font-variant-numeric: tabular-nums; }
-  .ext-completeness__total td { font-weight: 600; border-top: 2px solid var(--ds-border); }
+  .ext-completeness__total td { font-weight: var(--fw-600, 600); border-top: 2px solid var(--ds-border); }
   .anonprev { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--ds-border-light); }
   .anonprev__head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
-  .anonprev__title { font-size: 12.5px; font-weight: 600; color: var(--ds-text-primary); }
+  .anonprev__title { font-size: var(--fs-12-5, 12.5px); font-weight: var(--fw-600, 600); color: var(--ds-text-primary); }
   .anonprev__ta {
     width: 100%; min-height: 92px; resize: vertical; box-sizing: border-box;
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; line-height: 1.5;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: var(--fs-12, 12px); line-height: 1.5;
     padding: 8px; border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn);
     background: var(--ds-surface); color: var(--ds-text-primary);
   }
@@ -1360,24 +1360,24 @@
   .anonprev__row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 8px; }
   .anonprev__opt {
     display: inline-flex; align-items: center; gap: 5px;
-    font-size: 11.5px; color: var(--ds-text-secondary);
+    font-size: var(--fs-11-5, 11.5px); color: var(--ds-text-secondary);
   }
   .anonprev__cost { color: var(--ds-accent-warn-ink); }
   .anonprev__out {
     margin-top: 10px; padding: 8px; white-space: pre-wrap; word-break: break-word;
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; line-height: 1.5;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: var(--fs-12, 12px); line-height: 1.5;
     background: var(--ds-surface-sunken); border: 1px solid var(--ds-border-light);
     border-radius: var(--ds-radius-btn); color: var(--ds-text-primary);
     max-height: 320px; overflow: auto;
   }
   .anonprev__counts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
   .anonprev__chip {
-    font-size: 11px; padding: 2px 8px; border-radius: var(--ds-radius-pill);
+    font-size: var(--fs-11, 11px); padding: 2px 8px; border-radius: var(--ds-radius-pill);
     background: var(--ds-accent-info-bg); color: var(--ds-accent-info-ink);
     border: 1px solid var(--ds-accent-info-line);
   }
   .anonprev__err {
-    margin-top: 10px; padding: 8px; font-size: 12px; border-radius: var(--ds-radius-btn);
+    margin-top: 10px; padding: 8px; font-size: var(--fs-12, 12px); border-radius: var(--ds-radius-btn);
     background: var(--ds-accent-danger-bg); color: var(--ds-accent-danger-ink);
     border: 1px solid var(--ds-accent-danger-line); white-space: pre-wrap;
   }

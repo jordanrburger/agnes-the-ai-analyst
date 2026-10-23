@@ -141,6 +141,8 @@ async def create_token(
     if not bool(user.get("active", True)):
         _audit(user["id"], "login_failed", result="deactivated")
         raise HTTPException(status_code=401, detail="Account deactivated")
+    if user.get("must_change_password"):
+        raise HTTPException(status_code=403, detail="password_change_required")
 
     role_label = "admin" if is_user_admin(user["id"], conn) else "user"
     token = create_access_token(

@@ -7,6 +7,7 @@ export const PROPOSAL_NOT_OPEN = 'proposal_not_open'
 export const PROPOSAL_NOT_REEVALUABLE = 'proposal_not_reevaluable'
 export const PROPOSAL_EVALUATING = 'proposal_evaluating'
 export const STATEMENT_CHANGED = 'statement_changed'
+export const TARGET_NOT_ACTIVE = 'target_not_active'
 
 const MAX_IN_FLIGHT = 3
 

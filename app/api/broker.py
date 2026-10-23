@@ -47,7 +47,7 @@ from app.api.broker_agent_policy import (
     check_model,
     check_model_value,
     check_run_budget,
-    mark_run_budget_refused,
+    mark_budget_refused,
     parse_usage,
     parse_usage_from_edges,
     run_budget_state,
@@ -78,6 +78,7 @@ from src.observability.llm_record import LlmCallRecord, build_record
 from src.observability.otlp_scrub import OtlpBatchUndecodable, empty_export_response, scrub_logs, scrub_traces
 from src.agent_action_policy import is_action_mode_session
 from src.agent_scope_intersection import agent_is_passthrough
+from src.audit_context import broker_replay
 from src.audit_helpers import log_safe
 from src.repositories import (
     access_token_repo,
@@ -695,6 +696,34 @@ def _mint_identity_jwt(session_id: str, *, admin_gate_closed: bool = True) -> st
     return create_access_token(user_id=user["id"], email=user["email"], extra_claims=extra_claims)
 
 
+class _BrokerReplayApp:
+    def __init__(self, app: Any, session_id: str) -> None:
+        self.app = app
+        self.session_id = session_id
+
+    async def __call__(self, scope, receive, send) -> None:
+        with broker_replay(self.session_id):
+            await self.app(scope, receive, send)
+
+
+def _replay_actor_user_id(session_id: str | None, session: Any = None) -> str | None:
+    try:
+        if session is None and session_id:
+            session = chat_session_repo().get_session(session_id)
+        if session is None:
+            return None
+        if getattr(session, "channel_thread_id", None):
+            from app.chat import channel_turns
+
+            actor = channel_turns.running_turn_actor(session.id)
+            return str(actor["id"]) if actor else None
+        user = users_repo().get_by_email(session.user_email)
+        return str(user["id"]) if user else None
+    except Exception:
+        logger.warning("broker audit actor lookup failed for session %s", session_id, exc_info=True)
+        return None
+
+
 async def _replay(request: Request, row: Dict[str, Any], body: Dict[str, Any]) -> httpx.Response:
     """Replay a ``{method, path, body}`` request in-process under a freshly
     minted session JWT for the ticket's resolved identity.
@@ -714,15 +743,13 @@ async def _replay(request: Request, row: Dict[str, Any], body: Dict[str, Any]) -
     try:
         target = _normalize_broker_path(body.get("path"))
     except HTTPException:
-        try:
-            audit_repo().log(
-                action="broker_path_rejected",
-                params={"raw_path": str(body.get("path"))[:200], "session_id": row.get("session_id")},
-                result="denied",
-                client_kind="broker",
-            )
-        except Exception:
-            pass
+        log_safe(
+            user_id=await asyncio.to_thread(_replay_actor_user_id, row.get("session_id")),
+            action="broker_path_rejected",
+            params={"raw_path": str(body.get("path"))[:200], "session_id": row.get("session_id")},
+            result="denied",
+            client_kind="broker",
+        )
         raise
 
     # The gate decides on the SAME canonical path the dispatch will use
@@ -734,6 +761,7 @@ async def _replay(request: Request, row: Dict[str, Any], body: Dict[str, Any]) -
         row.get("scope") == "mcp" and method in ("GET", "POST") and _ACTION_MODE_PATH.match(match_path)
     ):
         log_safe(
+            user_id=await asyncio.to_thread(_replay_actor_user_id, row.get("session_id"), session_row),
             action="broker_action_mode_path_rejected",
             params={"path": match_path, "method": method, "session_id": row.get("session_id")},
             result="denied",
@@ -756,6 +784,7 @@ async def _replay(request: Request, row: Dict[str, Any], body: Dict[str, Any]) -
     # review on this PR).
     if _route_requires_session_token(request.app, method, match_path):
         log_safe(
+            user_id=await asyncio.to_thread(_replay_actor_user_id, row.get("session_id"), session_row),
             action="broker_session_route_rejected",
             params={"path": match_path, "method": method, "session_id": row.get("session_id")},
             result="denied",
@@ -766,38 +795,38 @@ async def _replay(request: Request, row: Dict[str, Any], body: Dict[str, Any]) -
     is_admin_route = match_path.startswith(_ADMIN_PATH_PREFIX) or _route_requires_admin(request.app, method, match_path)
     admin_read_allowed = method in _ADMIN_READ_METHODS and row.get("scope") == "main" and _broker_admin_reads_enabled()
     if is_admin_route and not admin_read_allowed:
-        try:
-            audit_repo().log(
-                action="broker_admin_route_rejected",
-                params={"path": match_path, "method": method, "session_id": row.get("session_id")},
-                result="denied",
-                client_kind="broker",
-            )
-        except Exception:
-            pass
+        log_safe(
+            user_id=await asyncio.to_thread(_replay_actor_user_id, row.get("session_id"), session_row),
+            action="broker_admin_route_rejected",
+            params={"path": match_path, "method": method, "session_id": row.get("session_id")},
+            result="denied",
+            client_kind="broker",
+        )
         raise HTTPException(status_code=403, detail="admin_mutations_require_interactive_auth")
-    if is_admin_route:
-        # Allowed read — keep the same audit trail the deny path has, so an
-        # operator can see exactly which admin surfaces a sandbox session read.
-        try:
-            audit_repo().log(
-                action="broker_admin_read_replayed",
-                params={"path": match_path, "method": method, "session_id": row.get("session_id")},
-                result="success",
-                client_kind="broker",
-            )
-        except Exception:
-            pass
 
     jwt_token = _mint_identity_jwt(row["session_id"], admin_gate_closed=not is_admin_route)
-    transport = httpx.ASGITransport(app=request.app)
+    transport = httpx.ASGITransport(app=_BrokerReplayApp(request.app, row["session_id"]))
     async with httpx.AsyncClient(transport=transport, base_url="http://broker-replay") as client:
-        return await client.request(
+        resp = await client.request(
             method,
             target,
             headers={"Authorization": f"Bearer {jwt_token}"},
             json=body.get("body"),
         )
+    if is_admin_route:
+        log_safe(
+            user_id=await asyncio.to_thread(_replay_actor_user_id, row.get("session_id"), session_row),
+            action="broker_admin_read_replayed",
+            params={
+                "path": match_path,
+                "method": method,
+                "session_id": row.get("session_id"),
+                "status": resp.status_code,
+            },
+            result="success" if resp.status_code < 400 else "denied",
+            client_kind="broker",
+        )
+    return resp
 
 
 def _to_response(resp: httpx.Response, extra_headers: Optional[Dict[str, str]] = None) -> Response:
@@ -1557,6 +1586,8 @@ async def otlp_proxy(signal: str, request: Request, row: Dict[str, Any] = Depend
     # `chat` allowlist entry as the broker's own completion spans, never a
     # different one.
     mode = _content_policy.content_export_mode(workload="chat")
+    if mode != "off" and _otel.session_content_withheld(row.get("session_id")):
+        mode = "off"
     encoding: Optional[str] = request.headers.get("content-encoding")
     try:
         if signal == "traces" and mode != "full":
@@ -1789,7 +1820,12 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
                 # NO Retry-After header — SDKs must not auto-retry a budget
                 # exhaustion (spec §3); `budget_headers` carries only the
                 # x-agnes-budget-* pair, never Retry-After.
-                raise HTTPException(status_code=429, detail={"code": budget_err}, headers=budget_headers or None)
+                await asyncio.to_thread(mark_budget_refused, row.get("session_id"), budget_err)
+                raise HTTPException(
+                    status_code=429,
+                    detail={"code": budget_err},
+                    headers={**budget_headers, "x-should-retry": "false"},
+                )
         # Per-RUN spend cap (agent execution profile, §E of the 2026-09-23
         # autonomous-coding-agents design): the priced `llm_calls` spend of
         # THIS chat session against the agent's `run_budget_usd`. Refused
@@ -1801,7 +1837,7 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
         run_err = check_run_budget(run_state)
         if run_err:
             budget_limit, spent = run_state  # type: ignore[misc]
-            await asyncio.to_thread(mark_run_budget_refused, row.get("session_id"))
+            await asyncio.to_thread(mark_budget_refused, row.get("session_id"), run_err)
             raise HTTPException(
                 status_code=429,
                 detail={"code": run_err},
@@ -2139,6 +2175,7 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
                     otel_span,
                     error=exc,
                     workload=completion_context.workload if completion_context is not None else None,
+                    session_id=completion_context.session_id if completion_context is not None else None,
                 )
             raise HTTPException(
                 status_code=503,
@@ -2169,6 +2206,7 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
                     otel_span,
                     error=_exc,
                     workload=completion_context.workload if completion_context is not None else None,
+                    session_id=completion_context.session_id if completion_context is not None else None,
                 )
             raise
         retried_resp: httpx.Response | None = None
@@ -2225,6 +2263,7 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
                     otel_span,
                     error=_exc,
                     workload=completion_context.workload if completion_context is not None else None,
+                    session_id=completion_context.session_id if completion_context is not None else None,
                 )
             raise
     # The response head is the first upstream byte of a buffered reply, and
@@ -2424,6 +2463,7 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
                         summary=summary,
                         cost_usd=record.cost_usd if record is not None else None,
                         workload=completion_context.workload if completion_context is not None else None,
+                        session_id=completion_context.session_id if completion_context is not None else None,
                     )
 
         return StreamingResponse(
@@ -2518,6 +2558,7 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
             summary=summary,
             cost_usd=record.cost_usd if record is not None else None,
             workload=completion_context.workload if completion_context is not None else None,
+            session_id=completion_context.session_id if completion_context is not None else None,
             upstream_error_type=refusal,
         )
 

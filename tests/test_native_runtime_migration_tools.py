@@ -336,15 +336,34 @@ def test_stopped_capture_refreshes_expired_evidence_without_changing_release_or_
     fresh = {
         "instance": "example",
         "collected_at": now.isoformat(),
-        "window_start": (now - timedelta(days=30)).isoformat(),
+        "window_start": (now - timedelta(minutes=10)).isoformat(),
         "window_end": now.isoformat(),
         "measurement": "sandbox_allocations",
+        "runtime": "docker",
+        "application_image": config["application_image"],
+        "sandbox_tag": config["sandbox_tag"],
         "includes_paused": True,
         "coverage_complete": True,
         "source_evidence": "fresh-lifecycle-evidence",
         "peak_allocated_sandboxes": 2,
         "host_inventory": inventory,
+        "allocation_intervals": [
+            {
+                "sandbox_id": name,
+                "state": status,
+                "started_at": (now - timedelta(minutes=start)).isoformat(),
+                "ended_at": (now - timedelta(minutes=end)).isoformat(),
+            }
+            for name, status, start, end in (
+                ("a", "running", 10, 5),
+                ("a", "paused", 5, 0),
+                ("b", "running", 10, 0),
+            )
+        ],
     }
+    report["allocation_evidence_sha256"] = digest(
+        {key: value for key, value in fresh.items() if key not in {"host_inventory", "collected_at"}}
+    )
     stale_at = now - timedelta(days=2)
     stale = {
         **fresh,
@@ -451,6 +470,10 @@ def test_release_descriptor_is_portable_and_requires_bundled_pinned_release():
     assert result["instance"] == resources["instance"]
     assert result["boot_hold_units"] == resources["boot_hold_units"]
     assert result["sandbox_count"] == 7
+    background = configuration(release, "native-runtime-123-1", "native", background=True, **resources)
+    assert background["workspace_migration"] == "background"
+    with pytest.raises(ValueError):
+        configuration(release, "native-runtime-123-1", "kai", background=True, **resources)
     for changed in ({"base_application_image": image}, {"application_image": "registry.example.com/agnes:latest"}):
         with pytest.raises(ValueError):
             configuration({**release, **changed}, "native-runtime-123-1", "native", **resources)
@@ -462,3 +485,176 @@ def test_release_descriptor_is_portable_and_requires_bundled_pinned_release():
     ):
         with pytest.raises(ValueError):
             configuration(release, "native-runtime-123-1", "native", **{**resources, **changed})
+
+
+def test_background_cutover_preserves_pending_inventory_without_claiming_complete_import():
+    import copy
+
+    from maintenance import validate_workspace_cutover
+    from rehearsal_gate import digest
+
+    inventory = [{"chat_id": "old-chat", "engine_chat_id": "old-engine", "history_sha256": "b" * 64}]
+    config = {"mode": "native", "workspace_migration": "background"}
+    state = {
+        "configuration_sha256": "a" * 64,
+        "original_provider": "kai-agent",
+        "runtime_settings_verified": True,
+        "background_migration": {
+            "configuration_sha256": "a" * 64,
+            "inventory": inventory,
+            "inventory_sha256": digest(inventory),
+        },
+    }
+    assert validate_workspace_cutover(state, config) == {
+        "migration_verified": False,
+        "background_migration_ready": True,
+        "pending_conversations": 1,
+    }
+    for changed in (
+        {"background_migration": None},
+        {"original_provider": "docker"},
+        {"runtime_settings_verified": False},
+        {"configuration_sha256": "c" * 64},
+    ):
+        with pytest.raises(ValueError):
+            validate_workspace_cutover(state | changed, config)
+    changed = copy.deepcopy(state)
+    changed["background_migration"]["inventory"][0]["history_sha256"] = "c" * 64
+    with pytest.raises(ValueError):
+        validate_workspace_cutover(changed, config)
+    with pytest.raises(ValueError):
+        validate_workspace_cutover(state, {"mode": "native"})
+    with pytest.raises(ValueError):
+        validate_workspace_cutover(state, config | {"workspace_migration": "unknown"})
+    assert validate_workspace_cutover(state | {"migration": {"verified_complete": True}}, {"mode": "native"}) == {
+        "migration_verified": True,
+        "background_migration_ready": False,
+    }
+
+
+def test_unavailable_source_requires_scoped_acceptance_and_retains_local_archive(tmp_path):
+    import copy
+
+    workspace = tmp_path / "retained"
+    workspace.mkdir()
+    (workspace / ".analysis.csv").write_bytes(b"retained-data")
+    exports = tmp_path / "exports"
+    exports.mkdir()
+    candidate = {"chat_id": "chat-1", "engine_chat_id": "engine-3", "history_sha256": "history-2"}
+    directory = exports / "chat-1"
+    archive_manifest = export_workspace(workspace, directory, source_quiesced=True)
+    receipt = {
+        **candidate,
+        "source_kind": "retained_local",
+        "source_quiesced": True,
+        "recovery_reference": "retained-local-backup",
+    }
+    atomic_json(directory / "source.json", receipt)
+    approval = {
+        **candidate,
+        "instance": "example-instance",
+        "capture_id": "capture-2",
+        "accepted": True,
+        "accepted_by": "operator@example.com",
+        "acceptance_reference": "operator-decision-12",
+        "evidence_reference": "source-unavailable-12",
+        "reason": "source_not_found",
+    }
+    with pytest.raises(ValueError):
+        assemble([candidate], exports, "capture-2", "example-instance")
+    sealed = assemble([candidate], exports, "capture-2", "example-instance", unavailable_sources=[approval])
+    assert sealed["format"] == 2
+    assert sealed["sessions"][0]["unavailable_source"] == approval
+    with pytest.raises(ValueError):
+        validate_exports([candidate], sealed | {"format": 1}, exports, "example-instance", "capture-2")
+    assert validate_exports([candidate], sealed, exports, "example-instance", "capture-2") == {
+        "chat-1": directory / "workspace.tar"
+    }
+    verify_archive(directory / "workspace.tar", archive_manifest["entries"])
+    import tarfile
+
+    with tarfile.open(directory / "workspace.tar") as archive:
+        assert archive.extractfile(".analysis.csv").read() == b"retained-data"
+    for change in (
+        {"accepted": False},
+        {"capture_id": "capture-3"},
+        {"instance": "another-instance"},
+        {"engine_chat_id": "engine-4"},
+        {"history_sha256": "changed"},
+        {"chat_id": "another-chat"},
+        {"acceptance_reference": ""},
+        {"evidence_reference": ""},
+        {"reason": "timeout"},
+    ):
+        with pytest.raises(ValueError):
+            assemble([candidate], exports, "capture-2", "example-instance", unavailable_sources=[approval | change])
+        tampered = copy.deepcopy(sealed)
+        tampered["sessions"][0]["unavailable_source"].update(change)
+        with pytest.raises(ValueError):
+            validate_exports([candidate], tampered, exports, "example-instance", "capture-2")
+    with pytest.raises(ValueError):
+        assemble([candidate], exports, "capture-2", "example-instance", unavailable_sources=[approval, approval])
+    atomic_json(directory / "source.json", receipt | {"source_kind": "sandbox"})
+    with pytest.raises(ValueError):
+        validate_exports([candidate], sealed, exports, "example-instance", "capture-2")
+    atomic_json(directory / "source.json", receipt)
+    (directory / "workspace.tar").unlink()
+    with pytest.raises(ValueError):
+        validate_exports([candidate], sealed, exports, "example-instance", "capture-2")
+
+
+def test_backup_waits_for_final_database_and_keeps_restore_errors_private(tmp_path, monkeypatch):
+    import json
+    import os
+    import subprocess
+    from types import SimpleNamespace
+
+    import maintenance
+
+    monkeypatch.setattr(maintenance, "RUNTIME_UID", os.getuid())
+    monkeypatch.setattr(maintenance, "RUNTIME_GID", os.getgid())
+    final_server = False
+    restore_error = ""
+
+    def docker_command(args, **kwargs):
+        nonlocal final_server
+        output = ""
+        status = 0
+        if args[1] == "info":
+            output = json.dumps({"MemTotal": 4096, "NCPU": 4})
+        elif "pg_dump" in args:
+            kwargs["stdout"].write(b"database-dump")
+        elif "pg_isready" in args:
+            final_server = "127.0.0.1" in args
+        elif "pg_restore" in args:
+            status = int(not final_server or bool(restore_error))
+            if status and kwargs["stderr"] != subprocess.DEVNULL:
+                kwargs["stderr"].write((restore_error or "temporary server stopped").encode())
+        elif "psql" in args:
+            output = "1\n"
+        return SimpleNamespace(returncode=status, stdout=output)
+
+    monkeypatch.setattr(subprocess, "run", docker_command)
+    row = {
+        "Id": "source",
+        "Image": "postgres:16-alpine",
+        "Config": {
+            "Env": ["POSTGRES_USER=agnes", "POSTGRES_DB=agnes"],
+            "Labels": {"com.docker.compose.service": "postgres"},
+        },
+    }
+    config = {
+        "state_root": str(tmp_path),
+        "maintenance_memory_bytes": 1024,
+        "maintenance_cpus": 1,
+        "reserve_memory_bytes": 1024,
+        "reserve_cpus": 1,
+    }
+    assert maintenance.backup_database(row, tmp_path, config, {})["restore_verified"] is True
+    restore_error = "private restore diagnostic"
+    with pytest.raises(ValueError, match="Database restore verification failed") as error:
+        maintenance.backup_database(row, tmp_path, config, {})
+    assert restore_error not in str(error.value)
+    diagnostic = tmp_path / "postgres.restore.log"
+    assert diagnostic.read_text() == restore_error
+    assert diagnostic.stat().st_mode & 0o777 == 0o600

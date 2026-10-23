@@ -31,6 +31,7 @@ from datetime import datetime
 from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
 
 from app.auth.access import require_admin
@@ -210,6 +211,8 @@ _SAFE_REPLAY = {
     "semantic-layer": _replay_semantic_model,
 }
 
+_THREADPOOL_REPLAY_DOMAINS = frozenset({"semantic-layer"})
+
 # Generic per-domain side effect run from `_resolve()` after ANY successful
 # state write (approve or reject alike) — unlike `_SAFE_REPLAY`, which only
 # ever runs on approve. Currently only `_resolve()` itself calls this (i.e.
@@ -345,7 +348,11 @@ async def approve_suggestion(
     replay = _SAFE_REPLAY.get(sug["domain"])
     if replay is not None:
         try:
-            created_resource_id = replay(sug.get("payload") or {}, admin["email"], sug.get("created_by"))
+            replay_args = (sug.get("payload") or {}, admin["email"], sug.get("created_by"))
+            if sug["domain"] in _THREADPOOL_REPLAY_DOMAINS:
+                created_resource_id = await run_in_threadpool(replay, *replay_args)
+            else:
+                created_resource_id = replay(*replay_args)
         except KeyError as exc:
             repo.reopen(sid)
             raise HTTPException(status_code=400, detail={"kind": "invalid_payload", "hint": str(exc)})

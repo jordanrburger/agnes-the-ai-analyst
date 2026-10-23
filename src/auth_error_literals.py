@@ -48,6 +48,7 @@ AUTH_DETAIL_BY_REASON: dict[str, str] = {
     "agent_paused": "Agent paused",
     "task_yielded": "This run has finished its task",
     "pat_parent_revoked": "Token revoked",
+    "pat_parent_expired": "Token expired",
     "session_revoked": "Session revoked — please sign in again",
     "channel_capability_not_allowed": "channel_capability_not_allowed",
     "channel_turn_not_running": "channel_turn_not_running",
@@ -74,6 +75,7 @@ REAUTH_FIXES_IT_REASONS: frozenset[str] = frozenset(
         "invalid_token",
         "no_token",
         "pat_parent_revoked",
+        "pat_parent_expired",
         "session_revoked",
     }
 )

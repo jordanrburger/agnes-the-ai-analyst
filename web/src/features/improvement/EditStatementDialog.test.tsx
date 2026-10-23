@@ -19,6 +19,8 @@ const proposal = (): ProposalSummary => ({
   conflict_item_ids: [],
   support_distinct_users: 2,
   evidence_count: 3,
+  evidence_people: 2,
+  evidence_conversations: 3,
   signal_kinds: {},
   shared_with: { kind: 'everyone', groups: [], unshared_domains: [], narrowed_by: [] },
   directive_findings: [],
@@ -29,6 +31,7 @@ const proposal = (): ProposalSummary => ({
   created_at: '2026-10-10T09:00:00Z',
   promoted_from_source_gap: false,
   can_decide: true,
+  can_merge: false,
 })
 
 const subject = (props: Partial<Parameters<typeof EditStatementDialog>[0]> = {}) => {

@@ -321,6 +321,26 @@ class TurnStateFrame(_Stamped):
     late: bool | None = None
 
 
+class StandingInstructionChange(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    status: str
+    action: str
+    agent_id: str | None = None
+    message_id: str | None = None
+    turn_id: str | None = None
+    instruction_id: str | None = None
+    revision_id: str | None = None
+    text: str | None = None
+
+
+class StandingInstructionFrame(_TurnStamped):
+    """A chat command changed the reader's standing instructions."""
+
+    type: Literal["standing_instruction"]
+    changes: list[StandingInstructionChange]
+
+
 ServerFrame = Annotated[
     ReadyFrame
     | RunnerReadyFrame
@@ -347,7 +367,8 @@ ServerFrame = Annotated[
     | QuestionRequestFrame
     | QuestionResolvedFrame
     | QuestionAnswerRefusedFrame
-    | TurnStateFrame,
+    | TurnStateFrame
+    | StandingInstructionFrame,
     Field(discriminator="type"),
 ]
 

@@ -5,6 +5,7 @@ import os
 import shutil
 import stat
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -311,32 +312,38 @@ def host_of(server_url: str) -> str:
     return f"{host}:{parts.port}" if host and parts.port else host
 
 
-def cli_access_body(host: str) -> tuple[str, str, str]:
-    roots = ", ".join(json.dumps(r) for r in WRITABLE_ROOTS)
-    sandbox = f"writable_roots = [{roots}]\nnetwork_access = true\n"
-    proxy = "enabled = true\ndomains = { " + json.dumps(host) + ' = "allow" }\n'
-    return sandbox, proxy, host
+def _network_on_this_platform() -> bool:
+    return sys.platform != "win32"
 
 
 def write_cli_access(config_path: Path, host: str) -> None:
     if not host:
         raise ValueError("cannot grant CLI access without a server host")
-    _toml.set_value(config_path, PROXY_TABLE, "enabled", True)
-    _toml.merge_inline_map(config_path, PROXY_TABLE, "domains", {host: "allow"})
+    network = _network_on_this_platform()
+    if network:
+        _toml.set_value(config_path, PROXY_TABLE, "enabled", True)
+        _toml.merge_inline_map(config_path, PROXY_TABLE, "domains", {host: "allow"})
     _toml.append_list_values(config_path, SANDBOX_TABLE, "writable_roots", WRITABLE_ROOTS)
-    _toml.set_value(config_path, SANDBOX_TABLE, "network_access", True)
+    if network:
+        _toml.set_value(config_path, SANDBOX_TABLE, "network_access", True)
+
+
+def _added(before: dict, after: dict, key: str, value: object) -> bool:
+    return before.get(key) != value and after.get(key) == value
 
 
 def grant_cli_access(config_path: Path, host: str) -> dict:
     sandbox = _toml.table(config_path, SANDBOX_TABLE) or {}
     proxy = _toml.table(config_path, PROXY_TABLE) or {}
     write_cli_access(config_path, host)
+    sandbox_now = _toml.table(config_path, SANDBOX_TABLE) or {}
+    proxy_now = _toml.table(config_path, PROXY_TABLE) or {}
     return {
         "host": host,
         "roots": [r for r in WRITABLE_ROOTS if r not in (sandbox.get("writable_roots") or [])],
-        "network_access": sandbox.get("network_access") is not True,
-        "proxy_enabled": proxy.get("enabled") is not True,
-        "domain": (proxy.get("domains") or {}).get(host) != "allow",
+        "network_access": _added(sandbox, sandbox_now, "network_access", True),
+        "proxy_enabled": _added(proxy, proxy_now, "enabled", True),
+        "domain": _added(proxy.get("domains") or {}, proxy_now.get("domains") or {}, host, "allow"),
     }
 
 
@@ -355,6 +362,27 @@ def revoke_cli_access(config_path: Path, grant: dict) -> None:
         _toml.remove_key(config_path, SANDBOX_TABLE, "network_access")
 
 
+def _reusable(previous: dict, host: str) -> bool:
+    stale_network = not _network_on_this_platform() and any(
+        previous.get(k) for k in ("network_access", "proxy_enabled", "domain")
+    )
+    return previous.get("host") == host and not stale_network
+
+
+def _regrant(
+    config_path: Path, host: str, previous: dict | None, store: Callable[[dict | None], None]
+) -> ArtifactState:
+    if previous is not None:
+        if _reusable(previous, host):
+            state = cli_access_state(config_path, host)
+            if state.state != "missing":
+                return state
+        revoke_cli_access(config_path, previous)
+        store(None)
+    store(grant_cli_access(config_path, host))
+    return cli_access_state(config_path, host)
+
+
 def cli_access_state(config_path: Path, host: str) -> ArtifactState:
     try:
         sandbox = _toml.table(config_path, SANDBOX_TABLE) or {}
@@ -362,6 +390,29 @@ def cli_access_state(config_path: Path, host: str) -> ArtifactState:
     except _toml.TomlEditError as exc:
         return ArtifactState("codex", "cli_access", "unknown", f"cannot parse {config_path}: {exc}")
     roots_ok = all(r in (sandbox.get("writable_roots") or []) for r in WRITABLE_ROOTS)
+    if roots_ok and host and not _network_on_this_platform():
+        if proxy.get("enabled") is True:
+            return ArtifactState(
+                "codex",
+                "cli_access",
+                "drifted",
+                f"[{PROXY_TABLE}] is enabled in {config_path}: on Windows Codex can refuse every sandboxed command",
+                f"remove `enabled` from [{PROXY_TABLE}] in {config_path}",
+            )
+        if sandbox.get("network_access") is True:
+            return ArtifactState(
+                "codex",
+                "cli_access",
+                "ok",
+                f"network_access is on in {config_path}, set outside Agnes: Codex commands have open network",
+            )
+        return ArtifactState(
+            "codex",
+            "cli_access",
+            "degraded",
+            f"writable roots only in {config_path}: on Windows an `agnes` call from inside Codex needs your approval",
+            "approve the `agnes` call when Codex asks",
+        )
     proxy_ok = proxy.get("enabled") is True and (proxy.get("domains") or {}).get(host) == "allow"
     if roots_ok and proxy_ok and sandbox.get("network_access") is True:
         return ArtifactState("codex", "cli_access", "ok", f"{host} allowed in {config_path}")
@@ -408,18 +459,10 @@ def converge_cli_access(workspace: Path, server_url: str) -> ArtifactState:
     host = host_of(server_url)
     if not host:
         return ArtifactState("codex", "cli_access", "unknown", f"no host in server URL {server_url!r}")
-    previous = _workspace_grant(workspace)
     try:
-        if previous is not None and previous.get("host") == host and cli_access_state(config_path, host).state == "ok":
-            return ArtifactState("codex", "cli_access", "ok", f"{host} allowed in {config_path}")
-        if previous is not None:
-            revoke_cli_access(config_path, previous)
-            _store_workspace_grant(workspace, None)
-        grant = grant_cli_access(config_path, host)
+        return _regrant(config_path, host, _workspace_grant(workspace), lambda g: _store_workspace_grant(workspace, g))
     except _toml.TomlEditError as exc:
         return ArtifactState("codex", "cli_access", "unknown", f"cannot parse {config_path}: {exc} — left untouched")
-    _store_workspace_grant(workspace, grant)
-    return ArtifactState("codex", "cli_access", "ok", f"{host} allowed in {config_path}")
 
 
 MARKER_RECORD = "agnes-root-marker.json"
@@ -716,20 +759,10 @@ def global_cli_access(user_config: Path) -> ArtifactState:
     host = host_of(get_server_url())
     if not host:
         return ArtifactState("codex", "cli_access", "unknown", "no host in the configured server URL")
-    previous = _stored_grant()
     try:
-        if previous is not None and previous.get("host") == host:
-            state = cli_access_state(user_config, host)
-            if state.state == "ok":
-                return state
-        if previous is not None:
-            revoke_cli_access(user_config, previous)
-            save_config({GRANT_KEY: None})
-        grant = grant_cli_access(user_config, host)
+        return _regrant(user_config, host, _stored_grant(), lambda g: save_config({GRANT_KEY: g}))
     except _toml.TomlEditError as exc:
         return ArtifactState("codex", "cli_access", "unknown", f"cannot parse {user_config}: {exc} — left untouched")
-    save_config({GRANT_KEY: grant})
-    return ArtifactState("codex", "cli_access", "ok", f"{host} allowed in {user_config}")
 
 
 def remove_global_cli_access(user_config: Path) -> ArtifactState | None:

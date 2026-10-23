@@ -52,6 +52,7 @@ from app.services.semantic_object_detail import (
     build_semantic_object_detail,
 )
 from src.audit_helpers import client_kind_from_user
+from src.db_pg import SemanticModelApplyLeaseBusy, SemanticModelApplyLeaseUnavailable, semantic_model_apply_lease
 from src.repositories import (
     RequiresPostgresBackend,
     audit_repo,
@@ -503,6 +504,12 @@ def _check_apply(document: str, expected_content_hash: str | None = None):
       guard against here.
     - ``stale_document`` — ``expected_content_hash`` no longer matches.
     """
+    slug, result = _validated_slug(document)
+    _check_write_guards(slug, expected_content_hash)
+    return slug, result
+
+
+def _validated_slug(document: str):
     result = validate_document(document)
     if not result.ok:
         raise SemanticApplyError("invalid_document", "; ".join(str(e) for e in result.errors))
@@ -510,7 +517,10 @@ def _check_apply(document: str, expected_content_hash: str | None = None):
     slug = models[0].get("name") if models else None
     if not slug:
         raise SemanticApplyError("invalid_document", "Document declares no semantic_model entry with a name")
+    return slug, result
 
+
+def _check_write_guards(slug: str, expected_content_hash: str | None) -> None:
     existing = semantic_model_repo().get_by_slug(slug)
     if existing is not None and _is_source_owned(existing):
         raise SemanticApplyError(
@@ -526,7 +536,6 @@ def _check_apply(document: str, expected_content_hash: str | None = None):
                 "stale_document",
                 f"model '{slug}' changed since it was read — re-read it and re-apply",
             )
-    return slug, result
 
 
 def apply_manual_model(
@@ -548,7 +557,24 @@ def apply_manual_model(
     or already-``manual`` model is unaffected: same ``upsert`` path as
     before, under ``source='manual'``.
     """
-    slug, result = _check_apply(document, expected_content_hash)
+    slug, result = _validated_slug(document)
+    try:
+        with semantic_model_apply_lease(slug):
+            return _apply_manual_model_locked(slug, result, document, description, expected_content_hash)
+    except SemanticModelApplyLeaseBusy as exc:
+        raise SemanticApplyError("apply_in_progress", str(exc)) from None
+    except SemanticModelApplyLeaseUnavailable as exc:
+        raise SemanticApplyError("apply_unavailable", str(exc)) from None
+
+
+def _apply_manual_model_locked(
+    slug: str,
+    result,
+    document: str,
+    description: str | None,
+    expected_content_hash: str | None,
+) -> dict:
+    _check_write_guards(slug, expected_content_hash)
     content_hash = hashlib.sha256(document.encode()).hexdigest()
     existing = semantic_model_repo().get_by_slug(slug)
     if existing is not None and existing.get("sync_mode") == "detached":
@@ -588,6 +614,8 @@ def apply_manual_model(
 def _apply_error_to_http(exc: SemanticApplyError) -> HTTPException:
     if exc.code == "invalid_document":
         return HTTPException(status_code=422, detail={"code": exc.code, "errors": str(exc)})
+    if exc.code == "apply_unavailable":
+        return HTTPException(status_code=503, detail={"code": exc.code, "message": str(exc)})
     return HTTPException(status_code=409, detail={"code": exc.code, "message": str(exc)})
 
 
@@ -1814,6 +1842,10 @@ def apply_semantic_model_endpoint(
     Shared guards, both roles: schema-invalid documents 422; a slug owned by
     an imported source 409 ``source_owned``; a supplied
     ``expected_content_hash`` that no longer matches 409 ``stale_document``.
+    The admin branch runs concurrent applies of one slug one after another
+    and answers 409 ``apply_in_progress`` after waiting longer than the
+    database pool timeout, or 503 ``apply_unavailable`` without a database
+    connection for the wait.
     The non-admin branch additionally 409s ``duplicate_pending`` while an
     earlier proposal for the same slug awaits review, and 403s
     ``studio_disabled`` when the instance-level Studio toggle is off (the

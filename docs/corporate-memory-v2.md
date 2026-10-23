@@ -79,6 +79,13 @@ corporate_memory_v2:
   improvement agent wrote before it filed contradictions as `resolve_conflict`
   (one without `conflict_aware` in its payload): it may be a contradiction, so
   it always waits for a person, on the trusted-upstream path as well.
+  `auto` never widens an item: an `update` or `resolve_conflict` whose scope
+  would reach more people than the item it revises (a `group:` item proposed
+  for `all`, or for another group) always waits for a person. The improvement
+  agent proposes an update in the scope its item already has, so a widening is
+  only ever a reviewer's edit, and only an admin may approve one
+  (`403 widening_needs_admin`); a curator approves the same proposal with the
+  item's own scope. The decision's audit row records `widened_from`.
 - **`min_distinct_users`** — consulted under `auto` only; bounded 1-50,
   default 2.
 
@@ -295,6 +302,23 @@ proposal has been decided in the meantime, the attach is refused and the lesson
 goes to the model like any other. When the model itself chooses `attach` and
 the proposal it named has since been decided, the attach is refused and the
 lesson becomes its own reviewable proposal instead.
+
+With the `memory_proposal_merge` switch on, a lesson the model decides to
+`create` is first offered to the nearest open `create` proposals with exactly
+the same domains and scope (at most three of the candidates the model already
+saw; one with running checks, a conflict, a reopened rejection or upstream
+approval is left out). One more model call
+(`src/corporate_memory/proposal_combine.py`, purpose
+`memory_improvement_combine`) decides whether the lesson is about the same task
+or subject, for example a caveat to a recipe, and writes one statement that
+keeps every fact of both, three sentences and 70 words at most; a reply that
+names no shown proposal or would need a longer statement opens a new proposal
+as before. A combination rewrites the open proposal's statement, adds the
+lesson's evidence and entities, retires the checks drafted for the old
+statement and requeues it, and the run counts it as `combined`. Reviewers
+merge two waiting proposals of one domain and scope with
+`POST /api/memory/proposals/{id}/merge`: the other proposal closes with status
+`merged` and `merged_into`, so it never reaches an approval or delivery.
 
 Consumption is tracked per conversation (`memory_signal_captures.consumed_end`,
 migration `0243_memory_signal_consumption`). Any new capture of the same
@@ -1030,7 +1054,7 @@ strip (nav label "Improvement", under Library in the admin sidebar):
 | Source gaps | `/admin/improvement/source-gaps` | admins | Open semantic-layer proposals and the annotations already written. |
 | Open questions | `/admin/improvement/questions` | admins | Open knowledge questions, answered or dismissed here. |
 | Loop health | `/admin/improvement/health` | admins | Whether each job of the loop runs, what memory costs, the signals arriving and how reviewers judged each kind; see *Loop health and Impact* below. |
-| Impact | `/admin/improvement/impact` | admins | Spec §10 criterion 7: proposals created and approved, the share verified, items delivered, and chat conversations that used an item beside comparable ones. |
+| Impact | `/admin/improvement/impact` | admins | Spec §10 criterion 7: proposals created and approved, the share verified, items delivered, and conversations that used an item beside comparable ones, per Conversation Theme, Category and Topic. |
 
 Who reaches the page is the `memory_reviewer` check: an admin, or anyone
 holding a `memory_domain_curation` grant on at least one domain. Curators who
@@ -1231,13 +1255,16 @@ never applies `retire`, so a person decides each one.
 [--json]`) and the *Impact* tab give criterion 7's numbers: proposals
 created in the window, the share approved (applied ÷ decided), the share
 verified (verified ÷ checked by their memory checks), items delivered, and
-the chat conversations that used an item with their success rate (session
-analysis's `task_succeeded`). Beside them is the success rate of comparable
-conversations that used no item: those in the same topics when topic
-clustering has an active run (`basis: same_topics`), otherwise all chat
-conversations (`basis: all_conversations`), labelled on the page. Only chat
-conversations are attributed: analyst sessions have no record of which items
-they used yet. Both routes are admin only; on the DuckDB app-state backend
+the chat and analyst conversations that used an item with their success
+rate (session analysis's `task_succeeded`). Beside them is the success rate
+of comparable conversations that used no item: those in the same
+Conversation Topics when topic clustering has an active run (`basis:
+same_topics`), otherwise all conversations (`basis: all_conversations`),
+labelled on the page. The comparison is listed per Topic and rolled up to
+Category and Theme, by durable taxonomy node, so it holds across refits
+(`docs/session-analysis.md` → *Impact per node*). An analyst corpus with no
+recorded usage in the window is shown as not attributable yet and left out
+of the comparison. Both routes are admin only; on the DuckDB app-state backend
 they answer the typed `501`.
 
 ## Enabling corporate memory on an instance

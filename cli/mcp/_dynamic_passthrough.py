@@ -80,7 +80,7 @@ def _make_rest_passthrough_callable(
     fallback_kwargs = len(safe_props) != len(props)
 
     def _forward(args: Dict[str, Any]) -> CallToolResult:
-        payload = {"arguments": {k: v for k, v in args.items() if v is not None}}
+        payload = {"arguments": {k: v for k, v in args.items() if v is not None}, "for_model": True}
         resp = api_post_json(f"/api/mcp/passthrough/tools/{tool_id}/call", payload)
         if resp.get("is_error"):
             raise RuntimeError(f"upstream error: {str(resp.get('text', ''))[:300]}")

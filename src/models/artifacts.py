@@ -39,7 +39,7 @@ from sqlalchemy import (
     UniqueConstraint,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
+from sqlalchemy.dialects.postgresql import BYTEA, JSONB, TSVECTOR
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db_pg import Base
@@ -248,6 +248,7 @@ class ArtifactVersion(Base):
     actions_hash: Mapped[str | None] = mapped_column(String, nullable=True)
     cover_key: Mapped[str | None] = mapped_column(Text, nullable=True)
     cover_sha256: Mapped[str | None] = mapped_column(String, nullable=True)
+    publish_token: Mapped[str | None] = mapped_column(String, nullable=True)
     reserved_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
@@ -255,6 +256,16 @@ class ArtifactVersion(Base):
 
     __table_args__ = (
         Index("ix_artifact_versions_state", "artifact_id", "state"),
+        Index(
+            "uq_artifact_versions_publish_token",
+            "artifact_id",
+            "publish_token",
+            unique=True,
+            postgresql_where=text("publish_token IS NOT NULL"),
+        ),
+        Index(
+            "ix_artifact_versions_publish_token", "publish_token", postgresql_where=text("publish_token IS NOT NULL")
+        ),
         CheckConstraint(
             "code_review_state IS NULL OR code_review_state IN ('pending', 'approved', 'flagged', 'needs_admin', 'error')",
             name="ck_artifact_versions_code_review_state",
@@ -571,8 +582,16 @@ class ArtifactWebhook(Base):
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
     failures: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    auth_header_name: Mapped[str | None] = mapped_column(Text, nullable=True)
+    auth_header_value_enc: Mapped[bytes | None] = mapped_column(BYTEA, nullable=True)
 
-    __table_args__ = (Index("ix_artifact_webhooks_pub", "artifact_id"),)
+    __table_args__ = (
+        Index("ix_artifact_webhooks_pub", "artifact_id"),
+        CheckConstraint(
+            "(auth_header_name IS NULL) = (auth_header_value_enc IS NULL)",
+            name="ck_artifact_webhooks_auth_header",
+        ),
+    )
 
 
 class ArtifactUserTag(Base):
@@ -634,6 +653,8 @@ class ArtifactWatchChannel(Base):
     # The channel "Watch" on the artifacts list reuses (migration 0155) — at
     # most one per user.
     is_default: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    auth_header_name: Mapped[str | None] = mapped_column(Text, nullable=True)
+    auth_header_value_enc: Mapped[bytes | None] = mapped_column(BYTEA, nullable=True)
 
     __table_args__ = (
         Index("uq_artifact_watch_channels_default", "user_id", unique=True, postgresql_where=text("is_default")),
@@ -646,6 +667,14 @@ class ArtifactWatchChannel(Base):
         ),
         CheckConstraint("deliver_to IN ('agnes', 'telegram', 'slack')", name="ck_artifact_watch_channels_deliver_to"),
         CheckConstraint("digest_minutes >= 0 AND digest_minutes <= 1440", name="ck_artifact_watch_channels_digest"),
+        CheckConstraint(
+            "(auth_header_name IS NULL) = (auth_header_value_enc IS NULL)",
+            name="ck_artifact_watch_channels_auth_header",
+        ),
+        CheckConstraint(
+            "auth_header_name IS NULL OR target_kind = 'url'",
+            name="ck_artifact_watch_channels_auth_header_url",
+        ),
         UniqueConstraint("user_id", "name", name="uq_artifact_watch_channels_name"),
         Index("ix_artifact_watch_channels_user", "user_id"),
     )
@@ -1057,4 +1086,42 @@ class PersonalAgentSetting(Base):
 
     __table_args__ = (
         CheckConstraint("backfill_state IN ('pending', 'running', 'done')", name="ck_personal_agent_settings_backfill"),
+    )
+
+
+WORKING_COPY_MODES: tuple[str, ...] = ("document", "slides")
+
+
+class ArtifactWorkingCopy(Base):
+    __tablename__ = "artifact_working_copies"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    owner_user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    artifact_id: Mapped[str | None] = mapped_column(
+        String, ForeignKey("artifacts.id", ondelete="SET NULL"), nullable=True
+    )
+    title: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("''"))
+    markdown: Mapped[str] = mapped_column(Text, nullable=False, server_default=text("''"))
+    mode: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'document'"))
+    revision: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("1"))
+    base_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    published_revision: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    published_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+
+    __table_args__ = (
+        Index("ix_artifact_working_copies_owner", "owner_user_id", "updated_at"),
+        Index(
+            "uq_artifact_working_copies_artifact_owner",
+            "artifact_id",
+            "owner_user_id",
+            unique=True,
+            postgresql_where=text("artifact_id IS NOT NULL"),
+        ),
+        CheckConstraint("mode IN ('document', 'slides')", name="ck_artifact_working_copies_mode"),
     )

@@ -2,7 +2,7 @@
 
 Technical documentation for the notification engine (Phase 3, Issue #41).
 
-> **Status note (2026-09):** written for the original Flask-era deployment. The bot service (`services/telegram_bot/`) and the `/api/telegram/verify|unlink|status` endpoints (now `app/api/telegram.py`) are current; the `webapp/`, `server/`, `services/telegram_bot/systemd/`, `docs/notifications.md` and `.github/workflows/deploy.yml` paths below no longer exist in this repo. The bot runs as the `telegram-bot` compose service (`docker compose --profile full up -d`, `python -m services.telegram_bot`).
+> **Status note (2026-09):** written for the original Flask-era deployment. The bot service (`services/telegram_bot/`) and the `/api/telegram/verify|unlink|status` endpoints (now `app/api/telegram.py`) are current; the `webapp/`, `server/`, `services/telegram_bot/systemd/`, `docs/notifications.md` and `.github/workflows/deploy.yml` paths below no longer exist in this repo. The bot runs as the `telegram-bot` compose service (`docker compose --profile full up -d`, `python -m services.telegram_bot`). It only polls Telegram: the unix-socket send API (`/run/notify-bot/bot.sock`) and its `notify-runner` caller were removed, and Agnes sends Telegram messages through `services/telegram_bot/sender.py` directly. The architecture diagram, the notify-runner sections and the socket rows below describe the old VM layout.
 
 ## Architecture
 
@@ -12,13 +12,13 @@ Technical documentation for the notification engine (Phase 3, Issue #41).
 │  POST /api/telegram/verify                   │
 │  POST /api/telegram/unlink                   │
 │  GET  /api/telegram/status                   │
-│  Reads/writes: /data/notifications/*.json    │
+│  Reads/writes: telegram_links, pending_codes │
 └──────────────────────────────────────────────┘
 
 ┌─ Telegram Bot Service (systemd) ────────────┐
 │  Telegram polling (handles /start command)   │
 │  HTTP server on unix socket (send API)       │
-│  Reads/writes: /data/notifications/*.json    │
+│  Reads/writes: telegram_links, pending_codes │
 └──────────────────────────────────────────────┘
         ▲ unix socket
         │ /run/notify-bot/bot.sock
@@ -37,9 +37,9 @@ Technical documentation for the notification engine (Phase 3, Issue #41).
 
 | File | Purpose |
 |------|---------|
-| `bot.py` | Main entry point - asyncio loop running polling + HTTP server |
+| `bot.py` | Main entry point - asyncio loop running Telegram polling |
 | `config.py` | Configuration constants (paths, TTLs, limits) |
-| `storage.py` | JSON file read/write for user mappings and verification codes |
+| `storage.py` | Pairing codes and account links in the Postgres app-state tables `pending_codes` and `telegram_links`; the attempt throttle on verify |
 | `sender.py` | Telegram Bot API calls (sendMessage, sendPhoto, getUpdates) |
 | `status.py` | Script listing via `notify-scripts list` helper |
 | `runner.py` | Script execution via `notify-scripts run` helper |
@@ -49,11 +49,6 @@ Technical documentation for the notification engine (Phase 3, Issue #41).
 **Bot behavior (English):**
 - `/start` -> generates 6-digit verification code, valid 10 minutes
 - Unknown commands -> "Use /start to link your account."
-
-**Send API (unix socket):**
-- `POST /send` - send text message (`user`, `text`, `parse_mode`)
-- `POST /send_photo` - send photo with caption (`user`, `photo_path`, `caption`)
-- `GET /health` - health check
 
 **Systemd service:** `services/telegram_bot/systemd/notify-bot.service`
 - User: `deploy`, Group: `data-ops`
@@ -104,13 +99,20 @@ Note: notification example scripts have been removed. This feature is planned fo
 
 ## Data Storage
 
-All notification data lives on the `/data` disk (backupable):
+Pairing codes and account links live in the Postgres app-state database
+(`pending_codes`: code -> chat_id, created_at; `telegram_links`: user_id ->
+chat_id, linked_at; one account per chat). The bot needs the Postgres backend
+(`DATABASE_URL`) and exits at start without it. A failed-attempt counter for
+`POST /api/telegram/verify` lives on the coordination backend
+(`telegram-pair:attempts:<user_id>`, 5 attempts per 10 minutes).
 
-```
-/data/notifications/           # owner: deploy, group: data-ops, mode: 770
-├── telegram_users.json        # username -> {chat_id, linked_at}
-└── pending_codes.json         # code -> {chat_id, created_at}
-```
+Script commands identify a user by OS username. The
+bot maps it to the linked account's email with `telegram.domain_suffix`
+(`alice` <-> `alice@<suffix>`); without a suffix the username is the full
+email, which `runner.py` refuses, so set the suffix where scripts are used.
+The bot reads it once at start from the static `instance.yaml` it can see
+(`$CONFIG_DIR/instance.yaml` or `./config/instance.yaml`), not from the
+admin-saved overlay, so put it there and restart the bot.
 
 Bot service logs go to stdout (captured by Docker / journald). Tail with
 `docker compose logs -f telegram-bot` (or `journalctl -u notify-bot -f` on
@@ -130,10 +132,10 @@ Per-user state:
 
 1. User logs in on dashboard (Google SSO)
 2. Sees "Telegram Notifications" card
-3. Messages `/start` to @YourBot
+3. Messages `/start` to @YourBot in a private chat
 4. Bot replies with 6-digit code (valid 10 min)
 5. User enters code on dashboard, clicks Verify
-6. Webapp verifies code against `pending_codes.json`, saves mapping to `telegram_users.json`
+6. Webapp claims the code from `pending_codes` and writes `telegram_links`
 7. Dashboard shows "Linked" status
 
 ## Notification Script Contract
@@ -226,7 +228,7 @@ tail -f ~/.notifications/logs/runner.log
 tail -f ~/.notifications/logs/cron.log
 
 # Linked users
-cat /data/notifications/telegram_users.json | python3 -m json.tool
+docker compose exec postgres psql -U agnes agnes -c 'SELECT user_id, chat_id, linked_at FROM telegram_links'
 ```
 
 ## Troubleshooting
@@ -239,11 +241,12 @@ cat /data/notifications/telegram_users.json | python3 -m json.tool
 **Verification code not working:**
 - Codes expire after 10 minutes
 - Each `/start` invalidates previous codes for that chat
-- Check `cat /data/notifications/pending_codes.json`
+- After 5 wrong codes the user waits 10 minutes (verify answers 429)
+- Check `SELECT chat_id, created_at FROM pending_codes` in the app-state database
 
 **Runner not sending notifications:**
 - Check socket exists: `ls -la /run/notify-bot/bot.sock`
-- Check user is linked: `cat /data/notifications/telegram_users.json`
+- Check user is linked: `SELECT * FROM telegram_links WHERE user_id = '<id>'`
 - Check cooldown: `cat ~/.notifications/state/{script_name}.json`
 - Run manually: `/usr/local/bin/notify-runner`
 

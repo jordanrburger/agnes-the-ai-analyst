@@ -9,7 +9,12 @@ import {
   inConflictView,
   type ConflictView,
 } from '../../../features/improvement/conflict-columns'
-import { CONFLICTS_PATH, improvementTabs, proposalPath } from '../../../features/improvement/paths'
+import {
+  CONFLICTS_PATH,
+  improvementTabs,
+  REVIEW_GUIDE_MENU,
+  proposalPath,
+} from '../../../features/improvement/paths'
 import { proposalSearchText } from '../../../features/improvement/proposal-columns'
 import {
   listSearch,
@@ -18,6 +23,7 @@ import {
   type ListSearch,
 } from '../../../features/improvement/listState'
 import type { ProposalSummary } from '../../../features/improvement/types'
+import { UnclampedSubtitle } from '../../../features/improvement/UnclampedSubtitle'
 
 const SUBTITLE =
   'Where memory items disagree with each other or with what people said. Open one to choose the statement that wins; the others are retired.'
@@ -78,7 +84,11 @@ function ConflictsRoute() {
 
   return (
     <IndexPage
-      header={{ title: 'Improvement', subtitle: SUBTITLE }}
+      header={{
+        title: 'Improvement',
+        subtitle: <UnclampedSubtitle text={SUBTITLE} />,
+        menu: REVIEW_GUIDE_MENU,
+      }}
       tabs={<SectionTabs items={improvementTabs(bootstrap, CONFLICTS_PATH)} />}
       views={
         <ViewTabs

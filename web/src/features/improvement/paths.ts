@@ -1,6 +1,6 @@
 import type { Bootstrap } from '../../bootstrap'
 import { sectionTabsFor } from '../../bootstrap'
-import type { NoteAction, SectionTab } from '../../patterns'
+import type { NoteAction, OverflowMenuItem, SectionTab } from '../../patterns'
 import { settingAnchor } from '../../patterns/settingsParts'
 
 export const IMPROVEMENT_PATH = '/admin/improvement'
@@ -64,4 +64,8 @@ export const EMBEDDINGS_ACTIONS: NoteAction[] = [
     label: 'Topic grouping setting',
     href: `/admin/server-config/knowledge#${settingAnchor('session_analysis.clustering.enabled')}`,
   },
+]
+
+export const REVIEW_GUIDE_MENU: OverflowMenuItem[] = [
+  { label: 'How review works', href: '/documentation/corporate-memory#how-knowledge-gets-added' },
 ]

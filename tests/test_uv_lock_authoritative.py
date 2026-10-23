@@ -51,7 +51,7 @@ class TestOneInstallPath:
 
     def test_the_image_installs_through_the_script_not_the_ranges(self):
         d = _read(DOCKERFILE)
-        assert "scripts/ci/install-from-lock.sh --no-dev server slack-socket telegram extraction" in d
+        assert "scripts/ci/install-from-lock.sh --no-dev --no-project server slack-socket telegram extraction" in d
         assert 'uv pip install --system --no-cache ".[' not in d, "range-resolving install is back in the image"
         assert "$(printf '%s' \"$EXTRA_EXTRAS\" | tr ',' ' ')" in d, (
             "the rich-image ARG must still splice in (image-rich.yml passes ',docling,embeddings')"

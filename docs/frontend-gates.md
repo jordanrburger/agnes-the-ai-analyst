@@ -28,6 +28,81 @@ Everything lives in `web/gates/`; the package is `web/` (pnpm, Node 22).
 | Phone text fields | `web/gates/phone-inputs.spec.ts` | At 375px, every visible text field on a `spa: true` page is at least 16px, so iOS Safari does not zoom on focus. The Jinja pages are held to the same floor by `tests/test_phone_width_layout.py`. |
 | Design-system contract | `scripts/post-edit-quality.sh` → `tests/test_design_system_contract.py` | Runs on every template or design-system CSS edit made through the agent tooling. Edits made any other way (a script, `sed`) do not fire the hook — run the test by hand. |
 
+## Which gates CI runs
+
+`frontend-gates.yml` asks `scripts/ci/frontend_gates_scope.py` which gates a
+diff can affect; the path maps it reads live in
+`scripts/ci/frontend_gates_scope.json`.
+
+The jobs run on GitHub-hosted `ubuntu-latest` runners or, when the repository
+variable `AGNES_CI_SELF_HOSTED` is `true`, on the self-hosted ARC scale sets
+on GKE that `ci.yml` uses: `decide` on `agnes-ci-4gb-1cpu`, each gate shard on
+`agnes-ci-4gb-2cpu` (Chromium, the dev-mode server and two Playwright workers
+need the 2 CPUs; a shard peaks at about 3.75 GiB), the `frontend-gates`
+aggregate on `agnes-ci-4gb-1cpu`. The
+check names are the same on either runner.
+
+- **Pull request: selective.** A changed file under `web/src/` is followed up
+  the import graph to the file routes that load it, and each route to its
+  gated pages (a layout route takes its children with it); an island entry is
+  followed to the templates that mount it. A template under
+  `app/web/templates/` selects the pages whose routes render it (directly or
+  through a helper in the same module, and through every template that
+  includes or extends it); a file under `app/web/static/` selects the pages of
+  the templates and scripts that load it. A `web/pages/<page>.json` record
+  selects its own page. A change to `tests/snapshots/openapi.json` selects the
+  pages that call an operation whose definition changed, directly or through a
+  schema it references; a Python module that declares routes (a router under
+  `app/api/`, `app/auth/` or anywhere in `backend_python`) selects the gated
+  pages it serves and the pages that call the routes it declares. When a
+  backend change reaches pages through an API path, an operation or route that
+  no page calls by its literal path, a caller that only an ungated route or
+  only tests load, selects nothing. The selected pages run every gate
+  (selftest, a11y, structure, layout, phone) plus the specs that visit them
+  (`spec_pages`) and the synthetic guard tests, on one shard.
+- **Everything, whenever the answer is not certain.** A path in `everything`
+  (the gate harness, `web/src/patterns/`, the theme, the router shell, the
+  Python under `app/web/`, dependencies); any import in `web/src/` that
+  resolves to no file, `tsconfig.json` alias or declared package, or a module
+  name computed at runtime; a `web/src/` module that no file route or island
+  loads (one only tests import included); a deleted module that is not a
+  route; a template rendered outside a route this scan can follow, or by a
+  name Python computes; a static file a Python string names; a Python file
+  that names a page asset or renders a page (a router among them, whose routes
+  then need a caller), wires routes or middleware, declares a route on a
+  router it does not define or outside a decorator, or does not parse; any
+  other gate input that is not backend Python (a non-Python file under `src/`,
+  `connectors/` or `app/`); a changed gate input that maps to no gated page;
+  or a selection over `max_selected_share` of the pages runs the full
+  two-shard suite. A template that includes another by a variable takes part
+  in every template change. Before a selective run, `decide` lists the
+  selection with `playwright test --list` and falls back to the full suite
+  unless every selected page has a per-page test in it.
+- **Nothing**, when the diff touches no gate input, or only tests, stories and
+  the generated `schema.d.ts`, or only backend Python. Backend Python is a
+  `.py` file matching `backend_python` (`src/`, `connectors/`, `app/`) that is
+  not on an `everything` path (the Python under `app/web/`, `app/main.py`,
+  `app/middleware/`, `app/branding.py`, `app/auth/dependencies.py`), declares
+  no route (a router is mapped by its routes instead), and, outside its
+  docstrings, names no page asset (a string ending in one of
+  `page_asset_suffixes`, carrying a `page_asset_markers` text or a
+  `page_asset_prefixes` start, or holding the name of any file under
+  `app/web/static/`, images included) and uses no identifier from
+  `route_wiring` (`add_api_route`, `include_router`, `mount`, middleware,
+  `dependency_overrides`, ...) or `page_rendering` (`TemplateResponse`,
+  `StaticFiles`, `HTMLResponse`, ...): services, repositories, connectors,
+  auth helpers, models. A model whose change reaches a page changes
+  `tests/snapshots/openapi.json` too, which selects the pages calling the
+  changed operations. Backend Python selects no page on a pull request; the
+  merge queue runs every gate on it, and `frontend-gates` is a required check,
+  so a backend change that breaks a page is still stopped before it lands.
+- **Merge queue, `main` push, manual dispatch: always the full suite**,
+  except a queue entry that touches no gate input.
+
+The `frontend-gates` job is the one check name that answers for the
+workflow: it passes when the gates that had to run passed, or when none had
+to, so a pull request that selects nothing still reports success.
+
 ## Running locally
 
 ```bash
@@ -130,7 +205,7 @@ the written one separately.
 Failures write `web/gates/output/diffs/<mode>-<page>.{a,b,diff}.png` and an
 HTML report under `web/gates/output/report/` (`pnpm --dir web exec playwright
 show-report gates/output/report`). CI uploads the same files as the
-`frontend-gates-output-<shard>` artifacts (CI runs two shards, `1` and `2`).
+`frontend-gates-output-<shard>` artifacts (a full run has two shards, `1` and `2`; a selective pull-request run has one).
 
 ## Every page must land on itself
 
@@ -341,7 +416,7 @@ on the empty state's link whenever that page ran first.
 | `skip` | The page is not gated; the text says why and what would unblock it. |
 | `settleMs`, `waitFor` | Extra wait after `load` for fetch-populated content (default 300 ms). |
 | `seed` | Name of a module in `web/gates/seed/` whose `seed(page)` puts data behind the page before the first capture. It runs under the fixed clock in the dev-mode session, so it can use `page.request` (the browser context's cookies come along) or drive the UI with `page.goto`. It runs **once per page**, not once per navigation: a legacy comparison renders both twins on one page, and a seed that inserts a row would otherwise leave them looking at different data. Required on a templated (`{...}`) path — see *Parameterized routes* below — where it returns the concrete path it made reachable; optional and return-nothing on a parameter-free page. |
-| `globalMasks` | Applied to every page: `#toast-stack`, `.site-footer__build` (the footer's "updated Ns ago" is a live relative timestamp on every page) and `.version-badge` (the same build age, in the fixed corner badge the pre-auth chrome still carries). |
+| `globalMasks` | Applied to every page: `#toast-stack`, `.site-footer__build` (the footer's "updated Ns ago" is a live relative timestamp on every page), `.version-badge` (the same build age, in the fixed corner badge the pre-auth chrome still carries) and `#railSetupChain .rail-i-count` (the admin rail's "Finish setup" count: a reading of instance state that the seeds of pages rendering in parallel workers change, and that the server re-reads in the background every 30 s, so it can tick between the two renders of any page). |
 
 A mask hides an element; it does not change layout. When the live thing
 changes the page's **height** — a table that grows while the run is in

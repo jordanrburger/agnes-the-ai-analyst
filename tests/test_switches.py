@@ -186,7 +186,7 @@ class TestRegistryIntegrity:
 
     def test_default_on_since_follows_the_rollout_default(self):
         for s in SWITCHES:
-            if s.purpose == "rollout" and s.default is True:
+            if s.purpose == "rollout" and s.default in (True, "on"):
                 assert s.default_on_since, f"{s.name} is a rollout switch on by default with no `default_on_since`"
             else:
                 assert s.default_on_since is None, (
@@ -209,7 +209,8 @@ class TestRegistryIntegrity:
     def test_rollout_switch_is_off_by_default_unless_flipped(self):
         for s in SWITCHES:
             if s.purpose == "rollout" and not s.default_on_since:
-                assert s.default is False, f"{s.name}: a rollout switch defaults to False until its default is flipped"
+                off = "off" if s.kind == "select" else False
+                assert s.default is off, f"{s.name}: a rollout switch defaults to off until its default is flipped"
 
     def test_switches_are_frozen(self):
         import dataclasses

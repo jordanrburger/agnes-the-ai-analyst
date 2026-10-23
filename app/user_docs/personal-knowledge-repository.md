@@ -1,6 +1,6 @@
 ---
 title: Your Personal Knowledge Repository
-summary: Keep a private copy of your Scout vault in {{ brand }}, which only you can fetch and push, with the folders you choose never leaving your computer.
+summary: Keep a private copy of your Scout vault in {{ brand }}, which only you can fetch, push and search, with the folders you choose never leaving your computer.
 section: Help and privacy
 order: 17
 requires: knowledge_repository
@@ -53,6 +53,51 @@ agnes knowledge-repo local-only remove trading/
 A folder ends with `/`; anything else is one file. You can remove only the paths you added. If you add a path that is already in the hosted copy, {{ brand }} removes those files from `main` in a commit of its own. Older commits still hold them; deleting and re-creating the repository is the only way to remove them from its history.
 
 A push carrying a file that usually holds secrets (`.env` files, `.mcp.json`, `*.pem`, `id_rsa` keys, anything under `.scout-secrets/`) is refused with `secret_file_pushed`. A file or a repository larger than your organization allows is refused with `repository_too_large`.
+
+## Searching your notes from {{ brand }}
+
+After every push, {{ brand }} indexes your repository so you can search it. From the command line:
+
+```bash
+agnes knowledge-repo search "vendor discount"
+agnes knowledge-repo read knowledge-base/people/sam.md
+agnes knowledge-repo links sam
+```
+
+`search` finds notes by their words (and by meaning, when your organization has turned that on), `read` shows one file, and `links` shows the notes a note links to and the notes that link to it. Every result is marked as coming from your repository. Private notes are included, because they are yours. The general knowledge search never looks in your repository.
+
+Your own agent can search and read your repository too, but only in a conversation that is yours alone: a conversation you started, with no agent or with an agent you own, that nobody else has joined. The first time your agent reads your repository in a conversation, that conversation becomes private to you:
+
+- Nobody else can read, join or drive it.
+- Admins can see that it exists, but not its messages.
+- Its text is not sent to your organization's tracing system, even if that system normally records conversations.
+
+The same holds for what that conversation passes on: a conversation it hands work to, and a thread your agent posts in from it. Nothing from it is suggested as knowledge for everyone.
+
+In a Slack direct message with your own agent, it can read your repository too, but it leaves out every note that is private, because its answer is posted in Slack. That includes your personal notes and inbox, which are private unless you marked them otherwise.
+
+Anywhere else, for example in a conversation on someone else's agent, in a shared conversation or in a channel, your agent is told it cannot read your repository there, and nothing changes. Ask in a conversation of your own.
+
+## One writer at a time
+
+Scout may run on your laptop, and later in {{ brand }} too. Only one of them may write your repository at a time. Whichever writes takes the **writer lease** first, holds it while it works, and gives it back when it is done. Scout does this for you once it supports the lease; you can also do it by hand:
+
+```bash
+agnes knowledge-repo lease status
+agnes knowledge-repo lease acquire
+agnes knowledge-repo lease release --token <token>
+```
+
+`acquire` prints a token and a generation number. Send both with every push:
+
+```bash
+git -c http.extraHeader="X-Agnes-Lease-Token: <token>" -c http.extraHeader="X-Agnes-Lease-Generation: <generation>" push agnes main
+```
+
+- **The first lease turns the rule on.** Until anyone takes a lease on your repository, pushes work without one, so an older Scout keeps syncing. From the first lease on, a push without the lease is refused with `repository_lease_not_held`, and this never switches off.
+- **When someone else holds it,** taking it answers `repository_lease_held` and names the holder, for example your laptop, and until when.
+- **A lease runs out** after 20 minutes unless its holder renews it (`agnes knowledge-repo lease renew --token <token>`; your organization may set another length). Once it has run out, another place may take it over. A push with a lease that ran out, was given back or was taken over is refused with `repository_lease_lost`: take the lease again and fetch before you write.
+- **A stuck lease,** for example after a laptop died mid-run, is freed with `agnes knowledge-repo lease release --force`. The old holder can then never push again. Admins cannot free or take your lease.
 
 ## What else to know
 

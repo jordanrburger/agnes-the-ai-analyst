@@ -57,6 +57,8 @@ if _xdist_worker and os.path.normpath(os.environ["DATA_DIR"]) == _default_data_d
     os.environ["DATA_DIR"] = os.path.join(_default_data_dir, _xdist_worker)
 os.makedirs(os.path.join(os.environ["DATA_DIR"], "notifications"), exist_ok=True)
 os.makedirs(os.path.join(os.environ["DATA_DIR"], "state"), exist_ok=True)
+os.environ["UV_TOOL_DIR"] = os.path.join(os.environ["DATA_DIR"], "uv-tools")
+os.environ["UV_TOOL_BIN_DIR"] = os.path.join(os.environ["DATA_DIR"], "uv-tools-bin")
 
 # ---------------------------------------------------------------------------
 # Local worker cap

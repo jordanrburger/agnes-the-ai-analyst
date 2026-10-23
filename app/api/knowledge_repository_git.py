@@ -4,13 +4,14 @@ import json
 import logging
 import zlib
 
+import anyio
 from fastapi import APIRouter, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 
 from app.marketplace_server.git_router import _build_cgi_env, _run_git_http_backend, token_from_basic_auth
 from src.audit_helpers import log_safe
-from src.knowledge_repository import receive, service, settings, storage
+from src.knowledge_repository import lease, receive, service, settings, storage
 from src.knowledge_repository.identity import resolve_git_person
 from src.knowledge_repository.locks import writer_lock
 
@@ -130,12 +131,15 @@ async def _knowledge_repository_git(path: str, request: Request):
 
     if request.method == "POST" and path.endswith("git-receive-pack"):
         lock = writer_lock(user_id)
-        if not lock.acquire(blocking=False):
+        with anyio.CancelScope(shield=True):
+            acquired = await run_in_threadpool(lock.acquire, False)
+        if not acquired:
             return _text(409, b"repository_busy: another write to this repository is running\n")
         try:
             return await _push(request, path, resolution.user, user_id)
         finally:
-            lock.release()
+            with anyio.CancelScope(shield=True):
+                await run_in_threadpool(lock.release)
 
     try:
         body = await _read_body(request, _FETCH_REQUEST_LIMIT)
@@ -170,6 +174,17 @@ async def _push(request: Request, path: str, user: dict, user_id: str):
             {"code": verdict.code, "pack_bytes": verdict.pack_bytes},
         )
         return _refusal(verdict, push)
+    refused = await run_in_threadpool(
+        lease.push_refusal,
+        user_id,
+        request.headers.get(lease.TOKEN_HEADER),
+        request.headers.get(lease.GENERATION_HEADER),
+    )
+    if refused == lease.REPOSITORY_NOT_FOUND:
+        return _not_found()
+    if refused is not None:
+        _audit(user_id, "knowledge_repository.push_refused", "denied", {"code": refused})
+        return _refusal(receive.Verdict(code=refused, refs=verdict.refs), push)
     env = _build_cgi_env(request, path, storage.repo_path(user_id), user.get("email") or user_id, len(body))
     try:
         status_code, headers, stream = await _run_git_http_backend(env, body)

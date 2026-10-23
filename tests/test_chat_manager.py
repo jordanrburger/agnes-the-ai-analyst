@@ -1968,6 +1968,61 @@ def test_human_timeout_error_frame_persists_notice(manager: ChatManager):
     asyncio.run(_run())
 
 
+async def _run_turn(manager: ChatManager, frames: list[dict]):
+    s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+    live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+    await manager.send_user_message(s.id, "hello")
+    pump_task = asyncio.create_task(manager._pump_subprocess_to_ws(live))
+    for frame in frames:
+        live.handle.emit(frame)
+    await _wait_until(lambda: not live.turn_in_flight)
+    pump_task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await pump_task
+    return [m for m in manager._repo.list_messages(s.id) if m.role == "assistant"]
+
+
+_FAILED = {"type": "error", "kind": "engine_error", "message": "engine turn failed: 503"}
+
+
+@pytest.mark.parametrize(
+    "frames",
+    [
+        pytest.param([_FAILED, {"type": "done"}], id="no-answer"),
+        pytest.param([_FAILED, {"type": "assistant_message", "content": ""}, {"type": "done"}], id="blank-answer"),
+    ],
+)
+def test_a_failed_turn_keeps_its_error_for_the_next_visit(manager: ChatManager, frames: list[dict]):
+    async def _run():
+        rows = await _run_turn(manager, frames)
+        assert len(rows) == 1
+        assert rows[0].content == ""
+        marker = rows[0].tool_calls[0]
+        assert marker == {
+            "interrupted": True,
+            "reason": "turn_failed",
+            "error_kind": "engine_error",
+            "error_message": "engine turn failed: 503",
+        }
+
+    asyncio.run(_run())
+
+
+def test_a_failed_turn_with_an_answer_is_not_written_twice(manager: ChatManager):
+    async def _run():
+        rows = await _run_turn(
+            manager,
+            [
+                {"type": "error", "kind": "engine_error", "message": "late failure"},
+                {"type": "assistant_message", "content": "Half an answer"},
+                {"type": "done"},
+            ],
+        )
+        assert [r.content for r in rows] == ["Half an answer"]
+
+    asyncio.run(_run())
+
+
 def _paused_turn_frames(answer: str) -> list[dict]:
     return [
         {"type": "token", "text": answer},
@@ -4924,6 +4979,63 @@ class TestRestoreContext:
 
             await manager.kill(s.id, reason="test_done")
             handles[1].emit_eof()
+            await attach_task
+
+        asyncio.run(_run())
+
+    def test_crash_mid_turn_keeps_the_crashed_lifetime_and_tells_the_respawn_what_ran(
+        self, manager: ChatManager, monkeypatch
+    ):
+        monkeypatch.setattr("app.auth.access.mint_session_jwt", lambda *a, **k: "tok")
+
+        async def _run():
+            handles = [FakeHandle(), FakeHandle(), FakeHandle()]
+            spawn_calls = iter(handles)
+
+            async def fake_spawn(**kw):
+                return next(spawn_calls)
+
+            manager._provider.spawn = fake_spawn
+
+            s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+            ws = FakeWS()
+            attach_task = asyncio.create_task(manager.attach(s.id, ws))
+            await _wait_until(lambda: _ws_seated(manager, s.id, ws))
+            await manager.send_user_message(s.id, "research one target")
+            turn_id = manager._live[s.id].turn_id
+            handles[0].emit(
+                {"type": "tool_call", "tool": "Bash", "tool_use_id": "t1", "args": {"command": "pip install duckdb"}}
+            )
+            handles[0].emit({"type": "tool_result", "tool_use_id": "t1", "result": "ok"})
+            handles[0].emit({"type": "token", "text": "Installed."})
+            handles[0].emit_eof()
+            handles[0].killed = True
+            await _wait_until(lambda: _stdin_user_texts(handles[1]))
+
+            rows = manager._repo.list_messages(s.id)
+            assert [r.role for r in rows] == ["user", "assistant"]
+            crashed = rows[1]
+            assert {"interrupted": True, "reason": "subprocess_crashed"} in crashed.tool_calls
+            assert [p["tool"] for p in crashed.parts if p.get("type") == "tool"] == ["Bash"]
+            assert crashed.content == "Installed."
+
+            redelivered = _stdin_user_texts(handles[1])
+            assert len(redelivered) == 1
+            assert "restarted once" in redelivered[0]
+            assert "- Bash (finished): pip install duckdb" in redelivered[0]
+            assert redelivered[0].endswith("Request:\nresearch one target")
+            assert manager._live[s.id].turn_sandbox_restarts == {turn_id: 1}
+
+            handles[1].emit_eof()
+            handles[1].killed = True
+            await _wait_until(lambda: _stdin_user_texts(handles[2]))
+            assert [r.role for r in manager._repo.list_messages(s.id)] == ["user", "assistant", "assistant"]
+            assert "restarted 2 times" in _stdin_user_texts(handles[2])[0]
+            assert "- Bash (finished): pip install duckdb" in _stdin_user_texts(handles[2])[0]
+            assert sum(manager._live[s.id].turn_sandbox_restarts.values()) == 2
+
+            await manager.kill(s.id, reason="test_done")
+            handles[2].emit_eof()
             await attach_task
 
         asyncio.run(_run())

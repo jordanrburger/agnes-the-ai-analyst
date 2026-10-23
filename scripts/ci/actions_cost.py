@@ -34,8 +34,9 @@ FETCH_THREADS = 8
 GH_RETRIES = 3
 MAX_FAILED_SHARE = 0.05
 SETTLE_DAYS = 1
-LATEST_REPORT_FILE = "report-latest.json"
-STORED_PREVIOUS_TOLERANCE = timedelta(days=1)
+LATEST_REPORT_FILE = "report-latest-{days}d.json"
+REPORT_TITLES = {1: "CI daily", 7: "CI weekly"}
+JOB_CACHE_FIELDS = 4
 RETRY_BACKOFF_SECONDS = 3
 TOP_JOBS = 10
 SLACK_SECTION_HEADROOM = 200
@@ -45,6 +46,8 @@ QUEUE_EVENT = "merge_group"
 NIGHTLY_EVENT = "schedule"
 MATRIX_SUFFIX = re.compile(r"\s*\(.*\)$")
 CORES = re.compile(r"(\d+)[- ]?cores?", re.IGNORECASE)
+HOSTED_RUNNER_GROUP = "GitHub Actions"
+HOSTED_LABEL = re.compile(r"^(ubuntu|windows|macos)-", re.IGNORECASE)
 
 
 COUNTER_LOCK = threading.Lock()
@@ -86,6 +89,7 @@ class JobCost:
     name: str
     minutes: int
     rate: float
+    self_hosted: bool = False
 
     @property
     def dollars(self) -> float:
@@ -97,6 +101,7 @@ class Aggregate:
     minutes: float = 0.0
     dollars: float = 0.0
     runs: float = 0.0
+    self_hosted_minutes: float = 0.0
     sampled: bool = False
     by_workflow: dict[str, list[float]] = field(default_factory=lambda: defaultdict(lambda: [0.0, 0.0]))
     by_event: dict[str, list[float]] = field(default_factory=lambda: defaultdict(lambda: [0.0, 0.0]))
@@ -127,8 +132,20 @@ def billable_minutes(started: str | None, completed: str | None, conclusion: str
     return math.ceil(seconds / 60) if seconds > 0 else 0
 
 
+def is_self_hosted(job: dict[str, Any]) -> bool:
+    group = job.get("runner_group_name")
+    if group:
+        return bool(group != HOSTED_RUNNER_GROUP)
+    labels = [label.lower() for label in job.get("labels") or []]
+    if not labels:
+        return False
+    return "self-hosted" in labels or not any(HOSTED_LABEL.match(label) for label in labels)
+
+
 def job_cost(job: dict[str, Any]) -> JobCost:
     minutes = billable_minutes(job.get("started_at"), job.get("completed_at"), job.get("conclusion"))
+    if is_self_hosted(job):
+        return JobCost(job.get("name", ""), minutes, 0.0, True)
     return JobCost(job.get("name", ""), minutes, runner_rate(job.get("labels") or []))
 
 
@@ -233,14 +250,17 @@ class JobCache:
         if path is None or not path.exists():
             return None
         try:
-            return [JobCost(*row) for row in json.loads(path.read_text(encoding="utf-8"))]
+            rows = json.loads(path.read_text(encoding="utf-8"))
+            if any(len(row) != JOB_CACHE_FIELDS for row in rows):
+                return None
+            return [JobCost(*row) for row in rows]
         except (ValueError, TypeError, OSError):
             return None
 
     def put(self, run_id: int, attempt: int, jobs: list[JobCost]) -> None:
         path = self._path(run_id, attempt)
         if path is not None:
-            path.write_text(json.dumps([[j.name, j.minutes, j.rate] for j in jobs]), encoding="utf-8")
+            path.write_text(json.dumps([[j.name, j.minutes, j.rate, j.self_hosted] for j in jobs]), encoding="utf-8")
 
 
 def fetch_attempt_jobs(run_id: int, attempt: int, counter: list[int]) -> list[JobCost]:
@@ -365,6 +385,8 @@ def aggregate(
                 dollars = job.dollars * weight
                 agg.minutes += minutes
                 agg.dollars += dollars
+                if job.self_hosted:
+                    agg.self_hosted_minutes += minutes
                 for table, key in (
                     (agg.by_workflow, run.workflow),
                     (agg.by_event, run.event),
@@ -515,16 +537,13 @@ def previous_window(aggregate_: Aggregate, runs: list[Run], merged: int | None) 
 def stored_previous(cache_dir: Path | None, days: int, boundary: datetime) -> dict[str, Any] | None:
     if cache_dir is None:
         return None
-    path = cache_dir / LATEST_REPORT_FILE
+    path = cache_dir / LATEST_REPORT_FILE.format(days=days)
     try:
         stored = json.loads(path.read_text(encoding="utf-8"))
         ended = parse_time(stored["ended"])
     except (OSError, ValueError, KeyError):
         return None
-    if (
-        stored.get("days") != days
-        or abs((ended - boundary).total_seconds()) > STORED_PREVIOUS_TOLERANCE.total_seconds()
-    ):
+    if stored.get("days") != days or ended != boundary:
         return None
     return {
         "dollars": stored["dollars"],
@@ -556,6 +575,7 @@ def build_report(
         "started": iso(ended - timedelta(days=days)),
         "budget_usd": budget_usd,
         "minutes": round(current.minutes),
+        "self_hosted_minutes": round(current.self_hosted_minutes),
         "dollars": round(current.dollars, 2),
         "run_rate_usd": round(rate, 2),
         "previous_dollars": round(previous["dollars"], 2),
@@ -605,14 +625,16 @@ def render_markdown(report: dict[str, Any], test_level_text: str) -> str:
     per_pr = report["dollars_per_merged_pr"]
     per_pr_text = money(per_pr) if per_pr is not None else "n/a"
     lines = [
-        f"## CI cost and quality, {report['started'][:10]} to {report['ended'][:10]} UTC ({days} days)",
+        f"## CI cost and quality, {report['started'][:10]} to {report['ended'][:10]} UTC ({day_count(days)})",
         "",
         "### Cost",
         "",
         f"- Spend (estimate from job minutes): **{money(report['dollars'])}** over {report['minutes']:,} runner-minutes",
+        "- Self-hosted runner minutes (paid on the cloud bill, not in the spend above): "
+        + f"{report.get('self_hosted_minutes', 0):,}",
         f"- Monthly run-rate ({days}-day spend / {days} x {DAYS_PER_MONTH}): **{money(report['run_rate_usd'])}** "
         + f"against a budget of {money(report['budget_usd'])}",
-        f"- Previous {days} days: {money(report['previous_dollars'])} "
+        f"- Previous {day_count(days)}: {money(report['previous_dollars'])} "
         + f"(run-rate {money(report['previous_run_rate_usd'])}, change {fmt_num(report['change_pct'], '%')})",
     ]
     if report["billing_usd"] is not None:
@@ -683,6 +705,14 @@ def bounded(lines: list[str], more: str) -> str:
     return "\n".join(kept)
 
 
+def day_count(days: int) -> str:
+    return "1 day" if days == 1 else f"{days} days"
+
+
+def report_title(days: int) -> str:
+    return REPORT_TITLES.get(days, f"CI, {day_count(days)}")
+
+
 def slack_payload(
     report: dict[str, Any], *, green: str, red: str, max_drivers: int, withhold_details: bool = False
 ) -> dict[str, Any]:
@@ -693,18 +723,20 @@ def slack_payload(
     change = fmt_num(report["change_pct"], "%")
     verdict = "above" if over else "within"
     rate_text, budget_text = rate_and_budget(report)
-    headline = (
-        f"CI weekly: {money(report['dollars'])} in {days} days, run-rate {rate_text} {verdict} the {budget_text} budget"
-    )
+    headline = f"{report_title(days)}: {money(report['dollars'])} in {day_count(days)}, run-rate {rate_text} {verdict} the {budget_text} budget"
     fields = [
-        slack_field(f"Spend, {days} days", money(report["dollars"])),
+        slack_field(f"Spend, {day_count(days)}", money(report["dollars"])),
         slack_field("Monthly run-rate", f"{rate_text} ({verdict} {budget_text} budget)"),
         slack_field(
-            f"Previous {days} days",
+            f"Previous {day_count(days)}",
             f"{money(report['previous_dollars'])}, run-rate {money(report['previous_run_rate_usd'])}, change {change}",
         ),
         slack_field("Window", f"{report['started'][:10]} to {report['ended'][:10]} UTC"),
     ]
+    if report.get("self_hosted_minutes"):
+        fields.append(
+            slack_field("Self-hosted minutes", f"{report['self_hosted_minutes']:,} (cloud bill, not in the spend)")
+        )
     if withhold_details:
         drivers = "withheld: the job names matched a secret pattern, so they stay in the run's report artifact."
     else:
@@ -842,7 +874,7 @@ def main(argv: list[str] | None = None) -> int:
             "quality": report["quality"],
             "sampled": report["sampled"],
         }
-        (args.cache_dir / LATEST_REPORT_FILE).write_text(json.dumps(latest), encoding="utf-8")
+        (args.cache_dir / LATEST_REPORT_FILE.format(days=args.days)).write_text(json.dumps(latest), encoding="utf-8")
     return 0
 
 

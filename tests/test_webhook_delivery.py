@@ -443,3 +443,33 @@ def test_post_reads_at_most_the_response_byte_cap(db, monkeypatch):
     total_read = sum(len(c) for c in read_chunks)
     assert total_read < 1_000_000 * 1024, "must stop well short of reading the full response"
     assert total_read >= webhook_delivery._MAX_RESPONSE_BYTES_READ
+
+
+def test_extra_headers_are_sent_once_and_cannot_override_reserved_ones(monkeypatch):
+    from app.chat import webhook_delivery
+
+    _patch_httpx_client(monkeypatch)
+    credential = "Bearer synthetic-test-credential-4722"
+
+    webhook_delivery._post_status_to_pinned_ip(
+        "https://hooks.example.com/h",
+        "k",
+        "203.0.113.7",
+        {"a": 1},
+        {
+            "Authorization": credential,
+            "HOST": "evil.example.net",
+            "content-type": "text/plain",
+            "X-Agnes-Signature": "sha256=forged",
+            "X-Forwarded-For": "203.0.113.9",
+        },
+    )
+
+    headers = _FakeHTTPXClient.calls[0]["headers"]
+    lowered = [name.lower() for name in headers]
+    assert len(lowered) == len(set(lowered))
+    assert headers["Authorization"] == credential
+    assert headers["Host"] == "hooks.example.com"
+    assert headers["Content-Type"] == "application/json"
+    assert headers["x-agnes-signature"].startswith("sha256=") and headers["x-agnes-signature"] != "sha256=forged"
+    assert "x-forwarded-for" not in lowered

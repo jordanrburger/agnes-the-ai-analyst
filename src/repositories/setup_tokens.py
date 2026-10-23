@@ -43,10 +43,13 @@ class SetupTokenRepository:
         Uses RETURNING to detect whether the WHERE clause matched — if used_at
         was already non-NULL, the UPDATE condition fails and no row is returned.
         """
-        result = self.conn.execute(
-            "UPDATE setup_tokens SET used_at = ? WHERE id = ? AND used_at IS NULL RETURNING id",
-            [datetime.now(timezone.utc), token_id],
-        ).fetchone()
+        try:
+            result = self.conn.execute(
+                "UPDATE setup_tokens SET used_at = ? WHERE id = ? AND used_at IS NULL RETURNING id",
+                [datetime.now(timezone.utc), token_id],
+            ).fetchone()
+        except duckdb.TransactionException:
+            return False
         return result is not None
 
     def list_active_for_user(self, user_id: str) -> List[Dict[str, Any]]:

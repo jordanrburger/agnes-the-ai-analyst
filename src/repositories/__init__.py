@@ -201,6 +201,8 @@ __all__ = [
     "agent_schedules_repo",
     "agent_schedule_proposals_repo",
     "knowledge_repositories_repo",
+    "knowledge_repository_index_repo",
+    "knowledge_repository_leases_repo",
     # Agent runs (0121_agent_runs) — Postgres-only
     "agent_runs_repo",
     "agent_job_protocol_repo",
@@ -269,6 +271,7 @@ __all__ = [
     "export_watermarks_repo",
     # Per-user Google Workspace group sync clock — Postgres-only
     "google_group_sync_state_repo",
+    "directory_repo",
     "source_user_credentials_repo",
     "source_oauth_flows_repo",
     "group_sync_state_repo",
@@ -296,6 +299,7 @@ __all__ = [
     "artifact_watches_repo",
     "artifact_events_repo",
     "artifact_follows_repo",
+    "artifact_working_copies_repo",
     "personal_agent_settings_repo",
     "personal_agents_repo",
     "personal_agent_batches_repo",
@@ -322,6 +326,7 @@ __all__ = [
     # Per-agent execution profiles (0151_agent_execution_profiles) — Postgres-only
     "agent_execution_profiles_repo",
     "agent_pauses_repo",
+    "agent_avatars_repo",
     "agent_questions_repo",
     "agent_tasks_repo",
     # Credentials an agent holds in its own right (0148_agent_credentials) — Postgres-only
@@ -343,6 +348,8 @@ __all__ = [
     "push_deliveries_repo",
     "agent_voice_settings_repo",
     "user_preferences_repo",
+    "home_layouts_repo",
+    "home_pins_repo",
     "agent_voice_extensions_repo",
     "user_phone_pins_repo",
     "voice_dtmf_failures_repo",
@@ -819,6 +826,12 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "knowledge_repositories": {
         PG: ("src.repositories.knowledge_repositories_pg", "KnowledgeRepositoriesPgRepository"),
     },
+    "knowledge_repository_index": {
+        PG: ("src.repositories.knowledge_repository_index_pg", "KnowledgeRepositoryIndexPgRepository"),
+    },
+    "knowledge_repository_leases": {
+        PG: ("src.repositories.knowledge_repository_leases_pg", "KnowledgeRepositoryLeasesPgRepository"),
+    },
     # Agent runs (0121_agent_runs) — POSTGRES-ONLY under the A3 ratchet. No
     # DUCKDB key by design: a brand-new app-state table gets no DuckDB
     # sibling, so resolving this on a DuckDB instance raises
@@ -1059,6 +1072,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "google_group_sync_state": {
         PG: ("src.repositories.google_group_sync_state_pg", "GoogleGroupSyncStatePgRepository"),
     },
+    "directory": {
+        PG: ("src.repositories.directory_pg", "DirectoryPgRepository"),
+    },
     "source_user_credentials": {
         PG: ("src.repositories.source_user_credentials_pg", "SourceUserCredentialsPgRepository"),
     },
@@ -1156,6 +1172,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "artifact_follows": {
         PG: ("src.repositories.artifact_follows_pg", "ArtifactFollowsPgRepository"),
+    },
+    "artifact_working_copies": {
+        PG: ("src.repositories.artifact_working_copies_pg", "ArtifactWorkingCopiesPgRepository"),
     },
     "personal_agent_settings": {
         PG: ("src.repositories.personal_agent_settings_pg", "PersonalAgentSettingsPgRepository"),
@@ -1282,6 +1301,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "agent_pauses": {
         PG: ("src.repositories.agent_pauses_pg", "AgentPausesPgRepository"),
     },
+    "agent_avatars": {
+        PG: ("src.repositories.agent_avatars_pg", "AgentAvatarsPgRepository"),
+    },
     "agent_tasks": {
         PG: ("src.repositories.agent_tasks_pg", "AgentTasksPgRepository"),
     },
@@ -1290,6 +1312,12 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "agent_voice_settings": {
         PG: ("src.repositories.agent_voice_settings_pg", "AgentVoiceSettingsPgRepository"),
+    },
+    "home_layouts": {
+        PG: ("src.repositories.home_layouts_pg", "HomeLayoutsPgRepository"),
+    },
+    "home_pins": {
+        PG: ("src.repositories.home_pins_pg", "HomePinsPgRepository"),
     },
     "user_preferences": {
         PG: ("src.repositories.user_preferences_pg", "UserPreferencesPgRepository"),
@@ -1779,6 +1807,14 @@ def knowledge_repositories_repo() -> Any:
     return _build("knowledge_repositories")
 
 
+def knowledge_repository_index_repo() -> Any:
+    return _build("knowledge_repository_index")
+
+
+def knowledge_repository_leases_repo() -> Any:
+    return _build("knowledge_repository_leases")
+
+
 # Agent runs (0121_agent_runs) — POSTGRES-ONLY. Raises
 # RequiresPostgresBackend on a DuckDB-backed instance; read paths let it
 # propagate to the 501 handler, write paths swallow it.
@@ -2018,6 +2054,10 @@ def google_group_sync_state_repo() -> Any:
     return _build("google_group_sync_state")
 
 
+def directory_repo() -> Any:
+    return _build("directory")
+
+
 def source_user_credentials_repo() -> Any:
     return _build("source_user_credentials")
 
@@ -2147,6 +2187,10 @@ def artifact_events_repo() -> Any:
 def artifact_follows_repo() -> Any:
     """A person's follow list of artifacts (PG-only)."""
     return _build("artifact_follows")
+
+
+def artifact_working_copies_repo() -> Any:
+    return _build("artifact_working_copies")
 
 
 def personal_agent_settings_repo() -> Any:
@@ -2317,6 +2361,10 @@ def agent_pauses_repo() -> Any:
     return _build("agent_pauses")
 
 
+def agent_avatars_repo() -> Any:
+    return _build("agent_avatars")
+
+
 def agent_tasks_repo() -> Any:
     return _build("agent_tasks")
 
@@ -2327,6 +2375,14 @@ def agent_questions_repo() -> Any:
 
 def agent_voice_settings_repo() -> Any:
     return _build("agent_voice_settings")
+
+
+def home_layouts_repo() -> Any:
+    return _build("home_layouts")
+
+
+def home_pins_repo() -> Any:
+    return _build("home_pins")
 
 
 def user_preferences_repo() -> Any:

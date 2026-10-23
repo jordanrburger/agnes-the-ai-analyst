@@ -1605,6 +1605,55 @@ class LiveDataService:
                 return "the access policy on this query's data changed; refresh to see what it allows now"
         return None
 
+    def _stored_dependencies(self, artifact: dict, query_name: str, found: dict, viewer: dict, runs: Any) -> tuple:
+        result_id = found.get("result_id")
+        entry = None
+        if result_id:
+            raw = result_records.ResultIndex(self.cache, result_records.VIEWER_INDEX_PREFIX).get(result_id)
+            try:
+                entry = json.loads(raw) if raw else None
+            except ValueError:
+                entry = None
+            if not isinstance(entry, dict) and runs is not None:
+                return runs.stored_dependencies(str(result_id))
+        if not isinstance(entry, dict):
+            cached = self._viewer_cached(artifact, viewer)
+            entry = ((cached or {}).get("results") or {}).get(query_name)
+        if not isinstance(entry, dict):
+            return None, None
+        return entry.get("tables"), entry.get("policies")
+
+    def entitlement_bindings(
+        self, artifact: dict, query_name: str, found: dict, viewer: dict, runs: Any = None
+    ) -> dict[str, Any]:
+        stored_tables, stored_policies = self._stored_dependencies(artifact, query_name, found, viewer, runs)
+        if not isinstance(stored_tables, list) or not isinstance(stored_policies, dict):
+            raise ValueError("the result carries no record of the policy it was computed under")
+        query = self.manifest(artifact).get(query_name)
+        resolved = self._query_table_ids(query) if query is not None else []
+        tables = list(dict.fromkeys([*stored_tables, *resolved]))
+        for table_id in tables:
+            if table_id not in stored_policies or stored_policies[table_id] != self._policy_revision(table_id, viewer):
+                raise ValueError("the access policy changed after this result was computed")
+        return {"tables": tables, "policies": {t: stored_policies[t] for t in tables}}
+
+    def entitlement_denial(self, viewer: dict, binding: Any) -> str | None:
+        try:
+            tables = binding["tables"]
+            policies = binding["policies"]
+            for table_id in tables:
+                if not self._can_read(viewer, table_id):
+                    from src.rbac import table_not_in_stack_message
+
+                    return table_not_in_stack_message(table_id)
+            for table_id in tables:
+                if table_id not in policies or policies[table_id] != self._policy_revision(table_id, viewer):
+                    return "the access policy on this data changed"
+        except Exception:
+            log.warning("artifacts: could not re-check an action input", exc_info=True)
+            return "your access to this data could not be verified"
+        return None
+
     def _entitled(self, manifest: Manifest, viewer: dict, results: dict[str, Any]) -> dict[str, Any]:
         """``results`` with every query the viewer may no longer be served emptied.
 

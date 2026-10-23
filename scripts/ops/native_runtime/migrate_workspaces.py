@@ -35,10 +35,34 @@ def atomic_json(path, value):
             os.unlink(temporary)
 
 
+def validate_unavailable_source(approval, candidate, instance, capture_id):
+    if not isinstance(approval, dict) or approval.get("accepted") is not True:
+        raise ValueError("Unavailable source requires explicit operator acceptance")
+    expected = {**candidate, "instance": instance, "capture_id": capture_id}
+    if any(approval.get(key) != value for key, value in expected.items()):
+        raise ValueError("Unavailable-source acceptance belongs to a different capture or conversation generation")
+    if approval.get("reason") != "source_not_found":
+        raise ValueError("Only a confirmed missing source can use retained local files")
+    for key in ("accepted_by", "acceptance_reference", "evidence_reference"):
+        value = approval.get(key)
+        if not isinstance(value, str) or not value.strip() or len(value) > 2048:
+            raise ValueError("Unavailable source requires an operator, acceptance and absence evidence")
+
+
+def validate_source_kind(row, receipt, candidate, instance, capture_id):
+    kind = row.get("source_kind", "sandbox")
+    if kind not in {"sandbox", "retained_local"} or receipt.get("source_kind", "sandbox") != kind:
+        raise ValueError("Export source kind is unsupported or differs from its receipt")
+    if kind == "retained_local":
+        validate_unavailable_source(row.get("unavailable_source"), candidate, instance, capture_id)
+    elif "unavailable_source" in row:
+        raise ValueError("Unavailable-source acceptance requires a retained-local export")
+
+
 def validate_exports(current, manifest, root, instance, capture_id):
     from workspace_export import verify_archive
 
-    if manifest.get("format") != 1 or manifest.get("instance") != instance:
+    if manifest.get("format") not in (1, 2) or manifest.get("instance") != instance:
         raise ValueError("Expected an instance-scoped export manifest")
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", manifest.get("capture_id", "")):
         raise ValueError("Invalid capture identity")
@@ -75,6 +99,9 @@ def validate_exports(current, manifest, root, instance, capture_id):
                 raise ValueError("Unsafe or missing export evidence")
             evidence[name] = json.loads(evidence_path.read_text())
         receipt, archive_manifest = evidence["source.json"], evidence["manifest.json"]
+        validate_source_kind(row, receipt, expected[chat_id], instance, capture_id)
+        if row.get("source_kind", "sandbox") != "sandbox" and manifest["format"] != 2:
+            raise ValueError("Unavailable sources require export manifest format 2")
         if any(receipt.get(key) != expected[chat_id][key] for key in ("chat_id", "engine_chat_id", "history_sha256")):
             raise ValueError("Export receipt belongs to a different conversation generation")
         if receipt.get("source_quiesced") is not True or archive_manifest.get("source_quiesced") is not True:
@@ -177,14 +204,21 @@ def main():
         prepared_revision(repo, session)
         if revision(repo, session) != row["history_sha256"]:
             raise ValueError("Conversation history changed during import")
+        exported = next(item for item in manifest["sessions"] if item["chat_id"] == chat_id)
         state["completed"][chat_id] = {
             "files": files,
             "archive_sha256": sha256(paths[chat_id]),
+            "source_kind": exported.get("source_kind", "sandbox"),
         }
+        if "unavailable_source" in exported:
+            state["completed"][chat_id]["unavailable_source"] = exported["unavailable_source"]
         state.pop("in_progress", None)
         atomic_json(args.journal, state)
     if candidates(repo) != current:
         raise ValueError("Conversation inventory changed during import")
+    state["accepted_unavailable_sources"] = [
+        row["chat_id"] for row in manifest["sessions"] if "unavailable_source" in row
+    ]
     state["verified_complete"] = True
     state["history_inventory_sha256"] = hashlib.sha256(json.dumps(current, sort_keys=True).encode()).hexdigest()
     atomic_json(args.journal, state)
@@ -193,6 +227,7 @@ def main():
             {
                 "verified_complete": True,
                 "conversations": len(current),
+                "accepted_unavailable_sources": state["accepted_unavailable_sources"],
                 "manifest_sha256": identity,
                 "history_inventory_sha256": state["history_inventory_sha256"],
             }

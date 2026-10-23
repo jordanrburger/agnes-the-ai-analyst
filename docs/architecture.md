@@ -773,7 +773,7 @@ Docker Compose service.
 | Service | Profile | Schedule / Mode | Description |
 |---------|---------|-----------------|-------------|
 | `scheduler` | default | Always-on; polls every N seconds | Lightweight sidecar that triggers jobs via the app's REST API: the `data-refresh` (every 15 min), `session-collector` (every 10 min) and `marketplaces-sync` (daily 03:00) job kinds are enqueued through `POST /api/jobs`, as is the hourly `corporate-memory-improve` when corporate memory is on; `GET /api/health` every 5 min (see `services/scheduler/__main__.py` for the full job table). Auth via `SCHEDULER_API_TOKEN` or auto-fetch from `/auth/token`. |
-| `telegram_bot` | `full` | Always-on (long-poll) | Telegram bot: polling + HTTP dispatch, `/status` command, notification script execution. |
+| `telegram_bot` | `full` | Always-on (long-poll) | Telegram bot: polling, `/status` command, notification script execution. |
 | `session_collector` | (driven by scheduler) | Every 10 min | Copies Claude Code `.jsonl` session transcripts to central storage. Driven by scheduler-v2 since #176. |
 | `apps_runner` | `apps` | Always-on sidecar | Hosted data-apps runner — the only process holding the Docker socket (`services/apps_runner/`); see *Hosted Data Apps*. |
 | `egress_proxy` | `chat-docker-egress` | Always-on | Allowlisting egress proxy for chat sandboxes (`services/egress_proxy/`); the app refuses to spawn a Docker sandbox without it when `chat.docker_egress_proxy_url` is set. |
@@ -937,7 +937,16 @@ Agnes then evaluates RBAC as **owner ∩ viewer**, live per request — never a
 straight swap to the viewer's own grants, and no admin god-mode on either
 side — and binds a table access policy's `$user_email`/`$user_id`/
 `$user_groups` (see [`docs/table-access-policies.md`](table-access-policies.md))
-to the viewer rather than the owner. Default mode (`owner`) is unchanged from
+to the viewer rather than the owner. When a PAT authenticated the proxied
+request, or a preview credential minted from one, the token carries those
+credential ids (`parent_token_ids`) and is refused as soon as any of them is
+revoked, deleted or expired. When a browser session authenticated it, the
+token carries the session's subject, issue time and expiry (`parent_session`);
+when an MCP connector token did, that token's hash
+(`parent_oauth_token_hash`). The viewer token then ends when the session
+expires or is revoked (the revocation check needs Postgres), or when the
+connector token is revoked or expires; an in-chat preview credential carries
+the same claims from the credential that requested it. Default mode (`owner`) is unchanged from
 today's behavior: no such header is ever sent. Switching modes redeploys the
 app (the new
 `AGNES_DATA_IDENTITY` env is baked into the container spec, same as

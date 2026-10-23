@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from urllib.parse import quote
 
 import typer
 
@@ -66,6 +67,97 @@ def status(as_json: bool = typer.Option(False, "--json", help="Emit raw JSON")):
         typer.echo(json.dumps(data, indent=2))
         return
     _print_status(data)
+
+
+@knowledge_repo_app.command("search")
+def search(
+    query: str = typer.Argument(..., help="Words to look for"),
+    path_prefix: str | None = typer.Option(None, "--path-prefix", help="Only notes under this folder"),
+    note_type: str | None = typer.Option(None, "--type", help="Only notes whose frontmatter type is this"),
+    limit: int = typer.Option(10, "--limit", min=1, max=25, help="How many hits to return"),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Search your own repository by content.
+
+    Server-only: it searches the index Agnes keeps of your repository, not your laptop vault.
+    Every hit is from your repository; private notes are included because they are yours.
+    """
+    params: dict = {"q": query, "k": limit}
+    if path_prefix:
+        params["path_prefix"] = path_prefix
+    if note_type:
+        params["type"] = note_type
+    resp = api_get(f"{_PATH}/search", params=params)
+    if resp.status_code != 200:
+        _fail(resp)
+    data = resp.json()
+    if as_json:
+        typer.echo(json.dumps(data, indent=2))
+        return
+    if not data["results"]:
+        typer.echo("Nothing in your repository matched. Matching is on whole words; try other words.")
+    for hit in data["results"]:
+        section = f" > {hit['section']}" if hit.get("section") else ""
+        private = " [private]" if hit.get("visibility") == "private" else ""
+        typer.echo(f"{hit['path']}{section}{private}  ({hit['origin_label']})")
+        if hit.get("title"):
+            typer.echo(f"  {hit['title']}")
+        typer.echo(f"  {hit['snippet']}")
+    typer.echo(f"source: server ({data['retrieval_mode']})")
+
+
+@knowledge_repo_app.command("read")
+def read(
+    path: str = typer.Argument(..., help="The file's path, as search shows it"),
+    offset: int = typer.Option(0, "--offset", min=0, help="Character offset to start from"),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Read one file of your own repository at its latest commit.
+
+    Server-only: it reads the copy in Agnes, 20,000 characters at a time; --offset continues.
+    """
+    resp = api_get(f"{_PATH}/files/{quote(path.lstrip('/'), safe='/')}", params={"offset": offset})
+    if resp.status_code != 200:
+        _fail(resp)
+    data = resp.json()
+    if as_json:
+        typer.echo(json.dumps(data, indent=2))
+        return
+    typer.echo(f"{data['path']} ({data['origin_label']}, {data.get('visibility') or 'normal'}, commit {data['commit'][:12]})")
+    typer.echo(data["text"])
+    if data.get("next_offset") is not None:
+        typer.echo(f"... continue with --offset {data['next_offset']} of {data['total_chars']} characters")
+    typer.echo("source: server")
+
+
+@knowledge_repo_app.command("links")
+def links(
+    path: str = typer.Argument(..., help="The note, as a path or a link target"),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Show the links one note of your repository makes, and its backlinks.
+
+    Server-only: it reads the index Agnes keeps of your repository.
+    """
+    resp = api_get(f"{_PATH}/links", params={"path": path})
+    if resp.status_code != 200:
+        _fail(resp)
+    data = resp.json()
+    if as_json:
+        typer.echo(json.dumps(data, indent=2))
+        return
+    typer.echo(f"{data['path']} ({data['origin_label']})")
+    typer.echo("Links to:")
+    for link in data["outgoing"] or []:
+        typer.echo(f"  [[{link['link_text']}]] -> {link['path'] or 'unresolved'}")
+    if not data["outgoing"]:
+        typer.echo("  none")
+    typer.echo("Linked from:")
+    for link in data["incoming"] or []:
+        typer.echo(f"  {link['path']}" + (f" ({link['title']})" if link.get("title") else ""))
+    if not data["incoming"]:
+        typer.echo("  none")
+    typer.echo("source: server")
 
 
 @knowledge_repo_app.command("create")
@@ -163,3 +255,110 @@ def local_only_remove(
         typer.echo(f"{path} is not one of your Local-Only Paths.", err=True)
         raise typer.Exit(1)
     _save([entry for entry in current["local_only_paths"] if entry != path], as_json)
+
+
+lease_app = typer.Typer(
+    help="The writer lease: one place at a time may push to your repository.\n\n"
+    "Its holder is your laptop or a run in Agnes.",
+    no_args_is_help=True,
+)
+knowledge_repo_app.add_typer(lease_app, name="lease")
+
+_LEASE_PATH = f"{_PATH}/lease"
+_TOKEN_HEADER = "X-Agnes-Lease-Token"
+
+
+def _print_lease(data: dict) -> None:
+    if data.get("held"):
+        typer.echo(
+            f"Held by {data['holder_kind']} {data.get('holder_label') or data.get('holder_ref')} "
+            f"until {data['expires_at']} (generation {data['generation']})"
+        )
+    elif data.get("expired"):
+        typer.echo(f"Free: the lease of {data.get('holder_label') or data.get('holder_ref')} expired")
+    else:
+        typer.echo(f"Free (generation {data['generation']})")
+    if data.get("enforced"):
+        typer.echo("Every push needs the current lease.")
+    else:
+        typer.echo("No lease yet: pushes are accepted without one until the first lease is taken.")
+
+
+@lease_app.command("status")
+def lease_status(as_json: bool = typer.Option(False, "--json", help="Emit raw JSON")):
+    """Show who holds the writer lease and until when."""
+    resp = api_get(_LEASE_PATH)
+    if resp.status_code != 200:
+        _fail(resp)
+    data = resp.json()
+    if as_json:
+        typer.echo(json.dumps(data, indent=2))
+        return
+    _print_lease(data)
+
+
+@lease_app.command("acquire")
+def lease_acquire(
+    holder_ref: str = typer.Option(
+        None, "--holder-ref", help="Who holds it, stable across runs; defaults to this computer"
+    ),
+    label: str = typer.Option(None, "--label", help="A name you recognise, shown to you when the lease is held"),
+    holder_kind: str = typer.Option("laptop", "--holder-kind", help="laptop or agnes"),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Take the writer lease.
+
+    Prints the token and generation to send with every push, for example
+    git -c http.extraHeader="X-Agnes-Lease-Token: <token>" -c
+    http.extraHeader="X-Agnes-Lease-Generation: <generation>" push.
+    From the first lease on, a push without the current lease is refused.
+    """
+    import socket
+
+    host = socket.gethostname() or "laptop"
+    body = {"holder_kind": holder_kind, "holder_ref": holder_ref or f"laptop:{host}", "holder_label": label or host}
+    resp = api_post(_LEASE_PATH, json=body)
+    if resp.status_code not in (200, 201):
+        _fail(resp)
+    data = resp.json()
+    if as_json:
+        typer.echo(json.dumps(data, indent=2))
+        return
+    typer.echo(f"Token: {data['token']}")
+    typer.echo(f"Generation: {data['generation']}")
+    typer.echo(f"Expires: {data['expires_at']}; renew with `agnes knowledge-repo lease renew --token <token>`")
+
+
+@lease_app.command("renew")
+def lease_renew(
+    token: str = typer.Option(..., "--token", help="The token that lease acquire printed"),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON"),
+):
+    """Extend the lease you hold."""
+    resp = api_post(f"{_LEASE_PATH}/renew", headers={_TOKEN_HEADER: token})
+    if resp.status_code != 200:
+        _fail(resp)
+    data = resp.json()
+    if as_json:
+        typer.echo(json.dumps(data, indent=2))
+        return
+    _print_lease(data)
+
+
+@lease_app.command("release")
+def lease_release(
+    token: str = typer.Option(None, "--token", help="The token that lease acquire printed"),
+    force: bool = typer.Option(
+        False, "--force", help="Free a wedged lease without its token; its old holder can never push again"
+    ),
+):
+    """Give the writer lease back."""
+    if not token and not force:
+        typer.echo("Pass the lease --token, or --force to free a lease you no longer have the token of.", err=True)
+        raise typer.Exit(2)
+    resp = api_delete(
+        _LEASE_PATH, headers={_TOKEN_HEADER: token} if token else None, params={"force": force} if force else None
+    )
+    if resp.status_code != 204:
+        _fail(resp)
+    typer.echo("The writer lease is free." if not force else "The writer lease is free; its old holder is fenced.")

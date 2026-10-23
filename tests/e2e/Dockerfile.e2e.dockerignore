@@ -58,3 +58,4 @@ web/src/routeTree.gen.ts
 app/web/static/spa/
 clients/macos/.build/
 clients/macos/dist/
+**/gha-creds-*.json

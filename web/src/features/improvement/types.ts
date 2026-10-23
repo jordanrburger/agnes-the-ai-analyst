@@ -1,4 +1,4 @@
-import type { components } from '../../api/schema'
+import type { components, operations } from '../../api/schema'
 
 type Schemas = components['schemas']
 
@@ -11,15 +11,20 @@ export type Decision = Schemas['MemoryDecisionOut']
 export type StatementEditBody = Schemas['MemoryStatementEditIn']
 export type StatementEdit = Schemas['MemoryStatementEditOut']
 export type RetargetBody = Schemas['MemoryRetargetIn']
+export type MergeBody = Schemas['MemoryProposalMergeIn']
+export type MergeResult = Schemas['MemoryProposalMergeOut']
 export type PromoteBody = Schemas['MemorySourceGapPromotionIn']
 export type Item = Schemas['MemoryItemOut']
+export type ItemPage = Schemas['MemoryItemListResponse']
 export type ItemDetail = Schemas['MemoryItemDetailOut']
+export type ItemOpenProposal = Schemas['MemoryItemOpenProposalOut']
 export type Revision = Schemas['MemoryRevisionOut']
 export type Usage = Schemas['MemoryItemUsageOut']
 export type UsageResponse = Schemas['MemoryItemUsageResponse']
 export type Check = Schemas['MemoryCheckOut']
 export type CheckDetail = Schemas['MemoryCheckDetailOut']
-export type Annotation = Schemas['SemanticAnnotationAdminOut']
+export type Verification = Schemas['MemoryVerificationOut']
+export type WorseCheck = Schemas['MemoryWorseCheckOut']
 export type OpenQuestion = Schemas['OpenQuestionOut']
 export type OpenQuestionSample = Schemas['OpenQuestionSampleOut']
 export type OpenQuestionWording = Schemas['OpenQuestionWordingOut']
@@ -32,13 +37,24 @@ export type Stage = Schemas['StageOut']
 export type CostRow = Schemas['CostRowOut']
 export type JudgementRow = Schemas['JudgementRowOut']
 export type Impact = Schemas['ImpactOut']
-export type TopicImpact = Schemas['TopicImpactOut']
+export type NodeImpact = Schemas['NodeImpactOut']
+export type CorpusImpact = Schemas['CorpusImpactOut']
+export type NodeLevel = 'theme' | 'category' | 'topic'
+export type LevelImpact = NodeImpact & { level: NodeLevel }
 
 export type ProposalStatus = NonNullable<ProposalListParams['status']>
 export type ProposalAction = NonNullable<ProposalListParams['action']>
 
 export interface ProposalListParams {
-  status?: 'open' | 'drafted' | 'evaluating' | 'unverified' | 'verified' | 'rejected' | 'applied'
+  status?:
+    | 'open'
+    | 'drafted'
+    | 'evaluating'
+    | 'unverified'
+    | 'verified'
+    | 'rejected'
+    | 'applied'
+    | 'merged'
   target_kind?: 'memory' | 'semantic_model' | 'source_gap'
   action?: 'create' | 'update' | 'retire' | 'resolve_conflict'
   limit?: number
@@ -46,11 +62,10 @@ export interface ProposalListParams {
   q?: string
 }
 
-export interface ItemListParams {
-  status?: 'active' | 'retired'
-  domain_id?: string
-  limit?: number
-}
+export type ItemListParams = NonNullable<
+  operations['list_memory_items_api_memory_items_get']['parameters']['query']
+>
+export type ItemVerification = NonNullable<ItemListParams['verification']>[number]
 
 export interface CheckListParams {
   proposal_id?: string

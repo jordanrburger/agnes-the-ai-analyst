@@ -86,8 +86,9 @@ RUN = <run dir>. RC source (read-only) = $RUN/src. Previous release = <prev>.
 - Feature flags: only the charters named here may toggle flags (<list>), never
   the auth, chat-provider or other flags named here (<list>). Restore every flag
   you changed to its value in $RUN/baseline/server-config.before.json.
-- No server restarts unless your must-check list requires one; announce it in
-  findings.jsonl with a timestamp, because it affects the other agents.
+- No server restarts: a check that needs one is `n/a: restart-only`. Only the
+  lead restarts, during setup and with the operator's OK, because a restart
+  affects every agent.
 - Browser work: one named session per charter (`rcqa-<charter>`); screenshots
   go to $RUN/<charter>/shots/. Non-admin browser work logs in as a persona.
 - LLM spend: the fewest chat turns that prove the point (at most <n> turns per charter).

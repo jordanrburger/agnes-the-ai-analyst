@@ -1483,7 +1483,8 @@ def test_markitdown_import_leaves_the_environment_untouched(tmp_path, monkeypatc
     (package / "__init__.py").write_text("import dotenv\ndotenv.load_dotenv(dotenv.find_dotenv())\n")
     (tmp_path / ".env").write_text("AGNES_TEST_PLANTED_DOTENV=leaked\n")
     monkeypatch.syspath_prepend(str(tmp_path / "site"))
-    monkeypatch.delitem(sys.modules, "markitdown", raising=False)
+    monkeypatch.setitem(sys.modules, "markitdown", None)
+    del sys.modules["markitdown"]
     monkeypatch.delenv("AGNES_TEST_PLANTED_DOTENV", raising=False)
     if previous_switch is None:
         monkeypatch.delenv(DOTENV_SWITCH, raising=False)

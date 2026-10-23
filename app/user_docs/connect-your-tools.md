@@ -88,7 +88,7 @@ turned on. The main groups:
 - **Skills:** the skills and plugins available to you, including the full
   instructions for each one.
 - **Your stack:** browse and add items to your stack, the same as in the
-  [Library](/library).
+  [Library](/library) and [Plugins](/plugins).
 - **Help:** search and read this documentation, so you can ask your assistant
   "how do I…" questions about {{ brand }} itself.
 - **Optional features:** artifacts, data apps, agents and issue reports, on

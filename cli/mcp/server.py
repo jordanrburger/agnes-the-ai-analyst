@@ -1200,7 +1200,11 @@ def _is_data_apps_disabled(exc: V2ClientError) -> bool:
 
 
 @tool(read_only=True)
-def data_apps_list(kind: Literal["", "hosted", "linked"] = "", query: str = "") -> dict:
+def data_apps_list(
+    kind: Literal["", "hosted", "linked"] = "",
+    query: str = "",
+    view: Literal["mine", "shared", "all", "instance"] = "all",
+) -> dict:
     """List data apps you can see (RBAC-filtered).
 
     Visible to any authenticated user: apps you own, apps a group you're in has
@@ -1216,13 +1220,21 @@ def data_apps_list(kind: Literal["", "hosted", "linked"] = "", query: str = "") 
         query: Optional words to find in an app's name, slug, description or
               owner (case and accent insensitive, every word must match);
               empty lists all.
+        view: ``"all"`` (default: apps you own, collaborate on, or were
+              granted), ``"mine"``, ``"shared"`` or ``"instance"`` (every app,
+              admins only).
 
-    Mirrors ``GET /api/data-apps[?kind=&q=]`` and ``agnes app list [SEARCH] [--linked]``.
+    Mirrors ``GET /api/data-apps[?kind=&q=&view=]`` and ``agnes app list [SEARCH] [--linked] [--view]``.
     Returns a friendly ``data_apps_disabled`` payload (not an error) if data
     apps are disabled on this instance, like the render-directive tools below.
     """
     try:
-        return api_get_json("/api/data-apps", **({"kind": kind} if kind else {}), **({"q": query} if query else {}))
+        return api_get_json(
+            "/api/data-apps",
+            **({"kind": kind} if kind else {}),
+            **({"q": query} if query else {}),
+            **({"view": view} if view != "all" else {}),
+        )
     except V2ClientError as exc:
         if _is_data_apps_disabled(exc):
             return _data_apps_disabled_payload()
@@ -2099,25 +2111,31 @@ def data_app_stop(slug: str) -> dict:
 
 
 @tool(read_only=False, destructive=True)
-def data_app_delete(slug: str, confirm_slug: str) -> dict:
+def data_app_delete(slug: str, confirm_slug: str, keep_tables: bool = False) -> dict:
     """Permanently delete a hosted app - IRREVERSIBLE - owner/Admin only.
 
     Stops the container, revokes its credentials, deletes its drafts, files and
-    secrets and removes the registry row. Its git repository stays on disk and
-    its app-owned tables stay in the catalog. There is no undo, so ``confirm_slug``
-    must repeat ``slug`` exactly; ask the user before calling.
+    secrets and removes the registry row. Its git repository stays on disk; its
+    app-owned tables are deleted unless ``keep_tables`` is true, and then stay in
+    the catalog for an admin. There is no undo, so ``confirm_slug`` must repeat
+    ``slug`` exactly; ask the user before calling.
 
     Args:
         slug:         The app's slug.
         confirm_slug: The same slug again, as an explicit confirmation.
+        keep_tables:  Keep the tables the app collected (default false).
 
-    Returns ``{"status": "deleted"}``. Mirrors ``DELETE /api/data-apps/{slug}``
-    and ``agnes app delete``.
+    Returns ``{"status": "deleted"}``. Mirrors ``DELETE /api/data-apps/{slug}[?delete_tables=]``
+    and ``agnes app delete [--keep-tables]``.
     """
     if confirm_slug != slug:
         raise ValueError("data_app_delete refused: confirm_slug must equal slug exactly")
     try:
-        api_delete(f"/api/data-apps/{_app_segment(slug, 'slug')}")
+        path = f"/api/data-apps/{_app_segment(slug, 'slug')}"
+        if keep_tables:
+            api_delete(path, params={"delete_tables": "false"})
+        else:
+            api_delete(path)
     except V2ClientError as exc:
         raise ValueError(_mcp_error(f"data_app_delete({slug})", exc)) from exc
     return {"status": "deleted"}

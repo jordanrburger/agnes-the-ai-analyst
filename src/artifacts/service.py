@@ -60,6 +60,7 @@ from uuid import uuid4
 
 from sqlalchemy.engine import Connection
 
+from src.artifacts import auth_header as auth_header_module
 from src.artifacts import covers, ids, usage_telemetry
 from src.artifacts.access_requests import ARTIFACT_BINNED, ARTIFACT_DELETED
 from src.artifacts.builder import BuildError, BuiltDocument, build_from_html, build_from_markdown
@@ -194,14 +195,19 @@ def enqueue_mention_jobs(mention_ids: list[str]) -> None:
 #: at creation, as ``secret`` — so returning it later would let anyone who can
 #: list the webhooks forge deliveries. ``secret_hash`` is the column's
 #: pre-0128 name, stripped too so an older row shape can never leak it.
-_WEBHOOK_PRIVATE_FIELDS = frozenset({"signing_key", "secret_hash"})
+_WEBHOOK_PRIVATE_FIELDS = frozenset({"signing_key", "secret_hash", "auth_header_value_enc"})
 
 
 def public_webhook(row: dict) -> dict:
     """The one serializer for a webhook row leaving the service (REST, MCP,
-    CLI all read it through REST): every field except the signing key.
-    Returns a copy; the caller's dict is untouched."""
-    return {k: v for k, v in row.items() if k not in _WEBHOOK_PRIVATE_FIELDS}
+    CLI all read it through REST): every field except the signing key and
+    the sealed auth header value, which is reported as ``auth_header_name``
+    plus ``auth_header_set``. Returns a copy; the caller's dict is untouched."""
+    from src.artifacts.auth_header import public_fields
+
+    out = {k: v for k, v in row.items() if k not in _WEBHOOK_PRIVATE_FIELDS}
+    out.update(public_fields(row))
+    return out
 
 
 #: What a settings patch may touch. Sharing, password, visibility, rotation,
@@ -583,8 +589,11 @@ class ArtifactsService:
                 if isinstance(source, str) and source.strip():
                     return document, source.encode("utf-8"), "source.md"
                 return document, None, None
+            from app.switches import switch_value
+
             markdown = content["markdown"]
-            document = build_from_markdown(markdown, title)
+            web_editor = bool(switch_value("artifact_web_editor"))
+            document = build_from_markdown(markdown, title, slides=web_editor, sized_images=web_editor)
             return document, markdown.encode("utf-8"), "source.md"
         except BuildError as exc:
             raise BuildFailed(str(exc)) from exc
@@ -736,6 +745,7 @@ class ArtifactsService:
         keywords: list[str] | None = None,
         rename_to: str | None = None,
         require_head: bool = False,
+        publish_token: str | None = None,
     ) -> dict:
         """The two-phase publish, used by both :meth:`create` and
         :meth:`submit_version`. See the module docstring for the ordering.
@@ -812,6 +822,7 @@ class ArtifactsService:
                 writing_style_digest=writing_style[1],
                 summary=summary,
                 keywords=keywords,
+                publish_token=publish_token,
             )
 
         try:  # upload
@@ -1128,6 +1139,7 @@ class ArtifactsService:
         comments_visible: bool = True,
         reader_menu_hidden: list[str] | str | None = None,
         cover: Any = None,
+        publish_token: str | None = None,
     ) -> dict:
         """Create an artifact and its first, ``live`` version."""
         self._check_visibility(visibility)
@@ -1176,6 +1188,7 @@ class ArtifactsService:
                 summary=summary,
                 keywords=keywords,
                 preassign_id=cover_key is not None,
+                publish_token=publish_token,
             )
         except Exception:
             if cover_key is not None:
@@ -1221,6 +1234,7 @@ class ArtifactsService:
         summary: Any,
         keywords: Any,
         preassign_id: bool = False,
+        publish_token: str | None = None,
     ) -> dict:
         preassigned = {"artifact_id": artifact_id} if preassign_id else {}
         artifact = self.repo.create(
@@ -1265,6 +1279,7 @@ class ArtifactsService:
             actions=actions,
             summary=summary,
             keywords=keywords,
+            publish_token=publish_token,
         )
         return artifact
 
@@ -1285,6 +1300,7 @@ class ArtifactsService:
         require_head: bool = False,
         content_system_ref: Any = None,
         writing_style_ref: Any = None,
+        publish_token: str | None = None,
     ) -> dict:
         """Publish a new ``live`` version — Editors only (the owner, the
         ``manage`` level, an admin). Everyone else contributes a comment.
@@ -1367,6 +1383,7 @@ class ArtifactsService:
             keywords=checked["keywords"],
             rename_to=title.strip() if title is not None else None,
             require_head=require_head,
+            publish_token=publish_token,
         )
         self.notify_changed(artifact_id, "version")
         usage_telemetry.emit(
@@ -1942,9 +1959,13 @@ class ArtifactsService:
             if effective_mode == "viewer" and (artifact.get("data_mode") or "none") != "viewer":
                 # Per-reader data hands each reader's rows to this artifact's
                 # script: only an approved author may switch it on.
+                from src.artifacts.owner_only_data import is_chat_pin, owner_only_chat_live_data
                 from src.artifacts.viewer_authors import require_approved_author
 
-                require_approved_author(self._user_id(actor, required=False))
+                if not is_chat_pin(artifact) or not owner_only_chat_live_data(
+                    artifact, self.repo.get_version(artifact_id, artifact.get("head_version") or 0), data_mode="viewer"
+                ):
+                    require_approved_author(self._user_id(actor, required=False))
             if effective_mode == "shared":
                 if not identity:
                     raise InvalidContent(
@@ -1959,7 +1980,15 @@ class ArtifactsService:
         if patch.get("data_mode") == "viewer":
             # Viewer data reaches the author's script; it waits for the
             # head version's security review (src/artifacts/code_review.py).
-            self._request_code_review(artifact_id)
+            from src.artifacts.owner_only_data import is_chat_pin, owner_only_chat_live_data
+
+            if not is_chat_pin(artifact):
+                self._request_code_review(artifact_id)
+            else:
+                fresh = self._require(artifact_id)
+                version = self.repo.get_version(artifact_id, fresh.get("head_version") or 0)
+                if not owner_only_chat_live_data(fresh, version):
+                    self._request_code_review(artifact_id)
         return self.data_settings(artifact_id)
 
     def _check_interval(self, value: Any) -> int:
@@ -2605,6 +2634,7 @@ class ArtifactsService:
         )
         self._events_committed()
         self._enqueue_mentions(added.get("mentions") or [])
+        self._enqueue_reply_emails(thread, added, user_id)
         self.notify_changed(artifact_id, "comment", comment_author=thread.get("author_user_id"))
         usage_telemetry.emit(
             usage_telemetry.EVENT_COMMENT, artifact_id, actor=actor, attributes={"agnes.comment.action": "reply"}
@@ -2617,6 +2647,17 @@ class ArtifactsService:
             attrs={"comment_action": "reply"},
         )
         return self._with_author_names([{"replies": [added]}])[0]["replies"][0]
+
+    def _enqueue_reply_emails(self, thread: dict, reply: dict, author_id: str) -> None:
+        from app.worker.kinds_artifact_replies import emails_enabled, enqueue_reply_jobs, reply_recipients
+
+        try:
+            if not emails_enabled():
+                return
+            mentioned = [m["user_id"] for m in reply.get("mentions") or [] if m.get("user_id")]
+            enqueue_reply_jobs(str(reply["id"]), reply_recipients(thread, author_id, mentioned))
+        except Exception:
+            log.warning("artifacts: could not enqueue reply emails for %s", reply.get("id"), exc_info=True)
 
     def _enqueue_mentions(self, mentions: list[dict]) -> None:
         ids = [m["id"] for m in mentions]
@@ -3012,7 +3053,15 @@ class ArtifactsService:
     # change webhooks (wave 2 Task 5, spec §3)
     # ------------------------------------------------------------------
 
-    def create_webhook(self, *, actor: Any, artifact_id: str, url: str, events: list[str] | None = None) -> dict:
+    def create_webhook(
+        self,
+        *,
+        actor: Any,
+        artifact_id: str,
+        url: str,
+        events: list[str] | None = None,
+        auth_header: dict | None = None,
+    ) -> dict:
         """Register one change webhook. Returns ``secret`` — shown here and
         never again. ``events`` omitted (``None``) subscribes to
         :data:`DEFAULT_WEBHOOK_EVENTS`: never ``expiry``, which is opt-in.
@@ -3027,6 +3076,7 @@ class ArtifactsService:
         self._require(artifact_id)
         if not isinstance(url, str) or not url.strip():
             raise InvalidContent("url must be a non-empty string")
+        header = auth_header_module.parse_request(auth_header) if auth_header is not None else None
         if events is None:
             events = list(DEFAULT_WEBHOOK_EVENTS)
         if not events or not isinstance(events, list) or any(e not in WEBHOOK_EVENTS for e in events):
@@ -3040,12 +3090,26 @@ class ArtifactsService:
         if len(self.webhooks.list(artifact_id)) >= cap:
             raise QuotaExceeded(f"this artifact already has {cap} webhooks", hint="delete one you no longer need")
         secret = new_signing_key()
+        webhook_id = prefixed("awh")
+        sealed = None
+        if header is not None:
+            sealed = auth_header_module.seal(
+                auth_header_module.PURPOSE_WEBHOOK,
+                row_id=webhook_id,
+                owner_id=artifact_id,
+                url=url.strip(),
+                name=header[0],
+                value=header[1],
+            )
         row = self.webhooks.create(
             artifact_id,
             url=url.strip(),
             signing_key=secret,
             events=list(dict.fromkeys(events)),
             created_by=self._user_id(actor),
+            webhook_id=webhook_id,
+            auth_header_name=header[0] if header is not None else None,
+            auth_header_value_enc=sealed,
             # The check above is the cheap early answer; the repo re-checks
             # under a per-artifact lock so two concurrent creates cannot
             # both take the last slot.
@@ -3110,18 +3174,22 @@ class ArtifactsService:
         status_code: int | None = None
         error: str | None = None
         try:
-            status_code = int(send(webhook["url"], webhook["signing_key"], body))
-        except ValueError as exc:
-            error = f"webhook url refused: {exc}"
+            headers = auth_header_module.headers_for_send(auth_header_module.PURPOSE_WEBHOOK, webhook)
+        except auth_header_module.AuthHeaderUnreadable:
+            return {"status_code": None, "ok": False, "error": auth_header_module.UNREADABLE_MESSAGE, "duration_ms": 0}
+        try:
+            status_code = int(send(webhook["url"], webhook["signing_key"], body, headers))
         except Exception as exc:  # noqa: BLE001 — the receiver failing IS the answer, never a 500
-            error = str(exc) or type(exc).__name__
+            error = auth_header_module.describe_send_error(
+                exc, refused="webhook url refused", secrets=tuple((headers or {}).values())
+            )
         duration_ms = int((time.monotonic() - started) * 1000)
         ok = status_code is not None and 200 <= status_code < 300
         if status_code is not None and not ok:
             error = f"the receiver answered HTTP {status_code}"
         return {"status_code": status_code, "ok": ok, "error": error, "duration_ms": duration_ms}
 
-    def send_test_url(self, *, actor: Any, artifact_id: str, url: str) -> dict:
+    def send_test_url(self, *, actor: Any, artifact_id: str, url: str, auth_header: dict | None = None) -> dict:
         """Deliver ONE ``kinds: ["test"]`` notification to a URL that is not a
         webhook yet — the "Send test" next to the URL field, before saving.
 
@@ -3137,6 +3205,7 @@ class ArtifactsService:
         if not isinstance(url, str) or not url.strip():
             raise InvalidContent("url must be a non-empty string")
         url = url.strip()
+        header = auth_header_module.parse_request(auth_header) if auth_header is not None else None
         try:
             self._webhook_url_validator()(url)
         except ValueError as exc:
@@ -3158,12 +3227,13 @@ class ArtifactsService:
         started = time.monotonic()
         status_code: int | None = None
         error: str | None = None
+        headers = {header[0]: header[1]} if header is not None else None
         try:
-            status_code = int(self._webhook_sender()(url, key, body))
-        except ValueError as exc:
-            error = f"webhook url refused: {exc}"
+            status_code = int(self._webhook_sender()(url, key, body, headers))
         except Exception as exc:  # noqa: BLE001 — the receiver failing IS the answer, never a 500
-            error = str(exc) or type(exc).__name__
+            error = auth_header_module.describe_send_error(
+                exc, refused="webhook url refused", secrets=tuple((headers or {}).values())
+            )
         ok = status_code is not None and 200 <= status_code < 300
         if status_code is not None and not ok:
             error = f"the receiver answered HTTP {status_code}"

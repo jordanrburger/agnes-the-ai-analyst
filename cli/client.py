@@ -94,10 +94,15 @@ _RETRY_ATTEMPTS = int(os.environ.get("AGNES_STREAM_RETRIES", "3"))
 _RETRY_BACKOFFS_S = (0.3, 1.0, 3.0)  # seconds before attempt 2, 3, 4
 _IDENTITY_ENCODING = {"Accept-Encoding": "identity"}
 
+
+def query_timeout(default: float) -> float:
+    return float(os.environ.get("AGNES_QUERY_TIMEOUT") or default)
+
+
 # Long-running query timeout. /api/query forwards to BigQuery for remote
 # tables, where SELECTs routinely run for minutes. The default 30s HTTP
 # timeout dies long before BQ finishes. Operators tune via AGNES_QUERY_TIMEOUT.
-QUERY_TIMEOUT_S = float(os.environ.get("AGNES_QUERY_TIMEOUT", "300"))
+QUERY_TIMEOUT_S = query_timeout(300)
 
 # Range-chunked parallel download — see `stream_download` docstring. Defaults
 # tuned for the corp-VPN per-flow rate-limiting case (single-stream throttled
@@ -322,11 +327,15 @@ def _translate_transport_error(
         # (the 30s default on `agnes catalog` etc.) it's just confusing.
         if wait_s >= 60:
             hint = (
-                "If this is `agnes query --remote` against a heavy BQ view, "
+                "If this is `agnes query --remote` or `agnes snapshot create` against a heavy BQ view, "
                 "the underlying BQ job took longer than the wait window. Try:\n"
                 "  • narrow the WHERE (especially the partition column from `agnes catalog --json`)\n"
-                "  • `agnes snapshot create <table> ... --estimate` to materialize once + query locally\n"
-                "  • set AGNES_QUERY_TIMEOUT=600 for a longer client-side wait\n"
+                "  • `agnes snapshot create <table> --select ... --where ...` to materialize a narrower slice once "
+                "+ query locally (`--estimate` shows its size first)\n"
+                f"  • set AGNES_QUERY_TIMEOUT={max(1200, int(wait_s) * 2)} (seconds) for a longer client-side wait\n"
+                "  • when the server runs the job through bigquery_query(), it is also cut off at the BigQuery "
+                "query timeout (`data_source.bigquery.query_timeout_ms`, 600 s by default), which an admin "
+                "can raise in Instance settings\n"
                 f"Full traceback: {log}"
             )
         else:

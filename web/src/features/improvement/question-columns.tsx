@@ -1,9 +1,17 @@
 import { Badge, Button, FormGroup, Label, Textarea } from '@keboola/design'
 import { useEffect, useState } from 'react'
-import { AppLink, RowActions, Timestamp, type Column, type RowAction } from '../../patterns'
+import {
+  AppLink,
+  RowActions,
+  Timestamp,
+  TitleCell,
+  type Column,
+  type RowAction,
+} from '../../patterns'
 import { newRequestPath } from '../decisions/requests'
 import { decisionPath } from '../decisions/types'
 import { DialogShell } from '../../patterns/DialogShell'
+import { StatusMark } from '../../patterns/StatusMark'
 import type { OpenQuestion } from './types'
 
 export type QuestionView = 'open' | 'answered' | 'dismissed' | 'decided'
@@ -19,13 +27,15 @@ export function questionSearchText(row: OpenQuestion): string[] {
   return [...row.wordings.map((wording) => wording.subject), row.domain?.name ?? '']
 }
 
-export const QUESTION_COLUMNS: Column<OpenQuestion>[] = [
+export const questionColumns = (
+  openHref: (questionId: string) => string,
+): Column<OpenQuestion>[] => [
   {
     id: 'question',
     header: 'Question',
     cell: (row) => (
       <>
-        {row.subject}{' '}
+        <TitleCell href={openHref(row.question_id)} title={row.subject} />
         {row.wordings.length > 1 && (
           <Badge variant="pill" color="gray-inverse">
             {row.wordings.length} wordings
@@ -37,9 +47,9 @@ export const QUESTION_COLUMNS: Column<OpenQuestion>[] = [
           </Badge>
         )}{' '}
         {row.reopened && (
-          <Badge variant="pill" color="orange-inverse" title="Asked again after it was decided">
-            Reopened
-          </Badge>
+          <span title="Asked again after it was decided">
+            <StatusMark tone="needs-you" label="Reopened" />
+          </span>
         )}
         {row.status === 'decided' && row.decision_id && (
           <>

@@ -504,13 +504,20 @@ def _every_route(c, headers, proposal_id, item_id):
     ]
 
 
+def _agent_credential(scope):
+    from app.auth.jwt import create_access_token
+    from tests.helpers.auth import mint_mcp_oauth_token
+
+    if scope == "mcp-oauth":
+        return mint_mcp_oauth_token("admin1", "admin@test.com")
+    return create_access_token("admin1", "admin@test.com", extra_claims={"scope": scope})
+
+
 @pytest.mark.parametrize("scope", ["chat", "mcp-oauth"])
 def test_an_admins_agent_credential_is_refused(api, scope):
-    from app.auth.jwt import create_access_token
-
     item_id = api["approve"](("md_finance",))
     proposal = api["propose"]()
-    agent = _auth(create_access_token("admin1", "admin@test.com", extra_claims={"scope": scope}))
+    agent = _auth(_agent_credential(scope))
     responses = _every_route(api["client"], agent, proposal["id"], item_id)
     assert [r.status_code for r in responses] == [403] * len(responses), [r.text for r in responses]
     assert {r.json()["detail"] for r in responses} == {_PERSON_CREDENTIAL_REQUIRED}
@@ -631,7 +638,7 @@ def test_a_partial_curator_reads_but_cannot_decide_a_multi_domain_proposal_or_it
     assert improvement_proposals_repo().get(proposal["id"], reader=MemoryReader.organisation())["status"] == "drafted"
 
     own = api["propose"](("md_finance",))
-    api["propose"](())
+    unassigned = api["propose"](())
 
     def can_decide(headers):
         rows = c.get("/api/memory/proposals?status=open", headers=headers).json()["proposals"]
@@ -641,6 +648,18 @@ def test_a_partial_curator_reads_but_cannot_decide_a_multi_domain_proposal_or_it
     assert set(can_decide(api["admin"]).values()) == {True}
     assert c.get(f"/api/memory/proposals/{own['id']}", headers=api["curator"]).json()["can_decide"] is True
     assert c.get(f"/api/memory/proposals/{proposal['id']}", headers=api["curator"]).json()["can_decide"] is False
+
+    admin_rows = c.get("/api/memory/proposals?status=open", headers=api["admin"]).json()["proposals"]
+    assert {r["id"]: r["who_decides"]["kind"] for r in admin_rows} == {
+        proposal["id"]: "no_shared_curator",
+        own["id"]: "domain_curators",
+        unassigned["id"]: "admins",
+    }
+    from src.repositories import resource_grants_repo
+
+    resource_grants_repo().create(api["curators_group"], "memory_domain_curation", "md_data", assigned_by="admin1")
+    detail = c.get(f"/api/memory/proposals/{proposal['id']}", headers=api["admin"]).json()
+    assert detail["who_decides"] == {"kind": "domain_curators", "domain_ids": ["md_finance", "md_data"]}
     assert memory_items_repo().get(item_id, reader=MemoryReader.organisation())["status"] == "active"
 
 
@@ -934,6 +953,25 @@ def test_item_usage_lists_conversations_with_their_outcome(api):
     assert body["totals"] == {"conversations": 2, "delivered": 1, "retrieved": 1, "succeeded": 1, "with_facets": 1}
     outcomes = {row["thread_id"]: row["task_succeeded"] for row in body["usage"]}
     assert outcomes == {"t-1": True, "t-2": None}
+
+
+def test_item_page_names_the_approver_and_links_only_the_viewers_own_chat(api):
+    from app.chat.types import Surface
+    from src.repositories import chat_session_repo, users_repo
+
+    item_id = api["approve"](["md_finance"])
+    curator_email = users_repo().get_by_id("analyst1")["email"]
+    own_chat = chat_session_repo().create_session(user_email=curator_email, surface=Surface.WEB)
+    others_chat = chat_session_repo().create_session(user_email="someone-else@test.com", surface=Surface.WEB)
+    _record_usage(item_id, own_chat.id, "delivered", None)
+    _record_usage(item_id, others_chat.id, "delivered", None)
+    c = api["client"]
+    revision = c.get(f"/api/memory/items/{item_id}", headers=api["curator"]).json()["revisions"][0]
+    approver = users_repo().get_by_id(revision["created_by"])
+    assert revision["created_by_name"] == ((approver.get("name") or "").strip() or approver["email"])
+    usage = c.get(f"/api/memory/items/{item_id}/usage", headers=api["curator"]).json()["usage"]
+    links = {row["thread_id"]: row["conversation_url"] for row in usage}
+    assert links == {own_chat.id: f"/chat?session={own_chat.id}", others_chat.id: None}
 
 
 def test_a_curator_of_another_domain_cannot_read_item_usage(api):
@@ -1396,10 +1434,8 @@ def test_someone_without_rights_and_a_metric_owner_are_refused(api, requested_ch
 
 @pytest.mark.parametrize("scope", ["chat", "mcp-oauth"])
 def test_an_agent_credential_cannot_edit_a_statement(api, requested_checks, scope):
-    from app.auth.jwt import create_access_token
-
     proposal = api["propose"]()
-    agent = _auth(create_access_token("admin1", "admin@test.com", extra_claims={"scope": scope}))
+    agent = _auth(_agent_credential(scope))
     response = api["client"].put(_edit_url(proposal["id"]), json=_edit_body(), headers=agent)
     assert response.status_code == 403
     assert response.json()["detail"] == _PERSON_CREDENTIAL_REQUIRED
@@ -1422,6 +1458,45 @@ def test_the_second_of_two_edits_from_the_same_statement_is_a_conflict(api, requ
     assert stale.json()["detail"]["error"] == "statement_changed"
     assert _proposal_row(proposal["id"])["payload"]["statement"] == NEW_STATEMENT
     assert requested_checks == [[proposal["id"]]]
+
+
+def test_an_approval_from_a_stale_dialog_does_not_overwrite_a_saved_edit(api, requested_checks):
+    proposal = api["propose"]()
+    c = api["client"]
+    url = f"/api/memory/proposals/{proposal['id']}"
+    assert c.put(_edit_url(proposal["id"]), json=_edit_body(), headers=api["admin"]).status_code == 200
+    seen = "Bench means the is_bench flag."
+    stale = {"decision": "approve", "statement": seen, "expected_statement": seen, "note": "checked"}
+    refused = c.patch(url, json=stale, headers=api["curator"])
+    assert refused.status_code == 409
+    assert refused.json()["detail"]["error"] == "statement_changed"
+    assert _proposal_row(proposal["id"])["status"] == "drafted"
+    latest = {**stale, "statement": NEW_STATEMENT, "expected_statement": NEW_STATEMENT}
+    approved = c.patch(url, json=latest, headers=api["curator"])
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["item"]["statement"] == NEW_STATEMENT
+
+
+def test_retiring_an_item_lists_and_closes_its_open_retire_proposals(api):
+    c = api["client"]
+    item_id = api["approve"](("md_finance",))
+    retire = api["propose"](action="retire", target_id=item_id)
+    conflict = api["propose"](action="resolve_conflict", target_id=item_id, conflicts=(item_id,))
+    listed = c.get(f"/api/memory/items/{item_id}", headers=api["curator"]).json()["open_proposals"]
+    assert {(p["id"], p["role"]) for p in listed} == {(retire["id"], "target"), (conflict["id"], "target")}
+    assert c.post(f"/api/memory/items/{item_id}/retire", json={}, headers=api["curator"]).status_code == 200
+    assert _proposal_row(retire["id"])["status"] == "applied"
+    assert _proposal_row(conflict["id"])["status"] == "drafted"
+    left_open = api["propose"](action="retire", target_id=item_id)
+    assert c.post(f"/api/memory/items/{item_id}/retire", json={}, headers=api["curator"]).status_code == 409
+    assert _proposal_row(left_open["id"])["status"] == "applied"
+    refused = c.patch(f"/api/memory/proposals/{conflict['id']}", json={"decision": "approve"}, headers=api["admin"])
+    assert refused.json()["detail"]["error"] == "target_not_active"
+    added = c.patch(
+        f"/api/memory/proposals/{conflict['id']}", json={"decision": "approve", "as_new_item": True}, headers=api["admin"]
+    )
+    assert added.status_code == 200, added.text
+    assert added.json()["item"]["id"] != item_id
 
 
 def test_whitespace_differences_are_not_a_conflict(api, requested_checks):
@@ -1811,3 +1886,66 @@ def test_an_admin_can_discard_the_original_alone_without_requeuing_the_checks(ap
     assert refused.status_code == 403
     rows, _ = audit_repo().query(action="memory.proposal_statement_edited", limit=10)
     assert NEW_STATEMENT not in json.dumps([str(r["params"]) for r in rows])
+
+
+def _approve_titled(api, title, domains=("md_finance",)):
+    proposal = api["propose"](domains, title=title)
+    decided = api["client"].patch(
+        f"/api/memory/proposals/{proposal['id']}", json={"decision": "approve"}, headers=api["admin"]
+    )
+    assert decided.status_code == 200, decided.text
+    return decided.json()["item"]["id"]
+
+
+def test_every_item_is_reachable_by_cursor_with_true_totals_and_facet_counts(api):
+    import sqlalchemy as sa
+
+    from src.repositories import memory_items_repo
+
+    finance = [api["approve"](("md_finance",)) for _ in range(3)]
+    data = api["approve"](("md_data",))
+    repo = memory_items_repo()
+    with repo._engine.begin() as conn:
+        conn.execute(sa.update(repo._items).values(verification="unverified"))
+        conn.execute(sa.update(repo._items).where(repo._items.c.id == finance[0]).values(verification="failing"))
+    c = api["client"]
+
+    def page(headers, **params):
+        answer = c.get("/api/memory/items", params={"status": "active", **params}, headers=headers)
+        assert answer.status_code == 200, answer.text
+        return answer.json()
+
+    first = page(api["admin"], limit=3)
+    rest = page(api["admin"], limit=3, cursor=first["next_cursor"])
+    assert (len(first["items"]), len(rest["items"]), rest["next_cursor"]) == (3, 1, None)
+    assert {i["id"] for i in first["items"] + rest["items"]} == {*finance, data}
+    assert (first["total"], first["status_counts"]) == (4, {"active": 4})
+    assert first["domain_counts"] == {"md_finance": 3, "md_data": 1}
+    assert first["verification_counts"] == {"unverified": 3, "failing": 1}
+
+    failing = page(api["admin"], verification="failing")
+    assert ([i["id"] for i in failing["items"]], failing["total"]) == ([finance[0]], 1)
+    assert failing["verification_counts"] == {"unverified": 3, "failing": 1}
+    assert failing["domain_counts"] == {"md_finance": 1}
+
+    curated = page(api["curator"])
+    assert ({i["id"] for i in curated["items"]}, curated["total"]) == (set(finance), 3)
+    assert curated["domain_counts"] == {"md_finance": 3}
+    assert page(api["curator"], domain_id="md_data")["total"] == 0
+    assert c.get("/api/memory/items", params={"cursor": "not-a-cursor"}, headers=api["admin"]).status_code == 422
+
+
+def test_item_search_needs_every_word_and_treats_like_wildcards_literally(api):
+    needle = _approve_titled(api, "Quarterly churn_rate 100% rule")
+    decoy = _approve_titled(api, "Quarterly churnXrate 1000 rule")
+    accented = _approve_titled(api, "Café budgets in Poznań")
+    c = api["client"]
+
+    def found(q):
+        body = c.get("/api/memory/items", params={"q": q}, headers=api["admin"]).json()
+        return {i["id"] for i in body["items"]}, body["total"]
+
+    assert found("churn_rate 100%") == ({needle}, 1)
+    assert found("rule quarterly") == ({needle, decoy}, 2)
+    assert found("churn%rate") == (set(), 0)
+    assert found("cafe POZNAN") == ({accented}, 1)

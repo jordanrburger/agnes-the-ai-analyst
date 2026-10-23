@@ -16,6 +16,7 @@ import {
   type Column,
   type PageHeaderFact,
   type PageHeaderStatus,
+  type StatusTone,
   type DetailSection,
   useNarrow,
   Timestamp,
@@ -56,7 +57,7 @@ function gotchaBadge(t: DataPackageDetailTable) {
       placement="top"
     >
       <span tabIndex={0} className="tw:inline-flex" data-row-activate-ignore>
-        <Badge color="amber">
+        <Badge color="amber-inverse">
           {keys.length === 1 ? '1 key gotcha' : `${keys.length} key gotchas`}
         </Badge>
       </span>
@@ -299,23 +300,21 @@ export function mainSections(
   return sections
 }
 
-type AvailabilityStatus = 'neutral' | 'success'
-
 export function availabilityState(pkg: DataPackageDetail): {
   label: string
-  status: AvailabilityStatus
+  tone: StatusTone
   text: ReactNode
 } {
   if (!pkg.deliverable)
     return {
       label: 'Coming soon',
-      status: 'neutral',
+      tone: 'unavailable',
       text: 'This package cannot be downloaded yet. It becomes available once an admin publishes it.',
     }
   if (pkg.effective_requirement === 'required')
     return {
       label: 'Automatic',
-      status: 'success',
+      tone: 'ready',
       text: (
         <>
           Set to Automatic for your groups, so <code>agnes pull</code> always keeps a local copy.
@@ -325,7 +324,7 @@ export function availabilityState(pkg: DataPackageDetail): {
   if (pkg.materialized)
     return {
       label: 'Downloaded locally',
-      status: 'success',
+      tone: 'ready',
       text: (
         <>
           <code>agnes pull</code> keeps these tables on your laptop.
@@ -334,7 +333,7 @@ export function availabilityState(pkg: DataPackageDetail): {
     }
   return {
     label: 'Not downloaded',
-    status: 'neutral',
+    tone: 'draft',
     text: 'You have access to this package. Download it to query the tables locally.',
   }
 }
@@ -352,7 +351,7 @@ export function availabilityStatus(pkg: DataPackageDetail): PageHeaderStatus {
   const availability = availabilityState(pkg)
   return {
     label: availability.label,
-    color: availability.status === 'success' ? 'green-inverse' : 'gray-inverse',
+    tone: availability.tone,
     hint: showsAvailabilityNote(pkg) ? undefined : availability.text,
   }
 }

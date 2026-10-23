@@ -77,6 +77,9 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "admin_queue_notification_state": ["queue_key"],
     "personal_agents": ["user_id"],
     "knowledge_repositories": ["user_id"],
+    "knowledge_repository_files": ["user_id", "path"],
+    "knowledge_repository_links": ["user_id", "from_path", "to_path", "link_text"],
+    "knowledge_repository_leases": ["user_id"],
     "agent_notify_outbox": ["key"],
     "agent_thread_post_receipts": ["producer_key"],
     "user_memory_settings": ["user_id"],
@@ -107,6 +110,8 @@ _PK_COLUMNS: dict[str, list[str]] = {
     # 2026-09-23 autonomous coding agents (PG-only; keep the map honest)
     "agent_execution_profiles": ["agent_id"],
     "agent_pauses": ["agent_id"],
+    "agent_avatars": ["agent_id"],
+    "home_layouts": ["user_id"],
     "agent_contacts": ["agent_id", "user_id"],
     "agent_task_runs": ["run_id"],
     "agent_tool_approvals": ["agent_id", "grant_key"],
@@ -211,6 +216,8 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "export_watermarks": ["name"],
     # Per-user Google group sync clock (PG-only, migration 0175)
     "google_group_sync_state": ["user_id"],
+    "org_sources": ["source"],
+    "user_org_attributes": ["email"],
     "source_user_credentials": ["connection_key", "user_id"],
     "source_oauth_flows": ["nonce"],
     "group_sync_state": ["user_id", "source"],

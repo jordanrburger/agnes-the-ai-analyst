@@ -31,6 +31,7 @@ import time
 from datetime import UTC, datetime
 from typing import Any
 
+from src.artifacts import auth_header as auth_header_module
 from src.artifacts.errors import ArtifactError, InvalidContent, NotFound, QuotaExceeded
 from src.artifacts.ids import prefixed
 from src.artifacts.secrets import new_signing_key
@@ -59,12 +60,16 @@ MAX_DIFF_BYTES_PER_ARTIFACT = 4 * 1024
 DIGEST_JOB_KIND = "artifact-watch-deliver"
 RELAY_JOB_KIND = "artifact-watch-relay"
 
-_PRIVATE_FIELDS = frozenset({"signing_key"})
+_PRIVATE_FIELDS = frozenset({"signing_key", "auth_header_value_enc"})
 
 
 def public_channel(row: dict) -> dict:
-    """A channel row as it may leave the service — never the signing key."""
-    return {k: v for k, v in row.items() if k not in _PRIVATE_FIELDS}
+    """A channel row as it may leave the service — never the signing key or
+    the sealed auth header value (``auth_header_name`` and ``auth_header_set``
+    say whether one is configured)."""
+    out = {k: v for k, v in row.items() if k not in _PRIVATE_FIELDS}
+    out.update(auth_header_module.public_fields(row))
+    return out
 
 
 def max_channels_per_user() -> int:
@@ -161,7 +166,9 @@ def telegram_chat_id(user_id: str) -> int | None:
         link = notifications_telegram_repo().get_link(user_id)
     except Exception:  # noqa: BLE001
         return None
-    return int(link["chat_id"]) if link and link.get("chat_id") is not None else None
+    if not link or link.get("chat_id") is None or int(link["chat_id"]) <= 0:
+        return None
+    return int(link["chat_id"])
 
 
 def slack_user_id(user_id: str) -> str | None:
@@ -218,10 +225,10 @@ def validate_url(url: str) -> None:
     validate_and_resolve(url)
 
 
-def post_signed(url: str, key: str, body: dict) -> int:
+def post_signed(url: str, key: str, body: dict, extra_headers: dict[str, str] | None = None) -> int:
     from app.chat.webhook_delivery import post_signed_once
 
-    return int(post_signed_once(url, key, body))
+    return int(post_signed_once(url, key, body, extra_headers))
 
 
 def dispatch_agent_run(
@@ -345,6 +352,7 @@ def create_channel(
     deliver_to: Any = "agnes",
     digest_minutes: Any = DEFAULT_DIGEST_MINUTES,
     is_default: Any = False,
+    auth_header: Any = None,
 ) -> dict:
     """Create one channel. A URL channel's response carries the plaintext
     ``secret`` ONCE — it is the signing key: the receiver verifies a delivery
@@ -362,9 +370,25 @@ def create_channel(
             validate_url(url.strip())
         except ValueError as exc:
             raise InvalidContent(f"url refused: {exc}") from None
+        header = auth_header_module.parse_request(auth_header) if auth_header is not None else None
         secret = new_signing_key()
-        fields.update(url=url.strip(), signing_key=secret)
+        channel_id = prefixed("awc")
+        fields.update(url=url.strip(), signing_key=secret, channel_id=channel_id)
+        if header is not None:
+            fields.update(
+                auth_header_name=header[0],
+                auth_header_value_enc=auth_header_module.seal(
+                    auth_header_module.PURPOSE_CHANNEL,
+                    row_id=channel_id,
+                    owner_id=user_id,
+                    url=url.strip(),
+                    name=header[0],
+                    value=header[1],
+                ),
+            )
     elif target_kind == "agent":
+        if auth_header is not None:
+            raise auth_header_module.InvalidAuthHeader("an auth header applies to a URL channel only")
         _require_agent_profiles()
         row = _resolve_agent(user_id, agent)
         fields.update(
@@ -436,14 +460,9 @@ def update_channel(user_id: str, ref: str, **fields: Any) -> dict:
     import sqlalchemy as sa
 
     row = _find(user_id, ref)
-    if fields.get("is_default") is not None:
-        if not isinstance(fields["is_default"], bool):
-            raise InvalidContent("is_default must be true or false")
-        if fields["is_default"]:
-            _repo().set_default_channel(user_id, row["id"])
-        elif row.get("is_default"):
-            _repo().set_default_channel(user_id, None)
-        row = _find(user_id, row["id"])
+    is_default = fields.get("is_default")
+    if is_default is not None and not isinstance(is_default, bool):
+        raise InvalidContent("is_default must be true or false")
     patch: dict[str, Any] = {}
     if fields.get("name") is not None:
         patch["name"] = _check_name(fields["name"])
@@ -460,15 +479,44 @@ def update_channel(user_id: str, ref: str, **fields: Any) -> dict:
             patch["instruction"] = _check_instruction(fields["instruction"])
         if fields.get("deliver_to") is not None:
             patch["deliver_to"] = _check_deliver_to(user_id, fields["deliver_to"])
-    if not patch:
-        return public_channel(row)
-    try:
-        updated = _repo().update_channel(row["id"], user_id, **patch)
-    except sa.exc.IntegrityError:
-        raise ArtifactError("channel_exists", 409, f"you already have a channel named '{patch.get('name')}'") from None
-    if updated is None:
-        raise NotFound("no such watch channel")
-    return public_channel(updated)
+    if "auth_header" in fields:
+        patch.update(_auth_header_patch(row, user_id, fields["auth_header"]))
+    if patch:
+        try:
+            updated = _repo().update_channel(row["id"], user_id, **patch)
+        except sa.exc.IntegrityError:
+            raise ArtifactError(
+                "channel_exists", 409, f"you already have a channel named '{patch.get('name')}'"
+            ) from None
+        if updated is None:
+            raise NotFound("no such watch channel")
+        row = updated
+    if is_default is not None:
+        if is_default:
+            _repo().set_default_channel(user_id, row["id"])
+        elif row.get("is_default"):
+            _repo().set_default_channel(user_id, None)
+        row = _find(user_id, row["id"])
+    return public_channel(row)
+
+
+def _auth_header_patch(row: dict, user_id: str, auth_header: Any) -> dict[str, Any]:
+    if auth_header is None:
+        return {"auth_header_name": None, "auth_header_value_enc": None}
+    if row["target_kind"] != "url":
+        raise auth_header_module.InvalidAuthHeader("an auth header applies to a URL channel only")
+    name, value = auth_header_module.parse_request(auth_header)
+    return {
+        "auth_header_name": name,
+        "auth_header_value_enc": auth_header_module.seal(
+            auth_header_module.PURPOSE_CHANNEL,
+            row_id=row["id"],
+            owner_id=user_id,
+            url=row["url"],
+            name=name,
+            value=value,
+        ),
+    }
 
 
 def delete_channel(user_id: str, ref: str) -> dict:
@@ -496,11 +544,20 @@ def test_channel(user_id: str, ref: str) -> dict:
         status_code: int | None = None
         error: str | None = None
         try:
-            status_code = post_signed(row["url"], row["signing_key"], body)
-        except ValueError as exc:
-            error = f"url refused: {exc}"
+            headers = auth_header_module.headers_for_send(auth_header_module.PURPOSE_CHANNEL, row)
+        except auth_header_module.AuthHeaderUnreadable:
+            return {
+                "ok": False,
+                "status_code": None,
+                "error": auth_header_module.UNREADABLE_MESSAGE,
+                "duration_ms": 0,
+            }
+        try:
+            status_code = post_signed(row["url"], row["signing_key"], body, headers)
         except Exception as exc:  # noqa: BLE001 — the receiver failing IS the answer
-            error = str(exc) or type(exc).__name__
+            error = auth_header_module.describe_send_error(
+                exc, refused="url refused", secrets=tuple((headers or {}).values())
+            )
         ok = status_code is not None and 200 <= status_code < 300
         if status_code is not None and not ok:
             error = f"the receiver answered HTTP {status_code}"

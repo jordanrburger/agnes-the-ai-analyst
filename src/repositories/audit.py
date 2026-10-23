@@ -8,6 +8,7 @@ from typing import Any, Optional, List, Dict
 import duckdb
 
 from src.audit_context import (
+    apply_broker_replay_attribution,
     apply_view_as_attribution,
     auto_client_ip,
     auto_client_kind,
@@ -143,6 +144,7 @@ class AuditRepository:
         # (a request-scoped fact no call site can be expected to thread
         # through); mirrored verbatim in audit_pg.py.
         user_id, params = apply_view_as_attribution(user_id, params)
+        client_kind, params = apply_broker_replay_attribution(client_kind, params)
         self.conn.execute(
             """INSERT INTO audit_log
                (id, timestamp, user_id, action, resource, params, result, duration_ms,

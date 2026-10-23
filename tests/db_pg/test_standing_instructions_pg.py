@@ -591,9 +591,9 @@ def test_a_shared_chat_is_told_when_the_last_shared_instruction_goes_and_loses_t
 
 
 def _session_credential(user_id, email, session_id):
-    from app.auth.jwt import create_access_token
+    from tests.helpers.auth import mint_mcp_oauth_token
 
-    return create_access_token(user_id, email, extra_claims={"scope": "mcp-oauth", "chat_session_id": session_id})
+    return mint_mcp_oauth_token(user_id, email, chat_session_id=session_id)
 
 
 def test_the_capture_route_serves_only_the_live_session_credential_of_that_person(world, monkeypatch):

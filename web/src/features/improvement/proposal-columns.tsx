@@ -1,18 +1,10 @@
 import { Badge } from '@keboola/design'
 import { TitleCell, Timestamp, type Column, type Facet } from '../../patterns'
 import { DomainCell } from './DomainCell'
-import {
-  ACTION_LABELS,
-  CheckBadge,
-  checkState,
-  domainLabel,
-  label,
-  NextStepCell,
-  proposalChange,
-  TARGET_LABELS,
-  whyText,
-} from './format'
-import { proposalPath } from './paths'
+import { checkState } from './check-state'
+import { CheckMark } from './CheckMark'
+import { ACTION_LABELS, domainLabel, label, proposalChange, TARGET_LABELS, whyText } from './format'
+import { NextStepCell } from './NextStepCell'
 import { ReachCell } from './ReachCell'
 import type { Domain, ProposalSummary } from './types'
 
@@ -64,17 +56,21 @@ export function proposalFacets(domains: Domain[], showTarget: boolean): Facet<Pr
   return facets
 }
 
-export function proposalColumns(showTarget: boolean, domains: Domain[]): Column<ProposalSummary>[] {
+export function proposalColumns(
+  showTarget: boolean,
+  domains: Domain[],
+  linkFor: (row: ProposalSummary) => string,
+): Column<ProposalSummary>[] {
   return [
     {
       id: 'title',
       header: 'Proposal',
       cell: (row) => (
         <TitleCell
-          href={proposalPath(row.id)}
+          href={linkFor(row)}
           title={proposalTitle(row)}
           badge={
-            <Badge variant="pill" color="blue">
+            <Badge variant="pill" color="blue-inverse">
               {proposalChange(row, showTarget)}
             </Badge>
           }
@@ -86,7 +82,7 @@ export function proposalColumns(showTarget: boolean, domains: Domain[]): Column<
     {
       id: 'reaches',
       header: 'Reaches',
-      cell: (row) => <ReachCell shared={row.shared_with} domains={domains} />,
+      cell: (row) => <ReachCell shared={row.shared_with} domains={domains} showReason={false} />,
     },
     {
       id: 'domain',
@@ -100,7 +96,7 @@ export function proposalColumns(showTarget: boolean, domains: Domain[]): Column<
         />
       ),
     },
-    { id: 'check', header: 'Check', cell: (row) => <CheckBadge proposal={row} /> },
+    { id: 'check', header: 'Check', cell: (row) => <CheckMark proposal={row} withReason /> },
     {
       id: 'next',
       header: 'Next step',

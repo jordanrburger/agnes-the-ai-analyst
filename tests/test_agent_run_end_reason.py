@@ -46,6 +46,7 @@ def _row(status="succeeded", error_code=None, end_detail=None, **over):
         (_row("cancelled", "session_purged"), "cancelled"),
         (_row("failed", "wait_exhausted"), "timed_out"),
         (_row("failed", "run_budget_exhausted"), "budget_exhausted"),
+        (_row("failed", "budget_exhausted", end_detail=_detail(local_cause="budget_exhausted")), "budget_exhausted"),
         (_row("succeeded", end_detail=_detail(local_cause="run_budget_exhausted")), "budget_exhausted"),
         (_row("failed", end_detail=_detail(result_subtype="error_max_budget_usd")), "budget_exhausted"),
         (_row("succeeded", end_detail=_detail(local_cause="turn_spend_fuse")), "budget_exhausted"),
@@ -181,6 +182,7 @@ def test_coerce_drops_unknown_keys_and_content():
         "result_attributed",
         "background_tasks_pending",
         "compactions_complete",
+        "sandbox_restarts",
     }
     assert "private" not in json.dumps(out)
 

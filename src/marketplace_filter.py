@@ -39,7 +39,7 @@ import json
 import logging
 from functools import partial
 from pathlib import Path
-from typing import Any, Callable, Iterable, List, Optional
+from typing import Any, Callable, Iterable, Iterator, List, Optional
 
 import duckdb
 
@@ -389,6 +389,64 @@ def resolve_manifest_name(plugin_dir: Path, fallback: str) -> str:
     return name
 
 
+def _granted_rows(conn: duckdb.DuckDBPyConnection | None, user_id: str | None) -> List[dict]:
+    group_ids = _user_group_ids(user_id, conn) if user_id else set()
+    return marketplace_plugins_repo().list_granted_for_groups(group_ids)
+
+
+def _served_granted(conn: duckdb.DuckDBPyConnection | None, user_id: str | None) -> Iterator[tuple[dict, dict, Path]]:
+    root = get_marketplaces_dir()
+    for row in _granted_rows(conn, user_id):
+        marketplace_id = row["marketplace_id"]
+        name = row["name"]
+        if plugin_disabled_on_this_instance(marketplace_id, name):
+            continue
+        raw = _resolve_raw(row.get("raw"))
+        plugin_dir = _contained_plugin_dir(root, marketplace_id, name, source=raw.get("source"))
+        if plugin_dir is None:
+            logger.warning(
+                "marketplace %s: not serving granted plugin %r — %s",
+                marketplace_id,
+                name,
+                _no_local_dir_reason(raw.get("source")),
+            )
+            continue
+        yield row, raw, plugin_dir
+
+
+def granted_plugin_keys(conn: duckdb.DuckDBPyConnection | None, user_id: str | None) -> set[tuple[str, str]]:
+    return {(r["marketplace_id"], r["name"]) for r in _granted_rows(conn, user_id)}
+
+
+def served_plugin_keys(conn: duckdb.DuckDBPyConnection | None, user_id: str | None) -> set[tuple[str, str]]:
+    return {(row["marketplace_id"], row["name"]) for row, _raw, _dir in _served_granted(conn, user_id)}
+
+
+def undelivered_subscriptions(
+    conn: duckdb.DuckDBPyConnection | None,
+    user_id: str,
+    served_keys: set[tuple[str, str]],
+    subscribed: set[tuple[str, str]] | None = None,
+) -> List[dict]:
+    if subscribed is None:
+        subscribed = user_curated_subscriptions_repo().subscribed_set(user_id)
+    dropped = subscribed - served_keys
+    if not dropped:
+        return []
+    granted = granted_plugin_keys(conn, user_id)
+
+    def reason(marketplace_id: str, plugin_name: str) -> str:
+        if (marketplace_id, plugin_name) in granted:
+            return "unavailable"
+        row = marketplace_plugins_repo().get(marketplace_id, plugin_name)
+        return "no_grant" if row and not row.get("admin_disabled") else "unavailable"
+
+    return [
+        {"marketplace_id": marketplace_id, "plugin_name": plugin_name, "reason": reason(marketplace_id, plugin_name)}
+        for marketplace_id, plugin_name in sorted(dropped)
+    ]
+
+
 def resolve_allowed_plugins(conn: duckdb.DuckDBPyConnection, user: dict) -> List[dict]:
     """Return the distinct, prefixed plugin list this user is allowed to install.
 
@@ -419,7 +477,6 @@ def resolve_allowed_plugins(conn: duckdb.DuckDBPyConnection, user: dict) -> List
     content is unchanged.
     """
     user_id = user.get("id")
-    root = get_marketplaces_dir()
 
     # Distinct (marketplace_id, plugin_name) across all of the user's
     # groups. If two groups grant the same plugin, it still appears
@@ -441,26 +498,11 @@ def resolve_allowed_plugins(conn: duckdb.DuckDBPyConnection, user: dict) -> List
     # the group IN-list — so a caller in no group can still be served. That
     # is what `marketplace_plugins.is_system` did before 0098, and the reach
     # had to survive the flag.
-    group_ids = _user_group_ids(user_id, conn) if user_id else set()
-    rows = marketplace_plugins_repo().list_granted_for_groups(group_ids)
-
     result: List[dict] = []
-    for row in rows:
+    for row, raw, plugin_dir in _served_granted(conn, user_id):
         marketplace_id = row["marketplace_id"]
         name = row["name"]
-        if plugin_disabled_on_this_instance(marketplace_id, name):
-            continue
         slug = marketplace_id  # registry.id IS the slug (see src/marketplace.py)
-        raw = _resolve_raw(row.get("raw"))
-        plugin_dir = _contained_plugin_dir(root, slug, name, source=raw.get("source"))
-        if plugin_dir is None:
-            logger.warning(
-                "marketplace %s: not serving granted plugin %r — %s",
-                slug,
-                name,
-                _no_local_dir_reason(raw.get("source")),
-            )
-            continue
         result.append(
             {
                 "marketplace_id": marketplace_id,

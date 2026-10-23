@@ -16,6 +16,7 @@ export interface ConfirmActionProps {
   onConfirm: () => void
   /** Id of the field to focus when the dialog opens (default: Cancel). */
   initialFocusId?: string
+  error?: string
 }
 
 export function ConfirmAction({
@@ -31,6 +32,7 @@ export function ConfirmAction({
   onCancel,
   onConfirm,
   initialFocusId,
+  error,
 }: ConfirmActionProps) {
   return (
     <DialogShell
@@ -39,6 +41,7 @@ export function ConfirmAction({
       body={body}
       onDismiss={onCancel}
       initialFocusId={initialFocusId}
+      error={error}
       actions={
         <>
           <Button type="button" variant="invisible" onClick={onCancel}>

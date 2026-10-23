@@ -45,6 +45,7 @@ function ArtifactsFiltersRoute() {
       instanceName={bootstrap.instance.name}
       instanceSettings={bootstrap.artifacts}
       newArtifactRequest={newRequest}
+      canChat={bootstrap.user.can_chat !== false}
       onSearch={(next, options) =>
         navigate({
           search: nextSearch(next),

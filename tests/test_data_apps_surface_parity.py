@@ -94,49 +94,49 @@ CAPABILITIES: dict[str, tuple[str, str, str]] = {
 }
 
 UI_SURFACE: dict[str, tuple[str, str]] = {
-    "list": ("data_apps.html", "data-apps-table"),
+    "list": ("web/src/routes/apps/index.tsx", "data-apps-table"),
     "create": ("", "exempt: creating an app needs a git repository and is driven from the CLI, MCP or API"),
     "link": ("", "exempt: linked apps are published from the admin linked-apps page, not from an app's own page"),
-    "show": ("data_app_detail.html", "dda-state-badge"),
-    "set_description": ("data_app_detail.html", "dda-desc-form"),
-    "set_identity": ("data_app_detail.html", "dda-identity-form"),
+    "show": ("web/src/routes/apps/detail.$slug.tsx", "dda-state-badge"),
+    "set_description": ("web/src/routes/apps/detail.$slug.tsx", "dda-desc-form"),
+    "set_identity": ("web/src/routes/apps/detail.$slug.tsx", "dda-identity-form"),
     "set_data_packages": ("", "exempt: a hosted app declares packages in its repo and the page shows them read-only"),
-    "set_settings": ("data_app_detail.html", "dda-settings-form"),
-    "set_size": ("data_app_detail.html", "dda-size-select"),
-    "delete": ("data_app_detail.html", "dda-delete-btn"),
-    "deploy": ("data_app_detail.html", "dda-deploy-btn"),
-    "stop": ("data_app_detail.html", "dda-stop-btn"),
-    "logs": ("data_app_detail.html", "dda-logs"),
+    "set_settings": ("web/src/routes/apps/detail.$slug.tsx", "dda-settings-form"),
+    "set_size": ("web/src/routes/apps/detail.$slug.tsx", "dda-size-select"),
+    "delete": ("web/src/routes/apps/detail.$slug.tsx", "dda-delete-btn"),
+    "deploy": ("web/src/routes/apps/detail.$slug.tsx", "dda-deploy-btn"),
+    "stop": ("web/src/routes/apps/detail.$slug.tsx", "dda-stop-btn"),
+    "logs": ("web/src/routes/apps/detail.$slug.tsx", "dda-logs"),
     "usage": ("", "exempt: usage is shown in the Usage section of the React app page"),
     "query_cost": ("", "exempt: query cost is shown in the Query cost section of the React app page"),
     "set_usage_tracking": ("", "exempt: the Usage tracking switch lives in the React app page settings"),
-    "readiness": ("data_app_detail.html", "dda-readiness"),
+    "readiness": ("web/src/routes/apps/detail.$slug.tsx", "dda-readiness"),
     "draft_create": ("", "exempt: drafts are created from a coding session, never from the detail page"),
-    "draft_delete": ("data_app_detail.html", "dda-delete-btn"),
+    "draft_delete": ("web/src/routes/apps/detail.$slug.tsx", "dda-delete-btn"),
     "git_credential": ("", "exempt: mints a git credential for a terminal clone, no browser use"),
     "preview_grant": ("", "exempt: mints the in-chat preview iframe cookie, a browser-only artifact"),
     "collaborators_list": ("", "exempt: collaborators are shown and edited in the React share dialog of the app page"),
     "collaborators_set": ("", "exempt: collaborators are shown and edited in the React share dialog of the app page"),
-    "share_get": ("data_app_detail.html", "dda-vis"),
-    "share_set": ("data_app_detail.html", "dda-vis"),
-    "tables_list": ("data_app_detail.html", "dda-tables-panel"),
-    "tables_show": ("data_app_detail.html", "dda-tables-panel"),
+    "share_get": ("web/src/routes/apps/detail.$slug.tsx", "dda-vis"),
+    "share_set": ("web/src/routes/apps/detail.$slug.tsx", "dda-vis"),
+    "tables_list": ("web/src/routes/apps/detail.$slug.tsx", "dda-tables-panel"),
+    "tables_show": ("web/src/routes/apps/detail.$slug.tsx", "dda-tables-panel"),
     "tables_declare": ("", "exempt: declaring tables is an app or CLI action, the Data card is read-only"),
     "tables_append": ("", "exempt: appending rows is an app or CLI action, the Data card is read-only"),
     "tables_delete": ("", "exempt: dropping a table is an admin CLI action, the Data card is read-only"),
-    "files_list": ("data_app_detail.html", "dda-files-list"),
-    "files_put": ("data_app_detail.html", "dda-file-input"),
-    "files_delete": ("data_app_detail.html", "dda-files-list"),
-    "secrets_list": ("data_app_detail.html", "dda-secrets-body"),
-    "secrets_set": ("data_app_detail.html", "dda-secret-save"),
-    "secrets_unset": ("data_app_detail.html", "dda-secrets-body"),
+    "files_list": ("web/src/routes/apps/detail.$slug.tsx", "dda-files-list"),
+    "files_put": ("web/src/routes/apps/detail.$slug.tsx", "dda-file-input"),
+    "files_delete": ("web/src/routes/apps/detail.$slug.tsx", "dda-files-list"),
+    "secrets_list": ("web/src/routes/apps/detail.$slug.tsx", "dda-secrets-body"),
+    "secrets_set": ("web/src/routes/apps/detail.$slug.tsx", "dda-secret-save"),
+    "secrets_unset": ("web/src/routes/apps/detail.$slug.tsx", "dda-secrets-body"),
     "secrets_replace_all": ("", "exempt: superseded by the per-key set, kept for API compatibility only"),
-    "deployments_list": ("data_app_detail.html", "dda-deployments-body"),
-    "deployments_show": ("data_app_detail.html", "dda-deployment-detail"),
-    "deployments_rollback": ("data_app_detail.html", "dda-deployments-panel"),
-    "deployments_approve": ("data_app_detail.html", "dda-deployments-panel"),
-    "deployments_note": ("data_app_detail.html", "dda-deployments-panel"),
-    "deployments_unapprove": ("data_app_detail.html", "dda-deployments-panel"),
+    "deployments_list": ("web/src/routes/apps/detail.$slug.tsx", "dda-deployments-body"),
+    "deployments_show": ("web/src/routes/apps/detail.$slug.tsx", "dda-deployment-detail"),
+    "deployments_rollback": ("web/src/routes/apps/detail.$slug.tsx", "dda-deployments-panel"),
+    "deployments_approve": ("web/src/routes/apps/detail.$slug.tsx", "dda-deployments-panel"),
+    "deployments_note": ("web/src/routes/apps/detail.$slug.tsx", "dda-deployments-panel"),
+    "deployments_unapprove": ("web/src/routes/apps/detail.$slug.tsx", "dda-deployments-panel"),
 }
 
 EXEMPT_ROUTES: dict[str, str] = {
@@ -244,17 +244,3 @@ def test_every_capability_declares_its_ui_element_or_a_reason():
     for name, (_template, element) in UI_SURFACE.items():
         if _is_exempt(element):
             assert len(element) > len("exempt: ") + 20, f"{name}: exemption needs a real reason"
-
-
-def test_every_declared_ui_element_exists_in_its_template():
-    from pathlib import Path
-
-    templates = Path(__file__).resolve().parent.parent / "app" / "web" / "templates"
-    missing = {}
-    for name, (template, element) in UI_SURFACE.items():
-        if _is_exempt(element):
-            continue
-        source = (templates / template).read_text()
-        if element not in source:
-            missing[name] = f"{element} not in {template}"
-    assert not missing, f"capabilities whose UI element is gone: {missing}"

@@ -11,6 +11,7 @@ TRACKED_FAILURE_TYPES: tuple[str, ...] = ("tool_error", "capability_gap")
 SYSTEM_REPORTER_ID = "system:session-analysis"
 SOURCE_SURFACE = "session_analysis"
 UNATTRIBUTED_TOOL = "unknown"
+UNPLACED_SUBJECT = "unplaced"
 _LINK_BUDGET = 6000
 _SAFE_SUBJECT = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}\Z")
 
@@ -40,7 +41,7 @@ def cluster_subjects(row: dict[str, Any]) -> list[str]:
 
 def _raw_subjects(row: dict[str, Any]) -> list[str]:
     if row.get("failure_type") == "capability_gap":
-        return [str(row.get("task_category") or "other")]
+        return [str(row.get("topic_id") or UNPLACED_SUBJECT)]
     by_name = row.get("tool_error_count_by_name")
     if by_name is not None:
         return sorted(name for name, count in by_name.items() if count and name != UNATTRIBUTED_TOOL)
@@ -81,9 +82,13 @@ def issue_kind(failure_type: str) -> str:
     return "request" if failure_type == "capability_gap" else "bug"
 
 
+def _capability_scope(subject: str) -> str:
+    return "unplaced conversations" if subject == UNPLACED_SUBJECT else f"Conversation Topic {subject}"
+
+
 def issue_title(cluster: FailureCluster) -> str:
     if cluster.failure_type == "capability_gap":
-        return f"Recurring capability gap in {cluster.subject} conversations"[:200]
+        return f"Recurring capability gap in {_capability_scope(cluster.subject)}"[:200]
     return f"Recurring tool failure: {cluster.subject}"[:200]
 
 
@@ -93,7 +98,7 @@ def _count(n: int, noun: str) -> str:
 
 def _what(cluster: FailureCluster) -> str:
     if cluster.failure_type == "capability_gap":
-        return f"the assistant could not do what was asked (capability gap) in `{cluster.subject}` conversations"
+        return f"the assistant could not do what was asked (capability gap) in {_capability_scope(cluster.subject)}"
     return f"the tool `{cluster.subject}` failed"
 
 

@@ -288,18 +288,33 @@ class ImpactComparisonOut(BaseModel):
     unattributed_success_rate: float | None
 
 
-class TopicImpactOut(BaseModel):
-    topic_id: int
-    name: str
+class CorpusImpactOut(BaseModel):
+    corpus: Literal["chat", "analyst"]
+    attributable: bool = Field(
+        description="Whether usage is recorded for this corpus in the window. Analyst usage is recorded only from clients that report it, so an analyst corpus with no attributed conversation is not attributable yet: its conversations are left out of the comparison rather than counted as unattributed."
+    )
+    conversations: int
+    conversations_attributed: int
+    attributed_success_rate: float | None
+
+
+class NodeImpactOut(BaseModel):
+    node_id: str
+    name: str | None
+    parent_id: str | None
     attributed: int
     attributed_succeeded: int
-    unattributed: int
+    attributed_success_rate: float | None
+    unattributed: int = Field(
+        description="Conversations under this node that used no item, in Conversation Topics where some conversation did."
+    )
     unattributed_succeeded: int
+    unattributed_success_rate: float | None
 
 
 class ImpactOut(BaseModel):
     days: int
-    corpus: Literal["chat"]
+    corpora: list[CorpusImpactOut]
     proposals_created: int
     proposals_open: int
     proposals_decided: int = Field(description="Proposals made in the window that someone has approved or rejected.")
@@ -312,7 +327,9 @@ class ImpactOut(BaseModel):
     conversations_attributed: int
     attributed_success_rate: float | None
     comparison: ImpactComparisonOut
-    topics: list[TopicImpactOut]
+    topics: list[NodeImpactOut] = Field(description="Conversation Topics with an attributed conversation, most first.")
+    categories: list[NodeImpactOut] = Field(description="The same comparison rolled up to Conversation Categories.")
+    themes: list[NodeImpactOut] = Field(description="The same comparison rolled up to Conversation Themes.")
 
 
 def _iso_value(value: object) -> object:
@@ -341,7 +358,7 @@ def memory_impact(
     days: int = Query(14, ge=1, le=90),
     _user: dict = Depends(require_admin),
 ) -> ImpactOut:
-    """Corporate memory's impact on chat conversations in the last `days` days: proposals created and approved, the share verified by memory checks, items delivered, and conversations that used an item with their success rate beside comparable conversations without one. Admin only."""
+    """Corporate memory's impact on chat and analyst conversations in the last `days` days: proposals created and approved, the share verified by memory checks, items delivered, and conversations that used an item with their success rate beside conversations in the same Conversation Topics without one, per Topic and rolled up to Category and Theme. A corpus whose usage is not recorded yet is reported as not attributable and left out of the comparison. Admin only."""
     from src.corporate_memory.impact import compute_impact
 
     return ImpactOut(**compute_impact(days, datetime.now(UTC)))

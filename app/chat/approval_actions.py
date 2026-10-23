@@ -1002,6 +1002,15 @@ def _rule_remove(ctx: _Ctx) -> None:
     )
 
 
+def _header_facts(ctx: _Ctx) -> None:
+    name = _str(ctx.get("header_name"))
+    has_value = ctx.get("header_value") is not None
+    if ctx.get("clear_header") is True:
+        ctx.fact("Auth header", "Removes the auth header")
+    elif name or has_value:
+        ctx.fact("Auth header", f"{name or 'set'} (value hidden)")
+
+
 def _channel_fields(ctx: _Ctx) -> None:
     kind = ctx.get("target_kind")
     url, agent = _str(ctx.get("url")), _str(ctx.get("agent"))
@@ -1019,6 +1028,7 @@ def _channel_fields(ctx: _Ctx) -> None:
     active = ctx.get("active")
     if isinstance(active, bool):
         ctx.fact("Status", "Active" if active else "Paused")
+    _header_facts(ctx)
     if url and kind != "agent":
         ctx.warn("Changes go to this outside address.")
 
@@ -1079,6 +1089,7 @@ def _webhook_add(ctx: _Ctx) -> None:
     ctx.target()
     ctx.text(f" to {host}" if host else " to another service")
     ctx.fact("Address", url)
+    _header_facts(ctx)
     raw = ctx.get("events")
     events = _list(raw) if isinstance(raw, list) and _list(raw) else _WEBHOOK_DEFAULT_EVENTS
     ctx.fact("Sends an update when", _names([_WEBHOOK_EVENTS.get(e, e) for e in events]))
@@ -1120,6 +1131,7 @@ def _webhook_test_url(ctx: _Ctx) -> None:
     ctx.target()
     ctx.text(f" to {host}" if host else " to an outside address")
     ctx.fact("Address", url)
+    _header_facts(ctx)
 
 
 def _excerpt(text: str, fmt: str, label: str) -> dict:
@@ -1457,7 +1469,17 @@ ACTIONS: dict[str, tuple[str, Callable[[_Ctx], None]]] = {
 #: password the model puts in an unexpected or nested field is blanked too.
 #: Everything else is never on the card and is blanked in the visible
 #: ``command`` before the frame fans out (web card, replay, Slack).
-SECRET_TOOLS_SAFE_ARGUMENTS: dict[str, frozenset[str]] = {"artifact_password": frozenset({"artifact_id", "clear"})}
+SECRET_TOOLS_SAFE_ARGUMENTS: dict[str, frozenset[str]] = {
+    "artifact_password": frozenset({"artifact_id", "clear"}),
+    "artifact_webhook_add": frozenset({"artifact_id", "url", "events", "header_name"}),
+    "artifact_webhook_test_url": frozenset({"artifact_id", "url", "header_name"}),
+    "artifact_watch_channel_add": frozenset(
+        {"name", "target_kind", "url", "agent", "instruction", "deliver_to", "digest_minutes", "header_name"}
+    ),
+    "artifact_watch_channel_update": frozenset(
+        {"channel", "name", "instruction", "deliver_to", "digest_minutes", "active", "header_name", "clear_header"}
+    ),
+}
 
 
 def build_action_preview(name: str, arguments: dict | None, user: Any) -> dict | None:

@@ -10,6 +10,7 @@ All endpoints admin-only. Export writes one audit_log row per call.
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import json
 import logging
@@ -194,6 +195,12 @@ def _stream_parquet(cols, rows):
 # ---------------------------------------------------------------------------
 
 _ASK_MODEL = os.environ.get("USAGE_ASK_MODEL", "claude-haiku-4-5-20251001")
+_ASK_ROW_CAP = 1000
+_ASK_TIMEOUT_MS = 30_000
+
+
+def _sql_hash(sql: str) -> str:
+    return hashlib.sha256(sql.encode("utf-8", "surrogatepass")).hexdigest()
 
 
 @router.post("/ask")
@@ -269,18 +276,20 @@ def ask_usage(
     rationale = llm_out.get("rationale") or ""
 
     try:
-        validated_sql = validate_select_only(sql)
+        validated = validate_select_only(sql, dialect)
     except ValueError as e:
         # Return 200 with rejection details so admin sees what the LLM tried.
-        try:
-            audit_repo().log(
-                user_id=user.get("id"),
-                action="usage.ask",
-                params={"question": question, "sql": sql, "rejected": str(e), "llm_ms": llm_ms},
-                result="error.invalid_sql",
-            )
-        except Exception:
-            logger.exception("audit_log write failed for usage.ask rejection")
+        log_safe(
+            user_id=user.get("id"),
+            action="usage.ask",
+            params={
+                "question_chars": len(question),
+                "sql_hash": _sql_hash(sql),
+                "rejected": str(e).split(":", 1)[0],
+                "llm_ms": llm_ms,
+            },
+            result="error.invalid_sql",
+        )
         return {
             "question": question,
             "sql": sql,
@@ -291,49 +300,47 @@ def ask_usage(
             "llm_ms": llm_ms,
         }
 
-    # Execute the validated SQL with a row cap (defense in depth even though prompt asks for LIMIT)
+    audit_params: dict[str, Any] = {
+        "question_chars": len(question),
+        "sql_hash": _sql_hash(validated.sql),
+        "tables": list(validated.tables),
+        "llm_ms": llm_ms,
+    }
     exec_t0 = time.monotonic()
     try:
-        cols, rows = usage_repo().execute_readonly_select(validated_sql)
-        if len(rows) > 1000:
-            rows = rows[:1000]
-            truncated = True
-        else:
-            truncated = False
-        row_dicts = [{k: (v.isoformat() if isinstance(v, datetime) else v) for k, v in zip(cols, r)} for r in rows]
+        cols, rows = usage_repo().execute_readonly_select(
+            validated.sql, max_rows=_ASK_ROW_CAP + 1, timeout_ms=_ASK_TIMEOUT_MS
+        )
     except Exception as e:
         logger.exception("usage.ask SQL execution failed")
-        try:
-            audit_repo().log(
-                user_id=user.get("id"),
-                action="usage.ask",
-                params={"question": question, "sql": validated_sql, "error": str(e), "llm_ms": llm_ms},
-                result="error.exec_failed",
-            )
-        except Exception:
-            pass
-        raise HTTPException(status_code=400, detail=f"SQL execution failed: {e}")
-    exec_ms = int((time.monotonic() - exec_t0) * 1000)
-
-    try:
-        audit_repo().log(
+        timed_out = isinstance(e, TimeoutError)
+        log_safe(
             user_id=user.get("id"),
             action="usage.ask",
-            params={
-                "question": question,
-                "sql": validated_sql,
-                "row_count": len(row_dicts),
-                "llm_ms": llm_ms,
-                "exec_ms": exec_ms,
-            },
-            result="success",
+            params={**audit_params, "error": type(e).__name__, "timed_out": timed_out},
+            result="error.exec_failed",
         )
-    except Exception:
-        logger.exception("audit_log write failed for usage.ask success")
+        if timed_out:
+            raise HTTPException(
+                status_code=400, detail=f"SQL execution timed out after {_ASK_TIMEOUT_MS // 1000} s"
+            ) from None
+        raise HTTPException(status_code=400, detail=f"SQL execution failed: {e}")
+    exec_ms = int((time.monotonic() - exec_t0) * 1000)
+    truncated = len(rows) > _ASK_ROW_CAP
+    row_dicts = [
+        {k: (v.isoformat() if isinstance(v, datetime) else v) for k, v in zip(cols, r)} for r in rows[:_ASK_ROW_CAP]
+    ]
+
+    log_safe(
+        user_id=user.get("id"),
+        action="usage.ask",
+        params={**audit_params, "row_count": len(row_dicts), "truncated": truncated, "exec_ms": exec_ms},
+        result="success",
+    )
 
     return {
         "question": question,
-        "sql": validated_sql,
+        "sql": validated.sql,
         "rationale": rationale,
         "columns": cols,
         "rows": row_dicts,

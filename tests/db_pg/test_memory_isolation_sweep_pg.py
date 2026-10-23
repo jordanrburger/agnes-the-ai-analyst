@@ -9,6 +9,8 @@ import pytest
 from fastapi.routing import APIRoute
 
 from src.corporate_memory.scope import MemoryReader
+from src.repositories.memory_items_pg import ItemFilter
+from tests.helpers.auth import mint_mcp_oauth_token
 from tests.test_memory_reader_guard import ERASURE, REPOSITORIES, WRITES, _public_methods
 
 pytestmark = pytest.mark.pg
@@ -39,9 +41,7 @@ NAMED_AGENT = "named-agent"
 
 SINCE = datetime(2000, 1, 1, tzinfo=UTC)
 
-EXEMPT_READS = {
-    "MemoryItemsPgRepository.chat_conversations": "reads session facets, not memory rows",
-}
+EXEMPT_READS: dict[str, str] = {}
 
 
 @pytest.fixture
@@ -288,7 +288,6 @@ def test_no_memory_route_returns_a_personal_or_agent_scoped_row_to_anyone_but_it
 def test_the_owner_finds_their_own_note_labelled_and_a_session_token_gets_no_laptop_copy(isolation_world):
     import sqlalchemy as sa
 
-    from app.auth.jwt import create_access_token
     from src.corporate_memory.usage import ANALYST_SOURCE
     from src.db_pg import get_engine
 
@@ -313,9 +312,7 @@ def test_the_owner_finds_their_own_note_labelled_and_a_session_token_gets_no_lap
     bundle = world.client.get("/api/memory/bundle", headers=world.analyst, params={"include": "personal"}).json()
     assert SECRET in bundle["personal"]["text"] and "n_caller" not in bundle["personal"]["text"]
     assert "personal" not in world.client.get("/api/memory/bundle", headers=world.analyst).json()
-    sandbox = create_access_token(
-        "analyst1", "analyst@test.com", extra_claims={"scope": "mcp-oauth", "chat_session_id": "t-secret"}
-    )
+    sandbox = mint_mcp_oauth_token("analyst1", "analyst@test.com", chat_session_id="t-secret")
     in_session = world.client.get(
         "/api/memory/bundle", headers={"Authorization": f"Bearer {sandbox}"}, params={"include": "personal"}
     )
@@ -323,7 +320,7 @@ def test_the_owner_finds_their_own_note_labelled_and_a_session_token_gets_no_lap
     assert in_session.json()["personal"] is None
 
     connector = {
-        "Authorization": f"Bearer {create_access_token('analyst1', 'analyst@test.com', extra_claims={'scope': 'mcp-oauth'})}"
+        "Authorization": f"Bearer {mint_mcp_oauth_token('analyst1', 'analyst@test.com')}"
     }
     searched = world.client.get("/api/knowledge/search", headers=connector, params={"q": "personal private marker"})
     assert searched.status_code == 200, searched.text
@@ -425,6 +422,7 @@ def _argument(name, world, conn):
         "domain_id": None,
         "id": "n_personal",
         "session_ids": ["t-secret"],
+        "filters": ItemFilter(),
     }
     return values[name]
 

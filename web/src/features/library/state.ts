@@ -8,18 +8,29 @@ import {
 } from '../../patterns'
 import { AGENTS_ALWAYS, AGENTS_OFF, AGENTS_ON, LEGACY_AGENTS_VALUES } from './facets'
 import { accessLabel } from './sharing'
-import { IN_STACK, isFolder, type Entry, type LibrarySection, type ViewId } from './types'
+import {
+  IN_STACK,
+  isFolder,
+  type Entry,
+  type LibrarySection,
+  type Surface,
+  type ViewId,
+} from './types'
 
 export const VIEW_IDS: readonly ViewId[] = [
-  'all',
-  'skills',
   'data',
   'files',
   'memory',
-  'apps',
+  'skills',
+  'plugins',
   'connections',
 ]
-export const DEFAULT_VIEW: ViewId = 'all'
+
+export const SURFACE_VIEWS: Record<Surface, readonly ViewId[]> = {
+  library: ['data', 'files', 'memory'],
+  plugins: ['skills', 'plugins', 'connections'],
+}
+export const SURFACE_PATHS: Record<Surface, string> = { library: '/library', plugins: '/plugins' }
 
 const TAB_OF_SECTION: Record<string, ViewId> = {
   data_package: 'data',
@@ -28,14 +39,33 @@ const TAB_OF_SECTION: Record<string, ViewId> = {
   files: 'files',
   memory_domain: 'memory',
   skill: 'skills',
-  plugin: 'skills',
-  data_app: 'apps',
+  plugin: 'plugins',
   mcp_source: 'connections',
 }
 
 export const tabOfSection = (sectionKey: string): ViewId | undefined => TAB_OF_SECTION[sectionKey]
 
-export const MULTI_KIND_VIEWS: ReadonlySet<ViewId> = new Set(['all', 'data', 'skills'])
+const SURFACE_OF_TAB: Partial<Record<ViewId, Surface>> = {
+  data: 'library',
+  files: 'library',
+  memory: 'library',
+  skills: 'plugins',
+  plugins: 'plugins',
+  connections: 'plugins',
+}
+
+export const surfaceOfTab = (tab: ViewId): Surface | undefined => SURFACE_OF_TAB[tab]
+
+export const surfaceOfSection = (sectionKey: string): Surface | undefined => {
+  const tab = tabOfSection(sectionKey)
+  return tab && surfaceOfTab(tab)
+}
+
+export const surfaceOfView = (view: ViewId): Surface => surfaceOfTab(view) ?? 'library'
+
+export const ALL_VIEW = 'all' as const
+
+export const MULTI_KIND_VIEWS: ReadonlySet<ViewId | null> = new Set<ViewId | null>([null, 'data'])
 
 export const FACET_PARAMS = [
   'avail',
@@ -62,6 +92,9 @@ export type LibrarySearch = {
   group?: string
   order?: string
   sel?: string
+  entity?: string
+  map?: string
+  doc?: string
   open?: string
   new?: string
   section?: string
@@ -71,13 +104,10 @@ export type LibrarySearch = {
   connected?: string
   connect_error?: string
   retry?: string
+  upload?: 1
 } & Partial<Record<FacetParam, string>>
 
 const LEGACY_ENTRY = ['tab', 'scope', 'stack'] as const
-const LEGACY_VIEWS = new Set(['knowledge', 'capabilities', 'agents'])
-
-export const HIDDEN_VIEWS: ReadonlySet<ViewId> = new Set(['memory'])
-const RENAMED_VIEWS: Record<string, ViewId> = { plugins: 'skills' }
 const IN_USE_VALUES = [AGENTS_ON, AGENTS_ALWAYS]
 
 function legacyAgents(search: LibrarySearch): string[] {
@@ -117,19 +147,16 @@ export const splitValues = (raw: string | undefined): string[] =>
 
 export function validateSearch(raw: Record<string, unknown>): LibrarySearch {
   const out: LibrarySearch = {}
-  const view = VIEW_IDS.find((v) => v === raw.view)
+  const view = VIEW_IDS.find((v) => v === raw.view) ?? VIEW_IDS.find((v) => v === raw.tab)
   if (view) out.view = view
-  else if (typeof raw.view === 'string' && RENAMED_VIEWS[raw.view]) {
-    out.view = RENAMED_VIEWS[raw.view]
-    if (raw.view === 'plugins' && text(raw.kind) === undefined) out.kind = 'Plugins'
-  } else if (typeof raw.view === 'string' && LEGACY_VIEWS.has(raw.view)) {
-    out.view = 'all'
-    if (raw.view === 'agents') out.avail = joinValues(IN_USE_VALUES)
-  }
+  else if (raw.view === 'agents') out.avail = joinValues(IN_USE_VALUES)
   for (const key of [
     'q',
     'v',
     'sel',
+    'entity',
+    'map',
+    'doc',
     'open',
     'new',
     'section',
@@ -147,6 +174,7 @@ export function validateSearch(raw: Record<string, unknown>): LibrarySearch {
     const value = text(raw[key])
     if (value !== undefined) out[key] = value
   }
+  if (raw.upload === 1 || raw.upload === '1') out.upload = 1
   const group = text(raw.group)
   if (group !== undefined && SEARCH_GROUPS.includes(group)) out.group = group
   const order = text(raw.order)
@@ -223,16 +251,18 @@ export function clearFilters(search: LibrarySearch): LibrarySearch {
   return next
 }
 
-export function entryView(search: LibrarySearch, sections: LibrarySection[]): ViewId {
-  if (search.view) return search.view
-  const section = sections.find((s) => s.key === search.section)
-  return (section && tabOfSection(section.key)) || DEFAULT_VIEW
+export function sliceOf(search: LibrarySearch, surface: Surface): ViewId | null {
+  return search.view && SURFACE_VIEWS[surface].includes(search.view) ? search.view : null
 }
 
-export function inView(view: ViewId, entry: Entry): boolean {
-  const tab = tabOfSection(entry.section.key)
-  return view === 'all' ? tab !== undefined && !HIDDEN_VIEWS.has(tab) : tab === view
-}
+export const inSurface = (surface: Surface, entry: Entry): boolean =>
+  surfaceOfSection(entry.section.key) === surface
+
+export const inView = (view: ViewId, entry: Entry): boolean =>
+  tabOfSection(entry.section.key) === view
+
+export const inSlice = (slice: ViewId | null, entry: Entry): boolean =>
+  slice === null || inView(slice, entry)
 
 export const LAYOUT_STORAGE_KEY = 'lib-view'
 export const FIELDS_STORAGE_KEY = 'lib-fields'

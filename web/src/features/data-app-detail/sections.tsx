@@ -62,7 +62,7 @@ import { useFilesQuery } from './useFilesQuery'
 import { QueryCostSection } from './queryCost'
 import { UsageSection } from './usage'
 import { IDENTITY_COPY, OWNER_SHARED_WARNING } from './identityCopy'
-import { sharingReadout } from './present'
+import { appStatusLabel, sharingReadout } from './present'
 import { collaboratorLabel, useCollaborators } from './collaborators'
 import {
   DETAIL_QUERY_KEY,
@@ -1114,7 +1114,7 @@ function WhoSeesWhat({ app, ctx }: { app: DataAppDetail; ctx: AsideContext }) {
   const collaborators = useCollaborators(ctx.api, app.slug, ctx.canManage)
   const collaboratorNames = (collaborators.data?.collaborators ?? []).map(collaboratorLabel)
   const facts: Fact[] = [
-    { label: 'Status', value: app.state_label },
+    { label: 'Status', value: appStatusLabel(app) },
     { label: 'Reach', value: sharingReadout(app) },
   ]
   if (hosted) {

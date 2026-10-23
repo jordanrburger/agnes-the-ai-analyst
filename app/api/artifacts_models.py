@@ -457,6 +457,8 @@ class ArtifactWebhook(_Out):
     created_by: str | None = None
     created_at: Stamp | None = None
     failures: int | None = None
+    auth_header_name: str | None = Field(default=None, description="The configured request header's name, if any.")
+    auth_header_set: bool | None = Field(default=None, description="Whether an auth header is configured.")
     secret: str | None = Field(default=None, description="The signing key — returned once, on create.")
 
 
@@ -773,6 +775,8 @@ class WatchChannel(_Out):
     last_error: str | None = None
     created_at: Stamp | None = None
     is_default: bool | None = None
+    auth_header_name: str | None = Field(default=None, description="The configured request header's name, if any.")
+    auth_header_set: bool | None = Field(default=None, description="Whether an auth header is configured.")
     pending_count: int | None = None
     watch_count: int | None = None
     last_run: WatchChannelLastRun | None = None
@@ -918,6 +922,7 @@ class DesignSystemOut(_Out):
     description: str | None = None
     owner_user_id: str | None = None
     owner_email: str | None = None
+    owner_name: str | None = None
     guide_url: str | None = Field(
         default=None, description="Rendered style guide on the reader host; null when no reader host is configured."
     )

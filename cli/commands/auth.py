@@ -134,6 +134,12 @@ def _login_with_password() -> None:
             "Run `agnes auth login` (without --password) to use the browser flow.",
             err=True,
         )
+    elif resp.status_code == 403 and detail == "password_change_required":
+        typer.echo(
+            "An administrator set this password, so you must choose your own first. "
+            "Sign in once in the browser to set it, then run `agnes auth login --password` again.",
+            err=True,
+        )
     else:
         typer.echo(f"Login failed: {detail}", err=True)
     raise typer.Exit(1)

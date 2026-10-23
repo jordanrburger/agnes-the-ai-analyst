@@ -677,7 +677,7 @@ item is something a guard or a stale assertion would otherwise keep alive:
    those handlers called, and the page-only script or stylesheet once a
    `git grep` finds no other reader. A stylesheet the React route links through
    `stylesheets` stays; so does anything shared (`filter_toolbar.js`,
-   `ds_dropdown.*`, the `_fbar_card` macros).
+   `ds_dropdown.*`).
 3. **Drop the registrations.** Remove the `GET /_legacy<path>` rows from
    `src/audit_posture.py` (the canonical row stays while the shell route is
    audited through it), set `"legacy": false` in its `route` record, and

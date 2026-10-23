@@ -78,7 +78,7 @@ def get_home(
         automode=get_home_automode_visibility(),
         status_frame=get_home_status_frame_visibility(),
         overview_html=sanitize(get_instance_overview()),
-        news_intro_html=_news_intro_html(),
+        news_intro_html=sanitize(_news_intro_html()),
         agents=[
             HomeAgent(
                 id=agent.id,

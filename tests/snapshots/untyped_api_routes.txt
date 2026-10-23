@@ -19,7 +19,6 @@ GET /api/admin/recipes
 GET /api/admin/reports/marketplace-digest
 GET /api/admin/resource-types
 GET /api/admin/semantic-coverage
-GET /api/admin/semantic-layer/coverage
 GET /api/admin/semantic-models
 GET /api/admin/semantic-models/{model_id}
 GET /api/admin/server-config
@@ -32,11 +31,8 @@ GET /api/admin/sharepoint/connections/{connection_id}/extraction/completeness
 GET /api/admin/sharepoint/connections/{connection_id}/extraction/config
 GET /api/admin/sharepoint/connections/{connection_id}/extraction/status
 GET /api/admin/sharepoint/connections/{connection_id}/facts-graph-counts
-GET /api/admin/sharepoint/connections/{connection_id}/scopes
 GET /api/admin/sharepoint/connections/{connection_id}/shard-plan
 GET /api/admin/sharepoint/connections/{connection_id}/split-plan
-GET /api/admin/sharepoint/connections/{connection_id}/tree
-GET /api/admin/sharepoint/connections/{connection_id}/tree/search
 GET /api/admin/source-pipelines
 GET /api/admin/sso/identities
 GET /api/admin/store/submissions/{submission_id}/bundle.zip
@@ -190,7 +186,6 @@ POST /api/admin/sharepoint/connections/{connection_id}/extraction/stop
 POST /api/admin/sharepoint/connections/{connection_id}/facts-extract
 POST /api/admin/sharepoint/connections/{connection_id}/facts/reset-no-claims
 POST /api/admin/sharepoint/connections/{connection_id}/manual-sites
-POST /api/admin/sharepoint/connections/{connection_id}/scopes
 POST /api/admin/sharepoint/connections/{connection_id}/scopes/bulk
 POST /api/admin/sharepoint/connections/{connection_id}/splits
 POST /api/admin/sharepoint/connections/{connection_id}/splits/merge

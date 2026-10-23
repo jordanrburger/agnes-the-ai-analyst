@@ -1,0 +1,91 @@
+import { createFileRoute } from '@tanstack/react-router'
+import { useCallback } from 'react'
+import { ChannelScreen } from '../features/chat/ChannelScreen'
+import { ChatPage } from '../features/chat/ChatPage'
+import type { DiscussSearch } from '../features/chat/discussLink'
+
+type ChatSearch = DiscussSearch & { preview?: string; channel?: string; channel_thread?: string }
+
+const KEYS: readonly (keyof ChatSearch)[] = [
+  'session',
+  'agent',
+  'artifact',
+  'ask',
+  'v',
+  'comment',
+  'action_preview',
+  'action',
+  'q',
+  'preview',
+  'channel',
+  'channel_thread',
+]
+
+const text = (value: unknown) => (typeof value === 'string' && value ? value : undefined)
+
+const validateSearch = (raw: Record<string, unknown>): ChatSearch =>
+  Object.fromEntries(
+    KEYS.flatMap((key) => {
+      const value = text(raw[key])
+      return value === undefined ? [] : [[key, value]]
+    }),
+  )
+
+export const Route = createFileRoute('/chat')({
+  validateSearch,
+  component: ChatRoute,
+})
+
+function ChatRoute() {
+  const { api, bootstrap, embedded } = Route.useRouteContext()
+  const search = Route.useSearch()
+  const { session, agent, preview, channel, channel_thread: thread } = search
+  const navigate = Route.useNavigate()
+  const { user, instance } = bootstrap
+  const onThreadChange = useCallback(
+    (id: string | null) => {
+      if ((id ?? undefined) === thread) return
+      void navigate({
+        search: { ...(channel ? { channel } : {}), ...(id ? { channel_thread: id } : {}) },
+        replace: true,
+      })
+    },
+    [channel, thread, navigate],
+  )
+  if (channel || thread) {
+    return (
+      <ChannelScreen
+        api={api}
+        channelId={channel ?? ''}
+        threadId={thread ?? null}
+        viewerEmail={user.email ?? undefined}
+        brand={instance.brand_short ?? instance.brand}
+        onThreadChange={onThreadChange}
+        onLeave={() => void navigate({ search: {} })}
+      />
+    )
+  }
+  return (
+    <ChatPage
+      api={api}
+      chatId={session ?? null}
+      brand={instance.brand_short ?? instance.brand}
+      branded={instance.has_logo ?? false}
+      landingPreview={preview ?? null}
+      viewer={{ name: user.name ?? undefined, email: user.email ?? undefined }}
+      embeddedAgent={embedded === true ? (agent ?? null) : null}
+      link={search}
+      readerOrigin={bootstrap.artifacts?.origin ?? ''}
+      publicLinks={bootstrap.artifacts?.public_links ?? true}
+      journeyMetrics={bootstrap.web_journey_metrics === true}
+      admin={user.is_admin}
+      userMemory={bootstrap.user_memory}
+      mediaUpload={bootstrap.chat_media_upload}
+      voice={bootstrap.voice}
+      onCreated={(id) => void navigate({ search: { session: id }, replace: true })}
+      onOpen={(id) => void navigate({ search: { session: id } })}
+      onClearLink={() => void navigate({ search: {}, replace: true })}
+      onNewChat={() => void navigate({ search: {} })}
+    />
+  )
+}

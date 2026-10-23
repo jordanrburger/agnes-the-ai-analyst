@@ -250,8 +250,7 @@ def test_the_admin_api_reports_the_aggregate_over_real_rows(
     summary = session_facets_repo().summary(since=None, source=None)
     assert summary["total"] == 2
     assert summary["succeeded"] == 2
-    by_cat = {c["task_category"]: c for c in summary["by_category"]}
-    assert by_cat["data-analysis"]["total"] == 2
+    assert [(c["category_id"], c["total"]) for c in summary["by_category"]] == [(None, 2)]
     by_source = {s["source"]: s["total"] for s in summary["by_source"]}
     assert by_source == {"analyst": 2}
 

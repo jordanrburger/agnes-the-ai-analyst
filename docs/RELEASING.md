@@ -67,15 +67,17 @@ below, kept for the rare manual-cut case), a recurring failure mode across
 15–25 hand-cut releases/day. Centralizing the cut removes the race at the
 root: there is exactly one writer of the version number and the rename.
 
-**One cut at a time, but never forever.** `daily-cut.yml` skips while any open
-PR carries the `release-cut` label, because two open cuts would fight over the
+**One cut at a time, but never forever.** `daily-cut.yml` refuses to cut, and
+the run fails, while any open PR carries the `release-cut` label (a run with
+nothing to cut fails too, so a green run always opened a cut PR), because two open cuts would fight over the
 same CHANGELOG rename. That guard used to have no way out: a cut is authored
 by `github-actions[bot]`, `devin-clean-approves.yml` excludes bots by design,
 and `main` requires an approving review — so an unnoticed cut waits for a
 human click indefinitely and every following cut waits behind it (#2330 sat
 nine days with 137 fragments stacked up). A cut PR is disposable and
-regenerable, so one open longer than **three days** is now closed by the next
-run, which then cuts fresh on current `main`. Nothing is lost: the
+regenerable while its version is untagged, so one open longer than **three days** is now closed by the next
+run, which then cuts fresh on current `main` (a back-merge of a released
+branch cut is never closed: the run refuses instead, see § Cutting on a release branch). Nothing is lost: the
 fragments it carried are still in `changelog.d/` and ride the replacement.
 
 ### The build stamps its own version — the cut is not in that path
@@ -311,7 +313,9 @@ The cut is dispatched with the exact version
 in that week). `scripts/release_cut.py` refuses a version that is not
 `YYYY.W.P`, whose year and week are not today's in Europe/Prague, or that is
 not above the current `pyproject.toml` version. Every pending fragment ships
-in the cut.
+in the cut. The one exception is a hotfix cut on a release branch:
+`scripts/release_cut.py --patch --version YYYY.W.P` on `release/YYYY.W` cuts
+the next patch of the version that branch carries, in its own week.
 
 ### Landing PRs through the merge queue
 
@@ -378,9 +382,9 @@ most of `main` as `Train N: #…`; the hand-driven train is retired.
 - **The cut PR rides the same queue.** Queue it after the feature PRs you
   want in that version have landed. A fragment merged after the cut PR opened
   is a new file under `changelog.d/` and does not collide with the cut branch;
-  it rides the next cut. A cut PR that *does* conflict with `main` (one
+  it rides the next cut. A cut PR of an untagged version that *does* conflict with `main` (one
   cut before fragments existed, or a hand-edited `CHANGELOG.md`) is closed and
-  `daily-cut.yml` re-dispatched — never hand-resolved, since a hand-resolved
+  `daily-cut.yml` re-dispatched (a released back-merge is resolved instead, see § Cutting on a release branch) — never hand-resolved, since a hand-resolved
   cut is exactly the collision class the cut PR exists to prevent.
   `daily-cut.yml` will not open a second cut PR while one is open (it checks
   for the `release-cut` label first).
@@ -426,8 +430,10 @@ reviewed by and assigned to the owner, mentioning the culprit PR's author.
 Nothing is merged automatically, at most 4 revert PRs open per day, and a
 release-cut PR is never reverted by the bot.
 
-Slack, not an issue, carries the news, through the `CI_NIGHTLY_SLACK_WEBHOOK`
-secret (the nightly run's webhook), and only when the state of `main` changes:
+Slack, not an issue, carries the news, through the `POSTMERGE_SLACK_WEBHOOK`
+secret (an incoming webhook of the channel that should get these messages; when
+it is unset the nightly run's `CI_NIGHTLY_SLACK_WEBHOOK` is used), and only when
+the state of `main` changes:
 a message when `main` turned red (failing tests, the ones that passed on the
 re-run named as flaky, link to the run); a bisect result (culprit merge and PR
 with the revert PR link, or why none was opened: cap reached, release cut,
@@ -473,6 +479,45 @@ summary says so. The summary also names the selector, the selection size
 (files and test ids) and its share of the recorded runtime. Merge queue
 entries and pushes are not affected by this variable.
 
+### Cutting on a release branch: `release-branch-cut.yml`
+
+The alternative to the cut PR, for when the merge queue must not hold the release back. It tags
+the cut before its back-merge reaches `main`; everything else in this document that says a tag
+follows the merge describes the cut-PR path. The repairs under Post-merge: tag + Release apply to
+both, with `target` = the cut commit on `release/YYYY.W` for this path.
+`gh workflow run release-branch-cut.yml -f version=YYYY.W.P [-f commit=<main commit>]`:
+
+1. takes `main`'s head or the named commit, and refuses one without a successful `ci.yml` and
+   `frontend-gates.yml` run and a `release.yml` run whose `smoke-test` passed (a docs-only push
+   builds no image: pick the newest commit that has one);
+2. refuses while `release/YYYY.W` exists (one cut from `main` per week; a later fix of the week is
+   a patch on that branch, `release_cut.py --patch`) or a `release-cut` PR is open;
+3. runs `release_cut.py --version` on that commit and commits the cut;
+4. runs the full `ci.yml` on the cut commit from `ci/cut-vYYYY.W.P-autopilot` (the suffix keeps
+   `release.yml` from building a `:dev` image for it), and stops on anything but success;
+5. creates `release/YYYY.W` at the cut and dispatches `tag-release.yml` for it: tag, GitHub
+   Release, the `:vYYYY.W.P` build and its `smoke-test`;
+6. opens the back-merge PR `release-cut/vYYYY.W.P` into `main`, which `release-cut-approve.yml`
+   approves and a person queues like any cut PR. Nothing in the release waits for it, and its
+   merge tags nothing: `tag-release.yml` sees `vYYYY.W.P` on an ancestor of the merge and keeps it.
+
+While a released cut is not merged back, both this workflow and `daily-cut.yml` refuse to cut
+(`scripts/ci/unreconciled_release_cuts.sh`: a `v*` tag or a `release/*` branch that `main` does
+not contain and that holds a cut commit of this workflow, marked with a `Release-Branch-Cut:`
+trailer; the branch exists before the tag, so a run
+cancelled mid-publication still holds the lock). Never close a back-merge PR: its version is
+released, and its fragments would ship again. When one conflicts with `main`, merge `main` into
+`release-cut/vYYYY.W.P` and resolve there (the tagged cut stays its ancestor), then have a person
+approve it, since the resolution is outside what `release-cut-approve.yml` verifies.
+
+A run that stops after creating the release branch cannot be re-run (the branch exists).
+`release/YYYY.W` and `release-cut/vYYYY.W.P` both point at the cut commit: repair the tag with
+`gh workflow run tag-release.yml -f tag=vYYYY.W.P -f target=<that commit>` (and the image as
+under Post-merge below), then open the back-merge by hand:
+`gh pr create --base main --head release-cut/vYYYY.W.P --title "release: YYYY.W.P" --label release-cut`.
+`release-cut-approve.yml` approves only a bot-authored PR, so a hand-opened one needs a person's
+approval.
+
 ### Post-merge: tag + Release
 
 Merging the cut PR to `main` triggers `release.yml`'s ordinary push-to-main
@@ -489,6 +534,21 @@ the repair is the manual dispatch the cut PR's body also carries:
 gh workflow run tag-release.yml -f tag=vX.Y.Z \
   -f target=$(gh pr view <cut PR> --json mergeCommit --jq .mergeCommit.oid)
 ```
+
+A hotfix on `release/YYYY.W` is tagged the same way: a push to that branch that
+moves `pyproject.toml`'s version (the `release_cut.py --patch` commit) fires
+`tag-release.yml`, and a dispatch may name a `target` reachable from
+`release/YYYY.W` for a `vYYYY.W.P` tag. A push event runs the branch's own copy
+of the workflow, so a release branch cut from a tag older than this rule, and
+the first push of a new branch whose tip is not the cut commit, tag nothing:
+dispatch it from `main` instead
+(`gh workflow run tag-release.yml -f tag=vYYYY.W.P -f target=<cut commit>`). The version, CHANGELOG and first-parent
+checks are the same as on `main`; the tag's image build pushes only
+`:vYYYY.W.P`, never `:stable` or `:rapid`, and the Latest badge goes to the
+highest version whose tag passed `smoke-test`, which may be the patch while a
+newer release has not passed it. Release branches have no ruleset yet, so anyone who can push
+to one can have a commit tagged: until one exists, push to `release/**` only
+through a reviewed pull request.
 
 A re-run for a Release that is already published dispatches no image build,
 so when only the image is missing (`build-image` failed, or no `release.yml`
@@ -740,8 +800,8 @@ re-run click, not a second push.
 - **Force-pushed and lost auto-merge?** GitHub *usually* preserves auto-merge
   across force-pushes for the same PR; if it cleared, just re-run
   `gh pr merge <N> --merge --auto` to re-queue it.
-- **A cut PR went stale (merge conflict against a newer `main`)?** Close the
-  stale cut PR and re-dispatch `daily-cut.yml` rather than resolving the
+- **A cut PR went stale (merge conflict against a newer `main`)?** If its version is not tagged, close the
+  stale cut PR and re-dispatch `daily-cut.yml`; a released back-merge is never closed (§ Cutting on a release branch) rather than resolving the
   conflict by hand (see § Landing PRs through the merge queue above).
   Closing the PR leaves its `release-cut/vX.Y.Z` branch behind on the
   remote; there is nothing to clean up first — the branch is workflow-owned,
@@ -900,6 +960,25 @@ stay on the previous image and keep serving. See
 including the `agnes-db-backup.sh` `pg_dump` + restore-canary coverage for
 the on-VM Postgres side-car.
 
+**Where the jobs run.** With the repository variable `AGNES_CI_SELF_HOSTED`
+set to `true`, the Linux jobs of `release.yml` run on the self-hosted ARC scale
+sets on GKE that `ci.yml` uses, and on `ubuntu-latest` otherwise: `decide` and
+`identity` on `agnes-ci-4gb-1cpu`; `smoke-test` and
+`e2e-bind-mount` on `agnes-ci-4gb-1cpu-docker`, the only scale set with a
+Docker daemon (a Docker-in-Docker sidecar that shares the pod's network, so
+`localhost:8000` reaches the compose stack, and its `/tmp`, so the bind-mount
+test's `/tmp/agnes-data` is the same directory for `sudo` and for Docker).
+`smoke-test` pulls its Docker Hub images (the Postgres side-car) while logged
+in with `DOCKERHUB_USER`/`DOCKERHUB_TOKEN`,
+as `ci.yml`'s `docker-build` does, because the runner nodes share public IPs
+and anonymous pulls are rate-limited per IP. `build-and-push` always runs on
+`ubuntu-latest`: it pushes a ~1.4 GiB image to GHCR on every branch push, and
+from the cluster that upload is billed as internet egress (~$45–50 a day), about
+twice the GitHub-hosted minutes it uses (~$26 a day). `macos-app` stays on `macos-15`,
+and `rollback.yml` stays on `ubuntu-latest` so the path that restores
+`:stable` does not depend on the runner cluster being up. Unsetting the
+variable moves every job back to GitHub-hosted runners.
+
 **Auto-rollback on smoke failure.** On `main` pushes, after `:stable` is
 published, the `smoke-test` job pulls the just-built image and runs
 `scripts/smoke-test.sh` against a docker-compose stack. If
@@ -1008,8 +1087,9 @@ carries the same channel tags as GHCR — `stable`, `rapid`, `daily`,
 was enabled, the branch (`dev`, `dev-YYYY.MM.N`) tags, and the
 `vX.Y.Z` version-tag images built while it was enabled, and the
 `deprecated-*` markers `rollback.yml` writes; `rollback.yml` re-points its
-`stable` and `rapid` together with GHCR's. GHCR alone carries `sha-*`,
-`dev-<slug>` and `dev-<prefix>-latest`.
+`stable` and `rapid` together with GHCR's. Branch builds also carry
+`dev-<slug>` and `dev-<prefix>-latest` in both. GHCR alone carries `sha-*` and
+the `image-rich.yml` variants.
 
 `promote-daily.yml` runs daily and re-points `:daily` and `:standard` (GHCR,
 plus the Artifact Registry mirror when configured) at the digest `:rapid` holds
@@ -1119,17 +1199,26 @@ red instead of silently swallowing it. Local `git tag -d` is gated on
 successful remote push, so a refused delete leaves the local tag in place
 for retry on the next run.
 
-### `ci-cost-report.yml` — weekly Actions cost and quality report
+### `ci-cost-report.yml` — daily and weekly Actions cost and quality report
 
-Cron `0 5 * * 1` (Mondays 05:00 UTC) + `workflow_dispatch`. It runs
-`scripts/ci/actions_cost.py`, which lists every workflow run created in the 7
+Two crons + `workflow_dispatch`: `30 4 * * *` (every day 04:30 UTC) reports a
+1-day window, `0 5 * * 1` (Mondays 05:00 UTC) a 7-day window; a manual run takes
+the window length as the `days` input (default 7). Both post to the same Slack
+channel, headed "CI daily" or "CI weekly". It runs
+`scripts/ci/actions_cost.py`, which lists every workflow run created in the N
 whole UTC days that ended at the start of yesterday (so every run in the window
-has finished, and consecutive weekly windows meet exactly), and the 7 before
-for the change, fetches each run's jobs (reruns included,
+has finished, and consecutive windows of the same length meet exactly), and the
+N before for the change, fetches each run's jobs (reruns included,
 `/actions/runs/{id}/attempts/{n}/jobs`), rounds each job up to a whole minute
 (skipped jobs cost nothing), prices it from its runner labels (Linux 2-core
 $0.006, macOS $0.062, Windows $0.010, larger Linux runners by core count) and
-reports total minutes and dollars, the monthly run-rate (7-day spend / 7 x 30),
+counts a job on a self-hosted runner (the ARC scale sets on GKE behind
+`AGNES_CI_SELF_HOSTED`: runner group other than `GitHub Actions`, or, for a
+job that never got a runner, labels that are not an `ubuntu-`/`macos-`/`windows-`
+image) as $0 GitHub spend, listing its minutes separately because they are paid
+on the cloud bill; then it
+reports total minutes and dollars, the monthly run-rate (N-day spend / N x 30;
+a daily run-rate swings with weekends, so read the trend from the weekly one),
 the split by workflow, event and job (matrix legs grouped), runs per merged PR
 and the change against the previous window. Quality comes from the same API
 data: merge-queue pass rate, median and p90 queue wall time, nightly green
@@ -1144,13 +1233,15 @@ is limited to about 1,000 API requests an hour, and the repository runs
 thousands of workflow runs a week, so the script spends a request budget
 (`--max-requests`): when fetching every run would exceed it, runs are sampled
 per (workflow, event, conclusion), extrapolated by stratum, and the report says
-so. Job results are cached per run id (`actions/cache`), so the previous
-window is free after the first week.
+so. Job results are cached per run id (`actions/cache`, shared by the daily and
+weekly runs), so the previous window is free after the first run and the weekly
+report mostly reads jobs the daily runs already fetched. Each window length
+keeps its own stored previous window (`report-latest-<N>d.json`).
 
 One job (`contents: read`, `actions: read`) writes the step summary, uploads the
-full markdown report and JSON as the `ci-cost-report` artifact, and posts one
+full markdown report and JSON as the `ci-cost-report-<N>d` artifact, and posts one
 Slack message through the same incoming webhook as the nightly report (secret
-`CI_NIGHTLY_SLACK_WEBHOOK`): 7-day spend, monthly run-rate against the budget
+`CI_NIGHTLY_SLACK_WEBHOOK`): N-day spend, monthly run-rate against the budget
 (red when above, green otherwise), change against the previous window, the top
 five cost drivers, the quality figures and whether the numbers were sampled.
 The message is checked with `scripts/rc/scan_secrets.py`; on a hit it is rebuilt
@@ -1160,7 +1251,7 @@ The setting is a repository variable, not an `instance.yaml` key, because it
 configures a workflow, not the app: `CI_MONTHLY_BUDGET_USD` (default 3000).
 Change it under Settings, Secrets and variables, Actions, Variables; the next
 run reads it. Run it now with
-`gh workflow run ci-cost-report.yml`; run the script locally with
+`gh workflow run ci-cost-report.yml -f days=1` (or `-f days=7`); run the script locally with
 `python3 -m scripts.ci.actions_cost --days 7` (needs a signed-in `gh`, Python 3.13).
 
 ### Module versioning

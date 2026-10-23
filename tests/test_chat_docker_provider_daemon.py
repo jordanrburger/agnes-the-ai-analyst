@@ -199,3 +199,45 @@ def test_docker_sandbox_file_staging_and_harvest_shim(tmp_path: Path, monkeypatc
     with _sidecar() as base_url:
         prov, _client = _provider_and_client(base_url, daemon_network)
         asyncio.run(_run(prov))
+
+
+def test_concurrent_native_spawns_enforce_capacity_on_first_network_use(tmp_path, monkeypatch, daemon_network):
+    daemon = _docker_or_skip()
+    monkeypatch.setenv("STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setenv("APPS_RUNNER_TOKEN", RUNNER_TOKEN)
+    monkeypatch.setenv("CHAT_SANDBOX_IMAGE_PREFIX", IMAGE.split(":")[0])
+
+    from app.chat.provider import SandboxCapacityError
+
+    async def exercise(base_url):
+        providers = [_provider_and_client(base_url, daemon_network)[0] for _ in range(3)]
+        for provider in providers:
+            provider._max_total_sandboxes = 2
+        directories = [_session_dir(tmp_path) for _ in providers]
+        try:
+            results = await asyncio.gather(
+                *(
+                    provider.spawn(
+                        workdir=directory,
+                        env={"AGNES_SESSION_ID": directory.name},
+                        argv=["/bin/sh", "-c", ECHO_PROGRAM],
+                    )
+                    for provider, directory in zip(providers, directories, strict=True)
+                ),
+                return_exceptions=True,
+            )
+            handles = [result for result in results if not isinstance(result, BaseException)]
+            failures = [result for result in results if isinstance(result, BaseException)]
+            assert len(handles) == 2, results
+            assert len(failures) == 1 and isinstance(failures[0], SandboxCapacityError), results
+            networks = [network for network in daemon.networks.list() if network.name == daemon_network + "-internal"]
+            assert len(networks) == 1
+            for handle in handles:
+                assert (await asyncio.wait_for(handle.stdout.readline(), timeout=30)).strip() == b"ready"
+                await handle._detach()
+        finally:
+            for row in await providers[0].list_sandboxes():
+                await providers[0].destroy(sandbox_id=row["name"])
+
+    with _sidecar() as base_url:
+        asyncio.run(exercise(base_url))

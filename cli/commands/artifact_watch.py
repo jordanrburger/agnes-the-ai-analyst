@@ -25,6 +25,7 @@ from urllib.parse import quote
 import typer
 
 from cli.client import api_delete, api_get, api_patch, api_post
+from cli.lib import auth_header as auth_header_lib
 
 _ME = "/api/me/artifact-watch-channels"
 
@@ -74,7 +75,8 @@ def _channel_line(c: dict) -> str:
     state = "" if c.get("active") else " [disabled]"
     last = f" — last: {c.get('last_status')}" if c.get("last_status") else ""
     err = f" ({c.get('last_error')})" if c.get("last_error") else ""
-    return f"{c.get('name')}{state}: {target}, {digest}, {c.get('watch_count', 0)} watched{last}{err}"
+    header = f", auth header {c.get('auth_header_name')} (set)" if c.get("auth_header_set") else ""
+    return f"{c.get('name')}{state}: {target}{header}, {digest}, {c.get('watch_count', 0)} watched{last}{err}"
 
 
 @channel_app.command("list")
@@ -105,6 +107,8 @@ def channel_add(
     instruction_file: Path | None = typer.Option(None, "--instruction-file", exists=True, dir_okay=False),
     deliver_to: str = typer.Option("agnes", "--deliver-to", help="agnes | telegram | slack (agent channels)"),
     digest_minutes: int = typer.Option(15, "--digest-minutes", help="Coalesce changes this long; 0 = immediately"),
+    header: str | None = typer.Option(None, "--header", help=auth_header_lib.HEADER_HELP),
+    header_stdin: bool = typer.Option(False, "--header-stdin", help=auth_header_lib.HEADER_STDIN_HELP),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Create a watch channel that posts to a URL or runs an agent.
@@ -117,6 +121,9 @@ def channel_add(
     if instruction_file is not None:
         instruction = instruction_file.read_text(encoding="utf-8")
     body: dict = {"name": name, "digest_minutes": digest_minutes}
+    auth_header = auth_header_lib.header_from_options(header, header_stdin)
+    if auth_header is not None:
+        body["auth_header"] = auth_header
     if url is not None:
         body.update(target_kind="url", url=url)
     else:
@@ -143,6 +150,9 @@ def channel_update(
     deliver_to: str | None = typer.Option(None, "--deliver-to", help="agnes | telegram | slack"),
     digest_minutes: int | None = typer.Option(None, "--digest-minutes"),
     active: bool | None = typer.Option(None, "--active/--inactive", help="Switch the channel on or off"),
+    header: str | None = typer.Option(None, "--header", help=auth_header_lib.HEADER_HELP),
+    header_stdin: bool = typer.Option(False, "--header-stdin", help=auth_header_lib.HEADER_STDIN_HELP),
+    clear_header: bool = typer.Option(False, "--clear-header", help="Remove the channel's auth header"),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Rename, retune, or switch a channel on or off.
@@ -151,7 +161,7 @@ def channel_update(
     """
     if instruction_file is not None:
         instruction = instruction_file.read_text(encoding="utf-8")
-    body = {
+    body: dict = {
         k: v
         for k, v in {
             "name": name,
@@ -162,6 +172,14 @@ def channel_update(
         }.items()
         if v is not None
     }
+    if clear_header and (header is not None or header_stdin):
+        typer.echo("Error: --clear-header cannot be combined with --header or --header-stdin", err=True)
+        raise typer.Exit(2)
+    auth_header = auth_header_lib.header_from_options(header, header_stdin)
+    if clear_header:
+        body["auth_header"] = None
+    elif auth_header is not None:
+        body["auth_header"] = auth_header
     resp = api_patch(f"{_ME}/{quote(channel, safe='')}", json=body)
     if resp.status_code != 200:
         _fail(resp)
@@ -209,10 +227,16 @@ def channel_test(channel: str = _CHANNEL, as_json: bool = typer.Option(False, "-
 def webhook_test_url(
     artifact_id: str = _ARTIFACT,
     url: str = typer.Argument(..., help="The receiver to try — it need not be a saved webhook yet"),
+    header: str | None = typer.Option(None, "--header", help=auth_header_lib.HEADER_HELP),
+    header_stdin: bool = typer.Option(False, "--header-stdin", help=auth_header_lib.HEADER_STDIN_HELP),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Send one signed test delivery to URL now, before adding it as a webhook."""
-    resp = api_post(f"/api/artifacts/{artifact_id}/webhooks/test-url", json={"url": url})
+    body: dict = {"url": url}
+    auth_header = auth_header_lib.header_from_options(header, header_stdin)
+    if auth_header is not None:
+        body["auth_header"] = auth_header
+    resp = api_post(f"/api/artifacts/{artifact_id}/webhooks/test-url", json=body)
     if resp.status_code != 200:
         _fail(resp, ref=artifact_id)
     result = resp.json()

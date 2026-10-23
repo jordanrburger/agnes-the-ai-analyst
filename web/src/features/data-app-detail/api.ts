@@ -155,8 +155,12 @@ export function dataAppDetailApi(api: ApiClient) {
           body: { confirm_broad_share: false, usage_tracking: enabled } as DataAppPatchPayload,
         }),
       ),
-    remove: (slug: string): Promise<void> =>
-      unwrap(api.DELETE('/api/data-apps/{slug}', { params: { path: { slug } } })),
+    remove: (slug: string, deleteTables = false): Promise<void> =>
+      unwrap(
+        api.DELETE('/api/data-apps/{slug}', {
+          params: { path: { slug }, query: { delete_tables: deleteTables } },
+        }),
+      ),
     removeDraft: (parentSlug: string, draftSlug: string): Promise<void> =>
       unwrap(
         api.DELETE('/api/data-apps/{slug}/drafts/{draft_slug}', {
