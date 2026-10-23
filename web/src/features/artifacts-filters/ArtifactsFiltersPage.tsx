@@ -599,9 +599,12 @@ export function ArtifactsFiltersPage({
     apply: (intent) => {
       const base = intent.scope ? placeSearch(intent.scope as Place) : placeSearch(place)
       const next: Record<string, string[]> = {}
-      const kinds = intent.kinds.filter((kind) => kind !== REPORT)
-      if (kinds.length) next.kind = kinds
-      if (intent.kinds.includes(REPORT)) next.content = [REPORT]
+      const others = intent.kinds.filter((kind) => kind !== REPORT)
+      const onlyReports = intent.kinds.includes(REPORT) && others.length === 0
+      const kinds =
+        intent.kinds.includes(REPORT) && !others.includes(PAGE) ? [...others, PAGE] : others
+      if (onlyReports) next.content = [REPORT]
+      else if (kinds.length) next.kind = kinds
       if (intent.people.length) next.owner = intent.people
       if (intent.sinceDays !== null)
         next.edited = [
