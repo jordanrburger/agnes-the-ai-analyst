@@ -391,3 +391,18 @@ def test_a_synced_membership_of_the_super_admin_group_is_not_listed_as_a_super_a
     people = client.get(f"/api/users?group_id={group['id']}", headers=_root()).json()
     assert "analyst1" not in {u["id"] for u in people}
     assert not is_super_admin("analyst1")
+
+
+def test_newer_synced_members_do_not_push_a_super_admin_off_the_filtered_page(seeded_app, super_admin_on):
+    from src.repositories import users_repo
+
+    client = seeded_app["client"]
+    super_admin_on([ROOT["email"]])
+    group = _super_admin_group()
+    _join("analyst1", group, source="super_admin")
+    for n in range(3):
+        users_repo().create(id=f"synced{n}", email=f"synced{n}@test.com", name=f"Synced {n}")
+        _join(f"synced{n}", group, source="google_sync")
+    people = client.get(f"/api/users?group_id={group['id']}&limit=2", headers=_root())
+    assert people.status_code == 200, people.text
+    assert {u["id"] for u in people.json()} == {"analyst1", ROOT["id"]}

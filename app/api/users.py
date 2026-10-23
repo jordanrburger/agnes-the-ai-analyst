@@ -308,19 +308,20 @@ def _link_withheld(actor: dict, conn: duckdb.DuckDBPyConnection | None = None) -
     return True
 
 
-def _with_listed_super_admins(rows: list[dict], search: str | None, active: bool | None, limit: int) -> list[dict]:
+def _super_admin_people(search: str | None, active: bool | None, limit: int) -> list[dict]:
     from src.repositories.users import filter_people
+    from src.service_accounts import SYSTEM_IDENTITY_KIND
 
-    conferring = {m["id"] for m in list_super_admin_members()}
-    rows = [r for r in rows if r["id"] in conferring]
-    listed = listed_super_admin_accounts(frozenset(r["id"] for r in rows))
+    repo = users_repo()
+    members = [repo.get_by_id(m["id"]) for m in list_super_admin_members()]
+    people = [u for u in members if u and u.get("kind") != SYSTEM_IDENTITY_KIND]
+    people += listed_super_admin_accounts(frozenset(u["id"] for u in people))
     if active is not None:
-        listed = [a for a in listed if bool(a.get("active", True)) == active]
+        people = [u for u in people if bool(u.get("active", True)) == active]
     if search:
-        listed = filter_people(listed, search)
-    merged = rows + listed
-    merged.sort(key=lambda u: (u.get("created_at") is not None, u.get("created_at") or 0), reverse=True)
-    return merged[:limit]
+        people = filter_people(people, search)
+    people.sort(key=lambda u: (u.get("created_at") is not None, u.get("created_at") or 0), reverse=True)
+    return people[:limit]
 
 
 @router.get("", response_model=list[UserResponse])
@@ -345,9 +346,10 @@ def list_users(
     group = user_groups_repo().get(group_id) if group_id else None
     if group_id and _hidden_from_viewer(group or {}, viewer_super):
         return []
-    rows = users_repo().search_recent(limit=limit, search=search, group_id=group_id, active=active)
     if group and is_super_admin_group(group):
-        rows = _with_listed_super_admins(rows, search=search, active=active, limit=limit)
+        rows = _super_admin_people(search=search, active=active, limit=limit)
+    else:
+        rows = users_repo().search_recent(limit=limit, search=search, group_id=group_id, active=active)
     # One grant read for the whole page — see `_data_package_grants_by_group`.
     pkg_grants = _data_package_grants_by_group()
     return [_to_response(u, pkg_grants=pkg_grants, viewer_super=viewer_super) for u in rows]
