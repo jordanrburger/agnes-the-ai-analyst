@@ -1215,6 +1215,10 @@
     railSectionsSync();
   }
 
+  function railFailed(what, err) {
+    if (window.appToast) window.appToast({ msg: `${what}: ${err && err.message}`, kind: "error" });
+  }
+
   function announceChange(change) {
     document.dispatchEvent(new CustomEvent("agnes:chat-session-changed", { detail: change }));
   }
@@ -1225,8 +1229,9 @@
         method: "PUT",
         body: JSON.stringify({ pinned }),
       });
-    } catch (_) {
-      return; // silent on the rail — no toast surface off /chat
+    } catch (err) {
+      railFailed(`Could not ${pinned ? "pin" : "unpin"}`, err);
+      return;
     }
     announceChange({ id, pinned });
     await load(); // re-fetch so the row moves into (or out of) the Pinned group
@@ -1251,8 +1256,9 @@
         method: "PUT",
         body: JSON.stringify({ title }),
       });
-    } catch (_) {
-      return; // silent on the rail — no toast surface off /chat
+    } catch (err) {
+      railFailed("Could not rename", err);
+      return;
     }
     announceChange({ id: s.id, title });
     await load();
@@ -1277,8 +1283,9 @@
     }
     try {
       await api(`/api/chat/sessions/${id}`, { method: "DELETE" });
-    } catch (_) {
-      return; // silent on the rail — no toast surface off /chat
+    } catch (err) {
+      railFailed("Could not archive", err);
+      return;
     }
     announceChange({ id, archived: true });
     await load();

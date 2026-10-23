@@ -352,7 +352,18 @@ export const ChatPage = ({
     topic: isTopic ? { closed: topicClosed } : null,
   })
   const lifecycle = useMemo(() => landingApi(api), [api])
-  useRailSync({ chatId, sessionsUpdatedAt: sessions.dataUpdatedAt, onOpen })
+  useRailSync({
+    chatId,
+    sessionsUpdatedAt: sessions.dataUpdatedAt,
+    onOpen,
+    onNewChat: startNewChat,
+    onChange: (change) => {
+      void queryClient.invalidateQueries({ queryKey: ['chat', 'sessions'] })
+      if (!change.archived) return
+      toast.success('Conversation archived')
+      if (change.id === chatId) onNewChat()
+    },
+  })
   useReleaseEmpty({
     chatId,
     releasable:
