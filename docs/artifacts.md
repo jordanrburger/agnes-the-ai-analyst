@@ -3961,7 +3961,7 @@ artifacts the reader can read — the same list `/artifacts` shows (`GET
 type) — and whose search box also takes a pasted artifact link (a reader-host
 `/p/<share id>` URL, `/artifacts/<id>`, or a `/chat?artifact=<ref>` link),
 from which only the reference is taken client-side
-(`app/web/static/js/chat_artifact_picker.js`). A pick is staged as a
+(`web/src/features/chat/artifactPick.ts`, picker `ArtifactPickerDialog.tsx`). A pick is staged as a
 text-only chip above the composer (title · vN, removable; at most five per
 message) and sent with the reader's next message as `artifacts: [{"ref":
 "<id or share id>"}]` on the `user_msg` frame — on any web session, plain,
@@ -3989,7 +3989,7 @@ and `artifact_query` by name, and the docker runtime's `agnes artifact read
 the documents are untrusted author content; the titles follow as one JSON
 object inside the same nonce-fenced envelope `artifact_read` uses, never in
 instruction position. `/chat` shows such a row as the chips plus the question
-through the shared parser (`js/grounded_selection.js::splitAttached`,
+through the shared parser (`web/src/features/chat/userBlocks.ts`,
 mirrored by `split_attached`), never as the raw block — with a closed
 "Show original text" disclosure carrying the persisted text, since the
 parse has no server marker and a block another sender typed by hand must
@@ -4288,7 +4288,7 @@ the docked pane in `/chat`; where they say "the page", read the docked pane.
   and JSON keeps a quote that itself contains a line like `after: …` intact
   — then the question. The transcript, a restore and
   "Open in full chat" all carry that block; `/chat` shows such a row as the quote chip plus the
-  question through one shared parser (`js/grounded_selection.js`, mirrored
+  question through one shared parser (`web/src/features/chat/userBlocks.ts`, mirrored
   by `split_grounded` server-side), never as the raw block, and the
   conversation's auto-title is derived from the reader's question behind
   the block, not from the block. The audit row `chat.companion_selection`
@@ -4586,8 +4586,7 @@ row `chat.companion_selection` records its reference. On a companion a
 #### The artifact docked beside the conversation (web chat side of #2983)
 
 The web chat shows a bound Discuss conversation's artifact **beside** the
-transcript (`app/web/static/js/artifact_dock.js`, markup in `chat.html` as
-`<aside id="chat-artifact-dock">`). What is there:
+transcript (`web/src/features/chat/ArtifactDock.tsx` and `useArtifactDock.ts`). What is there:
 
 - **Opening one.** `/chat?artifact=<ref>&ask=1` continues the reader's newest
   bound conversation about the artifact (the finder,

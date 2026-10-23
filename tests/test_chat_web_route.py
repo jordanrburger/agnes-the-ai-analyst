@@ -83,6 +83,21 @@ def logged_in_user():
 
 
 
+def test_the_chat_page_guard_follows_the_chat_config_and_the_grant(monkeypatch):
+    import app.auth.access as _access
+    from app.web.spa import _chat_page_available
+
+    def request(enabled):
+        return SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(chat_config=SimpleNamespace(enabled=enabled))))
+
+    monkeypatch.setattr(_access, "can_access", lambda *a, **k: True)
+    assert _chat_page_available(request(True), TEST_USER) is True
+    assert _chat_page_available(request(False), TEST_USER) is False
+    assert _chat_page_available(request(True), None) is False
+    monkeypatch.setattr(_access, "can_access", lambda *a, **k: False)
+    assert _chat_page_available(request(True), TEST_USER) is False
+
+
 def test_can_chat_computed_without_conn_threaded():
     """Regression: the Chat nav link must render on EVERY page for a user with
     access — not only routes that thread a ``conn`` into ``_build_context``.

@@ -22,7 +22,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
 
 STATIC = Path(__file__).resolve().parents[1] / "app" / "web" / "static"
 CHAT_JS = STATIC / "js" / "chat.js"
@@ -49,19 +48,6 @@ def test_the_glyph_markup_is_author_controlled_never_caller_text():
     assert ".innerHTML = text" not in builder and ".innerHTML = msg" not in builder
 
 
-@pytest.mark.parametrize(
-    "surface,needle",
-    [
-        (
-            "transcript note",
-            'window.agnesNotice(text, kind, { placement: "inline", extraClass: "cloud-chat-system-note" })',
-        ),
-        ("chat toast", 'window.agnesNotice(text, kind, { placement: "floating", extraClass: "cloud-chat-toast" })'),
-        ("dialog error slot", 'window.agnesNotice(msg, tone, { placement: "inline" })'),
-    ],
-)
-def test_every_chat_surface_builds_through_the_shared_builder(surface, needle):
-    assert needle in _read(CHAT_JS), f"{surface} no longer uses window.agnesNotice"
 
 
 # ---------------------------------------------------------------------------

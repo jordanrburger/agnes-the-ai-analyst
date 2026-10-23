@@ -596,7 +596,7 @@ read-only. For the tool named exactly `mcp__host__remember` the provider
 (`app/chat/kai_engine_provider.py`) answers that request itself, so no generic
 approval card appears and the call is not denied when chat approvals are off;
 the server-side tool keeps every check. The gate for a proposal is the line
-under the answer (`app/web/static/js/chat.js`): Save is
+under the answer (`web/src/features/chat/`, state in `memory.ts`): Save is
 `PATCH /api/v1/agents/{id}/memories/{mid}` with `{"action": "approve"}`
 (optionally with `content`, the edited text), Undo is `{"action": "revert"}`,
 and Dismiss is a `DELETE` deferred by a few seconds so Undo can cancel it. In
