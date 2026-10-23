@@ -585,6 +585,8 @@ function AgentsRoute() {
         label: 'Share…',
         onSelect: () => openShare(agent),
       })
+      if (canChangeLook(agent))
+        items.push({ label: 'Change look…', onSelect: () => openLook(agent) })
       items.push({ label: 'Save as template…', onSelect: () => openSaveTemplate(agent) })
     }
     if (agent.deletable && agent.ownership.kind === 'mine') {

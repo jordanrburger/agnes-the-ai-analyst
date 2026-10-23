@@ -1259,15 +1259,6 @@ a.msg-source-chip.is-link:focus-visible {
 .msg-foot-toggle[aria-expanded="true"] .msg-foot-toggle-chevron {
   transform: rotate(180deg);
 }
-/* Deliberately declares NO `display`. A plain div is block already, and any
-   author `display` here would beat the UA stylesheet's
-   `[hidden] { display: none }` outright — cascade ORIGIN, which no
-   specificity on this rule can change — leaving the row open with `hidden`
-   set and ignored. That is exactly what happened while this was being built,
-   and only a browser could show it: the JS sets `hidden` correctly, so every
-   DOM test passed. The explicit rule below is the belt to that brace, so a
-   later `display:` added here cannot silently re-break the collapse. Same
-   trap documented at `.cloud-chat-jump[hidden]` and in activity_center.css. */
 .msg-trail,
 .msg-assumptions-list {
   margin-top: var(--space-2);

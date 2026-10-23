@@ -16939,6 +16939,8 @@ function renderToolCallEnd(frame) {
     $("chat-messages").appendChild(_buildArtifactResultCard(artifact, { undoable: true }));
     maybeScrollToBottom();
   }
+}
+
 let _turnTrail = new Map();
 
 function _takeTurnTrail() {
@@ -16950,7 +16952,6 @@ function _takeTurnTrail() {
 function _trailPartsOf(m) {
   if (Array.isArray(m.parts) && m.parts.length) return m.parts.filter((p) => p && p.type === "tool");
   return Array.isArray(m.tool_calls) ? m.tool_calls.filter((tc) => tc && tc.tool).map((tc) => ({ type: "tool", tool: tc.tool, args: tc.args || {} })) : [];
-}
 }
 
 const _ARTIFACT_RESULT_TOOLS = new Set(["artifact_create", "artifact_update"]);
@@ -20828,11 +20829,11 @@ const ChatAttachments = (() => {
     } catch (_err) {
       data = null;
     }
+    if (data && data.upload_id) item.uploadId = data.upload_id;
+    if (data && data.workspace_path) item.path = data.workspace_path;
     if (data && data.table_name) {
       item.table = data.table_name;
       item.tableName = data.table_name;
-      if (data.upload_id) item.uploadId = data.upload_id;
-      if (data.workspace_path) item.path = data.workspace_path;
       if (data.hint && data.hint.includes(_TEXT_COLUMNS_MARK)) showToast(data.hint, "warn", { durationMs: 9000 });
     } else {
       item.tableWanted = false;

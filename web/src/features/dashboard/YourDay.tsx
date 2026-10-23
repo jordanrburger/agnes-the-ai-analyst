@@ -32,7 +32,6 @@ import {
   DAY_EMPTY,
   DAY_HEADING,
   NEEDS_EMPTY,
-  TASKS_EMPTY,
   canJoin,
   needsYouMore,
   type NeedCounts,
@@ -53,8 +52,8 @@ const AVATAR_STATE: Record<string, 'error' | 'attention' | 'working'> = {
 }
 
 const CONNECT_VALUE: Record<'meeting' | 'task', string> = {
-  meeting: 'See today’s meetings and join calls from Home',
-  task: 'See your open issues and what’s due from Home',
+  meeting: 'Connect your calendar so your agents can use it',
+  task: 'Connect Linear so your agents can use it',
 }
 
 const AGENT_RUNS: DayGroup = { kind: 'agent', source: AGNES_SOURCE, state: 'ready', items: [] }
@@ -354,11 +353,9 @@ export function TodayCard({
   onRetry?: () => void
 }) {
   const runsShown = showRuns && (runs === undefined || runs === null || runs.length > 0)
-  const shownGroups = groups
-    .map((group) =>
-      group.state === 'ready' ? { ...group, items: upcomingItems(group.items, now) } : group,
-    )
-    .filter((group) => group.state !== 'ready' || group.items.length > 0)
+  const shownGroups = groups.map((group) =>
+    group.state === 'ready' ? { ...group, items: upcomingItems(group.items, now) } : group,
+  )
   const empty = !runsShown && shownGroups.length === 0
   return (
     <LandingCard
@@ -418,9 +415,8 @@ export function TasksCard({ group, now = new Date() }: { group: DayGroup; now?: 
       id={TASKS_ID}
       title="Tasks"
       count={ready ? group.items.length || undefined : undefined}
-      empty={ready && group.items.length === 0 ? TASKS_EMPTY.title : undefined}
     >
-      {!(ready && group.items.length === 0) && <GroupBody group={group} now={now} />}
+      <GroupBody group={group} now={now} />
     </LandingCard>
   )
 }

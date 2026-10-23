@@ -85,13 +85,18 @@ export function tasksGroup(summary: HomeSummary): DayGroup {
   return connectionGroup('task', summary.connections, connectHref)
 }
 
-export function useNoData(client: Client, summary: HomeSummary): boolean {
+export function useNoData(client: Client, home: ReturnType<typeof useHomeSummary>): boolean {
   const tables = useQuery({
     queryKey: ['home-dashboard', 'tables'],
     queryFn: client.tables,
     staleTime: 5 * 60_000,
   })
-  return seesNoData({ summary, tables: tables.data })
+  return seesNoData({
+    summary: home.summary,
+    tables: tables.data,
+    needs: home.needs.total,
+    updates: home.updatesUnread,
+  })
 }
 
 export function daySignals(
@@ -189,7 +194,8 @@ export function DayLead({
   layout: HomeLayout
   userId: string
 }) {
-  const visit = useBriefVisit(userId)
+  const updates = useQuery({ queryKey: UPDATES_KEY, queryFn: client.updates })
+  const visit = useBriefVisit(userId, updates.isSuccess && Boolean(home.summary.schedules))
   if (visit.open)
     return (
       <MorningBrief
@@ -287,8 +293,8 @@ export function NoDataYet({ askHref }: { askHref: string }) {
         </Button>
       }
     >
-      Your admin decides which data each team can use. Ask for access and your numbers will appear
-      here as soon as it’s granted.
+      Your admin decides which data each team can use. Ask for access and you can start asking
+      questions as soon as it’s granted.
     </LandingEmpty>
   )
 }
@@ -401,7 +407,7 @@ export function HomeBlocks({
   const { summary } = home
   const { features } = client
   const on = (key: HomeSection) => sectionOn(layout, key) && sectionAvailable(features, key)
-  const noData = useNoData(client, summary)
+  const noData = useNoData(client, home)
   const meetingGroup = dayGroups(summary, layout)[0]
   const urgent = useUrgentDay(
     userId,

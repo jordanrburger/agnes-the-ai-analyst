@@ -40,7 +40,7 @@ const linear = (
       <LogoOrMonogram name="Linear" src="/static/icons/mcp/linear.svg" seed="linear" size={40} />
     }
     name="Linear"
-    value="See your open issues and what’s due from Home"
+    value="Connect Linear so your agents can use it"
     href="#linear"
   />
 )
