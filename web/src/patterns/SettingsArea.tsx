@@ -26,7 +26,7 @@ import {
   SearchBox,
   SearchResults,
   useOpenTopResult,
-  SettingRow,
+  ConfigRow,
   SettingsFrame,
   SettingsPending,
   settingAnchor,
@@ -238,7 +238,7 @@ function SettingsAreaBody<T>({
     const anchor = settingAnchor(item.key)
     return (
       <div key={item.key} className="settings__row-wrap" data-flash={flash === anchor || undefined}>
-        <SettingRow
+        <ConfigRow
           item={item}
           entry={draft[item.key]}
           value={value}

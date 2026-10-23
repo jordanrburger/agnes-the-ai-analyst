@@ -1,5 +1,6 @@
 import { SearchInput } from '@keboola/design'
-import type { ReactNode } from 'react'
+import type { ReactElement } from 'react'
+import type { IconButton } from './IconButton'
 import { FacetChips, FacetFilter, useFacetMenu } from './FacetFilter'
 import type { Facet, FacetSelection } from './facets'
 import './PanelFilter.css'
@@ -19,10 +20,10 @@ export interface PanelFilterProps<T> {
     onChange: (next: FacetSelection) => void
     counts?: boolean
   }
-  end?: ReactNode
+  tool?: ReactElement<typeof IconButton>
 }
 
-export function PanelFilter<T>({ search, filter, end }: PanelFilterProps<T>) {
+export function PanelFilter<T>({ search, filter, tool }: PanelFilterProps<T>) {
   const menu = useFacetMenu()
   const applied = filter
     ? Object.values(filter.selection).some((values) => values && values.length > 0)
@@ -67,7 +68,7 @@ export function PanelFilter<T>({ search, filter, end }: PanelFilterProps<T>) {
             trigger="icon"
           />
         )}
-        {end}
+        {tool}
       </div>
       {search && chips}
     </div>

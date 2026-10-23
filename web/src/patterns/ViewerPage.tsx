@@ -144,7 +144,7 @@ export function ViewerPage<T>({
             ? {
                 open: active !== null,
                 onToggle: () => onPanelChange(active ? null : (reopen?.value ?? null)),
-                label: 'Panel',
+                label: 'Side panel',
                 flag: tabs.some((t) => t.flag),
               }
             : undefined
@@ -163,7 +163,7 @@ export function ViewerPage<T>({
               onOpenChange={(open) => !open && onPanelChange(null)}
               title={active.label}
               tabs={{
-                label: 'Panel',
+                label: 'Side panel',
                 value: active.value,
                 onChange: (value) => onPanelChange(value),
                 items: tabs.map((t) => ({

@@ -5,7 +5,7 @@ import { askAgnes } from './askHandoff'
 
 export type AskAgnesButtonProps =
   | { prompt: string; href?: never; label?: string }
-  | { href: string; prompt?: never; label?: string }
+  | { href: string; prompt?: never; label: string }
 
 export function AskAgnesButton({
   prompt,
@@ -22,7 +22,12 @@ export function AskAgnesButton({
       </Button>
     )
   return (
-    <Button type="button" variant="invisible" size="small" onClick={() => askAgnes(prompt ?? '')}>
+    <Button
+      type="button"
+      variant="invisible"
+      size="small"
+      onClick={() => prompt !== undefined && askAgnes(prompt)}
+    >
       <SparklesIcon aria-hidden size={14} />
       {label}
     </Button>

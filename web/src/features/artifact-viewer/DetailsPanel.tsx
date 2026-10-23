@@ -13,9 +13,11 @@ import {
   SidePanelSection,
   StateView,
   TagsEditor,
+  TagChip,
   Timestamp,
   type PickerItem,
 } from '../../patterns'
+import { ProseInline } from '../../patterns/ProseView'
 import { toast } from '../../patterns/toast'
 import type { ArtifactView, ViewerContext } from './api'
 
@@ -188,12 +190,11 @@ function Summary({ ctx }: { ctx: DetailsContext }) {
           </div>
         </div>
       ) : (
-        <div className="tw:flex tw:flex-col tw:gap-2 tw:text-sm">
+        <div className="tw:flex tw:flex-col tw:gap-2">
           {a.head_summary ? (
-            <p className="tw:m-0">
-              {a.head_summary}
-              {a.head_summary_source === 'llm' ? ' (written by the assistant)' : ''}
-            </p>
+            <ProseInline
+              source={`${a.head_summary}${a.head_summary_source === 'llm' ? ' *(written by the assistant)*' : ''}`}
+            />
           ) : (
             <StateView
               state="empty"
@@ -204,7 +205,7 @@ function Summary({ ctx }: { ctx: DetailsContext }) {
             <div className="tw:flex tw:flex-wrap tw:gap-2">
               {a.head_keywords!.map((k) => (
                 <AppLink key={k} href={`/artifacts?topic=${encodeURIComponent(k.toLowerCase())}`}>
-                  {k}
+                  <TagChip>{k}</TagChip>
                 </AppLink>
               ))}
             </div>

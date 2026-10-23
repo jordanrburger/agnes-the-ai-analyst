@@ -37,9 +37,9 @@ export function RecordBar({
   menuLabel = 'More actions',
   panel,
 }: RecordBarProps) {
-  const panelLabel = panel?.label ?? 'Panel'
+  const panelLabel = panel?.label ?? 'Side panel'
   return (
-    <header className="record-bar">
+    <header className="record-bar" aria-label={title}>
       {back && (
         <IconButton label={back.label} variant="invisible" size="icon-sm" asChild>
           <AppLink href={back.href}>
@@ -63,9 +63,7 @@ export function RecordBar({
         )}
         {panel && (
           <IconButton
-            label={
-              panel.open ? `Hide ${panelLabel.toLowerCase()}` : `Show ${panelLabel.toLowerCase()}`
-            }
+            label={panel.flag && !panel.open ? `${panelLabel}, new activity` : panelLabel}
             variant="invisible"
             size="icon-sm"
             aria-pressed={panel.open}

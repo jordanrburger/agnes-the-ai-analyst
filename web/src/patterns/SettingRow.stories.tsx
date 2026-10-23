@@ -10,7 +10,7 @@ const meta = {
     docs: {
       description: {
         component:
-          'One setting: a label, an optional one-line description of what it does, and its control. `inline` puts a switch, a small select or a button at the end of the row; `stacked` puts a text field or a wide select under the words. Rows in a section are separated by a hairline; `SettingGroup` gives a few rows a small heading ("Menu shortcuts"). A setting in a row applies the moment it changes (a toast says so, a failure reverts it and says why), so rows never sit above a Save button. Use it inside `SidePanelSection`, a sheet or a settings card instead of a checkbox with a grey hint paragraph under it.',
+          'One setting: a label, an optional one-line description of what it does, and its control. `inline` puts a switch, a small select or a button at the end of the row; `stacked` puts a text field or a wide select under the words. Rows in a section are separated by a hairline; `SettingGroup` gives a few rows a small heading ("Menu shortcuts"). A setting in a row applies the moment it changes (a toast says so, a failure reverts it and says why), so rows never sit above a Save button. Use it inside `SidePanelSection`, a sheet or a settings card instead of a checkbox with a grey hint paragraph under it. `control` gets `controlId` (put it on the input or switch, or the label points at nothing), `descriptionId` (for `aria-describedby`) and `labelId` (for a control made of several parts). Admin configuration with a reviewed save is `SettingsArea` (its rows are `ConfigRow`), not this.',
       },
     },
   },

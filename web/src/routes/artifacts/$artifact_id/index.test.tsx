@@ -93,7 +93,7 @@ function mount(level: string, extra: Record<string, unknown> = {}) {
 }
 
 async function openTab(user: ReturnType<typeof userEvent.setup>, name: string) {
-  await user.click(screen.getByRole('button', { name: 'Show panel' }))
+  await user.click(screen.getByRole('button', { name: /^Side panel/ }))
   await user.click(await screen.findByRole('radio', { name: new RegExp(`^${name}`) }))
 }
 
@@ -127,7 +127,7 @@ describe('artifact viewer', () => {
     mount('read', hidden)
     await screen.findByRole('heading', { name: 'Q3 revenue review' })
     expect(screen.queryByRole('button', { name: /^Present/ })).not.toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Show panel' }))
+    await user.click(screen.getByRole('button', { name: /^Side panel/ }))
     expect(await screen.findByRole('radio', { name: /^Comments/ })).toBeInTheDocument()
     expect(screen.queryByRole('radio', { name: /^Versions/ })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'More actions' }))
@@ -137,7 +137,7 @@ describe('artifact viewer', () => {
     mount('manage', hidden)
     await screen.findByRole('heading', { name: 'Q3 revenue review' })
     expect(screen.getByRole('button', { name: /^Present/ })).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Show panel' }))
+    await user.click(screen.getByRole('button', { name: /^Side panel/ }))
     expect(await screen.findByRole('radio', { name: /^Versions/ })).toBeInTheDocument()
   })
 
