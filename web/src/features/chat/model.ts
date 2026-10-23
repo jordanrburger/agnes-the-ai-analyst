@@ -6,6 +6,8 @@ export type ReissuedTicket = components['schemas']['ReissuedTicket']
 export type CreatedSession = components['schemas']['CreatedSession']
 export type AgentQuestion = components['schemas']['AgentQuestionCard']
 export type ConversationArtifact = components['schemas']['ConversationArtifact']
+export type MessageSources = components['schemas']['MessageSources']
+export type SourceClaim = components['schemas']['SourceClaim']
 export interface LiveStanding extends StoredStanding {
   messageId: string
 }
@@ -112,6 +114,7 @@ export interface ChatMessage {
   agentQuestion?: AgentQuestion
   standing?: readonly StoredStanding[]
   files?: readonly components['schemas']['MessageFile'][]
+  sources?: MessageSources
 }
 
 export interface ChatNotice {

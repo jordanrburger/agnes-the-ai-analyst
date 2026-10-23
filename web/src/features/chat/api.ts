@@ -3,6 +3,7 @@ import type { ApiClient } from '../../api/client'
 import { ApiError, errorDetail } from '../../api/errors'
 import type { components } from '../../api/schema'
 import type { UploadRow } from './attachments'
+import type { Citation, CitationOutcome } from './citation'
 import type { CreatedSession, HistoryMessage } from './model'
 import type { SkillsCatalog } from './slashCommands'
 import type { OpenSocket, Ticket } from './stream'
@@ -292,6 +293,30 @@ export const chatApi = (api: ApiClient) => {
           body: { ...body, path: filePath },
         }),
       ),
+    citation: async (kind: string, ref: string): Promise<CitationOutcome> => {
+      const { data, error, response } = await api.GET('/api/chat/citation', {
+        params: { query: { kind, ref } },
+      })
+      if (response.status === 403) {
+        return {
+          kind: 'denied',
+          detail: isRecord(error) && typeof error.detail === 'string' ? error.detail : '',
+        }
+      }
+      const citation: Citation | undefined = data
+      if (!response.ok || citation === undefined) {
+        throw new ApiError(
+          `${response.status} ${response.statusText}`.trim(),
+          response.status,
+          [],
+          error,
+        )
+      }
+      return { kind: 'found', citation }
+    },
+    previewGrant: async (slug: string): Promise<void> => {
+      await api.POST('/api/data-apps/{slug}/preview-grant', { params: { path: { slug } } })
+    },
     uploads: (): Promise<UploadRow[]> => call(api.GET('/api/chat/uploads')),
     skills: (): Promise<SkillsCatalog> => call(api.GET('/api/chat/skills')),
     rail: (): Promise<RailConversation[]> => call(api.GET('/api/v1/agent-conversations')),

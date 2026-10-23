@@ -130,6 +130,7 @@ export const historyToMessage = (row: HistoryMessage): ChatMessage | null => {
     turnId: row.turn_id ?? undefined,
     agentQuestion: row.role === 'assistant' ? (row.agent_question ?? undefined) : undefined,
     files: row.role === 'assistant' && row.files?.length ? row.files : undefined,
+    sources: row.role === 'assistant' ? (row.sources ?? undefined) : undefined,
     standing:
       row.role === 'user'
         ? (row.standing_instruction_events ?? []).map((e) => ({
@@ -471,6 +472,7 @@ const finalise = (message: ChatMessage, frame: AssistantMessageFrame): ChatMessa
     streaming: false,
     turnId: frame.turn_id ?? message.turnId,
     senderEmail: frame.sender_email ?? message.senderEmail,
+    sources: frame.sources ?? message.sources,
   }
 }
 

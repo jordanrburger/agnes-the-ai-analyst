@@ -330,20 +330,20 @@ No @mentions or mode chips exist on the Jinja page.
 
 ### Sources and citations
 
-- [ ] "Sources" chips under the answer; chips nothing ran on flagged with a tooltip, one shape per state (#5341) — `renderSourcesChips` (React: the design-system `SourceChip` `state="unverified"` marks each unverified chip instead of a separate "N unverified" triangle)
-- [ ] "Assumptions" chips with origin (from your question, definitions, data, the answer's own choice) — `_renderAssumptionChip`
-- [ ] "Answered from N documents in M collections you can access." — `renderFactsScopeLine`
-- [ ] Artifact names in the answer linked — `_linkArtifactIds`
-- [ ] Chip click opens the citation panel beside the answer; modified click navigates — `chat_citation_panel.js` `openCitationPanel`
-- [ ] Citation panel states: "Loading…", "You cannot open this", "Could not load this" + "Try again", not found / more than one match, columns, "Open the full page", "Open in source", file preview — `chat_citation_panel.js`
-- [ ] Fact evidence preview: "Corrected by an admin…", "No readable evidence for this fact.", "Open in source" — `_renderFactClaimsPreview`
+- [x] "Sources" chips under the answer; chips nothing ran on flagged with a tooltip, one shape per state (#5341) — `renderSourcesChips` (React: the design-system `SourceChip` `state="unverified"` marks each unverified chip instead of a separate "N unverified" triangle; the artifact chip's version, query and data-as-of ride its label after " · "; sources arrive on the assistant frame and in history, a turn with a figure but no sources shows "none declared")
+- [x] "Assumptions" chips with origin (from your question, definitions, data, the answer's own choice) — `_renderAssumptionChip` (decided: a collapsed row with the count and "N on own judgment" on the toggle, each assumption a bordered row with an origin badge)
+- [x] "Answered from N documents in M collections you can access." — `renderFactsScopeLine` (decided: tallied from the answer's own graph_claims results, so history shows it too)
+- [x] Artifact names in the answer linked — `_linkArtifactIds` (decided: the inline code span becomes a markdown link before rendering, outside fenced code)
+- [x] Chip click opens the citation panel beside the answer; modified click navigates — `chat_citation_panel.js` `openCitationPanel` (decided: a docked `citation` side pane; focus does not return to the chip on close)
+- [x] Citation panel states: "Loading…", "You cannot open this", "Could not load this" + "Try again", not found / more than one match, columns, "Open the full page", "Open in source", file preview — `chat_citation_panel.js`
+- [x] Fact evidence preview: "Corrected by an admin…", "No readable evidence for this fact.", "Open in source" — `_renderFactClaimsPreview`
 
 ### Data-app preview
 
-- [ ] "App preview" split pane with frame and "Close preview" — `_ensurePreviewPane`, `renderDataAppPreview`
-- [ ] Refresh and close driven by the agent — `refreshDataAppPreview`, `closeDataAppPreview`
-- [ ] "Preview unavailable." errors in the pane or inline — `_previewPaneError`, `_renderPreviewToolError`
-- [ ] Credentials block with "Password:" — `renderDataAppCredentials`
+- [x] "App preview" split pane with frame and "Close preview" — `_ensurePreviewPane`, `renderDataAppPreview` (the `app` side pane; directives apply once per tool call from live frames, never on history; the preview tools' step rows are hidden)
+- [x] Refresh and close driven by the agent — `refreshDataAppPreview`, `closeDataAppPreview`
+- [x] "Preview unavailable." errors in the pane or inline — `_previewPaneError`, `_renderPreviewToolError`
+- [x] Credentials block with "Password:" — `renderDataAppCredentials` (decided: a block under the answer drawn from the tool result, so it survives history)
 
 ### Copy transcript
 

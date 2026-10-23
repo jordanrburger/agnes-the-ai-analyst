@@ -9,7 +9,9 @@ import { ActionNote } from './ActionNote'
 import { AgentPicker } from './AgentPicker'
 import { isAgentPaused, isArtifactBound, pausedLine, sharedAgentLine } from './agentIdentity'
 import type { SendFeedback } from './AnswerFooter'
+import { AppPreviewPane } from './AppPreviewPane'
 import { ArtifactDock } from './ArtifactDock'
+import { CitationPanel } from './CitationPanel'
 import { DeckPane } from './DeckPane'
 import { FilePreviewDialog } from './FilePreviewDialog'
 import { FilesButton } from './FilesButton'
@@ -20,6 +22,8 @@ import {
   type FileRef,
   type PreviewTarget,
 } from './sessionFiles'
+import { useAppPreview } from './useAppPreview'
+import { useCitationPane } from './useCitationPane'
 import { useDeckPane } from './useDeckPane'
 import { useLibrarySaves } from './useLibrarySaves'
 import { useSessionFiles } from './useSessionFiles'
@@ -125,6 +129,8 @@ export const ChatPage = ({
   const sidePane = useSidePane()
   const [preview, setPreview] = useState<PreviewTarget | null>(null)
   const deckPane = useDeckPane(chatId, sidePane)
+  const citationPane = useCitationPane(client, chatId, sidePane)
+  const appPreview = useAppPreview(client, chatId, sidePane)
   const saves = useLibrarySaves(client, chatId)
   const touched = useRef(0)
   const artifactsClient = useMemo(() => artifactsApi(api), [api])
@@ -233,6 +239,7 @@ export const ChatPage = ({
     pickedAgent: () => agentPickRef.current?.key ?? null,
     onAgentRefused: () => agentPickRef.current?.refuse(),
     onRestoreContext: (taken) => contextRestore.current(taken),
+    onFrame: appPreview.onFrame,
   })
 
   const attachments = useComposerAttachments({
@@ -505,7 +512,9 @@ export const ChatPage = ({
             chatId !== null &&
             (sidePane.isOpen('artifact') ||
               sidePane.isOpen('files') ||
-              (sidePane.isOpen('deck') && deckPane.target !== null))
+              (sidePane.isOpen('deck') && deckPane.target !== null) ||
+              (sidePane.isOpen('citation') && citationPane.claim !== null) ||
+              (sidePane.isOpen('app') && appPreview.state !== null))
           }
           side={
             <>
@@ -528,6 +537,10 @@ export const ChatPage = ({
                 />
               )}
               {sidePane.isOpen('deck') && <DeckPane api={api} pane={deckPane} />}
+              {sidePane.isOpen('citation') && (
+                <CitationPanel pane={citationPane} chatId={chatId} onOpenPreview={setPreview} />
+              )}
+              {sidePane.isOpen('app') && <AppPreviewPane preview={appPreview} />}
             </>
           }
         >
@@ -674,6 +687,8 @@ export const ChatPage = ({
             onAskAgain={askAgain}
             notes={{ client, chatId, agentId: agentId ?? null }}
             suggest={suggest}
+            citations={{ onOpen: citationPane.open }}
+            paneErrored={appPreview.paneErrored}
             artifactCards={{ artifacts: artifactsClient, origin: readerOrigin }}
             fileChips={
               chatId ? { chatId, saves, onPreview: openPreview, delivered: files.delivered } : null

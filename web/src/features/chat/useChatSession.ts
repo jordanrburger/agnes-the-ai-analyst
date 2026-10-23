@@ -94,6 +94,7 @@ export interface ChatSessionOptions {
   pickedAgent: () => string | null
   onAgentRefused: () => void
   onRestoreContext: (taken: ComposerContext) => void
+  onFrame?: (frame: ServerFrame) => void
   openSocket?: OpenSocket
 }
 
@@ -204,6 +205,7 @@ export const useChatSession = ({
   pickedAgent,
   onAgentRefused,
   onRestoreContext,
+  onFrame: onFrameOption,
   openSocket = browserSocket,
 }: ChatSessionOptions): ChatSession => {
   const client = useMemo(() => chatApi(api), [api])
@@ -240,6 +242,7 @@ export const useChatSession = ({
     pickedAgent,
     onAgentRefused,
     onRestoreContext,
+    onFrame: onFrameOption,
   })
   const created = useRef<string | null>(null)
   const carried = useRef<ChatNotice | null>(null)
@@ -274,6 +277,7 @@ export const useChatSession = ({
       pickedAgent,
       onAgentRefused,
       onRestoreContext,
+      onFrame: onFrameOption,
     }
   })
 
@@ -638,6 +642,7 @@ export const useChatSession = ({
         handleTurnState(frame)
         break
     }
+    live.current.onFrame?.(frame)
     dispatch({ type: 'frame', frame, now: Date.now(), brand: live.current.brand })
   }
 
