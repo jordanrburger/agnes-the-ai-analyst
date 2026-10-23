@@ -429,6 +429,12 @@
         {% endif %}
         {% if not _rail_next %}{{ _inbox_row }}{% endif %}
         {{ _search_row }}
+        {% if home_dashboard_enabled() %}
+        <a class="rail-i {% if _path == '/dashboard' %}on{% endif %}" id="nav-home" href="/dashboard"{% if _path == '/dashboard' %} aria-current="page"{% endif %}>
+            {{ agnes.icon('home') }}
+            <span class="rail-i-label">Home</span>
+        </a>
+        {% endif %}
         {% if _rail_next %}{{ _inbox_row }}{% endif %}
         {% if named_browse_destinations or not _rail_next %}{{ _chats_row }}{% endif %}
         {% if named_browse_destinations and can_agent_profiles %}{{ _agents_row }}{% endif %}

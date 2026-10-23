@@ -1,28 +1,16 @@
 import { isStoredFileName, readableFileName } from '../../patterns/fileName'
+import { TITLE_ACRONYMS } from '../../patterns/titleText'
 import type { Entry } from './types'
 
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)+$/
 const SNAKE = /^[a-z0-9]+(?:[_-][a-z0-9]+)+$/
 const SLUG_KINDS = new Set(['skill', 'plugin'])
-const ACRONYMS = new Set([
-  'ai',
-  'api',
-  'arr',
-  'csv',
-  'kpi',
-  'mrr',
-  'nps',
-  'nrr',
-  'sql',
-  'ui',
-  'url',
-])
 
 export function humanize(slug: string): string {
   return slug
     .split(/[-_]/)
     .map((word, i) =>
-      ACRONYMS.has(word)
+      TITLE_ACRONYMS.has(word)
         ? word.toUpperCase()
         : i === 0
           ? word.charAt(0).toUpperCase() + word.slice(1)

@@ -23628,7 +23628,8 @@ export interface paths {
          *     ``count`` is every unread, unhandled notification. ``needs_you`` is how
          *     many items still wait on you, read or not, and ``needs_you_new`` how many
          *     of those arrived or came back since you last called ``POST /seen``. ``updates_unread`` counts unread
-         *     items that ask nothing of you.
+         *     items that ask nothing of you. ``agents_need_you`` and, for an admin, ``admin_signals`` are the
+         *     agent runs and admin checks waiting on you; the Inbox badge adds both to ``needs_you``.
          */
         get: operations["unread_count_api_notifications_unread_count_get"];
         put?: never;
@@ -32028,23 +32029,6 @@ export interface paths {
          *     empty state.
          */
         get: operations["corporate_memory_corporate_memory_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/dashboard": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Dashboard */
-        get: operations["dashboard_dashboard_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -57728,10 +57712,14 @@ export interface components {
             last_run?: components["schemas"]["ScheduleRunOut"] | null;
             /** Last Run At */
             last_run_at?: string | null;
+            /** @description The schedule's newest succeeded run, only when `include_last_success` is set. */
+            last_success?: components["schemas"]["ScheduleRunOut"] | null;
             /** Name */
             name: string;
             /** Next Run At */
             next_run_at?: string | null;
+            /** @description The succeeded run before `last_success`, only when `include_last_success` is set. */
+            previous_success?: components["schemas"]["ScheduleRunOut"] | null;
             /** Prompt */
             prompt?: string | null;
             /**
@@ -64033,6 +64021,16 @@ export interface components {
         };
         /** UnreadCount */
         UnreadCount: {
+            /**
+             * Admin Signals
+             * @default 0
+             */
+            admin_signals: number;
+            /**
+             * Agents Need You
+             * @default 0
+             */
+            agents_need_you: number;
             /** Count */
             count: number;
             /**
@@ -120140,7 +120138,10 @@ export interface operations {
     };
     list_owner_schedules_api_v1_agent_schedules_get: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Also return each schedule's newest succeeded run as `last_success` and the one before it as `previous_success`. */
+                include_last_success?: boolean;
+            };
             header?: {
                 authorization?: string | null;
             };
@@ -132081,37 +132082,6 @@ export interface operations {
         };
     };
     corporate_memory_corporate_memory_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    dashboard_dashboard_get: {
         parameters: {
             query?: never;
             header?: {
