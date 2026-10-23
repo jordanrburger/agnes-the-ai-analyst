@@ -74,7 +74,7 @@ from app.api.data_apps import (
     try_acquire_op_lease,
 )
 from app.auth.data_app_viewer import VIEWER_HEADER_PREFIX, build_viewer_headers, viewer_credential_claims, viewer_via
-from app.auth.dependencies import _get_db, _request_credential, get_current_user
+from app.auth.dependencies import _get_db, get_current_user, request_credential_token
 from app.auth.jwt import verify_token
 from app.auth.pat_resolver import DATA_APP_PREVIEW_SCOPE_PREFIX, resolve_token_to_user
 from app.auth.rate_limit import limiter as _rate_limiter
@@ -293,8 +293,8 @@ def _resolve_proxy_caller(request: Request, slug: str, conn: object | None) -> t
         user = get_current_user(request=request, authorization=auth_header, conn=conn)
     except HTTPException:
         return None, False, {}
-    session_token, _payload = _request_credential(request)
-    return user, False, viewer_credential_claims(getattr(request.state, "token_payload", None) or {}, session_token)
+    authenticated_payload = getattr(request.state, "token_payload", None) or {}
+    return user, False, viewer_credential_claims(authenticated_payload, request_credential_token(request))
 
 
 def _touch(app_row: dict) -> None:

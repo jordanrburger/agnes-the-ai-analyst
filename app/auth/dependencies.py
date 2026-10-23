@@ -578,8 +578,13 @@ def _request_credential(request: Request) -> tuple[str | None, dict]:
 def request_credential_anchor_claims(request: Request) -> dict[str, Any]:
     from app.auth.pat_resolver import credential_anchor_claims
 
-    token, payload = _request_credential(request)
-    return credential_anchor_claims(payload, token)
+    authenticated_payload = getattr(request.state, "token_payload", None) or {}
+    return credential_anchor_claims(authenticated_payload, request_credential_token(request))
+
+
+def request_credential_token(request: Request) -> str | None:
+    token, _payload = _request_credential(request)
+    return token
 
 
 def non_interactive_credential_kind(request: Request) -> Optional[str]:
