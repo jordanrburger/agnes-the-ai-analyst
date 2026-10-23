@@ -1,0 +1,153 @@
+import { errorBody, errorCode, isNetworkError, readableError, type Draft } from './api'
+
+export type SaveState = 'saved' | 'unsaved' | 'saving' | 'offline' | 'failed' | 'conflict'
+
+export interface SaveStatus {
+  state: SaveState
+  message?: string
+  currentRevision?: number
+}
+
+export type FlushResult = 'saved' | 'offline' | 'failed' | 'conflict'
+
+export function digest(draft: Draft): string {
+  const text = JSON.stringify([draft.title, draft.mode, draft.markdown])
+  let h1 = 0xdeadbeef
+  let h2 = 0x41c6ce57
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i)
+    h1 = Math.imul(h1 ^ code, 2654435761)
+    h2 = Math.imul(h2 ^ code, 1597334677)
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909)
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909)
+  return `${(h2 >>> 0).toString(16)}${(h1 >>> 0).toString(16)}:${text.length}`
+}
+
+export interface AutosaverOptions {
+  read: () => Draft
+  save: (draft: Draft, expectedRevision: number) => Promise<{ revision: number }>
+  revision: number
+  acknowledged: string
+  onStatus: (status: SaveStatus) => void
+  onAcknowledged: (draft: Draft, revision: number, key: string) => void
+  validate?: (draft: Draft) => string | null
+  debounceMs?: number
+  retryMs?: number
+}
+
+export class Autosaver {
+  private revisionNow: number
+  private ackKey: string
+  private timer: ReturnType<typeof setTimeout> | null = null
+  private retry: ReturnType<typeof setTimeout> | null = null
+  private running: Promise<FlushResult> | null = null
+  private stopped = false
+  private blocked = false
+  private lastResult: FlushResult = 'saved'
+
+  constructor(private readonly options: AutosaverOptions) {
+    this.revisionNow = options.revision
+    this.ackKey = options.acknowledged
+  }
+
+  get revision(): number {
+    return this.revisionNow
+  }
+
+  get acknowledged(): string {
+    return this.ackKey
+  }
+
+  touch(): void {
+    if (this.stopped) return
+    if (this.blocked) {
+      this.options.onStatus({ state: 'conflict' })
+      return
+    }
+    if (!this.running) this.options.onStatus({ state: 'unsaved' })
+    this.clearTimers()
+    this.timer = setTimeout(() => void this.run(), this.options.debounceMs ?? 1500)
+  }
+
+  async flush(): Promise<FlushResult> {
+    this.clearTimers()
+    if (this.blocked) return 'conflict'
+    return this.run()
+  }
+
+  resolve(revision: number, acknowledged?: string): void {
+    this.revisionNow = revision
+    if (acknowledged !== undefined) this.ackKey = acknowledged
+    this.blocked = false
+  }
+
+  dispose(): void {
+    this.stopped = true
+    this.clearTimers()
+  }
+
+  private clearTimers(): void {
+    if (this.timer) clearTimeout(this.timer)
+    if (this.retry) clearTimeout(this.retry)
+    this.timer = null
+    this.retry = null
+  }
+
+  private run(): Promise<FlushResult> {
+    if (this.running) return this.running
+    this.running = this.loop().finally(() => {
+      this.running = null
+    })
+    return this.running
+  }
+
+  private async loop(): Promise<FlushResult> {
+    for (;;) {
+      if (this.stopped) return this.lastResult
+      const draft = this.options.read()
+      const key = digest(draft)
+      if (key === this.ackKey) {
+        this.options.onStatus({ state: 'saved' })
+        this.lastResult = 'saved'
+        return 'saved'
+      }
+      const problem = this.options.validate?.(draft) ?? null
+      if (problem) {
+        this.lastResult = 'failed'
+        this.options.onStatus({ state: 'failed', message: problem })
+        return 'failed'
+      }
+      this.options.onStatus({ state: 'saving' })
+      try {
+        const saved = await this.options.save(draft, this.revisionNow)
+        this.revisionNow = saved.revision
+        this.ackKey = key
+        this.options.onAcknowledged(draft, saved.revision, key)
+      } catch (error) {
+        return this.failed(error)
+      }
+    }
+  }
+
+  private failed(error: unknown): FlushResult {
+    if (errorCode(error) === 'stale_revision') {
+      this.blocked = true
+      this.lastResult = 'conflict'
+      this.options.onStatus({
+        state: 'conflict',
+        currentRevision: errorBody(error).current_revision,
+      })
+      return 'conflict'
+    }
+    if (isNetworkError(error)) {
+      this.lastResult = 'offline'
+      this.options.onStatus({ state: 'offline' })
+      this.retry = setTimeout(() => void this.run(), this.options.retryMs ?? 5000)
+      return 'offline'
+    }
+    this.lastResult = 'failed'
+    this.options.onStatus({ state: 'failed', message: readableError(error, 'Could not save') })
+    return 'failed'
+  }
+}

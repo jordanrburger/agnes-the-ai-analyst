@@ -1,5 +1,5 @@
 import { Badge, ModeChip, PromptInput } from '@keboola/design'
-import { useState, type RefObject } from 'react'
+import { useState, type ReactNode, type RefObject } from 'react'
 import type { ApiClient } from '../../api/client'
 import type { SessionRow } from './api'
 import { overCapLabel } from './artifactPick'
@@ -42,6 +42,7 @@ export interface ComposerProps {
   mediaUpload: MediaUpload | undefined
   canArtifacts: boolean
   dragActive: boolean
+  call?: ReactNode
 }
 
 const placeholderFor = (
@@ -82,6 +83,7 @@ export const Composer = ({
   mediaUpload,
   canArtifacts,
   dragActive,
+  call,
 }: ComposerProps) => {
   const [dialog, setDialog] = useState<UploadAction | null>(null)
   const overCap = overCapLabel(attachments.artifacts.length) !== ''
@@ -127,8 +129,12 @@ export const Composer = ({
               artifacts={canArtifacts}
               disabled={locked}
               mediaHint={mediaUpload?.hint}
-              onChoose={setDialog}
+              onChoose={(action) => {
+                if (action !== 'artifact' && attachments.refuseIfCoDrive()) return
+                setDialog(action)
+              }}
             />
+            {call}
             {memory.canToggle && (
               <MemoryToggle off={memory.off} disabled={locked} onToggle={memory.toggle} />
             )}
