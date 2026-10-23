@@ -306,6 +306,16 @@ def usage_visible_to_everyone(monkeypatch):
     )
 
 
+def test_usage_switch_lifts_the_row_filter_not_the_package_gate(gated, usage_visible_to_everyone):
+    headers = _auth(gated["analyst_token"])
+
+    query = gated["client"].post("/api/query", json={"sql": "SELECT COUNT(*) FROM agnes_sessions"}, headers=headers)
+    sample = gated["client"].get("/api/v2/sample/agnes_sessions?n=10", headers=headers)
+
+    assert query.status_code == 403, query.text
+    assert sample.status_code == 403, sample.text
+
+
 def test_usage_switch_shows_a_grantee_everyones_usage_rows(gated, usage_visible_to_everyone):
     conn = get_system_db()
     try:
