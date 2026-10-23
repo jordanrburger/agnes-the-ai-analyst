@@ -6,7 +6,7 @@ import {
 } from '@tanstack/react-router'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { ChartTile, KpiTiles } from './KpiCharts'
 
 describe('KpiTiles', () => {
@@ -64,5 +64,64 @@ describe('ChartTile', () => {
     )
     expect(screen.getByRole('heading', { name: 'Daily rhythm' })).toBeInTheDocument()
     expect(screen.getByText('No sessions in this period.')).toBeInTheDocument()
+  })
+})
+
+describe('KpiTiles in the new look', () => {
+  afterEach(() => {
+    delete document.documentElement.dataset.look
+  })
+
+  it('renders the Home number card with its footnote, trend and selected link', () => {
+    document.documentElement.dataset.look = 'next'
+    const { container } = render(
+      <KpiTiles
+        label="Adoption"
+        tiles={[
+          {
+            label: 'Sessions',
+            value: '7,921',
+            footnote: 'Claude Code',
+            trend: { direction: 'down', text: '3.2% vs last week' },
+            spark: {
+              data: [
+                { d: 'a', n: 3 },
+                { d: 'b', n: 5 },
+              ],
+              xKey: 'd',
+              dataKey: 'n',
+              name: 'n',
+            },
+            href: '/admin/adoption',
+            current: true,
+          },
+        ]}
+      />,
+    )
+    expect(container.querySelector('.metric-tile')).not.toBeNull()
+    expect(container.querySelector('.stat-card, [class*="StatCard"]')).toBeNull()
+    expect(screen.getByRole('link', { name: 'Sessions' })).toHaveAttribute('aria-current', 'true')
+    expect(screen.getByText('Claude Code')).toBeInTheDocument()
+    expect(screen.getByText('3.2% vs last week').closest('.delta-chip')).toHaveAttribute(
+      'data-tone',
+      'bad',
+    )
+    expect(container.querySelector('svg.sparkline')).not.toBeNull()
+  })
+
+  it('puts a chart on the same card surface', () => {
+    document.documentElement.dataset.look = 'next'
+    const { container } = render(
+      <ChartTile
+        title="Daily rhythm"
+        kind="bar"
+        data={[]}
+        xKey="day"
+        series={[{ dataKey: 'sessions' }]}
+        empty="No sessions in this period."
+      />,
+    )
+    expect(container.querySelector('.chart-tile')).not.toBeNull()
+    expect(screen.getByRole('heading', { name: 'Daily rhythm' })).toBeInTheDocument()
   })
 })
