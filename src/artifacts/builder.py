@@ -39,6 +39,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+import yaml
 from markdown_it import MarkdownIt
 from mdit_py_plugins.anchors import anchors_plugin
 from mdit_py_plugins.front_matter import front_matter_plugin
@@ -53,6 +54,7 @@ __all__ = [
     "BuiltDocument",
     "build_from_html",
     "build_from_markdown",
+    "slides_mode",
 ]
 
 # --------------------------------------------------------------------------
@@ -372,6 +374,40 @@ def _render_markdown_body(md_text: str) -> str:
     return make_markdown().render(md_text)
 
 
+def slides_mode(md_text: str) -> bool:
+    block = _front_matter_block(md_text)
+    if block is None:
+        return False
+    try:
+        data = yaml.safe_load(block)
+    except yaml.YAMLError:
+        return False
+    if not isinstance(data, dict):
+        return False
+    agnes = data.get("agnes")
+    return isinstance(agnes, dict) and agnes.get("mode") == "slides"
+
+
+def _render_slides_body(md_text: str) -> str:
+    md = make_markdown()
+    env: dict[str, Any] = {}
+    tokens = md.parse(md_text, env)
+    pages: list[list[Any]] = [[]]
+    for token in tokens:
+        if token.type == "front_matter":
+            continue
+        if token.type == "hr" and token.level == 0:
+            pages.append([])
+            continue
+        pages[-1].append(token)
+    sections = [
+        '<section class="slide">\n' + md.renderer.render(page, md.options, env) + "</section>\n"
+        for page in pages
+        if page
+    ]
+    return "".join(sections)
+
+
 def _render_page(body_html: str, title: str, *, static_base: str) -> str:
     """Wrap a rendered fragment in the full standalone HTML page."""
     return (
@@ -588,7 +624,9 @@ def build_from_html(html: str, title: str | None = None) -> BuiltDocument:
     return BuiltDocument(html=html, title=resolved, source_type="html")
 
 
-def build_from_markdown(md: str, title: str | None = None, *, static_base: str = DEFAULT_STATIC_BASE) -> BuiltDocument:
+def build_from_markdown(
+    md: str, title: str | None = None, *, static_base: str = DEFAULT_STATIC_BASE, slides: bool = False
+) -> BuiltDocument:
     """Render Markdown into a full standalone HTML page.
 
     Title precedence: explicit argument, front-matter ``title:``, first
@@ -598,7 +636,7 @@ def build_from_markdown(md: str, title: str | None = None, *, static_base: str =
     CDN.
     """
     resolved = _clean(title) or _title_from_markdown(md) or DEFAULT_TITLE
-    body = _render_markdown_body(md)
+    body = _render_slides_body(md) if slides and slides_mode(md) else _render_markdown_body(md)
     page = _render_page(body, resolved, static_base=static_base)
     logger.debug("Built markdown artifact (title=%r, %d bytes)", resolved, len(page))
     return BuiltDocument(html=page, title=resolved, source_type="markdown")

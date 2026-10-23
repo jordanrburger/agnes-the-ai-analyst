@@ -100,9 +100,9 @@
 
 {% macro status_mark(tone, label=None, klass='', attrs='') -%}
   {%- set words = {'needs-you': 'Needs you', 'failed': 'Failed', 'stuck': 'Running too long', 'running': 'Running', 'found': 'Found something', 'nothing-new': 'Nothing new', 'ready': 'Ready', 'scheduled': "Hasn't run yet", 'stopped': 'Stopped', 'paused': 'Paused', 'draft': 'Draft', 'unavailable': 'Unavailable'} -%}
-  {%- set colours = {'needs-you': 'warning', 'stuck': 'warning', 'failed': 'destructive', 'running': 'info', 'ready': 'success'} -%}
+  {%- set colors = {'needs-you': 'warning', 'stuck': 'warning', 'failed': 'destructive', 'running': 'info', 'ready': 'success'} -%}
   {%- set shapes = {'needs-you': 'triangle-alert', 'stuck': 'triangle-alert', 'failed': 'octagon-alert', 'running': 'loader-circle'} -%}
-  <span class="status-mark{% if klass %} {{ klass }}{% endif %}" data-tone="{{ tone }}" data-colour="{{ colours.get(tone, 'neutral') }}"{% if attrs %} {{ attrs | safe }}{% endif %}>
+  <span class="status-mark{% if klass %} {{ klass }}{% endif %}" data-tone="{{ tone }}" data-color="{{ colors.get(tone, 'neutral') }}"{% if attrs %} {{ attrs | safe }}{% endif %}>
     {%- if tone in shapes -%}
       <svg class="ds-icon status-mark__shape{% if tone == 'running' %} status-mark__spin{% endif %}" aria-hidden="true"><use href="#{{ shapes[tone] }}"/></svg>
     {%- elif tone == 'found' -%}

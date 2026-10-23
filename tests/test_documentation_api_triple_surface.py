@@ -4423,6 +4423,26 @@ _EXEMPT: dict[str, str] = {
         "through artifact show / the reader host with its own credentials, so there is "
         "nothing to wrap"
     ),
+    "/api/artifacts/working-copies": (
+        "web editor only: a private working copy is a browser draft saved as the person types, "
+        "lists, starts and reopens the drafts of the editor. Agents and scripts publish a new version with artifact_update, which already takes the "
+        "Markdown and a base version, so there is nothing for a CLI or MCP tool to wrap"
+    ),
+    "/api/artifacts/working-copies/{working_copy_id}": (
+        "web editor only: a private working copy is a browser draft saved as the person types, "
+        "reads, autosaves with a revision check and deletes one draft. Agents and scripts publish a new version with artifact_update, which already takes the "
+        "Markdown and a base version, so there is nothing for a CLI or MCP tool to wrap"
+    ),
+    "/api/artifacts/working-copies/{working_copy_id}/publish": (
+        "web editor only: a private working copy is a browser draft saved as the person types, "
+        "publishes one saved revision of that draft, retry-safe through a publish token. Agents and scripts publish a new version with artifact_update, which already takes the "
+        "Markdown and a base version, so there is nothing for a CLI or MCP tool to wrap"
+    ),
+    "/api/artifacts/working-copies/{working_copy_id}/preview-code": (
+        "web editor only: a private working copy is a browser draft saved as the person types, "
+        "mints the single-use code that lets the reader host render one saved revision in the editor's preview frame. Agents and scripts publish a new version with artifact_update, which already takes the "
+        "Markdown and a base version, so there is nothing for a CLI or MCP tool to wrap"
+    ),
     "/api/artifacts/by-share/{share_id}": (
         "link resolution, not a feature of its own: every `agnes artifact ...` command and every "
         "single-artifact `artifact_*` MCP tool calls it to turn a reader link or share id into the "

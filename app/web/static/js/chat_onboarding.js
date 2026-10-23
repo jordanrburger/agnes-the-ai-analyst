@@ -582,12 +582,6 @@ function renderJourneyPanel() {
     });
   }
 
-  // "Start over" — only rendered once every step is done ("Skip onboarding"
-  // has nothing left to skip in that state, and "↻" only relaunches the
-  // coach-mark tour, not the journey checklist itself, so there was no way back
-  // to the start). patchJourney's optimistic merge + synchronous re-render is
-  // the feedback: the checklist unchecks, the "Complete ✓" badge drops, and this
-  // button reverts to "Skip onboarding" — no separate toast needed.
   const restartBtn = el.querySelector("[data-journey-restart]");
   if (restartBtn) restartBtn.addEventListener("click", restartJourney);
 
@@ -602,9 +596,6 @@ function renderJourneyPanel() {
 // its glyph swaps back to the checklist icon) before the PUT has even landed.
 // `dismissed` is cleared too — a soft "not now" from earlier in this page
 // load must not swallow a checklist the caller just asked to restart.
-//
-// Shared by the checklist's own "Start over" button and the `?` menu's
-// "Start over onboarding" (the rail's only route back once the row is gone).
 function restartJourney() {
   dismissed = false;
   // Clears the DISMISSAL as well as the progress, so this single entry is the
@@ -630,10 +621,6 @@ function restartJourney() {
   });
 }
 
-// Wire the `?` menu's "Start over onboarding" entry (rail chrome only; the
-// topnav journey card keeps its own inline button). Called from both boot paths
-// so the entry works on /chat and on every other rail page.
-//
 // Restarting from a menu needs feedback the checklist's own button doesn't: the
 // caller is looking at a menu, not at the checklist. So close the menu and pin
 // the onboarding popover open — the card they were told exists is then on
@@ -1402,8 +1389,6 @@ function escapeAttr(s) {
 export async function initChatOnboarding(h) {
   hooks = h;
   chatMode = true;
-  // Before the await: the `?` menu's "Start over onboarding" must work from
-  // the moment the page is interactive, not only once /api/chat/journey answers.
   wireRestartOnboardingMenuItem();
   wireRefreshListener();
   await loadJourney();

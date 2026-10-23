@@ -804,7 +804,7 @@
      {installBtn} vs {statusPill + removeBtn} is visible at a time. #}
   <div class="actions-row">
     <button class="btn-install" id="install-btn" type="button" hidden>+ Add to my agents</button>
-    <span class="status-pill status-mark" id="status-pill" data-tone="ready" data-colour="success" hidden><span class="status-mark__label">Agents can use this</span></span>
+    <span class="status-pill status-mark" id="status-pill" data-tone="ready" data-color="success" hidden><span class="status-mark__label">Agents can use this</span></span>
     <button class="btn-remove" id="remove-btn" type="button" hidden>✕ Remove from stack</button>
     {# Legacy keeps Cowork as a header button; the redesign moves it into the
        overflow menu above, so the header carries one action. #}
@@ -1301,7 +1301,7 @@
       panel.classList.remove('detail-side__panel--ok', 'detail-side__panel--warn');
       if (installed) panel.classList.add('detail-side__panel--ok');
     }
-    chip.innerHTML = `<span class="status-mark detail-status" data-tone="${installed ? 'ready' : 'draft'}" data-colour="${installed ? 'success' : 'neutral'}">`
+    chip.innerHTML = `<span class="status-mark detail-status" data-tone="${installed ? 'ready' : 'draft'}" data-color="${installed ? 'success' : 'neutral'}">`
       + `<span class="status-mark__label">${installed ? 'Agents can use this' : 'Not added yet'}</span></span>`;
     note.textContent = installed
       ? 'Run /update-agnes-plugins in Claude Code to pick up the latest version.'
