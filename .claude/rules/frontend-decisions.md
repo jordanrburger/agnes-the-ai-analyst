@@ -508,3 +508,21 @@ A question is always answerable: Answer starts a new chat with the agent that qu
 **Why:** Every empty state rendered as the same one-line grey strip, whether it was a whole page (Inbox: a 450px column with two thirds of the screen blank) or one row; Inbox, Chats and Apps each hand-built their own layout around it.
 **Why (2026-10-21 revision):** Inbox showed two looks in one pane: "Needs you" empty was page-sized, nothing selected was a hand-built lighter icon with smaller text and its own key chips.
 **Source:** `web/src/patterns/StateView.tsx` (`size`, `title`, `icon`, `hint`, `KeyHints`), `web/src/patterns/indexSingle.tsx`, `app/web/templates/macros/_state.html` (`page`), `web/src/patterns/README.md` (Empty states), Inbox, Agents, Chats, Apps
+
+### D64: What sits on top of a record shown on the whole screen?
+
+**Answer:** `RecordBar`, compact: 48px tall, Back as a chevron, the record's mark at 20px, its title at body size, its marks (status, a version picker), then at most one quiet secondary action (`AskAgnesButton`), icon tools such as Present (`icon-sm`, 16px icons), the one primary action at `small`, a quiet ⋯ and ONE panel toggle. The side panel's own tabs pick what it shows; a bar never carries one icon per tab. `ViewerPage` draws it, and the inbox pane and the agent conversation header move onto it.
+**Why:** The artifact viewer's first bar used 40px buttons, a filled ⋯ and four panel icons that repeated the panel's tabs, so next to the redesigned pages it read as a toolbar; the inbox and the agent conversation had each built their own slim bar at a different height.
+**Source:** `web/src/patterns/RecordBar.tsx`, `Patterns/RecordBar` story; artifact viewer UI audit, product owner (2026-10-23)
+
+### D65: How does a setting in a panel or sheet save?
+
+**Answer:** The moment it changes. A setting is a `SettingRow` (label, one line on what it does, the control at its end or under it); a switch or select saves on change, a text field when it loses focus, each with a toast, and a failure puts the old value back and says why. A panel or sheet of settings has no Save button, no draft and no "unsaved changes" warning. A multi-field form that only makes sense as a whole (a new webhook, a transfer) stays an explicit action with its own button.
+**Why:** The artifact settings sheet mixed a draft saved by one Save with controls that applied at once, and its footer had to explain which was which; flagship products apply a setting where it is changed.
+**Source:** `web/src/patterns/SettingRow.tsx`, `Patterns/SettingRow` story; product owner (2026-10-23)
+
+### D66: How is a list inside a side panel narrowed?
+
+**Answer:** With `PanelFilter`: a small search, the Filter menu as an icon (`FacetFilter` `trigger="icon"`) and the applied chips only once something is applied. A status a list is narrowed by is a facet in that menu, never a second segmented control under the panel's tabs.
+**Why:** The artifact viewer stacked two pill controls (the panel tabs and the comment status), which the new look draws as two goo tracks one above the other; the agent Runs list already narrowed its list this way.
+**Source:** `web/src/patterns/PanelFilter.tsx`, `Patterns/PanelFilter` story, `web/src/features/agent-conversation/RunsIndex.tsx`

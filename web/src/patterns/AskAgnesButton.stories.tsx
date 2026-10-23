@@ -13,3 +13,7 @@ type Story = StoryObj<typeof meta>
 export const MakeOne: Story = {}
 
 export const OwnLabel: Story = { args: { label: 'Ask Agnes to set one up' } }
+
+export const OpensAChat: Story = {
+  args: { prompt: undefined, href: '/chat?artifact=abc', label: 'Ask Agnes' } as never,
+}
