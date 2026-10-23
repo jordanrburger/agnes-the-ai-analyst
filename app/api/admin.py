@@ -54,6 +54,7 @@ from connectors.snowflake.settings import (
     SF_TOKEN_ENV,
 )
 from src.audit_helpers import client_kind_from_user, log_safe
+from src.graph_read_bounds import LIBRARY_READ_TIMEOUT_S_DEFAULT
 from src.identifier_validation import (
     is_safe_identifier as _is_safe_identifier,
 )
@@ -5838,6 +5839,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "all_evidence: visible only if ALL of its claims are readable — hides "
                 "strictly more within one grant snapshot. Facts and edges use the same "
                 "rule."
+            ),
+        },
+        "library_read_timeout_s": {
+            "kind": "int",
+            "default": LIBRARY_READ_TIMEOUT_S_DEFAULT,
+            "hint": (
+                "Seconds the Library's graph type map and facets may run before the database cancels "
+                "them and the caller gets a timeout error. Applies on the next request."
             ),
         },
     },

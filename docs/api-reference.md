@@ -7102,6 +7102,12 @@ fell back to an unfiltered traversal that returned every relationship type
 the node had. Triple-surface with `agnes graph type-map` and the
 `graph_type_map` MCP tool.
 
+`type-map` and `facets` each run under `graph.library_read_timeout_s`
+(instance.yaml, default `20`, read on every call). A count or facet query that
+outlives it is cancelled by Postgres and answers `504 {"reason":
+"graph_library_timeout", "hint": ...}`; the MCP tools raise the hint as the
+tool error.
+
 Every successful ingest batch also persists a copy of its run report to
 `graph_ingest_runs` — written AFTER the ingest transaction commits, so a
 report-write failure never rolls back or fails the ingest itself (see

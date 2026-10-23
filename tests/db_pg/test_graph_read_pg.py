@@ -1154,6 +1154,41 @@ def test_neighbors_and_summary_timeouts_are_typed_and_budgeted(pg_env, repo, mon
         blocker.close()
 
 
+def test_library_reads_stop_at_the_configured_timeout(pg_env, repo, monkeypatch):
+    import time
+
+    import sqlalchemy as sa
+
+    import src.graph_read_bounds as graph_read_bounds
+    from src.repositories.graph_pg import GraphQueryTimeout
+
+    _seed_full_fixture()
+    alice = _grant_alice(pg_env)
+    monkeypatch.setattr(
+        graph_read_bounds,
+        "get_value",
+        lambda *keys, default=None: 1 if keys == ("graph", "library_read_timeout_s") else default,
+    )
+
+    blocker = pg_env.connect()
+    try:
+        blocker.execute(sa.text("LOCK TABLE nodes, edges, claims, graph_collection_stats IN ACCESS EXCLUSIVE MODE"))
+        for call in (
+            lambda: repo.count_visible_nodes_by_type(_scope(alice)),
+            lambda: repo.count_visible_edges_by_type(_scope(alice)),
+            lambda: repo.facet_values(_scope(alice), types=["organization"]),
+        ):
+            started = time.monotonic()
+            with pytest.raises(GraphQueryTimeout) as excinfo:
+                call()
+            assert time.monotonic() - started < 5.0
+            assert excinfo.value.reason == "graph_library_timeout"
+            assert "graph.library_read_timeout_s" in str(excinfo.value)
+    finally:
+        blocker.rollback()
+        blocker.close()
+
+
 def test_aggregate_reads_keep_their_own_fail_fast_guard(pg_env, repo, monkeypatch):
     """The per-page-view aggregate reads (`approximate_counts_for_collections`,
     `facet_top_values_for_collections`) run under `_AGGREGATE_STATEMENT_
