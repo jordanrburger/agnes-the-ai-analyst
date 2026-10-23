@@ -5,7 +5,11 @@ import type { WorkingCopy } from './api'
 import { downloadMarkdown } from './download'
 
 export function RefusedView({ copy, reason }: { copy: WorkingCopy; reason: string }) {
-  const ask = copy.artifact_id ? `/artifacts/${encodeURIComponent(copy.artifact_id)}/ask` : null
+  const ask = copy.artifact_id
+    ? `/chat?q=${encodeURIComponent(
+        `I want to edit the artifact "${copy.title}" (${window.location.origin}/artifacts/${encodeURIComponent(copy.artifact_id)}). Read its current version first, then ask me what to change.`,
+      )}`
+    : null
   return (
     <div style={{ maxWidth: 640, margin: '48px auto', padding: '0 16px' }}>
       <StateView
