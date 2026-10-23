@@ -73,7 +73,7 @@ def _clean_keyword(value: Any) -> str:
     return _WS.sub(" ", value).strip().lower()
 
 
-def normalize_keywords(value: Any) -> list[str] | None:
+def normalize_keywords(value: Any, *, allow_generic: bool = False) -> list[str] | None:
     """Trimmed, lower-cased, whitespace-collapsed, de-duplicated keywords.
 
     Accepts a list, or a comma-separated string (what a CLI flag or a form
@@ -92,7 +92,7 @@ def normalize_keywords(value: Any) -> list[str] | None:
             continue
         if len(keyword) > MAX_KEYWORD_CHARS:
             raise InvalidContent(f"a keyword is over {MAX_KEYWORD_CHARS} characters")
-        if keyword in TOPIC_STOPLIST:
+        if keyword in TOPIC_STOPLIST and not allow_generic:
             raise InvalidContent(f"'{keyword}' is too generic to be a public tag; choose a more specific word")
         out.append(keyword)
     if len(out) > MAX_KEYWORDS:
