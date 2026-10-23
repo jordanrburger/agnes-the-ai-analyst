@@ -39,13 +39,11 @@ export const MembersPopover = ({
     >
       <Popover.Trigger asChild>
         <Button variant="invisible" size="small" aria-label={membersAriaLabel(rows)}>
-          <span className="tw:flex tw:items-center tw:-space-x-1">
-            {rows.slice(0, AVATARS_SHOWN).map((row) => (
-              <Avatar
-                key={row.member.user_id}
-                size={20}
-                user={{ name: row.name, email: row.member.email ?? undefined }}
-              />
+          <span className="tw:flex tw:items-center">
+            {rows.slice(0, AVATARS_SHOWN).map((row, index) => (
+              <span key={row.member.user_id} style={{ marginInlineStart: index === 0 ? 0 : -4 }}>
+                <Avatar size={20} user={{ name: row.name, email: row.member.email ?? undefined }} />
+              </span>
             ))}
           </span>
           <span>{membersLabel(rows)}</span>
