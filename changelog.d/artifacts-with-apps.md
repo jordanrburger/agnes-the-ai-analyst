@@ -9,7 +9,8 @@
   before their first publish; the row menu offers Share… to people who can share the
   app, and an admin sees a mark on an app they see only as admin. Old `/apps` links with
   a selected app, a tab, a kind, a state or a sort land on the same place. Off, `/apps`
-  is its own page and Artifacts lists only pages.
+  is its own page and Artifacts lists only pages. When the apps cannot be loaded the list
+  says so and offers Try again rather than showing no apps.
 - **Page and app detail pages read as the same family**, with the list's status words,
   Open as the main button for people who can only view an app, and a back link that
   returns to the list you came from. An app's page follows a deploy to its end.
@@ -30,8 +31,8 @@
   it was last active; the table stays under Display → Table. `GET /api/chat/overview`
   rows carry `last_message_preview`. In the new look the list hides chats nobody asked
   anything in and lists the same question asked again in a plain web chat once.
-- `GET /api/chat/sessions` takes `?collapse=1`, which lists only the newest of several
-  plain web chats that asked the same single question, and in the new look marks each row
-  `answered`. `agnes chat sessions` and other API callers still see every conversation.
+- In the new look `GET /api/chat/sessions` takes `?collapse=1`, which lists only the
+  newest of several plain web chats that asked the same single question, and marks each
+  row `answered`; outside it the parameter changes nothing. `agnes chat sessions` and other API callers still see every conversation.
 - My watches uses the settings page shape, and the Watch dialog's links open in the same
   tab.

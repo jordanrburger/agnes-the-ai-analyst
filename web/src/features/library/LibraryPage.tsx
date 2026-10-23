@@ -52,6 +52,7 @@ import {
   FIELDS_STORAGE_KEY,
   GROUP_KIND,
   GROUP_NONE,
+  FACET_KEY_OF_PARAM,
   groupingsFor,
   inSlice,
   inView,
@@ -878,6 +879,15 @@ export function useLibraryPage({
           doc: undefined,
           view: undefined,
         })
+      }
+      canShowInLibrary={(param, value) =>
+        allEntries.some((e) =>
+          (
+            ((e.page as unknown as Record<string, unknown>)[
+              `entity_${FACET_KEY_OF_PARAM[param]}`
+            ] as string[] | undefined) ?? []
+          ).includes(value),
+        )
       }
       onClose={() => change({ map: undefined, entity: undefined, doc: undefined })}
     />
