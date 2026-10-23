@@ -11,7 +11,14 @@ import { KEYS, readableError, type Draft, type EditorApi, type WorkingCopy } fro
 import { Autosaver, digest, type SaveStatus } from './autosave'
 import { BubbleToolbar } from './BubbleToolbar'
 import { CommentsPanel } from './CommentsPanel'
-import { composeMarkdown, contentKey, prepare, verifyRoundTrip, type Prepared } from './document'
+import {
+  composeMarkdown,
+  contentKey,
+  prepare,
+  verifyRoundTrip,
+  writesBackSame,
+  type Prepared,
+} from './document'
 import { downloadMarkdown } from './download'
 import { ImageDialog, LinkDialog } from './EditorDialogs'
 import { editorExtensions } from './extensions'
@@ -28,6 +35,8 @@ import { useViewportRest } from './useViewportRest'
 type DialogName = 'link' | 'image' | 'publish' | 'preview' | 'discard' | null
 
 const PERSIST_MS = 300
+const UNSAVEABLE =
+  'The last change cannot be written as Markdown without altering it. Undo it to keep saving.'
 
 export function LiveEditor({
   api,
@@ -173,6 +182,12 @@ export function LiveEditor({
       },
       revision: copy.revision,
       acknowledged: digest({ markdown: copy.markdown, title: copy.title, mode: copy.mode }),
+      validate: (draft) => {
+        if (!editedRef.current) return null
+        return writesBackSame(editor, prepare(draft.markdown).body, () => editorExtensions())
+          ? null
+          : UNSAVEABLE
+      },
       onStatus: showStatus,
       onAcknowledged: () => {
         persist()

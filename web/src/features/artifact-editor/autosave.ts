@@ -31,6 +31,7 @@ export interface AutosaverOptions {
   acknowledged: string
   onStatus: (status: SaveStatus) => void
   onAcknowledged: (draft: Draft, revision: number, key: string) => void
+  validate?: (draft: Draft) => string | null
   debounceMs?: number
   retryMs?: number
 }
@@ -110,6 +111,12 @@ export class Autosaver {
         this.options.onStatus({ state: 'saved' })
         this.lastResult = 'saved'
         return 'saved'
+      }
+      const problem = this.options.validate?.(draft) ?? null
+      if (problem) {
+        this.lastResult = 'failed'
+        this.options.onStatus({ state: 'failed', message: problem })
+        return 'failed'
       }
       this.options.onStatus({ state: 'saving' })
       try {

@@ -1,6 +1,6 @@
 import { mergeAttributes, type AnyExtension } from '@tiptap/core'
 import { Image } from '@tiptap/extension-image'
-import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table'
+import { Table, TableCell, TableHeader, TableRow, TableView } from '@tiptap/extension-table'
 import { TaskItem } from '@tiptap/extension-task-item'
 import { TaskList } from '@tiptap/extension-task-list'
 import { Markdown } from '@tiptap/markdown'
@@ -31,6 +31,24 @@ const SafeImage = Image.extend({
   },
 })
 
+class FullWidthTableView extends TableView {
+  constructor(...args: ConstructorParameters<typeof TableView>) {
+    super(...args)
+    this.fill()
+  }
+
+  update(node: Parameters<TableView['update']>[0]): boolean {
+    const same = super.update(node)
+    if (same) this.fill()
+    return same
+  }
+
+  private fill() {
+    this.table.style.width = '100%'
+    this.table.style.minWidth = ''
+  }
+}
+
 export interface ExtensionOptions {
   getMode?: () => EditorMode
 }
@@ -44,10 +62,13 @@ export function editorExtensions({ getMode }: ExtensionOptions = {}): AnyExtensi
       link: { openOnClick: false, autolink: false, linkOnPaste: true },
     }),
     Markdown,
-    Table,
+    Table.configure({
+      View: FullWidthTableView,
+      HTMLAttributes: { style: 'table-layout:fixed;border-collapse:collapse' },
+    }),
     TableRow,
-    TableHeader,
-    TableCell,
+    TableHeader.extend({ content: 'paragraph' }),
+    TableCell.extend({ content: 'paragraph' }),
     TaskList,
     TaskItem.configure({ nested: true }),
     SafeImage.configure({ allowBase64: true, inline: true }),

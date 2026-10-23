@@ -1,6 +1,12 @@
 import { Editor } from '@tiptap/core'
 import { describe, expect, it } from 'vitest'
-import { composeMarkdown, prepare, verifyRoundTrip } from './document'
+import {
+  composeMarkdown,
+  prepare,
+  serializeBody,
+  verifyRoundTrip,
+  writesBackSame,
+} from './document'
 import { editorExtensions } from './extensions'
 import { detectMode, withMode } from './frontMatter'
 import { KEPT, MODES, REFUSED } from './roundTrip.corpus'
@@ -44,6 +50,18 @@ describe('what the editor writes back', () => {
 
   it.each(REFUSED)('refuses a document with $name before anything is saved', ({ input }) => {
     expect(open(input)).toHaveProperty('refusal')
+  })
+
+  it('does not mistake a space typed at the end of a line for a change in meaning', () => {
+    const opened = open('First line\n')
+    if ('refusal' in opened) throw new Error(opened.refusal)
+    opened.editor.commands.insertContentAt(
+      opened.editor.state.doc.content.size - 1,
+      'and a trailing space ',
+    )
+    const written = serializeBody(opened.editor)
+    expect(writesBackSame(opened.editor, written, () => editorExtensions())).toBe(true)
+    opened.editor.destroy()
   })
 
   it('keeps the header and the parts it cannot edit when text changes around them', () => {

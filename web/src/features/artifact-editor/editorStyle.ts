@@ -15,10 +15,14 @@ const HEADING = {
   6: 'font-size:.9375rem;line-height:1.4;font-weight:600;margin:1rem 0 .5rem',
 } as const
 
-function nodeStyle(node: PmNode, mode: EditorMode): string | null {
+const TIGHT_PARENTS = new Set(['listItem', 'taskItem', 'tableCell', 'tableHeader'])
+
+function nodeStyle(node: PmNode, mode: EditorMode, parent: PmNode | null): string | null {
   switch (node.type.name) {
     case 'paragraph':
-      return 'margin:0 0 .75rem;line-height:1.65'
+      return TIGHT_PARENTS.has(parent?.type.name ?? '')
+        ? 'margin:0;line-height:1.65'
+        : 'margin:0 0 .75rem;line-height:1.65'
     case 'heading':
       return HEADING[(node.attrs.level as keyof typeof HEADING) ?? 1] ?? HEADING[3]
     case 'bulletList':
@@ -40,13 +44,13 @@ function nodeStyle(node: PmNode, mode: EditorMode): string | null {
         ? 'border:0;border-top:2px dashed var(--ds-primary);margin:.5rem 0 1.5rem'
         : 'border:0;border-top:1px solid var(--ds-border);margin:1.5rem 0'
     case 'table':
-      return 'border-collapse:collapse;margin:0 0 .75rem;width:100%;table-layout:fixed'
+      return 'overflow-x:auto;margin:0 0 .75rem'
     case 'tableHeader':
       return `border:${BORDER};padding:.375rem .625rem;background:var(--ds-surface-sunken);font-weight:600;text-align:left;vertical-align:top`
     case 'tableCell':
       return `border:${BORDER};padding:.375rem .625rem;vertical-align:top`
     case 'opaqueBlock':
-      return `margin:0 0 .75rem;padding:.625rem .875rem;border-radius:var(--ds-radius-md);background:var(--ds-surface-sunken);border:1px dashed var(--ds-border-strong);font-family:${MONO};font-size:.8125rem;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--ds-text-secondary);user-select:none`
+      return `margin:0 0 .75rem;padding:.625rem .875rem;border-radius:var(--ds-radius-md);background:var(--ds-surface-sunken);font-family:${MONO};font-size:.8125rem;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--ds-text-secondary);user-select:none`
     default:
       return null
   }
@@ -93,8 +97,8 @@ export const EditorStyle = Extension.create<{ getMode: () => EditorMode }>({
             const mode = getMode()
             if (cache && cache.doc === state.doc && cache.mode === mode) return cache.set
             const decorations: Decoration[] = []
-            state.doc.descendants((node, pos) => {
-              const style = nodeStyle(node, mode)
+            state.doc.descendants((node, pos, parent) => {
+              const style = nodeStyle(node, mode, parent)
               if (style) {
                 decorations.push(Decoration.node(pos, pos + node.nodeSize, { style }))
               }

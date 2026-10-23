@@ -55,6 +55,11 @@ function useActive(editor: Editor) {
       codeBlock: current.isActive('codeBlock'),
       quote: current.isActive('blockquote'),
       table: current.isActive('table'),
+      nested:
+        current.isActive('listItem') ||
+        current.isActive('taskItem') ||
+        current.isActive('blockquote') ||
+        current.isActive('table'),
       canUndo: current.can().undo(),
       canRedo: current.can().redo(),
     }),
@@ -111,7 +116,7 @@ export function Toolbar({ editor, mode, disabled, onLink, onImage }: ToolbarProp
       <Tool label="Redo" disabled={disabled || !on.canRedo} onClick={() => run().redo().run()}>
         <Redo2Icon aria-hidden size={16} />
       </Tool>
-      <Separator orientation="vertical" className="tw:h-5" />
+      <Separator orientation="vertical" />
       <Tool
         label="Heading 1"
         active={on.h1}
@@ -136,7 +141,7 @@ export function Toolbar({ editor, mode, disabled, onLink, onImage }: ToolbarProp
       >
         <Heading3Icon aria-hidden size={16} />
       </Tool>
-      <Separator orientation="vertical" className="tw:h-5" />
+      <Separator orientation="vertical" />
       <Tool
         label="Bold"
         active={on.bold}
@@ -172,7 +177,7 @@ export function Toolbar({ editor, mode, disabled, onLink, onImage }: ToolbarProp
       <Tool label="Link" active={on.link} disabled={disabled} onClick={onLink}>
         <LinkIcon aria-hidden size={16} />
       </Tool>
-      <Separator orientation="vertical" className="tw:h-5" />
+      <Separator orientation="vertical" />
       <Tool
         label="Bulleted list"
         active={on.bullet}
@@ -197,7 +202,7 @@ export function Toolbar({ editor, mode, disabled, onLink, onImage }: ToolbarProp
       >
         <ListChecksIcon aria-hidden size={16} />
       </Tool>
-      <Separator orientation="vertical" className="tw:h-5" />
+      <Separator orientation="vertical" />
       <Tool
         label="Quote"
         active={on.quote}
@@ -214,12 +219,16 @@ export function Toolbar({ editor, mode, disabled, onLink, onImage }: ToolbarProp
       >
         <SquareCodeIcon aria-hidden size={16} />
       </Tool>
-      <Tool label={breakLabel} disabled={disabled} onClick={() => run().setHorizontalRule().run()}>
+      <Tool
+        label={breakLabel}
+        disabled={disabled || on.nested}
+        onClick={() => run().setHorizontalRule().run()}
+      >
         <MinusIcon aria-hidden size={16} />
       </Tool>
       {on.table && (
         <>
-          <Separator orientation="vertical" className="tw:h-5" />
+          <Separator orientation="vertical" />
           <Tool label="Add row below" disabled={disabled} onClick={() => run().addRowAfter().run()}>
             <Rows3Icon aria-hidden size={16} />
           </Tool>
@@ -245,7 +254,7 @@ export function Toolbar({ editor, mode, disabled, onLink, onImage }: ToolbarProp
           </Tool>
         </>
       )}
-      <Separator orientation="vertical" className="tw:h-5" />
+      <Separator orientation="vertical" />
       <DropdownMenu>
         <DropdownMenu.Trigger asChild>
           <IconButton label="Insert" variant="secondary" size="icon-sm" disabled={disabled}>
@@ -254,6 +263,7 @@ export function Toolbar({ editor, mode, disabled, onLink, onImage }: ToolbarProp
         </DropdownMenu.Trigger>
         <DropdownMenu.Content align="start">
           <DropdownMenu.Item
+            disabled={on.nested}
             onSelect={() => run().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()}
           >
             Table
@@ -261,7 +271,7 @@ export function Toolbar({ editor, mode, disabled, onLink, onImage }: ToolbarProp
           <DropdownMenu.Item onSelect={onImage}>
             <ImageIcon aria-hidden size={14} /> Image
           </DropdownMenu.Item>
-          <DropdownMenu.Item onSelect={() => run().setHorizontalRule().run()}>
+          <DropdownMenu.Item disabled={on.nested} onSelect={() => run().setHorizontalRule().run()}>
             {breakLabel}
           </DropdownMenu.Item>
           <DropdownMenu.Item onSelect={() => run().toggleCodeBlock().run()}>

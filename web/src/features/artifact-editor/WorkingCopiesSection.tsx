@@ -7,6 +7,8 @@ import { dateTime } from '../../patterns/moment'
 import { toast } from '../../patterns/toast'
 import { editorApi, KEYS, readableError, type WorkingCopySummary } from './api'
 
+const VISIBLE = 5
+
 export const editorPath = (id: string) => `/artifacts/edit/${encodeURIComponent(id)}`
 
 export async function startWriting(client: ApiClient): Promise<void> {
@@ -22,6 +24,7 @@ export function WorkingCopiesSection({ client }: { client: ApiClient }) {
   const api = useMemo(() => editorApi(client), [client])
   const queryClient = useQueryClient()
   const [asking, setAsking] = useState<WorkingCopySummary | null>(null)
+  const [showAll, setShowAll] = useState(false)
   const list = useQuery({ queryKey: KEYS.mine, queryFn: api.mine, retry: false })
   const remove = useMutation({
     mutationFn: (id: string) => api.remove(id),
@@ -33,6 +36,7 @@ export function WorkingCopiesSection({ client }: { client: ApiClient }) {
   })
   const rows = list.data?.data ?? []
   if (rows.length === 0) return null
+  const shown = showAll ? rows : rows.slice(0, VISIBLE)
   return (
     <section
       aria-labelledby="working-copies-heading"
@@ -50,7 +54,7 @@ export function WorkingCopiesSection({ client }: { client: ApiClient }) {
         Only you can see these. They are not published until you publish them.
       </p>
       <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gap: 4 }}>
-        {rows.map((row) => (
+        {shown.map((row) => (
           <li
             key={row.id}
             style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}
@@ -76,6 +80,16 @@ export function WorkingCopiesSection({ client }: { client: ApiClient }) {
           </li>
         ))}
       </ul>
+      {rows.length > VISIBLE && (
+        <Button
+          type="button"
+          variant="invisible"
+          size="small"
+          onClick={() => setShowAll((all) => !all)}
+        >
+          {showAll ? 'Show fewer' : `Show all ${rows.length}`}
+        </Button>
+      )}
       <ConfirmAction
         open={asking !== null}
         title="Discard this working copy?"

@@ -1407,7 +1407,6 @@ def _personal_agent_href(user: dict[str, Any]) -> str:
 
 def _artifact_settings() -> dict[str, Any]:
     from app.instance_config import artifacts_config, artifacts_origin
-
     from app.switches import switch_value
 
     cfg = artifacts_config() or {}

@@ -30,8 +30,33 @@ function withoutEmptyParagraphs(node: JSONContent, everywhere = false): JSONCont
   }
 }
 
+function sameMarks(a: JSONContent, b: JSONContent): boolean {
+  return JSON.stringify(a.marks ?? []) === JSON.stringify(b.marks ?? [])
+}
+
+function withTidyText(node: JSONContent): JSONContent {
+  if (!node.content) return node
+  const merged: JSONContent[] = []
+  for (const child of node.content.map(withTidyText)) {
+    if (child.type !== 'text') {
+      merged.push(child)
+      continue
+    }
+    const text = (child.text ?? '').replace(/\s+/g, ' ')
+    const last = merged[merged.length - 1]
+    if (last && last.type === 'text' && sameMarks(last, child))
+      last.text = `${last.text ?? ''}${text}`
+    else merged.push({ ...child, text })
+  }
+  const first = merged[0]
+  if (first?.type === 'text') first.text = (first.text ?? '').replace(/^ /, '')
+  const last = merged[merged.length - 1]
+  if (last?.type === 'text') last.text = (last.text ?? '').replace(/ $/, '')
+  return { ...node, content: merged.filter((child) => child.type !== 'text' || child.text) }
+}
+
 function meaningKey(editor: Editor): string {
-  return JSON.stringify(withoutEmptyParagraphs(editor.getJSON(), true))
+  return JSON.stringify(withTidyText(withoutEmptyParagraphs(editor.getJSON(), true)))
 }
 
 export function contentKey(editor: Editor): string {
@@ -56,20 +81,28 @@ function opaqueRaws(node: JSONContent, found: string[] = []): string[] {
   return found
 }
 
+export function writesBackSame(
+  editor: Editor,
+  markdownBody: string,
+  extensions: () => AnyExtension[],
+): boolean {
+  const scratch = new Editor({
+    extensions: extensions(),
+    content: markdownBody,
+    contentType: 'markdown',
+  })
+  try {
+    return meaningKey(editor) === meaningKey(scratch)
+  } finally {
+    scratch.destroy()
+  }
+}
+
 export function verifyRoundTrip(
   editor: Editor,
   body: string,
   extensions: () => AnyExtension[],
 ): string | null {
   if (opaqueRaws(editor.getJSON()).some((raw) => !body.includes(raw))) return REFUSAL_ROUND_TRIP
-  const scratch = new Editor({
-    extensions: extensions(),
-    content: serializeBody(editor),
-    contentType: 'markdown',
-  })
-  try {
-    return meaningKey(editor) === meaningKey(scratch) ? null : REFUSAL_ROUND_TRIP
-  } finally {
-    scratch.destroy()
-  }
+  return writesBackSame(editor, serializeBody(editor), extensions) ? null : REFUSAL_ROUND_TRIP
 }

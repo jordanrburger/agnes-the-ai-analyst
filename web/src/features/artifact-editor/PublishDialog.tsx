@@ -3,7 +3,15 @@ import { useMutation, useQuery } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { Note } from '../../patterns'
 import { DialogShell } from '../../patterns/DialogShell'
-import { errorBody, errorCode, KEYS, readableError, type EditorApi, type Published } from './api'
+import {
+  errorBody,
+  errorCode,
+  isNetworkError,
+  KEYS,
+  readableError,
+  type EditorApi,
+  type Published,
+} from './api'
 
 function parseKeywords(text: string): string[] {
   return text
@@ -101,7 +109,9 @@ export function PublishDialog({
   const open = comments.data?.data ?? []
   const error =
     publish.isError && !['base_not_head', 'finalized', 'publish_in_progress'].includes(code)
-      ? readableError(publish.error, 'Could not publish')
+      ? isNetworkError(publish.error)
+        ? 'The connection dropped. Press Publish again; it is never published twice.'
+        : readableError(publish.error, 'Could not publish')
       : undefined
 
   return (
