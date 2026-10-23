@@ -453,11 +453,16 @@ class CorpusChunksPgRepository:
         not required for correctness — it may be absent on an instance
         whose table was too large to build it in-place at migration time
         (see that migration's docstring for the operator follow-up). That
-        is also why this query deliberately does NOT carry the
+        is also why this query does NOT carry the 5s
         ``SET LOCAL statement_timeout`` the ILIKE-driven methods above do:
         on exactly the instance this fix exists for (index not yet built),
         a 5s budget would turn every search into a typed 503 rather than a
-        slow-but-correct answer.
+        slow-but-correct answer. It carries a 35s budget instead
+        (``_ALL_TERMS_TIMEOUT_MS``), under the 60s MCP client timeout, so a
+        search that cannot finish in time fails with a typed error instead
+        of running for minutes after the client has gone. The any-term
+        top-up has its own 10s budget and is best effort: see
+        ``_any_term_candidates_within_budget``.
 
         The bound here is NOT the row ``LIMIT`` — a common single term (a
         production instance measured ~1.07M matches for ``contract`` out of
