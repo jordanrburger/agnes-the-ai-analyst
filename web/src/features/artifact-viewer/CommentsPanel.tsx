@@ -1,15 +1,16 @@
-import { Badge, Button, FormGroup, Label, Select, TextInput, Textarea } from '@keboola/design'
+import { Button, FormGroup, Label, Select, TextInput, Textarea } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useId, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import type { components } from '../../api/schema'
 import {
-  AppLink,
   ConfirmAction,
-  ReadMore,
+  DialogShell,
+  ListRow,
+  OverflowMenu,
+  type OverflowMenuItem,
   Segmented,
   StateView,
-  StatusMark,
   Timestamp,
 } from '../../patterns'
 import { ProseInline } from '../../patterns/ProseView'
@@ -77,13 +78,6 @@ function heading(t: Thread): string {
   return `“${exact.slice(0, 120)}”`
 }
 
-function Status({ t }: { t: Thread }) {
-  if (t.status === 'addressed')
-    return <StatusMark tone="ready" label={`Addressed in v${t.addressed_in_version ?? '?'}`} />
-  if (t.status === 'dismissed') return <StatusMark tone="stopped" label="Dismissed" />
-  return <StatusMark tone="found" label="Open" />
-}
-
 export interface CommentsContext {
   api: ApiClient
   id: string
@@ -95,7 +89,7 @@ export interface CommentsContext {
   onShowVersion: (n: number) => void
 }
 
-type Pending = { thread: Thread; kind: 'dismiss' | 'withdraw' } | null
+type Pending = { thread: Thread; kind: 'dismiss' | 'withdraw' | 'address' } | null
 
 export function useComments(ctx: CommentsContext) {
   const [filter, setFilter] = useState<Filter>('open')
@@ -162,15 +156,16 @@ export function CommentsBody({ ctx, state }: { ctx: CommentsContext; state: Comm
           message={`${filter === 'open' ? 'No open comments.' : 'No comments here.'}${scopeOwn ? ' You see only your own comments.' : ''}`}
         />
       ) : (
-        <ul className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-3 tw:p-0">
+        <div className="tw:flex tw:flex-col tw:gap-1">
           {data?.data.map((t) => (
-            <li key={t.id}>
-              <CommentCard t={t} ctx={ctx} state={state} />
-            </li>
+            <CommentRow key={t.id} t={t} ctx={ctx} state={state} />
           ))}
-        </ul>
+        </div>
       )}
-      {state.pending && (
+      {state.pending?.kind === 'address' && (
+        <AddressDialog ctx={ctx} state={state} thread={state.pending.thread} />
+      )}
+      {state.pending && state.pending.kind !== 'address' && (
         <ConfirmAction
           open
           title={
@@ -199,126 +194,162 @@ export function CommentsBody({ ctx, state }: { ctx: CommentsContext; state: Comm
   )
 }
 
-function CommentCard({ t, ctx, state }: { t: Thread; ctx: CommentsContext; state: CommentsState }) {
-  const versionId = useId()
-  const [addressIn, setAddressIn] = useState(String(ctx.head ?? ctx.versions[0] ?? ''))
+function preview(t: Thread, body: string): string | undefined {
+  const lines = body.split('\n').filter((l) => l.trim())
+  const rest = t.kind === 'document' && !t.title ? lines.slice(1) : lines
+  return rest[0]?.trim() || undefined
+}
+
+function statusText(t: Thread): string | null {
+  if (t.status === 'addressed') return `Addressed in v${t.addressed_in_version ?? '?'}`
+  if (t.status === 'dismissed') return 'Dismissed'
+  return null
+}
+
+function CommentRow({ t, ctx, state }: { t: Thread; ctx: CommentsContext; state: CommentsState }) {
+  const [open, setOpen] = useState(false)
   const replies = t.replies?.length ?? 0
-  const busy = state.status.isPending
   const passage = t.kind !== 'document'
+  const lead = ctx.head ?? ctx.versions[0] ?? null
+  const body = (t.body ?? '').trim()
+  const items: OverflowMenuItem[] = []
+  if (passage && t.version_number)
+    items.push({
+      label: `Show v${t.version_number}`,
+      onSelect: () => ctx.onShowVersion(t.version_number!),
+    })
+  if (passage && ctx.reviewUrl)
+    items.push({
+      label: 'Open on the page',
+      href: `${ctx.reviewUrl}${t.version_number ? `?v=${t.version_number}` : ''}`,
+      external: true,
+    })
+  if (ctx.manage && t.status === 'open') {
+    if (ctx.foldUrl)
+      items.push({
+        label: 'Incorporate into a new version',
+        href: `${ctx.foldUrl}&comment=${encodeURIComponent(t.id)}`,
+        separator: items.length > 0,
+      })
+    if (lead !== null)
+      items.push({
+        label: `Mark addressed in v${lead}`,
+        separator: !ctx.foldUrl && items.length > 0,
+        onSelect: () =>
+          state.status.mutate({
+            thread: t,
+            body: { status: 'addressed', addressed_in_version: lead },
+            done: `Marked addressed in v${lead}`,
+          }),
+      })
+    if (ctx.versions.length > 1)
+      items.push({
+        label: 'Mark addressed in another version…',
+        onSelect: () => state.setPending({ thread: t, kind: 'address' }),
+      })
+    items.push({
+      label: 'Dismiss',
+      onSelect: () => state.setPending({ thread: t, kind: 'dismiss' }),
+    })
+  }
+  if (ctx.manage && t.status !== 'open')
+    items.push({
+      label: 'Reopen',
+      separator: items.length > 0,
+      onSelect: () =>
+        state.status.mutate({ thread: t, body: { status: 'open' }, done: 'Comment reopened' }),
+    })
+  if (!ctx.manage && t.mine && t.status === 'open')
+    items.push({
+      label: 'Withdraw',
+      separator: items.length > 0,
+      onSelect: () => state.setPending({ thread: t, kind: 'withdraw' }),
+    })
+  const status = statusText(t)
   return (
-    <div className="tw:flex tw:flex-col tw:gap-2 tw:rounded-lg tw:border tw:border-border tw:p-3">
-      <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2 tw:text-sm tw:text-muted-foreground">
-        <span className="tw:font-medium tw:text-foreground">{t.author_name || 'A reader'}</span>
-        {t.version_number ? <span>on v{t.version_number}</span> : null}
-        <Timestamp value={t.created_at ? String(t.created_at) : null} />
-        {replies > 0 && <span>{`${replies} ${replies === 1 ? 'reply' : 'replies'}`}</span>}
-        <span className="tw:ml-auto">
-          <Status t={t} />
-        </span>
-      </div>
-      <div className="tw:flex tw:items-center tw:gap-2">
-        <span className="tw:font-medium">{heading(t)}</span>
-        <Badge variant="pill" color="gray-inverse">
-          {passage ? 'passage' : 'document'}
-        </Badge>
-      </div>
-      <ReadMore lines={3}>
-        <ProseInline source={t.body ?? ''} />
-      </ReadMore>
-      {t.status_note && (
-        <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">Note: {t.status_note}</p>
+    <div className="tw:flex tw:flex-col">
+      <ListRow
+        size="large"
+        title={heading(t)}
+        sub={[
+          t.author_name || 'A reader',
+          t.version_number ? `on v${t.version_number}` : null,
+          passage ? null : 'whole document',
+          replies > 0 ? `${replies} ${replies === 1 ? 'reply' : 'replies'}` : null,
+          status,
+        ]
+          .filter(Boolean)
+          .join(' · ')}
+        note={open ? undefined : preview(t, body)}
+        meta={<Timestamp value={t.created_at ? String(t.created_at) : null} />}
+        muted={t.status !== 'open'}
+        expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        action={
+          items.length > 0 ? (
+            <OverflowMenu label={`Actions for this comment`} items={items} variant="invisible" />
+          ) : undefined
+        }
+      />
+      {open && (
+        <div className="tw:flex tw:flex-col tw:gap-2 tw:pb-3 tw:pl-1">
+          <ProseInline source={body} />
+          {t.status_note && (
+            <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">Note: {t.status_note}</p>
+          )}
+        </div>
       )}
-      <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
-        {passage && t.version_number ? (
-          <Button
-            variant="secondary"
-            size="small"
-            onClick={() => t.version_number && ctx.onShowVersion(t.version_number)}
-          >
-            Show v{t.version_number}
+    </div>
+  )
+}
+
+function AddressDialog({
+  ctx,
+  state,
+  thread,
+}: {
+  ctx: CommentsContext
+  state: CommentsState
+  thread: Thread
+}) {
+  const id = useId()
+  const [version, setVersion] = useState(String(ctx.head ?? ctx.versions[0] ?? ''))
+  return (
+    <DialogShell
+      open
+      title="Mark addressed in which version?"
+      onDismiss={() => state.setPending(null)}
+      initialFocusId={id}
+      actions={
+        <>
+          <Button variant="invisible" onClick={() => state.setPending(null)}>
+            Cancel
           </Button>
-        ) : null}
-        {passage && ctx.reviewUrl ? (
-          <Button variant="secondary" size="small" asChild>
-            <AppLink
-              href={`${ctx.reviewUrl}${t.version_number ? `?v=${t.version_number}` : ''}`}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Open on the page ↗
-            </AppLink>
-          </Button>
-        ) : null}
-        {ctx.manage && t.status === 'open' && (
-          <>
-            {ctx.foldUrl && (
-              <Button variant="secondary" size="small" asChild>
-                <AppLink href={`${ctx.foldUrl}&comment=${encodeURIComponent(t.id)}`}>
-                  Incorporate into a new version
-                </AppLink>
-              </Button>
-            )}
-            {ctx.versions.length > 0 && (
-              <span className="tw:flex tw:items-center tw:gap-1">
-                <Button
-                  variant="secondary"
-                  size="small"
-                  disabled={busy}
-                  onClick={() =>
-                    state.status.mutate({
-                      thread: t,
-                      body: { status: 'addressed', addressed_in_version: Number(addressIn) },
-                      done: `Marked addressed in v${addressIn}`,
-                    })
-                  }
-                >
-                  Mark addressed in
-                </Button>
-                <Label htmlFor={versionId} className="tw:sr-only">
-                  Version that addressed it
-                </Label>
-                <Select
-                  id={versionId}
-                  items={ctx.versions.map((n) => ({ value: String(n), label: `v${n}` }))}
-                  value={addressIn}
-                  onValueChange={setAddressIn}
-                />
-              </span>
-            )}
-            <Button
-              variant="secondary"
-              size="small"
-              disabled={busy}
-              onClick={() => state.setPending({ thread: t, kind: 'dismiss' })}
-            >
-              Dismiss
-            </Button>
-          </>
-        )}
-        {ctx.manage && t.status !== 'open' && (
           <Button
-            variant="secondary"
-            size="small"
-            disabled={busy}
+            disabled={state.status.isPending}
             onClick={() =>
-              state.status.mutate({ thread: t, body: { status: 'open' }, done: 'Comment reopened' })
+              state.status.mutate({
+                thread,
+                body: { status: 'addressed', addressed_in_version: Number(version) },
+                done: `Marked addressed in v${version}`,
+              })
             }
           >
-            Reopen
+            Mark addressed
           </Button>
-        )}
-        {!ctx.manage && t.mine && t.status === 'open' && (
-          <Button
-            variant="secondary"
-            size="small"
-            disabled={busy}
-            onClick={() => state.setPending({ thread: t, kind: 'withdraw' })}
-          >
-            Withdraw
-          </Button>
-        )}
-      </div>
-    </div>
+        </>
+      }
+    >
+      <FormGroup>
+        <Label htmlFor={id}>Version that addressed it</Label>
+        <Select
+          id={id}
+          items={ctx.versions.map((n) => ({ value: String(n), label: `v${n}` }))}
+          value={version}
+          onValueChange={setVersion}
+        />
+      </FormGroup>
+    </DialogShell>
   )
 }
 

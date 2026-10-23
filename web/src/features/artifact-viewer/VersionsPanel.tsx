@@ -1,4 +1,4 @@
-import { Badge, Button, Checkbox, FormGroup, Label, Select } from '@keboola/design'
+import { Button, Checkbox, FormGroup, Label, Select } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useId, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
@@ -8,6 +8,7 @@ import {
   CodeBlock,
   ConfirmAction,
   DialogShell,
+  ListRow,
   OverflowMenu,
   Segmented,
   StateView,
@@ -68,99 +69,68 @@ export function VersionsBody({ ctx }: { ctx: VersionsContext }) {
   })
   const sorted = [...ctx.versions].sort((a, b) => b.number - a.number)
   if (sorted.length === 0) return <StateView state="empty" message="No versions yet." />
-  const latest = sorted[0]?.number ?? null
   return (
     <div className="tw:flex tw:flex-col tw:gap-3">
-      {sorted.length > 1 && latest !== null && (
-        <div>
-          <Button
-            variant="secondary"
-            size="small"
-            onClick={() => ctx.onCompare(sorted[1]!.number, latest)}
-          >
-            Compare versions
-          </Button>
-        </div>
-      )}
-      <ul className="tw:m-0 tw:flex tw:list-none tw:flex-col tw:gap-2 tw:p-0">
+      <div className="tw:flex tw:flex-col tw:gap-1">
         {sorted.map((v) => {
           const isHead = v.number === ctx.head
-          const menu =
-            ctx.manage && !ctx.trashed
+          const menu = [
+            ...(ctx.head !== null && !isHead
               ? [
-                  ...(isHead
-                    ? []
-                    : [
-                        {
-                          label: 'Make current version',
-                          onSelect: () => setPending({ kind: 'pin', number: v.number }),
-                        },
-                      ]),
+                  {
+                    label: 'Compare with current version',
+                    onSelect: () =>
+                      ctx.onCompare(Math.min(v.number, ctx.head!), Math.max(v.number, ctx.head!)),
+                  },
+                ]
+              : []),
+            ...(ctx.manage && !ctx.trashed && !isHead
+              ? [
+                  {
+                    label: 'Make current version',
+                    onSelect: () => setPending({ kind: 'pin', number: v.number }),
+                  },
+                ]
+              : []),
+            ...(ctx.manage && !ctx.trashed
+              ? [
                   {
                     label: 'Delete',
                     danger: true,
+                    separator: true,
                     onSelect: () => setPending({ kind: 'delete', number: v.number }),
                   },
                 ]
-              : []
+              : []),
+          ]
           return (
-            <li
+            <ListRow
               key={v.number}
-              className="tw:flex tw:flex-col tw:gap-1 tw:rounded-lg tw:border tw:border-border tw:p-3"
-              aria-current={v.number === ctx.showing ? 'true' : undefined}
-            >
-              <div className="tw:flex tw:items-center tw:gap-2">
-                <span className="tw:font-semibold">v{v.number}</span>
-                {isHead && (
-                  <Badge variant="pill" color="green-inverse">
-                    current version
-                  </Badge>
-                )}
-                {v.number === ctx.showing && (
-                  <span className="tw:text-sm tw:text-muted-foreground">showing</span>
-                )}
-                {menu.length > 0 && (
-                  <span className="tw:ml-auto">
-                    <OverflowMenu
-                      label={`Actions for v${v.number}`}
-                      items={menu}
-                      variant="invisible"
-                    />
-                  </span>
-                )}
-              </div>
-              {v.note?.trim() && <span>{v.note.trim()}</span>}
-              <span className="tw:text-sm tw:text-muted-foreground">
-                {[
-                  v.author_name,
-                  versionWhen(v),
-                  v.base_version ? `based on v${v.base_version}` : null,
-                ]
-                  .filter(Boolean)
-                  .join(' · ')}
-              </span>
-              <div className="tw:flex tw:flex-wrap tw:gap-2 tw:pt-1">
-                {v.number !== ctx.showing && (
-                  <Button variant="secondary" size="small" onClick={() => ctx.onView(v.number)}>
-                    View
-                  </Button>
-                )}
-                {ctx.head !== null && !isHead && (
-                  <Button
-                    variant="secondary"
-                    size="small"
-                    onClick={() =>
-                      ctx.onCompare(Math.min(v.number, ctx.head!), Math.max(v.number, ctx.head!))
-                    }
-                  >
-                    Compare with current version
-                  </Button>
-                )}
-              </div>
-            </li>
+              title={`v${v.number}${v.note?.trim() ? ` · ${v.note.trim()}` : ''}`}
+              sub={[
+                isHead ? 'Current version' : null,
+                v.author_name,
+                v.base_version ? `based on v${v.base_version}` : null,
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+              meta={versionWhen(v)}
+              selected={v.number === ctx.showing}
+              onClick={() => ctx.onView(v.number)}
+              aria-label={`Show v${v.number}`}
+              action={
+                menu.length > 0 ? (
+                  <OverflowMenu
+                    label={`Actions for v${v.number}`}
+                    items={menu}
+                    variant="invisible"
+                  />
+                ) : undefined
+              }
+            />
           )
         })}
-      </ul>
+      </div>
       <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
         Older versions stay readable. The current version is the one readers see.
       </p>
