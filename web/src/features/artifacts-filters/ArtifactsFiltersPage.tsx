@@ -136,6 +136,7 @@ import {
   listQuery,
   ownerIdsToNames,
   YOU,
+  REPORT,
   placeOf,
   placeSearch,
   searchHref,
@@ -279,6 +280,10 @@ export function ArtifactsFiltersPage({
       reportsOn || !routedSearch.content ? routedSearch : { ...routedSearch, content: undefined },
     [reportsOn, routedSearch],
   )
+  useEffect(() => {
+    if (!reportsOn && routedSearch.content)
+      onSearch({ ...routedSearch, content: undefined }, { replace: true })
+  }, [reportsOn, routedSearch, onSearch])
   const api = useMemo(() => artifactsFiltersApi(client), [client])
   const watchApi = useMemo(() => watchChannelApi(client), [client])
   const queryClient = useQueryClient()
@@ -572,7 +577,7 @@ export function ArtifactsFiltersPage({
     vocabulary: {
       kinds: {
         page: PAGE,
-        ...(reportsOn ? {} : { report: PAGE }),
+        report: reportsOn ? REPORT : PAGE,
         deck: PAGE,
         document: PAGE,
         doc: PAGE,
@@ -594,7 +599,9 @@ export function ArtifactsFiltersPage({
     apply: (intent) => {
       const base = intent.scope ? placeSearch(intent.scope as Place) : placeSearch(place)
       const next: Record<string, string[]> = {}
-      if (intent.kinds.length) next.kind = intent.kinds
+      const kinds = intent.kinds.filter((kind) => kind !== REPORT)
+      if (kinds.length) next.kind = kinds
+      if (intent.kinds.includes(REPORT)) next.content = [REPORT]
       if (intent.people.length) next.owner = intent.people
       if (intent.sinceDays !== null)
         next.edited = [
