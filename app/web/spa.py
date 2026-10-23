@@ -90,6 +90,8 @@ from app.web.router import (
     _personal_agent_conversation_agent_id,
     _set_web_csrf_cookie,
     _static_url,
+    _voice_enabled,
+    _voice_page_state,
     _web_journey_metrics_enabled,
     access_view_target,
     instance_initialized,
@@ -1349,6 +1351,7 @@ def build_bootstrap(
         bootstrap["user_memory"] = _chat_user_memory(user)
     if route.guard == "chat":
         bootstrap["chat_media_upload"] = _chat_media_upload()
+        bootstrap["voice"] = _voice_page_state() if _voice_enabled() else {"available": False, "ready": False}
     if get_news_enabled():
         bootstrap["news"] = True
     if _graph_enabled():

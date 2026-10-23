@@ -29,6 +29,14 @@ import {
 import { replyHeadline } from './runCards'
 import { useAgentConversation } from './useAgentConversation'
 import { useAppPreview } from './useAppPreview'
+import { CallButton } from './CallButton'
+import { CoPresence } from './CoPresence'
+import { useParticipants } from './useParticipants'
+import { useVoiceCall } from './useVoiceCall'
+import { useVoiceFrames } from './useVoiceFrames'
+import { useVoiceRefresh } from './useVoiceRefresh'
+import { VoiceCallBar } from './VoiceCallBar'
+import { callTarget } from './voiceAgent'
 import { useRunCards } from './useRunCards'
 import { useShowRunRequests } from './useShowRunRequests'
 import { useCitationPane } from './useCitationPane'
@@ -104,6 +112,7 @@ export interface ChatPageProps {
   admin: boolean
   userMemory: UserMemory | undefined
   mediaUpload: MediaUpload | undefined
+  voice: Bootstrap['voice']
   onCreated: (chatId: string) => void
   onClearLink: () => void
   onNewChat: () => void
@@ -129,6 +138,7 @@ export const ChatPage = ({
   admin,
   userMemory,
   mediaUpload,
+  voice,
   onCreated,
   onClearLink,
   onNewChat,
@@ -235,6 +245,8 @@ export const ChatPage = ({
     }
   }, [journeys])
 
+  const participants = useParticipants(chatId)
+
   const session = useChatSession({
     api,
     chatId,
@@ -262,7 +274,10 @@ export const ChatPage = ({
     pickedAgent: () => agentPickRef.current?.key ?? null,
     onAgentRefused: () => agentPickRef.current?.refuse(),
     onRestoreContext: (taken) => contextRestore.current(taken),
-    onFrame: appPreview.onFrame,
+    onFrame: (frame) => {
+      appPreview.onFrame(frame)
+      participants.onFrame(frame)
+    },
   })
 
   const attachments = useComposerAttachments({
@@ -272,6 +287,7 @@ export const ChatPage = ({
     recovered: draft.recovered,
     ensureChat: session.ensureChat,
     currentChatId: session.currentChatId,
+    coDrive: participants.coDrive,
   })
 
   useEffect(() => {
@@ -423,6 +439,27 @@ export const ChatPage = ({
     clearSelection: () => composerContext.setSelection(null),
   })
   const starterQuestions = discuss.subject?.suggested_questions ?? []
+  const voiceReady = voice?.ready === true
+  const voiceAgents = agents.data ?? []
+  const voiceCall = useVoiceCall(api, voiceReady, voiceReady)
+  const refreshAfterCall = useVoiceRefresh(chatId, session.state.turnInFlight, session.reconcile)
+  useVoiceFrames(api, voiceReady, (frame) => {
+    voiceCall.onPresence(frame)
+    refreshAfterCall(frame)
+  })
+  const boundAgentId = row?.agent_id ?? railRow?.agent_id ?? topic.data?.agent_id
+  const callAgent =
+    pickerAgent ??
+    (chatId && boundAgentId
+      ? undefined
+      : voiceAgents.find((a) =>
+          !chatId && agentPick.id ? a.id === agentPick.id : a.is_default === true,
+        ))
+  const target = callTarget(
+    callAgent,
+    discuss.subject !== null || isArtifactBound(row),
+    voiceCall.available,
+  )
   const prefill = useDiscussPrefill({
     chatId,
     ready: !session.loading,
@@ -678,6 +715,7 @@ export const ChatPage = ({
                 artifactBound={isArtifactBound(row)}
                 shared={sharedAgentLine(pickerAgent)}
                 memoryOff={memory.headerOff}
+                presence={<CoPresence participants={participants.participants} />}
                 menu={menu}
                 onOpenAgent={panelAgent ? () => sidePane.open('agent') : null}
                 secondaryAction={
@@ -914,6 +952,7 @@ export const ChatPage = ({
               />
             </div>
           )}
+          <VoiceCallBar voice={voiceCall} />
           <Composer
             value={draft.value}
             onValueChange={setDraft}
@@ -942,6 +981,17 @@ export const ChatPage = ({
             dragActive={drop.isDragActive}
             idlePlaceholder={
               topicClosed ? 'This topic is done' : showLanding ? landing.view.placeholder : null
+            }
+            call={
+              target ? (
+                <CallButton
+                  name={target.name}
+                  disabled={voiceCall.view !== null && voiceCall.view.phase !== 'ended'}
+                  onCall={() =>
+                    voiceCall.start(target.slug, target.name, hasTurns && chatId ? chatId : null)
+                  }
+                />
+              ) : undefined
             }
           />
           {preview && <FilePreviewDialog target={preview} onClose={() => setPreview(null)} />}

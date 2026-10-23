@@ -112,6 +112,7 @@ export interface ChatSession {
   localExchange: (text: string, reply: string) => void
   localReply: (text: string) => void
   ensureChat: () => Promise<string>
+  reconcile: (chatId: string) => Promise<boolean>
   currentChatId: () => string | null
   resend: (clientMsgId: string) => string
   discard: (clientMsgId: string) => void
@@ -1086,6 +1087,7 @@ export const useChatSession = ({
     loadOlder,
     send,
     ensureChat,
+    reconcile,
     currentChatId,
     resend,
     discard,
