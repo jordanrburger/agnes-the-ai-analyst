@@ -63,8 +63,28 @@ function withTidyText(node: JSONContent): JSONContent {
   return { ...node, content: merged.filter((child) => child.type !== 'text' || child.text) }
 }
 
+const TEXT_BLOCKS = new Set(['paragraph', 'heading'])
+
+function withPlainImages(node: JSONContent): JSONContent {
+  if (node.type === 'image') {
+    const attrs = node.attrs ?? {}
+    return { ...node, attrs: { ...attrs, alt: attrs.alt ?? '', title: attrs.title ?? '' } }
+  }
+  if (!node.content) return node
+  const wrap = !TEXT_BLOCKS.has(String(node.type)) && node.type !== 'codeBlock'
+  return {
+    ...node,
+    content: node.content.map((child) => {
+      const plain = withPlainImages(child)
+      return wrap && plain.type === 'image' ? { type: 'paragraph', content: [plain] } : plain
+    }),
+  }
+}
+
 function meaningKey(editor: Editor): string {
-  return JSON.stringify(withTidyText(withoutEmptyParagraphs(editor.getJSON(), true)))
+  return JSON.stringify(
+    withTidyText(withPlainImages(withoutEmptyParagraphs(editor.getJSON(), true))),
+  )
 }
 
 export function contentKey(editor: Editor): string {
