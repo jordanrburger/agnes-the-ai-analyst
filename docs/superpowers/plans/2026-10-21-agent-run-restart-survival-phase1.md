@@ -140,7 +140,7 @@ def test_progress_resets_budget_and_cancel_blocks_resume(protocol_repo, suspende
   - The downgrade drops the columns and the index and restores the check.
 - [ ] **Step 3: Implement the repository methods.**
   - `suspend` is a single fenced `UPDATE … WHERE job_id = :j AND generation = :g AND state = 'running'`. It sets owner NULL, the lease NULL, `suspended_at = now()`, the handle, `progress_seq` and the reason.
-  - `claim_resumable` takes rows with `FOR UPDATE SKIP LOCKED` in one transaction. A row qualifies when it is `state = 'suspended'`, or `state = 'running'` with an expired `owner_lease_expires_at`, and in both cases `cancel_requested_at IS NULL`. For each row:
+  - `claim_resumable` takes rows with `FOR UPDATE SKIP LOCKED` in one transaction. A row qualifies when it is `state = 'suspended'`, or `state = 'running'` with an expired `owner_lease_expires_at`. A row with `cancel_requested_at` set is claimed too, with the decision `cancel`: the claim takes the new generation but never reopens or adopts the runner. For every other row:
     - add `now() - suspended_at` to `suspended_seconds_total`;
     - choose `fallback` when `resumes_without_progress >= 2` or `suspended_seconds_total > 1800`, otherwise `adopt` (incrementing the budget);
     - set `generation + 1`, `state = 'running'`, `owner_gateway`, and the lease.
@@ -296,6 +296,11 @@ async def test_stale_resume_frame_is_ignored():
 def test_retainer_replays_after_ack():
     r = FrameRetainer(); [r.append({"n": i}) for i in range(5)]; r.ack(2)
     assert [f["n"] for f in r.after(2)] == [2, 3, 4]
+
+def test_replay_starts_at_first_uncommitted_frame():
+    r = FrameRetainer(); [r.append({"n": i}) for i in range(9)]
+    progress_seq = 7
+    assert [f["n"] for f in r.after(progress_seq + 1)] == [8]
 ```
 
 - [ ] **Step 2: Implement `DrainGate` and `FrameRetainer`.** An `asyncio.Event` for open and a counter guarded by one lock. `admit` re-checks the gate after taking the lock, so closing the gate is atomic with reading the outstanding count.
@@ -316,8 +321,8 @@ def test_retainer_replays_after_ack():
 
 **Interfaces:**
 - Produces:
-  - Each of `/up`, `/pause`, `/resume` and `/rm` accepts `"generation": int` in the body. It answers 409 `{"error": "stale_generation"}` when the container's label is higher.
-  - `/resume` relabels the container to the given generation.
+  - Each of `/up`, `/pause`, `/resume` and `/rm` accepts `"generation": int` in the body. It answers 409 `{"error": "stale_generation"}` when the sandbox's recorded generation is higher.
+  - The generation is kept in a durable per-sandbox record in apps-runner's state on the shared disk, not in a container label: Docker labels cannot change after the container is created, and adoption keeps the same container. `/resume` advances the record atomically under the per-name lock. The record outlives `/rm`, so a delayed older command against a recreated sandbox of the same name is still refused.
   - A missing generation is treated as 0, which keeps today's callers working while the switch is off.
 
 - [ ] **Step 1: Write the failing test** (exception 2: an adversarial property)
@@ -392,12 +397,13 @@ async def test_fallback_kills_runner_before_resolving(manager_after_restart, pro
   - **adopt:**
     1. `provider.resume(..., generation=claim.generation)`, with the gates still closed;
     2. revoke the old tickets, then mint new ones with `run_id` and `generation` and push them;
-    3. send `replay {from_rseq: claim.progress_seq + 1}` and re-pump the replayed frames into the turn;
+    3. send `replay {from_rseq: claim.progress_seq + 1}` and re-pump the replayed frames into the turn. `from_rseq` is the first uncommitted frame and is inclusive: the runner answers with `after(from_rseq)`, whose cursor is inclusive too (see `test_replay_starts_at_first_uncommitted_frame`);
     4. send `resume {generation, blocked_tools}`;
     5. re-install the bound-turn completion seam.
   - **fallback:**
-    1. `provider.destroy(..., generation=claim.generation)` and confirm with `GET /status` returning 404, retrying until it is gone;
+    1. `provider.destroy(..., generation=claim.generation)` and confirm with `GET /status` answering 200 with `container: "absent"`. Retry only an inconclusive or failed status request;
     2. then `resolve(job_id, generation=claim.generation)` with `run_fields` carrying `end_detail.reason` = `claim.reason` (or `server_update`).
+  - **cancel:** the fallback's step 1 (destroy, fenced, then confirm `container: "absent"`), then finalize the job `cancelled`. Nothing is resumed.
   - An adopt that fails with `stale_generation` stops. A different error falls through to fallback on the next tick; it does not count as proof the runner died.
 - [ ] **Step 4: Implement `record_progress`.** Call it whenever a step result frame for a bound turn is persisted.
 - [ ] **Step 5: Implement arbitration.**
@@ -435,7 +441,7 @@ async def test_lost_wallet_reply_is_replayed_with_same_key_after_resume(wallet_s
 async def test_lost_unkeyed_reply_reports_unknown_and_blocks_tool(posting_server, runner_tools):
     posting_server.drop_next_reply()
     result = await runner_tools.post_message({"text": "hi"})
-    assert UNKNOWN_COPY in result["content"][0]["text"]
+    assert result["is_error"] is True
     assert "post_message" in runner_tools.gate.blocked_tools
 
 def test_stale_generation_mutation_refused(wallet_client, ticket_for_generation):

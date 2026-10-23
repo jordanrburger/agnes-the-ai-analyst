@@ -1,95 +1,27 @@
 ---------------------------- MODULE AgentRunRestart ----------------------------
-(***************************************************************************)
-(* An unattended agent run surviving a restart of the gateway process that *)
-(* drives it: docs/superpowers/specs/2026-10-20-agent-run-restart-         *)
-(* survival-design.md. Extends the bound-turn protocol of                  *)
-(* AgentJobCompletion.tla (same directory) one level down: a run is a      *)
-(* sequence of STEPS (an LLM call or a tool call), and a SIGTERM, a crash  *)
-(* or a gateway handover suspends the run instead of failing it.           *)
-(*                                                                         *)
-(* One run. Procs are gateway processes; each may also have spawned one    *)
-(* RUNNER for the run (the sandbox, indexed by its spawner). A runner is a *)
-(* separate container: it outlives its gateway's crash or exit, keeps      *)
-(* executing while orphaned, and only a pause or a confirmed kill stops    *)
-(* it. Steps in Tools are tool calls with an external effect; Keyed ones   *)
-(* carry an idempotency key the outside world deduplicates on (Agent       *)
-(* Wallet); SandboxTools run inside the sandbox and their intent is the    *)
-(* runner's own transcript, which no generation fence protects. Step N is  *)
-(* the LLM call that produces the final answer.                            *)
-(*                                                                         *)
-(* Durable: the binding (bind, gen, owner, lease `live`), the checkpoint   *)
-(* (`cp` = completed steps), the tool ledger, the outcome. Runner-local:   *)
-(* ex/es/eg (what it executes, under which generation). The outside world: *)
-(* requests on the wire land even after their sender stopped; `dup` are    *)
-(* requests the LLM issued afresh (a new tool_use, a new key).             *)
-(*                                                                         *)
-(* Actions -> design section                                               *)
-(*   Adopt(q,r)      level 1: a gateway re-binds a live (paused or         *)
-(*                   orphaned) runner under gen+1 and releases its gates   *)
-(*   RespawnClaim(q) level 2 (and the first start): the durable claim under *)
-(*                   gen+1; "started" tool steps become "unknown"          *)
-(*   SpawnLand(q)    apps-runner executes the spawn, possibly late; it      *)
-(*                   replaces the chat's container (sandbox_api.py:320)     *)
-(*   Kill(q,r)       apps-runner confirms the old runner is gone           *)
-(*   GiveUp(q)       the fallback: failed, "interrupted by a server        *)
-(*                   update" (agent_job_protocol_pg.py::resolve)           *)
-(*   StartStep(r)    the runner begins step cp+1; a tool step first writes *)
-(*                   its intent (fenced, unless it is a sandbox tool)      *)
-(*   ToolSend/Land/Reply, LostReply  a tool request leaves, takes effect,  *)
-(*                   answers, or its answer is lost (socket died across a  *)
-(*                   pause); TransportErrorIsUnknown decides what the run  *)
-(*                   is told                                               *)
-(*   StepWrite(r,p)  the step result joins the checkpoint through gateway  *)
-(*                   p, fenced on p's generation; StepLocal: no reader     *)
-(*   Replay/Verify/ReportUnknown  settling an unknown tool step            *)
-(*   LLMRepeat(r)    the model re-issues an operation it was told may have *)
-(*                   happened, as a NEW call (new key)                     *)
-(*   SigTerm, DrainExit, DrainDeadline  the restart drain: no new steps;   *)
-(*                   parked -> suspended; deadline -> suspended with the   *)
-(*                   in-flight tool step unknown; the runner is paused     *)
-(*   Crash(p)        the gateway dies; its runner keeps running, orphaned  *)
-(*   RunnerCrash(r)  the sandbox dies                                      *)
-(*   Expire, Reap    the binding lease lapses; today it is then resolved   *)
-(*                                                                         *)
-(* Abstractions                                                            *)
-(*   - Time is abstract. The drain budget is "DrainDeadline may fire at any *)
-(*     moment while a step is in flight"; that the deadline is 30 s and    *)
-(*     the whole shutdown fits stop_grace_period is a timer, not a model   *)
-(*     property. ShutdownCompletes proves the drain never waits for the    *)
-(*     run.                                                                *)
-(*   - A runner retains its frames until the gateway acknowledges them:    *)
-(*     a step result is never lost while the runner is detached (the spec  *)
-(*     requires sequence-numbered replay). It is held until a gateway is   *)
-(*     attached again.                                                     *)
-(*   - LLM calls have no external effect; re-running one costs tokens.     *)
-(*   - Job delivery, chat sharing and takeover by a person are             *)
-(*     AgentJobCompletion.tla's subject, folded into the terminal write.   *)
-(***************************************************************************)
 EXTENDS Naturals, FiniteSets, TLC
 
 CONSTANTS
   Procs,
-  N,                       \* steps; step N is the final LLM answer
-  Tools,                   \* steps that are tool calls with an external effect
-  Keyed,                   \* tool steps deduplicated by an idempotency key
-  SandboxTools,            \* tool steps run inside the sandbox (unfenced intent)
+  N,
+  Tools,
+  Keyed,
+  SandboxTools,
   MaxCrashes, MaxSigterms, MaxResumes,
-  SuspendOnDrain,          \* the drain writes `suspended` (else today: failed)
-  ResumeFromCrash,         \* an expired binding is resumed (else today: reaped)
-  LiveAdopt,               \* level 1: a live runner can be adopted
-  RuntimeResumes,          \* level 2: a fresh runner can continue from the checkpoint
-  KillBeforeRespawn,       \* a spawn replaces (kills) every old runner of the chat
-  FenceLifecycle,          \* apps-runner refuses a spawn whose generation is not current
-  ResumeFromScratch,       \* a respawn restarts the run from step 1
-  ToolIntentFirst,         \* a durable intent precedes every tool request
-  FenceWrites,             \* durable writes are fenced on the generation
-  UnknownPolicy,           \* "replay": keyed re-sent with its stored key, unkeyed reported
-                           \* "verify": look for the effect, re-send if absent
-                           \* "repeat": re-send blindly
-  BlockAfterUnknown,       \* a reported operation cannot be issued again by the LLM
-  TransportErrorIsUnknown, \* a lost reply after the send is "unknown", not "failed"
-  BudgetResetsOnProgress,  \* the resume budget counts resumes without progress
-  LeaseLoss                \* a lease may lapse while its holder is still alive
+  SuspendOnDrain,
+  ResumeFromCrash,
+  LiveAdopt,
+  RuntimeResumes,
+  KillBeforeRespawn,
+  FenceLifecycle,
+  ResumeFromScratch,
+  ToolIntentFirst,
+  FenceWrites,
+  UnknownPolicy,
+  BlockAfterUnknown,
+  TransportErrorIsUnknown,
+  BudgetResetsOnProgress,
+  LeaseLoss
 
 ASSUME /\ Tools \subseteq 1..(N - 1) /\ Keyed \subseteq Tools
        /\ SandboxTools \subseteq Tools \ Keyed
@@ -99,18 +31,17 @@ None == "none"
 Steps == 1..N
 
 VARIABLES
-  bind, gen, owner, live,    \* durable binding
-  cp, ledger, outc,          \* durable checkpoint, tool ledger, outcome
-  proc,                      \* gateway process state
-  rdr, gg,                   \* gateway: the runner whose output it reads, the generation it holds
-  rl, gw, ex, es, eg, rc,    \* runner: lifecycle, attached gateway, executor, step, generation,
-                             \* steps it has completed by its own transcript
-  rlv,                       \* runner: the tool ledger as its own transcript has it
-  sc,                        \* spawn command in flight to apps-runner, by issuer: its generation
-  inflight, dup, landed, ext,\* outside world
-  stuck, noProg,             \* resume budget counter; ghost: resumes since progress
+  bind, gen, owner, live,
+  cp, ledger, outc,
+  proc,
+  rdr, gg,
+  rl, gw, ex, es, eg, rc,
+  rlv,
+  sc,
+  inflight, dup, landed, ext,
+  stuck, noProg,
   crashes, sigterms,
-  staleWrite                 \* ghost: a fenced durable write by an old generation
+  staleWrite
 
 bvars == <<bind, gen, owner, live>>
 dvars == <<cp, ledger, outc>>
@@ -155,7 +86,6 @@ AnyUp == \E p \in Procs : proc[p] # "down"
 Alive(r) == rl[r] \in {"run", "paused"}
 Fenced(r) == eg[r] = gen \/ ~FenceWrites
 GwUp(r) == IF gw[r] = None THEN FALSE ELSE proc[gw[r]] # "down"
-\* The runner r drives the run on behalf of its gateway, under the current generation.
 Driving(r) == eg[r] = gen /\ gw[r] = owner /\ owner # None /\ bind = "running"
 InFlightTool(r) == ex[r] \in {"tool", "wire", "lost", "tool_done"} /\ es[r] \in Tools
 
@@ -169,7 +99,6 @@ Interrupted ==
   /\ owner' = None /\ live' = FALSE
 
 -----------------------------------------------------------------------------
-(* Resume: adopt a live runner, respawn from the checkpoint, or give up. *)
 
 Resumable ==
   \/ bind = "suspended"
@@ -177,12 +106,9 @@ Resumable ==
 
 Eligible(q) == proc[q] = "up" /\ \A r \in Procs : gw[r] # q
 
-\* Budget bookkeeping of a resume (not of the first start).
 Resumed ==
   /\ stuck' = stuck + 1 /\ noProg' = noProg + 1
 
-\* A "started" intent the adopted runner is not executing any more (its reply
-\* was lost, its write refused) is unfinished: unknown.
 Settled(r, l) ==
   [s \in Steps |-> IF l[s] = "started" /\ ~(ex[r] # "idle" /\ es[r] = s) THEN "unknown" ELSE l[s]]
 
@@ -192,8 +118,6 @@ Adopt(q, r) ==
   /\ gw' = [gw EXCEPT ![r] = q]
   /\ eg' = [eg EXCEPT ![r] = gen + 1]
   /\ rl' = [rl EXCEPT ![r] = "run"]
-  \* The runner's retained frames are replayed: results it completed while
-  \* detached join the checkpoint.
   /\ IF rc[r] > cp
      THEN /\ cp' = rc[r] /\ noProg' = 0
           /\ stuck' = IF BudgetResetsOnProgress THEN 0 ELSE stuck + 1
@@ -206,17 +130,11 @@ Adopt(q, r) ==
           /\ UNCHANGED <<cp, outc>>
   /\ rc' = [rc EXCEPT ![r] = IF rc[r] > cp THEN rc[r] ELSE cp]
   /\ rlv' = [rlv EXCEPT ![r] = ledger']
-  \* A reply whose socket died while the runner was paused or orphaned is lost.
   /\ \/ UNCHANGED ex
      \/ ex[r] = "wire" /\ ex' = [ex EXCEPT ![r] = "lost"]
   /\ rdr' = [rdr EXCEPT ![q] = r] /\ gg' = [gg EXCEPT ![q] = gen + 1] /\ UNCHANGED sc
   /\ UNCHANGED <<proc, es, wvars, crashes, sigterms, staleWrite>>
 
-\* Level 2 (and the first start), in two parts: the durable claim, then the
-\* spawn command to apps-runner, which can land late (after a lease loss and
-\* another resume). A spawn reuses the chat's container name, so it replaces
-\* every old runner (KillBeforeRespawn); FenceLifecycle refuses a spawn that
-\* carries a superseded generation.
 RespawnClaim(q) ==
   LET first == bind = "queued" IN
   /\ Eligible(q) /\ sc[q] = 0
@@ -227,8 +145,6 @@ RespawnClaim(q) ==
   /\ IF first THEN UNCHANGED <<stuck, noProg>> ELSE Resumed
   /\ UNCHANGED <<dvars, proc, rdr, rvars, wvars, crashes, sigterms, staleWrite>>
 
-\* The issuer attaches only if it still waits for this spawn; otherwise the
-\* new runner starts orphaned.
 SpawnLand(q) ==
   LET waits == proc[q] # "down" /\ gg[q] = sc[q] IN
   /\ sc[q] > 0
@@ -242,9 +158,6 @@ SpawnLand(q) ==
           /\ ex' = [r \in Procs |-> IF r = q \/ (KillBeforeRespawn /\ Alive(r)) THEN "idle" ELSE ex[r]]
           /\ eg' = [r \in Procs |-> IF r = q THEN sc[q]
                                    ELSE IF KillBeforeRespawn /\ Alive(r) THEN 0 ELSE eg[r]]
-          \* Only now, with every old runner gone, is a "started" intent known
-          \* to be unfinished (forced: the orphan can still start a step after
-          \* the claim).
           /\ IF ResumeFromScratch
              THEN /\ cp' = 0 /\ ledger' = [s \in Steps |-> "none"]
                   /\ rc' = [rc EXCEPT ![q] = 0] /\ rlv' = [rlv EXCEPT ![q] = ledger']
@@ -256,7 +169,6 @@ SpawnLand(q) ==
           /\ UNCHANGED es
   /\ UNCHANGED <<bvars, outc, proc, gg, wvars, cvars>>
 
-\* apps-runner confirms an old runner of a resumable run is gone.
 Kill(q, r) ==
   /\ proc[q] = "up" /\ Resumable /\ Alive(r)
   /\ rl' = [rl EXCEPT ![r] = "dead"] /\ gw' = [gw EXCEPT ![r] = None]
@@ -264,26 +176,19 @@ Kill(q, r) ==
   /\ rdr' = [p \in Procs |-> IF rdr[p] = r THEN None ELSE rdr[p]] /\ UNCHANGED sc
   /\ UNCHANGED <<bvars, dvars, proc, gg, es, rc, rlv, wvars, cvars>>
 
-\* The fallback. Every runner is confirmed gone first: a failed run whose
-\* sandbox still runs would go on acting (forced by __level1_only before
-\* this precondition existed).
 GiveUp(q) ==
   /\ proc[q] = "up" /\ Resumable /\ \A r \in Procs : ~Alive(r)
   /\ stuck >= MaxResumes \/ ~RuntimeResumes
   /\ Interrupted
   /\ UNCHANGED <<cp, ledger, proc, gvars, rvars, wvars, cvars>>
 
-\* Today: an expired binding is resolved, never resumed.
 Reap ==
   /\ ~ResumeFromCrash /\ bind = "running" /\ ~live
   /\ Interrupted
   /\ UNCHANGED <<cp, ledger, proc, gvars, rvars, wvars, cvars>>
 
 -----------------------------------------------------------------------------
-(* The runner *)
 
-\* A runner holding an old generation does not know it: it follows its own
-\* transcript. Only the current runner reads the repaired checkpoint.
 Allows(s, v) ==
   \/ s \notin Tools
   \/ v \in {"none", "absent"}
@@ -291,13 +196,8 @@ Allows(s, v) ==
 
 CanStart(r, s) == IF eg[r] = gen THEN Allows(s, ledger[s]) ELSE Allows(s, rlv[r][s])
 
-
-
-\* The drain gate: closed once the attached gateway is draining.
 GateOpen(r) == IF gw[r] = None THEN TRUE ELSE proc[gw[r]] # "draining"
 
-\* r believes it holds the run (eg[r] > 0). A sandbox tool's intent goes to
-\* the runner's own transcript: no fence can refuse it.
 StartStep(r) ==
   LET s == rc[r] + 1
       fenced == s \notin SandboxTools
@@ -323,7 +223,6 @@ ToolSend(r) ==
   /\ inflight' = [inflight EXCEPT ![es[r]] = @ + 1]
   /\ UNCHANGED <<bvars, dvars, proc, gvars, rl, gw, es, eg, rc, rlv, dup, landed, ext, cvars>>
 
-\* The outside world applies a request, whether or not its sender still runs.
 ToolLand(s) ==
   /\ inflight[s] > 0
   /\ inflight' = [inflight EXCEPT ![s] = @ - 1]
@@ -331,7 +230,6 @@ ToolLand(s) ==
   /\ landed' = [landed EXCEPT ![s] = TRUE]
   /\ UNCHANGED <<bvars, dvars, proc, gvars, rvars, dup, cvars>>
 
-\* A fresh call issued by the LLM: a new tool_use, a new key, a new effect.
 DupLand(s) ==
   /\ dup[s] > 0
   /\ dup' = [dup EXCEPT ![s] = @ - 1]
@@ -343,7 +241,6 @@ ToolReply(r) ==
   /\ ex' = [ex EXCEPT ![r] = "tool_done"]
   /\ UNCHANGED <<bvars, dvars, proc, gvars, rl, gw, es, eg, rc, rlv, wvars, cvars>>
 
-\* The tool wrapper got a transport error after the request left.
 LostReply(r) ==
   LET s == es[r] IN
   /\ rl[r] = "run" /\ ex[r] = "lost" /\ AnyUp
@@ -356,11 +253,6 @@ LostReply(r) ==
      ELSE eg' = [eg EXCEPT ![r] = 0] /\ UNCHANGED <<ledger, staleWrite>>
   /\ UNCHANGED <<bvars, cp, outc, proc, gvars, rl, gw, es, rc, wvars, stuck, noProg, crashes, sigterms>>
 
-\* The step's result reaches the checkpoint through a gateway reading the
-\* runner's output, fenced on the generation THAT gateway holds. A gateway
-\* that was superseded may still be attached (docker allows several
-\* attaches); a refused write detaches it. With no reader at all the runner
-\* completes the step locally and retains the frames; the SDK goes on.
 Readers(r) == {p \in Procs : rdr[p] = r /\ proc[p] # "down"}
 
 StepLocal(r) ==
@@ -386,7 +278,6 @@ StepWrite(r, p) ==
           /\ UNCHANGED <<cp, stuck, noProg, ledger, bind, outc, live, staleWrite, ex, rc, rlv>>
   /\ UNCHANGED <<gen, owner, proc, rl, gw, es, eg, wvars, crashes, sigterms>>
 
-\* Settling the unknown tool step that is next, before the gates open.
 Settling(r, s) ==
   /\ rl[r] = "run" /\ Driving(r) /\ GwUp(r) /\ ex[r] = "idle" /\ cp < N /\ rc[r] = cp
   /\ s = cp + 1 /\ s \in Tools /\ ledger[s] = "unknown"
@@ -424,7 +315,6 @@ RunnerCrash(r) ==
   /\ UNCHANGED <<bvars, dvars, proc, gg, es, rc, rlv, wvars, stuck, noProg, sigterms, staleWrite>>
 
 -----------------------------------------------------------------------------
-(* Gateway lifecycle and the restart drain *)
 
 SigTerm(p) ==
   /\ proc[p] = "up" /\ sigterms < MaxSigterms
@@ -432,8 +322,6 @@ SigTerm(p) ==
   /\ sigterms' = sigterms + 1
   /\ UNCHANGED <<bvars, dvars, gvars, rvars, wvars, stuck, noProg, crashes, staleWrite>>
 
-\* The drain's checkpoint write for the runner r attached to p, then exit.
-\* The runner is paused (a live checkpoint) and detached.
 Drain(p, r, marks) ==
   /\ IF Driving(r)
      THEN IF SuspendOnDrain
@@ -465,7 +353,6 @@ DrainDeadline(p) ==
        /\ Drain(p, r, InFlightTool(r))
   /\ UNCHANGED <<cp, ex, es, eg, rc, rlv, wvars, cvars>>
 
-\* The gateway dies; its runner keeps running, orphaned.
 Crash(p) ==
   /\ proc[p] # "down" /\ crashes < MaxCrashes
   /\ crashes' = crashes + 1
@@ -504,9 +391,6 @@ Next ==
 
 Spec == Init /\ [][Next]_vars
 
-\* Faults (SigTerm, Crash, RunnerCrash, Expire while alive) and the
-\* LLM's own choices are never forced. A draining process always exits
-\* through a drain action: the server never waits for the run.
 Fairness ==
   /\ \A q \in Procs :
        /\ WF_vars(RespawnClaim(q)) /\ WF_vars(SpawnLand(q)) /\ WF_vars(GiveUp(q)) /\ WF_vars(Restart(q))
@@ -523,23 +407,15 @@ Fairness ==
 FairSpec == Spec /\ Fairness
 
 -----------------------------------------------------------------------------
-(* Properties *)
 
-\* No operation takes effect twice: not through a resume, a stale runner, a
-\* lost reply, or the LLM asking again.
 AtMostOnceEffect == \A s \in Tools : ext[s] <= 1
 
-\* Every fenced durable write is made by the holder of the current generation.
 FencedWrites == ~staleWrite
 
-\* At most one runner exists for the run at any time.
 OneRunner == Cardinality({r \in Procs : Alive(r)}) <= 1
 
-\* A suspended run carries no ambiguous intent.
 NoAmbiguousSuspend == bind = "suspended" => \A s \in Steps : ledger[s] # "started"
 
-\* A restart fails a run only as the fallback: no way to continue exists, or
-\* the run was resumed MaxResumes times without completing a step.
 FailOnlyAsFallback ==
   bind = "failed" => (~RuntimeResumes \/ noProg >= MaxResumes)
 

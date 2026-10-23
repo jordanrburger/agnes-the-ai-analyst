@@ -417,11 +417,15 @@ Not modelled:
 1. **Phase 1:** the drain controller and entry point, the `suspended`
    state, docker level 1 (gates, the outstanding-operation set, frame
    replay, ticket rotation with the generation), the arbitration rule,
-   intent rows and deterministic keys for wallet and posting, the
-   unknown-call rules, and the fallback copy. It sits behind a new switch,
+   deterministic keys for wallet and posting, the unknown-call rules, and
+   the fallback copy. Server-side intent rows move to phase 2: in phase 1
+   a run continues only through its own live runner, whose wrapper knows
+   which of its calls are in flight, so the phase-1 fallback copy does not
+   list unknown calls by name. It sits behind a new switch,
    `agent_run_restart_survival`, default off. With the switch off, every
    path behaves as today.
-2. **Phase 2:** docker level 2 (D2).
+2. **Phase 2:** docker level 2 (D2), and the server-side intent rows of
+   section 5 that the level-2 respawn needs.
 3. **Phase 3:** kai-agent, once the engine offers park and reattach (D3).
 4. **Acceptance on dev:**
    - an upgrade during a run that pays: the run completes and the
