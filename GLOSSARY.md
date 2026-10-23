@@ -455,6 +455,10 @@ _Avoid_: Prompt artifact, bound document, system prompt (as the name of the Arti
 A person's private draft of a Markdown Artifact in the web editor: new, or taken from the Markdown source of an Artifact they can edit. Only its owner can read it; it is saved as they type with a revision count and becomes an Artifact version only when they publish it. Not an Artifact, a version or a comment's suggested text. While its owner holds one for an existing Artifact, only the owner sees the private status **Unpublished changes** on that Artifact.
 _Avoid_: Draft (an Artifact's status is `draft`), editor session, scratch copy
 
+**Page settings**:
+The heading font, body font and width of a Markdown Artifact, chosen with **Page** in the web editor and kept in the document's header (`agnes: font`, `agnes: width`). **Default** is Inter. A published version carries the fonts it uses, so it never changes. Not a design system, which stays provenance for a Markdown document.
+_Avoid_: Theme, style, layout
+
 ## Apps
 
 **App**:

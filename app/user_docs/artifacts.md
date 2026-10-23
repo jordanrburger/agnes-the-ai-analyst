@@ -155,6 +155,15 @@ goes away when you publish or discard the working copy.
   page width, so it scales down on a phone.
 - **Slides.** Switch **Document** to **Slides** to turn the document into a deck.
   Every divider becomes a *page break* and starts a new slide.
+- **Page.** **Page** sets how the document looks when it is read: the font of the
+  headings and of the body text (**Default**, **Serif** or **Sans**) and the width
+  of the page (**Normal**, **Wide** or **Full**). **Default** is Inter. The choice
+  is kept in the header of the document, so it travels with the text; change it
+  back the same way, it is not part of Undo. A published version keeps the fonts
+  it was published with, so it looks the same on every device and never changes
+  later. When the browser editor is on, every new Markdown version is shown in
+  Inter unless you choose another font here; versions published earlier are not
+  changed.
 - **Preview.** **Preview** shows the saved text exactly as a reader would see
   it. Nothing is published.
 - **Publish.** **Publish** makes a new version of the artifact, or, for a new
