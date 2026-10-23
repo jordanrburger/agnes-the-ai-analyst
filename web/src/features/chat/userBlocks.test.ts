@@ -15,6 +15,7 @@ describe('user message blocks', () => {
     expect(userBlocks(text)).toEqual({
       artifacts: ['Q3 report · v2'],
       run: null,
+      askContext: null,
       files: ['sales.csv'],
       quote: 'Q3 grew',
       question: 'Why?',

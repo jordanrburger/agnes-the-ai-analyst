@@ -66,6 +66,11 @@ export const chatErrorTone = (raw: string, kind: string): NoticeTone => {
   return 'error'
 }
 
+const NOT_RETRYABLE =
+  /human_input_timeout|turn_paused|delivery_failed|agent_access|companion_access|session_plugins_changed|session_tokens|daily_budget|budget|job_session_busy|^artifact|^selection_/i
+
+export const chatErrorRetryable = (kind: string) => !NOT_RETRYABLE.test(kind.trim())
+
 export const chatErrorDetail = (raw: string, kind: string) =>
   kind && raw ? `${kind}: ${raw}` : kind || raw
 
