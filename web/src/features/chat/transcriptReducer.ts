@@ -36,7 +36,15 @@ import { isFailedResult } from './toolText'
 export type TranscriptAction =
   | { type: 'reset' }
   | { type: 'history'; messages: readonly HistoryMessage[]; brand: string }
-  | { type: 'send'; clientMsgId: string; text: string; at: string }
+  | {
+      type: 'send'
+      clientMsgId: string
+      text: string
+      at: string
+      artifacts?: readonly string[]
+      quote?: string
+    }
+  | { type: 'localExchange'; clientMsgId: string; text: string; reply: string; at: string }
   | { type: 'resend'; clientMsgId: string }
   | { type: 'discard'; clientMsgId: string }
   | { type: 'undelivered'; clientMsgIds: readonly string[] }
@@ -910,6 +918,30 @@ export const transcriptReducer = (
             clientMsgId: action.clientMsgId,
             createdAt: action.at,
             status: 'sending',
+            ...(action.artifacts && action.artifacts.length > 0
+              ? { attachedArtifacts: action.artifacts }
+              : {}),
+            ...(action.quote ? { quote: action.quote } : {}),
+          }),
+        ],
+      }
+    case 'localExchange':
+      return {
+        ...state,
+        items: [
+          ...closeOpenAssistant(state.items),
+          messageItem({
+            id: `local-${action.clientMsgId}`,
+            role: 'user',
+            parts: [{ type: 'text', text: action.text }],
+            clientMsgId: action.clientMsgId,
+            createdAt: action.at,
+          }),
+          messageItem({
+            id: `local-reply-${action.clientMsgId}`,
+            role: 'assistant',
+            parts: [{ type: 'text', text: action.reply }],
+            createdAt: action.at,
           }),
         ],
       }
