@@ -44,13 +44,14 @@ export function briefVisit(stored: StoredVisit, now: Date = new Date()): BriefVi
   }
 }
 
-export function useBriefVisit(userId: string) {
+export function useBriefVisit(userId: string, settled = true) {
   const [visit] = useState(() => briefVisit(readVisit(userId)))
   const [dismissed, setDismissed] = useState(false)
   useEffect(() => {
+    if (!settled) return
     const now = new Date()
     writeVisit(userId, { day: dayKey(now), lastLooked: now.toISOString() })
-  }, [userId])
+  }, [userId, settled])
   return {
     open: visit.first && !dismissed,
     since: visit.since,

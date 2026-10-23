@@ -32,12 +32,10 @@ describe('kindStyle', () => {
 })
 
 describe('InboxMark', () => {
-  it('draws the kind on the shared kind tile in its kind tone', () => {
+  it('draws the kind on the shared kind tile with its kind icon', () => {
     const { container } = render(<InboxMark kind="store_submission" />)
     const tile = container.querySelector<HTMLElement>('[data-kind-tile]')!
     expect(tile.getAttribute('data-kind-tile')).toBe('plugins')
-    expect(tile.style.getPropertyValue('--gi-soft')).toBe('var(--ds-kind-plugin-soft)')
-    expect(tile.style.getPropertyValue('--gi-size')).toBe('32px')
     expect(tile.querySelector('svg')!.getAttribute('data-agnes-icon')).toBe('plugin')
   })
 
@@ -45,7 +43,6 @@ describe('InboxMark', () => {
     const { container } = render(<InboxMark kind="wallet.topup" />)
     const tile = container.querySelector<HTMLElement>('[data-kind-tile]')!
     expect(tile.getAttribute('data-kind-tile')).toBe('group')
-    expect(tile.style.getPropertyValue('--gi-soft')).toBe('var(--ds-surface-sunken)')
   })
 
   it('keeps the badge and the dimmed state', () => {

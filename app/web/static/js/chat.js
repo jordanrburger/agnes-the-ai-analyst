@@ -20909,11 +20909,11 @@ const ChatAttachments = (() => {
     } catch (_err) {
       data = null;
     }
+    if (data && data.upload_id) item.uploadId = data.upload_id;
+    if (data && data.workspace_path) item.path = data.workspace_path;
     if (data && data.table_name) {
       item.table = data.table_name;
       item.tableName = data.table_name;
-      if (data.upload_id) item.uploadId = data.upload_id;
-      if (data.workspace_path) item.path = data.workspace_path;
       if (data.hint && data.hint.includes(_TEXT_COLUMNS_MARK)) showToast(data.hint, "warn", { durationMs: 9000 });
     } else {
       item.tableWanted = false;

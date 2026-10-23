@@ -28,7 +28,12 @@ export function needsYouTotal(group: NeedsYouList, counts: BellCounts | undefine
   )
 }
 
-export function useNeedsYou(api: ApiClient, isAdmin: boolean, timing: NeedsYouTiming = {}) {
+export function useNeedsYou(
+  api: ApiClient,
+  isAdmin: boolean,
+  timing: NeedsYouTiming = {},
+  { agents: withAgents = true }: { agents?: boolean } = {},
+) {
   const inbox = useMemo(() => notificationsApi(api), [api])
   const home = useMemo(() => homeDashboardApi(api), [api])
   const notifications = useInfiniteQuery({
@@ -39,9 +44,17 @@ export function useNeedsYou(api: ApiClient, isAdmin: boolean, timing: NeedsYouTi
     ...timing,
   })
   const counts = useQuery({ queryKey: COUNTS_KEY, queryFn: inbox.unreadCount, ...timing })
-  const agents = useQuery({ queryKey: AGENTS_KEY, queryFn: home.agents })
-  const schedules = useQuery({ queryKey: SCHEDULES_KEY, queryFn: home.schedules })
-  const signals = useQuery({ queryKey: SIGNALS_KEY, queryFn: home.signals, enabled: isAdmin })
+  const agents = useQuery({ queryKey: AGENTS_KEY, queryFn: home.agents, enabled: withAgents })
+  const schedules = useQuery({
+    queryKey: SCHEDULES_KEY,
+    queryFn: home.schedules,
+    enabled: withAgents,
+  })
+  const signals = useQuery({
+    queryKey: SIGNALS_KEY,
+    queryFn: home.signals,
+    enabled: isAdmin && withAgents,
+  })
   const items = useMemo(
     () => notifications.data?.pages.flatMap((page) => page.items),
     [notifications.data],
@@ -62,13 +75,13 @@ export function useNeedsYou(api: ApiClient, isAdmin: boolean, timing: NeedsYouTi
   const bell = counts.data
   const fetchedAt = counts.dataUpdatedAt
   useEffect(() => {
-    if (!bell || !settled) return
+    if (!withAgents || !bell || !settled) return
     syncRailBadge({
       needs_you: total,
       needs_you_new: bell.needs_you_new,
       updates_unread: bell.updates_unread,
     })
-  }, [bell, settled, total, fetchedAt])
+  }, [withAgents, bell, settled, total, fetchedAt])
   return {
     notifications,
     counts,

@@ -333,15 +333,19 @@
      the same token pairs, so a synced group is the same green here as it
      is on the group's own header. */
   .ax-orig {
-    flex: 0 0 auto; font-size: var(--fs-11, 11px); font-weight: var(--fw-600, 600);
+    flex: 0 0 auto; font-size: var(--fs-9-5, 9.5px); font-weight: var(--fw-700, 700);
+    text-transform: var(--tt-label, uppercase); letter-spacing: var(--ls-label, .4px);
     padding: 1px 6px; border-radius: var(--ds-radius-pill);
   }
-  .ax-orig--system { background: var(--ds-surface-dim); color: var(--ds-text-secondary); }
+  :root[data-look="next"] .ax-orig { font-size: 11px; font-weight: 600; text-transform: none; letter-spacing: normal; }
+  .ax-orig--system { background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-ink); }
+  :root[data-look="next"] .ax-orig--system { background: var(--ds-surface-dim); color: var(--ds-text-secondary); }
   .ax-orig--custom { background: var(--ds-kind-agent-soft); color: var(--ds-kind-agent); }
   .ax-orig--google_sync { background: var(--ds-accent-success-bg); color: var(--ds-accent-success-ink); }
   /* In the header the same pill sits beside a 17px title, so it earns a
      little more room than the 11px row can spare. */
-  .ax-gh__name .ax-orig { font-size: var(--fs-12, 12px); padding: 2px 8px; }
+  .ax-gh__name .ax-orig { font-size: var(--fs-10, 10px); padding: 2px 8px; }
+  :root[data-look="next"] .ax-gh__name .ax-orig { font-size: 12px; }
 
   .ax-glist__find { margin: 2px 4px 8px; max-width: none; }
 
@@ -2725,12 +2729,12 @@
       font-size: var(--fs-12, 12px);
     }
   }
-  .ax-tabs .ax-by { margin: 0; }
-  .ax-toolbar { margin-bottom: 16px; }
-  .ax-toolbar > .ax-tabs { margin: -8px 0 24px; }
-  .ax-toolbar > .ax-onebar { margin: 0; min-height: 36px; }
-  .ax-onebar .fbar__search { flex: 0 1 360px; max-width: 360px; margin: 0; }
-  .ax-onebar .fbar__search input {
+  :root[data-look="next"] .ax-tabs .ax-by { margin: 0; }
+  :root[data-look="next"] .ax-toolbar { margin-bottom: 16px; }
+  :root[data-look="next"] .ax-toolbar > .ax-tabs { margin: -8px 0 24px; }
+  :root[data-look="next"] .ax-toolbar > .ax-onebar { margin: 0; min-height: 36px; }
+  :root[data-look="next"] .ax-onebar .fbar__search { flex: 0 1 360px; max-width: 360px; margin: 0; }
+  :root[data-look="next"] .ax-onebar .fbar__search input {
     height: 36px;
     padding: 0 12px 0 49px;
     font-size: var(--fs-14, 14px);
@@ -2738,34 +2742,34 @@
     border: 1px solid var(--ds-border);
     border-radius: var(--ds-radius-lg, 10px);
   }
-  .ax-onebar .fbar__search svg { left: 17px; width: 16px; height: 16px; }
-  .ax-filter .fbar-filter__btn:disabled { opacity: .4; cursor: not-allowed; }
-  .ax-browse__state:not(:has(> :not([hidden]))) { display: none; }
-  .ax-by .tab-strip__item { flex-direction: row; align-items: center; gap: 0; }
-  .ax-by__for, .ax-by__n { display: none; }
-  .ax-gs.ax-gs--scope {
+  :root[data-look="next"] .ax-onebar .fbar__search svg { left: 17px; width: 16px; height: 16px; }
+  :root[data-look="next"] .ax-filter .fbar-filter__btn:disabled { opacity: .4; cursor: not-allowed; }
+  :root[data-look="next"] .ax-browse__state:not(:has(> :not([hidden]))) { display: none; }
+  :root[data-look="next"] .ax-by .tab-strip__item { flex-direction: row; align-items: center; gap: 0; }
+  :root[data-look="next"] .ax-by__for, :root[data-look="next"] .ax-by__n { display: none; }
+  :root[data-look="next"] .ax-gs.ax-gs--scope {
     margin: 0 0 12px;
     background: color-mix(in srgb, var(--ds-primary) 3%, var(--ds-surface));
     border: 0;
     border-radius: var(--ds-radius-card, 16px);
     overflow: visible;
   }
-  .ax-gs.ax-gs--scope > .ax-gs__hd,
-  .ax-gs.ax-gs--scope[open] > .ax-gs__hd {
+  :root[data-look="next"] .ax-gs.ax-gs--scope > .ax-gs__hd,
+  :root[data-look="next"] .ax-gs.ax-gs--scope[open] > .ax-gs__hd {
     border: 0;
     padding-left: 10px;
     border-radius: var(--ds-radius-card, 16px);
     background: none;
   }
-  .ax-gs.ax-gs--scope > .ax-gs__hd:hover,
-  .ax-gs.ax-gs--scope[open] > .ax-gs__hd:hover {
+  :root[data-look="next"] .ax-gs.ax-gs--scope > .ax-gs__hd:hover,
+  :root[data-look="next"] .ax-gs.ax-gs--scope[open] > .ax-gs__hd:hover {
     background: color-mix(in srgb, var(--ds-primary) 6%, var(--ds-surface));
   }
-  .ax-gs.ax-gs--scope[open] { background: none; }
-  .ax-gs.ax-gs--scope[open] > .ax-gs__hd {
+  :root[data-look="next"] .ax-gs.ax-gs--scope[open] { background: none; }
+  :root[data-look="next"] .ax-gs.ax-gs--scope[open] > .ax-gs__hd {
     background: color-mix(in srgb, var(--ds-primary) 3%, var(--ds-surface));
   }
-  .ax-glist__label {
+  :root[data-look="next"] .ax-glist__label {
     margin-top: 20px;
     padding: 0 12px 6px;
     background: none;
@@ -2777,27 +2781,27 @@
     line-height: 16px;
     text-transform: uppercase;
   }
-  .ax-glist__label .ax-glist__n {
+  :root[data-look="next"] .ax-glist__label .ax-glist__n {
     margin-left: 6px;
     color: var(--ds-text-muted);
     font-weight: var(--fw-400, 400);
     letter-spacing: 0;
   }
-  .ax-newrow,
-  .ax-newrow:hover,
-  .ax-add,
-  .ax-add:hover,
-  .ax-table > .ax-add:first-child,
-  .ax-table > .ax-add:first-child:hover {
+  :root[data-look="next"] .ax-newrow,
+  :root[data-look="next"] .ax-newrow:hover,
+  :root[data-look="next"] .ax-add,
+  :root[data-look="next"] .ax-add:hover,
+  :root[data-look="next"] .ax-table > .ax-add:first-child,
+  :root[data-look="next"] .ax-table > .ax-add:first-child:hover {
     margin: 0;
     padding: 11px 12px 11px 10px;
     background: none;
     border: 0;
     border-radius: var(--ds-radius-card, 16px);
   }
-  .ax-newrow:hover,
-  .ax-add:hover,
-  .ax-table > .ax-add:first-child:hover { background: var(--ds-surface-dim); }
+  :root[data-look="next"] .ax-newrow:hover,
+  :root[data-look="next"] .ax-add:hover,
+  :root[data-look="next"] .ax-table > .ax-add:first-child:hover { background: var(--ds-surface-dim); }
 </style>
 {% endblock %}
 
@@ -2844,6 +2848,7 @@
      uses: `.fbar` owns the row (flex, 10px gap), `.fbar__search` the field,
      `.fbar-filter` the button and its menu. Page-local rules here set only
      what is genuinely this page's — never the spacing or the parts. #}
+  {% if look_next() %}
   <div class="admin-tabs ax-tabs">
     <nav class="tab-strip ax-by" id="ax-by" role="tablist" aria-label="How to read these grants">
       <button type="button" role="tab" id="ax-tab-group" class="tab-strip__item is-active"
@@ -2864,6 +2869,7 @@
       </button>
     </nav>
   </div>
+  {% endif %}
   <div class="fbar ax-onebar" role="group" aria-label="Search and filter access">
       {# The shared search input. Present from the start rather than appearing
          past some group count: a control that materializes when a list grows
@@ -2907,6 +2913,43 @@
          below, so it IS a row of that list — see `newGroupRow` in
          renderGroups. #}
     </div>
+  {% if not look_next() %}
+  <nav class="tab-strip ax-by" id="ax-by" role="tablist" aria-label="How to read these grants">
+    {# Each tab says what its lens is FOR, on a second line inside the tab.
+       That sentence used to sit under the strip as a lede that swapped with
+       the lens — one line for By group, two for By resource, a third of its
+       own for By person — so the entire list below jumped every time the
+       reader compared two of them. Moving it into the tab fixes the jump by
+       construction (the strip is one fixed height, always showing all
+       three) and puts the description where the choice is made, which is
+       where it was needed: the old lede explained the tab you had ALREADY
+       clicked. #}
+    <button type="button" role="tab" id="ax-tab-group" class="tab-strip__item is-active"
+            data-by="group" aria-selected="true" aria-controls="ax-pane-edit">
+      <span class="ax-by__lbl">By group <span class="tab-strip__n ax-by__n" data-by-n="group"></span></span>
+      <span class="ax-by__for">what one group can reach</span>
+    </button>
+    <button type="button" role="tab" id="ax-tab-bundle" class="tab-strip__item"
+            data-by="resource" aria-selected="false" aria-controls="ax-pane-edit" tabindex="-1">
+      <span class="ax-by__lbl">By resource <span class="tab-strip__n ax-by__n" data-by-n="resource"></span></span>
+      <span class="ax-by__for">who can reach one thing</span>
+    </button>
+    {# A different KIND of tab. The two before it are one list pivoted two
+       ways; this one is a simulator — pick a person, see the pages as they
+       see them — and presenting it as a third sort order is how the page's
+       most distinctive capability got read as a filter (audit I3). The
+       decision was to keep it in the strip, not to move it out: demoting it
+       would trade the feature's discoverability for a tidier model of the
+       page. So it stays a tab and the strip says what makes it one of a
+       different kind. #}
+    <button type="button" role="tab" id="ax-tab-person" class="tab-strip__item ax-by__tool"
+            data-by="person" aria-selected="false" aria-controls="ax-pane-sim" tabindex="-1"
+            title="Pick a person and see the product as they see it">
+      <span class="ax-by__lbl">By person <span class="tab-strip__n ax-by__n" data-by-n="person"></span></span>
+      <span class="ax-by__for">what one person ends up with</span>
+    </button>
+  </nav>
+  {% endif %}
 </div>
 
 {# ── The list: groups, or bundles ── #}

@@ -508,16 +508,39 @@ html[data-ui-layout="rail"] .rail-i:focus-visible {
 html[data-ui-layout="rail"] .rail-i-count {
     flex: 0 0 auto;
     min-width: 18px;
-    height: 18px;
-    padding: 0 5px;
+    padding: 1px 6px;
     border-radius: var(--ds-radius-pill);
-    background: var(--ds-accent-info-bg);
-    color: var(--ds-accent-info-ink);
+    background: var(--ds-surface-sunken);
+    color: var(--ds-text-muted);
     font-size: var(--fs-11, 11px);
     font-weight: var(--fw-600, 600);
     font-variant-numeric: tabular-nums;
-    line-height: 18px;
+    line-height: 1.5;
     text-align: center;
+}
+
+html[data-ui-layout="rail"] .rail-setup .rail-i-count,
+html[data-ui-layout="rail"] .rail-getstarted-btn .rail-i-count {
+    /* Slightly stronger ink than the neutral default: here the number is the
+       row's payload rather than a decoration on someone else's row. */
+    color: var(--ds-text);
+}
+
+/* On the active row the count has to stay legible against the accent tint. */
+html[data-ui-layout="rail"] .rail-i.on .rail-i-count {
+    background: var(--ds-surface);
+    color: var(--ds-primary-dark);
+}
+
+html[data-ui-layout="rail"][data-look="next"] .rail-i-count,
+html[data-ui-layout="rail"][data-look="next"] .rail-setup .rail-i-count,
+html[data-ui-layout="rail"][data-look="next"] .rail-getstarted-btn .rail-i-count,
+html[data-ui-layout="rail"][data-look="next"] .rail-i.on .rail-i-count {
+    height: 18px;
+    padding: 0 5px;
+    background: var(--ds-accent-info-bg);
+    color: var(--ds-accent-info-ink);
+    line-height: 18px;
 }
 
 /* A row that reports a STATE rather than offering a destination of the same
@@ -1093,9 +1116,16 @@ html[data-ui-layout="rail"] .rail-chatsec.is-collapsed .rail-chatsec-body {
 
 html[data-ui-layout="rail"] .rail-chatsec.is-collapsed .rail-chatsec-toggle[data-attention]::after {
     content: "";
+    width: 6px;
+    height: 6px;
+    margin-left: 2px;
+    border-radius: 50%;
+    background: var(--ds-accent-warn-icon);
+}
+
+html[data-ui-layout="rail"][data-look="next"] .rail-chatsec.is-collapsed .rail-chatsec-toggle[data-attention]::after {
     width: 8px;
     height: 8px;
-    margin-left: 2px;
     border-radius: var(--ds-radius-pill);
     background: var(--ds-primary);
 }
@@ -1257,9 +1287,14 @@ html[data-ui-layout="rail"] .rail.rail-icon-mode #nav-chats[data-attention]::aft
     right: 6px;
     width: 8px;
     height: 8px;
+    border-radius: 50%;
+    background: var(--ds-accent-warn-icon);
+    box-shadow: 0 0 0 2px var(--ds-surface);
+}
+
+html[data-ui-layout="rail"][data-look="next"] .rail.rail-icon-mode #nav-chats[data-attention]::after {
     border-radius: var(--ds-radius-pill);
     background: var(--ds-primary);
-    box-shadow: 0 0 0 2px var(--ds-surface);
 }
 
 /* Origin pill (Slack) — small, non-interactive. */
@@ -3126,13 +3161,19 @@ html[data-ui-layout="rail"] .rail-i-attn {
     height: 18px;
     padding: 0 5px;
     border-radius: var(--ds-radius-pill);
-    background: var(--ds-accent-info-bg);
-    color: var(--ds-accent-info-ink);
+    background: var(--ds-accent-danger-bg);
+    color: var(--ds-accent-danger-ink);
     font-size: var(--fs-11, 11px);
-    font-weight: var(--fw-600, 600);
+    font-weight: var(--fw-700, 700);
     line-height: 18px;
     text-align: center;
     font-variant-numeric: tabular-nums;
+}
+
+html[data-ui-layout="rail"][data-look="next"] .rail-i-attn {
+    background: var(--ds-accent-info-bg);
+    color: var(--ds-accent-info-ink);
+    font-weight: var(--fw-600, 600);
 }
 
 html[data-ui-layout="rail"] .rail-i-attn.is-quiet {
@@ -4066,10 +4107,16 @@ html[data-ui-layout="rail"] .rail-collapse-toggle-close {
         width: 8px;
         height: 8px;
         border-radius: var(--ds-radius-pill, 999px);
-        background: var(--ds-primary);
+        background: var(--ds-accent-danger-ink);
         box-shadow: 0 0 0 2px var(--ds-surface);
     }
     html[data-ui-layout="rail"] .rail-collapse-toggle.has-unread.is-quiet::after {
+        background: var(--ds-primary);
+    }
+    html[data-ui-layout="rail"][data-look="next"] .rail-collapse-toggle.has-unread::after {
+        background: var(--ds-primary);
+    }
+    html[data-ui-layout="rail"][data-look="next"] .rail-collapse-toggle.has-unread.is-quiet::after {
         background: var(--ds-text-muted);
     }
     html[data-ui-layout="rail"] .rail-collapse-toggle.has-unread[aria-expanded="true"]::after {

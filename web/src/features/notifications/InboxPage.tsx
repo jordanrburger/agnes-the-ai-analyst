@@ -209,10 +209,12 @@ export function InboxPage({
   const rows = useRef<Map<string, HTMLElement>>(new Map())
   const openId = search.item
 
-  const needs = useNeedsYou(api, isAdmin, {
-    refetchInterval: REFRESH_MS,
-    staleTime: inboxTiming.staleMs,
-  })
+  const needs = useNeedsYou(
+    api,
+    isAdmin,
+    { refetchInterval: REFRESH_MS, staleTime: inboxTiming.staleMs },
+    { agents: inboxNext },
+  )
   const focusOrder = useRef<string[]>([])
   const focusNext = useCallback((id: string) => {
     const ids = focusOrder.current
@@ -238,7 +240,14 @@ export function InboxPage({
   const counts = needs.counts
   const firstTab = useRef<InboxTab | null>(null)
   if (firstTab.current === null)
-    firstTab.current = firstInboxTab(needs.total, updates.data, updates.isError)
+    firstTab.current = inboxNext
+      ? firstInboxTab(needs.total, updates.data, updates.isError)
+      : 'needs_you'
+  const bellNow = counts.data
+  const bellAt = counts.dataUpdatedAt
+  useEffect(() => {
+    if (!inboxNext && bellNow) syncRailBadge(bellNow)
+  }, [inboxNext, bellNow, bellAt])
   const decidingTab = !search.tab && firstTab.current === null
   const tab: InboxTab = search.tab ?? firstTab.current ?? 'needs_you'
   const refetchCounts = counts.refetch
@@ -471,7 +480,7 @@ export function InboxPage({
   )
 
   const leadItems =
-    tab === 'needs_you' && types.length === 0 && needs.group.state === 'ready'
+    inboxNext && tab === 'needs_you' && types.length === 0 && needs.group.state === 'ready'
       ? needs.group.items
       : []
   const schedules = needs.summary.schedules
@@ -742,7 +751,10 @@ export function InboxPage({
   })
 
   const setTab = (value: string) =>
-    onSearch({ tab: value === 'updates' ? 'updates' : 'needs_you' }, false)
+    onSearch(
+      value === 'updates' ? { tab: 'updates' } : inboxNext ? { tab: 'needs_you' } : {},
+      false,
+    )
   const selection: FacetSelection = { type: types }
   const setSelection = (next: FacetSelection) => onSearch(withTypes(search, next.type ?? []), true)
 
@@ -833,7 +845,10 @@ export function InboxPage({
     ...leadItems.map((item) => `lead:${item.id}`),
   ])
   const resolvedListed = [...resolve.leaving].filter((id) => listedIds.has(id)).length
-  const needsYouCount = Math.max(0, (needs.total ?? counts.data?.needs_you ?? 0) - resolvedListed)
+  const needsYouCount = Math.max(
+    0,
+    ((inboxNext ? needs.total : undefined) ?? counts.data?.needs_you ?? 0) - resolvedListed,
+  )
   const bell = counts.data
   useEffect(() => {
     if (!bell || resolvedListed === 0) return

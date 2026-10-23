@@ -276,14 +276,24 @@ describe('recentArtifacts', () => {
 
 describe('seesNoData', () => {
   const base = summary({})
+  const quiet = { needs: 0, updates: 0 }
   it('is true only when nothing at all is visible', () => {
-    expect(seesNoData({ summary: base, pins: [], tables: [{ source_type: 'internal' }] })).toBe(
-      true,
-    )
-    expect(seesNoData({ summary: base, pins: [], tables: [{ source_type: 'keboola' }] })).toBe(
+    expect(
+      seesNoData({ summary: base, pins: [], tables: [{ source_type: 'internal' }], ...quiet }),
+    ).toBe(true)
+    expect(
+      seesNoData({ summary: base, pins: [], tables: [{ source_type: 'keboola' }], ...quiet }),
+    ).toBe(false)
+    expect(seesNoData({ summary: base, pins: undefined, tables: [], ...quiet })).toBe(false)
+    expect(seesNoData({ summary: base, pins: [], tables: undefined, ...quiet })).toBe(false)
+  })
+  it('keeps Home when something still waits on the person', () => {
+    const tables = [{ source_type: 'internal' }]
+    expect(seesNoData({ summary: base, pins: [], tables, needs: 1, updates: 0 })).toBe(false)
+    expect(seesNoData({ summary: base, pins: [], tables, needs: 0, updates: 2 })).toBe(false)
+    expect(seesNoData({ summary: base, pins: [], tables, needs: undefined, updates: 0 })).toBe(
       false,
     )
-    expect(seesNoData({ summary: base, pins: undefined, tables: [] })).toBe(false)
   })
 })
 

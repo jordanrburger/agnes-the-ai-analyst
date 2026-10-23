@@ -2925,6 +2925,7 @@
       chips.hidden = true;
       return;
     }
+    if (wrap) wrap.hidden = false;
 
     const typeLabel = new Map((overview.resources || []).map((t) => [t.type_key, t.type_display]));
     const rank = new Map((overview.resources || []).map((t, i) => [t.type_key, i]));
@@ -4204,7 +4205,7 @@
         paintTabState();
         await repaint();
         const strip = el("ax-by");
-        if (strip && strip.getBoundingClientRect().top < 0) strip.scrollIntoView({ block: "start" });
+        if (strip && document.documentElement.dataset.look === "next" && strip.getBoundingClientRect().top < 0) strip.scrollIntoView({ block: "start" });
       }
       return;
     }

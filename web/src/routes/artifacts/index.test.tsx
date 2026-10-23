@@ -107,6 +107,7 @@ function mount(
 ) {
   handlers.set('GET /api/artifacts', listHandler())
   handlers.set('GET /api/artifacts/facets', () => json(FACETS))
+  handlers.set('GET /api/data-apps', () => json([]))
   for (const [key, handler] of Object.entries(overrides)) handlers.set(key, handler)
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -531,6 +532,21 @@ describe('ArtifactsFiltersPage', () => {
     const menu = await screen.findByRole('menu', { name: 'Filter artifacts' })
     expect(within(menu).queryByRole('button', { name: /^Kind/ })).not.toBeInTheDocument()
     expect(within(menu).queryByRole('button', { name: /^Hosting/ })).not.toBeInTheDocument()
+  })
+
+  it('says the list could not be loaded when the apps behind it fail, and retries them', async () => {
+    let calls = 0
+    mount({
+      'GET /api/data-apps': () => {
+        calls += 1
+        return calls === 1
+          ? json({ detail: 'down' }, 503)
+          : json([{ id: 'planner', slug: 'planner', name: 'Shift planner', my_role: 'owner' }])
+      },
+    })
+    expect(await screen.findByText(/The artifact list could not be loaded\./)).toBeInTheDocument()
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByText('Shift planner')).toBeInTheDocument()
   })
 
   it('filters apps by hosting and by running state, and lets an app manager share from the row', async () => {

@@ -46,7 +46,8 @@ export function appStatus(app: DataAppDetail): PageHeaderStatus | undefined {
 export function appStatusLabel(app: DataAppDetail): string {
   const status = appStatus(app)
   if (status && 'label' in status) return status.label
-  return app.kind === 'linked' ? 'Linked' : 'Ready'
+  if (app.kind === 'linked') return 'Linked'
+  return !app.state || app.state === 'running' ? 'Ready' : appState(app).label
 }
 
 export function appFacts(app: DataAppDetail): PageHeaderFact[] {

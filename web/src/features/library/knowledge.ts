@@ -74,6 +74,8 @@ export const KNOWLEDGE_KEYS = {
 
 const EDGE_TYPES_SHOWN = 8
 const EDGES_PER_TYPE = 100
+const STANDALONE_TYPES_SHOWN = 4
+const STANDALONE_PER_TYPE = 25
 
 const IRREGULAR_PLURALS: Record<string, string> = { person: 'people', Person: 'People' }
 
@@ -128,6 +130,15 @@ export function knowledgeApi(api: ApiClient) {
       }),
     )) as { nodes?: GraphSubject[]; edges?: GraphEdge[] }
 
+  const standalone = async (type: string) =>
+    (
+      (await unwrap(
+        api.POST('/api/graph/search', {
+          body: { type, limit: STANDALONE_PER_TYPE, include_claims: 0 },
+        }),
+      )) as { subjects?: GraphSubject[] }
+    ).subjects ?? []
+
   return {
     overview: async (): Promise<KnowledgeOverview> => {
       const map = (await unwrap(api.GET('/api/graph/type-map'))) as {
@@ -148,6 +159,13 @@ export function knowledgeApi(api: ApiClient) {
           linkKeys.add(key)
           links.push({ source: edge.src, target: edge.dst, label: relationLabel(edge.type) })
         }
+      }
+      if (subjects.size === 0 && map.total > 0) {
+        const types = [...map.types]
+          .sort((a, b) => b.count - a.count)
+          .slice(0, STANDALONE_TYPES_SHOWN)
+        const found = await Promise.all(types.map((t) => standalone(t.type).catch(() => [])))
+        for (const subject of found.flat()) subjects.set(subject.id, subject)
       }
       const degree = new Map<string, number>()
       for (const link of links) {

@@ -660,13 +660,18 @@ export function seesNoData({
   summary,
   pins,
   tables,
+  needs,
+  updates,
 }: {
   summary: HomeSummary
   pins: HomePin[] | undefined
   tables: { source_type?: string | null }[] | undefined
+  needs: number | undefined
+  updates: number | undefined
 }): boolean {
   if (!pins || !tables || !summary.schedules || !summary.agents) return false
   if (pins.length > 0) return false
+  if (needs !== 0 || updates !== 0) return false
   if (agentResults(summary.schedules).length > 0) return false
   if (agentDayRows(summary).length > 0) return false
   return tables.every((t) => t.source_type === 'internal')

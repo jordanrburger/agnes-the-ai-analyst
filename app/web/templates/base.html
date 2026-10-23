@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="{{ instance_theme | default('blue') }}" data-ui-layout="rail" data-look-mode="{{ look_mode() }}"{% if look_next() %} data-look="next"{% endif %}>
+<html lang="en" data-theme="{{ instance_theme | default('blue') }}" data-ui-layout="rail" data-look-mode="{{ look_mode() }}"{% if look_next() %} data-look="next"{% if agents_inbox_next_enabled() %} data-agents-inbox-next{% endif %}{% endif %}>
 <head>
     {# HTML5 requires <meta charset> within the first 1024 bytes; any
        operator-injected snippet must come AFTER charset + viewport to

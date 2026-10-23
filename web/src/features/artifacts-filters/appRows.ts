@@ -98,10 +98,15 @@ export function appInPlace(place: Place, app: DataAppRow, me: string | null): bo
 
 export function appMatches(app: DataAppRow, q: string | undefined): boolean {
   if (!q) return true
-  const needle = q.toLowerCase()
-  return [app.name, app.slug, app.effective_description, app.owner_email].some((part) =>
-    (part ?? '').toLowerCase().includes(needle),
-  )
+  const haystack = [app.name, app.slug, app.effective_description, app.owner_email]
+    .map((part) => part ?? '')
+    .join(' ')
+    .toLowerCase()
+  return q
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean)
+    .every((term) => haystack.includes(term))
 }
 
 function titleHasEvery(row: ArtifactRowData, terms: readonly string[]): boolean {

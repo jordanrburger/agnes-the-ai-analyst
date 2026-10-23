@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import tempfile
 import uuid
 
@@ -63,7 +64,10 @@ def test_dashboard_is_the_home_page_when_switched_on(fresh_db, monkeypatch):
 
     assert resp.status_code == 200
     assert 'id="agnes-spa"' in resp.text
-    assert 'id="nav-home" href="/dashboard" aria-current="page"' in resp.text
+    home_link = re.search(r'<a\b[^>]*\bid="nav-home"[^>]*>', resp.text)
+    assert home_link is not None
+    assert 'href="/dashboard"' in home_link.group(0)
+    assert 'aria-current="page"' in home_link.group(0)
 
 
 def test_dashboard_still_requires_sign_in_when_switched_on(fresh_db, monkeypatch):

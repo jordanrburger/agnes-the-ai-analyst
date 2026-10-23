@@ -1733,7 +1733,7 @@ class AgentRunsPgRepository:
                         f"SELECT {_COLS} FROM agent_runs WHERE owner_user_id = :o "
                         "AND trigger_kind <> 'chat' "
                         "AND COALESCE(finished_at, started_at) >= :since "
-                        "ORDER BY started_at DESC, id DESC LIMIT :limit"
+                        "ORDER BY COALESCE(finished_at, started_at) DESC, id DESC LIMIT :limit"
                     ),
                     {"o": owner_user_id, "since": since, "limit": max(1, min(int(limit), MAX_LIMIT))},
                 )
