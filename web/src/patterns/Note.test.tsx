@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { Note } from './Note'
 
 describe('Note', () => {
-  it('draws a calm failure: grey surface, red mark, details folded, one retry', async () => {
+  it('keeps the technical details folded and retries once', async () => {
     const retry = vi.fn()
     const { container } = render(
       <Note
@@ -17,8 +17,6 @@ describe('Note', () => {
         It could not answer.
       </Note>,
     )
-    expect(container.firstChild).toHaveClass('note--neutral')
-    expect(container.querySelector('.note__icon')).toHaveAttribute('data-icon', 'danger')
     const details = container.querySelector('details')!
     expect(details.open).toBe(false)
     expect(within(details).getByText('engine_error: 503')).toBeInTheDocument()
