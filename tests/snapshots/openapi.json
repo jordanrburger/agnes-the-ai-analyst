@@ -197437,56 +197437,6 @@
         ]
       }
     },
-    "/chat": {
-      "get": {
-        "description": "Web chat UI \u2014 streams Claude Code sessions over WebSocket.\n\nGoes through ``_build_context`` so the page inherits the standard\nAgnes chrome from ``base_ds.html``: ``_app_rail.html`` (nav),\n``static_url(...)``-resolved CSS, ``config.INSTANCE_NAME``,\n``session.user.is_admin`` for the admin dropdown, footer copyright.\nWithout this, the head's four ``<link rel=\"stylesheet\" href=\"\">``\ntags render with empty href and the nav block short-circuits on\n``{% if session.user %}``.",
-        "operationId": "chat_page_chat_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Chat Page",
-        "tags": [
-          "web"
-        ]
-      }
-    },
     "/cli/auth/exchange": {
       "post": {
         "description": "Trade a single-use code for a real Personal Access Token.\n\nNo session required \u2014 the code itself is the bearer of authority, and it\nwas minted only after an authenticated browser confirmation. A browser\nlogin code is redeemable only together with the PKCE ``code_verifier``\nwhose S256 challenge it was minted for; a setup code is redeemable only\nwithout one.",
