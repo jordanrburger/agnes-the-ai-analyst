@@ -168,6 +168,12 @@ def test_provision_then_run_replaces_daily_window_and_upserts_snapshot(env):
     assert status["state"] == "ok" and status["tables"]["actions_daily"]["status"] == "ok"
     assert status["tables"]["llm_daily"]["status"] == "missing" and "tok-secret" not in json.dumps(status)
 
+    assert _provision(env, bucket="in.c-ops-other").status_code == 200
+    repointed = env.c.get(f"{ADMIN}/status", headers=env.admin).json()
+    assert repointed["state"] == "pending" and repointed["bucket"] == "in.c-ops-other"
+    assert repointed["last_success_at"] is None and repointed["last_attempt_at"] is None
+    assert repointed["tables"] == {} and repointed["consecutive_failures"] == 0
+
 
 @pytest.mark.parametrize(
     ("overrides", "headers", "expected"),

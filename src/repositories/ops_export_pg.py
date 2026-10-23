@@ -117,11 +117,13 @@ class OpsExportPgRepository:
                 {"id": _STATE_ID, "holder": holder},
             )
 
-    def reset_tables(self) -> None:
+    def reset_run_state(self) -> None:
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
-                    "UPDATE ops_export_state SET tables = '{}'::jsonb, updated_at = current_timestamp WHERE id = :id"
+                    "UPDATE ops_export_state SET tables = '{}'::jsonb, last_success_at = NULL, last_attempt_at = NULL, "
+                    "last_error_class = NULL, consecutive_failures = 0, paused = false, "
+                    "updated_at = current_timestamp WHERE id = :id"
                 ),
                 {"id": _STATE_ID},
             )

@@ -112,7 +112,7 @@ def provision(
         store_token(token)
         enabled_by_provision = _write_overlay_locked(values, enable_if_unset=True)
         if any(previous[key] != str(values[key]) for key in ("endpoint", "bucket", "instance_slug")):
-            repo.reset_tables()
+            repo.reset_run_state()
         repo.set_state(provisioned_at=now or datetime.now(UTC), provisioned_slug=instance_slug)
     job = jobs_repo().enqueue(JOB_KIND, {"force": True, "trigger": "provision"}, idempotency_key=ENQUEUE_KEY_PROVISION)
     return {"enabled_by_provision": enabled_by_provision, "job_id": str(job["id"]) if job else None}
