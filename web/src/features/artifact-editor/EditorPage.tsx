@@ -73,7 +73,7 @@ function Opened({
   useEffect(() => {
     if (!discardUnsaved) return
     api
-      .remove(copy.id)
+      .remove(copy.id, SEED_REVISION)
       .then(() => queryClient.invalidateQueries({ queryKey: KEYS.mine }))
       .catch(() => undefined)
   }, [api, copy.id, discardUnsaved, queryClient])

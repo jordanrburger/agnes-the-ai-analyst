@@ -21,7 +21,7 @@ export async function startWriting(client: ApiClient): Promise<void> {
   }
 }
 
-export function useMyWorkingCopies(client: ApiClient, enabled = true) {
+export function useMyWorkingCopies(client: ApiClient, enabled = true, fetchAll = false) {
   const api = useMemo(() => editorApi(client), [client])
   const list = useInfiniteQuery({
     queryKey: KEYS.mine,
@@ -32,9 +32,11 @@ export function useMyWorkingCopies(client: ApiClient, enabled = true) {
     enabled,
   })
   const { hasNextPage, isFetchingNextPage, fetchNextPage } = list
+  const { isFetchNextPageError } = list
   useEffect(() => {
-    if (hasNextPage && !isFetchingNextPage) void fetchNextPage()
-  }, [hasNextPage, isFetchingNextPage, fetchNextPage])
+    if (fetchAll && hasNextPage && !isFetchingNextPage && !isFetchNextPageError)
+      void fetchNextPage()
+  }, [fetchAll, hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage])
   return list
 }
 
@@ -151,7 +153,11 @@ export function WorkingCopiesSection({ client }: { client: ApiClient }) {
           disabled={list.isFetchingNextPage}
           onClick={() => void list.fetchNextPage()}
         >
-          {list.isFetchingNextPage ? 'Loading…' : 'Load more'}
+          {list.isFetchingNextPage
+            ? 'Loading…'
+            : list.isFetchNextPageError
+              ? 'Could not load the rest. Retry'
+              : 'Load more'}
         </Button>
       )}
       {!filtering && rows.length > VISIBLE && (

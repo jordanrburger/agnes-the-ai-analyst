@@ -987,7 +987,11 @@ export function ArtifactsFiltersPage({
       bulk.mutate({ action, targets: checkedRows, tag })
   }
 
-  const myCopies = useMyWorkingCopies(client, !isLibrary && instanceSettings?.web_editor === true)
+  const myCopies = useMyWorkingCopies(
+    client,
+    !isLibrary && instanceSettings?.web_editor === true,
+    true,
+  )
   const unpublished = useMemo(() => unpublishedArtifactIds(myCopies.data?.pages), [myCopies.data])
   const ctx: RowContext = {
     me,

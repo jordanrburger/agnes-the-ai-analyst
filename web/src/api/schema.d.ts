@@ -93830,7 +93830,10 @@ export interface operations {
     };
     delete_working_copy_api_artifacts_working_copies__working_copy_id__delete: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Delete only if the copy is still at this revision and was never published; otherwise 409 stale_revision and the copy is kept. */
+                expected_revision?: number | null;
+            };
             header?: {
                 authorization?: string | null;
             };
