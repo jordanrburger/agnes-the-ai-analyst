@@ -28,7 +28,11 @@ import {
   ViewBar,
 } from '../../patterns'
 import { appliedCount, applyFacets, type FacetSelection } from '../../patterns/facets'
-import { WorkingCopiesSection } from '../artifact-editor/WorkingCopiesSection'
+import {
+  unpublishedArtifactIds,
+  useMyWorkingCopies,
+  WorkingCopiesSection,
+} from '../artifact-editor/WorkingCopiesSection'
 import { listWords, plural } from './format'
 import { useElementHeight } from '../../patterns/useElementHeight'
 import { T } from './styles'
@@ -247,6 +251,7 @@ export interface ArtifactsFiltersPageProps {
 
 export interface ArtifactSettings {
   web_editor?: boolean
+  static_previews?: boolean
   public_links: boolean
   default_visibility: 'instance' | 'public'
   host: string | null
@@ -982,9 +987,16 @@ export function ArtifactsFiltersPage({
       bulk.mutate({ action, targets: checkedRows, tag })
   }
 
+  const myCopies = useMyWorkingCopies(
+    client,
+    !isLibrary && instanceSettings?.web_editor === true,
+    true,
+  )
+  const unpublished = useMemo(() => unpublishedArtifactIds(myCopies.data?.pages), [myCopies.data])
   const ctx: RowContext = {
     me,
     activeTags: selectedTags,
+    unpublished,
     show: (property) => shows(display, property, lookNext ? layout : 'list'),
     checked,
     onCheck: (row, on) =>
@@ -1239,7 +1251,11 @@ export function ArtifactsFiltersPage({
               layout !== 'grid' ? undefined : row.app ? (
                 <AppPreview row={row} />
               ) : (
-                <ArtifactPreview row={row} api={api} />
+                <ArtifactPreview
+                  row={row}
+                  api={api}
+                  staticOnly={instanceSettings?.static_previews === true}
+                />
               )
             }
           />

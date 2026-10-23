@@ -1596,6 +1596,7 @@ def _artifact_settings() -> dict[str, Any]:
     cfg = artifacts_config() or {}
     return {
         "web_editor": bool(switch_value("artifact_web_editor")),
+        "static_previews": bool(switch_value("artifact_static_previews")),
         "public_links": cfg.get("external_access") != "deny",
         "default_visibility": "public" if cfg.get("default_visibility") == "public" else "instance",
         "host": cfg.get("host") or None,

@@ -140113,6 +140113,25 @@
             }
           },
           {
+            "description": "Delete only if the copy is still at this revision and was never published; otherwise 409 stale_revision and the copy is kept.",
+            "in": "query",
+            "name": "expected_revision",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Delete only if the copy is still at this revision and was never published; otherwise 409 stale_revision and the copy is kept.",
+              "title": "Expected Revision"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,

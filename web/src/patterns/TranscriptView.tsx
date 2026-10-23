@@ -173,7 +173,7 @@ export function TranscriptView({
   return (
     <div className="transcript">
       <div className="transcript__controls">
-        <Switch size="small" checked={showTools} onCheckedChange={setShowTools}>
+        <Switch checked={showTools} onCheckedChange={setShowTools}>
           Show tool calls
         </Switch>
         <span className="transcript__control-links">

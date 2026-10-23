@@ -83,9 +83,14 @@ export function editorApi(api: ApiClient) {
           },
         }),
       ),
-    remove: async (id: string): Promise<void> => {
+    remove: async (id: string, expectedRevision?: number): Promise<void> => {
       await unwrap(
-        api.DELETE('/api/artifacts/working-copies/{working_copy_id}', workingCopyPath(id)),
+        api.DELETE('/api/artifacts/working-copies/{working_copy_id}', {
+          params: {
+            path: { working_copy_id: id },
+            query: expectedRevision === undefined ? {} : { expected_revision: expectedRevision },
+          } as never,
+        }),
       )
     },
     publish: (

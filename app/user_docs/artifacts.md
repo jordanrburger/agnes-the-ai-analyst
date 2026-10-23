@@ -136,15 +136,21 @@ What you type lives in a **working copy**: your private text, visible to nobody
 else. It is saved as you type and the header of the editor says where it stands: *Saving*,
 *Saved privately*, *Offline, kept on this device* or *Save failed*. Closing the
 tab loses nothing; the next time you open the working copy, {{ brand }} offers to restore what
-this browser still held. Your working copies are listed under **My working
-copies** at the top of [Artifacts](/artifacts), where you can open or discard
-them.
+this browser still held. Your working copies are listed under **Open in the editor, not
+published** at the top of [Artifacts](/artifacts), where you can open or
+discard them. Each says when it was last saved: *Unpublished changes* for an
+edit of a published artifact, *New page, never published* for a new document.
+An artifact you have unpublished changes in also shows the status
+**Unpublished changes** in the list, to you only; nobody else sees it, and it
+goes away when you publish or discard the working copy.
 
 - **Formatting.** Use the toolbar for headings, bold, italic, links, lists,
   checklists, tables, images, quotes, code and dividers. Select text to get the
   short formatting menu. **Insert** (+) adds a table, image, divider, code block,
   checklist or quote. An image is stored inside the document and shrunk if it is
-  large; pictures from other websites are not shown.
+  large; pictures from other websites are not shown. Click an image and drag the
+  round handle at its corner to resize it; the size is kept as a share of the
+  page width, so it scales down on a phone.
 - **Slides.** Switch **Document** to **Slides** to turn the document into a deck.
   Every divider becomes a *page break* and starts a new slide.
 - **Preview.** **Preview** shows the saved text exactly as a reader would see
@@ -743,7 +749,9 @@ count with a + means more may match further down.
 artifact is a card that opens with a small preview of how it looks now, or
 **List** (a table). The layout you pick applies on every tab and is remembered
 in this browser. A preview loads once its card comes on screen and is let go
-when it scrolls away, so a long grid stays quick. It is read
+when it scrolls away, so a long grid stays quick. When the
+`artifact_static_previews` switch is on, a card shows its cover image, or a
+placeholder when it has none, and loads no live preview. A preview is read
 only: live data and the reader menu load only when you open the artifact
 itself. Select a card or a row, anywhere outside its checkbox and buttons,
 to open the artifact in a new tab; its **…** menu has **Open settings** for its page.

@@ -22,7 +22,6 @@ function Demo() {
       <AskSearchField ready={state.ready} onKeyDownCapture={state.onKeyDownCapture}>
         <SearchInput
           type="search"
-          sizing="medium"
           aria-label="Ask or search"
           value={value}
           disableDebounce

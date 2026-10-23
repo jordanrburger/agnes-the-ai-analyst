@@ -373,7 +373,6 @@ export function ShareDialog({
                 <Combobox<ShareGroup>
                   key={pickerKey}
                   id="share-dialog-search"
-                  variant="primary"
                   prefix={<Search aria-hidden size={16} />}
                   placeholder="Search groups, or Everyone"
                   items={options}
@@ -623,7 +622,6 @@ function ShareRow({
         {r.level && (
           <Select
             aria-label={`Access for ${r.name}`}
-            sizing="small"
             items={LEVELS.map(([value, label]) => ({ value, label }))}
             value={r.level}
             onValueChange={(v) => v && onLevel(v)}

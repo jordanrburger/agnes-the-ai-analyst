@@ -3174,6 +3174,19 @@ switch is on, on every surface that builds Markdown (REST, MCP, CLI, chat
 publish, the editor's preview). The web editor moves `presentation` itself only
 when a publish changes the document between Document and Slides.
 
+### Image width in Markdown
+
+An image can carry a width as a percentage of the text column, written directly
+after it: `![alt](data:image/png;base64,...){width=50%}` (Pandoc attribute
+style). Only `width` with a whole percent from 10 to 100 is honoured; any other
+`{...}`, a `{width=...}` that does not follow an image, and every other
+attribute stay plain text. The builder (`src/artifacts/builder.py`, the
+`image_width` core rule) turns a valid one into `style="width:NN%"` on the
+`<img>` and nothing else, so the reader page, the editor preview and the
+published page render the same size. The web editor writes it when a person
+drags the corner handle of an image; the percentage keeps the proportions on a
+narrow screen.
+
 ## Working copies (web editor)
 
 Behind the `artifact_web_editor` switch (#5334), a person writes a Markdown

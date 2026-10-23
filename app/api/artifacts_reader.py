@@ -2354,7 +2354,7 @@ def working_copy_preview(request: Request, working_copy_id: str, c: str = "") ->
     if row is None:
         raise NotFound("no such preview")
     parent = main_origin()
-    built = build_from_markdown(row["markdown"], row["title"] or None, slides=True)
+    built = build_from_markdown(row["markdown"], row["title"] or None, slides=True, sized_images=True)
     page = built.html + "\n" + pages.present_script_tag(str(row["id"]), presentation="available")
     response = Response(content=page, media_type="text/html; charset=utf-8")
     apply_content_headers(response, asset_origin=asset_origin_for(request))

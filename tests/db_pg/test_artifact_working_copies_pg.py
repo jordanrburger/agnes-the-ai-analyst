@@ -639,6 +639,34 @@ def test_a_person_cannot_hold_more_working_copies_than_the_cap(env, monkeypatch)
     assert env["c"].post(BASE, json={"title": "theirs"}, headers=env["other"]).status_code == 201
 
 
+def test_a_published_and_untouched_copy_does_not_count_towards_the_cap(env, monkeypatch):
+    from app.instance_config import artifacts_limits
+
+    capped = {**artifacts_limits(), "max_working_copies_per_user": 1}
+    monkeypatch.setattr("app.instance_config.artifacts_limits", lambda: capped)
+    published = _new(env)
+    assert _publish(env, published).status_code == 200
+    assert env["c"].post(BASE, json={"title": "next"}, headers=env["owner"]).status_code == 201
+    refused = env["c"].post(BASE, json={"title": "again"}, headers=env["owner"])
+    assert refused.status_code == 409 and refused.json()["detail"]["error"] == "working_copy_limit"
+
+
+def test_a_conditional_delete_keeps_a_copy_that_changed_or_was_published(env):
+    c, owner = env["c"], env["owner"]
+    fresh = c.post(BASE, json={"title": "fresh"}, headers=owner).json()
+    saved = _save(env, fresh, markdown="# Edited").json()
+    stale = c.delete(f"{BASE}/{fresh['id']}", params={"expected_revision": fresh["revision"]}, headers=owner)
+    assert stale.status_code == 409 and stale.json()["detail"]["error"] == "stale_revision"
+    assert c.get(f"{BASE}/{fresh['id']}", headers=owner).status_code == 200
+    assert _publish(env, saved).status_code == 200
+    kept = c.delete(f"{BASE}/{fresh['id']}", params={"expected_revision": saved["revision"]}, headers=owner)
+    assert kept.status_code == 409
+    untouched = c.post(BASE, json={"title": "untouched"}, headers=owner).json()
+    gone = c.delete(f"{BASE}/{untouched['id']}", params={"expected_revision": untouched["revision"]}, headers=owner)
+    assert gone.status_code == 204
+    assert c.get(f"{BASE}/{untouched['id']}", headers=owner).status_code == 404
+
+
 def test_a_working_copy_has_its_own_size_cap_and_the_body_is_refused_before_it_is_parsed(env, monkeypatch):
     from app.instance_config import artifacts_limits
 

@@ -158,7 +158,6 @@ function DisplayMenuBody({
               <span style={{ width: '12rem' }}>
                 <Select
                   aria-labelledby="display-ordering"
-                  sizing="small"
                   items={toItems(ordering.items)}
                   value={ordering.value}
                   onValueChange={(next) => {
@@ -174,7 +173,6 @@ function DisplayMenuBody({
               <span style={{ width: '12rem' }}>
                 <Select
                   aria-labelledby="display-grouping"
-                  sizing="small"
                   items={toItems(grouping.items)}
                   value={grouping.value}
                   onValueChange={(next) => {

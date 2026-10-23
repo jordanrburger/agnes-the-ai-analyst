@@ -17,6 +17,8 @@ import { AiBeam } from './motion'
 import './Composer.css'
 
 const LINE = 20
+
+export const composerShellClass = 'composer-shell'
 const PAD = 20
 
 export interface ComposerMenuItem {
