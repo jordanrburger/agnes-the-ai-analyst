@@ -8,13 +8,6 @@ import {
   MetricTileSuggested,
 } from './MetricTile'
 
-const menu = [
-  { label: 'Open source', href: '#' },
-  { label: 'Ask why', onSelect: () => undefined },
-  { label: 'Move earlier', onSelect: () => undefined },
-  { label: 'Remove from Home', onSelect: () => undefined, danger: true },
-]
-
 const meta = {
   title: 'Patterns/MetricTile',
   component: MetricTile,
@@ -26,10 +19,11 @@ const meta = {
       change: { movement: 'up', tone: 'good', text: '12.4% vs last quarter' },
       note: 'Three enterprise renewals closed early.',
     },
-    source: { label: 'Revenue & pipeline', href: '#' },
+    href: '#',
+    source: 'Revenue & pipeline',
     updated: '2026-10-21T07:30:00Z',
-    menu,
     onAsk: () => undefined,
+    onRemove: () => undefined,
   },
 } satisfies Meta<typeof MetricTile>
 
@@ -57,7 +51,9 @@ export const Stale: Story = { args: { stale: true, updated: '2026-10-18T07:30:00
 export const LostAccess: Story = {
   args: {
     label: 'EBITDA margin',
+    href: undefined,
     source: undefined,
+    onRemove: undefined,
     state: {
       kind: 'unavailable',
       title: 'You can’t see this number anymore',
@@ -72,10 +68,14 @@ export const QueryFailed: Story = {
     label: 'Open invoices',
     state: {
       kind: 'unavailable',
-      title: 'This number couldn’t be loaded',
+      title: 'Couldn’t load',
       message: 'The query returned text where a number was expected',
       detail: 'Query error: Conversion Error: Could not convert string ’n/a’ to INT32',
-      action: <Button variant="secondary">Retry</Button>,
+      action: (
+        <Button variant="secondary" size="small">
+          Retry
+        </Button>
+      ),
     },
   },
 }

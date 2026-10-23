@@ -1,9 +1,16 @@
-import { Skeleton, Tooltip } from '@keboola/design'
-import { ArrowDownRight, ArrowRight, ArrowUpRight, Plus } from '@keboola/design/icons'
+import { Button, Skeleton, Tooltip, TooltipProvider } from '@keboola/design'
+import {
+  ArrowDownRight,
+  ArrowRight,
+  ArrowUpRight,
+  CircleAlert,
+  PinOff,
+  Plus,
+  Sparkles,
+} from '@keboola/design/icons'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { AppLink } from './AppLink'
 import { CtaTile } from './ConnectTile'
-import { OverflowMenu, type OverflowMenuItem } from './OverflowMenu'
 import { Timestamp } from './Timestamp'
 import './patterns.css'
 import './LandingPage.css'
@@ -50,11 +57,12 @@ export type MetricTileState =
 export interface MetricTileProps {
   label: string
   state: MetricTileState
-  source?: { label: string; href: string }
+  href?: string
+  source?: string
   updated?: string | null
   stale?: boolean
-  menu?: OverflowMenuItem[]
   onAsk?: () => void
+  onRemove?: () => void
   problem?: MetricProblem
 }
 
@@ -146,31 +154,18 @@ function Spark({ values }: { values: number[] }) {
   )
 }
 
-function Trend({
-  spark,
-  note,
-  problem,
-}: {
-  spark?: number[]
-  note?: ReactNode
-  problem?: MetricProblem
-}) {
-  return (
-    <div className="metric-tile__trend" data-problem={problem ? '' : undefined}>
-      {problem ? (
-        <p className="metric-tile__problem">
-          <span className="metric-tile__problem-text" title={problem.text}>
-            {problem.text}
-          </span>
-          {problem.action}
-        </p>
-      ) : spark && spark.length > 1 ? (
-        <Spark values={spark} />
-      ) : note ? (
-        <p className="metric-tile__why">{note}</p>
-      ) : null}
-    </div>
-  )
+function Trend({ spark, problem }: { spark?: number[]; problem?: MetricProblem }) {
+  if (problem)
+    return (
+      <p className="metric-tile__problem">
+        <span className="metric-tile__problem-text" title={problem.text}>
+          {problem.text}
+        </span>
+        {problem.action}
+      </p>
+    )
+  if (spark && spark.length > 1) return <Spark values={spark} />
+  return null
 }
 
 function Ready({
@@ -181,14 +176,14 @@ function Ready({
   problem?: MetricProblem
 }) {
   const shown = useCountUp(state.count, state.value)
-  const flat = state.change?.movement === 'flat'
   return (
     <>
-      <div className="metric-tile__top">
+      <div className="metric-tile__figure">
         <p className="metric-tile__value">{shown}</p>
+        {state.change && <Change change={state.change} />}
       </div>
-      <div className="metric-tile__chips">{state.change && <Change change={state.change} />}</div>
-      <Trend spark={flat ? undefined : state.spark} note={state.note} problem={problem} />
+      {state.note && <p className="metric-tile__why">{state.note}</p>}
+      <Trend spark={state.spark} problem={problem} />
     </>
   )
 }
@@ -196,34 +191,21 @@ function Ready({
 function Body({ state, problem }: { state: MetricTileState; problem?: MetricProblem }) {
   if (state.kind === 'loading')
     return (
-      <>
-        <div className="metric-tile__top" aria-busy="true">
-          <Skeleton className="metric-tile__skeleton-value" />
-        </div>
-        <div className="metric-tile__chips">
-          <Skeleton className="metric-tile__skeleton-chip" />
-        </div>
-        <div className="metric-tile__trend" />
-      </>
+      <div className="metric-tile__figure" aria-busy="true">
+        <Skeleton className="metric-tile__skeleton-value" />
+        <Skeleton className="metric-tile__skeleton-chip" />
+      </div>
     )
   if (state.kind === 'unavailable')
     return (
       <div className="metric-tile__unavailable">
         {state.last && <p className="metric-tile__value metric-tile__value--last">{state.last}</p>}
-        <p className="metric-tile__unavailable-title">{state.title}</p>
+        <p className="metric-tile__unavailable-title" title={state.detail}>
+          <CircleAlert size={14} aria-hidden />
+          {state.title}
+        </p>
         {state.message && <p className="metric-tile__unavailable-line">{state.message}</p>}
-        {(state.action || state.detail) && (
-          <div className="metric-tile__unavailable-actions">
-            {state.action}
-            {state.detail && (
-              <Tooltip tooltip={state.detail} triggerAsChild>
-                <button type="button" className="landing-card__link metric-tile__details">
-                  Details
-                </button>
-              </Tooltip>
-            )}
-          </div>
-        )}
+        {state.action && <div className="metric-tile__unavailable-actions">{state.action}</div>}
       </div>
     )
   return <Ready state={state} problem={problem} />
@@ -239,11 +221,13 @@ function Change({ change }: { change: MetricChange }) {
       title={change.text}
     >
       <MovementIcon movement={change.movement} />
-      <span className="metric-tile__change-text">{change.text}</span>
-      {short && (
-        <span className="metric-tile__change-short" aria-hidden="true">
-          {short}
-        </span>
+      {short ? (
+        <>
+          <span aria-hidden="true">{short}</span>
+          <span className="tw:sr-only">{change.text}</span>
+        </>
+      ) : (
+        <span className="metric-tile__change-text">{change.text}</span>
       )}
     </p>
   )
@@ -263,41 +247,76 @@ function Freshness({ updated, stale }: { updated?: string | null; stale?: boolea
 export function MetricTile({
   label,
   state,
+  href,
   source,
   updated,
   stale,
-  menu,
   onAsk,
+  onRemove,
   problem,
 }: MetricTileProps) {
   const ask = onAsk && state.kind === 'ready'
+  const fresh = updated || stale
   return (
-    <article className="metric-tile" data-state={state.kind} data-stale={stale ? '' : undefined}>
-      <h3 className="metric-tile__label">{label}</h3>
+    <article
+      className="metric-tile"
+      data-state={state.kind}
+      data-stale={stale ? '' : undefined}
+      data-link={href ? '' : undefined}
+    >
+      <h3 className="metric-tile__label">
+        {href ? (
+          <AppLink href={href} className="metric-tile__link">
+            {label}
+          </AppLink>
+        ) : (
+          label
+        )}
+      </h3>
       <Body state={state} problem={problem} />
-      {(source || updated || stale || ask) && (
+      {(source || fresh) && (
         <p className="metric-tile__foot">
           {source && (
-            <AppLink href={source.href} className="metric-tile__source" title={source.label}>
-              {source.label}
-            </AppLink>
+            <span className="metric-tile__source" title={source}>
+              {source}
+            </span>
           )}
-          {ask && (
-            <button
-              type="button"
-              className="metric-tile__ask"
-              onClick={onAsk}
-              aria-label={`Ask why ${label} changed`}
-            >
-              Why?
-            </button>
+          {source && fresh && (
+            <span className="metric-tile__dot" aria-hidden="true">
+              ·
+            </span>
           )}
           <Freshness updated={updated} stale={stale} />
         </p>
       )}
-      {menu && menu.length > 0 && (
-        <div className="metric-tile__menu">
-          <OverflowMenu label={`${label} actions`} items={menu} variant="invisible" />
+      {(ask || onRemove) && (
+        <div className="metric-tile__actions">
+          {ask && (
+            <Button
+              variant="invisible"
+              size="small"
+              className="metric-tile__ask"
+              onClick={onAsk}
+              aria-label={`Ask why ${label} changed`}
+            >
+              <Sparkles size={14} aria-hidden />
+              Why?
+            </Button>
+          )}
+          {onRemove && (
+            <TooltipProvider>
+              <Tooltip tooltip="Remove from Home" placement="top" triggerAsChild>
+                <Button
+                  variant="invisible"
+                  size="icon-sm"
+                  aria-label={`Remove ${label} from Home`}
+                  onClick={onRemove}
+                >
+                  <PinOff size={14} aria-hidden />
+                </Button>
+              </Tooltip>
+            </TooltipProvider>
+          )}
         </div>
       )}
     </article>

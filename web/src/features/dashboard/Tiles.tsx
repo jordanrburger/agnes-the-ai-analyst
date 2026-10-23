@@ -1,5 +1,5 @@
 import { Button, ButtonInline, Skeleton } from '@keboola/design'
-import { ChartLine, Check, Plus, Sparkles } from '@keboola/design/icons'
+import { ChartLine, Check, Plus, RotateCw, Sparkles } from '@keboola/design/icons'
 import {
   useMutation,
   useQueries,
@@ -10,14 +10,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ApiError } from '../../api/errors'
 import { apiErrorCode, humanError } from '../../api/errorMessages'
-import {
-  AppLink,
-  DialogShell,
-  ListRow,
-  StateView,
-  matchesAllTerms,
-  type OverflowMenuItem,
-} from '../../patterns'
+import { AppLink, DialogShell, ListRow, StateView, matchesAllTerms } from '../../patterns'
 import { LandingArrange } from '../../patterns/LandingArrange'
 import { LandingSection } from '../../patterns/LandingPage'
 import {
@@ -110,20 +103,19 @@ function ReviewLink({ href, isAdmin }: { href: string; isAdmin: boolean }) {
   )
 }
 
-function TileActions({ source, onRetry }: { source: string; onRetry?: () => void }) {
+function RetryButton({ onRetry }: { onRetry: () => void }) {
   return (
-    <>
-      {onRetry && (
-        <Button variant="secondary" size="small" onClick={onRetry}>
-          Retry
-        </Button>
-      )}
-      <AppLink href={source} className="landing-card__link">
-        Open artifact
-      </AppLink>
-    </>
+    <Button variant="secondary" size="small" onClick={onRetry}>
+      <RotateCw size={14} aria-hidden />
+      Retry
+    </Button>
   )
 }
+
+const FAILED_TITLE = 'Couldn’t load'
+
+const shortTitle = (title: string) =>
+  title === tileBlocked(undefined).title ? FAILED_TITLE : title
 
 function PinnedTile({
   pin,
@@ -137,27 +129,20 @@ function PinnedTile({
   onRemove: (pin: HomePin) => void
 }) {
   const label = tileLabel(pin.query_name, pin.query_description)
-  const source = `/artifacts/${encodeURIComponent(pin.artifact_id)}`
+  const href = `/artifacts/${encodeURIComponent(pin.artifact_id)}`
   const retry = () => void data.refetch()
-  const menu: OverflowMenuItem[] = [
-    ...(pin.available ? [{ label: 'Open', href: source }] : []),
-    ...(pin.available
-      ? [{ label: 'Ask why', onSelect: () => askInChat(whyQuestion(label, pin)) }]
-      : []),
-    { label: 'Remove from Home', onSelect: () => onRemove(pin), danger: true, separator: true },
-  ]
+  const remove = () => onRemove(pin)
   if (!pin.available) {
     const why = UNAVAILABLE[pin.unavailable_reason ?? ''] ?? UNAVAILABLE.removed!
     return (
       <MetricTile
         label={label}
-        menu={menu}
         state={{
           kind: 'unavailable',
           title: why.title,
           message: why.message,
           action: (
-            <Button variant="secondary" size="small" onClick={() => onRemove(pin)}>
+            <Button variant="secondary" size="small" onClick={remove}>
               Remove
             </Button>
           ),
@@ -165,9 +150,10 @@ function PinnedTile({
       />
     )
   }
-  if (data.isPending) return <MetricTile label={label} menu={menu} state={{ kind: 'loading' }} />
+  if (data.isPending)
+    return <MetricTile label={label} href={href} onRemove={remove} state={{ kind: 'loading' }} />
   const value = data.data
-  const artifact = { label: value?.title ?? pin.artifact_title ?? 'Artifact', href: source }
+  const source = value?.title ?? pin.artifact_title ?? 'Artifact'
   if (!value) {
     const code = apiErrorCode(data.error)
     const blocked = tileBlocked(code)
@@ -176,17 +162,16 @@ function PinnedTile({
       return (
         <MetricTile
           label={label}
-          menu={menu}
-          source={artifact}
+          href={href}
+          source={source}
+          onRemove={remove}
           state={{
             kind: 'unavailable',
             title: blocked.title,
             message: blocked.message,
             action: waitsForApproval(code) ? (
-              <ReviewLink href={source} isAdmin={isAdmin} />
-            ) : (
-              <TileActions source={source} />
-            ),
+              <ReviewLink href={href} isAdmin={isAdmin} />
+            ) : undefined,
           }}
         />
       )
@@ -194,14 +179,15 @@ function PinnedTile({
     return (
       <MetricTile
         label={label}
-        menu={menu}
-        source={artifact}
+        href={href}
+        source={source}
+        onRemove={remove}
         state={{
           kind: 'unavailable',
-          title: blocked.title,
+          title: FAILED_TITLE,
           message: reason.message,
           detail: reason.detail,
-          action: <TileActions source={source} onRetry={retry} />,
+          action: <RetryButton onRetry={retry} />,
         }}
       />
     )
@@ -211,10 +197,15 @@ function PinnedTile({
     return (
       <MetricTile
         label={label}
-        menu={menu}
-        source={artifact}
+        href={href}
+        source={source}
+        onRemove={remove}
         updated={value.refreshed_at}
-        state={{ ...view.state, action: <TileActions source={source} onRetry={retry} /> }}
+        state={{
+          ...view.state,
+          title: shortTitle(view.state.title),
+          action: <RetryButton onRetry={retry} />,
+        }}
       />
     )
   const moved =
@@ -223,12 +214,13 @@ function PinnedTile({
   return (
     <MetricTile
       label={label}
-      menu={menu}
+      href={href}
+      source={source}
+      onRemove={remove}
       onAsk={moved ? () => askInChat(whyQuestion(label, pin)) : undefined}
       state={view.state}
       stale={view.stale || data.isError}
       updated={value.refreshed_at}
-      source={artifact}
       problem={
         data.isError
           ? {
