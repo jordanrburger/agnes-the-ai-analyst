@@ -221,12 +221,7 @@
     {% set _setup_chain = admin_setup_rail() if session.user.is_admin and 'member' not in dev_preview_on else None %}
 {# "This admin still has instance setup to finish" — the one condition that
    decides which occupant the bottom slot holds, and therefore also which of
-   the analyst checklist's satellites are live. Named once because three
-   places have to agree: the slot itself, the `?` menu's "Start over
-   onboarding" (which would otherwise reset journey state and reveal
-   nothing), and the module mount (which would fetch /api/chat/journey to
-   paint a ring that was never rendered). Three copies of an expression is
-   how two of them drift. #}
+   the analyst checklist's satellites are live. #}
 {% set _setup_pending = _setup_chain and _setup_chain.remaining %}
 {% set _setup_card = _setup_pending and _path != '/admin' %}
 
@@ -712,9 +707,7 @@
        If the admin side ever wants a setup journey of its own it belongs in
        /admin's own "Needs you" dashboard (admin_signals.py), where the work is.
 
-       Unlike the conversation region above, nothing is lost by its absence: the
-       checklist is also reachable from the account menu's "Start over
-       onboarding" and from the chat dashboard's "Set up {brand}" door. #}
+       Unlike the conversation region above, nothing is lost by its absence. #}
     {# TWO journeys share this one slot, and which one belongs here is decided
        by whose steps can currently succeed.
 
@@ -890,8 +883,7 @@
        hasn't started, and "Continue" is the accurate word for everyone
        else. At 5/5 the row retires itself (rail.css hides `.is-complete`) —
        reached either by finishing the steps or by "Skip onboarding", which
-       lands all five; the profile menu's "Start over onboarding" is the way
-       back to 0/5.
+       lands all five.
 
        Same ids as the row it replaces (`railGetStarted`,
        `rail-getstarted-toggle`, `-panel`, `-count`): they are the seam
@@ -915,9 +907,7 @@
        round to hiding the card (`.is-complete`), and a caller mid-way saw the
        row grow 6px when the empty count line filled in.
 
-       The script still owns every later change — a step landing, "Start over
-       onboarding" — through the same `updateGetStartedIndicator`; on load it
-       now writes the values that are already there. None (a failed read)
+       On load the script now writes the values that are already there. None (a failed read)
        renders the blank card for it to resolve, the honest direction.
        tests/test_rail_onboarding_first_paint.py pins all of this, and that
        the step list here and in the script are one list. #}
@@ -1327,12 +1317,7 @@
    card gone there is no #chat-journey to fill, so loading the module would
    fetch /api/chat/journey to paint nothing. `mountJourneyPanel` refuses on its
    own too (the flag is stamped in _app_scripts.html) — this just saves the
-   fetch.
-
-   Same gate as the Help menu's "Start over onboarding", which this module
-   wires: while setup holds the slot that entry is "Show setup steps" instead
-   (wired by rail_setupchain.js), there is no card to mount into, and loading
-   this would only spend a /api/chat/journey read to paint nothing. #}
+   fetch. #}
 {% if can_chat and not _admin_page and onboarding_enabled() and not _setup_pending %}
 <script type="module">
   if (!document.body.classList.contains("chat-page-body")) {

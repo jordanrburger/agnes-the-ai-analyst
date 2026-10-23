@@ -20,6 +20,7 @@ from src.artifacts.builder import (
     build_from_html,
     build_from_markdown,
 )
+from src.artifacts.slides import author_slide_count
 
 # --------------------------------------------------------------------------
 # build_from_html
@@ -515,3 +516,51 @@ class TestMarkdownH1MatchesTheOldRegex:
             with_title += expected is not None
             assert _title_from_markdown(md) == expected, repr(md)
         assert with_title > 300, "the generator stopped producing titles; the comparison proves little"
+
+
+SLIDES_FRONT_MATTER = "---\ntitle: Deck\nagnes:\n  mode: slides\n---\n"
+
+
+def _pages(html: str) -> int:
+    return author_slide_count(html) or 0
+
+
+def test_slides_front_matter_wraps_each_part_between_top_level_breaks():
+    md = SLIDES_FRONT_MATTER + "# One\n\nfirst\n\n---\n\n# Two\n\nsecond\n\n***\n\nthird\n"
+    html = build_from_markdown(md, slides=True).html
+    assert author_slide_count(html) == 3
+    assert "title: Deck" not in html
+
+
+def test_slides_ignore_breaks_inside_fences_raw_html_lists_and_quotes():
+    md = (
+        SLIDES_FRONT_MATTER
+        + "intro\n\n```\n---\n```\n\n<div>\n---\n</div>\n\n- item\n\n  ---\n\n> quote\n>\n> ---\n\n---\n\nlast\n"
+    )
+    html = build_from_markdown(md, slides=True).html
+    assert author_slide_count(html) == 2
+    assert "<pre><code>---" in html
+
+
+def test_slides_need_the_opt_in_key_and_the_flag():
+    plain = "# A\n\n---\n\n# B\n"
+    assert _pages(build_from_markdown(plain, slides=True).html) == 0
+    assert _pages(build_from_markdown(SLIDES_FRONT_MATTER + plain).html) == 0
+    other = "---\nagnes:\n  mode: document\nmode: slides\n---\n# A\n\n---\n\n# B\n"
+    assert _pages(build_from_markdown(other, slides=True).html) == 0
+
+
+def test_a_one_page_deck_is_not_counted_as_a_deck_by_the_slide_contract():
+    html = build_from_markdown(SLIDES_FRONT_MATTER + "# Only\n", slides=True).html
+    assert author_slide_count(html) is None
+
+
+def test_slides_front_matter_accepts_flow_style_and_ignores_unrelated_mode_keys():
+    flow = "---\nagnes: {mode: slides}\n---\n# A\n\n---\n\n# B\n"
+    assert author_slide_count(build_from_markdown(flow, slides=True).html) == 2
+    for text in (
+        "---\nother:\n  mode: slides\n---\n# A\n\n---\n\n# B\n",
+        "---\nagnes:\n  nested:\n    mode: slides\n---\n# A\n\n---\n\n# B\n",
+        "---\n- agnes\n---\n# A\n",
+    ):
+        assert _pages(build_from_markdown(text, slides=True).html) == 0

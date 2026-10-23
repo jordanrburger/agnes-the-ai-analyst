@@ -255,12 +255,12 @@
   align-items: center;
   justify-content: center;
 }
-.status-mark[data-colour='info'] :is(.status-mark__label, .status-mark__shape) { color: var(--ds-accent-info-ink); }
-.status-mark[data-colour='success'] .status-mark__label { color: var(--ds-accent-success-ink); }
-.status-mark[data-colour='warning'] .status-mark__label { color: var(--ds-accent-warn-ink); }
-.status-mark[data-colour='warning'] .status-mark__shape { color: var(--ds-accent-warn-icon); }
-.status-mark[data-colour='destructive'] :is(.status-mark__label, .status-mark__shape) { color: var(--ds-accent-danger-ink); }
-.status-mark[data-colour='neutral'] .status-mark__label { color: var(--ds-text-secondary); }
+.status-mark[data-color='info'] :is(.status-mark__label, .status-mark__shape) { color: var(--ds-accent-info-ink); }
+.status-mark[data-color='success'] .status-mark__label { color: var(--ds-accent-success-ink); }
+.status-mark[data-color='warning'] .status-mark__label { color: var(--ds-accent-warn-ink); }
+.status-mark[data-color='warning'] .status-mark__shape { color: var(--ds-accent-warn-icon); }
+.status-mark[data-color='destructive'] :is(.status-mark__label, .status-mark__shape) { color: var(--ds-accent-danger-ink); }
+.status-mark[data-color='neutral'] .status-mark__label { color: var(--ds-text-secondary); }
 .status-mark[data-tone='found'] .status-mark__label { color: var(--ds-text-primary); }
 .status-mark__spin { animation: status-mark-spin 1s linear infinite; }
 @keyframes status-mark-spin { to { transform: rotate(360deg); } }

@@ -50,10 +50,10 @@
     if (text !== undefined && text !== null) n.textContent = String(text);
     return n;
   }
-  function mark(tone, colour, word) {
+  function mark(tone, color, word) {
     var n = el("span", "status-mark");
     n.setAttribute("data-tone", tone);
-    n.setAttribute("data-colour", colour);
+    n.setAttribute("data-color", color);
     n.appendChild(el("span", "status-mark__label", word));
     return n;
   }
