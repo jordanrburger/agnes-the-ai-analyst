@@ -1,4 +1,4 @@
-import { Badge, Button, Skeleton } from '@keboola/design'
+import { Button, Skeleton } from '@keboola/design'
 import { ChevronRight, Circle, CircleDot, Sparkles } from '@keboola/design/icons'
 import type { ReactNode } from 'react'
 import { AppLink, ListRow, clock, toDate } from '../../patterns'
@@ -38,14 +38,9 @@ import {
   type DaySource,
   type TaskStatus,
 } from './dayModel'
-import {
-  canPrepare,
-  meetingFact,
-  nextToPrepare,
-  taskFact,
-  type RowFact,
-  type RowFactTone,
-} from './rowFacts'
+import { canPrepare, meetingFact, nextToPrepare, taskFact } from './rowFacts'
+import { useOpenDayItem } from './DayPanel'
+import { FactBadge } from './FactBadge'
 
 const AVATAR_STATE: Record<string, 'error' | 'attention' | 'working'> = {
   failed: 'error',
@@ -79,22 +74,6 @@ const TASK_MARK: Record<TaskStatus, { icon: ReactNode; label: string }> = {
   blocked: { icon: <Circle size={16} />, label: 'Blocked' },
 }
 
-const FACT_COLOR: Record<RowFactTone, 'blue-inverse' | 'orange-inverse' | 'gray-inverse'> = {
-  now: 'blue-inverse',
-  late: 'orange-inverse',
-  related: 'gray-inverse',
-}
-
-function FactBadge({ fact }: { fact: RowFact }) {
-  return (
-    <span className="landing-day__fact">
-      <Badge variant="pill" color={FACT_COLOR[fact.tone]}>
-        {fact.label}
-      </Badge>
-    </span>
-  )
-}
-
 function PrepareButton({
   item,
   later,
@@ -102,13 +81,16 @@ function PrepareButton({
   item: Extract<DayItem, { kind: 'meeting' }>
   later: boolean
 }) {
+  const openDay = useOpenDayItem()
   return (
     <span className="landing-day__action landing-day__prepare" data-later={later || undefined}>
       <Button
         variant="secondary"
         size="small"
         aria-label={`Prepare for ${item.title}`}
-        onClick={() => void askInChat(briefLabel(item.title), [], item.about)}
+        onClick={() =>
+          openDay ? openDay(item, true) : void askInChat(briefLabel(item.title), [], item.about)
+        }
       >
         <Sparkles size={14} aria-hidden />
         <span className="landing-day__prepare-label">Prepare</span>
@@ -187,6 +169,11 @@ export function NeedItemRow({
   opensRow?: boolean
   next?: boolean
 }) {
+  const openDay = useOpenDayItem()
+  const target =
+    openDay && (item.kind === 'meeting' || item.kind === 'task')
+      ? { onClick: () => openDay(item), 'aria-haspopup': 'dialog' as const }
+      : { href: item.action.href, newTab: isExternal(item.action.href) }
   if (item.kind === 'meeting') {
     const join = canJoin(item, now) ? item.join : undefined
     const prepare = canPrepare(item, now)
@@ -194,8 +181,7 @@ export function NeedItemRow({
     return (
       <ListRow
         size="large"
-        href={item.action.href}
-        newTab={isExternal(item.action.href)}
+        {...target}
         mark={<TimeColumn start={item.start} end={item.end} live={!!join} allDay={item.allDay} />}
         title={item.title}
         sub={item.context}
@@ -229,8 +215,7 @@ export function NeedItemRow({
         sub={[due, item.project, item.context].filter(Boolean).join(' · ')}
         clamp={1}
         meta={fact ? <FactBadge fact={fact} /> : undefined}
-        href={item.action.href}
-        newTab={isExternal(item.action.href)}
+        {...target}
         trailing={chevron}
       />
     )

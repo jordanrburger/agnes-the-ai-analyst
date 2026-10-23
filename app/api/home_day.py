@@ -400,7 +400,10 @@ async def get_day(
     """Today's meetings (Google Calendar) or the caller's open assigned issues
     (Linear), read through the caller's own connection with the same grant,
     sign-in and rate-limit gates as any passthrough tool call."""
-    zone = _zone(tz)
+    return await day_feed(kind, request, user, _zone(tz), fresh)
+
+
+async def day_feed(kind: str, request: Request, user: dict, zone: ZoneInfo | None, fresh: bool = False) -> DayFeed:
     target = _target(user, kind)
     key = f"{user['id']}|{kind}|{zone.key if zone else ''}|{_today(zone).isoformat()}"
     if isinstance(target, DayFeed):

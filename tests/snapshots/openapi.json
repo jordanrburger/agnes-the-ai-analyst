@@ -17594,6 +17594,117 @@
         "title": "BootstrapRequest",
         "type": "object"
       },
+      "BriefBullet": {
+        "properties": {
+          "sources": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "sources"
+        ],
+        "title": "BriefBullet",
+        "type": "object"
+      },
+      "BriefRequest": {
+        "properties": {
+          "fresh": {
+            "default": false,
+            "title": "Fresh",
+            "type": "boolean"
+          },
+          "id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "meeting",
+              "issue"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "numbers": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/NumberNote"
+            },
+            "maxItems": 8,
+            "title": "Numbers",
+            "type": "array"
+          },
+          "tz": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tz"
+          }
+        },
+        "required": [
+          "kind",
+          "id"
+        ],
+        "title": "BriefRequest",
+        "type": "object"
+      },
+      "BriefSource": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "meeting",
+              "issue",
+              "previous",
+              "number"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "label"
+        ],
+        "title": "BriefSource",
+        "type": "object"
+      },
       "BuilderAttachment": {
         "description": "One file the author attached to this turn, already read as text.\n\nThe page reads the file \u2014 it is the only party that HAS it \u2014 and sends\nthe text. Nothing is stored: the material exists for the length of one\nmodel call and then only in whatever the author accepted into the panel.\n\nEvery field truncates rather than rejecting, for the same reason\n:class:`BuilderMessage` does. A file over the cap is a normal thing to\nattach, not a malformed request, and a 422 whose text blamed the author's\nlast message would be a lie about what went wrong.\n\n``total_chars`` is what the file actually held before the page clipped it,\nso the prompt (and the reply) can say \"the first N of M\" instead of\nquietly reasoning about a fragment. It is untrusted like everything else\nhere and is used for one sentence of display.",
         "properties": {
@@ -33052,6 +33163,73 @@
           "can_store_secrets"
         ],
         "title": "DatasourceSecretsResponse",
+        "type": "object"
+      },
+      "DayBrief": {
+        "properties": {
+          "bullets": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/BriefBullet"
+            },
+            "title": "Bullets",
+            "type": "array"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "nothing_new": {
+            "default": false,
+            "title": "Nothing New",
+            "type": "boolean"
+          },
+          "prepared_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When this brief was written, ISO 8601 UTC.",
+            "title": "Prepared At"
+          },
+          "sources": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/BriefSource"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "state": {
+            "description": "ready: bullets (maybe none, with nothing_new) are the caller's; not_found: the item is no longer on today's list; not_connected / expired / unavailable: as the day list; not_configured: the instance has no server-side model; error: a read or the model failed (message says so).",
+            "enum": [
+              "ready",
+              "not_found",
+              "not_connected",
+              "expired",
+              "unavailable",
+              "not_configured",
+              "error"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "DayBrief",
         "type": "object"
       },
       "DayFeed": {
@@ -61371,6 +61549,38 @@
           "items"
         ],
         "title": "NotificationList",
+        "type": "object"
+      },
+      "NumberNote": {
+        "properties": {
+          "change": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change"
+          },
+          "label": {
+            "maxLength": 120,
+            "title": "Label",
+            "type": "string"
+          },
+          "value": {
+            "maxLength": 60,
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "value"
+        ],
+        "title": "NumberNote",
         "type": "object"
       },
       "OAuthClientConfigRequest": {
@@ -165048,6 +165258,72 @@
         "summary": "Get Home Stats",
         "tags": [
           "me"
+        ]
+      }
+    },
+    "/api/me/home/day/brief": {
+      "post": {
+        "description": "A short cited brief on one of the caller's meetings or issues from\ntoday's Home lists, written on request from what their own connections\nreturn (the item, the meeting's previous occurrence, related issues) and\nthe Home numbers the page sends, and kept for the rest of the day.",
+        "operationId": "day_brief_api_me_home_day_brief_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BriefRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DayBrief"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Day Brief",
+        "tags": [
+          "me-home"
         ]
       }
     },
