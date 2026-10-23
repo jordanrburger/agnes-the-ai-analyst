@@ -69,7 +69,7 @@ FEATURES: dict[str, OffFeature] = {
         "Store moderation", "Review what people submit before it reaches everyone.", "store_moderation"
     ),
     "wallet": OffFeature(
-        "Wallet", "Budgets and purchases of paid data and tools, in one place.", "wallet", lambda: _switch_on("wallet")
+        "Wallet", "Budgets and purchases of paid data and tools, in one place.", "wallet", lambda: _wallet_available()
     ),
 }
 
@@ -83,6 +83,17 @@ def _switch_on(name: str) -> bool:
         return bool(switch_value(name))
     except (KeyError, ValueError):
         return True
+
+
+def _wallet_available() -> bool:
+    if _switch_on("wallet"):
+        return True
+    from src.repositories import RequiresPostgresBackend, wallet_repo
+
+    try:
+        return bool(wallet_repo().any_wallet_exists())
+    except RequiresPostgresBackend:
+        return False
 
 
 def feature_off(guard: str | None, user: dict[str, Any] | None = None, path: str = "") -> OffFeature | None:
