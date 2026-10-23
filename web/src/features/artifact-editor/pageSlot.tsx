@@ -1,8 +1,8 @@
 import type { AnyExtension } from '@tiptap/core'
-import { Button, Popover } from '@keboola/design'
+import { Popover } from '@keboola/design'
 import { SlidersHorizontal } from '@keboola/design/icons'
 import { useEffect, type CSSProperties, type ReactNode } from 'react'
-import { Segmented } from '../../patterns'
+import { IconButton, Segmented } from '../../patterns'
 import { useNarrow } from '../../patterns/useNarrow'
 import { usePointerOpen } from '../../patterns/triggerFocus'
 import { toast } from '../../patterns/toast'
@@ -25,7 +25,7 @@ const WIDTH_LABEL: Record<WidthChoice, string> = { normal: 'Normal', wide: 'Wide
 
 function Row({ id, label, children }: { id: string; label: string; children: ReactNode }) {
   return (
-    <div className="tw:flex tw:items-center tw:justify-between tw:gap-3">
+    <div className="tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-3">
       <span id={id} className="tw:text-sm" style={{ color: 'var(--ds-text-secondary)' }}>
         {label}
       </span>
@@ -44,36 +44,36 @@ export function PageButton({ context }: { context: EditorSlotContext }): ReactNo
     ensureFonts([heading, body])
   }, [heading, body])
 
-  const apply = (next: string | null) => {
+  const apply = (next: string | null, what: string) => {
     if (next === null) {
       toast.error(
-        'The page settings cannot be changed here because the document header is unusual.',
+        `${what} can't be changed because this document's header isn't in a format the editor can edit. Edit the header in Markdown, then try again.`,
       )
       return
     }
     if (!context.setFrontMatter(next)) {
-      toast.error('Your latest changes are not saved yet. Try again in a moment.')
+      toast.error(`${what} is not saved yet. Try again in a moment.`)
     }
   }
 
   return (
     <Popover>
       <Popover.Trigger asChild>
-        <Button
-          type="button"
+        <IconButton
+          label="Page settings"
           variant="invisible"
           size={narrow ? 'icon-sm' : 'small'}
-          aria-label={narrow ? 'Page settings' : undefined}
           {...focus.triggerProps}
         >
           <SlidersHorizontal aria-hidden size={16} />
-          {narrow ? null : 'Page'}
-        </Button>
+          {narrow ? null : 'Page settings'}
+        </IconButton>
       </Popover.Trigger>
       <Popover.Content
         align="end"
         collisionPadding={16}
         className="tw:w-80 tw:p-4"
+        style={{ maxWidth: 'calc(100vw - 2rem)' }}
         onCloseAutoFocus={focus.onCloseAutoFocus}
       >
         <div className="tw:flex tw:flex-col tw:gap-4">
@@ -85,7 +85,8 @@ export function PageButton({ context }: { context: EditorSlotContext }): ReactNo
               value={settings.heading}
               onValueChange={(next) => {
                 const choice = FONT_CHOICES.find((c) => c === next)
-                if (choice) apply(writeFont(context.frontMatter, 'heading', choice))
+                if (choice)
+                  apply(writeFont(context.frontMatter, 'heading', choice), 'The heading font')
               }}
             >
               {FONT_CHOICES.map((choice) => (
@@ -103,7 +104,7 @@ export function PageButton({ context }: { context: EditorSlotContext }): ReactNo
               value={settings.body}
               onValueChange={(next) => {
                 const choice = FONT_CHOICES.find((c) => c === next)
-                if (choice) apply(writeFont(context.frontMatter, 'body', choice))
+                if (choice) apply(writeFont(context.frontMatter, 'body', choice), 'The body font')
               }}
             >
               {FONT_CHOICES.map((choice) => (
@@ -121,7 +122,7 @@ export function PageButton({ context }: { context: EditorSlotContext }): ReactNo
               value={settings.width}
               onValueChange={(next) => {
                 const choice = WIDTH_CHOICES.find((c) => c === next)
-                if (choice) apply(writeWidth(context.frontMatter, choice))
+                if (choice) apply(writeWidth(context.frontMatter, choice), 'The page width')
               }}
             >
               {WIDTH_CHOICES.map((choice) => (

@@ -25,6 +25,14 @@ describe('page settings in the document header', () => {
     expect(cleared).toBe('')
   })
 
+  it('refuses to rewrite a font entry that holds keys or values it does not own', () => {
+    const custom = '---\nagnes:\n  font:\n    heading: serif\n    size: 9\n---\n\n'
+    expect(writeFont(custom, 'body', 'sans')).toBeNull()
+    const scalar = '---\nagnes:\n  font: serif\n---\n\n'
+    expect(writeFont(scalar, 'body', 'sans')).toBeNull()
+    expect(writeWidth(custom, 'wide')).not.toBeNull()
+  })
+
   it('refuses a header it cannot edit safely', () => {
     expect(writeWidth('---\nagnes: &a\n  mode: slides\n---\n\n', 'wide')).toBeNull()
   })

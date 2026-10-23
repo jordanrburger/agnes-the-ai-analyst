@@ -35,11 +35,19 @@ export function readPageSettings(frontMatter: string): PageSettings {
   }
 }
 
+function fontIsPlain(frontMatter: string): boolean {
+  const font = readAgnesEntry(frontMatter, 'font')
+  if (font === null) return true
+  if (typeof font !== 'object') return false
+  return Object.keys(font).every((key) => key === 'heading' || key === 'body')
+}
+
 export function writeFont(
   frontMatter: string,
   part: 'heading' | 'body',
   choice: FontChoice,
 ): string | null {
+  if (!fontIsPlain(frontMatter)) return null
   const next = { ...fontRecord(frontMatter) }
   if (choice === 'default') delete next[part]
   else next[part] = choice
