@@ -7,14 +7,19 @@ import { downloadMarkdown } from './download'
 
 const MAX_PROMPT_TITLE = 120
 
-function editChatPath(template: string, title: string, artifactId: string): string {
-  const cleaned = title
-    .replace(/\s+/g, ' ')
-    .replace(/["\u201c\u201d\u201e]/g, '')
-    .trim()
+export function editChatPath(template: string, title: string, artifactId: string): string {
+  const cleaned = Array.from(
+    title
+      .replace(/\s+/g, ' ')
+      .replace(/["\u201c\u201d\u201e]/g, '')
+      .trim(),
+  )
     .slice(0, MAX_PROMPT_TITLE)
+    .join('')
   const url = `${window.location.origin}/artifacts/${encodeURIComponent(artifactId)}`
-  const prompt = template.replace(/\{(title|url)\}/g, (_, key: string) => (key === 'title' ? cleaned : url))
+  const prompt = template.replace(/\{(title|url)\}/g, (_, key: string) =>
+    key === 'title' ? cleaned : url,
+  )
   return `/chat?q=${encodeURIComponent(prompt)}`
 }
 

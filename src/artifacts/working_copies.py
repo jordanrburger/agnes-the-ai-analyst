@@ -226,8 +226,9 @@ class WorkingCopies:
         return head, False
 
     def edit_route(self, user_id: str, artifact: dict) -> tuple[str, str | None]:
-        if self.repo.get_for_artifact(artifact["id"], user_id) is not None:
-            return "editor", None
+        existing = self.repo.get_for_artifact(artifact["id"], user_id)
+        if existing is not None:
+            return self._route_for(str(existing.get("markdown") or ""))
         try:
             version, _ = self._seed_version(artifact)
         except NotFound:
@@ -237,11 +238,14 @@ class WorkingCopies:
         stored = self.artifacts.read_source(artifact["id"], int(version["number"]))
         if stored is None:
             return "agnes", None
+        return self._route_for(stored[1])
+
+    def _route_for(self, markdown: str) -> tuple[str, str | None]:
         try:
-            self._check_size(stored[1])
+            self._check_size(markdown)
         except TooLarge:
             return "agnes", REASON_SIZE
-        editable, reason = editor_editability(stored[1])
+        editable, reason = editor_editability(markdown)
         return ("editor" if editable else "agnes"), reason
 
     def _adopt_lost_receipt(self, user_id: str, artifact_id: str) -> dict | None:
