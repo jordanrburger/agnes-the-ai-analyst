@@ -306,7 +306,7 @@ export function AppsSection(props: AppsSectionProps) {
     return (
       <>
         <p className="tw:m-0">
-          Read from the server itself. Turn off anything that should not appear in the Library.
+          Read from the server itself. Turn off anything that should not appear on the Apps page.
         </p>
         <Lister
           server={server}
@@ -317,8 +317,8 @@ export function AppsSection(props: AppsSectionProps) {
         />
         {fetch.kind === 'idle' && (
           <Note tone="neutral" heading="This server lists apps.">
-            Agnes can read the list and catalog it here, so the apps show up in the Library for the
-            groups you grant. Reading it writes the catalog; nothing is shared until you grant.
+            Agnes can read the list and catalog it here, so the apps show up on the Apps page for
+            the groups you grant. Reading it writes the catalog; nothing is shared until you grant.
           </Note>
         )}
         {fetch.kind === 'error' && <Note tone="warn">{fetch.message}</Note>}

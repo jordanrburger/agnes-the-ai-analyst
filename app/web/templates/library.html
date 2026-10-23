@@ -765,7 +765,7 @@
   .lib-loaderr {
     display: flex; align-items: flex-start; gap: 9px;
     margin: 0 0 12px; padding: 9px 13px;
-    font-size: 13px; line-height: 1.45;
+    font-size: var(--fs-13, 13px); line-height: 1.45;
     color: var(--ds-warn-ink);
     background: var(--ds-warn-bg);
     border: 1px solid var(--ds-warn-line);
@@ -802,7 +802,7 @@
     min-height: 22px;
     margin-top: 16px;
   }
-  .lib-browse__state .lib-count { font-size: 12.5px; color: var(--ds-text-muted); }
+  .lib-browse__state .lib-count { font-size: var(--fs-12-5, 12.5px); color: var(--ds-text-muted); }
   /* A chip sits on the same baseline as the count above it. */
   /* The strip sits UNDER the toolbar now, inside `.lib-browse`, so it reads as
      the split of one search rather than as a scope picked before searching.
@@ -843,8 +843,8 @@
   .lib-connect--foot { margin: 28px 0 0; }
   .library-page .lib-connect--foot .cbn { padding: 10px 14px; border-radius: 10px; }
   .library-page .lib-connect--foot .cbn h3,
-  .library-page .lib-connect--foot .cbn strong { font-size: 13.5px; }
-  .library-page .lib-connect--foot .cbn p { font-size: 12.5px; }
+  .library-page .lib-connect--foot .cbn strong { font-size: var(--fs-13-5, 13.5px); }
+  .library-page .lib-connect--foot .cbn p { font-size: var(--fs-12-5, 12.5px); }
   .lib-head h1 { display: flex; align-items: center; gap: 10px; }
   /* Metadata, not a subtitle: it states the size of the thing and gets out of
      the way. */
@@ -859,14 +859,14 @@
   @media (prefers-reduced-motion: reduce) { .lib-new__caret { transition: none; } }
   .lib-new__menu { position: absolute; top: calc(100% + 6px); right: 0; z-index: 40; min-width: 320px; max-width: calc(100vw - 32px); padding: 6px; background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: 12px; box-shadow: var(--ds-shadow-md); }
   .lib-new__menu[hidden] { display: none; }
-  .lib-new__item { display: flex; align-items: flex-start; gap: 10px; width: 100%; padding: 9px 10px; border: none; background: none; border-radius: 8px; font: inherit; font-size: 13.5px; font-weight: 500; color: var(--ds-text-primary); text-align: left; text-decoration: none; cursor: pointer; }
+  .lib-new__item { display: flex; align-items: flex-start; gap: 10px; width: 100%; padding: 9px 10px; border: none; background: none; border-radius: 8px; font: inherit; font-size: var(--fs-13-5, 13.5px); font-weight: var(--fw-500, 500); color: var(--ds-text-primary); text-align: left; text-decoration: none; cursor: pointer; }
   /* The heading is the warning. An item saying "Build a skill" cannot tell you
      that publishing it reaches everyone, and an item saying "Upload a file"
      cannot tell you that it does not — so the two groups are named for who
      ends up seeing the result. */
-  .lib-new__cap { padding: 9px 10px 5px; font-size: 10px; letter-spacing: .1em; text-transform: uppercase; font-weight: 700; color: var(--ds-text-muted); }
+  .lib-new__cap { padding: 9px 10px 5px; font-size: var(--fs-10, 10px); letter-spacing: var(--ls-label, .1em); text-transform: var(--tt-label, uppercase); font-weight: var(--fw-700, 700); color: var(--ds-text-muted); }
   .lib-new__sep { border-top: 1px solid var(--ds-border-light); margin: 5px 0; }
-  .lib-new__item small { display: block; margin-top: 1px; font-weight: 400; font-size: 11.5px; line-height: 1.35; color: var(--ds-text-muted); }
+  .lib-new__item small { display: block; margin-top: 1px; font-weight: var(--fw-400, 400); font-size: var(--fs-11-5, 11.5px); line-height: 1.35; color: var(--ds-text-muted); }
   .lib-new__item:hover { background: color-mix(in srgb, var(--ds-text-primary) 6%, transparent); color: var(--ds-primary); }
   .lib-new__item svg { width: 17px; height: 17px; margin-top: 1px; flex-shrink: 0; color: var(--ds-text-secondary); }
   .lib-new__item:hover svg { color: var(--ds-primary); }
@@ -905,7 +905,7 @@
       border-left: 1px solid var(--ds-border);
       color: var(--ds-warn-ink);
     }
-  .library-page .lib-new__btn { height: 32px; font-size: 13px; }
+  .library-page .lib-new__btn { height: 32px; font-size: var(--fs-13, 13px); }
 
   /* No page-local chip treatment. This page used to quieten the component —
      transparent fill, muted text, its own height — which made the Library's
@@ -925,7 +925,7 @@
     color: var(--ds-text-secondary);
     background: transparent;
     border-color: var(--ds-border);
-    font-weight: 600;
+    font-weight: var(--fw-600, 600);
   }
   .library-page .lib-vis--editable:hover {
     color: var(--ds-primary);
@@ -952,7 +952,7 @@
   .library-page .lib-vis:not(.lib-vis--editable),
   .library-page .lib-instack--fixed {
     height: auto; padding: 0; border: 0; background: none;
-    color: var(--ds-text-muted); font-weight: 500; font-size: 11.5px;
+    color: var(--ds-text-muted); font-weight: var(--fw-500, 500); font-size: var(--fs-11-5, 11.5px);
     letter-spacing: 0;
   }
   .library-page .lib-instack--fixed { gap: 5px; }
@@ -964,7 +964,7 @@
   }
 
   /* Column headers: a label for the column, not a heading in the list. */
-  .library-page .lib-table thead th { font-size: 12px; color: var(--ds-text-muted); }
+  .library-page .lib-table thead th { font-size: var(--fs-12, 12px); color: var(--ds-text-muted); }
 
   /* The list follows the tabs directly. The shell puts 14px on `.idx-band` and
      28px more on its inner box — sized for a page whose header ends in prose
@@ -1033,7 +1033,7 @@
      row loses the 38px min-height that reserved a button's box and closes up to
      the type bands it heads. */
   .lib-section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 12px; }
-  .lib-section-head .lib-count { font-size: 13px; color: var(--ds-text-muted); }
+  .lib-section-head .lib-count { font-size: var(--fs-13, 13px); color: var(--ds-text-muted); }
 
   /* ── Unfinished drafts ──
      Reads as "not real yet", never as inventory: dashed borders (the same cue
@@ -1043,8 +1043,8 @@
      account-scoped rows underneath it. */
   .lib-drafts { margin: 0 0 22px; }
   .lib-drafts__head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin: 0 0 10px; }
-  .lib-drafts__title { font-size: 14px; font-weight: 650; color: var(--ds-text-primary); margin: 0; }
-  .lib-drafts__note { font-size: 12.5px; color: var(--ds-text-muted); }
+  .lib-drafts__title { font-size: var(--fs-14, 14px); font-weight: var(--fw-650, 650); color: var(--ds-text-primary); margin: 0; }
+  .lib-drafts__note { font-size: var(--fs-12-5, 12.5px); color: var(--ds-text-muted); }
   .lib-drafts__rows { display: flex; flex-direction: column; gap: 8px; }
   /* The row is a wrapper, not the link: discard is a second action on the same
      line, and a <button> may not live inside an <a>. The link keeps the whole
@@ -1057,13 +1057,13 @@
   .lib-draft__icon { width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center; flex: none; }
   .lib-draft__icon svg { width: 18px; height: 18px; }
   .lib-draft__body { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }
-  .lib-draft__name { font-size: 14px; font-weight: 600; color: var(--ds-text-primary); word-break: break-word; }
-  .lib-draft__meta { font-size: 12.5px; color: var(--ds-text-muted); }
+  .lib-draft__name { font-size: var(--fs-14, 14px); font-weight: var(--fw-600, 600); color: var(--ds-text-primary); word-break: break-word; }
+  .lib-draft__meta { font-size: var(--fs-12-5, 12.5px); color: var(--ds-text-muted); }
   /* The durability limit — muted, but never the same colour as the rest of the
      meta line, so it does not read as decoration. */
-  .lib-draft__only { color: var(--ds-text-secondary); font-weight: 600; }
+  .lib-draft__only { color: var(--ds-text-secondary); font-weight: var(--fw-600, 600); }
   .lib-draft__warn { color: var(--ds-warn-ink); display: block; margin-top: 2px; }
-  .lib-draft__cta { font-size: 13px; font-weight: 600; color: var(--ds-text-secondary); flex: none; }
+  .lib-draft__cta { font-size: var(--fs-13, 13px); font-weight: var(--fw-600, 600); color: var(--ds-text-secondary); flex: none; }
   @media (max-width: 620px) { .lib-draft__cta { display: none; } }
   /* Discard — quiet until the row is hovered or focused, because throwing work
      away should not compete with resuming it. */
@@ -1092,7 +1092,7 @@
   /* The count picks up the accent too, so the header reads as one unit, and a
      hairline of it on the leading edge tells the groups apart inside what is
      now ONE list — the band alone would repeat six times identically. */
-  .lib-group .fbar-group__n { color: var(--lib-kind); font-weight: 600; }
+  .lib-group .fbar-group__n { color: var(--lib-kind); font-weight: var(--fw-600, 600); }
   .lib-band { box-shadow: inset 3px 0 0 var(--lib-kind); }
   .fbar-grouptoggle:hover .fbar-group__title { color: var(--lib-kind); }
   /* Item icons: the accent as a soft tile, exactly the `.cc-icon--*` pair the
@@ -1356,7 +1356,7 @@
   /* "12 active · 340 calls · 9 installed" wraps to two lines at this width
      rather than taking room from Name. */
   .lib-col-usage   { width: 150px; }
-  .lib-usage { font-size: 12px; color: var(--ds-text-muted); }
+  .lib-usage { font-size: var(--fs-12, 12px); color: var(--ds-text-muted); }
   /* ── Every cell centres on the row ──
      A Library row is TWO lines in its Name cell (title + format/count/description)
      and one line in each of the others, so top-aligned cells left the owner, the
@@ -1404,7 +1404,7 @@
   /* The chevron's slot is reserved at ALL times and both glyphs are the same
      width, so activating a column — or flipping its direction — can't nudge the
      header text sideways. */
-  .lib-sort__dir { width: 9px; flex: none; font-size: 9px; line-height: 1; color: var(--ds-text-muted); visibility: hidden; }
+  .lib-sort__dir { width: 9px; flex: none; font-size: var(--fs-9, 9px); line-height: 1; color: var(--ds-text-muted); visibility: hidden; }
   .lib-sort__dir::before { content: "▾"; }
   .lib-sort[data-sort-dir="asc"] .lib-sort__dir::before { content: "▴"; }
   /* An inactive column previews the direction its FIRST click would apply, and
@@ -1434,7 +1434,7 @@
      the only thing here allowed to shrink — the glyph is `flex: none`, so a long
      title ellipsizes and the marker stays legible instead of being cut in half. */
   .lib-name-titlerow { display: flex; align-items: center; gap: 6px; min-width: 0; }
-  .lib-name-title { font-weight: 600; color: var(--ds-text-primary); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lib-name-title { font-weight: var(--fw-600, 600); color: var(--ds-text-primary); font-size: var(--fs-14, 14px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .lib-row:hover .lib-name-title { color: var(--ds-primary); }
   /* Trust markers are shared now: `.ds-trust` in css/trustmark.css, emitted by
      macros/_trustmark.html. They moved out of this page when the catalog cards
@@ -1444,12 +1444,12 @@
      single line, ellipsis, no wrap. (The old line-clamp + `max-width: 42ch`
      truncated the description at a DIFFERENT width from the column, so two rows
      side by side cut off at different places.) */
-  .lib-name-desc { font-size: 12.5px; color: var(--ds-text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .lib-cell-muted { color: var(--ds-text-secondary); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lib-name-desc { font-size: var(--fs-12-5, 12.5px); color: var(--ds-text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lib-cell-muted { color: var(--ds-text-secondary); font-size: var(--fs-13, 13px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   /* Owner — one name on one line. The flex wrapper and its wrap rule are gone
      with the trust chips that needed somewhere to drop to: there is nothing left
      in this cell to wrap. */
-  .lib-owner-name { display: block; font-size: 13px; color: var(--ds-text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lib-owner-name { display: block; font-size: var(--fs-13, 13px); color: var(--ds-text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
   /* ── Visibility chip: colour answers ONE question ──
      "Can I change this?" — blue if yes, grey if no. Nothing else.
@@ -1476,7 +1476,7 @@
      reads as one item's state; the card's shares a 40px bar with a primary-tinted
      action, where a second tint just doubles the blue. Both views carry the same
      anatomy — bordered box, glyph, word, chevron — and the same words. */
-  .lib-vis { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; height: 22px; padding: 0 9px; font-size: 11px; font-weight: 700; letter-spacing: 0.02em; border-radius: var(--ds-radius-pill); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border: 1px solid var(--ds-border); background: var(--ds-surface-dim); color: var(--ds-text-muted); }
+  .lib-vis { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; height: 22px; padding: 0 9px; font-size: var(--fs-11, 11px); font-weight: var(--fw-700, 700); letter-spacing: 0.02em; border-radius: var(--ds-radius-pill); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border: 1px solid var(--ds-border); background: var(--ds-surface-dim); color: var(--ds-text-muted); }
   /* CHANGEABLE — the badge is the control that opens the sharing dialog. Primary
      is the page's "this does something" colour, and here it does. */
   .lib-vis--editable { color: var(--ds-primary); background: var(--ds-primary-light); border-color: color-mix(in srgb, var(--ds-primary) 30%, transparent); }
@@ -1541,7 +1541,7 @@
      wears — the row control and the page's "+ Add" are both buttons, so they
      are both the same shape. Fully-round is the badge language, and a pill
      here made a clickable control look like the status chip beside it. */
-  .lib-stackpill { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; height: 26px; padding: 0 10px; font: inherit; font-size: 11.5px; font-weight: 600; letter-spacing: 0.01em; white-space: nowrap; border: 1px solid transparent; border-radius: var(--ds-radius-btn); }
+  .lib-stackpill { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; height: 26px; padding: 0 10px; font: inherit; font-size: var(--fs-11-5, 11.5px); font-weight: var(--fw-600, 600); letter-spacing: 0.01em; white-space: nowrap; border: 1px solid transparent; border-radius: var(--ds-radius-btn); }
   .lib-stackpill svg { width: 12px; height: 12px; flex: none; }
   /* Every pill fills the slot, so NOTHING about the geometry changes across the
      three states (Add to stack / In stack / Remove from stack) — only colour,
@@ -1599,7 +1599,7 @@
   button.lib-instack:focus-visible .lib-stackpill__alt { display: inline-flex; }
 
   .lib-empty { text-align: center; padding: 40px 20px; color: var(--ds-text-secondary); border: 1px dashed var(--ds-border); border-radius: 14px; }
-  .lib-empty h3 { margin: 0 0 6px; color: var(--ds-text-primary); font-size: 15px; }
+  .lib-empty h3 { margin: 0 0 6px; color: var(--ds-text-primary); font-size: var(--fs-15, 15px); }
   .lib-empty .cc-btn { margin-top: 12px; }
   /* The ungranted state is the one empty state with TWO next steps (write the
      grant, then check it landed), so its actions sit in a row and own the top
@@ -1648,8 +1648,8 @@
     padding: 0 16px 0 10px;
   }
   .lib-band__link {
-    font-size: 12.5px;
-    font-weight: 600;
+    font-size: var(--fs-12-5, 12.5px);
+    font-weight: var(--fw-600, 600);
     color: var(--ds-primary);
     text-decoration: none;
     white-space: nowrap;
@@ -1693,8 +1693,8 @@
   .lib-defs__icon svg { width: 15px; height: 15px; }
   .lib-defs__title {
     margin: 0;
-    font-size: 13.5px;
-    font-weight: 700;
+    font-size: var(--fs-13-5, 13.5px);
+    font-weight: var(--fw-700, 700);
     color: var(--ds-text-primary);
   }
   /* The sentence lives here now. Sized and coloured as punctuation, not as a
@@ -1717,13 +1717,13 @@
      travel together at the far end, so the gap opens once, after the name. */
   .lib-defs__counts {
     margin-left: auto;
-    font-size: 12.5px;
+    font-size: var(--fs-12-5, 12.5px);
     color: var(--ds-text-secondary);
   }
   .lib-defs__cta {
     flex: none;
-    font-size: 13px;
-    font-weight: 600;
+    font-size: var(--fs-13, 13px);
+    font-weight: var(--fw-600, 600);
     color: var(--ds-primary);
     text-decoration: none;
     white-space: nowrap;
@@ -1743,13 +1743,13 @@
      reader nothing. */
   .lib-crosstab {
     display: inline-flex; align-items: baseline; gap: 6px;
-    font-size: 12.5px; color: var(--ds-text-muted);
+    font-size: var(--fs-12-5, 12.5px); color: var(--ds-text-muted);
   }
   .lib-crosstab[hidden] { display: none; }
   .lib-crosstab__sep { color: var(--ds-border); }
   .lib-crosstab__btn {
     padding: 0; border: none; background: none; font: inherit;
-    font-weight: 600; color: var(--ds-primary); cursor: pointer;
+    font-weight: var(--fw-600, 600); color: var(--ds-primary); cursor: pointer;
   }
   .lib-crosstab__btn:hover { text-decoration: underline; }
 
@@ -1759,26 +1759,26 @@
   .lib-modal-backdrop { position: absolute; inset: 0; background: rgba(15, 23, 42, .45); }
   .lib-modal-card { position: relative; z-index: 1; width: min(460px, calc(100vw - 32px)); background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-2xl); box-shadow: var(--ds-shadow-md); padding: 20px 22px 22px; }
   .lib-modal-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; gap: 12px; }
-  .lib-modal-head h2 { font-size: 18px; margin: 0; }
-  .lib-modal-x { border: none; background: none; font-size: 22px; line-height: 1; cursor: pointer; color: var(--ds-text-muted); padding: 0 4px; font-family: inherit; }
+  .lib-modal-head h2 { font-size: var(--fs-18, 18px); margin: 0; }
+  .lib-modal-x { border: none; background: none; font-size: var(--fs-22, 22px); line-height: 1; cursor: pointer; color: var(--ds-text-muted); padding: 0 4px; font-family: inherit; }
   .lib-field { display: block; margin-bottom: 14px; }
-  .lib-field > span { display: block; font-size: 13px; font-weight: 600; margin-bottom: 6px; color: var(--ds-text-primary); }
-  .lib-field > span em { font-weight: 400; color: var(--ds-text-muted); font-style: normal; }
+  .lib-field > span { display: block; font-size: var(--fs-13, 13px); font-weight: var(--fw-600, 600); margin-bottom: 6px; color: var(--ds-text-primary); }
+  .lib-field > span em { font-weight: var(--fw-400, 400); color: var(--ds-text-muted); font-style: normal; }
   .lib-field input[type=text] { width: 100%; padding: 9px 12px; border: 1px solid var(--ds-border); border-radius: 9px; font: inherit; background: var(--ds-surface); color: var(--ds-text-primary); }
-  .lib-field input[type=file] { width: 100%; font: inherit; font-size: 13px; color: var(--ds-text-secondary); }
-  .lib-modal-hint { font-size: 12.5px; color: var(--ds-text-secondary); margin: 0 0 14px; }
-  .lib-modal-err { font-size: 13px; color: var(--ds-warn-ink); background: var(--ds-warn-bg); border: 1px solid var(--ds-warn-line); border-radius: 9px; padding: 8px 12px; margin-bottom: 12px; }
+  .lib-field input[type=file] { width: 100%; font: inherit; font-size: var(--fs-13, 13px); color: var(--ds-text-secondary); }
+  .lib-modal-hint { font-size: var(--fs-12-5, 12.5px); color: var(--ds-text-secondary); margin: 0 0 14px; }
+  .lib-modal-err { font-size: var(--fs-13, 13px); color: var(--ds-warn-ink); background: var(--ds-warn-bg); border: 1px solid var(--ds-warn-line); border-radius: 9px; padding: 8px 12px; margin-bottom: 12px; }
   .lib-modal-foot { display: flex; justify-content: flex-end; gap: 10px; }
   /* Destructive confirm — tinted rather than solid red, the same register as
      the other accent buttons on this page, but unmistakably not the safe one. */
-  .lib-btn-danger { background: var(--ds-accent-danger-bg); border-color: var(--ds-accent-danger-line); color: var(--ds-accent-danger-ink); font-weight: 600; }
+  .lib-btn-danger { background: var(--ds-accent-danger-bg); border-color: var(--ds-accent-danger-line); color: var(--ds-accent-danger-ink); font-weight: var(--fw-600, 600); }
   .lib-btn-danger:hover { background: var(--ds-accent-danger-ink); border-color: var(--ds-accent-danger-ink); color: var(--ds-text-inverse); }
-  .lib-modal-subject { font-size: 13.5px; color: var(--ds-text-primary); margin: 0 0 6px; }
+  .lib-modal-subject { font-size: var(--fs-13-5, 13.5px); color: var(--ds-text-primary); margin: 0 0 6px; }
 
   /* One ticked-list row, shared by the dialogs on this page. The share
      dialog's own chrome moved out with it (css/share_dialog.css) — its group
      checklist uses `.share-dialog__grp`, styled identically there. */
-  .lib-grp { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border-radius: 9px; font-size: 13.5px; color: var(--ds-text-primary); cursor: pointer; }
+  .lib-grp { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border-radius: 9px; font-size: var(--fs-13-5, 13.5px); color: var(--ds-text-primary); cursor: pointer; }
   .lib-grp:hover { background: color-mix(in srgb, var(--ds-text-primary) 5%, transparent); }
   .lib-grp input { accent-color: var(--ds-primary); width: 15px; height: 15px; flex-shrink: 0; }
 
@@ -1789,7 +1789,7 @@
      `.lib-field` label so the dialog reads as two fields, not a field and a
      form control from somewhere else. */
   .lib-pair-set { border: 0; padding: 0; margin: 0 0 14px; min-width: 0; }
-  .lib-pair-set > legend { padding: 0; font-size: 13px; font-weight: 600; margin-bottom: 6px; color: var(--ds-text-primary); }
+  .lib-pair-set > legend { padding: 0; font-size: var(--fs-13, 13px); font-weight: var(--fw-600, 600); margin-bottom: 6px; color: var(--ds-text-primary); }
   .lib-pair-list { display: flex; flex-direction: column; gap: 2px; max-height: 34vh; overflow-y: auto; }
   .lib-pair-note { color: var(--ds-warn-ink); }
 
@@ -1822,7 +1822,7 @@
      begin (set on the last visible folder — see markGroupEnd()). */
   .data-table tr.lib-row--folder > td { background-color: color-mix(in srgb, var(--lib-kind) 4%, transparent); }
   .data-table tr.lib-row--folder:hover > td { background-color: color-mix(in srgb, var(--lib-kind) 9%, transparent); }
-  .lib-row--folder .lib-name-title { font-weight: 650; }
+  .lib-row--folder .lib-name-title { font-weight: var(--fw-650, 650); }
   .data-table tr.lib-row.is-group-end > td { border-bottom: 1px solid var(--ds-border); }
   /* EXPANDED collection: its files are showing below, so the row heads a branch
      — an accent rail on the leading edge ties it to the connector rails of its
@@ -1876,12 +1876,12 @@
   .lib-row--more .lib-namecell { gap: 10px; align-items: baseline; flex-wrap: wrap; }
   .lib-more__link {
     display: inline-flex; align-items: center; gap: 5px;
-    font-size: 13px; font-weight: 600;
+    font-size: var(--fs-13, 13px); font-weight: var(--fw-600, 600);
     color: var(--lib-kind); text-decoration: none;
   }
   .lib-more__link:hover { text-decoration: underline; }
   .lib-more__link svg { width: 14px; height: 14px; }
-  .lib-more__note { font-size: 12.5px; color: var(--ds-text-muted); }
+  .lib-more__note { font-size: var(--fs-12-5, 12.5px); color: var(--ds-text-muted); }
   /* The name is already inset by the rail, so it needs no extra padding. */
   .lib-name--child { padding-left: 0; }
 
@@ -1924,7 +1924,7 @@
      the name cell, OUT of the flex flow, so appearing mid-drag can't reflow the
      title (in flow it stole ~26px from it the moment the pointer arrived). Solid
      primary fill, because the row it sits on is already primary-light. */
-  .lib-drop-hint { display: none; position: absolute; right: 0; top: 50%; transform: translateY(-50%); padding: 3px 10px; font-size: 11px; font-weight: 700; letter-spacing: 0.02em; color: var(--ds-text-inverse); background: var(--ds-primary); border-radius: var(--ds-radius-pill); }
+  .lib-drop-hint { display: none; position: absolute; right: 0; top: 50%; transform: translateY(-50%); padding: 3px 10px; font-size: var(--fs-11, 11px); font-weight: var(--fw-700, 700); letter-spacing: 0.02em; color: var(--ds-text-inverse); background: var(--ds-primary); border-radius: var(--ds-radius-pill); }
   body.lib-dragging .lib-row--folder.is-drop-hover .lib-drop-hint { display: block; }
 
   /* ── Pairing two files into a new collection ──
@@ -1974,12 +1974,12 @@
      from the collection rows already in the DOM, so it needs no fetch. */
   .lib-movemenu { position: absolute; z-index: 60; min-width: 232px; max-width: 300px; max-height: 46vh; overflow-y: auto; padding: 6px; background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: 12px; box-shadow: var(--ds-shadow-md); }
   .lib-movemenu[hidden] { display: none; }
-  .lib-movemenu__title { padding: 6px 10px 4px; font-size: 11px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--ds-text-muted); }
-  .lib-movemenu__item { display: flex; align-items: center; gap: 9px; width: 100%; padding: 8px 10px; border: none; background: none; border-radius: 8px; font: inherit; font-size: 13.5px; color: var(--ds-text-primary); text-align: left; cursor: pointer; }
+  .lib-movemenu__title { padding: 6px 10px 4px; font-size: var(--fs-11, 11px); font-weight: var(--fw-700, 700); letter-spacing: var(--ls-label, 0.05em); text-transform: var(--tt-label, uppercase); color: var(--ds-text-muted); }
+  .lib-movemenu__item { display: flex; align-items: center; gap: 9px; width: 100%; padding: 8px 10px; border: none; background: none; border-radius: 8px; font: inherit; font-size: var(--fs-13-5, 13.5px); color: var(--ds-text-primary); text-align: left; cursor: pointer; }
   .lib-movemenu__item:hover, .lib-movemenu__item:focus-visible { background: color-mix(in srgb, var(--ds-text-primary) 6%, transparent); color: var(--ds-primary); outline: none; }
   .lib-movemenu__item svg { width: 16px; height: 16px; flex: none; color: var(--ds-kind-library); }
   .lib-movemenu__item span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .lib-movemenu__empty { padding: 8px 10px; font-size: 13px; color: var(--ds-text-secondary); }
+  .lib-movemenu__empty { padding: 8px 10px; font-size: var(--fs-13, 13px); color: var(--ds-text-secondary); }
   /* "New collection…" — the one item that isn't a destination. Ruled off from
      the list of places above it, and only ruled off when it follows one. */
   .lib-movemenu__item--new:not(:nth-child(2)) { margin-top: 5px; padding-top: 11px; border-top: 1px solid var(--ds-border); border-radius: 0 0 8px 8px; }
@@ -2069,7 +2069,7 @@
      reason: it is the same control, one view apart. */
   .fbar-card__foot .lib-stackpill {
     flex: none; height: 26px; padding: 0 10px;
-    font-size: 12px; font-weight: 600;
+    font-size: var(--fs-12, 12px); font-weight: var(--fw-600, 600);
   }
   .fbar-card__foot .lib-instack { background: var(--ds-accent-success-bg); color: var(--ds-accent-success-ink); }
   .fbar-card__foot .lib-stackpill svg { width: 12px; height: 12px; }
@@ -2083,7 +2083,7 @@
     flex: none; display: inline-flex; align-items: center; gap: 5px;
     box-sizing: border-box; height: 26px; max-width: 60%; padding: 0 10px;
     border-radius: var(--ds-radius-pill);
-    font-size: 12px; font-weight: 600; white-space: nowrap;
+    font-size: var(--fs-12, 12px); font-weight: var(--fw-600, 600); white-space: nowrap;
     color: var(--ds-text-muted); background: color-mix(in srgb, var(--ds-text-primary) 6%, transparent);
   }
   .fbar-card__status span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }

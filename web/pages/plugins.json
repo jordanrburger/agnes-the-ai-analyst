@@ -1,0 +1,22 @@
+{
+  "path": "/plugins",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "legacy": false,
+    "title": "Plugins",
+    "chrome": "app",
+    "admin": false,
+    "sheet": true,
+    "full_width": true,
+    "redirect": "plugins_named"
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "seed": "library-connected",
+    "skip": "Never renders here: the gate server runs with `named_browse_destinations` on, and under that layout `/plugins` redirects to `/marketplace` (app/web/spa.py::_plugins_named_redirect). It gets its own coverage when the flip retires the named destinations."
+  }
+}

@@ -608,6 +608,7 @@ export function SingleList<T>({
           state={state}
           view={shownView}
           card={cards?.card}
+          cardsClassName={cards?.className}
           footer={
             footer ? (
               <>

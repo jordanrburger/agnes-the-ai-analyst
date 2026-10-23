@@ -129,6 +129,18 @@ export {
 export { ViewTabs, type ViewPlace, type ViewTab, type ViewTabsProps } from './ViewTabs'
 export { ToolbarButton, type ToolbarButtonProps } from './ToolbarButton'
 export { IconButton, InfoTip, type IconButtonProps } from './IconButton'
+export {
+  KnowledgeMap,
+  KnowledgeMapExcerpt,
+  KnowledgeMapExplorer,
+  knowledgeMapColor,
+  type KnowledgeMapExplorerProps,
+  type KnowledgeMapPanel,
+  type KnowledgeMapGroup,
+  type KnowledgeMapLink,
+  type KnowledgeMapNode,
+  type KnowledgeMapProps,
+} from './KnowledgeMap'
 export { DialogShell, type DialogShellProps } from './DialogShell'
 export {
   PageSkeleton,
@@ -170,13 +182,10 @@ export {
 } from './sharing'
 export {
   IconFlag,
-  StatusLabel,
   TagChip,
   TrustBadge,
   AuthorTrust,
   type IconFlagProps,
-  type MarkStatus,
-  type StatusLabelProps,
   type TagChipProps,
   type TrustLevel,
 } from './ResourceMarks'

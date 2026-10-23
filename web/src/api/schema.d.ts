@@ -49052,6 +49052,8 @@ export interface components {
             grantable_exists: boolean;
             /** Is Admin */
             is_admin: boolean;
+            /** Knowledge Map */
+            knowledge_map: boolean;
             /** Lede */
             lede: string;
             /** Load Errors */

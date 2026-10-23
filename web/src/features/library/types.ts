@@ -12,6 +12,7 @@ export type FolderFiles = Schemas['LibraryFolderFilesResponse']
 export type FolderFile = Schemas['LibraryFolderFile']
 export type AddMenu = Schemas['LibraryPageAddMenu']
 export type AgentRef = Schemas['LibraryAgentRef']
+export type PluginDetail = Schemas['PluginDetailResponse']
 
 export interface ActionState {
   available: boolean
@@ -56,7 +57,7 @@ export interface Entry {
   parentId?: string
 }
 
-export type ViewId = 'all' | 'data' | 'files' | 'memory' | 'skills' | 'apps' | 'connections'
+export type ViewId = 'data' | 'files' | 'memory' | 'skills' | 'plugins' | 'connections'
 
 export type Surface = 'library' | 'plugins'
 

@@ -102,7 +102,7 @@
   }
 
   function pageRow(p) {
-    return { key: "page:" + p.href, icon: "page", title: p.label, sub: p.sub || "", where: p.where, href: p.href };
+    return { key: "page:" + p.href, icon: "page", title: p.label, sub: p.sub || "", where: p.where === "Page" ? "Go to" : p.where, href: p.href };
   }
 
   const SECTION_KEYWORDS = {
@@ -113,11 +113,24 @@
     files: "documents uploads",
   };
 
+  const PLUGIN_SECTIONS = { skill: "skills", plugin: "plugins", mcp_source: "connections" };
+
   function librarySectionPages(data) {
     const out = [];
     ((data && data.tabs) || []).forEach((tab) => {
       (tab.sections || []).forEach((sec) => {
-        if (!sec || !sec.key || !sec.label) return;
+        const pluginsOn = typeof document !== "undefined" && !!document.getElementById("nav-plugins");
+        if (!sec || !sec.key || !sec.label || (pluginsOn && sec.key === "data_app")) return;
+        if (pluginsOn && PLUGIN_SECTIONS[sec.key]) {
+          out.push({
+            label: "Plugins › " + sec.label,
+            href: "/plugins?view=" + PLUGIN_SECTIONS[sec.key],
+            where: "Page",
+            keywords: SECTION_KEYWORDS[sec.key] || "",
+            sub: "",
+          });
+          return;
+        }
         const anchor = sec.key === "recipe" ? "recipes" : "lib-sec-" + sec.key;
         out.push({
           label: "Library › " + sec.label,
@@ -173,7 +186,7 @@
     if (first === "chats") return "chats";
     if (first === "agents") return "agents";
     if (first === "artifacts") return "artifacts";
-    if (["library", "marketplace", "data-packages", "memory"].indexOf(first) !== -1) return "library";
+    if (["library", "plugins", "marketplace", "data-packages", "memory"].indexOf(first) !== -1) return "library";
     return "";
   }
 
@@ -207,7 +220,7 @@
         .map(pageRow),
       query
     ).slice(0, 6);
-    if (pageHits.length) groups.push({ label: "Pages", rows: pageHits });
+    if (pageHits.length) groups.push({ label: "Places", rows: pageHits });
     const chatHits = titleFirst(chats.filter((s) => matches(s.title, terms)).map(chatRow), query).slice(0, 5);
     if (chatHits.length) groups.push({ label: "Chats", rows: chatHits, tagless: true });
     const agentHits = titleFirst(

@@ -2203,7 +2203,9 @@
     } else if (!mine) {
       line = {
         each_person: 'Signs in with <strong>your own account</strong>. If it does not work, connect your account in ' +
-          '<a href="/library?view=connections&sel=' + encodeURIComponent('mcp_source:' + c.id) + '">Library</a>.',
+          (document.getElementById('nav-plugins')
+            ? '<a href="/plugins?sel=' + encodeURIComponent('mcp_source:' + c.id) + '">Plugins</a>.'
+            : '<a href="/library?view=connections&sel=' + encodeURIComponent('mcp_source:' + c.id) + '">Library</a>.'),
         owner: 'Signs in with <strong>its owner’s account</strong> — here you act as them.',
         owner_only: 'Kept to its owner — these tools are not available to you in this agent.'
       }[signInMode(a, c.id)];
