@@ -24,13 +24,6 @@ def ctx(state_backend, seeded_app_both, home_on):
     return seeded_app_both["client"], _auth(seeded_app_both["admin_token"]), _auth(seeded_app_both["analyst_token"])
 
 
-def test_404_while_switch_off(state_backend, seeded_app_both):
-    if state_backend != "pg":
-        pytest.skip("home_layouts is Postgres-only (A3 ratchet)")
-    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
-    assert c.get("/api/me/home/layout", headers=tok).status_code == 404
-
-
 def test_roundtrip_per_user_and_reset(ctx):
     c, admin, analyst = ctx
     assert c.get("/api/me/home/layout", headers=admin).json() == {"layout": None, "updated_at": None}
@@ -47,19 +40,20 @@ def test_roundtrip_per_user_and_reset(ctx):
 
 
 @pytest.mark.parametrize(
-    "layout,status",
-    [({"version": True}, 422), ({"version": 1, "x": "a" * 17000}, 413)],
+    "layout,status,error",
+    [
+        pytest.param({"version": True}, 422, None, id="version-not-an-integer"),
+        pytest.param({"version": 1, "x": "a" * 17000}, 413, None, id="too-large"),
+        pytest.param([1], 422, None, id="not-an-object"),
+        pytest.param({"version": 1, "sections": ["needs"]}, 422, "invalid_layout", id="sections-not-allowed"),
+    ],
 )
-def test_validation(ctx, layout, status):
+def test_validation(ctx, layout, status, error):
     c, admin, _b = ctx
-    assert c.put("/api/me/home/layout", json={"layout": layout}, headers=admin).status_code == status
-    assert c.put("/api/me/home/layout", json={"layout": [1]}, headers=admin).status_code == 422
-
-
-def test_shape_validation(ctx):
-    c, admin, _b = ctx
-    r = c.put("/api/me/home/layout", json={"layout": {"version": 1, "sections": ["needs"]}}, headers=admin)
-    assert r.status_code == 422 and r.json()["detail"]["error"] == "invalid_layout"
+    r = c.put("/api/me/home/layout", json={"layout": layout}, headers=admin)
+    assert r.status_code == status
+    if error:
+        assert r.json()["detail"]["error"] == error
 
 
 def test_stale_base_is_refused(ctx):
@@ -75,16 +69,15 @@ def test_stale_base_is_refused(ctx):
     assert c.get(url, headers=admin).json()["layout"]["order"] == ["needs"]
     fresh = second.json()["updated_at"]
     assert c.put(url, json={"layout": {"version": 1}, "if_updated_at": fresh}, headers=admin).status_code == 200
-    assert c.put(url, json={"layout": {"version": 1, "order": ["new"]}}, headers=admin).status_code == 200
-
-
-def test_stale_base_after_reset_is_refused(ctx):
-    c, admin, _b = ctx
-    url = "/api/me/home/layout"
-    base = c.put(url, json={"layout": {"version": 1, "order": ["needs"]}}, headers=admin).json()["updated_at"]
+    base = c.put(url, json={"layout": {"version": 1, "order": ["new"]}}, headers=admin)
+    assert base.status_code == 200
     assert c.delete(url, headers=admin).status_code == 204
-    stale = c.put(url, json={"layout": {"version": 1, "order": ["tasks"]}, "if_updated_at": base}, headers=admin)
-    assert stale.status_code == 409 and stale.json()["detail"]["error"] == "layout_conflict"
+    reset = c.put(
+        url,
+        json={"layout": {"version": 1, "order": ["tasks"]}, "if_updated_at": base.json()["updated_at"]},
+        headers=admin,
+    )
+    assert reset.status_code == 409 and reset.json()["detail"]["error"] == "layout_conflict"
     assert c.get(url, headers=admin).json()["layout"] is None
 
 

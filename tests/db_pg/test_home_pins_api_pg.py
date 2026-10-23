@@ -80,6 +80,8 @@ def test_every_route_is_404_while_the_switch_is_off(state_backend, seeded_app_bo
     assert c.put("/api/me/home/pins/order", json={"ids": []}, headers=tok).status_code == 404
     assert c.delete("/api/me/home/pins/x", headers=tok).status_code == 404
     assert c.get("/api/me/home/tile-candidates", headers=tok).status_code == 404
+    assert c.post("/api/me/home/pins/from-query", json={"sql": "SELECT 42 AS n"}, headers=tok).status_code == 404
+    assert c.get("/api/me/home/layout", headers=tok).status_code == 404
 
 
 def test_pin_roundtrip_and_idempotency(ctx):
