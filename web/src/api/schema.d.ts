@@ -44154,6 +44154,12 @@ export interface components {
              * @default []
              */
             bullets: components["schemas"]["BriefBullet"][];
+            /**
+             * Compared
+             * @description A previous occurrence or a related meeting or issue was read for this brief.
+             * @default false
+             */
+            compared: boolean;
             /** Message */
             message?: string | null;
             /**

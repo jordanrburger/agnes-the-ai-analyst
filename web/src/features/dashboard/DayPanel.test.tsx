@@ -34,6 +34,7 @@ const row = (over: Partial<DayFeed['items'][number]>): DayFeed['items'][number] 
 const READY: DayBrief = {
   state: 'ready',
   nothing_new: false,
+  compared: true,
   prepared_at: now.toISOString(),
   bullets: [{ text: 'Petr owes the Q4 numbers from last week.', sources: ['previous'] }],
   sources: [{ id: 'previous', kind: 'previous', label: 'Last time, Oct 16', url: null }],
@@ -88,15 +89,15 @@ describe('the day panel', () => {
   })
 
   it('starts the brief straight away from Prepare', async () => {
-    const client = setup({ ...READY, bullets: [], sources: [], nothing_new: true })
+    const client = setup({ ...READY, bullets: [], sources: [], nothing_new: true, compared: false })
     fireEvent.click(screen.getByRole('button', { name: 'Prepare for Agnes Sync' }))
-    expect(await screen.findByText('Nothing new since last time.')).toBeTruthy()
+    expect(await screen.findByText(/Nothing beyond what’s above/)).toBeTruthy()
     await waitFor(() => expect(client.brief).toHaveBeenCalledTimes(1))
   })
 
   it('opens an issue with its own actions', async () => {
     setup(READY)
     fireEvent.click(screen.getByRole('button', { name: /Ship it/ }))
-    expect(await screen.findByRole('button', { name: 'Help me with this' })).toBeTruthy()
+    expect(await screen.findByRole('button', { name: 'Ask in chat' })).toBeTruthy()
   })
 })

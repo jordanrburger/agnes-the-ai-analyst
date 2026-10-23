@@ -33175,6 +33175,12 @@
             "title": "Bullets",
             "type": "array"
           },
+          "compared": {
+            "default": false,
+            "description": "A previous occurrence or a related meeting or issue was read for this brief.",
+            "title": "Compared",
+            "type": "boolean"
+          },
           "message": {
             "anyOf": [
               {

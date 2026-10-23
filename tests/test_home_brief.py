@@ -19,6 +19,7 @@ def client(seeded_app, monkeypatch):
     monkeypatch.setattr(switches, "switch_value", lambda name: name == "home_dashboard" or real(name))
     home_day._cache._data.clear()
     home_brief._briefs._data.clear()
+    monkeypatch.setattr(home_brief, "_rate_limit", lambda uid: None)
     source = {"id": "src", "name": "Source"}
     monkeypatch.setattr(home_day, "_source_for", lambda user, kind: (source, "connected"))
     monkeypatch.setattr(home_day, "_tool_for", lambda src, kind: {"tool_id": f"src.{home_day.TOOL[kind]}"})
@@ -116,3 +117,24 @@ def test_no_server_model_says_so(client, monkeypatch):
     with patch("app.api.mcp_passthrough.invoke_passthrough_tool", new=_upstream):
         body = c.post("/api/me/home/day/brief", headers=h, json={"kind": "meeting", "id": "sync"}).json()
     assert body["state"] == "not_configured"
+
+
+def test_refresh_writes_a_new_brief_and_a_model_failure_says_so(client, monkeypatch):
+    from connectors.llm.exceptions import LLMError
+
+    c, h = client
+    fake = _Fake({"nothing_new": False, "bullets": [{"text": "Still open.", "sources": ["item"]}]})
+    monkeypatch.setattr(home_brief, "_extractor", lambda: fake)
+    with patch("app.api.mcp_passthrough.invoke_passthrough_tool", new=_upstream):
+        c.post("/api/me/home/day/brief", headers=h, json={"kind": "issue", "id": "TEAG-641"})
+        c.post("/api/me/home/day/brief", headers=h, json={"kind": "issue", "id": "TEAG-641", "fresh": True})
+        assert len(fake.prompts) == 2
+
+        def broken(**_kw):
+            raise LLMError("down")
+
+        fake.extract_json = broken
+        body = c.post(
+            "/api/me/home/day/brief", headers=h, json={"kind": "issue", "id": "TEAG-641", "fresh": True}
+        ).json()
+    assert body["state"] == "error" and body["bullets"] == []
