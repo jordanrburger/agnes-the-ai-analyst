@@ -824,6 +824,18 @@ def test_build_bootstrap_carries_artifact_settings_only_on_artifact_pages(
     assert "artifacts" not in spa.build_bootstrap(PLAIN_USER, "tok", ROUTES[2], list(ROUTES))
 
 
+def test_build_bootstrap_tells_home_which_features_it_can_show(monkeypatch: pytest.MonkeyPatch) -> None:
+    import dataclasses
+
+    home = dataclasses.replace(ROUTES[2], path="/dashboard")
+    monkeypatch.setattr(spa, "_artifacts_available", lambda: False)
+    monkeypatch.setattr(spa, "get_agent_profiles_enabled", lambda: True)
+    assert spa.build_bootstrap(PLAIN_USER, "tok", home, [home])["home"] == {"artifacts": False, "agents": True}
+    monkeypatch.setattr(spa, "_artifacts_available", lambda: (_ for _ in ()).throw(RuntimeError("down")))
+    assert spa.build_bootstrap(PLAIN_USER, "tok", home, [home])["home"]["artifacts"] is False
+    assert "home" not in spa.build_bootstrap(PLAIN_USER, "tok", ROUTES[2], list(ROUTES))
+
+
 def test_literal_siblings_lists_only_literal_get_paths_the_template_matches() -> None:
     from fastapi.responses import PlainTextResponse
 

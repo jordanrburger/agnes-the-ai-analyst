@@ -72761,6 +72761,17 @@
             ],
             "title": "Last Run At"
           },
+          "last_success": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScheduleRunOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The schedule's newest succeeded run, only when `include_last_success` is set."
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -72775,6 +72786,17 @@
               }
             ],
             "title": "Next Run At"
+          },
+          "previous_success": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScheduleRunOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The succeeded run before `last_success`, only when `include_last_success` is set."
           },
           "prompt": {
             "anyOf": [
@@ -92136,6 +92158,16 @@
       },
       "UnreadCount": {
         "properties": {
+          "admin_signals": {
+            "default": 0,
+            "title": "Admin Signals",
+            "type": "integer"
+          },
+          "agents_need_you": {
+            "default": 0,
+            "title": "Agents Need You",
+            "type": "integer"
+          },
           "count": {
             "title": "Count",
             "type": "integer"
@@ -169486,7 +169518,7 @@
     },
     "/api/notifications/unread-count": {
       "get": {
-        "description": "What the bell shows.\n\n``count`` is every unread, unhandled notification. ``needs_you`` is how\nmany items still wait on you, read or not, and ``needs_you_new`` how many\nof those arrived or came back since you last called ``POST /seen``. ``updates_unread`` counts unread\nitems that ask nothing of you.",
+        "description": "What the bell shows.\n\n``count`` is every unread, unhandled notification. ``needs_you`` is how\nmany items still wait on you, read or not, and ``needs_you_new`` how many\nof those arrived or came back since you last called ``POST /seen``. ``updates_unread`` counts unread\nitems that ask nothing of you. ``agents_need_you`` and, for an admin, ``admin_signals`` are the\nagent runs and admin checks waiting on you; the Inbox badge adds both to ``needs_you``.",
         "operationId": "unread_count_api_notifications_unread_count_get",
         "parameters": [
           {
@@ -178064,6 +178096,18 @@
         "description": "Every schedule you own, across every agent \u2014 the activity view's read.\n\nNot `/api/v1/agents/schedules`, for the reason the module note above gives\nabout `/agents/attention`: `agents_admin` owns that prefix and declares\n`GET /{agent_id}`, so the path would resolve as `agent_id=\"schedules\"` and\n404. This sits beside `/agent-runs/attention`, which spans an owner's\nagents the same way.\n\nThe row shape, and why `last_dispatch_status` and `last_run` are two\nseparate fields rather than one, live in `app.services.agent_activity` \u2014\nthe `/agents/schedules` page server-renders from the same assembly, and the\ntwo must not be able to drift.",
         "operationId": "list_owner_schedules_api_v1_agent_schedules_get",
         "parameters": [
+          {
+            "description": "Also return each schedule's newest succeeded run as `last_success` and the one before it as `previous_success`.",
+            "in": "query",
+            "name": "include_last_success",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Also return each schedule's newest succeeded run as `last_success` and the one before it as `previous_success`.",
+              "title": "Include Last Success",
+              "type": "boolean"
+            }
+          },
           {
             "in": "header",
             "name": "authorization",
@@ -196095,55 +196139,6 @@
           }
         },
         "summary": "Corporate Memory",
-        "tags": [
-          "web"
-        ]
-      }
-    },
-    "/dashboard": {
-      "get": {
-        "operationId": "dashboard_dashboard_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Dashboard",
         "tags": [
           "web"
         ]
