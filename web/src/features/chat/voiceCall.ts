@@ -208,20 +208,22 @@ export const startBrowserCall = (deps: BrowserCallDeps): BrowserCall => {
     if (!ring) return
     const current = ring
     ring = null
-    try {
-      current.gain.gain.cancelScheduledValues(0)
-      current.gain.gain.value = 0
-      current.osc.stop()
-    } catch {
-      return
-    } finally {
+    const quiet = (step: () => void) => {
       try {
-        current.osc.disconnect()
-        current.gain.disconnect()
+        step()
       } catch {
         return
       }
     }
+    quiet(() => {
+      current.gain.gain.cancelScheduledValues(0)
+      current.gain.gain.value = 0
+      current.osc.stop()
+    })
+    quiet(() => {
+      current.osc.disconnect()
+      current.gain.disconnect()
+    })
   }
 
   const flushPlayback = () => {
