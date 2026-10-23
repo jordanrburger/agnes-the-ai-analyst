@@ -538,9 +538,13 @@
   {% if can_manage and pub.status == 'trashed' %}
   <button type="button" class="btn btn-primary" id="pd-restore" data-pd-restore>Restore from trash</button>
   {% endif %}
-  {% if web_editor_state == 'edit' %}
-  <button type="button" class="btn btn-secondary" id="pd-edit">Edit</button>
-  {% elif web_editor_state == 'final' %}
+  {% if web_editor and web_editor.state == 'edit' %}
+  {% if web_editor.route == 'agnes' %}
+  <a class="btn btn-secondary" id="pd-edit" href="{{ web_editor.agnes_url }}" data-edit-intent title="This page is edited with {{ instance_brand_short or 'Agnes' }}{% if web_editor.reason %} because {{ web_editor.reason }}{% endif %}.">Edit with {{ instance_brand_short or 'Agnes' }}</a>
+  {% else %}
+  <button type="button" class="btn btn-secondary" id="pd-edit" data-edit-intent>Edit</button>
+  {% endif %}
+  {% elif web_editor and web_editor.state == 'final' %}
   <button type="button" class="btn btn-secondary" id="pd-edit-final" disabled>Reopen as draft to edit</button>
   {% endif %}
   {% if can_owner and pub.status != 'trashed' %}
