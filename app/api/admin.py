@@ -6469,7 +6469,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "coach-mark tours (the welcome walkthrough on /chat, the /agents "
                 "and Connect cards, the skill-builder mark) and the analyst "
                 "checklist card in the rail foot, with its popover, its replay "
-                'control and the profile menu\'s "Start over onboarding" entry. '
+                'control and the Help menu\'s "Restart getting started" entry. '
                 "ON by default — a kill switch for an instance whose users already "
                 "know the product, not a new feature. The ADMIN setup chain is a "
                 "different card and is not affected. Hides UI only: "
