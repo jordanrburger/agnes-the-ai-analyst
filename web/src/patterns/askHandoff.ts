@@ -120,3 +120,90 @@ export function openChatTool(tool: ChatTool, draft = '') {
   }
   window.location.assign('/chat')
 }
+
+export const HANDOFF_MAX_AGE_MS = 60_000
+
+export interface HomeAsk {
+  text: string
+  files: number
+  about: ChatAbout | null
+}
+
+export interface HomeTool {
+  tool: ChatTool
+  draft: string
+}
+
+const CHAT_TOOLS: ReadonlySet<string> = new Set(['data', 'media', 'artifact', 'store', 'existing'])
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+const isChatAbout = (value: unknown): value is ChatAbout =>
+  isRecord(value) &&
+  (value.kind === 'meeting' || value.kind === 'issue') &&
+  typeof value.title === 'string'
+
+const isChatTool = (value: unknown): value is ChatTool =>
+  typeof value === 'string' && CHAT_TOOLS.has(value)
+
+const takeRecord = (key: string): Record<string, unknown> | null => {
+  try {
+    const raw = sessionStorage.getItem(key)
+    if (raw === null) return null
+    sessionStorage.removeItem(key)
+    const data: unknown = JSON.parse(raw)
+    return isRecord(data) ? data : null
+  } catch {
+    return null
+  }
+}
+
+const isFresh = (at: unknown, now: number) =>
+  typeof at === 'number' && now - at <= HANDOFF_MAX_AGE_MS
+
+export const takeHomeAsk = (now = Date.now()): HomeAsk | null => {
+  const data = takeRecord(ASK_HANDOFF_KEY)
+  if (!data || typeof data.text !== 'string' || !isFresh(data.at, now)) return null
+  const text = data.text.trim()
+  const files = typeof data.files === 'number' && Number.isInteger(data.files) ? data.files : 0
+  return {
+    text,
+    files: Math.max(files, 0),
+    about: text && isChatAbout(data.about) ? data.about : null,
+  }
+}
+
+export const takeHomeTool = (now = Date.now()): HomeTool | null => {
+  const data = takeRecord(CHAT_TOOL_KEY)
+  if (!data || !isChatTool(data.tool) || !isFresh(data.at, now)) return null
+  return { tool: data.tool, draft: typeof data.draft === 'string' ? data.draft.trim() : '' }
+}
+
+export const takeHomeFiles = (now = Date.now()): Promise<File[]> =>
+  new Promise((resolve) => {
+    try {
+      const open = indexedDB.open(HANDOFF_DB, 1)
+      open.onupgradeneeded = () => open.result.createObjectStore('files')
+      open.onerror = () => resolve([])
+      open.onsuccess = () => {
+        const db = open.result
+        const tx = db.transaction('files', 'readwrite')
+        const store = tx.objectStore('files')
+        const read = store.get('home')
+        read.onsuccess = () => {
+          const record: unknown = read.result
+          store.delete('home')
+          const files =
+            isRecord(record) && Array.isArray(record.files) && isFresh(record.at, now)
+              ? record.files.filter((file): file is File => file instanceof File)
+              : []
+          resolve(files)
+        }
+        read.onerror = () => resolve([])
+        tx.oncomplete = () => db.close()
+      }
+    } catch {
+      resolve([])
+    }
+  })

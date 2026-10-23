@@ -2,6 +2,7 @@ import { ResourceChip } from '../../patterns/ResourceChip'
 import type { ChatApi } from './api'
 import { askContextHref, askContextResource } from './askContextBlock'
 import { ConversionMark } from './ConversionMark'
+import { DAY_CHIP_TITLE } from './dayContext'
 import type { UserBlocks } from './userBlocks'
 import { useSentConversions } from './useSentConversions'
 
@@ -44,11 +45,7 @@ export const SentAttachments = ({
             glyph="connection"
             name={blocks.about.label}
             href={blocks.about.url ?? undefined}
-            title={
-              blocks.about.kind === 'meeting'
-                ? 'Asked about this meeting'
-                : 'Asked about this issue'
-            }
+            title={DAY_CHIP_TITLE[blocks.about.kind]}
             neutral
             size="sm"
           />
