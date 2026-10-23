@@ -98,7 +98,9 @@ def _wallet_available() -> bool:
 
 def feature_off(guard: str | None, user: dict[str, Any] | None = None, path: str = "") -> OffFeature | None:
     feature = FEATURES.get(guard or "")
-    if feature is None or (feature.switched_on is not None and feature.switched_on()):
+    if feature is None:
+        return None
+    if feature.switched_on() if feature.switched_on is not None else _switch_on(feature.switch):
         return None
     if path.startswith("/admin") and not (user or {}).get("is_admin"):
         return None
