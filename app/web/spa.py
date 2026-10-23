@@ -443,6 +443,7 @@ class SpaRoute:
     public: bool = False
     session_only: bool = False
     redirect: str | None = None
+    switch: str | None = None
 
 
 _ROUTE_KEYS: Final = frozenset(
@@ -466,6 +467,7 @@ _ROUTE_KEYS: Final = frozenset(
         "public",
         "session_only",
         "redirect",
+        "switch",
     }
 )
 
@@ -860,6 +862,9 @@ ENTITIES: dict[str, EntityLookup] = {
         exists=_memory_proposal_exists, not_found="proposal_not_found", denied=_memory_proposal_denied
     ),
     "memory_item": EntityLookup(exists=_memory_item_exists, not_found="item_not_found", denied=_memory_item_denied),
+    "artifact": EntityLookup(
+        exists=lambda value, user: _artifact_action_exists({"artifact_id": value}, user), not_found="artifact_not_found"
+    ),
     "artifact_action": EntityLookup(
         exists=lambda value, user: False, not_found="artifact_not_found", exists_params=_artifact_action_exists
     ),
@@ -923,6 +928,9 @@ def parse_spa_routes(data: dict[str, Any]) -> list[SpaRoute]:
         redirect = raw.get("redirect")
         if redirect is not None and type(redirect) is not str:
             raise ValueError(f"web/pages: {where}: redirect must be str or null")
+        switch = raw.get("switch")
+        if switch is not None and type(switch) is not str:
+            raise ValueError(f"web/pages: {where}: switch must be str or null")
         detail_back = raw.get("detail_back")
         if detail_back is not None and type(detail_back) is not str:
             raise ValueError(f"web/pages: {where}: detail_back must be str or null")
@@ -950,6 +958,7 @@ def parse_spa_routes(data: dict[str, Any]) -> list[SpaRoute]:
             public=_typed(raw, "public", bool, False, where),
             session_only=_typed(raw, "session_only", bool, False, where),
             redirect=redirect,
+            switch=switch,
         )
         if not route.path.startswith("/"):
             raise ValueError(f"web/pages: path must start with '/': {route.path!r}")
@@ -961,6 +970,11 @@ def parse_spa_routes(data: dict[str, Any]) -> list[SpaRoute]:
             raise ValueError(f"web/pages: unknown access {route.access!r} for {route.path}")
         if route.redirect is not None and route.redirect not in REDIRECTS:
             raise ValueError(f"web/pages: unknown redirect {route.redirect!r} for {route.path}")
+        if route.switch is not None and (route.spa or _rollout_switch(route.switch) is None):
+            raise ValueError(
+                f"web/pages: {where}: 'switch' names a rollout switch that turns a server page into this React "
+                f"page, so the route keeps 'spa': false: {route.path!r}"
+            )
         if route.public and (route.admin or route.access is not None or route.entity is not None):
             raise ValueError(
                 f"web/pages: {where}: a public route serves signed-out visitors, so it takes "
@@ -1254,8 +1268,33 @@ def literal_siblings(app_routes: Iterable[Any], template: str) -> list[str]:
     )
 
 
+def _rollout_switch(name: str) -> str | None:
+    from app.switches import get_switch
+
+    try:
+        return name if get_switch(name).purpose == "rollout" else None
+    except KeyError:
+        return None
+
+
+def switched_on(route: SpaRoute) -> bool:
+    if route.switch is None:
+        return False
+    from app.switches import switch_value
+
+    return bool(switch_value(route.switch))
+
+
+def render_switched_page(request: Request, user: dict[str, Any], path: str) -> Response | None:
+    """The React page for ``path`` while its rollout switch is on, else ``None`` for the server page."""
+    route = next((r for r in SPA_ROUTES if r.path == path and r.switch is not None), None)
+    if route is None or not switched_on(route):
+        return None
+    return render_shell(request, user, route, SPA_ROUTES)
+
+
 def _route_entry(route: SpaRoute, siblings: Mapping[str, list[str]]) -> dict[str, Any]:
-    entry: dict[str, Any] = {"path": route.path, "spa": route.spa}
+    entry: dict[str, Any] = {"path": route.path, "spa": route.spa or switched_on(route)}
     if "{" in route.path:
         entry["literal_siblings"] = list(siblings.get(route.path, []))
     if route.section_tabs:

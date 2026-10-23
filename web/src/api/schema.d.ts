@@ -36617,6 +36617,8 @@ export interface components {
             url?: string | null;
             /** Versions Url */
             versions_url?: string | null;
+            /** @description Only with include=viewer: the caller's view of the artifact. */
+            viewer?: components["schemas"]["ArtifactViewerContext"] | null;
             /** Visibility */
             visibility?: string | null;
             /** Writing Style Ref */
@@ -36783,6 +36785,13 @@ export interface components {
             time_range?: {
                 [key: string]: unknown;
             } | null;
+        };
+        /** ArtifactLastRead */
+        ArtifactLastRead: {
+            /** At */
+            at?: string | null;
+            /** Version */
+            version: number;
         };
         /** ArtifactLinkItem */
         ArtifactLinkItem: {
@@ -36990,6 +36999,8 @@ export interface components {
             versions_url?: string | null;
             /** Via Group Ids */
             via_group_ids?: string[] | null;
+            /** @description Only with include=viewer: the caller's view of the artifact. */
+            viewer?: components["schemas"]["ArtifactViewerContext"] | null;
             /** Visibility */
             visibility?: string | null;
             /** Webhook Count */
@@ -37546,6 +37557,92 @@ export interface components {
             /** Writing Style Ref */
             writing_style_ref?: string | null;
         };
+        /** ArtifactVersionListed */
+        ArtifactVersionListed: {
+            /** Actions */
+            actions?: {
+                [key: string]: unknown;
+            }[] | null;
+            /** Actions Hash */
+            actions_hash?: string | null;
+            /** Artifact Id */
+            artifact_id?: string | null;
+            /** Author Agent Id */
+            author_agent_id?: string | null;
+            /**
+             * Author Name
+             * @description The person's name, or the agent's, who published it.
+             */
+            author_name?: string | null;
+            /** Author User Id */
+            author_user_id?: string | null;
+            /** Base Version */
+            base_version?: number | null;
+            /** Code Review Binding */
+            code_review_binding?: string | null;
+            /** Code Review Findings */
+            code_review_findings?: {
+                [key: string]: unknown;
+            }[] | null;
+            /** Code Review Note */
+            code_review_note?: string | null;
+            /** Code Review Policy */
+            code_review_policy?: string | null;
+            /** Code Review Requested At */
+            code_review_requested_at?: string | null;
+            /** Code Review Reviewed At */
+            code_review_reviewed_at?: string | null;
+            /** Code Review Reviewer */
+            code_review_reviewer?: string | null;
+            /** Code Review Run */
+            code_review_run?: string | null;
+            /** Code Review State */
+            code_review_state?: string | null;
+            /** Content System Digest */
+            content_system_digest?: string | null;
+            /** Content System Ref */
+            content_system_ref?: string | null;
+            /** Design System Ref */
+            design_system_ref?: string | null;
+            /** Finalized At */
+            finalized_at?: string | null;
+            /** Html Bytes */
+            html_bytes?: number | null;
+            /** Html Key */
+            html_key?: string | null;
+            /** Html Sha256 */
+            html_sha256?: string | null;
+            /** Keywords */
+            keywords?: string[] | null;
+            /** Note */
+            note?: string | null;
+            /** Number */
+            number: number;
+            /** Queries Hash */
+            queries_hash?: string | null;
+            /** Queries Key */
+            queries_key?: string | null;
+            /** Reserved At */
+            reserved_at?: string | null;
+            /** Source Bytes */
+            source_bytes?: number | null;
+            /** Source Key */
+            source_key?: string | null;
+            /** Source Type */
+            source_type?: string | null;
+            /** State */
+            state?: string | null;
+            /** Summary */
+            summary?: string | null;
+            /** Summary Source */
+            summary_source?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Writing Style Digest */
+            writing_style_digest?: string | null;
+            /** Writing Style Ref */
+            writing_style_ref?: string | null;
+        };
         /**
          * ArtifactVersionPublished
          * @description ``POST /api/artifacts/{id}/versions`` — the new version plus the reader URLs.
@@ -37643,11 +37740,38 @@ export interface components {
         /** ArtifactVersionsResponse */
         ArtifactVersionsResponse: {
             /** Data */
-            data: components["schemas"]["ArtifactVersion"][];
+            data: components["schemas"]["ArtifactVersionListed"][];
             /** Head Version */
             head_version?: number | null;
             /** May Publish */
             may_publish: boolean;
+        };
+        /**
+         * ArtifactViewerContext
+         * @description What the artifact viewer needs about the caller (``include=viewer``).
+         */
+        ArtifactViewerContext: {
+            /**
+             * Ask Url
+             * @description Ask Agnes on this artifact, when the caller may start one.
+             */
+            ask_url?: string | null;
+            /** Is Admin */
+            is_admin: boolean;
+            /** @description The version the caller last opened and when, while readership is on. */
+            last_read?: components["schemas"]["ArtifactLastRead"] | null;
+            /**
+             * Level
+             * @description The caller's level: read, contribute, manage, owner or admin.
+             */
+            level: string;
+            /**
+             * May Start Chat
+             * @description The caller may open a chat, e.g. to incorporate a comment.
+             */
+            may_start_chat: boolean;
+            /** Owner Name */
+            owner_name?: string | null;
         };
         /**
          * ArtifactWatch
@@ -92404,7 +92528,10 @@ export interface operations {
     };
     get_artifact_api_artifacts__artifact_id__get: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description viewer adds the caller's level, Ask Agnes link and last read version. */
+                include?: "viewer" | null;
+            };
             header?: {
                 authorization?: string | null;
             };

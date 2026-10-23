@@ -164,8 +164,30 @@ class ArtifactCover(_Out):
     )
 
 
+class ArtifactLastRead(_Out):
+    version: int
+    at: Stamp | None = None
+
+
+class ArtifactViewerContext(_Out):
+    """What the artifact viewer needs about the caller (``include=viewer``)."""
+
+    level: str = Field(description="The caller's level: read, contribute, manage, owner or admin.")
+    is_admin: bool
+    owner_name: str | None = None
+    ask_url: str | None = Field(default=None, description="Ask Agnes on this artifact, when the caller may start one.")
+    may_start_chat: bool = Field(description="The caller may open a chat, e.g. to incorporate a comment.")
+    last_read: ArtifactLastRead | None = Field(
+        default=None, description="The version the caller last opened and when, while readership is on."
+    )
+
+
 class ArtifactDetail(ArtifactOut, ArtifactHeadSummary):
     """``GET /api/artifacts/{id}`` — the artifact plus its head version's summary and cover."""
+
+    viewer: ArtifactViewerContext | None = Field(
+        default=None, description="Only with include=viewer: the caller's view of the artifact."
+    )
 
     cover_source: Literal["author", "extracted", "generated"] | None = Field(
         default=None,
@@ -359,8 +381,12 @@ class ArtifactVersionPublished(ArtifactVersion, ArtifactReaderUrls):
     """``POST /api/artifacts/{id}/versions`` — the new version plus the reader URLs."""
 
 
+class ArtifactVersionListed(ArtifactVersion):
+    author_name: str | None = Field(default=None, description="The person's name, or the agent's, who published it.")
+
+
 class ArtifactVersionsResponse(_Out):
-    data: list[ArtifactVersion]
+    data: list[ArtifactVersionListed]
     head_version: int | None = None
     may_publish: bool
 

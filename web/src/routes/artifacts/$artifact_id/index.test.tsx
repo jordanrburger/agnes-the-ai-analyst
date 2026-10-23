@@ -1,0 +1,117 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
+import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createApiClient } from '../../../api/client'
+import type { Bootstrap } from '../../../bootstrap'
+import { createAppRouter } from '../../../router'
+
+type Handler = (req: Request) => Response | Promise<Response>
+const handlers = new Map<string, Handler>()
+
+function json(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  })
+}
+
+beforeEach(() => {
+  handlers.clear()
+  window.localStorage.clear()
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    const req = new Request(input, init)
+    const url = new URL(req.url)
+    const handler = handlers.get(`${req.method} ${url.pathname}`)
+    if (!handler) return json({ detail: `unhandled ${req.method} ${url.pathname}` }, 500)
+    return handler(req)
+  })
+})
+afterEach(() => vi.unstubAllGlobals())
+
+const ID = 'a1'
+
+function artifact(level: string, extra: Record<string, unknown> = {}) {
+  return {
+    id: ID,
+    title: 'Q3 revenue review',
+    status: 'final',
+    head_version: 2,
+    url: 'https://artifacts.example.com/p/a1',
+    review_url: 'https://artifacts.example.com/p/a1/review',
+    raw_url: 'https://artifacts.example.com/p/a1/raw',
+    visibility: 'instance',
+    viewer: { level, is_admin: false, may_start_chat: true, last_read: null },
+    ...extra,
+  }
+}
+
+function mount(level: string, extra: Record<string, unknown> = {}) {
+  handlers.set(`GET /api/artifacts/${ID}`, () => json(artifact(level, extra)))
+  handlers.set(`GET /api/artifacts/${ID}/versions`, () =>
+    json({
+      data: [
+        { number: 2, note: 'Added EMEA', author_name: 'Dana' },
+        { number: 1, author_name: 'Dana' },
+      ],
+      head_version: 2,
+      may_publish: true,
+    }),
+  )
+  handlers.set(`GET /api/artifacts/${ID}/comments`, () => json({ data: [] }))
+  handlers.set('GET /api/artifacts/access-requests', () => json({ data: [] }))
+  handlers.set(`POST /api/artifacts/${ID}/embed-codes`, () => json({ codes: { '2': 'c2' } }))
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  })
+  const bootstrap: Bootstrap = {
+    user: { id: 'u-me', email: 'ada@example.com', name: 'Ada', is_admin: false },
+    csrf_token: 'csrf-test',
+    instance: { name: 'Acme Analyst', brand: 'Agnes' },
+    route: '/artifacts/{artifact_id}',
+    routes: [{ path: '/artifacts/{artifact_id}', spa: true }],
+  }
+  const router = createAppRouter(
+    bootstrap,
+    createApiClient('csrf-test', 'http://localhost'),
+    createMemoryHistory({ initialEntries: [`/artifacts/${ID}`] }),
+  )
+  render(
+    <QueryClientProvider client={queryClient}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  )
+}
+
+describe('artifact viewer', () => {
+  it('gives the owner Share and every link and lifecycle action in ⋯', async () => {
+    const user = userEvent.setup()
+    mount('owner')
+    expect(await screen.findByRole('heading', { name: 'Q3 revenue review' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Share' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'More actions' }))
+    for (const name of ['Copy link', 'Copy review link', 'Watch…', 'Rename…', 'Rotate link']) {
+      expect(await screen.findByRole('menuitem', { name })).toBeInTheDocument()
+    }
+    expect(screen.getByRole('menuitem', { name: 'Move to trash' })).toBeInTheDocument()
+  })
+
+  it('gives a reader no Share, rename or trash', async () => {
+    const user = userEvent.setup()
+    mount('read')
+    await screen.findByRole('heading', { name: 'Q3 revenue review' })
+    expect(screen.queryByRole('button', { name: 'Share' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'More actions' }))
+    expect(await screen.findByRole('menuitem', { name: 'Watch…' })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: 'Rename…' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: 'Move to trash' })).not.toBeInTheDocument()
+  })
+
+  it('shows a trashed artifact with Restore and its preview hidden', async () => {
+    mount('manage', { status: 'trashed' })
+    expect(await screen.findByText('In trash', { selector: 'p' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Restore' })).toBeInTheDocument()
+    expect(screen.getByText('The preview is hidden while it’s in the trash.')).toBeInTheDocument()
+  })
+})

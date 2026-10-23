@@ -1,0 +1,18 @@
+{
+  "path": "/artifacts/{artifact_id}",
+  "status": {
+    "state": "building",
+    "pr": 5319
+  },
+  "route": {
+    "spa": false,
+    "title": "Artifact",
+    "chrome": "app",
+    "guard": "artifacts",
+    "admin": false,
+    "entity": "artifact",
+    "legacy": false,
+    "app_screen": true,
+    "switch": "artifact_viewer"
+  }
+}

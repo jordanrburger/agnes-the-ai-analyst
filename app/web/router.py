@@ -10350,6 +10350,12 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
     # (never 403s) when the caller cannot see the artifact at all, the
     # same existence non-leak `require_artifact_level` always enforces.
     user, pub, level = _require_read(request, user)
+    from app.web.spa import render_switched_page
+
+    if request.query_params.get("page") != "classic":
+        viewer_page = render_switched_page(request, user, "/artifacts/{artifact_id}")
+        if viewer_page is not None:
+            return viewer_page
     svc = _service()
 
     versions = svc.repo.list_versions(pub["id"])

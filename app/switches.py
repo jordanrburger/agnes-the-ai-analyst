@@ -2163,9 +2163,9 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "The artifact viewer: an artifact's page leads with the artifact and what changed since you last looked, "
-            "its settings sit in one sheet with one Save, Share opens one dialog for groups, people and who can open "
-            "the link, and the Artifacts list offers Quick look (Space) and a one-question Watch. A card opens the "
+            "The artifact viewer: /artifacts/{id} becomes a full-page viewer (a slim bar, the artifact on the whole "
+            "canvas, a toggled side panel, Present), Share opens one dialog for groups, people and who can open the "
+            "link, and the Artifacts list offers Quick look (Space) and a one-question Watch. A card opens the "
             "artifact's page instead of a new tab. Off: the artifact page and list behave as before."
         ),
     ),

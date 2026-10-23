@@ -814,13 +814,53 @@ def create_artifact(body: ArtifactCreate, user: Any = Depends(get_current_user),
 # one artifact
 # ---------------------------------------------------------------------------
 @router.get("/{artifact_id}", response_model=ArtifactDetail, response_model_exclude_unset=True)
-def get_artifact(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
-    _user, pub, level = ctx
+def get_artifact(
+    request: Request,
+    include: Literal["viewer"] | None = Query(
+        default=None, description="viewer adds the caller's level, Ask Agnes link and last read version."
+    ),
+    ctx: Any = Depends(_require_read),
+    svc: Any = Depends(_service),
+) -> dict:
+    user, pub, level = ctx
     out = {**svc._decorated(pub), **svc.head_summary(pub)}
     out.update(svc.cover_view(out))
     if not pub_access.at_least(level, "manage"):
         _drop_manager_only(out)
+    if include == "viewer":
+        out["viewer"] = _viewer_context(request, user, pub, level, svc)
     return out
+
+
+def _viewer_context(request: Request, user: Any, pub: dict, level: str, svc: Any) -> dict:
+    from app.api.chat import user_may_start_chat
+    from app.artifacts import pages as artifact_pages
+    from app.auth.access import is_user_admin
+    from app.instance_config import artifact_chat_enabled
+    from src.repositories import users_repo
+
+    me = human_id(user)
+    owner = users_repo().get_by_id(pub["owner_user_id"]) or {}
+    may_chat = user_may_start_chat(request.app, user)
+    ask_url = None
+    if artifact_chat_enabled() and pub.get("chat_enabled") and may_chat and pub.get("share_id"):
+        ask_url = artifact_pages.ask_page_path(str(pub["share_id"]))
+    last_read = None
+    if pub.get("readership_enabled"):
+        try:
+            mine = next((r for r in svc.reads.readers(pub["id"]) if r.get("user_id") == me), None)
+        except Exception:
+            mine = None
+        if mine and mine.get("last_read_at"):
+            last_read = {"version": int(mine["version_number"]), "at": mine["last_read_at"]}
+    return {
+        "level": level,
+        "is_admin": is_user_admin(me),
+        "owner_name": owner.get("name") or owner.get("email") or None,
+        "ask_url": ask_url,
+        "may_start_chat": may_chat,
+        "last_read": last_read,
+    }
 
 
 @router.get("/{artifact_id}/cover", response_class=Response, responses={200: {"content": {"image/*": {}}}})
@@ -1016,7 +1056,33 @@ def list_versions(ctx: Any = Depends(_require_read), svc: Any = Depends(_service
 
     _user, pub, level = ctx
     versions = svc.repo.list_versions(pub["id"])
-    return {"data": versions, "head_version": pub.get("head_version"), "may_publish": at_least(level, "manage")}
+    names = _author_names(versions)
+    data = [
+        {**v, "author_name": names.get(v.get("author_user_id") or f"agent:{v.get('author_agent_id')}")}
+        for v in versions
+    ]
+    return {"data": data, "head_version": pub.get("head_version"), "may_publish": at_least(level, "manage")}
+
+
+def _author_names(versions: list[dict]) -> dict[str, str]:
+    from src.repositories import agents_repo, users_repo
+
+    names: dict[str, str] = {}
+    for v in versions:
+        uid, aid = v.get("author_user_id"), v.get("author_agent_id")
+        key = uid or (f"agent:{aid}" if aid else "")
+        if not key or key in names:
+            continue
+        try:
+            if uid:
+                found = users_repo().get_by_id(uid) or {}
+                names[key] = found.get("name") or found.get("email") or uid
+            else:
+                found = agents_repo().get_by_id(aid) or {}
+                names[key] = found.get("name") or "An agent"
+        except Exception:
+            names[key] = uid or "An agent"
+    return names
 
 
 @router.get("/{artifact_id}/versions/{number}", response_model=ArtifactVersion, response_model_exclude_unset=True)
@@ -1841,7 +1907,12 @@ def create_filtered_run(
     responses={202: {"model": ArtifactFilteredRun, "description": "The run is still in flight."}},
 )
 def get_filtered_run(
-    artifact_id: str, name: str, run_key: str, request: Request, response: Response, ctx: Any = Depends(_require_agent_read)
+    artifact_id: str,
+    name: str,
+    run_key: str,
+    request: Request,
+    response: Response,
+    ctx: Any = Depends(_require_agent_read),
 ) -> dict:
     """One filtered run's state: `202` while it runs, `200` with rows and the
     verification projection when ready (or failed, with `error`). Only the

@@ -9,6 +9,7 @@ export const ARCHETYPES = [
   'SettingsOverview',
   'SettingsArea',
   'BuilderShell',
+  'ViewerPage',
 ] as const
 
 export {
@@ -283,6 +284,7 @@ export {
 } from './ArtifactCover'
 export { ArtifactFrame, type ArtifactFrameProps, type ArtifactFrameState } from './ArtifactFrame'
 export { QuickLook, type QuickLookProps } from './QuickLook'
+export { ViewerPage, type ViewerBar, type ViewerPageProps, type ViewerPanel } from './ViewerPage'
 export { ListSearch, LongList, type ListSearchProps, type LongListProps } from './LongList'
 export { LogoOrMonogram, type LogoOrMonogramProps } from './LogoOrMonogram'
 export { BulkBar, type BulkAction, type BulkBarProps } from './BulkBar'

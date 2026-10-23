@@ -79,3 +79,18 @@ def test_switch_off_keeps_the_previous_page(web_client, owner_headers, fake_serv
     assert 'id="pd-reading-boot"' not in text
     assert 'id="pd-sheet"' not in text
     assert 'id="pd-people-add-input"' in text
+
+
+def test_switch_on_serves_the_viewer_and_classic_keeps_the_settings_sheet(
+    web_client,  # noqa: F811
+    owner_headers,  # noqa: F811
+    fake_service,  # noqa: F811
+    monkeypatch,
+):
+    monkeypatch.setattr("app.web.spa.switched_on", lambda route: True)
+    pub = _make_pub(fake_service, "Viewer doc")
+    viewer = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    assert 'id="agnes-bootstrap"' in viewer
+    assert 'id="pd-sheet"' not in viewer
+    classic = web_client.get(f"/artifacts/{pub['id']}?page=classic", headers=owner_headers).text
+    assert 'id="pd-sheet"' in classic

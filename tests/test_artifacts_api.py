@@ -728,6 +728,16 @@ def test_chat_settings_are_refused_over_the_api_while_the_switch_is_off(
     assert body["chat_enabled"] is True and body["chat_available"] is False
 
 
+def test_detail_carries_the_viewer_context_only_when_asked(client: TestClient, auth_headers, created_pub, monkeypatch):
+    monkeypatch.setattr("app.api.chat.user_may_start_chat", lambda app, user: True)
+    plain = client.get(f"/api/artifacts/{created_pub['id']}", headers=auth_headers).json()
+    assert "viewer" not in plain
+    r = client.get(f"/api/artifacts/{created_pub['id']}?include=viewer", headers=auth_headers)
+    assert r.status_code == 200, r.text
+    viewer = r.json()["viewer"]
+    assert viewer["level"] in {"owner", "admin"} and viewer["last_read"] is None
+
+
 def test_non_visible_artifact_is_404_not_403(client: TestClient, other_user_headers, created_pub):
     r = client.get(f"/api/artifacts/{created_pub['id']}", headers=other_user_headers)
     assert r.status_code == 404 and r.json()["detail"]["error"] == "artifact_not_found"

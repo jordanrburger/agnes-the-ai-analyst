@@ -1,0 +1,359 @@
+import { Button, copyToClipboard } from '@keboola/design'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import type { ApiClient } from '../../api/client'
+import type { Bootstrap } from '../../bootstrap'
+import { ArtifactFrame, type ViewerPageProps, type ViewerPanel } from '../../patterns'
+import { toast } from '../../patterns/toast'
+import { embedSrc } from '../artifact-reading/ArtifactReading'
+import { baseline, readSeen, whatChanged, writeSeen, type Seen } from '../artifact-reading/model'
+import { WatchChannelDialog } from '../artifacts-filters/WatchChannelDialog'
+import { ShareDialog } from '../share-dialog/ShareDialog'
+import { viewerApi, VIEWER_KEYS, type ArtifactView, type VersionRow } from './api'
+import { Banners } from './banners'
+import { AskButton, Lead, Marks, VersionChip, at, viewerMenu } from './bar'
+import { ConfirmDialog, TextDialog, type ConfirmKind, type ViewerDialog } from './dialogs'
+
+function storage(): Storage | null {
+  try {
+    return window.localStorage
+  } catch {
+    return null
+  }
+}
+
+const RETURN_RE = /^\/artifacts(?:[?#]|$)/
+
+function backHref(): string {
+  const target = new URLSearchParams(window.location.search).get('return')
+  return target && RETURN_RE.test(target) ? target : '/artifacts'
+}
+
+function readingVersions(versions: VersionRow[]) {
+  return versions.map((v) => ({
+    number: v.number,
+    note: v.note,
+    summary: v.summary,
+    author: v.author_name,
+    author_user_id: v.author_user_id,
+    at: (v.finalized_at ?? v.reserved_at ?? null) as string | null,
+  }))
+}
+
+export interface ArtifactViewerState {
+  page: Omit<ViewerPageProps<ArtifactView>, 'loading' | 'notFound' | 'failed'>
+  overlays: ReactNode
+}
+
+export function useArtifactViewer(
+  api: ApiClient,
+  bootstrap: Bootstrap,
+  id: string,
+): ArtifactViewerState {
+  const client = useMemo(() => viewerApi(api, id), [api, id])
+  const queryClient = useQueryClient()
+  const artifact = useQuery({ queryKey: VIEWER_KEYS.artifact(id), queryFn: client.artifact })
+  const data = artifact.data
+  const viewer = data?.viewer ?? null
+  const trashed = data?.status === 'trashed'
+  const versions = useQuery({
+    queryKey: VIEWER_KEYS.versions(id),
+    queryFn: client.versions,
+    enabled: data !== undefined,
+  })
+  const threads = useQuery({
+    queryKey: VIEWER_KEYS.threads(id),
+    queryFn: client.threads,
+    enabled: data !== undefined && !trashed,
+  })
+  const owner = at(viewer?.level, 'owner')
+  const requests = useQuery({
+    queryKey: VIEWER_KEYS.requests(id),
+    queryFn: client.requests,
+    enabled: owner && !trashed,
+  })
+
+  const head = data?.head_version ?? null
+  const [picked, setPicked] = useState<number | null>(null)
+  const showing = picked ?? head
+  const [panel, setPanel] = useState<string | null>(() =>
+    window.location.hash === '#pd-comments-section' ? 'comments' : null,
+  )
+  const [presenting, setPresenting] = useState(false)
+  const [highlight, setHighlight] = useState(false)
+  const [changesShut, setChangesShut] = useState(false)
+  const [dialog, setDialog] = useState<ViewerDialog>(null)
+  const [sharing, setSharing] = useState(false)
+  const [watching, setWatching] = useState(false)
+  const [seen, setSeen] = useState<Seen | null | undefined>(undefined)
+
+  useEffect(() => {
+    if (!data) return
+    document.title = `${data.title || 'Untitled artifact'} — ${bootstrap.instance.name}`
+  }, [data, bootstrap.instance.name])
+
+  useEffect(() => {
+    if (!data || seen !== undefined) return
+    const boot = { id, title: '', versions: [], last_read: viewer?.last_read ?? null }
+    setSeen(
+      baseline(
+        {
+          ...boot,
+          last_read: boot.last_read
+            ? { version: boot.last_read.version, at: String(boot.last_read.at ?? '') }
+            : null,
+        },
+        readSeen(id, storage()),
+      ),
+    )
+  }, [data, id, seen, viewer])
+
+  useEffect(() => {
+    if (head === null || trashed || seen === undefined) return
+    writeSeen(id, { version: head, at: new Date().toISOString() }, storage())
+  }, [id, head, trashed, seen])
+
+  const changes = useMemo(() => {
+    if (!data || !versions.data || seen === undefined || seen === null) return null
+    return whatChanged(
+      {
+        id,
+        title: data.title ?? '',
+        url: data.url,
+        head,
+        status: data.status,
+        viewer: bootstrap.user.id,
+        versions: readingVersions(versions.data),
+      },
+      threads.data ?? null,
+      seen,
+    )
+  }, [data, versions.data, threads.data, seen, id, head, bootstrap.user.id])
+
+  const refresh = () => queryClient.invalidateQueries({ queryKey: ['artifact-viewer', id] })
+
+  const act = useMutation({
+    mutationFn: async (run: { kind: string; call: () => Promise<unknown>; done: string }) => {
+      await run.call()
+      return run
+    },
+    meta: { errorShownInline: true },
+    onSuccess: async (run) => {
+      setDialog(null)
+      if (run.kind === 'purge') {
+        toast.success(run.done)
+        window.location.assign('/artifacts')
+        return
+      }
+      toast.success(run.done)
+      await refresh()
+    },
+  })
+  const busy = act.isPending
+  const error = act.error instanceof Error ? act.error.message : undefined
+
+  const confirmCalls: Record<ConfirmKind, { call: () => Promise<unknown>; done: string }> = {
+    trash: { call: client.trash, done: 'Moved to trash' },
+    restore: { call: client.restore, done: 'Restored' },
+    purge: { call: client.purge, done: 'Purged' },
+    rotate: { call: client.rotateLink, done: 'Link rotated' },
+    'clear-password': { call: client.clearPassword, done: 'Password cleared' },
+  }
+
+  const decide = useMutation({
+    mutationFn: (v: { id: string; decision: 'approve' | 'decline' }) =>
+      client.decide(v.id, v.decision),
+    onSuccess: (_r, v) => {
+      toast.success(v.decision === 'approve' ? 'Approved as Reader' : 'Declined')
+      void queryClient.invalidateQueries({ queryKey: VIEWER_KEYS.requests(id) })
+    },
+  })
+
+  const copy = (text: string, what: string) => {
+    void copyToClipboard(text).then(
+      () => toast.success(`${what} copied`),
+      () => toast.error(`${what} couldn’t be copied`),
+    )
+  }
+
+  const settingsHref = `/artifacts/${encodeURIComponent(id)}?page=classic#pd-sheet`
+  const showingRow = versions.data?.find((v) => v.number === showing)
+  const panels: ViewerPanel[] = []
+
+  const page: ArtifactViewerState['page'] = {
+    query: artifact,
+    panel,
+    onPanelChange: setPanel,
+    presenting,
+    onPresentingChange: setPresenting,
+    bar: (a) => ({
+      back: { href: backHref(), label: 'Back to Artifacts' },
+      lead: <Lead />,
+      title: a.title || 'Untitled artifact',
+      marks: (
+        <>
+          <Marks artifact={a} />
+          <VersionChip
+            versions={versions.data ?? []}
+            head={head}
+            showing={showing}
+            fresh={!!changes && changes.items.length > 0}
+            onPick={(n) => {
+              setPicked(n === head ? null : n)
+              setHighlight(false)
+            }}
+          />
+        </>
+      ),
+      secondaryAction:
+        a.viewer?.ask_url && !trashed ? <AskButton href={a.viewer.ask_url} /> : undefined,
+      present: !trashed && head !== null && !!a.url,
+      primaryAction: trashed ? (
+        at(a.viewer?.level, 'manage') ? (
+          <Button onClick={() => setDialog({ kind: 'confirm', action: 'restore' })}>Restore</Button>
+        ) : undefined
+      ) : at(a.viewer?.level, 'owner') ? (
+        <Button onClick={() => setSharing(true)}>Share</Button>
+      ) : undefined,
+      menu: viewerMenu(a, a.viewer, settingsHref, {
+        copy,
+        watch: () => setWatching(true),
+        rename: () => setDialog({ kind: 'rename' }),
+        rotate: () => setDialog({ kind: 'confirm', action: 'rotate' }),
+        setPassword: () => setDialog({ kind: 'password' }),
+        clearPassword: () => setDialog({ kind: 'confirm', action: 'clear-password' }),
+        trash: () => setDialog({ kind: 'confirm', action: 'trash' }),
+        purge: () => setDialog({ kind: 'confirm', action: 'purge' }),
+      }),
+    }),
+    banners: (a) => (
+      <Banners
+        trashed={trashed}
+        canRestore={at(a.viewer?.level, 'manage')}
+        canPurge={at(a.viewer?.level, 'owner')}
+        showing={showing}
+        head={head}
+        showingNote={showingRow?.note}
+        onBackToCurrent={() => setPicked(null)}
+        changes={changesShut ? null : changes}
+        highlight={highlight}
+        onHighlight={setHighlight}
+        onDismissChanges={() => setChangesShut(true)}
+        onOpenComments={() => setPanel('comments')}
+        requests={requests.data ?? []}
+        onDecide={(rid, decision) => decide.mutate({ id: rid, decision })}
+      />
+    ),
+    canvas: (a) =>
+      trashed || showing === null || !a.url ? (
+        <div className="tw:flex tw:items-center tw:justify-center tw:p-8 tw:text-muted-foreground">
+          {trashed
+            ? 'The preview is hidden while it’s in the trash.'
+            : 'Nothing is published here yet.'}
+        </div>
+      ) : (
+        <ArtifactFrame
+          title={`${a.title || 'Untitled artifact'}, version ${showing}`}
+          seed={a.id}
+          openHref={a.url}
+          loadKey={`${showing}:${highlight ? (changes?.compare?.from ?? '') : ''}`}
+          load={() =>
+            embedSrc(
+              api,
+              { id: a.id, url: a.url },
+              showing,
+              highlight && showing === head ? (changes?.compare?.from ?? null) : null,
+            )
+          }
+        />
+      ),
+    panels: () => panels,
+  }
+
+  const overlays = data ? (
+    <>
+      {dialog?.kind === 'confirm' && (
+        <ConfirmDialog
+          action={dialog.action}
+          busy={busy}
+          error={error}
+          onCancel={() => {
+            act.reset()
+            setDialog(null)
+          }}
+          onConfirm={() => act.mutate({ kind: dialog.action, ...confirmCalls[dialog.action] })}
+        />
+      )}
+      {dialog?.kind === 'rename' && (
+        <TextDialog
+          title="Rename artifact"
+          label="Title"
+          initial={data.title ?? ''}
+          submitLabel="Rename"
+          busy={busy}
+          error={error}
+          onCancel={() => {
+            act.reset()
+            setDialog(null)
+          }}
+          onSubmit={(title) =>
+            act.mutate({ kind: 'rename', call: () => client.rename(title), done: 'Renamed' })
+          }
+        />
+      )}
+      {dialog?.kind === 'password' && (
+        <TextDialog
+          title={data.has_password ? 'Change the password' : 'Set a password'}
+          label="Password readers must enter to open the link"
+          password
+          submitLabel="Save"
+          busy={busy}
+          error={error}
+          onCancel={() => {
+            act.reset()
+            setDialog(null)
+          }}
+          onSubmit={(password) =>
+            act.mutate({
+              kind: 'password',
+              call: () => client.setPassword(password),
+              done: 'Password set',
+            })
+          }
+        />
+      )}
+      {sharing && (
+        <ShareDialog
+          api={api}
+          request={{
+            resourceType: 'artifact',
+            resourceId: id,
+            title: data.title || 'Untitled artifact',
+            linkUrl: data.url ?? null,
+            publicLinks: bootstrap.artifacts?.public_links === true,
+            instanceName: bootstrap.instance.name,
+            isAdmin: bootstrap.user.is_admin,
+          }}
+          onClose={() => setSharing(false)}
+          onDeclinesSeen={() => undefined}
+          onSaved={() => {
+            setSharing(false)
+            void refresh()
+          }}
+        />
+      )}
+      {watching && (
+        <WatchChannelDialog
+          open
+          quick
+          onOpenChange={setWatching}
+          client={api}
+          artifact={{ id, title: data.title || 'Untitled artifact' }}
+          onWatched={() => toast.success('Watching')}
+        />
+      )}
+    </>
+  ) : null
+
+  return { page, overlays }
+}

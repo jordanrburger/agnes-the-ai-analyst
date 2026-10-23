@@ -1,0 +1,96 @@
+import { Note, byUrgency, type NoteAction, type NoteItem } from '../../patterns'
+import type { Changes } from '../artifact-reading/model'
+import type { AccessRequest } from './api'
+
+export interface BannerInput {
+  trashed: boolean
+  canRestore: boolean
+  canPurge: boolean
+  showing: number | null
+  head: number | null
+  showingNote?: string | null
+  onBackToCurrent: () => void
+  changes: Changes | null
+  highlight: boolean
+  onHighlight: (on: boolean) => void
+  onDismissChanges: () => void
+  onOpenComments: () => void
+  requests: AccessRequest[]
+  onDecide: (id: string, decision: 'approve' | 'decline') => void
+}
+
+function requester(r: AccessRequest): string {
+  return r.requester?.name || r.requester?.email || 'Someone'
+}
+
+export function Banners(input: BannerInput) {
+  if (input.trashed) {
+    return (
+      <Note tone="danger" heading="In trash">
+        Readers can’t open it at its link.
+        {input.canRestore ? ' Restore brings it back.' : ''}
+        {input.canPurge ? ' Purge permanently is in ⋯.' : ''}
+      </Note>
+    )
+  }
+  const items: NoteItem[] = input.requests.map((r) => ({
+    id: `request-${r.id}`,
+    tone: 'warn',
+    title: `${requester(r)} asked to open this`,
+    detail: r.message ? `“${r.message}”` : undefined,
+    action: { label: 'Approve as Reader', onClick: () => input.onDecide(r.id, 'approve') },
+    onDismiss: () => input.onDecide(r.id, 'decline'),
+    dismissLabel: 'Decline',
+  }))
+  const viewingOld = input.showing !== null && input.head !== null && input.showing !== input.head
+  if (viewingOld) {
+    items.push({
+      id: 'older',
+      tone: 'neutral',
+      title: `Viewing v${input.showing}${input.showingNote ? `: ${input.showingNote}` : ''}`,
+      action: { label: `Back to v${input.head}`, onClick: input.onBackToCurrent },
+    })
+  } else if (input.changes && input.changes.items.length > 0) {
+    const lines = input.changes.items.map((i) => i.text).join(' · ')
+    const action: NoteAction = input.changes.compare
+      ? {
+          label: input.highlight ? 'Hide highlights' : 'Highlight changes',
+          onClick: () => input.onHighlight(!input.highlight),
+        }
+      : { label: 'Open comments', onClick: input.onOpenComments }
+    items.push({
+      id: 'changes',
+      tone: 'neutral',
+      title: input.changes.meta ?? input.changes.title,
+      detail: lines,
+      action,
+      onDismiss: input.onDismissChanges,
+      dismissLabel: 'Got it',
+    })
+  }
+  if (items.length === 0) return null
+  if (items.length === 1) {
+    const only = items[0]!
+    const actions: NoteAction[] = only.action ? [only.action] : []
+    const request = only.id.startsWith('request-') && only.onDismiss
+    if (request) actions.push({ label: 'Decline', onClick: only.onDismiss! })
+    if (
+      only.id === 'changes' &&
+      input.changes?.compare &&
+      input.changes.items.some((i) => i.href.includes('comments'))
+    )
+      actions.push({ label: 'Open comments', onClick: input.onOpenComments })
+    return (
+      <Note
+        tone={only.tone}
+        heading={typeof only.title === 'string' ? only.title : undefined}
+        actions={actions}
+        onDismiss={request ? undefined : only.onDismiss}
+        dismissLabel={request ? undefined : only.dismissLabel}
+      >
+        {only.detail ?? ''}
+      </Note>
+    )
+  }
+  return <Note items={byUrgency(items)} />
+}
