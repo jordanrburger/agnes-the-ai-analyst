@@ -93,7 +93,7 @@
 }
 
 :root[data-look='next'] .segmented__layer {
-  filter: drop-shadow(0 1px 2px color-mix(in srgb, var(--ds-text-primary) 10%, transparent));
+  filter: drop-shadow(0 1px 2px color-mix(in srgb, var(--ds-shadow-color) 10%, transparent));
 }
 
 @media (prefers-reduced-motion: reduce) {
