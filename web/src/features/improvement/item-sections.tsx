@@ -50,7 +50,7 @@ export function itemHeader(item: ItemDetail, onRetire: () => void): DetailHeader
     back: { href: ITEMS_PATH, label: 'Corporate memory' },
     status: {
       label: item.status === 'active' ? 'Active' : 'Retired',
-      color: item.status === 'active' ? 'green-inverse' : 'gray-inverse',
+      tone: item.status === 'active' ? 'ready' : 'stopped',
     },
     facts: [
       { label: 'Revision', value: String(item.revision) },

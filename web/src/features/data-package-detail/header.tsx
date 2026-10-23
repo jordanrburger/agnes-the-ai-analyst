@@ -8,13 +8,13 @@ type Status = NonNullable<DetailHeader['status']>
 function packageStatus(overview: PackageOverview): Status {
   const { package: pkg, delivery } = overview
   if (delivery.withheld === 'hidden' || pkg.status === 'draft') {
-    return { label: 'Draft', color: 'gray-inverse' }
+    return { label: 'Draft', tone: 'draft' }
   }
   if (delivery.withheld === 'undeliverable' || pkg.status === 'coming-soon') {
-    return { label: 'Coming soon', color: 'gray-inverse' }
+    return { label: 'Coming soon', tone: 'unavailable' }
   }
-  if (pkg.status === 'poc') return { label: 'Proof of concept', color: 'blue-inverse' }
-  return { label: 'Live', color: 'green-inverse' }
+  if (pkg.status === 'poc') return { label: 'Proof of concept', tone: 'draft' }
+  return { label: 'Live', tone: 'ready' }
 }
 
 function headerFacts(overview: PackageOverview): StripFact[] {

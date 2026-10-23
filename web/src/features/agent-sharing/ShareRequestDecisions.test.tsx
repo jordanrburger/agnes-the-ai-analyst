@@ -517,7 +517,7 @@ describe('Requests list', () => {
     ).toBeInTheDocument()
     expect(within(everyone).getByText('yesterday')).toBeInTheDocument()
     expect(within(pricing).getByText('Changes Tracker as Dana · 2 new')).toBeInTheDocument()
-    expect(within(finance).getByText('3 days ago')).toHaveClass('tw:text-warning')
+    expect(within(finance).getByText('3 days ago')).toHaveClass('status-mark__label')
     expect(within(sales).getByText('Gets the agent · nothing new')).toBeInTheDocument()
     expect(within(ops).getByText('Owner deactivated. Decline it.')).toBeInTheDocument()
     expect(within(ops).getByText('30 minutes ago')).toBeInTheDocument()

@@ -1,4 +1,4 @@
-import { Button, FormGroup, Label, TextInput } from '@keboola/design'
+import { Button, ButtonInline, FormGroup, Label, TextInput } from '@keboola/design'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState, type ReactNode } from 'react'
 import { AppLink, FactList, Timestamp, type DetailSection, type Fact } from '../../patterns'
@@ -10,7 +10,7 @@ import { AccessBody, GroupsBody, PolicyBody } from './access'
 import { profileKeys, type EffectiveAccess, type MeProfileApi, type Profile } from './api'
 import { CommentEmailsBody, NotificationsBody, notificationsMeta } from './notifications'
 import { PhoneBody, phoneMeta, type PhoneQueries } from './phone'
-import { SharePointAccessBody } from './sharepointAccess'
+import { SHAREPOINT_ACCESS_HELP, SharePointAccessBody } from './sharepointAccess'
 import { TokensActions, TokensBody, tokensMeta, type TokensQuery } from './tokens'
 import { AccountDetailsBody, TroubleshootingBody } from './troubleshooting'
 import { SETTINGS_HREF } from '../settings/nav'
@@ -33,7 +33,7 @@ function ElevationBody({ profile, api }: { profile: Profile; api: MeProfileApi }
   })
   return (
     <div>
-      <p>
+      <p className="tw:m-0 tw:mb-3 tw:text-sm tw:text-muted-foreground">
         {paused
           ? 'Paused in this browser. You see only what your groups give you.'
           : 'On. You can see and change everything in this instance.'}
@@ -68,9 +68,9 @@ export function accountSections({
       label: 'Display name',
       value: withAction(
         account.name || '—',
-        <Button variant="secondary" size="small" onClick={onEditName}>
+        <ButtonInline color="link" onClick={onEditName}>
           Edit
-        </Button>,
+        </ButtonInline>,
       ),
     },
     { key: 'email', label: 'Email', value: account.email },
@@ -140,28 +140,21 @@ export function accessSections({
       id: 'groups',
       title: 'Groups',
       meta: plural(profile.memberships.length, 'group', 'groups'),
-      body: (
-        <div>
-          <p>Everything you can reach in {brand} is granted to a group you belong to.</p>
-          <GroupsBody memberships={profile.memberships} />
-        </div>
-      ),
+      description: `Everything you can reach in ${brand} comes from a group you belong to.`,
+      body: <GroupsBody memberships={profile.memberships} />,
     },
     {
       id: 'access',
       title: 'Resources',
-      body: (
-        <div>
-          <p>What those groups give you, and which group brings each one.</p>
-          <AccessBody query={access} connections={connections} />
-        </div>
-      ),
+      description: 'What those groups give you, and which group brings each one.',
+      body: <AccessBody query={access} connections={connections} />,
     },
   )
   if (profile.sharepoint_access_refresh)
     sections.push({
       id: 'sharepoint-access',
       title: 'SharePoint documents',
+      description: SHAREPOINT_ACCESS_HELP,
       body: <SharePointAccessBody api={api} />,
     })
   if (access.data && access.data.tables.length > 0)
@@ -194,20 +187,18 @@ export function notificationSections({
       id: 'notifications',
       title: 'Channels',
       meta: notificationsMeta(profile),
-      body: (
-        <div>
-          <p>
-            {brand} uses these when a long-running analysis finishes or needs your input.
-            {sources.inbox ? (
-              <>
-                {' '}
-                Everything also arrives in your <AppLink href="/inbox">Inbox</AppLink>.
-              </>
-            ) : null}
-          </p>
-          <NotificationsBody profile={profile} api={api} brand={brand} />
-        </div>
+      description: (
+        <>
+          {brand} uses these when a long-running analysis finishes or needs your input.
+          {sources.inbox ? (
+            <>
+              {' '}
+              Everything also arrives in your <AppLink href="/inbox">Inbox</AppLink>.
+            </>
+          ) : null}
+        </>
       ),
+      body: <NotificationsBody profile={profile} api={api} brand={brand} />,
     },
   ]
   if (profile.artifact_comment_emails)
@@ -268,21 +259,21 @@ export function apiSections({
       title: 'Personal access tokens',
       meta: tokensMeta(tokens.data),
       actions: <TokensActions onCreate={onCreateToken} />,
+      description: (
+        <>
+          Tokens let the <code>agnes</code> CLI, scripts and editors act as you. Treat each one like
+          a password. To set up the CLI or an editor, see{' '}
+          <AppLink href="/how-it-works#connect">Take {brand} to your tools</AppLink>.
+        </>
+      ),
       body: (
-        <div>
-          <p>
-            Tokens let the <code>agnes</code> CLI, scripts and editors act as you. Treat each one
-            like a password. To set up the CLI or an editor, see{' '}
-            <AppLink href="/how-it-works#connect">Take {brand} to your tools</AppLink>.
-          </p>
-          <TokensBody
-            api={api}
-            brand={brand}
-            query={tokens}
-            creating={creatingToken}
-            onCreateClose={onCreateTokenClose}
-          />
-        </div>
+        <TokensBody
+          api={api}
+          brand={brand}
+          query={tokens}
+          creating={creatingToken}
+          onCreateClose={onCreateTokenClose}
+        />
       ),
     },
     profile.is_admin || profile.debug_auth_enabled
@@ -295,6 +286,7 @@ export function apiSections({
       : {
           id: 'troubleshooting',
           title: 'Account details',
+          description: 'If an admin asks for your account details, these are the ones they need.',
           collapsible: 'closed',
           body: <AccountDetailsBody profile={profile} />,
         },

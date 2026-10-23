@@ -1,3 +1,4 @@
+import { StatusMark } from '../../patterns/StatusMark'
 import { Badge, ToggleGroup } from '@keboola/design'
 import { useEffect, useState, type ReactNode } from 'react'
 import { StateView } from '../../patterns'
@@ -43,16 +44,12 @@ function PluginItem({
       {plugin.source_type && <Badge color="gray-inverse">{plugin.source_type}</Badge>}
       {plugin.version && <Badge color="gray-inverse">{plugin.version}</Badge>}
       {plugin.admin_disabled && (
-        <Badge
-          color="red"
-          title="Admin-disabled — hidden from every user across all served surfaces, including anyone granted it on Access. If the marketplace's metadata marks this plugin deprecated, sync re-disables it automatically on every run."
-        >
-          DISABLED
-        </Badge>
+        <span title="Admin-disabled — hidden from every user across all served surfaces, including anyone granted it on Access. If the marketplace's metadata marks this plugin deprecated, sync re-disables it automatically on every run.">
+          <StatusMark tone="stopped" label="Disabled" />
+        </span>
       )}
       {plugin.deprecated && (
-        <Badge
-          color="red"
+        <span
           title={[
             'Upstream marketplace-metadata.json marks this plugin deprecated — sync re-disables it automatically.',
             plugin.deprecation_note || '',
@@ -61,8 +58,8 @@ function PluginItem({
             .filter(Boolean)
             .join(' ')}
         >
-          DEPRECATED
-        </Badge>
+          <StatusMark tone="unavailable" label="Deprecated" />
+        </span>
       )}
     </>
   )

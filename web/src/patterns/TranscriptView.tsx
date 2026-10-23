@@ -1,3 +1,4 @@
+import { StatusMark } from './StatusMark'
 import {
   Badge,
   ButtonInline,
@@ -135,9 +136,10 @@ function TurnChips({ turn, cost }: { turn: TranscriptTurn; cost: number | null |
         </Badge>
       )}
       {turn.errorCount > 0 && (
-        <Badge color="red">
-          {turn.errorCount} {turn.errorCount === 1 ? 'error' : 'errors'}
-        </Badge>
+        <StatusMark
+          tone="failed"
+          label={`${turn.errorCount} ${turn.errorCount === 1 ? 'error' : 'errors'}`}
+        />
       )}
       {turn.tokens !== null && (
         <Badge color="gray-inverse">{formatTokens(turn.tokens)} tokens</Badge>

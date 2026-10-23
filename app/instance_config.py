@@ -1287,7 +1287,7 @@ def get_onboarding_enabled() -> bool:
     guided coach-mark tours (the welcome walkthrough on ``/chat``, the
     ``/agents`` and Connect cards, the skill-builder mark) and the analyst
     checklist card in the rail foot, with its popover, its replay control and
-    the profile menu's "Start over onboarding" entry.
+    the Help menu's "Restart getting started" entry.
 
     **On by default** — a kill switch for a surface every instance already
     has, so an upgrade changes nothing and only an explicit ``false``
