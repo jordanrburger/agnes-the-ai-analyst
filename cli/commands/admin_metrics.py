@@ -364,7 +364,14 @@ def metric_approval_preview(
     time_column_cast of DATE or TIMESTAMP in the contract.
     """
     if draft_file is not None:
-        loaded = json_lib.loads(draft_file.read_text())
+        try:
+            loaded = json_lib.loads(draft_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as e:
+            typer.echo(f"Error: cannot read the draft file: {e}", err=True)
+            raise typer.Exit(2)
+        if not isinstance(loaded, dict):
+            typer.echo("Error: the draft file must hold a JSON object.", err=True)
+            raise typer.Exit(2)
         draft = {
             key: loaded[key]
             for key in ("time_column", "time_column_cast", "required_predicates", "dimensions", "grains")
