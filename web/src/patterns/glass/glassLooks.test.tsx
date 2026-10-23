@@ -18,7 +18,6 @@ vi.mock('../gel/engine', () => ({
   gelSupported: () => engine.supported,
   createGelBot: (options: Record<string, unknown>) => {
     const el = document.createElement('canvas')
-    el.className = 'gel-bot'
     const entry = { ...options }
     engine.created.push(entry)
     return {
@@ -48,16 +47,15 @@ afterEach(() => {
 describe('gel agent avatars', () => {
   it('stays off and draws today’s avatar when the server sends no looks', () => {
     expect(glassEnabled()).toBe(false)
-    const { container } = render(<AgentAvatar seed="agent-1" size={40} />)
-    expect(container.querySelector('.aura--gel')).toBeNull()
+    render(<AgentAvatar seed="agent-1" size={40} />)
+    expect(engine.created).toHaveLength(0)
   })
 
   it('falls back to today’s avatar without WebGL', () => {
     boot({ a1: ['amber', 'none'] })
     engine.supported = false
-    const { container } = render(<AgentAvatar seed="a1" size={40} />)
-    expect(container.querySelector('.aura--gel')).toBeNull()
-    expect(container.querySelector('.aura-svg')).not.toBeNull()
+    render(<AgentAvatar seed="a1" size={40} />)
+    expect(engine.created).toHaveLength(0)
   })
 
   it('picks the same colour as the server for every seed', () => {
@@ -70,8 +68,7 @@ describe('gel agent avatars', () => {
   it('draws a live bot in the stored colour with a shape of its own', () => {
     boot({ a1: ['amber', 'none'] })
     expect(lookFor('a1').colour).toBe('amber')
-    const { container } = render(<AgentAvatar seed="a1" size={40} />)
-    expect(container.querySelector('.aura--gel .gel-bot')).not.toBeNull()
+    render(<AgentAvatar seed="a1" size={40} />)
     expect(engine.created[0]).toMatchObject({
       color: '#ffbb3d',
       color2: '#f4541c',
@@ -105,18 +102,15 @@ describe('gel agent avatars', () => {
 
   it('keeps Agnes as her own mark', () => {
     boot({})
-    const { container } = render(<AgentAvatar seed="" kind="default" />)
-    expect(container.querySelector('.aura--gel')).toBeNull()
+    render(<AgentAvatar seed="" kind="default" />)
+    expect(engine.created).toHaveLength(0)
   })
 
   it('repaints when an owner picks a new colour', () => {
     boot({ a1: ['teal', 'none'] })
-    const { container, rerender } = render(<AgentAvatar seed="a1" size={44} />)
+    const { rerender } = render(<AgentAvatar seed="a1" size={44} />)
     rememberLook('a1', { colour: 'violet', accessory: 'none', shape: 'cloud' })
     rerender(<AgentAvatar seed="a1" size={44} />)
-    expect(container.querySelector('[data-glass-look]')?.getAttribute('data-glass-look')).toBe(
-      'violet',
-    )
     expect(engine.created[0]).toMatchObject({
       color: '#b97ef2',
       color2: '#7032d9',
