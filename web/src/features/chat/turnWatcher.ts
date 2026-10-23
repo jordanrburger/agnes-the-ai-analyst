@@ -205,7 +205,14 @@ export const createTurnWatcher = (deps: TurnWatcherDeps) => {
 
   const untrack = (chatId: string, turnId: string) => carried.get(chatId)?.delete(turnId)
 
-  return { observe, stop, visibilityChanged, trackedIds, untrack, isActive: () => session !== null }
+  return {
+    observe,
+    stop,
+    visibilityChanged,
+    trackedIds,
+    untrack,
+    isActive: () => session !== null,
+  }
 }
 
 export type TurnWatcher = ReturnType<typeof createTurnWatcher>
