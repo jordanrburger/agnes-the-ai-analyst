@@ -1,9 +1,7 @@
 """
 Telegram Notification Bot - main entry point.
 
-Runs two concurrent tasks:
-1. Telegram polling - handles /start commands, generates verification codes
-2. HTTP server on unix socket - accepts send requests from notify-runner
+Polls Telegram: handles /start commands, generates verification codes.
 
 Usage:
     python -m telegram_bot.bot
@@ -11,13 +9,9 @@ Usage:
 
 import asyncio
 import contextlib
-import grp
-import json
 import logging
 import os
 import sys
-
-from aiohttp import web
 
 from app.logging_config import setup_logging
 from src.audit_helpers import log_safe
@@ -35,7 +29,6 @@ from .sender import (
 from .status import get_notification_status, get_script_buttons
 from .storage import (
     create_verification_code,
-    get_chat_id,
     get_linked_account,
     get_username_by_chat_id,
     username_to_email,
@@ -44,7 +37,7 @@ from .test_report import generate_test_report
 
 # Load instance branding for bot messages
 try:
-    from config.loader import load_instance_config, get_instance_value
+    from config.loader import get_instance_value, load_instance_config
 
     _bot_config = load_instance_config()
     _bot_instance_name = get_instance_value(_bot_config, "instance", "name", default="Data Analyst")
@@ -376,119 +369,11 @@ async def run_polling_with_lease() -> None:
     )
 
 
-# --- HTTP Send API (unix socket) ---
-
-
-async def handle_send(request: web.Request) -> web.Response:
-    """Handle POST /send - send text message."""
-    try:
-        data = await request.json()
-    except json.JSONDecodeError:
-        return web.json_response({"error": "Invalid JSON"}, status=400)
-
-    username = data.get("user")
-    text = data.get("text")
-    parse_mode = data.get("parse_mode", "Markdown")
-
-    if not username or not text:
-        return web.json_response({"error": "Missing required fields: user, text"}, status=400)
-
-    chat_id = await asyncio.to_thread(get_chat_id, username, _bot_domain_suffix)
-    if not chat_id:
-        return web.json_response({"error": f"User '{username}' has no linked Telegram"}, status=404)
-
-    success = await send_message(chat_id, text, parse_mode)
-    if success:
-        return web.json_response({"ok": True})
-    return web.json_response({"error": "Failed to send message"}, status=502)
-
-
-async def handle_send_photo(request: web.Request) -> web.Response:
-    """Handle POST /send_photo - send image with optional caption."""
-    try:
-        data = await request.json()
-    except json.JSONDecodeError:
-        return web.json_response({"error": "Invalid JSON"}, status=400)
-
-    username = data.get("user")
-    photo_path = data.get("photo_path")
-    caption = data.get("caption", "")
-    parse_mode = data.get("parse_mode", "Markdown")
-
-    if not username or not photo_path:
-        return web.json_response({"error": "Missing required fields: user, photo_path"}, status=400)
-
-    # Security audit F15: constrain photo_path to the allowlisted base dirs via
-    # realpath containment so a caller on the socket cannot exfiltrate arbitrary
-    # files the bot process can read (e.g. /etc/passwd, other users' data).
-    # Realpath resolves symlinks first, so a symlink inside an allowed dir that
-    # points elsewhere is still rejected.
-    resolved = os.path.realpath(photo_path)
-    allowed = False
-    for base_dir in config.PHOTO_BASE_DIRS:
-        base = os.path.realpath(base_dir)
-        if os.path.commonpath([base, resolved]) == base:
-            allowed = True
-            break
-    if not allowed:
-        logger.warning("send_photo rejected out-of-bounds path: %r", photo_path)
-        return web.json_response({"error": "Photo path not permitted"}, status=403)
-
-    if not os.path.isfile(resolved):
-        return web.json_response({"error": f"Photo file not found: {photo_path}"}, status=400)
-    photo_path = resolved
-
-    chat_id = await asyncio.to_thread(get_chat_id, username, _bot_domain_suffix)
-    if not chat_id:
-        return web.json_response({"error": f"User '{username}' has no linked Telegram"}, status=404)
-
-    success = await send_photo(chat_id, photo_path, caption, parse_mode)
-    if success:
-        return web.json_response({"ok": True})
-    return web.json_response({"error": "Failed to send photo"}, status=502)
-
-
-async def handle_health(request: web.Request) -> web.Response:
-    """Health check endpoint."""
-    return web.json_response({"status": "ok"})
-
-
-def create_app() -> web.Application:
-    """Create the aiohttp application."""
-    app = web.Application()
-    app.router.add_post("/send", handle_send)
-    app.router.add_post("/send_photo", handle_send_photo)
-    app.router.add_get("/health", handle_health)
-    return app
-
-
-async def start_http_server() -> None:
-    """Start HTTP server on unix socket."""
-    # Remove stale socket
-    socket_path = config.SOCKET_PATH
-    if os.path.exists(socket_path):
-        os.unlink(socket_path)
-
-    app = create_app()
-    runner = web.AppRunner(app)
-    await runner.setup()
-    site = web.UnixSite(runner, socket_path)
-    await site.start()
-
-    # Set socket permissions: group-writable for dataread group (analysts send via notify-runner)
-    # Socket lives in /run/notify-bot/ (systemd RuntimeDirectory, mode 0755)
-    os.chmod(socket_path, 0o660)
-    # Change group ownership to dataread (deploy user is member of dataread group)
-    os.chown(socket_path, -1, grp.getgrnam("dataread").gr_gid)
-
-    logger.info(f"HTTP server listening on {socket_path}")
-
-
 # --- Main ---
 
 
 async def main() -> None:
-    """Run bot polling and HTTP server concurrently."""
+    """Run bot polling."""
     if not config.TELEGRAM_BOT_TOKEN:
         logger.error("TELEGRAM_BOT_TOKEN is not set. Exiting.")
         sys.exit(1)
@@ -499,7 +384,6 @@ async def main() -> None:
         logger.error("The Telegram bot needs the Postgres app-state backend (DATABASE_URL). Exiting.")
         sys.exit(1)
 
-    await start_http_server()
     await run_polling_with_lease()
 
 
