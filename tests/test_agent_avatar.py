@@ -80,16 +80,19 @@ def test_created_agents_each_get_their_own_colour(mgmt_client):  # noqa: F811
 @pytest.mark.parametrize(
     ("fields", "expected"),
     [
-        (("SQL helper", "", "Writes and explains queries", "Use dbt models and python"), "engineer"),
-        (("Helper", "", "", ""), "general"),
+        pytest.param(
+            ("SQL helper", "", "Writes and explains queries", "Use dbt models and python"), "engineer", id="purpose"
+        ),
+        pytest.param(("Helper", "", "", ""), "general", id="no-keywords"),
+        pytest.param(
+            ("Helper", None, None, None, ["package:revenue-ledger", "plugin:invoice-tools"]),
+            "finance",
+            id="attached-knowledge",
+        ),
     ],
 )
 def test_keyword_role_reads_the_purpose(fields, expected):
     assert keyword_role(*fields) == expected
-
-
-def test_keyword_role_counts_attached_knowledge():
-    assert keyword_role("Helper", None, None, None, ["package:revenue-ledger", "plugin:invoice-tools"]) == "finance"
 
 
 def test_purpose_basis_changes_with_purpose_not_with_json_shape():

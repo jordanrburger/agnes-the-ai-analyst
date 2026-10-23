@@ -1,10 +1,19 @@
 import { MessageBubble } from '@keboola/design'
+import { Fragment } from 'react'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { AgentQuestionCard } from './AgentQuestionCard'
 import { notesOf } from './userNotes'
 import { UserNoteLine } from './UserNoteLine'
 import { AnswerFooter, type SendFeedback } from './AnswerFooter'
+import { AnswerProvenance } from './AnswerProvenance'
+import type { Citations } from './citation'
+import { DataAppNotes } from './DataAppNotes'
+import { linkArtifactIds } from './sources'
 import { AnswerMarkdown } from './AnswerMarkdown'
+import { ArtifactCard } from './ArtifactCard'
+import { chipFilesOf, FileChips, type FileChipsContext } from './FileChips'
+import { artifactResultOf } from './artifactResult'
+import type { ArtifactsApi } from './artifactsApi'
 import { DecisionView, type DecisionHandlers } from './DecisionView'
 import type { ChatMessage, DecisionCard } from './model'
 import { SuggestedActions } from './SuggestedActions'
@@ -20,6 +29,11 @@ export interface AssistantIdentity {
   isDefault: boolean
 }
 
+export interface ArtifactCards {
+  artifacts: ArtifactsApi
+  origin: string
+}
+
 export interface Suggest {
   disabled: boolean
   onPick: (text: string, turnId: string | null) => void
@@ -33,6 +47,10 @@ export const AssistantMessage = ({
   decisions,
   decisionHandlers,
   suggest,
+  artifactCards,
+  fileChips,
+  citations,
+  paneErrored,
 }: {
   message: ChatMessage
   identity: AssistantIdentity
@@ -41,10 +59,17 @@ export const AssistantMessage = ({
   decisions: Readonly<Record<string, DecisionCard>>
   decisionHandlers: DecisionHandlers
   suggest: Suggest | undefined
+  artifactCards: ArtifactCards | undefined
+  fileChips: FileChipsContext | undefined
+  citations: Citations | undefined
+  paneErrored: ReadonlySet<string>
 }) => {
   const live = message.streaming === true
   const segments = segmentsOf(message.parts)
   const actions = suggest ? nextActionsOf(messageText(message.parts)) : []
+  const chipFiles =
+    fileChips && !live ? chipFilesOf(message.files, fileChips.delivered[message.id]) : []
+  const claims = live ? [] : (message.sources?.claims ?? [])
   const copyText = live ? '' : stripTrailerFences(messageText(message.parts)).trim()
   return (
     <MessageBubble
@@ -80,20 +105,38 @@ export const AssistantMessage = ({
             ) : null
           }
           return segment.kind === 'steps' ? (
-            <StepRun
-              key={segment.key}
-              parts={segment.parts}
-              live={live}
-              recovered={segments.slice(index + 1).some((later) => later.kind === 'text')}
-            />
+            <Fragment key={segment.key}>
+              <StepRun
+                parts={segment.parts}
+                live={live}
+                recovered={segments.slice(index + 1).some((later) => later.kind === 'text')}
+              />
+              {artifactCards &&
+                segment.parts.flatMap((part) => {
+                  const artifact = artifactResultOf(part, artifactCards.origin)
+                  return artifact
+                    ? [
+                        <ArtifactCard
+                          key={part.tool_use_id}
+                          artifact={artifact}
+                          artifacts={artifactCards.artifacts}
+                          undoable={message.persistedId === undefined}
+                        />,
+                      ]
+                    : []
+                })}
+            </Fragment>
           ) : (
             <AnswerMarkdown
               key={segment.key}
-              text={segment.text}
+              text={live ? segment.text : linkArtifactIds(segment.text, claims)}
               streaming={live && index === segments.length - 1}
             />
           )
         })}
+        {fileChips && chipFiles.length > 0 && <FileChips files={chipFiles} context={fileChips} />}
+        {!live && <DataAppNotes parts={message.parts} paneErrored={paneErrored} />}
+        {!live && <AnswerProvenance message={message} citations={citations} />}
         {decisionHandlers.memory &&
           !live &&
           notesOf(message).map((note) => (

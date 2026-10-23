@@ -40,7 +40,7 @@ def named_destinations_on(monkeypatch):
 
 
 
-@pytest.mark.parametrize("path", ["/marketplace", "/data-packages", "/memory"])
+@pytest.mark.parametrize("path", ["/marketplace", "/_legacy/data-packages", "/_legacy/memory"])
 def test_named_destinations_build_model_off_the_event_loop(seeded_app, loop_probe, named_destinations_on, path):
     r = seeded_app["client"].get(
         path, headers={"Authorization": f"Bearer {seeded_app['admin_token']}"}, follow_redirects=False
