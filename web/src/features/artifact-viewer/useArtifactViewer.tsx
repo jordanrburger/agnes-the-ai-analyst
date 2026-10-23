@@ -249,7 +249,10 @@ export function useArtifactViewer(
       icon: <MessageSquare aria-hidden size={18} />,
       count: comments.counts?.open || undefined,
       body: <CommentsBody ctx={commentsCtx} state={comments} />,
-      footer: <CommentComposer state={comments} head={head} trashed={trashed} />,
+      footer:
+        head === null ? undefined : (
+          <CommentComposer state={comments} head={head} trashed={trashed} />
+        ),
     },
     {
       value: 'versions',
@@ -392,6 +395,7 @@ export function useArtifactViewer(
               { id: a.id, url: a.url },
               showing,
               highlight && showing === head ? (changes?.compare?.from ?? null) : null,
+              { reading: true },
             )
           }
         />
@@ -459,7 +463,7 @@ export function useArtifactViewer(
             resourceId: id,
             title: data.title || 'Untitled artifact',
             linkUrl: data.url ?? null,
-            publicLinks: bootstrap.artifacts?.public_links === true,
+            publicLinks: bootstrap.artifacts?.public_links !== false,
             instanceName: bootstrap.instance.name,
             isAdmin: bootstrap.user.is_admin,
           }}

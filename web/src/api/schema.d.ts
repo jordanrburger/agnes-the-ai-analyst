@@ -45201,7 +45201,7 @@ export interface components {
              * @default embed
              * @enum {string}
              */
-            purpose: "embed" | "ask";
+            purpose: "embed" | "ask" | "view";
             /** Versions */
             versions: number[];
         };

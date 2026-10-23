@@ -752,3 +752,30 @@ def test_an_ask_code_minted_before_chat_was_turned_off_opens_a_plain_embed(hosts
     code = _ask_code(hosts["main"])
     response = _ask(hosts["reader"], code)
     assert response.status_code == 200 and b"ask-helper.js" in response.content
+
+
+def _view_code(main: TestClient, number: int = 1) -> str:
+    response = main.post(f"/api/artifacts/{PUB}/embed-codes", json={"versions": [number], "purpose": "view"})
+    assert response.status_code == 200, response.text
+    return response.json()["codes"][str(number)]
+
+
+def test_view_code_renders_live_data_and_counts_as_a_read(hosts, live_artifact, reader_state, monkeypatch, chat_switch):
+    calls: list[dict] = []
+    monkeypatch.setattr(reader_state["service"], "record_read", lambda **kw: calls.append(kw), raising=False)
+    chat_switch["on"] = False
+    response = hosts["reader"].get(f"/p/{SHARE}/v/1/embed?c={_view_code(hosts['main'])}&view=1", headers=HTML)
+    assert response.status_code == 200, response.text
+    body = response.content
+    assert b"data-token" in body
+    assert b"ask-helper.js" not in body
+    assert b"reader-menu.js" not in body
+    csp = response.headers["content-security-policy"]
+    assert "allow-same-origin" not in csp
+    assert f"connect-src https://{HOST}" in csp
+    assert [c["user_id"] for c in calls] == [OWNER]
+
+
+def test_view_code_without_the_flag_and_flag_without_view_code_are_plain(hosts, live_artifact):
+    _assert_plain_embed(hosts["reader"].get(f"/p/{SHARE}/v/1/embed?c={_view_code(hosts['main'])}", headers=HTML))
+    _assert_plain_embed(hosts["reader"].get(f"/p/{SHARE}/v/1/embed?c={_code(hosts['main'])}&view=1", headers=HTML))

@@ -2850,7 +2850,12 @@ link**; the created thread and reply carry `url`. A link grants no access.
   The same mint takes `purpose: "ask"` (one version) for the companion
   page's frame, which opens `…/embed?c=<code>&ask=1` in ask mode — see
   *Security model* below for what that mode adds; a code carries its
-  purpose, so a compare code can never open ask mode.
+  purpose, so a compare code can never open ask mode. With the
+  `artifact_viewer` switch on, the viewer's canvas mints `purpose: "view"`
+  and opens `…/embed?c=<code>&view=1`: the reading page's live-data tail
+  (read-only token, same approved-author and code-review gates) without the
+  selection helper, and the open is recorded as a read unless it is an
+  admin's view-as.
   *Local stack:* a reader host named `localhost` or `*.localhost` (other than the main site's own host) takes its
   scheme and port from `server.public_url` (`artifacts_origin()` in
   `app/instance_config.py`), so with `server.public_url:

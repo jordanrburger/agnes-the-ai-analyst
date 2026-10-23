@@ -106,7 +106,7 @@ export function quickPlan(
       kind: 'none',
       summary: 'Agents can’t run on this instance, so pick a URL under More options.',
     }
-  const agent = agents[0]
+  const agent = agents.find((a) => /^Artifact watcher( \d+)?$/.test(a.name))
   return {
     kind: 'new',
     agentId: agent?.id ?? null,

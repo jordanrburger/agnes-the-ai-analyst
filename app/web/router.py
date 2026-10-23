@@ -10624,9 +10624,15 @@ def artifact_settings_context(user: dict, pub: dict, level: str, svc: Any) -> di
         ]
     except RequiresPostgresBackend:
         people = []
+    except Exception:
+        logger.exception("artifact settings: people lookup failed for artifact=%s", pub.get("id"))
+        people = []
     try:
         data_settings = svc.data_settings(pub["id"])
     except RequiresPostgresBackend:
+        data_settings = None
+    except Exception:
+        logger.exception("artifact settings: data settings lookup failed for artifact=%s", pub.get("id"))
         data_settings = None
     reach = reach_summary_for(
         pub,
@@ -10662,18 +10668,24 @@ def artifact_settings_context(user: dict, pub: dict, level: str, svc: Any) -> di
     if chat_switch:
         options.append({"value": "", "label": "None"})
         pinned = decorated.get("chat_agent_id") or ""
-        for agent in agents_repo().list_for_user(me):
-            label = str(agent.get("name") or agent.get("slug") or agent["id"])
-            if agent.get("slug"):
-                label = f"{label} ({agent['slug']})"
-            options.append({"value": agent["id"], "label": label})
+        try:
+            for agent in agents_repo().list_for_user(me):
+                label = str(agent.get("name") or agent.get("slug") or agent["id"])
+                if agent.get("slug"):
+                    label = f"{label} ({agent['slug']})"
+                options.append({"value": agent["id"], "label": label})
+        except Exception:
+            logger.exception("artifact settings: agent options failed for artifact=%s", pub.get("id"))
         if pinned and all(o["value"] != pinned for o in options):
             name = decorated.get("chat_agent_name") or pinned
             options.append({"value": pinned, "label": f"{name} — pinned by another editor"})
     remind_ref = pub.get("expiry_reminder_agent_id") or None
     if remind_ref:
-        agent = agents_repo().get_by_id(remind_ref) or {}
-        remind_ref = agent.get("slug") or remind_ref
+        try:
+            agent = agents_repo().get_by_id(remind_ref) or {}
+            remind_ref = agent.get("slug") or remind_ref
+        except Exception:
+            logger.exception("artifact settings: reminder agent lookup failed for artifact=%s", pub.get("id"))
     author_slides = None
     if pub.get("head_version"):
         from src.artifacts.errors import ArtifactError

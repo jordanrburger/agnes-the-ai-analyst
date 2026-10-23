@@ -258,7 +258,9 @@
         loaded = false;
         setStatus(data.reason === "password"
           ? "This artifact is password-protected. Open it once on the reader host to unlock it, then show it here again."
-          : "Open the artifact once on the reader host to sign in there, then show it here again.");
+          : data.reason === "unavailable"
+            ? "This version's preview isn't available. Open the artifact to see it."
+            : "Open the artifact once on the reader host to sign in there, then show it here again.");
         return;
       }
       if (data.type === "ask-ready") { sendMode(); return; }

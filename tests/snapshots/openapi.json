@@ -37885,7 +37885,8 @@
             "default": "embed",
             "enum": [
               "embed",
-              "ask"
+              "ask",
+              "view"
             ],
             "title": "Purpose",
             "type": "string"

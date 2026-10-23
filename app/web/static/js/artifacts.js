@@ -518,7 +518,9 @@
         if (gateText) {
           gateText.textContent = reason === "password"
             ? "This artifact is password-protected. Open it once to unlock it on the reader host, then reopen this comparison."
-            : "Open the artifact once to sign in on the reader host, then reopen this comparison.";
+            : reason === "unavailable"
+              ? "This version's preview isn't available. Open the artifact to see it."
+              : "Open the artifact once to sign in on the reader host, then reopen this comparison.";
         }
         gate.hidden = false;
       }

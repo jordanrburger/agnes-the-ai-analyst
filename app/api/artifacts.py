@@ -36,6 +36,7 @@ route — one mapping, reused by every surface that calls the service.
 
 from __future__ import annotations
 
+import logging
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -84,6 +85,8 @@ from src.artifacts.service import RefChange, public_webhook
 from src.artifacts.topics import row_topics
 from src.audit_helpers import log_safe
 from src.repositories import RequiresPostgresBackend
+
+log = logging.getLogger(__name__)
 
 router = APIRouter(
     prefix="/api/artifacts", tags=["artifacts"], dependencies=[Depends(pub_access.require_artifacts_enabled)]
@@ -863,10 +866,13 @@ def _viewer_context(request: Request, user: Any, pub: dict, level: str, svc: Any
     if pub.get("readership_enabled"):
         try:
             mine = next((r for r in svc.reads.readers(pub["id"]) if r.get("user_id") == me), None)
+            if mine and mine.get("last_read_at") and mine.get("version_number") is not None:
+                last_read = {"version": int(mine["version_number"]), "at": mine["last_read_at"]}
         except RequiresPostgresBackend:
-            mine = None
-        if mine and mine.get("last_read_at"):
-            last_read = {"version": int(mine["version_number"]), "at": mine["last_read_at"]}
+            last_read = None
+        except Exception:
+            log.exception("viewer last-read lookup failed for artifact=%s", pub.get("id"))
+            last_read = None
     head = next((v for v in svc.repo.list_versions(pub["id"]) if v["number"] == pub.get("head_version")), None)
     my_tags = None
     if pub.get("status") != "trashed":
@@ -876,6 +882,9 @@ def _viewer_context(request: Request, user: Any, pub: dict, level: str, svc: Any
 
             my_tags = artifact_user_tags_repo().tags_on(require_person(user), pub["id"])
         except (HTTPException, RequiresPostgresBackend):
+            my_tags = None
+        except Exception:
+            log.exception("viewer tag lookup failed for artifact=%s", pub.get("id"))
             my_tags = None
     return {
         "can_edit_summary": bool(head)
@@ -1341,7 +1350,7 @@ class EmbedCodesBody(BaseModel):
     #: read-only preview; ``ask`` is the companion page's frame, which the
     #: reader host renders like the reading page (live-data token, selection
     #: helper) when — and only when — the URL also says ``ask=1``.
-    purpose: Literal["embed", "ask"] = "embed"
+    purpose: Literal["embed", "ask", "view"] = "embed"
 
 
 def _ask_embed_allowed(artifact: dict, user: Any) -> bool:

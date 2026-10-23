@@ -113,8 +113,12 @@ export function SettingsSheet({
     [artifact.data, ctx, dataSettings.data],
   )
   const [draft, setDraft] = useState<Draft | null>(null)
+  const lastBase = useRef<Draft | null>(null)
   useEffect(() => {
-    if (base) setDraft(base)
+    if (!base) return
+    const previous = lastBase.current
+    lastBase.current = base
+    setDraft((cur) => (!cur || !previous || dirtySections(cur, previous).length === 0 ? base : cur))
   }, [base])
   const set = (patch: Partial<Draft>) => setDraft((cur) => (cur ? { ...cur, ...patch } : cur))
   const dirty = draft && base ? dirtySections(draft, base) : []
@@ -171,6 +175,7 @@ export function SettingsSheet({
         } as never)
         if (error || !response.ok)
           throw {
+            partial: saved.length > 0,
             section: 'data' as SectionId,
             message: `${saved.length ? 'The other changes were saved, but the data settings weren’t.' : 'Nothing was saved.'} ${errorText(error, 'Could not save data settings.')}`,
           }
@@ -183,7 +188,8 @@ export function SettingsSheet({
       await queryClient.invalidateQueries({ queryKey: ['artifact-viewer', id] })
     },
     onError: (e) => {
-      const p = e as { section?: SectionId | null; message?: string }
+      const p = e as { section?: SectionId | null; message?: string; partial?: boolean }
+      if (p.partial) void queryClient.invalidateQueries({ queryKey: ['artifact-viewer', id] })
       setProblem({
         section: p.section ?? null,
         message: p.message ?? 'The settings couldn’t be saved.',

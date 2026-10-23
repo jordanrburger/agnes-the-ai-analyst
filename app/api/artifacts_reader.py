@@ -41,6 +41,7 @@ import mimetypes
 import re
 import time
 from collections.abc import Iterator
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -2273,7 +2274,9 @@ def one_version(request: Request, number: int, raw: int = 0, ctx: ReaderContext 
 
 @router.get("/p/{share_id}/v/{number}/embed", dependencies=[Depends(_require_host_scope)])
 @_content_route
-def version_embed(request: Request, share_id: str, number: int, c: str = "", vs: str = "", ask: str = "") -> Response:
+def version_embed(
+    request: Request, share_id: str, number: int, c: str = "", vs: str = "", ask: str = "", view: str = ""
+) -> Response:
     """One version as a preview the MAIN Agnes origin may frame.
 
     The compare modal's "Side by side" tab (``/artifacts/{id}``) renders two
@@ -2316,12 +2319,12 @@ def version_embed(request: Request, share_id: str, number: int, c: str = "", vs:
     ``vs`` -- garbage, the same number, a version the reader may not see --
     is ignored, never an error: the highlight is a hint, the preview is not.
     """
-    ask_mode = False
+    mode = "embed"
     if c:
-        redeemed = _embed_code_context(request, share_id, number, c, ask=ask == "1")
+        redeemed = _embed_code_context(request, share_id, number, c, ask=ask == "1", view=view == "1")
         if redeemed is None:
             return _embed_gate_response(request, share_id, "sign_in")
-        ctx, ask_mode = redeemed
+        ctx, mode = redeemed
     else:
         ctx = resolve_reader_context(request, share_id, need="read")
     _require_version_visibility(ctx, number)
@@ -2333,14 +2336,28 @@ def version_embed(request: Request, share_id: str, number: int, c: str = "", vs:
     diff_tail = _embed_diff_tail(ctx, number, vs)
     if diff_tail:
         body = _chain(body, diff_tail)
-    if ask_mode:
+    if mode == "ask":
         body = _chain(
             body, (_data_tail(ctx, number) or b"") + ("\n" + pages.ask_helper_script_tag(parent)).encode("utf-8")
         )
+    elif mode == "view":
+        tail = _data_tail(ctx, number)
+        if tail:
+            body = _chain(body, tail)
+        if _viewer_reads_as_self(ctx):
+            _record_read(replace(ctx, read_only=False), number, source="page")
     response = StreamingResponse(_bounded(body), media_type="text/html; charset=utf-8")
     apply_content_headers(response, asset_origin=asset_origin_for(request))
-    apply_embed_headers(response, csp=embed_csp(asset_origin_for(request), parent, ask=ask_mode), parent_origin=parent)
+    apply_embed_headers(
+        response, csp=embed_csp(asset_origin_for(request), parent, ask=mode != "embed"), parent_origin=parent
+    )
     return response
+
+
+def _viewer_reads_as_self(ctx: ReaderContext) -> bool:
+    binding = ctx.binding or {}
+    actor = (ctx.actor or {}).get("id")
+    return bool(actor) and str(binding.get("cadm") or "") == str(actor)
 
 
 def _readable_stream(artifact_id: str, number: int) -> Iterator[bytes] | None:
@@ -2409,8 +2426,8 @@ def _embed_diff_tail(ctx: ReaderContext, number: int, vs: str) -> bytes | None:
 
 
 def _embed_code_context(
-    request: Request, share_id: str, number: int, code: str, *, ask: bool = False
-) -> tuple[ReaderContext, bool] | None:
+    request: Request, share_id: str, number: int, code: str, *, ask: bool = False, view: bool = False
+) -> tuple[ReaderContext, str] | None:
     """Redeem a one-time embed code into a read-only :class:`ReaderContext`,
     plus whether the response is to be rendered in ask mode.
 
@@ -2484,11 +2501,15 @@ def _embed_code_context(
     # conversation; the level re-checked above is what bounds them.
     from app.instance_config import artifact_chat_enabled
 
-    ask_mode = bool(ask) and ticket.get("purpose") == "ask" and artifact_chat_enabled()
-    if not ask_mode:
+    purpose = ticket.get("purpose")
+    if bool(ask) and purpose == "ask" and artifact_chat_enabled():
+        mode = "ask"
+    elif bool(view) and purpose == "view":
+        mode = "view"
+    else:
         return ReaderContext(
             artifact=artifact, actor={"id": human_id(user), "level": level}, level=level, read_only=True
-        ), False
+        ), "embed"
     # The code's own binding, re-keyed for the data token: `code_binding_user`
     # has just verified it, and `_binding_holds` re-runs the same rule on
     # every data call.
@@ -2507,7 +2528,7 @@ def _embed_code_context(
             binding=code_binding,
             user=user,
         ),
-        True,
+        mode,
     )
 
 

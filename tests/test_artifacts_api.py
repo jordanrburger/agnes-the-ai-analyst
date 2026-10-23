@@ -738,6 +738,21 @@ def test_detail_carries_the_viewer_context_only_when_asked(client: TestClient, a
     assert viewer["level"] in {"owner", "admin"} and viewer["last_read"] is None
 
 
+def test_a_reader_gets_no_manager_settings(
+    client: TestClient, other_user_headers, created_pub, fake_repo, monkeypatch
+):
+    monkeypatch.setattr("app.api.chat.user_may_start_chat", lambda app, user: True)
+    fake_repo._pubs[created_pub["id"]].update(visibility="instance", instance_audience="everyone")
+    r = client.get(f"/api/artifacts/{created_pub['id']}?include=settings", headers=other_user_headers)
+    assert r.status_code == 200, r.text
+    settings = r.json()["settings"]
+    assert settings["backing_accounts"] == []
+    assert settings["chat_agent_options"] == []
+    assert settings["viewer_authors"] is None
+    assert settings["other_service_accounts"] == 0
+    assert not (settings["reach"].get("data") or {}).get("account_name")
+
+
 def test_non_visible_artifact_is_404_not_403(client: TestClient, other_user_headers, created_pub):
     r = client.get(f"/api/artifacts/{created_pub['id']}", headers=other_user_headers)
     assert r.status_code == 404 and r.json()["detail"]["error"] == "artifact_not_found"
