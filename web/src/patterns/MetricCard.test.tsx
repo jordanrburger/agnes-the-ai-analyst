@@ -12,6 +12,21 @@ describe('DeltaChip', () => {
   })
 })
 
+describe('DeltaChip against a target', () => {
+  it('says on track or off track instead of comparing with before', () => {
+    render(
+      <DeltaChip
+        movement="down"
+        tone="bad"
+        text="4.0% under target"
+        short="−4.0%"
+        against="target"
+      />,
+    )
+    expect(screen.getByText('4.0% under target, off track')).toHaveClass('tw:sr-only')
+  })
+})
+
 describe('Sparkline', () => {
   it('draws nothing from fewer than two real points', () => {
     const { container } = render(<Sparkline values={[4, Number.NaN]} />)

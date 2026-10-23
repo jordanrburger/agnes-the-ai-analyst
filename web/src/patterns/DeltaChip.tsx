@@ -10,6 +10,7 @@ export interface DeltaChipProps {
   tone?: DeltaTone
   text: ReactNode
   short?: string
+  against?: 'previous' | 'target'
 }
 
 function MovementIcon({ movement }: { movement: DeltaMovement }) {
@@ -18,16 +19,21 @@ function MovementIcon({ movement }: { movement: DeltaMovement }) {
   return <ArrowRight aria-hidden size={14} />
 }
 
-const TONE_WORDS: Record<DeltaTone, string> = {
-  good: 'better than before',
-  bad: 'worse than before',
-  neutral: '',
+const VERDICT: Record<'previous' | 'target', Record<DeltaTone, string>> = {
+  previous: { good: 'better than before', bad: 'worse than before', neutral: '' },
+  target: { good: 'on track', bad: 'off track', neutral: '' },
 }
 
-export function DeltaChip({ movement, tone = 'neutral', text, short }: DeltaChipProps) {
+export function DeltaChip({
+  movement,
+  tone = 'neutral',
+  text,
+  short,
+  against = 'previous',
+}: DeltaChipProps) {
   const full = typeof text === 'string' ? text : undefined
   const brief = short && short !== full ? short : undefined
-  const verdict = TONE_WORDS[tone]
+  const verdict = VERDICT[against][tone]
   return (
     <span className="delta-chip" data-tone={tone} title={full}>
       <MovementIcon movement={movement} />

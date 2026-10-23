@@ -17,6 +17,7 @@ export interface MetricChange {
   tone: MetricTone
   text: string
   short?: string
+  against?: 'previous' | 'target'
 }
 
 export interface MetricProblem {
