@@ -37,7 +37,7 @@
 #}
 {% set embed = embedded_view(request) %}
 <!DOCTYPE html>
-<html lang="en" data-theme="{{ instance_theme | default('blue') }}" data-ui-layout="rail"{% if embed %} data-embedded="pane"{% endif %} data-look-mode="{{ look_mode() }}"{% if look_next() %} data-look="next"{% if agents_inbox_next_enabled() %} data-agents-inbox-next{% endif %}{% endif %}>
+<html lang="en" data-theme="{{ instance_theme | default('blue') }}" data-ui-layout="rail"{% if embed %} data-embedded="pane"{% endif %} data-look-mode="{{ look_mode() }}"{% if look_next() %} data-look="next"{% endif %}{% if agents_inbox_next_enabled() %} data-agents-inbox-next{% endif %}>
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">

@@ -118,12 +118,11 @@ def test_the_old_notifications_address_lands_in_the_inbox(seeded_app):
     assert kept.headers["location"] == "/inbox?tab=updates"
 
 
-def test_the_new_look_bell_counts_agents_only_with_the_agents_inbox_switch(seeded_app, monkeypatch):
+def test_the_bell_counts_agents_with_the_agents_inbox_switch_alone(seeded_app, monkeypatch):
     import app.web.router as router_mod
 
     headers = _auth(seeded_app["analyst_token"])
     monkeypatch.setattr(router_mod, "_notifications_nav_enabled", lambda user: True)
-    monkeypatch.setattr(router_mod, "look_next", lambda request: True)
     monkeypatch.setattr(router_mod, "_agent_attention_count", lambda user: 2)
     monkeypatch.setattr("app.notifications.bell_counts", lambda user_id: _counts(3, 1, 0))
 
