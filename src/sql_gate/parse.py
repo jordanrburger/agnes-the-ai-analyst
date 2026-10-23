@@ -17,6 +17,7 @@ _PIVOT_MESSAGE = (
     "for example SUM(CASE WHEN b = 1 THEN a END) AS b_1 ... GROUP BY <keys>."
 )
 _NOT_SELECT_MESSAGE = "Only read-only SELECT/WITH statements are allowed; query registered views by name instead."
+_EMPTY_MESSAGE = "The statement is empty. Enter a SELECT statement."
 _MULTI_STATEMENT_MESSAGE = "Only single SELECT queries are allowed; this statement contains more than one."
 _UNINSPECTABLE_MESSAGE = (
     "This statement could not be checked against your access rules, so it is refused. "
@@ -240,8 +241,10 @@ def parse_sql(sql: str, *, max_bytes: int) -> ParsedSql | Refusal:
     if document.get("error"):
         return _classify_unserializable(sql, str(document.get("error_message") or ""))
     statements = document.get("statements")
-    if not isinstance(statements, list) or not statements:
+    if not isinstance(statements, list):
         return Refusal("sql_not_inspectable", 400, _UNINSPECTABLE_MESSAGE)
+    if not statements:
+        return Refusal("sql_empty", 400, _EMPTY_MESSAGE)
     if len(statements) > 1:
         return Refusal("sql_multi_statement", 400, _MULTI_STATEMENT_MESSAGE)
     try:
