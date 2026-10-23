@@ -452,6 +452,20 @@ No @mentions or mode chips exist on the Jinja page.
 - [x] Composer with slash menu, Send, help line — `#cc-composer`, `#cc-menu`, `#cc-ask-help` (decided: the channel menu is the `@` mention menu, so it is `PromptInput` `mentions`)
 - [x] Channel error copy (not a member, archived, agent unavailable, too many open topics, message too long, "Write a message first." …) — `chat_channels.js`
 
+## Flip gate — new look (Evgeniia, #5344) and #5341
+
+Ticked only once React /chat renders it through her patterns on AIKit (agreed on #5344, comment 6360908679).
+
+- [ ] Answer action row: Copy, Save as artifact, Make it an agent, thumbs
+- [ ] "How I got this": SQL, filters, documents
+- [ ] Source chips built from what Agnes queried
+- [ ] Files as cards
+- [ ] @ mentions
+- [ ] Ask anywhere (⇧⌘O) with its context chip
+- [ ] Failed answers that read calmly and survive a reload
+- [ ] Her `Composer` theming our `PromptInput`, and `AskPalette`
+- [ ] #5341 (status language) merged; the chat's `StatusMark` uses (shared `web/src/patterns/StatusMark.tsx`, which #5341 edits in place) re-checked after it lands
+
 ## Not ported (decided)
 
 - [ ] "Allow for session" approval button (decided: removed in #4196; history still labels old `allow_session` decisions)
