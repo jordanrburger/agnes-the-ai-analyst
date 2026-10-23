@@ -103,6 +103,7 @@ export interface ChatMessage {
   createdAt?: string
   senderEmail?: string
   clientMsgId?: string
+  attachedArtifacts?: readonly string[]
   turnId?: string
   status?: DeliveryStatus
   streaming?: boolean

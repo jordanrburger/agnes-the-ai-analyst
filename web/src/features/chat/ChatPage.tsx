@@ -1,4 +1,4 @@
-import { Button, ChatNotice } from '@keboola/design'
+import { Button, ChatNotice, useFileDropTarget } from '@keboola/design'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ApiClient } from '../../api/client'
@@ -9,6 +9,7 @@ import { isAgentPaused, isArtifactBound, pausedLine, sharedAgentLine } from './a
 import type { SendFeedback } from './AnswerFooter'
 import { chatApi, errorStatus } from './api'
 import { Composer } from './Composer'
+import { EMPTY_TAKEN } from './attachments'
 import { createJourneys } from './journeys'
 import { RenameTopicDialog } from './RenameTopicDialog'
 import { SessionFilesPanel } from './SessionFilesPanel'
@@ -18,7 +19,9 @@ import { copyTranscript } from './transcriptExport'
 import { lastUserText } from './transcriptReducer'
 import { Transcript } from './Transcript'
 import { useChatSession } from './useChatSession'
+import { useComposerAttachments, type ComposerAttachments } from './useComposerAttachments'
 import { useComposerDraft } from './useComposerDraft'
+import { uploadsApi } from './uploadsApi'
 import { useComposerShortcuts } from './useComposerShortcuts'
 import { useIdlePrefetch } from './useIdlePrefetch'
 import { useViewportRest } from './useViewportRest'
@@ -60,6 +63,7 @@ export const ChatPage = ({
   const draft = useComposerDraft(viewer.email ?? '', chatId)
   const viewport = useViewportRest()
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
+  const attachmentsRef = useRef<ComposerAttachments | null>(null)
   const [renaming, setRenaming] = useState(false)
   const [filesOpen, setFilesOpen] = useState(false)
   const opened = useRef<string | null>(chatId)
@@ -155,10 +159,40 @@ export const ChatPage = ({
     },
     onLeave: onNewChat,
     onRestoreDraft: draft.restore,
-    onResubmitted: (text) => {
+    onResubmitted: (text, taken) => {
       if (draft.value.trim() === text.trim()) draft.setValue('')
+      attachmentsRef.current?.discard(taken)
     },
     draftText: () => draft.value,
+    composerAttachments: () => attachmentsRef.current?.snapshot() ?? EMPTY_TAKEN,
+    onRestoreAttachments: (taken) => attachmentsRef.current?.restore(taken),
+  })
+
+  const attachments = useComposerAttachments({
+    api,
+    brand,
+    chatId,
+    recovered: draft.recovered,
+    ensureChat: session.ensureChat,
+    currentChatId: session.currentChatId,
+  })
+
+  useEffect(() => {
+    attachmentsRef.current = attachments
+  })
+
+  const canArtifacts = useQuery({
+    queryKey: ['chat', 'artifacts-enabled'],
+    queryFn: () => uploadsApi(api).probeArtifacts(),
+    staleTime: Infinity,
+    retry: false,
+    meta: { errorShownInline: true },
+  })
+
+  const drop = useFileDropTarget({
+    noClick: true,
+    noKeyboard: true,
+    onFilesChange: attachments.addFiles,
   })
 
   useEffect(() => {
@@ -267,7 +301,7 @@ export const ChatPage = ({
 
   return (
     <div
-      ref={viewport.ref}
+      {...drop.getRootProps({ ref: viewport.ref })}
       style={{ height: viewport.height }}
       className="tw:flex tw:min-h-0 tw:flex-col tw:overflow-hidden"
     >
@@ -333,8 +367,7 @@ export const ChatPage = ({
             hasOlder={session.hasOlder}
             onOlder={session.loadOlder}
             onRetry={(clientMsgId) => {
-              const text = session.resend(clientMsgId)
-              if (text && draft.value.trim() === text.trim()) draft.setValue('')
+              session.resend(clientMsgId)
             }}
             onDiscard={session.discard}
             onContinue={readOnly ? null : () => session.send('continue')}
@@ -369,7 +402,7 @@ export const ChatPage = ({
             onValueChange={draft.setValue}
             onSend={(text) => {
               flushDeletes(false)
-              session.send(text)
+              session.send(text, attachments.take())
             }}
             onStop={session.stop}
             onFocus={session.prewarm}
@@ -381,6 +414,13 @@ export const ChatPage = ({
             paused={paused}
             waitingOn={waitingOn(session.state)}
             history={history}
+            api={api}
+            brand={brand}
+            chatId={chatId}
+            sessions={sessions.data ?? []}
+            attachments={attachments}
+            canArtifacts={canArtifacts.data === true}
+            dragActive={drop.isDragActive}
           />
           {chatId && (
             <SessionFilesPanel

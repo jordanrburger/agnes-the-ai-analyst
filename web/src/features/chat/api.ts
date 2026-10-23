@@ -2,6 +2,7 @@ import { z } from 'zod'
 import type { ApiClient } from '../../api/client'
 import { ApiError, errorDetail } from '../../api/errors'
 import type { components } from '../../api/schema'
+import type { UploadRow } from './attachments'
 import type { CreatedSession, HistoryMessage } from './model'
 import type { OpenSocket, Ticket } from './stream'
 
@@ -217,6 +218,7 @@ export const chatApi = (api: ApiClient) => {
       ),
     files: (chatId: string): Promise<SessionFiles> =>
       call(api.GET('/api/chat/sessions/{chat_id}/files', { params: { path: path(chatId) } })),
+    uploads: (): Promise<UploadRow[]> => call(api.GET('/api/chat/uploads')),
     rail: (): Promise<RailConversation[]> => call(api.GET('/api/v1/agent-conversations')),
     answerQuestion: (questionId: string, text: string) =>
       call(

@@ -1,0 +1,73 @@
+import { DropdownMenu, PromptInput } from '@keboola/design'
+import { useState } from 'react'
+
+export type UploadAction = 'data' | 'store' | 'media' | 'artifact' | 'existing'
+
+interface Entry {
+  action: UploadAction
+  label: string
+  hint: string
+}
+
+const entries = (brand: string, artifacts: boolean): Entry[] => [
+  { action: 'data', label: 'Data file', hint: 'CSV, Parquet, Excel — land in your chat workspace' },
+  {
+    action: 'store',
+    label: 'Skill / Agent / Plugin',
+    hint: 'Lands in your Library — share it if you want to',
+  },
+  {
+    action: 'media',
+    label: 'Image / Document',
+    hint: 'Or just paste or drag one into the box',
+  },
+  ...(artifacts
+    ? [
+        {
+          action: 'artifact' as const,
+          label: 'Artifact',
+          hint: `Attach a document you can read — ${brand} reads it with your next message`,
+        },
+      ]
+    : []),
+  {
+    action: 'existing',
+    label: 'Previous upload',
+    hint: 'Reuse a file from one of your other conversations',
+  },
+]
+
+export const PlusMenu = ({
+  brand,
+  artifacts,
+  disabled,
+  onChoose,
+}: {
+  brand: string
+  artifacts: boolean
+  disabled: boolean
+  onChoose: (action: UploadAction) => void
+}) => {
+  const [open, setOpen] = useState(false)
+  return (
+    <DropdownMenu open={open} onOpenChange={setOpen}>
+      <DropdownMenu.Trigger asChild>
+        <PromptInput.MenuTrigger open={open} disabled={disabled} />
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Content align="start" side="top">
+        {entries(brand, artifacts).map((entry) => (
+          <DropdownMenu.Item
+            key={entry.action}
+            asModalTrigger
+            onSelect={() => onChoose(entry.action)}
+          >
+            <span className="tw:flex tw:flex-col">
+              <span>{entry.label}</span>
+              <span className="tw:text-xs tw:text-muted-foreground">{entry.hint}</span>
+            </span>
+          </DropdownMenu.Item>
+        ))}
+      </DropdownMenu.Content>
+    </DropdownMenu>
+  )
+}

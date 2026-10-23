@@ -138,8 +138,8 @@ mount or absorb them.
 - [x] Undelivered text restored into the composer — `_restoreUndeliveredSubmits`
 - [x] Pending messages survive a reload and are reconciled with the rows — `_persistPendingSubmits`, `_reconcilePendingSubmitsAfterReload`, `_redrawUnsentSubmits` (React: `pendingSubmits.ts`)
 - [x] Failed submit: "Your question is back in the box." — `_submitFailureNotice` (React: a notice with "Try again")
-- [x] Refused artifact or selection submit returns text and chips to the composer — `_takeBackRefusedArtifacts`, `_restoreRefusedSubmit` (React: the text comes back; the React composer has no artifact or selection chips yet, so slice 2 must return the chips it adds)
-- [x] Draft and attachments kept across a sign-in redirect — `_stashDraftForSignIn` (React: draft text under the Jinja key `agnes-chat-draft:<id>`; slice 2 must add attachments and artifacts when the composer gets them)
+- [x] Refused artifact or selection submit returns text and chips to the composer — `_takeBackRefusedArtifacts`, `_restoreRefusedSubmit` (React: text comes back on an undelivered submit, uploads and artifacts come back on a session-create failure, a nack, an `artifact_*` error or an undelivered submit; selection chips are slice 4)
+- [x] Draft and attachments kept across a sign-in redirect — `_stashDraftForSignIn` (React: draft text, ready uploads and artifact chips under the Jinja key `agnes-chat-draft:<id>`; an upload still in flight cannot survive)
 - [x] Paused agent blocks sending, placeholder "This agent is paused" — `_paintPausedComposer`, `_agentPaused`
 - [x] Up/Down recall this chat's sent messages (Up at caret start or while browsing; Down back to the draft) — `#chat-input` keydown, `_promptHistory`
 - [x] Composer draft saved per conversation and moved to a new conversation — `_saveComposerDraft`, `_moveComposerDraft`, `_switchComposerDraft`, `_claimComposerDraft`
@@ -180,30 +180,30 @@ No @mentions or mode chips exist on the Jinja page.
 
 ### "+" menu and upload dialogs
 
-- [ ] "+" button "Upload a file" opens the menu — `#chat-plus-btn`, `#chat-plus-menu`
-- [ ] Menu items with hints: Data file, Skill / Agent / Plugin, Image / Document, Artifact (when artifacts are on), Previous upload — `#chat-plus-menu`
-- [ ] Menu keyboard: Up/Down, Enter/Space, Escape — plus-menu keydown
-- [ ] Dialogs close on ✕, Cancel/Close and Escape — generic dialog helpers, `data-close-upload`
-- [ ] Data file dialog: description, "only available in this conversation" note, drop zone (click, Enter, drop), CSV/Parquet/Excel, 20 MB, chosen file name — `#chat-upload-data-overlay`
-- [ ] Data file: "Save as queryable table" and optional "Table name"; Upload disabled until a file is chosen; error line — `#chat-data-register`, `#chat-data-table-name`, `#chat-data-submit`
-- [ ] Store dialog: type tiles Skill / Agent / Plugin, ZIP or `.skill` drop zone, 50 MB, link to the full upload page — `#chat-upload-store-overlay`
-- [ ] Store options: "Save to my Library" (locked on), "Add to my agents", "Share with everyone in the organization"; "Save to Library" button; error line — `#chat-store-library`, `#chat-store-stack`, `#chat-store-share`, `#chat-store-submit`
-- [ ] Image / document dialog with instance accept list and hint, 20 MB — `#chat-upload-media-overlay`
-- [ ] Previous uploads dialog: "Loading…", empty copy, rows "Use here" / "Already here" / "Attaching…", error — `#chat-upload-existing-overlay`
-- [ ] Artifact picker: search by title or owner or paste a link, "Loading…", empty copy, rows Attach / Attached, "Attach the pasted link", Enter attaches a pasted link — `#chat-artifact-overlay`, `chat_artifact_picker.js`
-- [ ] Artifact picker limits: "That artifact is already attached.", "At most 5 artifacts per message — remove one first." — chat.js dialog 5
+- [x] "+" button "Upload a file" opens the menu — `#chat-plus-btn`, `#chat-plus-menu` (decided: the design-system trigger is named "Add to message"; Artifact shows when `GET /api/artifacts` answers)
+- [x] Menu items with hints: Data file, Skill / Agent / Plugin, Image / Document, Artifact (when artifacts are on), Previous upload — `#chat-plus-menu`
+- [x] Menu keyboard: Up/Down, Enter/Space, Escape — plus-menu keydown
+- [x] Dialogs close on ✕, Cancel/Close and Escape — generic dialog helpers, `data-close-upload`
+- [x] Data file dialog: description, "only available in this conversation" note, drop zone (click, Enter, drop), CSV/Parquet/Excel, 20 MB, chosen file name — `#chat-upload-data-overlay`
+- [x] Data file: "Save as queryable table" and optional "Table name"; Upload disabled until a file is chosen; error line — `#chat-data-register`, `#chat-data-table-name`, `#chat-data-submit`
+- [x] Store dialog: type tiles Skill / Agent / Plugin, ZIP or `.skill` drop zone, 50 MB, link to the full upload page — `#chat-upload-store-overlay`
+- [x] Store options: "Save to my Library" (locked on), "Add to my agents", "Share with everyone in the organization"; "Save to Library" button; error line — `#chat-store-library`, `#chat-store-stack`, `#chat-store-share`, `#chat-store-submit`
+- [ ] Image / document dialog with instance accept list and hint, 20 MB — `#chat-upload-media-overlay` (not done: the accept list and hint come from `picker_accept` in the Jinja context only; no API or bootstrap field carries them, so the React dialog accepts any file and the server refuses with its own list; needs a bootstrap field)
+- [x] Previous uploads dialog: "Loading…", empty copy, rows "Use here" / "Already here" / "Attaching…", error — `#chat-upload-existing-overlay`
+- [x] Artifact picker: search by title or owner or paste a link, "Loading…", empty copy, rows Attach / Attached, "Attach the pasted link", Enter attaches a pasted link — `#chat-artifact-overlay`, `chat_artifact_picker.js`
+- [x] Artifact picker limits: "That artifact is already attached.", "At most 5 artifacts per message — remove one first." — chat.js dialog 5
 
 ### Attachments
 
-- [ ] Paste files or screenshots into the composer (screenshots named with a timestamp) — `ChatAttachments` `_onPaste`
-- [ ] Drag and drop a file onto the page — `ChatAttachments` `_onDrop`
-- [ ] Attachment chips with upload progress and "Remove {name}" — `#chat-attachments`, `ChatAttachments`
-- [ ] Limits: "Up to N attachments per message.", "{file} is over the 20 MB attachment limit.", "Too large — max 20 MB per attachment." — `ChatAttachments`
-- [ ] Upload failure toast "{file}: …" / "{file}: upload failed." — `ChatAttachments`
-- [ ] PDF conversion badge: Converting to PDF, Converted to PDF, PDF conversion failed, Not converted to PDF, PDF conversion unavailable — `chat_conversion_badge.js`
-- [ ] Attachments carried into a newly created conversation; "Attachments from the previous conversation were left behind." — `_carryUploadsToChat`, `_uploadIdsToCarry`
-- [ ] Sent user message shows its upload chips — `_uploadChipsNode`
-- [ ] Attached artifact chips (title · vN) in the composer and on the sent message — `#chat-artifact-chips`, `_artifactChipsNode`, `_decorateArtifactChips`
+- [x] Paste files or screenshots into the composer (screenshots named with a timestamp) — `ChatAttachments` `_onPaste` (the composer only, not the whole page)
+- [x] Drag and drop a file onto the page — `ChatAttachments` `_onDrop`
+- [x] Attachment chips with upload progress and "Remove {name}" — `#chat-attachments`, `ChatAttachments`
+- [x] Limits: "Up to N attachments per message.", "{file} is over the 20 MB attachment limit.", "Too large — max 20 MB per attachment." — `ChatAttachments`
+- [x] Upload failure toast "{file}: …" / "{file}: upload failed." — `ChatAttachments` (decided: a delivery warning from the server is a toast at upload time, not a note under the chip; a co-drive refusal waits for slice 5)
+- [x] PDF conversion badge: Converting to PDF, Converted to PDF, PDF conversion failed, Not converted to PDF, PDF conversion unavailable — `chat_conversion_badge.js`
+- [x] Attachments carried into a newly created conversation; "Attachments from the previous conversation were left behind." — `_carryUploadsToChat`, `_uploadIdsToCarry`
+- [x] Sent user message shows its upload chips — `_uploadChipsNode`
+- [x] Attached artifact chips (title · vN) in the composer and on the sent message — `#chat-artifact-chips`, `_artifactChipsNode`, `_decorateArtifactChips`
 
 ### Context chips
 

@@ -480,7 +480,11 @@ export const createChatStream = (deps: StreamDeps) => {
     return false
   }
 
-  const send = async (clientMsgId: string, text: string): Promise<boolean> => {
+  const send = async (
+    clientMsgId: string,
+    text: string,
+    artifacts: readonly { ref: string }[] = [],
+  ): Promise<boolean> => {
     pending.set(clientMsgId, text)
     const current = await ensureReady()
     if (current === null || typeof current === 'string' || !pending.has(clientMsgId)) {
@@ -492,6 +496,7 @@ export const createChatStream = (deps: StreamDeps) => {
           type: 'user_msg',
           text,
           client_msg_id: clientMsgId,
+          ...(artifacts.length > 0 ? { artifacts: artifacts.map(({ ref }) => ({ ref })) } : {}),
         } satisfies ClientFrame),
       )
     } catch {

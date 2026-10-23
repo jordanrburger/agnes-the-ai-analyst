@@ -146,6 +146,8 @@ export const Transcript = ({
                   viewer={viewer}
                   onRetry={onRetry}
                   onDiscard={onDiscard}
+                  client={notes.client}
+                  chatId={notes.chatId}
                 />
                 {(standing.get(message.persistedId ?? message.id) ?? []).map((event) => (
                   <StandingLine key={event.revisionId} event={event} context={notes} />

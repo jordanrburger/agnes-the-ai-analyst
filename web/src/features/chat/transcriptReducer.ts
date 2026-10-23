@@ -36,7 +36,13 @@ import { isFailedResult } from './toolText'
 export type TranscriptAction =
   | { type: 'reset' }
   | { type: 'history'; messages: readonly HistoryMessage[]; brand: string }
-  | { type: 'send'; clientMsgId: string; text: string; at: string }
+  | {
+      type: 'send'
+      clientMsgId: string
+      text: string
+      at: string
+      artifacts?: readonly string[]
+    }
   | { type: 'resend'; clientMsgId: string }
   | { type: 'discard'; clientMsgId: string }
   | { type: 'undelivered'; clientMsgIds: readonly string[] }
@@ -910,6 +916,9 @@ export const transcriptReducer = (
             clientMsgId: action.clientMsgId,
             createdAt: action.at,
             status: 'sending',
+            ...(action.artifacts && action.artifacts.length > 0
+              ? { attachedArtifacts: action.artifacts }
+              : {}),
           }),
         ],
       }
