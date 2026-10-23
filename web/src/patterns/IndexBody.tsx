@@ -1,4 +1,4 @@
-import { Button, Checkbox, Table } from '@keboola/design'
+import { Button, Checkbox, Select, Table } from '@keboola/design'
 import {
   Fragment,
   useEffect,
@@ -13,7 +13,6 @@ import { GroupHeadRow, GroupToggle, type GroupHeadProps } from './groupToggle'
 import { IndexLayoutContext } from './indexLayout'
 import { OverflowMenu, type OverflowMenuItem } from './OverflowMenu'
 import { SkeletonCards, SkeletonRows } from './PageSkeleton'
-import { Segmented } from './Segmented'
 import { StateView, type ViewState } from './StateView'
 import { toast } from './toast'
 
@@ -716,10 +715,10 @@ function SelectCell<V extends string>({
   const [pending, setPending] = useState<V | null>(null)
   const shown = pending ?? value
   return (
-    <Segmented
-      type="single"
-      size="small"
+    <Select
       aria-label={label}
+      sizing="small"
+      items={[...items]}
       value={shown}
       disabled={pending !== null}
       onValueChange={(next) => {
@@ -730,12 +729,6 @@ function SelectCell<V extends string>({
           .catch((error: unknown) => toast.error(failed(error)))
           .finally(() => setPending(null))
       }}
-    >
-      {items.map((item) => (
-        <Segmented.Item key={item.value} value={item.value}>
-          {item.label}
-        </Segmented.Item>
-      ))}
-    </Segmented>
+    />
   )
 }
