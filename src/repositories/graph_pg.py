@@ -3320,8 +3320,7 @@ class GraphPgRepository:
         pays for), and `visible` reduces to `candidates` MINUS NOTHING
         FURTHER: `wrong`/`restricted` subjects are already excluded upstream
         in `candidates`, and a `revealed` correction adds no subject an admin
-        could not already see, so ORing `revealed_ids` back in is a no-op.
-        Deliberately scoped to `all_evidence=False` only."""
+        could not already see, so ORing `revealed_ids` back in is a no-op."""
         own_vis = scope.fact_claim_visible("c2", "cand.subject_id")
         vis3 = scope.claim_visible("c3")
         endpoints = scope.edge_endpoint_evidence(

@@ -178,13 +178,18 @@ def _rows(engine, cte: Sql, **params) -> set[tuple[str, bool]]:
 
 
 @pytest.fixture
-def seeded(pg_engine_at_head):
-    from src.repositories.graph_pg import GraphPgRepository
+def seeded(tmp_path, monkeypatch, pg_engine_at_head):
+    from src import db_pg
+    from src.repositories import graph_repo
 
-    _seed_graph(pg_engine_at_head)
-    repo = GraphPgRepository(pg_engine_at_head)
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("AGNES_DB_URL", str(pg_engine_at_head.url))
+    db_pg.dispose()
+    engine = db_pg.get_engine()
+    _seed_graph(engine)
+    repo = graph_repo()
     repo.rebuild_collection_stats()
-    return pg_engine_at_head, repo
+    return engine, repo
 
 
 @pytest.mark.parametrize("mode", ["any_evidence", "all_evidence"])
