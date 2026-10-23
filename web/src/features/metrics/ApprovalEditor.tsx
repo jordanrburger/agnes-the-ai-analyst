@@ -125,6 +125,7 @@ export function ApprovalEditor({
   const [revokeOpen, setRevokeOpen] = useState(false)
   const [reason, setReason] = useState('')
   const [revoking, setRevoking] = useState(false)
+  const [draftFindings, setDraftFindings] = useState<ApprovalFinding[] | null>(null)
   const [invalidTimeCount, setInvalidTimeCount] = useState<number | null | undefined>(undefined)
 
   const dirty = !sameDraft(draft, start) || predicatesDirty || dimensionsDirty
@@ -139,16 +140,17 @@ export function ApprovalEditor({
   const timeCheckKey = JSON.stringify(timeCheckFields(draft))
   useEffect(() => {
     setInvalidTimeCount(undefined)
-    if (!cast) return
     let current = true
     const timer = setTimeout(() => {
       client
         .preview(metric.id, JSON.parse(timeCheckKey) as ContractFields)
         .then((fresh) => {
-          if (current) setInvalidTimeCount(fresh.invalid_time_count ?? null)
+          if (!current) return
+          setDraftFindings(fresh.findings)
+          if (cast) setInvalidTimeCount(fresh.invalid_time_count ?? null)
         })
         .catch(() => {
-          if (current) setInvalidTimeCount(null)
+          if (current && cast) setInvalidTimeCount(null)
         })
     }, 400)
     return () => {
@@ -272,7 +274,7 @@ export function ApprovalEditor({
   }
 
   const findings = problem.findings
-  const previewFindings = preview.findings
+  const previewFindings = draftFindings ?? preview.findings
   const unplaced = unplacedFindings(findings)
 
   return (

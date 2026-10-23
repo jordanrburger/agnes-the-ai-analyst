@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from tests.db_pg._parity_sweep_util import build_seeded_client
@@ -267,6 +269,78 @@ def test_preview_validates_the_draft_time_column_not_the_metric_row(approvals_en
     assert draft_preview["contract"]["time_column"] == "billed_on"
     assert draft_preview["contract"]["grains"] == ["day"]
     assert not any("grains is empty" in w for w in draft_preview["warnings"])
+
+
+def _mirrored_document(aggregate: str) -> dict:
+    return {
+        "semantic_model": [
+            {
+                "name": "retail",
+                "datasets": [{"name": "arr_subs", "source": "db.RAW.SUBS", "fields": []}],
+                "metrics": [
+                    {
+                        "name": "arr",
+                        "expression": {"dialects": [{"dialect": "ANSI_SQL", "expression": aggregate}]},
+                        "custom_extensions": [{"vendor_name": "AGNES", "data": json.dumps({"dataset": "db.RAW.SUBS"})}],
+                    }
+                ],
+            }
+        ]
+    }
+
+
+def test_approval_survives_reprojecting_the_same_document_and_lapses_on_change(approvals_env):
+    from src.repositories import profile_repo, table_registry_repo
+    from src.semantic.projection import project_document
+
+    client, admin_token, _ = approvals_env
+    table_registry_repo().register(
+        id="arr_tbl", name="arr_subs", source_type="local", query_mode="local", bucket="RAW", source_table="SUBS"
+    )
+    profile_repo().save(
+        "arr_subs",
+        {"columns": [{"name": n} for n in ("amount", "status", "billed_on", "country")]},
+    )
+    mirrored_id = "git/repo-a/retail/arr"
+    project_document(_mirrored_document("SUM(amount)"), source="git", source_ref="repo-a")
+    owner = client.put(
+        f"/api/admin/metric-owners/{mirrored_id}", json={"owner": "admin@test.com"}, headers=_h(admin_token)
+    )
+    assert owner.status_code == 200
+    contract = {
+        "table": "arr_tbl",
+        "aggregate": "SUM(amount)",
+        "required_predicates": [],
+        "time_column": "billed_on",
+        "timezone": "UTC",
+        "dimensions": ["country"],
+        "grains": ["day"],
+    }
+    preview = client.get(f"/api/metric-approvals/{mirrored_id}/preview", headers=_h(admin_token)).json()
+    approved = client.put(
+        f"/api/metric-approvals/{mirrored_id}",
+        json={
+            "contract": contract,
+            "max_age_s": 3600,
+            "expected_definition_hash": preview["metric_definition_hash"],
+        },
+        headers=_h(admin_token),
+    )
+    assert approved.status_code == 200, approved.text
+
+    def approval_block() -> dict:
+        return client.get(f"/api/metrics/{mirrored_id}", headers=_h(admin_token)).json()["approval"]
+
+    before = approval_block()
+    assert before["state"] == "approved"
+
+    project_document(_mirrored_document("SUM(amount)"), source="git", source_ref="repo-a")
+    assert approval_block() == before
+
+    project_document(_mirrored_document("SUM(amount * 2)"), source="git", source_ref="repo-a")
+    lapsed = approval_block()
+    assert lapsed["state"] == "lapsed"
+    assert lapsed["contract"] == before["contract"]
 
 
 def test_contract_aggregate_must_equal_the_metric_expression(approvals_env):
