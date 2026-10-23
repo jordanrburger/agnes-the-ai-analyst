@@ -30,6 +30,7 @@ function ChatRoute() {
       embeddedAgent={embedded === true ? (agent ?? null) : null}
       journeyMetrics={bootstrap.web_journey_metrics === true}
       userMemory={bootstrap.user_memory}
+      mediaUpload={bootstrap.chat_media_upload}
       onCreated={(id) => void navigate({ search: { session: id }, replace: true })}
       onNewChat={() => void navigate({ search: {} })}
     />

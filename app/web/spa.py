@@ -1347,6 +1347,8 @@ def build_bootstrap(
         bootstrap["web_journey_metrics"] = True
     if route.guard == "chat" and uid is not None:
         bootstrap["user_memory"] = _chat_user_memory(user)
+    if route.guard == "chat":
+        bootstrap["chat_media_upload"] = _chat_media_upload()
     if get_news_enabled():
         bootstrap["news"] = True
     if _graph_enabled():
@@ -1373,6 +1375,12 @@ def _chat_user_memory(user: dict) -> dict[str, Any]:
     from src.source_access.principal import is_view_as
 
     return composer_state(str(user["id"]), user.get("email"), viewing_as=is_view_as(user))
+
+
+def _chat_media_upload() -> dict[str, str]:
+    from src.chat_upload_types import picker_accept, picker_hint
+
+    return {"accept": picker_accept("image", "document"), "hint": picker_hint("image", "document")}
 
 
 def _standing_instructions_enabled() -> bool:

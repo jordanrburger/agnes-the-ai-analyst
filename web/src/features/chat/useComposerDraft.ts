@@ -23,16 +23,18 @@ const write = (key: string, value: string) => {
 
 const initial = (key: string, chatId: string | null) => {
   const saved = read(key)
-  const stashed = takeSignInDraft(chatId)
-  if (!stashed) return saved
+  const { text: stashed, attachments, artifacts } = takeSignInDraft(chatId)
+  const recovered = { attachments, artifacts }
+  if (!stashed) return { value: saved, recovered }
   const merged = saved && !stashed.includes(saved) ? `${stashed}\n\n${saved}` : stashed
   write(key, merged)
-  return merged
+  return { value: merged, recovered }
 }
 
 export const useComposerDraft = (email: string, chatId: string | null) => {
   const key = draftKey(email, chatId)
-  const [state, setState] = useState(() => ({ key, value: initial(key, chatId) }))
+  const [boot] = useState(() => initial(key, chatId))
+  const [state, setState] = useState(() => ({ key, value: boot.value }))
   const value = state.key === key ? state.value : read(key)
 
   useEffect(() => {
@@ -67,5 +69,5 @@ export const useComposerDraft = (email: string, chatId: string | null) => {
     [email],
   )
 
-  return { value, setValue, restore, claim }
+  return { value, setValue, restore, claim, recovered: boot.recovered }
 }
