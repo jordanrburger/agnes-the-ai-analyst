@@ -12,11 +12,9 @@
    live routes, reached from the Library header's "+ Add" menu (its "Browse"
    entries are the ways
    in — a route missing from the rail and that menu is unreachable;
-   tests/test_web_nav_user_parity.py guards the set). Memory folds into the
-   Library outright: /corporate-memory 302s to its section
-   (REDIRECTED_UNDER_RAIL in the same guard). Data apps fold into Artifacts
-   when Artifacts is on: the Apps row hides and /apps opens Artifacts
-   filtered to apps (app/web/spa.py apps_into_artifacts).
+   tests/test_web_nav_user_parity.py guards the set). Memory and Data apps
+   fold into the Library outright: /corporate-memory and /apps 302 to its
+   sections (REDIRECTED_UNDER_RAIL in the same guard).
 
    My Stack is retired too (#1088), not merely unlinked: /stack now 302s to
    /library?stack=in_stack (the "In stack only" toggle arriving pressed)
@@ -1117,8 +1115,10 @@
                 <button type="button" class="rail-help-item has-ico" role="menuitem"
                         id="rail-restart-onboarding">{{ _mi('checklist') }}<span>Restart getting started</span></button>
                 {% endif %}
+                {% if look_next() %}
                 <div class="rail-help-sep rail-help-foot-sep" role="separator"></div>
                 {% with footer_class = 'rail-help-foot', footer_skip_modal = true, footer_build = (session.user.is_admin and 'member' not in dev_preview_on), footer_build_plain = true %}{% include '_footer.html' %}{% endwith %}
+                {% endif %}
             </div>
             </div>
         </div>

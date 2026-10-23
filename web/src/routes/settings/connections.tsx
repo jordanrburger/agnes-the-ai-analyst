@@ -20,7 +20,7 @@ import { NotOffered, TOOL_COLUMNS, toolCard } from '../../features/my-connection
 import { chatQuestion, ToolPanel, TryInChat } from '../../features/my-connections/ToolPanel'
 import { failureText } from '../../features/user-memory/format'
 import { settingsNav, SettingsPending } from '../../features/settings/nav'
-import { IndexPage, matchesAllTerms, Note, ViewTabs } from '../../patterns'
+import { IndexPage, matchesAllTerms, Note, ViewTabs, useLookNext } from '../../patterns'
 
 type ConnectionsSearch = {
   connected?: string
@@ -118,6 +118,7 @@ function Banner({ banner, brand }: { banner: ConnectBanner; brand: string }) {
 const splitValues = (raw: string | undefined) => (raw ? raw.split(',') : [])
 
 function MyConnectionsRoute() {
+  const lookNext = useLookNext()
   const { api, bootstrap } = Route.useRouteContext()
   const search = Route.useSearch()
   const navigate = Route.useNavigate()
@@ -161,6 +162,7 @@ function MyConnectionsRoute() {
     <IndexPage<ToolItem>
       nav={settingsNav(bootstrap, 'connections')}
       header={{
+        ...(lookNext ? {} : { eyebrow: 'Settings' }),
         title: 'Connections',
         subtitle: `Connect your work accounts so ${brand} can help you with email, meetings and your team's tools. Each connection uses your own account.`,
       }}

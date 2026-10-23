@@ -9,7 +9,6 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 MODULE_URL = (ROOT / "app" / "web" / "static" / "js" / "chat_ask_context.js").as_uri()
-ASK_CONTEXT_TS = (ROOT / "web" / "src" / "patterns" / "askContext.ts").read_text(encoding="utf-8")
 
 pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 

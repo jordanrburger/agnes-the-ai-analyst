@@ -32,6 +32,7 @@ export interface ResourceRow {
   name: string
   description: string
   owner: string
+  ownerEmail?: string
   blockName: string
   canRequire: boolean
   holders: Holder[]
@@ -235,7 +236,7 @@ export function withOwnerNames(
     ...section,
     rows: section.rows.map((row) => {
       const name = row.owner ? names.get(row.owner.toLowerCase()) : undefined
-      return name ? { ...row, owner: name } : row
+      return name ? { ...row, owner: name, ownerEmail: row.owner } : row
     }),
   }))
 }
@@ -340,7 +341,15 @@ export function resourceFacets(sections: FamilySection[]): Facet<ResourceRow>[] 
 }
 
 export function resourceSearchText(row: ResourceRow): string[] {
-  return [row.name, row.id, row.owner, row.blockName, row.typeDisplay, row.description]
+  return [
+    row.name,
+    row.id,
+    row.owner,
+    row.ownerEmail ?? '',
+    row.blockName,
+    row.typeDisplay,
+    row.description,
+  ]
 }
 
 export function findRow(

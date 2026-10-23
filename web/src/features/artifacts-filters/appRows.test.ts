@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { DataAppRow } from '../data-apps-index/types'
 import {
   appInPlace,
+  appMatches,
   appStatus,
   appToRow,
   isUnpublished,
@@ -128,6 +129,13 @@ describe('appInPlace', () => {
     expect(appInPlace('shared', app(), 'olga')).toBe(false)
     expect(appInPlace('watching', app(), 'dana')).toBe(false)
     expect(appInPlace('trash', app(), 'dana')).toBe(false)
+  })
+})
+
+describe('appMatches', () => {
+  it('matches every word of a search across the name, description and owner', () => {
+    expect(appMatches(app(), 'scorecard retention')).toBe(true)
+    expect(appMatches(app(), 'scorecard churn')).toBe(false)
   })
 })
 
