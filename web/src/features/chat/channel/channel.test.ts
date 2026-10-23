@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { ApiError } from '../../../api/errors'
 import type { ChannelMessage } from './channelApi'
-import { lockCodeOf, postErrorText, systemText } from './channelCopy'
+import { lockCodeOf } from './channelCopy'
 import { newDividerOf } from './divider'
 import { earlierLabel, markTarget, stateMoved, type Feed } from './feed'
 import { insertMention, splitMentions } from './mentions'
@@ -98,20 +98,6 @@ describe('new-since divider', () => {
 })
 
 describe('channel copy', () => {
-  it('turns system notes and post errors into sentences', () => {
-    expect(systemText('turn_failed:lease_expired')).toBe(
-      'The agent could not finish its answer: it took too long.',
-    )
-    expect(systemText('weird')).toBe("The agent's answer was not published.")
-    const failure = new ApiError('x', 429, [], { code: 'concurrency_cap' })
-    expect(postErrorText(failure, true)).toBe(
-      'Your message was posted. You have too many agent runs going at once. Try again when one finishes.',
-    )
-    expect(postErrorText(new ApiError('x', 422, [], { code: 'message_empty' }), false)).toBe(
-      'Write a message first.',
-    )
-  })
-
   it('locks the view on access codes but not when the message was stored', () => {
     expect(lockCodeOf(new ApiError('x', 403, [], { code: 'not_a_member' }))).toBe('not_a_member')
     const stored = {

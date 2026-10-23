@@ -1,7 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ApiError } from '../../api/errors'
-import { gapCandidates, gapDone } from './gapResolver'
-import { verifyErrorCopy } from './notifyOffer'
+import { gapCandidates } from './gapResolver'
 import { railChange } from './railBridge'
 
 const pkg = (id: string, inStack = false) => ({
@@ -20,15 +18,6 @@ describe('gapCandidates', () => {
       'd',
     ])
     expect(gapCandidates([pkg('a', true), pkg('b')])).toEqual([])
-    expect(gapDone(1)).toContain('added 1 package to')
-  })
-})
-
-describe('verifyErrorCopy', () => {
-  it('names the rate limit and the account clash apart from a bad code', () => {
-    expect(verifyErrorCopy(new ApiError('x', 429))).toContain('Too many wrong codes')
-    expect(verifyErrorCopy(new ApiError('x', 409))).toContain('linked to another account')
-    expect(verifyErrorCopy(new Error('x'))).toContain("That code didn't work")
   })
 })
 

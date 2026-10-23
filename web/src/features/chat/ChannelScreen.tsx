@@ -30,11 +30,11 @@ export const ChannelScreen = ({
   const owner = useQuery({
     queryKey: channelKeys.thread(threadId ?? ''),
     queryFn: () => client.thread(threadId ?? ''),
-    enabled: !channelId && threadId !== null,
+    enabled: threadId !== null,
     retry: false,
     meta: { errorShownInline: true },
   })
-  const resolved = channelId || owner.data?.channel_id || ''
+  const resolved = threadId ? (owner.data?.channel_id ?? '') : channelId
   return (
     <div
       ref={viewport.ref}

@@ -33,6 +33,11 @@ export const ChannelBody = ({
   const client = useMemo(() => channelViewApi(api), [api])
   const [initialThread] = useState(initialThreadId)
   const [picked, setPicked] = useState<string | null>(initialThreadId)
+  const [linked, setLinked] = useState<string | null>(initialThreadId)
+  if (initialThreadId !== linked) {
+    setLinked(initialThreadId)
+    if (initialThreadId !== null) setPicked(initialThreadId)
+  }
   const [doneOpen, setDoneOpen] = useState(false)
   const data = useChannelData(client, channelId, doneOpen)
   const first = data.threads?.[0]?.id ?? null

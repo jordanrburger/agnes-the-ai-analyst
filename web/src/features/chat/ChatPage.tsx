@@ -369,6 +369,8 @@ export const ChatPage = ({
     releasable:
       chatId !== null &&
       !session.loading &&
+      !session.topNotice &&
+      !session.line &&
       session.state.items.length === 0 &&
       !session.state.turnInFlight &&
       threadKind !== 'main' &&
