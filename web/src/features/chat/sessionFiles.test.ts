@@ -3,6 +3,7 @@ import type { SessionFile } from './api'
 import {
   deliverablesFirst,
   asPreviewTarget,
+  downloadHref,
   deliveryOf,
   previewHref,
   fileDetail,
@@ -65,5 +66,14 @@ describe('asPreviewTarget', () => {
     ).toBeNull()
     expect(asPreviewTarget('c1', detail('/api/admin/users'))).toBeNull()
     expect(asPreviewTarget(null, detail(previewHref('c1', 'a.txt')))).toBeNull()
+  })
+
+  it("keeps a download link only when it is this chat's file download path", () => {
+    const preview = previewHref('c1', 'outputs/a.txt')
+    const withDownload = (downloadHref: string) =>
+      asPreviewTarget('c1', { previewUrl: preview, filename: 'a.txt', downloadHref })
+    expect(withDownload(downloadHref('c1', 'outputs/a.txt'))?.downloadHref).toBeDefined()
+    expect(withDownload('https://evil.example/x')?.downloadHref).toBeUndefined()
+    expect(withDownload(downloadHref('c2', 'outputs/a.txt'))?.downloadHref).toBeUndefined()
   })
 })
