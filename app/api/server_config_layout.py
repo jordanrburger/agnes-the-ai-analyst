@@ -3139,6 +3139,15 @@ FIELDS: dict[str, _Field] = {
         "can choose All, Mentions only or None on their profile.",
         "control": "toggle",
     },
+    "features.artifact_web_editor": {
+        "label": "Browser editor for artifacts",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "People write and edit Markdown artifacts in the browser, with a private working copy, a preview "
+        "and slides. Agents keep publishing as before.",
+        "control": "toggle",
+    },
     "features.chat_data_overview": {
         "label": "Start chats with a data overview",
         "area": "chat",

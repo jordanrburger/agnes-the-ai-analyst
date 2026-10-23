@@ -1,0 +1,444 @@
+from __future__ import annotations
+
+import base64
+import json
+import logging
+from collections.abc import Callable, Iterator
+from datetime import datetime
+from typing import Any
+
+from src.artifacts import ids
+from src.artifacts.builder import slides_mode
+from src.artifacts.errors import (
+    ArtifactError,
+    EditorDisabled,
+    Finalized,
+    InsufficientLevel,
+    InvalidContent,
+    InvalidState,
+    ModeMismatch,
+    NotFound,
+    NotMarkdownSource,
+    PublishInProgress,
+    StaleRevision,
+    TooLarge,
+    WorkingCopyNotFound,
+)
+from src.artifacts.service import ArtifactsService
+
+log = logging.getLogger(__name__)
+
+MODES: tuple[str, ...] = ("document", "slides")
+SLIDES_FRONT_MATTER = "---\nagnes:\n  mode: slides\n---\n\n"
+MAX_TITLE_CHARS = 500
+OMITTED: Any = object()
+
+
+def switch_on() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("artifact_web_editor"))
+
+
+def publish_token(working_copy_id: str, revision: int) -> str:
+    return f"wc:{working_copy_id}:{int(revision)}"
+
+
+def encode_cursor(row: dict) -> str:
+    raw = json.dumps({"u": row["updated_at"].isoformat(), "i": row["id"]})
+    return base64.urlsafe_b64encode(raw.encode("utf-8")).decode("ascii")
+
+
+def decode_cursor(cursor: str | None) -> tuple[datetime, str] | None:
+    if not cursor:
+        return None
+    try:
+        data = json.loads(base64.urlsafe_b64decode(cursor.encode("ascii")))
+        return datetime.fromisoformat(data["u"]), str(data["i"])
+    except (ValueError, KeyError, TypeError):
+        raise InvalidContent("the cursor is not valid", hint="use the next_cursor of the previous page") from None
+
+
+def mode_of(markdown: str) -> str:
+    return "slides" if slides_mode(markdown) else "document"
+
+
+class WorkingCopies:
+    def __init__(
+        self, repo: Any, artifacts_factory: Callable[[], ArtifactsService], artifact_repo: Any, config: dict
+    ) -> None:
+        self.repo = repo
+        self._artifacts_factory = artifacts_factory
+        self._artifacts: ArtifactsService | None = None
+        self.artifact_repo = artifact_repo
+        self.config = config
+
+    @property
+    def artifacts(self) -> ArtifactsService:
+        if self._artifacts is None:
+            self._artifacts = self._artifacts_factory()
+        return self._artifacts
+
+    @staticmethod
+    def require_enabled() -> None:
+        if not switch_on():
+            raise EditorDisabled(
+                "the web editor is not enabled on this instance",
+                hint="ask an admin to turn on features.artifact_web_editor",
+            )
+
+    def _check_size(self, markdown: str) -> None:
+        limit = int(self.artifacts.limits["max_html_bytes"])
+        size = len(markdown.encode("utf-8"))
+        if size > limit:
+            raise TooLarge(
+                f"the document is {size} bytes, over the {limit} byte limit",
+                hint="split the document, or raise artifacts.limits.max_html_bytes in /admin/server-config",
+            )
+
+    @staticmethod
+    def _check_title(title: str) -> str:
+        if not isinstance(title, str):
+            raise InvalidContent("the title must be text")
+        title = title.strip()
+        if len(title) > MAX_TITLE_CHARS:
+            raise InvalidContent(f"the title is over {MAX_TITLE_CHARS} characters")
+        return title
+
+    @staticmethod
+    def _check_mode(mode: Any) -> str:
+        if mode not in MODES:
+            raise InvalidContent(f"mode must be one of {', '.join(MODES)}")
+        return str(mode)
+
+    def owned(self, user_id: str, working_copy_id: str) -> dict:
+        row = self.repo.get(working_copy_id)
+        if row is None or row["owner_user_id"] != user_id:
+            raise WorkingCopyNotFound("no such working copy")
+        return row
+
+    def readable(self, user: Any, user_id: str, working_copy_id: str) -> dict:
+        from app.artifacts.access import effective_level
+
+        row = self.owned(user_id, working_copy_id)
+        if row["artifact_id"] is not None:
+            artifact = self.artifact_repo.get(row["artifact_id"])
+            if artifact is None or effective_level(user, artifact) is None:
+                raise WorkingCopyNotFound("no such working copy")
+        return row
+
+    def list_mine(self, user: Any, user_id: str, *, limit: int, cursor: str | None) -> dict:
+        from app.artifacts.access import effective_level
+
+        after = decode_cursor(cursor)
+        page = limit + 1
+
+        def rows() -> Iterator[dict]:
+            position = after
+            while True:
+                batch = self.repo.list_page(user_id, limit=page, after=position)
+                yield from batch
+                if len(batch) < page:
+                    return
+                position = (batch[-1]["updated_at"], batch[-1]["id"])
+
+        data: list[dict] = []
+        has_more = False
+        for row in rows():
+            if row["artifact_id"] is not None:
+                artifact = self.artifact_repo.get(row["artifact_id"])
+                if artifact is None or effective_level(user, artifact) is None:
+                    continue
+            if len(data) == limit:
+                has_more = True
+                break
+            data.append(row)
+        next_cursor = encode_cursor(data[-1]) if has_more and data else None
+        return {"data": data, "has_more": has_more, "next_cursor": next_cursor}
+
+    def get(self, user: Any, user_id: str, working_copy_id: str) -> dict:
+        return self.readable(user, user_id, working_copy_id)
+
+    def delete(self, user_id: str, working_copy_id: str) -> dict:
+        self.require_enabled()
+        row = self.owned(user_id, working_copy_id)
+        if not self.repo.delete(working_copy_id, user_id):
+            raise WorkingCopyNotFound("no such working copy")
+        return row
+
+    def _editable_artifact(self, user: Any, artifact_id: str) -> tuple[dict, str]:
+        from app.artifacts.access import at_least, effective_level
+
+        artifact = self.artifact_repo.get(artifact_id)
+        level = effective_level(user, artifact) if artifact else None
+        if artifact is None or level is None:
+            raise NotFound("no such artifact")
+        if artifact["status"] == "final":
+            raise Finalized(
+                "this artifact is final: versions and content are frozen",
+                hint="reopen it as a draft to edit it",
+            )
+        if artifact["status"] == "trashed":
+            raise InvalidState("this artifact is in the bin", hint="restore it first")
+        if not at_least(level, "manage"):
+            raise InsufficientLevel(
+                "only an Editor publishes versions of this artifact",
+                hint="send a document comment instead",
+            )
+        return artifact, level
+
+    def _seed_version(self, artifact: dict) -> tuple[dict, bool]:
+        versions = self.artifact_repo.list_versions(artifact["id"], states=("live",))
+        if not versions:
+            raise NotFound("this artifact has no live version")
+        newest = max(versions, key=lambda v: int(v["number"]))
+        pinned = artifact.get("head_mode") == "pinned"
+        if pinned or artifact.get("head_version") is None:
+            return newest, pinned
+        head = next((v for v in versions if int(v["number"]) == int(artifact["head_version"])), newest)
+        return head, False
+
+    def create(
+        self, user: Any, user_id: str, *, artifact_id: str | None, title: str | None, mode: str | None
+    ) -> tuple[dict, bool, bool]:
+        self.require_enabled()
+        if artifact_id is None:
+            chosen = self._check_mode(mode or "document")
+            clean = self._check_title(title or "")
+            markdown = SLIDES_FRONT_MATTER if chosen == "slides" else ""
+            row = self.repo.create(
+                working_copy_id=ids.new_id(),
+                owner_user_id=user_id,
+                artifact_id=None,
+                title=clean,
+                markdown=markdown,
+                mode=chosen,
+                base_version=None,
+            )
+            return row, True, False
+        artifact, _level = self._editable_artifact(user, artifact_id)
+        existing = self.repo.get_for_artifact(artifact_id, user_id)
+        if existing is not None:
+            return existing, False, artifact.get("head_mode") == "pinned"
+        version, pinned = self._seed_version(artifact)
+        if version.get("source_type") != "markdown":
+            raise NotMarkdownSource(
+                "this artifact is not written in Markdown, so it cannot be opened in the editor",
+                hint="edit it with Agnes instead",
+            )
+        stored = self.artifacts.read_source(artifact_id, int(version["number"]))
+        if stored is None:
+            raise NotMarkdownSource("the Markdown source of this version is missing")
+        source = stored[1]
+        self._check_size(source)
+        row = self.repo.create(
+            working_copy_id=ids.new_id(),
+            owner_user_id=user_id,
+            artifact_id=artifact_id,
+            title=artifact["title"],
+            markdown=source,
+            mode=mode_of(source),
+            base_version=int(version["number"]),
+        )
+        if row is None:
+            existing = self.repo.get_for_artifact(artifact_id, user_id)
+            if existing is None:
+                raise WorkingCopyNotFound("no such working copy")
+            return existing, False, pinned
+        return row, True, pinned
+
+    def update(
+        self,
+        user: Any,
+        user_id: str,
+        working_copy_id: str,
+        *,
+        markdown: str,
+        title: str,
+        mode: str,
+        expected_revision: int,
+    ) -> dict:
+        self.require_enabled()
+        self.readable(user, user_id, working_copy_id)
+        if not isinstance(markdown, str):
+            raise InvalidContent("markdown must be text")
+        self._check_size(markdown)
+        clean = self._check_title(title)
+        chosen = self._check_mode(mode)
+        if mode_of(markdown) != chosen:
+            raise ModeMismatch(
+                "the mode does not match the document's front matter",
+                hint="set agnes.mode in the front matter to match",
+            )
+        updated = self.repo.update_if_revision(
+            working_copy_id,
+            user_id,
+            expected_revision=int(expected_revision),
+            title=clean,
+            markdown=markdown,
+            mode=chosen,
+        )
+        if updated is None:
+            latest = self.readable(user, user_id, working_copy_id)
+            raise StaleRevision(
+                f"the working copy is at revision {latest['revision']}, not {expected_revision}",
+                hint="reload the working copy and re-apply your change",
+                extra={"current_revision": latest["revision"]},
+            )
+        return updated
+
+    def _receipt(self, user_id: str, row: dict, revision: int, version: dict) -> dict:
+        if version["state"] != "live":
+            raise PublishInProgress(
+                "an earlier publish of this revision has not finished",
+                hint="retry in a few seconds",
+            )
+        recorded = self.repo.record_publish(
+            row["id"], user_id, revision=revision, version=int(version["number"]), artifact_id=version["artifact_id"]
+        )
+        current = recorded or self.repo.get(row["id"]) or row
+        artifact = self.artifact_repo.get(version["artifact_id"]) or {}
+        return {
+            "working_copy": current,
+            "artifact": artifact,
+            "version": version,
+            "pinned": artifact.get("head_mode") == "pinned",
+        }
+
+    def publish(
+        self,
+        user: Any,
+        user_id: str,
+        working_copy_id: str,
+        *,
+        revision: int,
+        summary: Any = OMITTED,
+        keywords: Any = OMITTED,
+    ) -> dict:
+        self.require_enabled()
+        row = self.readable(user, user_id, working_copy_id)
+        token = publish_token(working_copy_id, revision)
+        with self.repo.publish_lock(working_copy_id) as held:
+            if not held:
+                raise PublishInProgress("this working copy is being published", hint="retry in a few seconds")
+            prior = self.artifact_repo.find_version_by_publish_token(token)
+            if prior is not None:
+                return self._receipt(user_id, row, revision, prior)
+            row = self._reconcile(user, user_id, self.readable(user, user_id, working_copy_id))
+            if int(row["revision"]) != int(revision):
+                raise StaleRevision(
+                    f"the working copy is at revision {row['revision']}, not {revision}",
+                    hint="save and publish the current revision",
+                    extra={"current_revision": row["revision"]},
+                )
+            if not row["markdown"].strip():
+                raise InvalidContent("the document is empty", hint="write something before publishing")
+            self._check_size(row["markdown"])
+            try:
+                version = self._publish_row(user, user_id, row, token, summary, keywords)
+            except ArtifactError:
+                prior = self.artifact_repo.find_version_by_publish_token(token)
+                if prior is not None:
+                    return self._receipt(user_id, row, revision, prior)
+                raise
+            return self._receipt(user_id, row, revision, version)
+
+    def _reconcile(self, user: Any, user_id: str, row: dict) -> dict:
+        published = row["published_revision"]
+        newest: tuple[int, dict] | None = None
+        for version in self.artifact_repo.list_live_versions_by_token_prefix(f"wc:{row['id']}:"):
+            try:
+                number = int(str(version["publish_token"]).rsplit(":", 1)[1])
+            except (IndexError, ValueError):
+                continue
+            if published is not None and number <= int(published):
+                continue
+            if newest is None or number > newest[0]:
+                newest = (number, version)
+        if newest is None:
+            return row
+        number, version = newest
+        self.repo.record_publish(
+            row["id"], user_id, revision=number, version=int(version["number"]), artifact_id=version["artifact_id"]
+        )
+        return self.readable(user, user_id, row["id"])
+
+    def _publish_row(self, user: Any, user_id: str, row: dict, token: str, summary: Any, keywords: Any) -> dict:
+        markdown = row["markdown"]
+        actor = {"id": user_id, "agent_id": None}
+        if row["artifact_id"] is None:
+            cfg = self.config
+            self.artifacts.create(
+                actor=actor,
+                title=row["title"] or None,
+                content={"markdown": markdown},
+                visibility=cfg["default_visibility"],
+                instance_audience="shared",
+                reader_menu=cfg["reader_menu_default"],
+                password=None,
+                design_system_ref=None,
+                summary=None if summary is OMITTED else summary,
+                keywords=None if keywords is OMITTED else keywords,
+                publish_token=token,
+            )
+            version = self.artifact_repo.find_version_by_publish_token(token)
+            if version is None:
+                raise NotFound("the published version is missing")
+            return version
+        artifact, level = self._editable_artifact(user, row["artifact_id"])
+        base_number = row["base_version"]
+        base = self.artifact_repo.get_version(artifact["id"], int(base_number)) if base_number is not None else None
+        if base is None:
+            raise NotFound("the version this working copy was taken from no longer exists")
+        stored_base = self.artifacts.read_source(artifact["id"], int(base_number))
+        was_slides = slides_mode(stored_base[1] if stored_base else "")
+        use_summary = base.get("summary") if summary is OMITTED else summary
+        use_keywords = base.get("keywords") if keywords is OMITTED else keywords
+        title = row["title"].strip()
+        written = self.artifacts.submit_version(
+            actor={**actor, "level": level},
+            artifact_id=artifact["id"],
+            content={"markdown": markdown},
+            note=None,
+            base_version=int(base_number),
+            title=title if title and title != artifact["title"] else None,
+            design_system_ref=None,
+            summary=use_summary,
+            keywords=use_keywords,
+            require_head=True,
+            publish_token=token,
+        )
+        now_slides = slides_mode(markdown)
+        served = self.artifact_repo.get(artifact["id"]) or {}
+        if now_slides != was_slides and served.get("head_version") == written.get("number"):
+            try:
+                self.artifacts.update_settings(
+                    actor={**actor, "level": level},
+                    artifact_id=artifact["id"],
+                    presentation="start" if now_slides else "available",
+                )
+            except ArtifactError:
+                log.exception("working copy %s: presentation setting not updated after publish", row["id"])
+        return written
+
+    def preview_source(self, user: Any, user_id: str, working_copy_id: str, revision: int) -> dict:
+        self.require_enabled()
+        row = self.readable(user, user_id, working_copy_id)
+        if int(row["revision"]) != int(revision):
+            raise StaleRevision(
+                f"the working copy is at revision {row['revision']}, not {revision}",
+                hint="save, then preview the current revision",
+                extra={"current_revision": row["revision"]},
+            )
+        return row
+
+
+def working_copies() -> WorkingCopies:
+    from app.instance_config import artifacts_config
+    from src.artifacts.service import service
+    from src.repositories import artifact_working_copies_repo, artifacts_repo
+
+    return WorkingCopies(artifact_working_copies_repo(), service, artifacts_repo(), artifacts_config())
+
+
+__all__ = ["OMITTED", "WorkingCopies", "mode_of", "publish_token", "switch_on", "working_copies"]

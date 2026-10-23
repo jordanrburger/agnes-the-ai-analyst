@@ -1,0 +1,518 @@
+from __future__ import annotations
+
+import threading
+
+import pytest
+import sqlalchemy as sa
+from fastapi.testclient import TestClient
+
+from app.auth.dependencies import get_current_user
+from app.auth.session_principal import AgentPrincipal
+from tests.artifacts.fakes import FakeObjectStore
+from tests.db_pg.test_artifacts_api_pg import _auth, _other_user
+
+pytestmark = pytest.mark.pg_only
+
+HOST = "hub.agnes.example.com"
+MAIN = "https://agnes.example.com"
+BASE = "/api/artifacts/working-copies"
+
+
+@pytest.fixture(autouse=True)
+def _artifacts_env(monkeypatch):
+    store = FakeObjectStore()
+    monkeypatch.setattr("src.artifacts.store.artifacts_object_store", lambda: store)
+    monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
+    monkeypatch.setenv("AGNES_ARTIFACTS_HOST", HOST)
+    monkeypatch.setenv("AGNES_ARTIFACTS_EXTERNAL_ACCESS", "allow")
+    monkeypatch.setenv("PUBLIC_URL", MAIN)
+
+
+@pytest.fixture
+def switch(monkeypatch):
+    from app import switches
+
+    real = switches.switch_value
+    state = {"on": True}
+    monkeypatch.setattr(
+        switches, "switch_value", lambda name: state["on"] if name == "artifact_web_editor" else real(name)
+    )
+    return state
+
+
+@pytest.fixture
+def env(state_backend, seeded_app_both, switch):
+    return {
+        "c": seeded_app_both["client"],
+        "owner": _auth(seeded_app_both["analyst_token"]),
+        "other": _auth(_other_user(state_backend)),
+    }
+
+
+def _new(env, markdown="# Plan\n\nfirst draft", title="Plan") -> dict:
+    r = env["c"].post(BASE, json={"title": title}, headers=env["owner"])
+    assert r.status_code == 201, r.text
+    wc = r.json()
+    saved = _save(env, wc, markdown=markdown, title=title)
+    assert saved.status_code == 200, saved.text
+    return saved.json()
+
+
+def _save(env, wc, *, markdown, title=None, mode="document", who="owner"):
+    return env["c"].put(
+        f"{BASE}/{wc['id']}",
+        json={
+            "markdown": markdown,
+            "title": wc["title"] if title is None else title,
+            "mode": mode,
+            "expected_revision": wc["revision"],
+        },
+        headers=env[who],
+    )
+
+
+def _publish(env, wc, **extra):
+    return env["c"].post(f"{BASE}/{wc['id']}/publish", json={"revision": wc["revision"], **extra}, headers=env["owner"])
+
+
+def _publish_as(env, wc, who):
+    return env["c"].post(f"{BASE}/{wc['id']}/publish", json={"revision": wc["revision"]}, headers=env[who])
+
+
+def _version_count(artifact_id: str) -> int:
+    from src.repositories import artifacts_repo
+
+    return len(artifacts_repo().list_versions(artifact_id, states=("live", "reserved")))
+
+
+def test_repository_update_is_one_atomic_compare_and_set(env):
+    from src.repositories import artifact_working_copies_repo
+
+    wc = _new(env)
+    repo = artifact_working_copies_repo()
+    results: list = []
+    barrier = threading.Barrier(8)
+
+    def attempt(n: int) -> None:
+        barrier.wait()
+        results.append(
+            repo.update_if_revision(
+                wc["id"], "analyst1", expected_revision=wc["revision"], title="t", markdown=f"# {n}", mode="document"
+            )
+        )
+
+    threads = [threading.Thread(target=attempt, args=(n,)) for n in range(8)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert sum(r is not None for r in results) == 1
+    assert repo.get(wc["id"])["revision"] == wc["revision"] + 1
+
+
+def test_stale_save_is_refused_with_the_current_revision(env):
+    wc = _new(env)
+    first = _save(env, wc, markdown="# Plan\n\nsecond")
+    assert first.status_code == 200 and first.json()["revision"] == wc["revision"] + 1
+    stale = _save(env, wc, markdown="# Plan\n\nlost")
+    assert stale.status_code == 409
+    assert stale.json()["detail"]["error"] == "stale_revision"
+    assert stale.json()["detail"]["current_revision"] == first.json()["revision"]
+
+
+def test_publish_retry_returns_the_same_version_and_never_publishes_twice(env):
+    wc = _new(env)
+    first = _publish(env, wc)
+    assert first.status_code == 200, first.text
+    body = first.json()
+    assert body["version"] == 1 and body["pinned"] is False and body["url"].endswith(body["share_id"])
+
+    again = _publish(env, wc)
+    assert again.status_code == 200 and again.json()["version"] == 1
+    assert again.json()["artifact_id"] == body["artifact_id"]
+
+    from src.repositories import artifact_working_copies_repo
+
+    with artifact_working_copies_repo().engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE artifact_working_copies SET artifact_id = NULL, base_version = NULL, "
+                "published_revision = NULL, published_version = NULL WHERE id = :id"
+            ),
+            {"id": wc["id"]},
+        )
+    lost_receipt = _publish(env, wc)
+    assert lost_receipt.status_code == 200
+    assert lost_receipt.json()["artifact_id"] == body["artifact_id"] and lost_receipt.json()["version"] == 1
+    assert _version_count(body["artifact_id"]) == 1
+    receipt = env["c"].get(f"{BASE}/{wc['id']}", headers=env["owner"]).json()
+    assert receipt["artifact_id"] == body["artifact_id"] and receipt["published_version"] == 1
+
+    moved = _save(env, receipt, markdown="# Plan\n\nlater")
+    assert moved.status_code == 200
+    retried_old_revision = env["c"].post(
+        f"{BASE}/{wc['id']}/publish", json={"revision": wc["revision"]}, headers=env["owner"]
+    )
+    assert retried_old_revision.status_code == 200 and retried_old_revision.json()["version"] == 1
+    assert _version_count(body["artifact_id"]) == 1
+
+
+def test_publish_of_an_older_revision_that_never_published_is_stale(env):
+    wc = _new(env)
+    _save(env, wc, markdown="# Plan\n\nnewer")
+    stale = _publish(env, wc)
+    assert stale.status_code == 409 and stale.json()["detail"]["error"] == "stale_revision"
+
+
+def test_publish_runs_while_a_reserved_version_with_the_token_exists_as_in_progress(env):
+    from src.artifacts.working_copies import publish_token
+    from src.repositories import artifacts_repo
+
+    wc = _new(env)
+    first = _publish(env, wc).json()
+    repo = artifacts_repo()
+    with repo.engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE artifact_versions SET state = 'reserved' WHERE artifact_id = :a AND number = 1"),
+            {"a": first["artifact_id"]},
+        )
+    assert repo.find_version_by_publish_token(publish_token(wc["id"], wc["revision"]))["state"] == "reserved"
+    stuck = _publish(env, wc)
+    assert stuck.status_code == 409 and stuck.json()["detail"]["error"] == "publish_in_progress"
+
+
+def test_editing_an_existing_artifact_seeds_the_source_and_surfaces_base_not_head(env):
+    c, owner = env["c"], env["owner"]
+    pub = c.post("/api/artifacts", json={"markdown": "# Memo\n\nv1 text", "summary": "kept"}, headers=owner).json()
+    opened = c.post(BASE, json={"artifact_id": pub["id"]}, headers=owner)
+    assert opened.status_code == 201, opened.text
+    wc = opened.json()
+    assert wc["markdown"].startswith("# Memo") and wc["base_version"] == 1 and wc["pinned"] is False
+    again = c.post(BASE, json={"artifact_id": pub["id"]}, headers=owner)
+    assert again.status_code == 200 and again.json()["id"] == wc["id"]
+
+    newer = c.post(
+        f"/api/artifacts/{pub['id']}/versions", json={"markdown": "# Memo\n\nv2 text", "base_version": 1}, headers=owner
+    )
+    assert newer.status_code == 201
+    saved = _save(env, wc, markdown="# Memo\n\nmy edit").json()
+    refused = _publish(env, saved)
+    assert refused.status_code == 409
+    assert refused.json()["detail"]["error"] == "base_not_head" and refused.json()["detail"]["head_version"] == 2
+    assert env["c"].get(f"{BASE}/{wc['id']}", headers=owner).json()["markdown"] == "# Memo\n\nmy edit"
+
+
+def test_publish_of_an_existing_artifact_copies_the_summary_unless_told_otherwise(env):
+    c, owner = env["c"], env["owner"]
+    pub = c.post(
+        "/api/artifacts", json={"markdown": "# Memo\n\nv1", "summary": "kept", "keywords": ["a"]}, headers=owner
+    )
+    pub = pub.json()
+    wc = c.post(BASE, json={"artifact_id": pub["id"]}, headers=owner).json()
+    saved = _save(env, wc, markdown="# Memo\n\nv2").json()
+    assert _publish(env, saved).status_code == 200
+    v2 = c.get(f"/api/artifacts/{pub['id']}/versions/2", headers=owner).json()
+    assert v2["summary"] == "kept" and v2["keywords"] == ["a"]
+
+    saved = _save(env, saved, markdown="# Memo\n\nv3").json()
+    assert _publish(env, saved, summary="", keywords=[]).status_code == 200
+    v3 = c.get(f"/api/artifacts/{pub['id']}/versions/3", headers=owner).json()
+    assert not v3["summary"] and not v3["keywords"]
+
+
+def test_a_pinned_head_seeds_from_the_newest_live_version_and_says_so(env):
+    c, owner = env["c"], env["owner"]
+    pub = c.post("/api/artifacts", json={"markdown": "# Memo\n\nv1"}, headers=owner).json()
+    c.post(f"/api/artifacts/{pub['id']}/versions", json={"markdown": "# Memo\n\nv2", "base_version": 1}, headers=owner)
+    assert (
+        c.put(f"/api/artifacts/{pub['id']}/head", json={"mode": "pinned", "number": 1}, headers=owner).status_code
+        == 200
+    )
+    wc = c.post(BASE, json={"artifact_id": pub["id"]}, headers=owner).json()
+    assert "v2" in wc["markdown"] and wc["base_version"] == 2 and wc["pinned"] is True
+    published = _publish(env, _save(env, wc, markdown="# Memo\n\nv3").json())
+    assert published.status_code == 200
+    assert (
+        published.json()["version"] == 3
+        and published.json()["head_version"] == 1
+        and published.json()["pinned"] is True
+    )
+
+
+def test_final_and_trashed_artifacts_keep_the_text_but_refuse_publishing(env):
+    c, owner = env["c"], env["owner"]
+    pub = c.post("/api/artifacts", json={"markdown": "# Memo\n\nv1"}, headers=owner).json()
+    wc = c.post(BASE, json={"artifact_id": pub["id"]}, headers=owner).json()
+
+    assert c.patch(f"/api/artifacts/{pub['id']}", json={"status": "final"}, headers=owner).status_code == 200
+    saved = _save(env, wc, markdown="# Memo\n\nedit while final")
+    assert saved.status_code == 200, saved.text
+    wc = saved.json()
+    assert _publish(env, wc).json()["detail"]["error"] == "finalized"
+    existing = c.post(BASE, json={"artifact_id": pub["id"]}, headers=owner)
+    assert existing.status_code == 409 and existing.json()["detail"]["error"] == "finalized"
+
+    assert c.patch(f"/api/artifacts/{pub['id']}", json={"status": "draft"}, headers=owner).status_code == 200
+    assert c.delete(f"/api/artifacts/{pub['id']}", headers=owner).status_code == 204
+    saved = _save(env, wc, markdown="# Memo\n\nedit while trashed")
+    assert saved.status_code == 200, saved.text
+    assert _publish(env, saved.json()).json()["detail"]["error"] == "invalid_state"
+
+
+def test_losing_access_to_the_artifact_hides_the_working_copy(env):
+    from src.repositories import artifacts_repo
+
+    c, owner, other = env["c"], env["owner"], env["other"]
+    pub = c.post("/api/artifacts", json={"markdown": "# Memo\n\nv1"}, headers=owner).json()
+    repo = artifacts_repo()
+    with repo.engine.begin() as conn:
+        repo.replace_user_grants(conn, pub["id"], {"other1": "manage"}, actor_id="analyst1")
+    wc = c.post(BASE, json={"artifact_id": pub["id"]}, headers=other).json()
+    assert c.get(f"{BASE}/{wc['id']}", headers=other).status_code == 200
+    assert [w["id"] for w in c.get(BASE, headers=other).json()["data"]] == [wc["id"]]
+
+    with repo.engine.begin() as conn:
+        repo.replace_user_grants(conn, pub["id"], {}, actor_id="analyst1")
+    hidden = c.get(f"{BASE}/{wc['id']}", headers=other)
+    assert hidden.status_code == 404 and hidden.json()["detail"]["error"] == "working_copy_not_found"
+    assert _save(env, wc, markdown="# Memo\n\nafter revoke", who="other").status_code == 404
+    assert (
+        c.post(f"{BASE}/{wc['id']}/preview-code", json={"revision": wc["revision"]}, headers=other).status_code == 404
+    )
+    assert _publish_as(env, wc, "other").status_code == 404
+    assert c.get(BASE, headers=other).json()["data"] == []
+
+
+def test_demotion_to_reader_keeps_saving_but_not_publishing(env):
+    from src.repositories import artifacts_repo
+
+    c, owner, other = env["c"], env["owner"], env["other"]
+    pub = c.post("/api/artifacts", json={"markdown": "# Memo\n\nv1"}, headers=owner).json()
+    repo = artifacts_repo()
+    with repo.engine.begin() as conn:
+        repo.replace_user_grants(conn, pub["id"], {"other1": "manage"}, actor_id="analyst1")
+    wc = c.post(BASE, json={"artifact_id": pub["id"]}, headers=other).json()
+    with repo.engine.begin() as conn:
+        repo.replace_user_grants(conn, pub["id"], {"other1": "read"}, actor_id="analyst1")
+    saved = _save(env, wc, markdown="# Memo\n\nstill mine", who="other")
+    assert saved.status_code == 200
+    refused = _publish_as(env, saved.json(), "other")
+    assert refused.status_code == 403 and refused.json()["detail"]["error"] == "insufficient_level"
+
+
+def test_a_working_copy_belongs_to_its_owner_alone(env):
+    wc = _new(env)
+    c = env["c"]
+    for call in (
+        c.get(f"{BASE}/{wc['id']}", headers=env["other"]),
+        _save(env, wc, markdown="# Stolen", who="other"),
+        c.post(f"{BASE}/{wc['id']}/publish", json={"revision": wc["revision"]}, headers=env["other"]),
+        c.post(f"{BASE}/{wc['id']}/preview-code", json={"revision": wc["revision"]}, headers=env["other"]),
+        c.delete(f"{BASE}/{wc['id']}", headers=env["other"]),
+    ):
+        assert call.status_code == 404 and call.json()["detail"]["error"] == "working_copy_not_found"
+    assert c.get(BASE, headers=env["other"]).json()["data"] == []
+    assert [w["id"] for w in c.get(BASE, headers=env["owner"]).json()["data"]] == [wc["id"]]
+
+
+def test_a_viewer_without_editor_level_cannot_open_the_source(env):
+    c = env["c"]
+    pub = c.post("/api/artifacts", json={"markdown": "# Memo", "instance_audience": "everyone"}, headers=env["owner"])
+    opened = c.post(BASE, json={"artifact_id": pub.json()["id"]}, headers=env["other"])
+    assert opened.status_code == 403 and opened.json()["detail"]["error"] == "insufficient_level"
+    hidden = c.post("/api/artifacts", json={"markdown": "# Hidden"}, headers=env["owner"]).json()
+    assert c.post(BASE, json={"artifact_id": hidden["id"]}, headers=env["other"]).status_code == 404
+
+
+def test_a_restricted_principal_is_refused(env):
+    c = env["c"]
+    wc = _new(env)
+    agent = AgentPrincipal(
+        session_id="s1",
+        agent_id="agent-1",
+        owner_user_id="analyst1",
+        owner_email="analyst@test.com",
+        intersection={},
+        caller_user_id="analyst1",
+        caller_email="analyst@test.com",
+    )
+    c.app.dependency_overrides[get_current_user] = lambda: agent
+    try:
+        for call in (c.get(f"{BASE}/{wc['id']}"), c.get(BASE), c.post(BASE, json={})):
+            assert call.status_code == 403 and call.json()["detail"]["error"] == "principal_not_supported"
+    finally:
+        c.app.dependency_overrides.pop(get_current_user, None)
+
+
+def test_switch_off_closes_the_editor_but_the_owner_can_still_read_their_text(env, switch):
+    wc = _new(env)
+    switch["on"] = False
+    c = env["c"]
+    assert c.get(BASE, headers=env["owner"]).status_code == 200
+    assert c.get(f"{BASE}/{wc['id']}", headers=env["owner"]).json()["markdown"] == wc["markdown"]
+    for call in (
+        c.post(BASE, json={}, headers=env["owner"]),
+        c.delete(f"{BASE}/{wc['id']}", headers=env["owner"]),
+        _save(env, wc, markdown="# x"),
+        _publish(env, wc),
+        c.post(f"{BASE}/{wc['id']}/preview-code", json={"revision": wc["revision"]}, headers=env["owner"]),
+    ):
+        assert call.status_code == 404 and call.json()["detail"]["error"] == "artifact_web_editor_disabled"
+
+
+def test_slides_mode_must_match_the_front_matter_and_publish_starts_the_presentation(env):
+    c, owner = env["c"], env["owner"]
+    created = c.post(BASE, json={"title": "Deck", "mode": "slides"}, headers=owner).json()
+    assert created["markdown"].startswith("---\nagnes:") and created["mode"] == "slides"
+    mismatch = _save(env, created, markdown="# No front matter", mode="slides")
+    assert mismatch.status_code == 422 and mismatch.json()["detail"]["error"] == "mode_mismatch"
+    deck = _save(env, created, markdown=created["markdown"] + "# One\n\n---\n\n# Two\n", mode="slides").json()
+    published = _publish(env, deck).json()
+    detail = c.get(f"/api/artifacts/{published['artifact_id']}", headers=owner).json()
+    assert detail["presentation"] == "start"
+
+    opened = c.post(BASE, json={"artifact_id": published["artifact_id"]}, headers=owner).json()
+    assert opened["mode"] == "slides"
+    back = _save(env, opened, markdown="# One\n\n---\n\n# Two\n", mode="document").json()
+    assert _publish(env, back).status_code == 200
+    detail = c.get(f"/api/artifacts/{published['artifact_id']}", headers=owner).json()
+    assert detail["presentation"] == "available"
+
+
+def test_oversize_markdown_is_refused(env, monkeypatch):
+    from app.instance_config import artifacts_limits
+
+    wc = _new(env)
+    small = {**artifacts_limits(), "max_html_bytes": 100}
+    monkeypatch.setattr("app.instance_config.artifacts_limits", lambda: small)
+    too_big = _save(env, wc, markdown="x" * 200)
+    assert too_big.status_code == 413 and too_big.json()["detail"]["error"] == "too_large"
+
+
+@pytest.fixture
+def reader(env):
+    return TestClient(env["c"].app, base_url=f"https://{HOST}")
+
+
+def _mint(env, wc, who="owner"):
+    r = env["c"].post(f"{BASE}/{wc['id']}/preview-code", json={"revision": wc["revision"]}, headers=env[who])
+    return r
+
+
+def _code_of(minted) -> str:
+    return minted.json()["url"].split("c=", 1)[1]
+
+
+def test_preview_renders_exactly_the_saved_revision_with_the_embed_policy(env, reader):
+    wc = _new(env, markdown="# Plan\n\nsaved words")
+    minted = _mint(env, wc)
+    assert minted.status_code == 200, minted.text
+    url = minted.json()["url"]
+    assert url.startswith(f"https://{HOST}/w/{wc['id']}/preview?c=")
+    page = reader.get(url.removeprefix(f"https://{HOST}"))
+    assert page.status_code == 200 and "saved words" in page.text
+    csp = page.headers["content-security-policy"]
+    assert "sandbox" in csp and "allow-same-origin" not in csp and f"frame-ancestors {MAIN}" in csp
+    assert "connect-src 'none'" in csp
+    assert "x-frame-options" not in page.headers and page.headers["cache-control"] == "private, no-store"
+    assert "set-cookie" not in page.headers
+
+
+def test_preview_code_is_single_use_and_bound_to_its_revision_and_working_copy(env, reader):
+    wc = _new(env)
+    code = _code_of(_mint(env, wc))
+    path = f"/w/{wc['id']}/preview?c={code}"
+    assert reader.get(path).status_code == 200
+    assert reader.get(path).status_code == 404
+
+    code = _code_of(_mint(env, wc))
+    newer = _save(env, wc, markdown="# Plan\n\nchanged since").json()
+    assert reader.get(f"/w/{wc['id']}/preview?c={code}").status_code == 404
+
+    other = _new(env, markdown="# Other\n\nsecond document", title="Other")
+    code = _code_of(_mint(env, newer))
+    assert reader.get(f"/w/{other['id']}/preview?c={code}").status_code == 404
+    assert reader.get(f"/w/{newer['id']}/preview?c={code}").status_code == 404
+
+
+def test_preview_is_unreachable_without_a_code_on_the_main_origin_and_for_a_stale_mint(env, reader):
+    wc = _new(env)
+    assert reader.get(f"/w/{wc['id']}/preview").status_code == 404
+    assert env["c"].get(f"/_pub/w/{wc['id']}/preview?c=x").status_code == 404
+    stale = _mint(env, {**wc, "revision": wc["revision"] + 5})
+    assert stale.status_code == 409 and stale.json()["detail"]["error"] == "stale_revision"
+
+
+def test_preview_redemption_rechecks_the_switch(env, reader, switch):
+    wc = _new(env)
+    code = _code_of(_mint(env, wc))
+    switch["on"] = False
+    assert reader.get(f"/w/{wc['id']}/preview?c={code}").status_code == 404
+    switch["on"] = True
+
+
+def test_publish_after_a_lost_receipt_and_more_autosaves_continues_the_same_artifact(env):
+    from src.repositories import artifact_working_copies_repo
+
+    wc = _new(env)
+    first = _publish(env, wc).json()
+    with artifact_working_copies_repo().engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE artifact_working_copies SET artifact_id = NULL, base_version = NULL, "
+                "published_revision = NULL, published_version = NULL WHERE id = :id"
+            ),
+            {"id": wc["id"]},
+        )
+    later = _save(env, wc, markdown="# Plan\n\nwritten after the lost receipt").json()
+    second = _publish(env, later)
+    assert second.status_code == 200, second.text
+    assert second.json()["artifact_id"] == first["artifact_id"] and second.json()["version"] == 2
+    assert _version_count(first["artifact_id"]) == 2
+
+    own_follow_up = _save(env, later, markdown="# Plan\n\nthird").json()
+    assert _publish(env, own_follow_up).json()["version"] == 3
+
+
+def test_publishing_under_a_pinned_head_leaves_the_presentation_setting_alone(env):
+    c, owner = env["c"], env["owner"]
+    created = c.post(BASE, json={"title": "Deck", "mode": "slides"}, headers=owner).json()
+    deck = _save(env, created, markdown=created["markdown"] + "# One\n\n---\n\n# Two\n", mode="slides").json()
+    artifact_id = _publish(env, deck).json()["artifact_id"]
+    assert c.get(f"/api/artifacts/{artifact_id}", headers=owner).json()["presentation"] == "start"
+    pinned = c.put(f"/api/artifacts/{artifact_id}/head", json={"mode": "pinned", "number": 1}, headers=owner)
+    assert pinned.status_code == 200
+    opened = c.post(BASE, json={"artifact_id": artifact_id}, headers=owner).json()
+    flat = _save(env, opened, markdown="# One\n\n---\n\n# Two\n", mode="document").json()
+    published = _publish(env, flat)
+    assert published.status_code == 200 and published.json()["pinned"] is True
+    assert c.get(f"/api/artifacts/{artifact_id}", headers=owner).json()["presentation"] == "start"
+
+
+def test_listing_is_paginated_without_markdown_bodies(env):
+    c, owner = env["c"], env["owner"]
+    made = [_new(env, markdown=f"# Doc {n}\n\nbody {n}", title=f"Doc {n}") for n in range(3)]
+    first = c.get(BASE, params={"limit": 2}, headers=owner).json()
+    assert len(first["data"]) == 2 and first["has_more"] is True and first["next_cursor"]
+    assert all("markdown" not in row and row["size_bytes"] > 0 for row in first["data"])
+    rest = c.get(BASE, params={"limit": 2, "cursor": first["next_cursor"]}, headers=owner).json()
+    assert rest["has_more"] is False and rest["next_cursor"] is None
+    ids = [row["id"] for row in first["data"] + rest["data"]]
+    assert sorted(ids) == sorted(w["id"] for w in made) and len(set(ids)) == 3
+    bad = c.get(BASE, params={"cursor": "not-a-cursor"}, headers=owner)
+    assert bad.status_code == 400
+    assert c.get(f"{BASE}/{made[0]['id']}", headers=owner).json()["markdown"].startswith("# Doc 0")
+
+
+def test_purging_the_artifact_keeps_the_working_copy_as_an_unpublished_document(env):
+    c, owner = env["c"], env["owner"]
+    pub = c.post("/api/artifacts", json={"markdown": "# Memo\n\nv1"}, headers=owner).json()
+    wc = c.post(BASE, json={"artifact_id": pub["id"]}, headers=owner).json()
+    saved = _save(env, wc, markdown="# Memo\n\nunpublished words").json()
+    assert c.delete(f"/api/artifacts/{pub['id']}", headers=owner).status_code == 204
+    assert c.delete(f"/api/artifacts/{pub['id']}/purge", headers=owner).status_code == 204
+
+    kept = c.get(f"{BASE}/{wc['id']}", headers=owner)
+    assert kept.status_code == 200
+    assert kept.json()["artifact_id"] is None and kept.json()["markdown"] == "# Memo\n\nunpublished words"
+    assert [w["id"] for w in c.get(BASE, headers=owner).json()["data"]] == [wc["id"]]
+    again = _publish(env, saved if saved["revision"] == kept.json()["revision"] else kept.json())
+    assert again.status_code == 200 and again.json()["artifact_id"] != pub["id"]
