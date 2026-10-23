@@ -14,6 +14,8 @@ export interface AgentFix {
   tool?: string
   sourceId?: string
   sourceName?: string
+  runId?: string
+  settles?: boolean
 }
 
 export const FIX_LABELS: Record<AgentFixKind, string> = {
@@ -116,7 +118,7 @@ export function scheduleFix(schedule: ScheduleRow): AgentFix | null {
     scheduleId: schedule.id,
   }
   const failed = schedule.last_run?.status === 'failed' || schedule.last_run?.status === 'error'
-  return fixFrom(
+  const fix = fixFrom(
     {
       fix: summary?.fix,
       errorCode: summary?.last_error_code,
@@ -125,6 +127,10 @@ export function scheduleFix(schedule: ScheduleRow): AgentFix | null {
     base,
     summary || failed ? schedule.connection_issues : [],
   )
+  if (!fix || !summary) return fix
+  const asking = schedule.attention_run_ids ?? []
+  if (asking.length === 1) return { ...fix, runId: asking[0] }
+  return summary.all_failed && fix.kind === 'retry' ? { ...fix, settles: true } : fix
 }
 
 export function asksOwner(schedule: ScheduleRow): boolean {

@@ -6,6 +6,7 @@ function fakeClient(over: Partial<Record<keyof AgentFixApi, unknown>> = {}) {
   return {
     runNow: vi.fn().mockResolvedValue({}),
     acknowledge: vi.fn().mockResolvedValue({ acknowledged: 1, count: 0 }),
+    acknowledgeRun: vi.fn().mockResolvedValue({}),
     approvals: vi.fn().mockResolvedValue({
       approvals: ['agnes:list_tables'],
       available: [
@@ -29,18 +30,46 @@ describe('matchTool', () => {
     expect(matchTool(available, 'mcp__agnes__artifact_comment')?.key).toBe('agnes:artifact_comment')
     expect(matchTool(available, 'something_else')).toBeNull()
   })
+
+  it('picks the source the run named and refuses to guess between two', () => {
+    const available = [
+      { key: 'slack:post_message', label: 'post_message', source: 'Slack' },
+      { key: 'teams:post_message', label: 'post_message', source: 'Teams' },
+    ] as never
+    expect(matchTool(available, 'mcp__teams__post_message')?.key).toBe('teams:post_message')
+    expect(matchTool(available, 'post_message')).toBeNull()
+  })
 })
 
 describe('applyFix', () => {
   it('runs a schedule again and clears what it was asking', async () => {
     const client = fakeClient()
     const out = await applyFix(
-      { kind: 'retry', label: 'Retry', slug: 'pw', scheduleId: 'sch_1', agentName: 'PW' },
+      {
+        kind: 'retry',
+        label: 'Retry',
+        slug: 'pw',
+        scheduleId: 'sch_1',
+        agentName: 'PW',
+        settles: true,
+      },
       { client },
     )
     expect(client.runNow).toHaveBeenCalledWith('pw', 'sch_1')
     expect(client.acknowledge).toHaveBeenCalledWith('sch_1')
     expect(out).toMatchObject({ resolved: true, message: 'Running PW again' })
+  })
+
+  it('leaves the rest of a schedule asking when the fix covers one run', async () => {
+    const client = fakeClient()
+    await applyFix({ kind: 'retry', label: 'Retry', slug: 'pw', scheduleId: 'sch_1' }, { client })
+    expect(client.acknowledge).not.toHaveBeenCalled()
+    await applyFix(
+      { kind: 'retry', label: 'Retry', slug: 'pw', scheduleId: 'sch_1', runId: 'run_7' },
+      { client },
+    )
+    expect(client.acknowledgeRun).toHaveBeenCalledWith('pw', 'run_7')
+    expect(client.acknowledge).not.toHaveBeenCalled()
   })
 
   it('adds the tool to the agent’s approvals and can undo it', async () => {

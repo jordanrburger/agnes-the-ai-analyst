@@ -63,7 +63,26 @@ describe('scheduleFix', () => {
       slug: 'pipeline-watcher',
       scheduleId: 'sch_1',
       agentName: 'Pipeline watcher',
+      runId: 'run_1',
     })
+  })
+
+  it('clears a whole schedule only when a retry supersedes failures alone', () => {
+    const summary = {
+      all_failed: true,
+      count: 2,
+      last_status: 'failed',
+      fix: { kind: 'retry' as const, label: 'Try again', href: null },
+    }
+    const many = { attention_count: 2, attention_run_ids: ['run_1', 'run_2'] }
+    expect(scheduleFix(schedule({ ...many, attention_summary: summary }))).toMatchObject({
+      settles: true,
+    })
+    const mixed = scheduleFix(
+      schedule({ ...many, attention_summary: { ...summary, all_failed: false } }),
+    )
+    expect(mixed?.settles).toBeUndefined()
+    expect(mixed?.runId).toBeUndefined()
   })
 
   it('allows the tool a flagged run needed', () => {

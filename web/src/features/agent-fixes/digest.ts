@@ -95,6 +95,7 @@ function runFix(
       agentName: agent?.name,
       slug: agent?.slug ?? schedule?.agent_slug ?? undefined,
       scheduleId: schedule?.id,
+      runId: run.id,
     },
     schedule?.connection_issues ?? [],
   )

@@ -47,9 +47,10 @@ function edit(set: SetUpdate, id: string, on: boolean) {
 
 interface Pending {
   timer: ReturnType<typeof setTimeout>
-  commit: () => Promise<unknown>
-  dismiss: () => void
+  leave: () => void
 }
+
+type Commit = (options: { keepalive?: boolean }) => Promise<unknown>
 
 export interface InboxResolveOptions {
   api: ApiClient
@@ -90,54 +91,50 @@ export function useInboxResolve({ api, onFocusNext }: InboxResolveOptions) {
   const refresh = useCallback(() => void refreshAgentData(queryClient), [queryClient])
 
   const defer = useCallback(
-    (id: string, message: string, commit: () => Promise<unknown>) => {
+    (id: string, message: string, commit: Commit) => {
       if (pending.current.has(id)) return
       leave(id)
-      const run = () => {
-        pending.current.delete(id)
-        return commit()
+      const live = pending.current
+      const settle = () => {
+        const entry = live.get(id)
+        if (!entry) return false
+        clearTimeout(entry.timer)
+        window.removeEventListener('pagehide', entry.leave)
+        live.delete(id)
+        return true
+      }
+      const run = (options: { keepalive?: boolean } = {}) => {
+        if (!settle()) return
+        void commit(options)
           .then(refresh)
           .catch((error: unknown) => {
             restore(id)
             toast(failureText(error), 'error')
           })
       }
-      const timer = setTimeout(() => void run(), UNDO_MS)
       const dismiss = toast(message, 'success', {
         timeout: UNDO_MS,
         action: {
           label: 'Undo',
           onClick: () => {
-            const entry = pending.current.get(id)
-            if (!entry) return
-            clearTimeout(entry.timer)
-            pending.current.delete(id)
-            restore(id)
+            if (settle()) restore(id)
           },
         },
       })
-      pending.current.set(id, { timer, commit: run, dismiss })
+      const onLeave = () => {
+        dismiss()
+        run({ keepalive: true })
+      }
+      const timer = setTimeout(() => run(), UNDO_MS)
+      window.addEventListener('pagehide', onLeave)
+      live.set(id, { timer, leave: onLeave })
     },
     [leave, refresh, restore],
   )
 
   useEffect(() => {
-    const live = pending.current
     const scheduled = timers.current
-    const flush = () => {
-      live.forEach((entry) => {
-        clearTimeout(entry.timer)
-        entry.dismiss()
-        void entry.commit()
-      })
-      live.clear()
-    }
-    window.addEventListener('pagehide', flush)
-    return () => {
-      window.removeEventListener('pagehide', flush)
-      flush()
-      scheduled.forEach(clearTimeout)
-    }
+    return () => scheduled.forEach(clearTimeout)
   }, [])
 
   const immediate = useCallback(
@@ -163,7 +160,9 @@ export function useInboxResolve({ api, onFocusNext }: InboxResolveOptions) {
     (item: NotificationItem, decision: AccessDecision) => {
       const requestId = item.target_id
       if (!requestId) return
-      defer(item.id, decisionText(item, decision), () => client.decideAccess(requestId, decision))
+      defer(item.id, decisionText(item, decision), (options) =>
+        client.decideAccess(requestId, decision, options),
+      )
     },
     [client, defer],
   )
@@ -200,8 +199,8 @@ export function useInboxResolve({ api, onFocusNext }: InboxResolveOptions) {
   const dismissAgent = useCallback(
     (key: string, name: string, scheduleIds: string[]) => {
       if (scheduleIds.length === 0) return
-      defer(key, `Marked done · ${name}`, () =>
-        Promise.all(scheduleIds.map((id) => client.acknowledge(id))),
+      defer(key, `Marked done · ${name}`, (options) =>
+        Promise.all(scheduleIds.map((id) => client.acknowledge(id, options))),
       )
     },
     [client, defer],

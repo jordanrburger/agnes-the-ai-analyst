@@ -1053,6 +1053,34 @@ describe('Inbox', () => {
     await waitFor(() => expect(synced.at(-1)).toMatchObject({ needs_you: 2, updates_unread: 2 }))
   })
 
+  it('keeps the notification-only Inbox and count while the switch is off', async () => {
+    handlers.set('GET /api/v1/agents/index', () =>
+      json({
+        agents: [
+          {
+            id: 'a1',
+            name: 'Pipeline digest',
+            status: 'ready',
+            is_default: false,
+            failed: true,
+            stuck: false,
+            running: false,
+            asking: 0,
+            updated_at: '2026-10-07T08:00:00Z',
+            ownership: { kind: 'own', owner_active: true },
+          },
+        ],
+      }),
+    )
+    handlers.set('GET /api/v1/agent-schedules', () => json({ data: [] }))
+    mount([request('r1', 'Lucie wants access')], [[]], { next: false })
+    expect(await screen.findByText('Lucie wants access')).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Agents' })).toBeNull()
+    expect(screen.queryByText('Pipeline digest')).toBeNull()
+    expect(calls.some((c) => c.path === '/api/v1/agents/index')).toBe(false)
+    await waitFor(() => expect(synced.at(-1)).toMatchObject({ needs_you: 1, updates_unread: 2 }))
+  })
+
   it('walks the agents that need you with the arrow keys and opens one with Enter', async () => {
     const go = vi.spyOn(handoff, 'go').mockImplementation(() => {})
     handlers.set('GET /api/v1/agents/index', () =>
@@ -1991,6 +2019,35 @@ describe('Inbox resolves in place', () => {
     await waitFor(() => expect(posts()).toContain('/api/artifacts/access-requests/req_1/decision'))
   })
 
+  it('keeps the Undo window when the Inbox is left, and decides once it ends', async () => {
+    handlers.set(DECISION, () => json({ id: 'req_1', status: 'approved' }))
+    mount([access()], [[]])
+    await screen.findByText('Churn drivers')
+    await userEvent.click(screen.getByRole('button', { name: 'Approve: Churn drivers' }))
+    await toastShown(/^Approved/)
+    cleanup()
+    await act(async () => vi.advanceTimersByTime(1000))
+    expect(posts()).not.toContain('/api/artifacts/access-requests/req_1/decision')
+    expect(shownToastTexts()).toContain('Approved · Lucie Novak can open “Churn drivers”')
+    await act(async () => vi.advanceTimersByTime(4200))
+    await waitFor(() => expect(posts()).toContain('/api/artifacts/access-requests/req_1/decision'))
+  })
+
+  it('sends a pending decision with keepalive when the page closes after leaving the Inbox', async () => {
+    const keepalive: boolean[] = []
+    handlers.set(DECISION, (req) => {
+      keepalive.push(req.keepalive)
+      return json({ id: 'req_1', status: 'approved' })
+    })
+    mount([access()], [[]])
+    await screen.findByText('Churn drivers')
+    await userEvent.click(screen.getByRole('button', { name: 'Approve: Churn drivers' }))
+    await toastShown(/^Approved/)
+    cleanup()
+    window.dispatchEvent(new Event('pagehide'))
+    await waitFor(() => expect(keepalive).toEqual([true]))
+  })
+
   it('keeps the request when Undo is used', async () => {
     handlers.set(DECISION, () => json({ id: 'req_1', status: 'declined' }))
     mount([access()], [[]])
@@ -2138,8 +2195,8 @@ describe('Inbox fixes an agent in place', () => {
     handlers.set('POST /api/v1/agents/pipeline-digest/schedules/sch_1/runs', () =>
       json({ run_id: 'run_2' }),
     )
-    handlers.set('POST /api/v1/agent-runs/attention/acknowledge', () =>
-      json({ acknowledged: 1, count: 0 }),
+    handlers.set('POST /api/v1/agents/pipeline-digest/runs/run_1/acknowledge', () =>
+      json({ id: 'run_1' }),
     )
     mount([], [[]])
     const agents = await screen.findByRole('region', { name: 'Agents' })
@@ -2151,9 +2208,10 @@ describe('Inbox fixes an agent in place', () => {
     expect(posts()).toEqual(
       expect.arrayContaining([
         '/api/v1/agents/pipeline-digest/schedules/sch_1/runs',
-        '/api/v1/agent-runs/attention/acknowledge',
+        '/api/v1/agents/pipeline-digest/runs/run_1/acknowledge',
       ]),
     )
+    expect(posts()).not.toContain('/api/v1/agent-runs/attention/acknowledge')
   })
 
   it('marks an agent done with Undo before anything is sent', async () => {

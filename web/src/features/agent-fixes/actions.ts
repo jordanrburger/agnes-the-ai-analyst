@@ -28,19 +28,24 @@ export function refreshAgentData(queryClient: QueryClient): Promise<void> {
 
 export function matchTool(available: ToolAvailable[], tool: string): ToolAvailable | null {
   const name = tool.toLowerCase()
-  const tail = name.split('__').pop() ?? name
-  return (
-    available.find((item) => {
-      const label = String(item.label || '').toLowerCase()
-      const key = String(item.key || '').toLowerCase()
-      return (
-        label === name ||
-        label === tail ||
-        key === name ||
-        key.slice(key.lastIndexOf(':') + 1) === tail
-      )
-    }) ?? null
-  )
+  const parts = name.split('__')
+  const tail = parts.pop() ?? name
+  const server = parts.pop()
+  const lower = (value: unknown) => String(value || '').toLowerCase()
+  const exact = available.filter((item) => lower(item.key) === name || lower(item.label) === name)
+  if (exact.length === 1) return exact[0] ?? null
+  const hits = available.filter((item) => {
+    const key = lower(item.key)
+    return lower(item.label) === tail || key.slice(key.lastIndexOf(':') + 1) === tail
+  })
+  if (hits.length <= 1) return hits[0] ?? null
+  const fromServer = server
+    ? hits.filter((item) => {
+        const key = lower(item.key)
+        return lower(item.source) === server || key.slice(0, key.lastIndexOf(':')) === server
+      })
+    : []
+  return fromServer.length === 1 ? (fromServer[0] ?? null) : null
 }
 
 export function agentFixApi(api: ApiClient) {
@@ -48,7 +53,9 @@ export function agentFixApi(api: ApiClient) {
   const path = (agentId: string) => ({ params: { path: { agent_id: agentId } } })
   return {
     runNow: (slug: string, scheduleId: string) => schedules.runNow(slug, scheduleId),
-    acknowledge: (scheduleId: string) => schedules.acknowledgeAttention(scheduleId),
+    acknowledge: (scheduleId: string, options: { keepalive?: boolean } = {}) =>
+      schedules.acknowledgeAttention(scheduleId, options),
+    acknowledgeRun: (slug: string, runId: string) => schedules.acknowledgeRun(slug, runId),
     approvals: (agentId: string): Promise<ToolApprovals> =>
       unwrap(api.GET('/api/v1/agents/{agent_id}/tool-approvals', path(agentId))),
     setApprovals: (agentId: string, approvals: string[]): Promise<ToolApprovals> =>
@@ -69,11 +76,16 @@ export function agentFixApi(api: ApiClient) {
           body: { text },
         }),
       ),
-    decideAccess: (requestId: string, decision: 'approve' | 'decline') =>
+    decideAccess: (
+      requestId: string,
+      decision: 'approve' | 'decline',
+      options: { keepalive?: boolean } = {},
+    ) =>
       unwrap(
         api.POST('/api/artifacts/access-requests/{request_id}/decision', {
           params: { path: { request_id: requestId } },
           body: { decision },
+          ...(options.keepalive ? { keepalive: true } : {}),
         }),
       ),
   }
@@ -102,9 +114,9 @@ function rerun(client: AgentFixApi, fix: AgentFix) {
 }
 
 async function settle(client: AgentFixApi, fix: AgentFix): Promise<void> {
-  if (!fix.scheduleId) return
   try {
-    await client.acknowledge(fix.scheduleId)
+    if (fix.runId && fix.slug) await client.acknowledgeRun(fix.slug, fix.runId)
+    else if (fix.settles && fix.scheduleId) await client.acknowledge(fix.scheduleId)
   } catch {
     return
   }
