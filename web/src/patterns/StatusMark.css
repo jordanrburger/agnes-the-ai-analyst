@@ -11,23 +11,23 @@
   gap: 8px;
 }
 
-.status-mark[data-colour='info'] .status-mark__label {
+.status-mark[data-color='info'] .status-mark__label {
   color: var(--ds-accent-info-ink);
 }
 
-.status-mark[data-colour='success'] .status-mark__label {
+.status-mark[data-color='success'] .status-mark__label {
   color: var(--ds-accent-success-ink);
 }
 
-.status-mark[data-colour='warning'] .status-mark__label {
+.status-mark[data-color='warning'] .status-mark__label {
   color: var(--ds-accent-warn-ink);
 }
 
-.status-mark[data-colour='destructive'] .status-mark__label {
+.status-mark[data-color='destructive'] .status-mark__label {
   color: var(--ds-accent-danger-ink);
 }
 
-.status-mark[data-colour='neutral'] .status-mark__label {
+.status-mark[data-color='neutral'] .status-mark__label {
   color: var(--ds-text-secondary);
 }
 
@@ -59,7 +59,7 @@
   background: var(--ds-text-secondary);
 }
 
-.status-mark[data-colour='info'] .status-mark__shape {
+.status-mark[data-color='info'] .status-mark__shape {
   color: var(--ds-accent-info-ink);
 }
 
@@ -87,11 +87,11 @@
   flex: none;
 }
 
-.status-mark[data-colour='warning'] .status-mark__shape {
+.status-mark[data-color='warning'] .status-mark__shape {
   color: var(--ds-accent-warn-icon);
 }
 
-.status-mark[data-colour='destructive'] .status-mark__shape {
+.status-mark[data-color='destructive'] .status-mark__shape {
   color: var(--ds-accent-danger-ink);
 }
 

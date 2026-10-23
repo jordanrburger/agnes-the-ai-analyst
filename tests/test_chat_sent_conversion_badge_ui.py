@@ -310,7 +310,7 @@ const states = ["pending", "ready", "failed", "refused", "unavailable"];
 const out = {};
 for (const s of states) {
   const b = Badge.render(s);
-  const m = b.innerHTML.match(/data-tone="([^"]+)" data-colour="([^"]+)"/);
+  const m = b.innerHTML.match(/data-tone="([^"]+)" data-color="([^"]+)"/);
   out[s] = [m[1], m[2], b.innerHTML.includes("#triangle-alert")];
 }
 console.log(JSON.stringify(out));
