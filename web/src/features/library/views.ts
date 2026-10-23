@@ -37,12 +37,16 @@ export const sameDisplay = (a: LibraryDisplay, b: LibraryDisplay) =>
 
 export const defaultDisplay = (): LibraryDisplay => ({ fields: null })
 
-export function viewHref(search: LibrarySearch, surface: Surface = 'library'): string {
+export function viewHref(
+  search: LibrarySearch,
+  surface: Surface = 'library',
+  pathOverride?: string,
+): string {
   const params = new URLSearchParams()
   for (const [key, value] of Object.entries(nextSearch(search)))
     if (typeof value === 'string') params.set(key, value)
   const text = params.toString()
-  const path = SURFACE_PATHS[search.view ? surfaceOfView(search.view) : surface]
+  const path = pathOverride ?? SURFACE_PATHS[search.view ? surfaceOfView(search.view) : surface]
   return text ? `${path}?${text}` : path
 }
 
