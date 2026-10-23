@@ -9,7 +9,7 @@ interface Entry {
   hint: string
 }
 
-const entries = (brand: string, artifacts: boolean): Entry[] => [
+const entries = (brand: string, artifacts: boolean, mediaHint: string | undefined): Entry[] => [
   { action: 'data', label: 'Data file', hint: 'CSV, Parquet, Excel — land in your chat workspace' },
   {
     action: 'store',
@@ -19,7 +19,9 @@ const entries = (brand: string, artifacts: boolean): Entry[] => [
   {
     action: 'media',
     label: 'Image / Document',
-    hint: 'Or just paste or drag one into the box',
+    hint: mediaHint
+      ? `${mediaHint} — or just paste or drag one into the box`
+      : 'Or just paste or drag one into the box',
   },
   ...(artifacts
     ? [
@@ -41,11 +43,13 @@ export const PlusMenu = ({
   brand,
   artifacts,
   disabled,
+  mediaHint,
   onChoose,
 }: {
   brand: string
   artifacts: boolean
   disabled: boolean
+  mediaHint: string | undefined
   onChoose: (action: UploadAction) => void
 }) => {
   const [open, setOpen] = useState(false)
@@ -55,7 +59,7 @@ export const PlusMenu = ({
         <PromptInput.MenuTrigger open={open} disabled={disabled} />
       </DropdownMenu.Trigger>
       <DropdownMenu.Content align="start" side="top">
-        {entries(brand, artifacts).map((entry) => (
+        {entries(brand, artifacts, mediaHint).map((entry) => (
           <DropdownMenu.Item
             key={entry.action}
             asModalTrigger

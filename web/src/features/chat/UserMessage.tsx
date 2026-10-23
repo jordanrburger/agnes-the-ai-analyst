@@ -45,7 +45,7 @@ export const UserMessage = ({
       onRetry={failed ? () => onRetry(clientMsgId) : undefined}
       author={fromSomeoneElse ? message.senderEmail : undefined}
       collapseAfterPx={COLLAPSE_AFTER_PX}
-      quote={blocks.quote ?? undefined}
+      quote={blocks.quote ?? message.quote}
       avatar={
         <Avatar
           size={24}

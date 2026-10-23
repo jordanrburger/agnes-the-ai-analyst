@@ -104,6 +104,7 @@ export interface ChatMessage {
   senderEmail?: string
   clientMsgId?: string
   attachedArtifacts?: readonly string[]
+  quote?: string
   turnId?: string
   status?: DeliveryStatus
   streaming?: boolean

@@ -8,8 +8,10 @@ import { toast } from '../../patterns/toast'
 import { isAgentPaused, isArtifactBound, pausedLine, sharedAgentLine } from './agentIdentity'
 import type { SendFeedback } from './AnswerFooter'
 import { chatApi, errorStatus } from './api'
+import { addSubject, runAddCommand } from './addCommand'
 import { Composer } from './Composer'
 import { EMPTY_TAKEN } from './attachments'
+import type { MediaUpload } from './mediaAccept'
 import { createJourneys } from './journeys'
 import { RenameTopicDialog } from './RenameTopicDialog'
 import { SessionFilesPanel } from './SessionFilesPanel'
@@ -20,7 +22,11 @@ import { lastUserText } from './transcriptReducer'
 import { Transcript } from './Transcript'
 import { useChatSession } from './useChatSession'
 import { useComposerAttachments, type ComposerAttachments } from './useComposerAttachments'
+import { useComposerContext } from './useComposerContext'
 import { useComposerDraft } from './useComposerDraft'
+import { stackApi } from './stackApi'
+import { useMemoryChoice, type MemoryChoice } from './useMemoryChoice'
+import { useSlashCommands } from './useSlashCommands'
 import { uploadsApi } from './uploadsApi'
 import { useComposerShortcuts } from './useComposerShortcuts'
 import { useIdlePrefetch } from './useIdlePrefetch'
@@ -40,6 +46,7 @@ export interface ChatPageProps {
   embeddedAgent: string | null
   journeyMetrics: boolean
   userMemory: UserMemory | undefined
+  mediaUpload: MediaUpload | undefined
   onCreated: (chatId: string) => void
   onNewChat: () => void
 }
@@ -54,6 +61,7 @@ export const ChatPage = ({
   embeddedAgent,
   journeyMetrics,
   userMemory,
+  mediaUpload,
   onCreated,
   onNewChat,
 }: ChatPageProps) => {
@@ -64,6 +72,9 @@ export const ChatPage = ({
   const viewport = useViewportRest()
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
   const attachmentsRef = useRef<ComposerAttachments | null>(null)
+  const memoryRef = useRef<MemoryChoice | null>(null)
+  const composerContext = useComposerContext()
+  const contextRestore = useRef(composerContext.restore)
   const [renaming, setRenaming] = useState(false)
   const [filesOpen, setFilesOpen] = useState(false)
   const opened = useRef<string | null>(chatId)
@@ -166,6 +177,8 @@ export const ChatPage = ({
     draftText: () => draft.value,
     composerAttachments: () => attachmentsRef.current?.snapshot() ?? EMPTY_TAKEN,
     onRestoreAttachments: (taken) => attachmentsRef.current?.restore(taken),
+    memoryOff: () => memoryRef.current?.wantsOff() ?? false,
+    onRestoreContext: (taken) => contextRestore.current(taken),
   })
 
   const attachments = useComposerAttachments({
@@ -179,6 +192,7 @@ export const ChatPage = ({
 
   useEffect(() => {
     attachmentsRef.current = attachments
+    contextRestore.current = composerContext.restore
   })
 
   const canArtifacts = useQuery({
@@ -214,6 +228,20 @@ export const ChatPage = ({
   const title = session.state.title ?? topic.data?.title ?? row?.title ?? 'Untitled chat'
   const topicClosed = isTopic && !!topic.data?.closed_at
   const history = useMemo(() => lastUserText(session.state), [session.state])
+  const hasTurns = session.state.items.some((item) => item.kind === 'message')
+  const memory = useMemoryChoice({
+    on: userMemory?.on === true,
+    chatId,
+    row,
+    hasTurns,
+    agentPicked: embeddedAgent !== null,
+  })
+  const slash = useSlashCommands(client, draft.value)
+  const stack = useMemo(() => stackApi(api), [api])
+
+  useEffect(() => {
+    memoryRef.current = memory
+  })
   const busy = chatId !== null && BUSY_PHASES.has(session.phase)
   const readOnly = session.state.readOnly || topicClosed
 
@@ -316,6 +344,7 @@ export const ChatPage = ({
                 agent={agent}
                 artifactBound={isArtifactBound(row)}
                 shared={sharedAgentLine(pickerAgent)}
+                memoryOff={memory.headerOff}
                 menu={menu}
               />
             </div>
@@ -383,15 +412,19 @@ export const ChatPage = ({
               onDismiss: session.dismissQuestion,
             }}
           />
-          {!chatId && userMemory?.on && userMemory.agent_id && userMemory.auto_noted.length > 0 && (
-            <div className="tw:mx-auto tw:w-full tw:max-w-4xl tw:px-4 tw:pb-2">
-              <AutoNoted
-                notes={userMemory.auto_noted}
-                agentId={userMemory.agent_id}
-                client={client}
-              />
-            </div>
-          )}
+          {!chatId &&
+            !memory.off &&
+            userMemory?.on &&
+            userMemory.agent_id &&
+            userMemory.auto_noted.length > 0 && (
+              <div className="tw:mx-auto tw:w-full tw:max-w-4xl tw:px-4 tw:pb-2">
+                <AutoNoted
+                  notes={userMemory.auto_noted}
+                  agentId={userMemory.agent_id}
+                  client={client}
+                />
+              </div>
+            )}
           {session.line && (
             <div className="tw:mx-auto tw:w-full tw:max-w-4xl tw:px-4 tw:pb-2">
               <ChatNotice tone={session.line.tone}>{session.line.text}</ChatNotice>
@@ -402,7 +435,16 @@ export const ChatPage = ({
             onValueChange={draft.setValue}
             onSend={(text) => {
               flushDeletes(false)
-              session.send(text, attachments.take())
+              const sendToAgent = () =>
+                session.send(text, attachments.take(), composerContext.take(text.trim() !== ''))
+              if (attachments.count > 0 || !addSubject(text)) {
+                sendToAgent()
+                return
+              }
+              void runAddCommand(stack, text).then(
+                (reply) => (reply ? session.localExchange(text, reply) : sendToAgent()),
+                sendToAgent,
+              )
             }}
             onStop={session.stop}
             onFocus={session.prewarm}
@@ -419,6 +461,11 @@ export const ChatPage = ({
             chatId={chatId}
             sessions={sessions.data ?? []}
             attachments={attachments}
+            context={composerContext}
+            memory={memory}
+            memoryNotes={userMemory?.notes ?? 0}
+            slash={slash}
+            mediaUpload={mediaUpload}
             canArtifacts={canArtifacts.data === true}
             dragActive={drop.isDragActive}
           />

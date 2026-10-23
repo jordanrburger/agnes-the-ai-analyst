@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { DialogShell } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { MAX_UPLOAD_BYTES, mediaKindFor } from './attachments'
+import { acceptMap, type MediaUpload } from './mediaAccept'
 import type { ComposerAttachments } from './useComposerAttachments'
 import { UploadDropZone } from './UploadDropZone'
 import { mediaUploadError } from './uploadCopy'
@@ -10,10 +11,12 @@ import { mediaUploadError } from './uploadCopy'
 export const MediaDialog = ({
   brand,
   attachments,
+  mediaUpload,
   onClose,
 }: {
   brand: string
   attachments: ComposerAttachments
+  mediaUpload: MediaUpload | undefined
   onClose: () => void
 }) => {
   const [file, setFile] = useState<File | null>(null)
@@ -61,9 +64,10 @@ export const MediaDialog = ({
     >
       <UploadDropZone
         id="chat-media-file"
+        accept={mediaUpload ? acceptMap(mediaUpload.accept) : undefined}
         maxSize={MAX_UPLOAD_BYTES}
         file={file}
-        hint="Images and documents · Max 20 MB"
+        hint={`${mediaUpload?.hint ?? 'Images and documents'} · Max 20 MB`}
         disabled={busy}
         onFile={(chosen) => {
           setError('')

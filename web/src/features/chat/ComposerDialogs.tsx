@@ -2,6 +2,7 @@ import { useMemo } from 'react'
 import type { ApiClient } from '../../api/client'
 import { ArtifactPickerDialog } from './ArtifactPickerDialog'
 import type { SessionRow } from './api'
+import type { MediaUpload } from './mediaAccept'
 import { DataFileDialog } from './DataFileDialog'
 import { MediaDialog } from './MediaDialog'
 import type { UploadAction } from './PlusMenu'
@@ -19,6 +20,7 @@ export const ComposerDialogs = ({
   chatId,
   sessions,
   attachments,
+  mediaUpload,
   onClose,
 }: {
   action: UploadAction | null
@@ -27,6 +29,7 @@ export const ComposerDialogs = ({
   chatId: string | null
   sessions: readonly SessionRow[]
   attachments: ComposerAttachments
+  mediaUpload: MediaUpload | undefined
   onClose: () => void
 }) => {
   const uploads = useMemo(() => uploadsApi(api), [api])
@@ -37,7 +40,12 @@ export const ComposerDialogs = ({
         <DataFileDialog brand={brand} attachments={attachments} onClose={onClose} />
       )}
       {action === 'media' && (
-        <MediaDialog brand={brand} attachments={attachments} onClose={onClose} />
+        <MediaDialog
+          brand={brand}
+          attachments={attachments}
+          mediaUpload={mediaUpload}
+          onClose={onClose}
+        />
       )}
       {action === 'store' && <StoreUploadDialog api={api} brand={brand} onClose={onClose} />}
       {action === 'existing' && (

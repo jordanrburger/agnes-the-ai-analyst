@@ -4,6 +4,7 @@ import { ApiError, errorDetail } from '../../api/errors'
 import type { components } from '../../api/schema'
 import type { UploadRow } from './attachments'
 import type { CreatedSession, HistoryMessage } from './model'
+import type { SkillsCatalog } from './slashCommands'
 import type { OpenSocket, Ticket } from './stream'
 
 export type SessionRow = components['schemas']['ChatSessionRow']
@@ -137,12 +138,12 @@ export const chatApi = (api: ApiClient) => {
       const body = await call(api.GET('/api/chat/sessions'))
       return Array.isArray(body) ? body : body.sessions
     },
-    create: (agentSlug?: string): Promise<CreatedSession> =>
+    create: (agentSlug?: string, memoryOff = false): Promise<CreatedSession> =>
       call(
         api.POST('/api/chat/sessions', {
           body: {
             surface: 'web',
-            memory_off: false,
+            memory_off: memoryOff,
             ...(agentSlug ? { agent_slug: agentSlug } : {}),
           },
         }),
@@ -219,6 +220,7 @@ export const chatApi = (api: ApiClient) => {
     files: (chatId: string): Promise<SessionFiles> =>
       call(api.GET('/api/chat/sessions/{chat_id}/files', { params: { path: path(chatId) } })),
     uploads: (): Promise<UploadRow[]> => call(api.GET('/api/chat/uploads')),
+    skills: (): Promise<SkillsCatalog> => call(api.GET('/api/chat/skills')),
     rail: (): Promise<RailConversation[]> => call(api.GET('/api/v1/agent-conversations')),
     answerQuestion: (questionId: string, text: string) =>
       call(

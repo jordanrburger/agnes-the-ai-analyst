@@ -171,12 +171,12 @@ No @mentions or mode chips exist on the Jinja page.
 
 ### Slash menu
 
-- [ ] "/" in an empty composer opens the skills and commands menu (`/api/chat/skills`) — `openSlashMenu`, `_fetchSlashItems`
-- [ ] Rows show `/name`, description and source — `_renderSlashMenuResults`
-- [ ] Filters as you type; empty states "No skill or command matches "/x"" / "No skills or commands available." — `_renderSlashMenuResults`
-- [ ] Up/Down move, Enter/Tab pick, Escape closes — `#chat-input` keydown
-- [ ] Menu closes when the text is no longer a command — `_onSlashInputChanged`, `_trackSlashSession`
-- [ ] "add/enable/install {package}" handled as a command — `chat_onboarding.js` `maybeHandleAddCommand`
+- [x] "/" in an empty composer opens the skills and commands menu (`/api/chat/skills`) — `openSlashMenu`, `_fetchSlashItems`
+- [x] Rows show `/name`, description and source — `_renderSlashMenuResults`
+- [x] Filters as you type; empty states "No skill or command matches "/x"" / "No skills or commands available." — `_renderSlashMenuResults`
+- [x] Up/Down move, Enter/Tab pick, Escape closes — `#chat-input` keydown
+- [x] Menu closes when the text is no longer a command — `_onSlashInputChanged`, `_trackSlashSession`
+- [x] "add/enable/install {package}" handled as a command — `chat_onboarding.js` `maybeHandleAddCommand` (decided: the match runs before the model sees the message and the exchange is a local, unsaved pair of messages; the reply links to `/library?stack=in_stack`)
 
 ### "+" menu and upload dialogs
 
@@ -188,7 +188,7 @@ No @mentions or mode chips exist on the Jinja page.
 - [x] Data file: "Save as queryable table" and optional "Table name"; Upload disabled until a file is chosen; error line — `#chat-data-register`, `#chat-data-table-name`, `#chat-data-submit`
 - [x] Store dialog: type tiles Skill / Agent / Plugin, ZIP or `.skill` drop zone, 50 MB, link to the full upload page — `#chat-upload-store-overlay`
 - [x] Store options: "Save to my Library" (locked on), "Add to my agents", "Share with everyone in the organization"; "Save to Library" button; error line — `#chat-store-library`, `#chat-store-stack`, `#chat-store-share`, `#chat-store-submit`
-- [ ] Image / document dialog with instance accept list and hint, 20 MB — `#chat-upload-media-overlay` (not done: the accept list and hint come from `picker_accept` in the Jinja context only; no API or bootstrap field carries them, so the React dialog accepts any file and the server refuses with its own list; needs a bootstrap field)
+- [x] Image / document dialog with instance accept list and hint, 20 MB — `#chat-upload-media-overlay` (accept list and hint arrive as the `chat_media_upload` bootstrap field)
 - [x] Previous uploads dialog: "Loading…", empty copy, rows "Use here" / "Already here" / "Attaching…", error — `#chat-upload-existing-overlay`
 - [x] Artifact picker: search by title or owner or paste a link, "Loading…", empty copy, rows Attach / Attached, "Attach the pasted link", Enter attaches a pasted link — `#chat-artifact-overlay`, `chat_artifact_picker.js`
 - [x] Artifact picker limits: "That artifact is already attached.", "At most 5 artifacts per message — remove one first." — chat.js dialog 5
@@ -207,19 +207,19 @@ No @mentions or mode chips exist on the Jinja page.
 
 ### Context chips
 
-- [ ] Selection from the docked artifact: label Selected / Picked / Region, text, "Show all" / "Show less", "Remove the selection", chart images — `#chat-artifact-selection`, `artifact_selection_panel.js`
-- [ ] Sent message shows the selection as a quote above the question — `_decorateSelectionQuote`, `grounded_selection.js`
-- [ ] Run reference chip "About: {headline}" with "Remove the reference to this run" — `#chat-run-reply`, `_createRunCards`
-- [ ] Sent message about a scheduled run shows its run context — `grounded_selection.js` `splitRunContext`
-- [ ] Composer reach line under the hero — `#chat-composer-reach`, `_renderAgentHero`
+- [ ] Selection from the docked artifact: label Selected / Picked / Region, text, "Show all" / "Show less", "Remove the selection", chart images — `#chat-artifact-selection`, `artifact_selection_panel.js` (composer side done: chip, Show all, remove, images and the `selection` on `user_msg` through `useComposerContext().setSelection`; the dock that stages it arrives in slice 4)
+- [x] Sent message shows the selection as a quote above the question — `_decorateSelectionQuote`, `grounded_selection.js`
+- [ ] Run reference chip "About: {headline}" with "Remove the reference to this run" — `#chat-run-reply`, `_createRunCards` (composer side done: chip, remove and `reply_to_run_id` on `user_msg` through `useComposerContext().setRun`; the run cards that set it arrive in slice 6)
+- [x] Sent message about a scheduled run shows its run context — `grounded_selection.js` `splitRunContext`
+- [ ] Composer reach line under the hero — `#chat-composer-reach`, `_renderAgentHero` (not done: it is painted from the capability snapshot under the slice-6 hero)
 
 ### Memory
 
-- [ ] "Chat without memory" toggle for a new chat (pressed state, title "This chat won't use memory — click to use it") — `#chat-memory-toggle`, `_syncMemoryControl`
-- [ ] "Memory off" chip in the composer — `#chat-memory-chip`
-- [ ] Hint "This chat won't use your saved notes or suggest new ones." / "Using your N saved notes." — `#chat-memory-hint`
-- [ ] "Memory off" label in the thread header — `#chat-thread-memory`
-- [ ] Reopened conversation adopts its stored memory choice — `_adoptSessionMemoryChoice`, `_settleMemoryChoice`
+- [x] "Chat without memory" toggle for a new chat (pressed state, title "This chat won't use memory — click to use it") — `#chat-memory-toggle`, `_syncMemoryControl`
+- [x] "Memory off" chip in the composer — `#chat-memory-chip`
+- [x] Hint "This chat won't use your saved notes or suggest new ones." / "Using your N saved notes." — `#chat-memory-hint`
+- [x] "Memory off" label in the thread header — `#chat-thread-memory`
+- [x] Reopened conversation adopts its stored memory choice — `_adoptSessionMemoryChoice`, `_settleMemoryChoice`
 
 ### Suggested actions and agent picker
 

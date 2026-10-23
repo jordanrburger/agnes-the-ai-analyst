@@ -28,6 +28,8 @@ import {
   undeliveredCopy,
   withDetail,
 } from './errorCopy'
+import { EMPTY_CONTEXT, isEmptyContext, type ComposerContext } from './composerContext'
+import { quoteOf } from './contextSelection'
 import { historyFingerprint } from './fingerprint'
 import type { Journeys } from './journeys'
 import {
@@ -87,6 +89,8 @@ export interface ChatSessionOptions {
   draftText: () => string
   composerAttachments: () => TakenAttachments
   onRestoreAttachments: (taken: TakenAttachments) => void
+  memoryOff: () => boolean
+  onRestoreContext: (taken: ComposerContext) => void
   openSocket?: OpenSocket
 }
 
@@ -100,7 +104,8 @@ export interface ChatSession {
   hasOlder: boolean
   toolsNote: ToolsSnapshot | null
   loadOlder: () => void
-  send: (text: string, taken?: TakenAttachments) => void
+  send: (text: string, taken?: TakenAttachments, context?: ComposerContext) => void
+  localExchange: (text: string, reply: string) => void
   ensureChat: () => Promise<string>
   currentChatId: () => string | null
   resend: (clientMsgId: string) => string
@@ -192,11 +197,14 @@ export const useChatSession = ({
   draftText,
   composerAttachments,
   onRestoreAttachments,
+  memoryOff,
+  onRestoreContext,
   openSocket = browserSocket,
 }: ChatSessionOptions): ChatSession => {
   const client = useMemo(() => chatApi(api), [api])
   const uploads = useMemo(() => uploadsApi(api), [api])
   const submitExtras = useRef(new Map<string, TakenAttachments>())
+  const submitContext = useRef(new Map<string, ComposerContext>())
   const creating = useRef<Promise<string> | null>(null)
   const queryClient = useQueryClient()
   const [state, dispatch] = useReducer(transcriptReducer, emptyTranscript)
@@ -223,6 +231,8 @@ export const useChatSession = ({
     draftText,
     composerAttachments,
     onRestoreAttachments,
+    memoryOff,
+    onRestoreContext,
   })
   const created = useRef<string | null>(null)
   const carried = useRef<ChatNotice | null>(null)
@@ -253,6 +263,8 @@ export const useChatSession = ({
       draftText,
       composerAttachments,
       onRestoreAttachments,
+      memoryOff,
+      onRestoreContext,
     }
   })
 
@@ -754,11 +766,13 @@ export const useChatSession = ({
     historyFailure,
   ])
 
-  const sendRef = useRef<(text: string, taken?: TakenAttachments) => void>(() => {})
+  const sendRef = useRef<
+    (text: string, taken?: TakenAttachments, context?: ComposerContext) => void
+  >(() => {})
 
   const createChat = useCallback(async (): Promise<string> => {
     const agent = fallbackAgent.current ?? undefined
-    const session = await live.current.client.create(agent)
+    const session = await live.current.client.create(agent, !agent && live.current.memoryOff())
     fallbackAgent.current = null
     const id = session.id
     created.current = id
@@ -782,7 +796,12 @@ export const useChatSession = ({
   const currentChatId = useCallback(() => live.current.chatId, [])
 
   const deliver = useCallback(
-    async (clientMsgId: string, text: string, extras: TakenAttachments) => {
+    async (
+      clientMsgId: string,
+      text: string,
+      extras: TakenAttachments,
+      context: ComposerContext = EMPTY_CONTEXT,
+    ) => {
       let id: string
       try {
         id = await ensureChat()
@@ -800,6 +819,7 @@ export const useChatSession = ({
         }
         if (handleAccess(error, [typed], stash)) return
         live.current.onRestoreAttachments(extras)
+        live.current.onRestoreContext(context)
         const b = live.current.brand
         const message = errorMessage(error)
         const code = errorCode(error)
@@ -819,7 +839,7 @@ export const useChatSession = ({
             run: () => {
               dispatch({ type: 'dropNotice', id: noteId })
               live.current.onResubmitted(typed, extras)
-              sendRef.current(typed, extras)
+              sendRef.current(typed, extras, context)
             },
           },
         })
@@ -834,26 +854,35 @@ export const useChatSession = ({
           unsent: false,
         },
       ])
-      await stream.send(clientMsgId, text, extras.artifacts)
+      await stream.send(clientMsgId, text, extras.artifacts, {
+        ...(context.selection ? { selection: context.selection } : {}),
+        ...(context.run ? { runId: context.run.runId } : {}),
+      })
     },
     [stream, handleAccess, notice, ensureChat, uploads],
   )
 
   const send = useCallback(
-    (text: string, taken: TakenAttachments = EMPTY_TAKEN) => {
+    (
+      text: string,
+      taken: TakenAttachments = EMPTY_TAKEN,
+      context: ComposerContext = EMPTY_CONTEXT,
+    ) => {
       const clientMsgId = newClientMsgId()
       live.current.journeys.start('chat_first_token')
       const begin = (body: string, extras: TakenAttachments) => {
         if (extras.uploads.length > 0 || extras.artifacts.length > 0)
           submitExtras.current.set(clientMsgId, extras)
+        if (!isEmptyContext(context)) submitContext.current.set(clientMsgId, context)
         dispatch({
           type: 'send',
           clientMsgId,
           text: body,
           at: new Date().toISOString(),
           artifacts: extras.artifacts.map(artifactLabel),
+          ...(context.selection ? { quote: quoteOf(context.selection) } : {}),
         })
-        deliver(clientMsgId, body, extras).catch(() => {})
+        deliver(clientMsgId, body, extras, context).catch(() => {})
       }
       if (taken.uploads.length === 0) {
         begin(text, taken)
@@ -894,8 +923,9 @@ export const useChatSession = ({
       const text = messageText(live.current.state, clientMsgId)
       if (!text) return ''
       const extras = submitExtras.current.get(clientMsgId) ?? EMPTY_TAKEN
+      const context = submitContext.current.get(clientMsgId) ?? EMPTY_CONTEXT
       dispatch({ type: 'resend', clientMsgId })
-      deliver(clientMsgId, text, extras).catch(() => {})
+      deliver(clientMsgId, text, extras, context).catch(() => {})
       live.current.onResubmitted(stripLines(text, extras.uploads), extras)
       return text
     },
@@ -906,6 +936,7 @@ export const useChatSession = ({
     const id = live.current.chatId
     if (id) updatePending(id, (list) => list.filter((s) => s.id !== clientMsgId))
     submitExtras.current.delete(clientMsgId)
+    submitContext.current.delete(clientMsgId)
     dispatch({ type: 'discard', clientMsgId })
   }, [])
 
@@ -976,6 +1007,16 @@ export const useChatSession = ({
     })
   }, [])
 
+  const localExchange = useCallback((text: string, reply: string) => {
+    dispatch({
+      type: 'localExchange',
+      clientMsgId: newClientMsgId(),
+      text,
+      reply,
+      at: new Date().toISOString(),
+    })
+  }, [])
+
   return {
     state,
     phase,
@@ -984,6 +1025,7 @@ export const useChatSession = ({
     revalidating,
     topNotice,
     hasOlder: cursor !== null,
+    localExchange,
     toolsNote: chatId ? (toolsNotes[chatId] ?? null) : null,
     loadOlder,
     send,

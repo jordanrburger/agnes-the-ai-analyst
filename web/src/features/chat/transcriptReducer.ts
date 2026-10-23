@@ -42,7 +42,9 @@ export type TranscriptAction =
       text: string
       at: string
       artifacts?: readonly string[]
+      quote?: string
     }
+  | { type: 'localExchange'; clientMsgId: string; text: string; reply: string; at: string }
   | { type: 'resend'; clientMsgId: string }
   | { type: 'discard'; clientMsgId: string }
   | { type: 'undelivered'; clientMsgIds: readonly string[] }
@@ -919,6 +921,27 @@ export const transcriptReducer = (
             ...(action.artifacts && action.artifacts.length > 0
               ? { attachedArtifacts: action.artifacts }
               : {}),
+            ...(action.quote ? { quote: action.quote } : {}),
+          }),
+        ],
+      }
+    case 'localExchange':
+      return {
+        ...state,
+        items: [
+          ...closeOpenAssistant(state.items),
+          messageItem({
+            id: `local-${action.clientMsgId}`,
+            role: 'user',
+            parts: [{ type: 'text', text: action.text }],
+            clientMsgId: action.clientMsgId,
+            createdAt: action.at,
+          }),
+          messageItem({
+            id: `local-reply-${action.clientMsgId}`,
+            role: 'assistant',
+            parts: [{ type: 'text', text: action.reply }],
+            createdAt: action.at,
           }),
         ],
       }

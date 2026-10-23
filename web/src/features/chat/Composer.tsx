@@ -1,13 +1,20 @@
-import { PromptInput } from '@keboola/design'
+import { Badge, ModeChip, PromptInput } from '@keboola/design'
 import { useState, type RefObject } from 'react'
 import type { ApiClient } from '../../api/client'
 import type { SessionRow } from './api'
 import { overCapLabel } from './artifactPick'
 import { ComposerAttachmentStrip } from './ComposerAttachmentStrip'
+import { ComposerContextChips } from './ComposerContextChips'
 import { ComposerDialogs } from './ComposerDialogs'
+import type { MediaUpload } from './mediaAccept'
 import { PAUSED_PLACEHOLDER } from './errorCopy'
+import { MEMORY_OFF_LABEL, MEMORY_OFF_TITLE, memoryHint } from './memory'
+import { MemoryToggle } from './MemoryToggle'
 import { PlusMenu, type UploadAction } from './PlusMenu'
 import type { ComposerAttachments } from './useComposerAttachments'
+import type { ComposerContextState } from './useComposerContext'
+import type { MemoryChoice } from './useMemoryChoice'
+import type { useSlashCommands } from './useSlashCommands'
 
 export interface ComposerProps {
   value: string
@@ -28,6 +35,11 @@ export interface ComposerProps {
   chatId: string | null
   sessions: readonly SessionRow[]
   attachments: ComposerAttachments
+  context: ComposerContextState
+  memory: MemoryChoice
+  memoryNotes: number
+  slash: ReturnType<typeof useSlashCommands>
+  mediaUpload: MediaUpload | undefined
   canArtifacts: boolean
   dragActive: boolean
 }
@@ -63,15 +75,26 @@ export const Composer = ({
   chatId,
   sessions,
   attachments,
+  context,
+  memory,
+  memoryNotes,
+  slash,
+  mediaUpload,
   canArtifacts,
   dragActive,
 }: ComposerProps) => {
   const [dialog, setDialog] = useState<UploadAction | null>(null)
   const overCap = overCapLabel(attachments.artifacts.length) !== ''
+  const hasContext = context.selection !== null || context.run !== null
+  const hint = memory.inPlay ? memoryHint(memory.off, memoryNotes) : ''
+  const locked = readOnly || paused
   return (
     <div
       className={`tw:mx-auto tw:w-full tw:max-w-4xl tw:px-4 tw:pb-4${dragActive ? ' tw:rounded-xl tw:outline-2 tw:outline-dashed tw:outline-primary' : ''}`}
-      onFocus={onFocus}
+      onFocus={() => {
+        slash.want()
+        onFocus()
+      }}
       onKeyDownCapture={(event) => {
         if (event.key === 'Escape') onEscape()
       }}
@@ -91,24 +114,52 @@ export const Composer = ({
         disabled={readOnly || paused}
         blurOnEscape
         canSubmitEmpty={attachments.count > 0}
+        commands={slash.commands}
+        commandsLoading={slash.loading}
+        commandsEmptyText={slash.emptyText}
+        slashTrigger="typed"
         disableSubmit={overCap}
         onPasteFiles={attachments.addFiles}
         prefix={
-          <PlusMenu
-            brand={brand}
-            artifacts={canArtifacts}
-            disabled={readOnly || paused}
-            onChoose={setDialog}
-          />
+          <>
+            <PlusMenu
+              brand={brand}
+              artifacts={canArtifacts}
+              disabled={locked}
+              mediaHint={mediaUpload?.hint}
+              onChoose={setDialog}
+            />
+            {memory.canToggle && (
+              <MemoryToggle off={memory.off} disabled={locked} onToggle={memory.toggle} />
+            )}
+            {memory.off &&
+              (memory.canToggle ? (
+                <ModeChip removeLabel={MEMORY_OFF_TITLE} onRemove={memory.toggle}>
+                  {MEMORY_OFF_LABEL}
+                </ModeChip>
+              ) : (
+                <Badge color="gray-inverse">{MEMORY_OFF_LABEL}</Badge>
+              ))}
+          </>
         }
         attachments={
-          attachments.count > 0 ? <ComposerAttachmentStrip attachments={attachments} /> : undefined
+          attachments.count > 0 || hasContext ? (
+            <div className="tw:flex tw:flex-col tw:gap-1">
+              {hasContext && <ComposerContextChips context={context} />}
+              {attachments.count > 0 && <ComposerAttachmentStrip attachments={attachments} />}
+            </div>
+          ) : undefined
         }
         history={history}
         placeholder={placeholderFor(readOnly, paused, waitingOn)}
         aria-label="Message"
         autoFocus
       />
+      {hint && (
+        <p aria-live="polite" className="tw:mt-1 tw:px-1 tw:text-xs tw:text-muted-foreground">
+          {hint}
+        </p>
+      )}
       <ComposerDialogs
         action={dialog}
         api={api}
@@ -116,6 +167,7 @@ export const Composer = ({
         chatId={chatId}
         sessions={sessions}
         attachments={attachments}
+        mediaUpload={mediaUpload}
         onClose={() => setDialog(null)}
       />
     </div>

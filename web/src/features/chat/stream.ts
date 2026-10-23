@@ -12,7 +12,9 @@ import {
   isReplayDuplicate,
   parseServerFrame,
   withLastSeq,
+  type UserMsgWire,
 } from './frames'
+import type { SelectionWire } from './contextSelection'
 import {
   createStopLine,
   socketStopCopy,
@@ -23,6 +25,11 @@ import {
   STOP_COPY,
   type StopEntry,
 } from './turnStatus'
+
+export interface SendContext {
+  selection?: SelectionWire
+  runId?: string
+}
 
 export const RECONNECT_MAX_ATTEMPTS = 3
 export const HEARTBEAT_INTERVAL_MS = 20_000
@@ -484,6 +491,7 @@ export const createChatStream = (deps: StreamDeps) => {
     clientMsgId: string,
     text: string,
     artifacts: readonly { ref: string }[] = [],
+    context: SendContext = {},
   ): Promise<boolean> => {
     pending.set(clientMsgId, text)
     const current = await ensureReady()
@@ -491,14 +499,15 @@ export const createChatStream = (deps: StreamDeps) => {
       return failSend(clientMsgId, text, typeof current === 'string' ? current : null)
     }
     try {
-      current.socket.send(
-        encodeClientFrame({
-          type: 'user_msg',
-          text,
-          client_msg_id: clientMsgId,
-          ...(artifacts.length > 0 ? { artifacts: artifacts.map(({ ref }) => ({ ref })) } : {}),
-        } satisfies ClientFrame),
-      )
+      const frame: UserMsgWire = {
+        type: 'user_msg',
+        text,
+        client_msg_id: clientMsgId,
+        ...(artifacts.length > 0 ? { artifacts: artifacts.map(({ ref }) => ({ ref })) } : {}),
+        ...(context.selection ? { selection: context.selection } : {}),
+        ...(context.runId ? { reply_to_run_id: context.runId } : {}),
+      }
+      current.socket.send(encodeClientFrame(frame))
     } catch {
       return failSend(clientMsgId, text, SEND_FAILURE_COPY.droppedBeforeSend)
     }
