@@ -816,8 +816,12 @@ def create_artifact(body: ArtifactCreate, user: Any = Depends(get_current_user),
 @router.get("/{artifact_id}", response_model=ArtifactDetail, response_model_exclude_unset=True)
 def get_artifact(
     request: Request,
-    include: Literal["viewer"] | None = Query(
-        default=None, description="viewer adds the caller's level, Ask Agnes link and last read version."
+    include: Literal["viewer", "settings"] | None = Query(
+        default=None,
+        description=(
+            "viewer adds the caller's level, Ask Agnes link and last read version; settings adds that "
+            "plus what an Editor's settings sheet needs."
+        ),
     ),
     ctx: Any = Depends(_require_read),
     svc: Any = Depends(_service),
@@ -827,8 +831,12 @@ def get_artifact(
     out.update(svc.cover_view(out))
     if not pub_access.at_least(level, "manage"):
         _drop_manager_only(out)
-    if include == "viewer":
+    if include in ("viewer", "settings"):
         out["viewer"] = _viewer_context(request, user, pub, level, svc)
+    if include == "settings" and pub_access.at_least(level, "manage"):
+        from app.web.router import artifact_settings_context
+
+        out["settings"] = artifact_settings_context(user, pub, level, svc)
     return out
 
 

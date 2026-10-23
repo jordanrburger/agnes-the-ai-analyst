@@ -105,6 +105,7 @@ export function Lead() {
 export interface MenuHandlers {
   copy: (text: string, what: string) => void
   watch: () => void
+  settings: () => void
   rename: () => void
   rotate: () => void
   setPassword: () => void
@@ -116,7 +117,6 @@ export interface MenuHandlers {
 export function viewerMenu(
   artifact: ArtifactView,
   viewer: ViewerContext | null | undefined,
-  settingsHref: string,
   on: MenuHandlers,
 ): OverflowMenuItem[] {
   const level = viewer?.level
@@ -139,7 +139,7 @@ export function viewerMenu(
       items.push({ label: 'Copy raw link', onSelect: () => on.copy(artifact.raw_url!, 'Raw link') })
   }
   if (!trashed) items.push({ label: 'Watch…', onSelect: on.watch, separator: items.length > 0 })
-  items.push({ label: 'Settings…', href: settingsHref, separator: trashed && items.length > 0 })
+  items.push({ label: 'Settings…', onSelect: on.settings, separator: trashed && items.length > 0 })
   if (manage && !trashed) items.push({ label: 'Rename…', onSelect: on.rename })
   if (owner && artifact.url && !trashed) {
     items.push({ label: 'Rotate link', onSelect: on.rotate, separator: true })

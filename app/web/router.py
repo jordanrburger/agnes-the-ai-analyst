@@ -10667,6 +10667,106 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
     )
 
 
+def artifact_settings_context(user: dict, pub: dict, level: str, svc: Any) -> dict:
+    """The settings sheet's server-computed values for the artifact viewer (``include=settings``)."""
+    from app.artifacts.access import at_least, human_id
+    from app.artifacts.reach_summary import reach_summary_for
+    from app.auth.access import is_user_admin
+    from app.instance_config import artifact_chat_enabled, artifacts_config
+    from src.repositories import RequiresPostgresBackend, agents_repo, users_repo
+
+    me = human_id(user)
+    page_admin = is_user_admin(me)
+    decorated = svc._decorated(pub)
+    owner = users_repo().get_by_id(pub["owner_user_id"]) or {}
+    owner_label = owner.get("name") or owner.get("email") or pub["owner_user_id"]
+    shared_with = _artifact_shared_with(svc.repo, pub["id"])
+    try:
+        people = [
+            {"user_id": g["user_id"], "name": g.get("name") or g.get("email") or g["user_id"], "level": g["level"]}
+            for g in svc.repo.user_grants_for(pub["id"])
+        ]
+    except RequiresPostgresBackend:
+        people = []
+    try:
+        data_settings = svc.data_settings(pub["id"])
+    except RequiresPostgresBackend:
+        data_settings = None
+    reach = reach_summary_for(
+        pub,
+        svc=svc,
+        viewer_id=me,
+        level=level,
+        owner_label=owner_label,
+        shared_with=shared_with,
+        data_settings=data_settings,
+        people=people,
+    )
+    chat_switch = artifact_chat_enabled()
+    options: list[dict] = []
+    if chat_switch:
+        options.append({"value": "", "label": "None"})
+        pinned = decorated.get("chat_agent_id") or ""
+        for agent in agents_repo().list_for_user(me):
+            label = str(agent.get("name") or agent.get("slug") or agent["id"])
+            if agent.get("slug"):
+                label = f"{label} ({agent['slug']})"
+            options.append({"value": agent["id"], "label": label})
+        if pinned and all(o["value"] != pinned for o in options):
+            name = decorated.get("chat_agent_name") or pinned
+            options.append({"value": pinned, "label": f"{name} — pinned by another editor"})
+    remind_ref = pub.get("expiry_reminder_agent_id") or None
+    if remind_ref:
+        agent = agents_repo().get_by_id(remind_ref) or {}
+        remind_ref = agent.get("slug") or remind_ref
+    author_slides = None
+    if pub.get("head_version"):
+        from src.artifacts.errors import ArtifactError
+        from src.artifacts.slides import author_slide_count
+
+        try:
+            author_slides = author_slide_count(svc.read_html_text(pub["id"])) or 0
+        except (ArtifactError, KeyError, OSError):
+            author_slides = None
+    accounts = _artifact_backing_accounts()
+    _mark_unreadable_tables(accounts, svc, pub)
+    viewer_authors = None
+    if at_least(level, "manage"):
+        from src.artifacts.viewer_authors import AUTHORS_GROUP, authors_group_id, is_approved_author
+
+        viewer_authors = {
+            "approved": is_approved_author(me),
+            "group": AUTHORS_GROUP,
+            "group_id": authors_group_id() if page_admin else None,
+        }
+    limits = _chat_questions_limits()
+    brand = get_instance_brand_short() or "Agnes"
+    return {
+        "reach": reach,
+        "public_links": (artifacts_config() or {}).get("external_access") != "deny",
+        "chat_switch": chat_switch,
+        "chat_agent_options": options,
+        "chat_questions_max": limits["max"],
+        "chat_question_max_chars": limits["max_chars"],
+        "remind_agent_ref": remind_ref,
+        "author_slides": author_slides,
+        "reader_menu_items": _reader_menu_items_context(decorated, brand),
+        "cadence_choices": [{"value": str(v), "label": label} for v, label in _ARTIFACT_CADENCE_CHOICES],
+        "backing_accounts": [
+            {
+                "id": a["id"],
+                "label": a.get("name") or a.get("email") or a["id"],
+                "audience_names": a.get("audience_names") or [],
+                "unreadable_tables": a.get("unreadable_tables"),
+            }
+            for a in accounts
+        ],
+        "other_service_accounts": _artifact_unoffered_service_accounts(len(accounts)) if page_admin else 0,
+        "remote_tables_available": _any_remote_table_registered(),
+        "viewer_authors": viewer_authors,
+    }
+
+
 def _chat_questions_limits() -> dict[str, int]:
     """The suggested-questions caps the Ask Agnes panel states in its hint
     (issue #2983) — read from the service so the words and the 422 agree."""

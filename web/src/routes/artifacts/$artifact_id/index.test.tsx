@@ -187,4 +187,58 @@ describe('artifact viewer', () => {
     expect(screen.getByText('Your role')).toBeInTheDocument()
     expect(screen.getByText(/^Nothing linked yet\./)).toBeInTheDocument()
   })
+
+  it('opens Settings from ⋯ with its sections and one Save', async () => {
+    const user = userEvent.setup()
+    handlers.set(`GET /api/artifacts/${ID}/data-settings`, () =>
+      json({
+        data_mode: 'none',
+        refresh_min_interval_s: 3600,
+        remote_allowed: false,
+        public_snapshot_allowed: false,
+        share_generation: 0,
+      }),
+    )
+    handlers.set(`GET /api/artifacts/${ID}/data`, () =>
+      json({
+        mode: 'none',
+        queries: [],
+        generation: 0,
+        refresh_min_interval_s: 3600,
+        can_refresh: false,
+        snapshots: {},
+      }),
+    )
+    handlers.set(`GET /api/artifacts/${ID}/reads`, () =>
+      json({
+        readers: [],
+        recent: [],
+        summary: { readers: 0, unique_readers: 0, anonymous: 0, total: 0, by_version: {} },
+      }),
+    )
+    handlers.set(`GET /api/artifacts/${ID}/webhooks`, () => json({ data: [] }))
+    handlers.set(`GET /api/artifacts/${ID}/watches`, () => json({ data: [] }))
+    mount('owner', {
+      settings: {
+        reach: { who: { text: 'Only you' }, data: { text: 'No live data.' }, checks: [] },
+        public_links: true,
+        chat_switch: false,
+        chat_agent_options: [],
+        chat_questions_max: 5,
+        chat_question_max_chars: 200,
+        reader_menu_items: [],
+        cadence_choices: [{ value: '3600', label: 'Hourly' }],
+        backing_accounts: [],
+        other_service_accounts: 0,
+        remote_tables_available: false,
+      },
+    })
+    await screen.findByRole('heading', { name: 'Q3 revenue review' })
+    await user.click(screen.getByRole('button', { name: 'More actions' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Settings…' }))
+    expect(await screen.findByText('Who sees what')).toBeInTheDocument()
+    expect(await screen.findByText('Lifecycle')).toBeInTheDocument()
+    expect(screen.getByText('For readers')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
+  })
 })

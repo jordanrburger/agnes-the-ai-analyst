@@ -8520,6 +8520,46 @@
         "title": "ArtifactAudienceResponse",
         "type": "object"
       },
+      "ArtifactBackingAccount": {
+        "properties": {
+          "audience_names": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Audience Names",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "unreadable_tables": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unreadable Tables"
+          }
+        },
+        "required": [
+          "id",
+          "label"
+        ],
+        "title": "ArtifactBackingAccount",
+        "type": "object"
+      },
       "ArtifactByShareResponse": {
         "properties": {
           "head_version": {
@@ -10631,6 +10671,17 @@
             ],
             "title": "Review Url"
           },
+          "settings": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactSettingsContext"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only with include=settings, for an Editor: what its settings sheet needs."
+          },
           "share_generation": {
             "anyOf": [
               {
@@ -12103,6 +12154,17 @@
             "description": "With a search term: a short excerpt of the document body around the match, HTML-escaped, the matched words wrapped in <mark>. Null when the match was in the title or summary.",
             "title": "Search Snippet"
           },
+          "settings": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactSettingsContext"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only with include=settings, for an Editor: what its settings sheet needs."
+          },
           "share_generation": {
             "anyOf": [
               {
@@ -12372,6 +12434,24 @@
           "user_id"
         ],
         "title": "ArtifactMentionablePerson",
+        "type": "object"
+      },
+      "ArtifactOption": {
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "label"
+        ],
+        "title": "ArtifactOption",
         "type": "object"
       },
       "ArtifactOut": {
@@ -13269,6 +13349,117 @@
         "title": "ArtifactQueryResult",
         "type": "object"
       },
+      "ArtifactReach": {
+        "description": "The \"Who sees what\" card, every sentence computed server-side.",
+        "properties": {
+          "checks": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ArtifactReachCheck"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
+          "data": {
+            "$ref": "#/components/schemas/ArtifactReachText"
+          },
+          "password_badge": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password Badge"
+          },
+          "password_inert_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password Inert Note"
+          },
+          "who": {
+            "$ref": "#/components/schemas/ArtifactReachText"
+          }
+        },
+        "required": [
+          "who",
+          "data"
+        ],
+        "title": "ArtifactReach",
+        "type": "object"
+      },
+      "ArtifactReachCheck": {
+        "properties": {
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "tone": {
+            "title": "Tone",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tone",
+          "text"
+        ],
+        "title": "ArtifactReachCheck",
+        "type": "object"
+      },
+      "ArtifactReachText": {
+        "properties": {
+          "account_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Id"
+          },
+          "account_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Name"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "ArtifactReachText",
+        "type": "object"
+      },
       "ArtifactRead": {
         "description": "One ``artifact_reads`` row.",
         "properties": {
@@ -13454,6 +13645,50 @@
         "title": "ArtifactReader",
         "type": "object"
       },
+      "ArtifactReaderMenuItem": {
+        "properties": {
+          "checked": {
+            "title": "Checked",
+            "type": "boolean"
+          },
+          "group": {
+            "title": "Group",
+            "type": "string"
+          },
+          "group_label": {
+            "title": "Group Label",
+            "type": "string"
+          },
+          "hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hint"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "group",
+          "group_label",
+          "label",
+          "checked"
+        ],
+        "title": "ArtifactReaderMenuItem",
+        "type": "object"
+      },
       "ArtifactReadsResponse": {
         "properties": {
           "readers": {
@@ -13572,6 +13807,116 @@
           "created"
         ],
         "title": "ArtifactRelatedCreated",
+        "type": "object"
+      },
+      "ArtifactSettingsContext": {
+        "description": "What the artifact viewer's settings sheet needs (``include=settings``, Editors).",
+        "properties": {
+          "author_slides": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Slides the author marked in the current version.",
+            "title": "Author Slides"
+          },
+          "backing_accounts": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ArtifactBackingAccount"
+            },
+            "title": "Backing Accounts",
+            "type": "array"
+          },
+          "cadence_choices": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ArtifactOption"
+            },
+            "title": "Cadence Choices",
+            "type": "array"
+          },
+          "chat_agent_options": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ArtifactOption"
+            },
+            "title": "Chat Agent Options",
+            "type": "array"
+          },
+          "chat_question_max_chars": {
+            "title": "Chat Question Max Chars",
+            "type": "integer"
+          },
+          "chat_questions_max": {
+            "title": "Chat Questions Max",
+            "type": "integer"
+          },
+          "chat_switch": {
+            "description": "The instance lets artifacts offer Ask Agnes at all.",
+            "title": "Chat Switch",
+            "type": "boolean"
+          },
+          "other_service_accounts": {
+            "default": 0,
+            "title": "Other Service Accounts",
+            "type": "integer"
+          },
+          "public_links": {
+            "title": "Public Links",
+            "type": "boolean"
+          },
+          "reach": {
+            "$ref": "#/components/schemas/ArtifactReach"
+          },
+          "reader_menu_items": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ArtifactReaderMenuItem"
+            },
+            "title": "Reader Menu Items",
+            "type": "array"
+          },
+          "remind_agent_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The reminder agent's slug, else its id.",
+            "title": "Remind Agent Ref"
+          },
+          "remote_tables_available": {
+            "default": false,
+            "title": "Remote Tables Available",
+            "type": "boolean"
+          },
+          "viewer_authors": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactViewerAuthors"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "reach",
+          "public_links",
+          "chat_switch",
+          "chat_questions_max",
+          "chat_question_max_chars"
+        ],
+        "title": "ArtifactSettingsContext",
         "type": "object"
       },
       "ArtifactStarter": {
@@ -15546,6 +15891,35 @@
           "may_publish"
         ],
         "title": "ArtifactVersionsResponse",
+        "type": "object"
+      },
+      "ArtifactViewerAuthors": {
+        "properties": {
+          "approved": {
+            "title": "Approved",
+            "type": "boolean"
+          },
+          "group": {
+            "title": "Group",
+            "type": "string"
+          },
+          "group_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Id"
+          }
+        },
+        "required": [
+          "approved",
+          "group"
+        ],
+        "title": "ArtifactViewerAuthors",
         "type": "object"
       },
       "ArtifactViewerContext": {
@@ -138387,21 +138761,24 @@
         "operationId": "get_artifact_api_artifacts__artifact_id__get",
         "parameters": [
           {
-            "description": "viewer adds the caller's level, Ask Agnes link and last read version.",
+            "description": "viewer adds the caller's level, Ask Agnes link and last read version; settings adds that plus what an Editor's settings sheet needs.",
             "in": "query",
             "name": "include",
             "required": false,
             "schema": {
               "anyOf": [
                 {
-                  "const": "viewer",
+                  "enum": [
+                    "viewer",
+                    "settings"
+                  ],
                   "type": "string"
                 },
                 {
                   "type": "null"
                 }
               ],
-              "description": "viewer adds the caller's level, Ask Agnes link and last read version.",
+              "description": "viewer adds the caller's level, Ask Agnes link and last read version; settings adds that plus what an Editor's settings sheet needs.",
               "title": "Include"
             }
           },

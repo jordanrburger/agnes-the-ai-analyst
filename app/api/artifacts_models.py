@@ -191,11 +191,82 @@ class ArtifactViewerContext(_Out):
     )
 
 
+class ArtifactReachText(_Out):
+    text: str
+    detail: str | None = None
+    account_id: str | None = None
+    account_name: str | None = None
+
+
+class ArtifactReachCheck(_Out):
+    tone: str
+    text: str
+
+
+class ArtifactReach(_Out):
+    """The "Who sees what" card, every sentence computed server-side."""
+
+    who: ArtifactReachText
+    data: ArtifactReachText
+    checks: list[ArtifactReachCheck] = []
+    password_badge: str | None = None
+    password_inert_note: str | None = None
+
+
+class ArtifactOption(_Out):
+    value: str
+    label: str
+
+
+class ArtifactBackingAccount(_Out):
+    id: str
+    label: str
+    audience_names: list[str] = []
+    unreadable_tables: list[str] | None = None
+
+
+class ArtifactReaderMenuItem(_Out):
+    key: str
+    group: str
+    group_label: str
+    label: str
+    hint: str | None = None
+    checked: bool
+
+
+class ArtifactViewerAuthors(_Out):
+    approved: bool
+    group: str
+    group_id: str | None = None
+
+
+class ArtifactSettingsContext(_Out):
+    """What the artifact viewer's settings sheet needs (``include=settings``, Editors)."""
+
+    reach: ArtifactReach
+    public_links: bool
+    chat_switch: bool = Field(description="The instance lets artifacts offer Ask Agnes at all.")
+    chat_agent_options: list[ArtifactOption] = []
+    chat_questions_max: int
+    chat_question_max_chars: int
+    remind_agent_ref: str | None = Field(default=None, description="The reminder agent's slug, else its id.")
+    author_slides: int | None = Field(default=None, description="Slides the author marked in the current version.")
+    reader_menu_items: list[ArtifactReaderMenuItem] = []
+    cadence_choices: list[ArtifactOption] = []
+    backing_accounts: list[ArtifactBackingAccount] = []
+    other_service_accounts: int = 0
+    remote_tables_available: bool = False
+    viewer_authors: ArtifactViewerAuthors | None = None
+
+
 class ArtifactDetail(ArtifactOut, ArtifactHeadSummary):
     """``GET /api/artifacts/{id}`` — the artifact plus its head version's summary and cover."""
 
     viewer: ArtifactViewerContext | None = Field(
         default=None, description="Only with include=viewer: the caller's view of the artifact."
+    )
+    settings: ArtifactSettingsContext | None = Field(
+        default=None, description="Only with include=settings, for an Editor: what its settings sheet needs."
     )
 
     cover_source: Literal["author", "extracted", "generated"] | None = Field(

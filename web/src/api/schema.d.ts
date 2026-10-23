@@ -36052,6 +36052,20 @@ export interface components {
             /** Service Account Id */
             service_account_id: string;
         };
+        /** ArtifactBackingAccount */
+        ArtifactBackingAccount: {
+            /**
+             * Audience Names
+             * @default []
+             */
+            audience_names: string[];
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+            /** Unreadable Tables */
+            unreadable_tables?: string[] | null;
+        };
         /** ArtifactByShareResponse */
         ArtifactByShareResponse: {
             /** Head Version */
@@ -36596,6 +36610,8 @@ export interface components {
             remote_allowed?: boolean | null;
             /** Review Url */
             review_url?: string | null;
+            /** @description Only with include=settings, for an Editor: what its settings sheet needs. */
+            settings?: components["schemas"]["ArtifactSettingsContext"] | null;
             /** Share Generation */
             share_generation?: number | null;
             /** Share Id */
@@ -36974,6 +36990,8 @@ export interface components {
              * @description With a search term: a short excerpt of the document body around the match, HTML-escaped, the matched words wrapped in <mark>. Null when the match was in the title or summary.
              */
             search_snippet?: string | null;
+            /** @description Only with include=settings, for an Editor: what its settings sheet needs. */
+            settings?: components["schemas"]["ArtifactSettingsContext"] | null;
             /** Share Generation */
             share_generation?: number | null;
             /** Share Id */
@@ -37034,6 +37052,13 @@ export interface components {
             name?: string | null;
             /** User Id */
             user_id: string;
+        };
+        /** ArtifactOption */
+        ArtifactOption: {
+            /** Label */
+            label: string;
+            /** Value */
+            value: string;
         };
         /**
          * ArtifactOut
@@ -37240,6 +37265,41 @@ export interface components {
             verification_detail?: components["schemas"]["ArtifactVerificationDetail"] | null;
         };
         /**
+         * ArtifactReach
+         * @description The "Who sees what" card, every sentence computed server-side.
+         */
+        ArtifactReach: {
+            /**
+             * Checks
+             * @default []
+             */
+            checks: components["schemas"]["ArtifactReachCheck"][];
+            data: components["schemas"]["ArtifactReachText"];
+            /** Password Badge */
+            password_badge?: string | null;
+            /** Password Inert Note */
+            password_inert_note?: string | null;
+            who: components["schemas"]["ArtifactReachText"];
+        };
+        /** ArtifactReachCheck */
+        ArtifactReachCheck: {
+            /** Text */
+            text: string;
+            /** Tone */
+            tone: string;
+        };
+        /** ArtifactReachText */
+        ArtifactReachText: {
+            /** Account Id */
+            account_id?: string | null;
+            /** Account Name */
+            account_name?: string | null;
+            /** Detail */
+            detail?: string | null;
+            /** Text */
+            text: string;
+        };
+        /**
          * ArtifactRead
          * @description One ``artifact_reads`` row.
          */
@@ -37279,6 +37339,21 @@ export interface components {
             user_id?: string | null;
             /** Version Number */
             version_number?: number | null;
+        };
+        /** ArtifactReaderMenuItem */
+        ArtifactReaderMenuItem: {
+            /** Checked */
+            checked: boolean;
+            /** Group */
+            group: string;
+            /** Group Label */
+            group_label: string;
+            /** Hint */
+            hint?: string | null;
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
         };
         /** ArtifactReadsResponse */
         ArtifactReadsResponse: {
@@ -37320,6 +37395,65 @@ export interface components {
             status: string;
             /** Title */
             title: string;
+        };
+        /**
+         * ArtifactSettingsContext
+         * @description What the artifact viewer's settings sheet needs (``include=settings``, Editors).
+         */
+        ArtifactSettingsContext: {
+            /**
+             * Author Slides
+             * @description Slides the author marked in the current version.
+             */
+            author_slides?: number | null;
+            /**
+             * Backing Accounts
+             * @default []
+             */
+            backing_accounts: components["schemas"]["ArtifactBackingAccount"][];
+            /**
+             * Cadence Choices
+             * @default []
+             */
+            cadence_choices: components["schemas"]["ArtifactOption"][];
+            /**
+             * Chat Agent Options
+             * @default []
+             */
+            chat_agent_options: components["schemas"]["ArtifactOption"][];
+            /** Chat Question Max Chars */
+            chat_question_max_chars: number;
+            /** Chat Questions Max */
+            chat_questions_max: number;
+            /**
+             * Chat Switch
+             * @description The instance lets artifacts offer Ask Agnes at all.
+             */
+            chat_switch: boolean;
+            /**
+             * Other Service Accounts
+             * @default 0
+             */
+            other_service_accounts: number;
+            /** Public Links */
+            public_links: boolean;
+            reach: components["schemas"]["ArtifactReach"];
+            /**
+             * Reader Menu Items
+             * @default []
+             */
+            reader_menu_items: components["schemas"]["ArtifactReaderMenuItem"][];
+            /**
+             * Remind Agent Ref
+             * @description The reminder agent's slug, else its id.
+             */
+            remind_agent_ref?: string | null;
+            /**
+             * Remote Tables Available
+             * @default false
+             */
+            remote_tables_available: boolean;
+            viewer_authors?: components["schemas"]["ArtifactViewerAuthors"] | null;
         };
         /** ArtifactStarter */
         ArtifactStarter: {
@@ -37745,6 +37879,15 @@ export interface components {
             head_version?: number | null;
             /** May Publish */
             may_publish: boolean;
+        };
+        /** ArtifactViewerAuthors */
+        ArtifactViewerAuthors: {
+            /** Approved */
+            approved: boolean;
+            /** Group */
+            group: string;
+            /** Group Id */
+            group_id?: string | null;
         };
         /**
          * ArtifactViewerContext
@@ -92546,8 +92689,8 @@ export interface operations {
     get_artifact_api_artifacts__artifact_id__get: {
         parameters: {
             query?: {
-                /** @description viewer adds the caller's level, Ask Agnes link and last read version. */
-                include?: "viewer" | null;
+                /** @description viewer adds the caller's level, Ask Agnes link and last read version; settings adds that plus what an Editor's settings sheet needs. */
+                include?: ("viewer" | "settings") | null;
             };
             header?: {
                 authorization?: string | null;

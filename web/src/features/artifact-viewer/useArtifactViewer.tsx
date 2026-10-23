@@ -14,6 +14,7 @@ import { viewerApi, VIEWER_KEYS, type ArtifactView, type VersionRow } from './ap
 import { Banners } from './banners'
 import { CommentComposer, CommentsBody, useComments } from './CommentsPanel'
 import { CompareDialog, VersionsBody } from './VersionsPanel'
+import { SHEET_TARGETS, SettingsSheet } from './settings/SettingsSheet'
 import { DecisionsBody } from './DecisionsPanel'
 import { DetailsBody } from './DetailsPanel'
 import { AskButton, Lead, Marks, VersionChip, at, viewerMenu } from './bar'
@@ -43,6 +44,11 @@ function readingVersions(versions: VersionRow[]) {
     author_user_id: v.author_user_id,
     at: (v.finalized_at ?? v.reserved_at ?? null) as string | null,
   }))
+}
+
+function sheetTarget(hash: string): string | null {
+  const key = decodeURIComponent(hash.replace(/^#/, ''))
+  return (SHEET_TARGETS as readonly string[]).includes(key) ? key : null
 }
 
 export interface ArtifactViewerState {
@@ -91,6 +97,15 @@ export function useArtifactViewer(
   const [sharing, setSharing] = useState(false)
   const [watching, setWatching] = useState(false)
   const [comparing, setComparing] = useState<{ from: number; to: number } | null>(null)
+  const [settings, setSettings] = useState<string | null>(() => sheetTarget(window.location.hash))
+  useEffect(() => {
+    const onHash = () => {
+      const next = sheetTarget(window.location.hash)
+      if (next) setSettings(next)
+    }
+    window.addEventListener('hashchange', onHash)
+    return () => window.removeEventListener('hashchange', onHash)
+  }, [])
   const [seen, setSeen] = useState<Seen | null | undefined>(undefined)
 
   useEffect(() => {
@@ -182,7 +197,6 @@ export function useArtifactViewer(
     )
   }
 
-  const settingsHref = `/artifacts/${encodeURIComponent(id)}?page=classic#pd-sheet`
   const showingRow = versions.data?.find((v) => v.number === showing)
   const manage = at(viewer?.level, 'manage')
   const commentsCtx = {
@@ -308,7 +322,8 @@ export function useArtifactViewer(
       ) : at(a.viewer?.level, 'owner') ? (
         <Button onClick={() => setSharing(true)}>Share</Button>
       ) : undefined,
-      menu: viewerMenu(a, a.viewer, settingsHref, {
+      menu: viewerMenu(a, a.viewer, {
+        settings: () => setSettings('pd-sheet'),
         copy,
         watch: () => setWatching(true),
         rename: () => setDialog({ kind: 'rename' }),
@@ -441,6 +456,24 @@ export function useArtifactViewer(
             setSharing(false)
             void refresh()
           }}
+        />
+      )}
+      {settings && (
+        <SettingsSheet
+          api={api}
+          id={id}
+          me={bootstrap.user.id}
+          target={settings}
+          onClose={() => {
+            setSettings(null)
+            if (sheetTarget(window.location.hash))
+              window.history.replaceState(
+                null,
+                '',
+                window.location.pathname + window.location.search,
+              )
+          }}
+          onShare={() => setSharing(true)}
         />
       )}
       {comparing && (
