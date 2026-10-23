@@ -6305,7 +6305,7 @@ function _showsInRail(s) {
 }
 
 async function loadSidebar() {
-  const pending = api("/api/chat/sessions?collapse=1");
+  const pending = api(_lookNext() ? "/api/chat/sessions?collapse=1" : "/api/chat/sessions");
   const seen = { at: 0, promise: pending };
   window.agnesSessionsSeen = seen;
   let list;
