@@ -85,12 +85,15 @@ def _audit_user_id(username: str) -> str:
         return email
 
 
-def _audit(chat_id: int, username: str, **kwargs) -> None:
+def _linked_user_id(chat_id: int) -> str | None:
     try:
-        user_id = get_linked_user_id(chat_id)
+        return get_linked_user_id(chat_id)
     except Exception:
-        user_id = None
-    log_safe(user_id=user_id or _audit_user_id(username), **kwargs)
+        return None
+
+
+def _audit(linked_user_id: str | None, username: str, **kwargs) -> None:
+    log_safe(user_id=linked_user_id or _audit_user_id(username), **kwargs)
 
 
 async def _cmd_start(chat_id: int) -> None:
@@ -220,7 +223,7 @@ async def handle_message(message: dict) -> None:
     if linked_username:
         await asyncio.to_thread(
             _audit,
-            chat_id,
+            await asyncio.to_thread(_linked_user_id, chat_id),
             linked_username,
             action="telegram.message",
             resource=f"chat:{chat_id}",
@@ -258,6 +261,7 @@ async def handle_callback_query(callback_query: dict) -> None:
 
     script_name = data[4:]  # strip "run:"
     username = await asyncio.to_thread(get_username_by_chat_id, chat_id, _bot_domain_suffix)
+    linked_user_id = await asyncio.to_thread(_linked_user_id, chat_id)
     if not username:
         await answer_callback_query(callback_id, "Account not linked")
         return
@@ -277,7 +281,7 @@ async def handle_callback_query(callback_query: dict) -> None:
     # declares — must never be exempt.
     await asyncio.to_thread(
         _audit,
-        chat_id,
+        linked_user_id,
         username,
         action="telegram.script_run",
         resource=f"script:{script_name}",
