@@ -296,6 +296,78 @@ def test_stack_surface_admin_sample_is_filtered_to_own_rows(gated, stack_surface
     assert {r["session_id"] for r in resp.json()["rows"]} == {"s-ad-1"}
 
 
+@pytest.fixture
+def usage_visible_to_everyone(monkeypatch):
+    from app import switches
+
+    real = switches.switch_value
+    monkeypatch.setattr(
+        switches, "switch_value", lambda name: True if name == "usage_visible_to_everyone" else real(name)
+    )
+
+
+def test_usage_switch_shows_a_grantee_everyones_usage_rows(gated, usage_visible_to_everyone):
+    conn = get_system_db()
+    try:
+        _grant_usage_package(conn, ANALYST_ID)
+    finally:
+        conn.close()
+    headers = _auth(gated["analyst_token"])
+    sql = "SELECT session_id FROM agnes_sessions ORDER BY session_id"
+
+    real = gated["client"].post("/api/query", json={"sql": sql}, headers=headers)
+    dry = gated["client"].post("/api/query", json={"sql": sql, "dry_run": True}, headers=headers)
+    sample = gated["client"].get("/api/v2/sample/agnes_sessions?n=10", headers=headers)
+
+    assert real.status_code == 200, real.text
+    assert [r[0] for r in real.json()["rows"]] == ["s-an-1", "s-an-2", "s-vi-1"]
+    assert real.json()["row_scope"] is None
+    assert dry.status_code == 200, dry.text
+    assert dry.json()["row_scope"] is None
+    assert sample.status_code == 200, sample.text
+    assert {r["session_id"] for r in sample.json()["rows"]} == {"s-an-1", "s-an-2", "s-vi-1"}
+
+
+def test_usage_switch_leaves_the_audit_log_to_its_owner(gated, usage_visible_to_everyone):
+    conn = get_system_db()
+    try:
+        _grant_usage_package(conn, ANALYST_ID)
+        conn.execute(
+            "INSERT INTO audit_log (id, user_id, action, result) VALUES ('a-vi-1', ?, 'session.transcript_view', 'success')",
+            [VIEWER_ID],
+        )
+    finally:
+        conn.close()
+    sql = (
+        "SELECT (SELECT COUNT(*) FROM agnes_sessions) AS sessions, "
+        f"(SELECT COUNT(*) FROM agnes_audit WHERE user_id <> '{ANALYST_ID}') AS others_audit"
+    )
+
+    resp = gated["client"].post("/api/query", json={"sql": sql}, headers=_auth(gated["analyst_token"]))
+
+    assert resp.status_code == 200, resp.text
+    assert [int(v) for v in resp.json()["rows"][0]] == [3, 0]
+    assert resp.json()["row_scope"]["policied_tables"] == ["agnes_audit"]
+
+
+@pytest.mark.parametrize(
+    "caller",
+    [
+        "principal",
+        {"id": "svc1", "email": "svc1@service.local", "kind": "service"},
+        {"id": "scheduler", "email": "scheduler@system.local"},
+    ],
+)
+def test_usage_switch_does_not_reach_principals_or_service_identities(gated, usage_visible_to_everyone, caller):
+    from app.api.query import internal_rows_unscoped
+    from app.auth.session_principal import SessionPrincipal
+
+    if caller == "principal":
+        caller = SessionPrincipal("chat_1", [ANALYST_ID], ["analyst@example.com"], {"table": frozenset()})
+
+    assert internal_rows_unscoped(caller, "agnes_sessions", None) is False
+
+
 # ---------------------------------------------------------------------------
 # Catalog / sample — these already route through the rbac helpers
 # ---------------------------------------------------------------------------

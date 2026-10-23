@@ -99,7 +99,13 @@ table for the visibility half, and forks in two for the row half:
   `agnes_audit`, `agnes_turns`) = unchanged and independent of the grant: a
   non-admin sees only their own rows, an admin on a full-surface credential
   sees the unscoped table. There is no "grantee sees everyone" tier —
-  granting the package never widens row scope.
+  granting the package never widens row scope. The one instance-wide widening
+  is the `usage_visible_to_everyone` rollout switch: with it on, every
+  signed-in person reads everyone's rows of `agnes_sessions`,
+  `agnes_telemetry`, `agnes_turns` and `agnes_llm_calls` (never
+  `agnes_audit`, the issue tables or another person's personal-memory LLM
+  calls); principals, service accounts and system identities are not covered
+  ([`feature-flags.md`](feature-flags.md)).
 - **Which rows, admin-only tables** (`agnes_extraction_runs`,
   `agnes_facts_ingest_runs`) = a DIFFERENT model, deliberately: neither
   table has a per-row owner column. A crawl run is keyed on a data-source

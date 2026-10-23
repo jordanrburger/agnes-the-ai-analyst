@@ -69,7 +69,8 @@ USAGE_PACKAGE_DESCRIPTION = (
     "telemetry, and the audit trail of actions performed against this "
     "instance — plus, for admins, the extraction and fact-ingest pipelines' "
     "own operational history. Members see only their own rows on the "
-    "usage tables; admins see everything, including the two admin-only "
+    "usage tables, or everyone's sessions, telemetry, turns and LLM calls when "
+    "the instance turns on usage_visible_to_everyone; admins see everything, including the two admin-only "
     "operational tables no member row ever appears on."
 )
 # The guidance fields below are what the catalog UI and any LLM (chat agent,
@@ -115,7 +116,8 @@ USAGE_PACKAGE_WHEN_TO_USE = [
     "Admins: auditing an extraction run's or a fact-ingest batch's true LLM cost (agnes_extraction_runs.usage, agnes_facts_ingest_runs.llm_usage) instead of trusting one dashboard's arithmetic",
 ]
 USAGE_PACKAGE_WHEN_NOT_TO_USE = [
-    "Team- or instance-wide reporting — you only see your own rows; admins use /admin/telemetry and /admin/adoption",
+    "Team- or instance-wide reporting — you only see your own rows unless the instance turns on "
+    "usage_visible_to_everyone; admins use /admin/telemetry and /admin/adoption",
     "Local analysis of these tables via `agnes pull` — they are server-side only; use `agnes query` instead",
     "Reading conversation content — transcripts are admin-only; these tables hold metadata and token counts",
     "A non-admin looking for extraction/ingest run history — agnes_extraction_runs and agnes_facts_ingest_runs return zero rows for anyone who is not an admin, regardless of this grant",

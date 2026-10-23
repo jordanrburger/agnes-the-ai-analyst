@@ -160,11 +160,11 @@ their own usage with `agnes query` instead of an admin page:
 
 | Table | Source | Row scope |
 |---|---|---|
-| `agnes_sessions` | `usage_session_summary` | own rows (non-admin) / all (admin) |
-| `agnes_telemetry` | `usage_events` | own rows (non-admin) / all (admin) |
+| `agnes_sessions` | `usage_session_summary` | own rows (non-admin) / all (admin, or anyone with `usage_visible_to_everyone` on) |
+| `agnes_telemetry` | `usage_events` | own rows (non-admin) / all (admin, or anyone with `usage_visible_to_everyone` on) |
 | `agnes_audit` | `audit_log` | own rows (non-admin) / all (admin) |
-| `agnes_turns` | `usage_turns` | own rows (non-admin) / all (admin) |
-| `agnes_llm_calls` | `llm_calls` | own rows (non-admin) / all (admin), except another person's personal-memory calls |
+| `agnes_turns` | `usage_turns` | own rows (non-admin) / all (admin, or anyone with `usage_visible_to_everyone` on) |
+| `agnes_llm_calls` | `llm_calls` | own rows (non-admin) / all (admin, or anyone with `usage_visible_to_everyone` on), except another person's personal-memory calls |
 | `agnes_extraction_runs` | `extraction_runs` | **admin-only** — zero rows for any non-admin |
 | `agnes_facts_ingest_runs` | `facts_ingest_runs` | **admin-only** — zero rows for any non-admin |
 
@@ -261,7 +261,19 @@ What this does not cover:
   rows stay.
 
 The first five tables are filtered to the caller's own rows (a full-surface
-admin sees everyone; a `surface='stack'` admin credential sees its own rows). `agnes_extraction_runs` and `agnes_facts_ingest_runs` are
+admin sees everyone; a `surface='stack'` admin credential sees its own rows).
+With the `usage_visible_to_everyone` switch on (`features.usage_visible_to_everyone`,
+off by default), every signed-in person, on any credential surface, reads
+everyone's rows of the four usage tables — `agnes_sessions`, `agnes_telemetry`,
+`agnes_turns` and `agnes_llm_calls` — and the `row_scope` note no longer names
+them. `agnes_audit`, the issue tables, the two run tables and another person's
+personal-memory LLM calls are not covered; chat-agent, co-session and channel
+principals, service accounts and system identities keep their usual scope. The
+switch widens rows, never the table: whoever should see usage data still needs
+the `agnes-usage` grant, so for "everyone sees everything" grant the package to
+Everyone as well. A query by a non-admin over a whole usage table then copies every
+row of it per request, as an admin's query already does, up to the
+1,000,000-row materialisation cap. `agnes_extraction_runs` and `agnes_facts_ingest_runs` are
 **admin/operator data, not per-user data**: a crawl run belongs to a
 data-source connection and an ingest batch belongs to a set of collections —
 neither belongs to a person, so there is no "own rows" for a non-admin to

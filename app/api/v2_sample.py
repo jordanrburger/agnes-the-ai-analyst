@@ -428,7 +428,7 @@ def build_sample(
     # is small + the per-request query is cheap, so skipping the cache
     # entirely is the right trade-off.
     if source_type == "internal":
-        from app.auth.access import is_unrestricted_admin
+        from app.api.query import internal_rows_unscoped
         from app.auth.session_principal import PRINCIPAL_TYPES
         from connectors.internal.access import (
             INTERNAL_TABLES_BY_ID,
@@ -442,9 +442,8 @@ def build_sample(
         # A Principal has no .get("id") — treat co-session / agent-session as non-admin
         # for internal row-level filter. build_filter_clause expects a dict
         # so pass a shim when user is a principal.
-        is_admin = is_unrestricted_admin(user, conn)
         user_dict_shim = {"id": "", "email": ""} if isinstance(user, PRINCIPAL_TYPES) else user
-        where_clause = build_filter_clause(internal_def, user_dict_shim, is_admin)
+        where_clause = build_filter_clause(internal_def, user_dict_shim, internal_rows_unscoped(user, table_id, conn))
         # The source rows live in the active state backend (DuckDB or Postgres);
         # sample_internal_rows dispatches on use_pg() so the preview is correct
         # on either — a raw always-DuckDB read returned nothing on Postgres.
