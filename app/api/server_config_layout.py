@@ -1806,6 +1806,15 @@ FIELDS: dict[str, _Field] = {
         "control": "toggle",
         "essential": 20,
     },
+    "features.new_look": {
+        "label": "New look",
+        "area": "look",
+        "group": "Navigation & home",
+        "tier": "advanced",
+        "help": "Off: nobody gets it. Preview: each person can try it with ?look=next. On: everyone gets it.",
+        "control": "seg",
+        "option_labels": {"off": ["Off", ""], "preview": ["Preview", ""], "on": ["On", ""]},
+    },
     "features.news_enabled": {
         "label": "Product news page",
         "area": "look",

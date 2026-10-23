@@ -2588,6 +2588,27 @@ def _primary_button_hover_for(primary: str, ink: str, hover: str | None) -> str 
     return f"color-mix(in srgb, {primary} 90%, {away})"
 
 
+def get_look_next_accent() -> dict[str, str] | None:
+    import colorsys
+
+    from app.branding import hex_to_rgb_triplet, rgb_triplet_to_hex
+
+    primary = get_theme_css_overrides().get("--ds-primary")
+    if not primary:
+        return None
+    try:
+        triplet = hex_to_rgb_triplet(str(primary))
+    except ValueError:
+        return None
+    r, g, b = (int(c) / 255 for c in triplet.split())
+    hue, light, sat = colorsys.rgb_to_hls(r, g, b)
+    if sat < 0.3 or not 0.2 <= light <= 0.75:
+        return None
+    turned = colorsys.hls_to_rgb((hue + 0.1) % 1.0, light, sat)
+    secondary = rgb_triplet_to_hex(" ".join(str(round(c * 255)) for c in turned))
+    return {"primary": rgb_triplet_to_hex(triplet), "secondary": secondary}
+
+
 def get_auth_config() -> dict:
     return get_value("auth", default={})
 
