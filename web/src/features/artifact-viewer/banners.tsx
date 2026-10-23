@@ -12,7 +12,7 @@ export interface BannerInput {
   highlight: boolean
   onHighlight: (on: boolean) => void
   onDismissChanges: () => void
-  onOpenComments: () => void
+  onOpenComments?: () => void
   onCompare: (from: number, to: number) => void
   onCompareOlder: (n: number) => void
   requests: AccessRequest[]
@@ -55,12 +55,15 @@ export function Banners(input: BannerInput) {
     }
   } else if (input.changes && input.changes.items.length > 0) {
     const lines = input.changes.items.map((i) => i.text).join(' · ')
-    const action: NoteAction = input.changes.compare
+    const openComments = input.onOpenComments
+    const action: NoteAction | undefined = input.changes.compare
       ? {
           label: input.highlight ? 'Hide highlights' : 'Highlight changes',
           onClick: () => input.onHighlight(!input.highlight),
         }
-      : { label: 'Open comments', onClick: input.onOpenComments }
+      : openComments
+        ? { label: 'Open comments', onClick: openComments }
+        : undefined
     const pair = input.changes.compare
     if (pair)
       extra.compare = {
@@ -87,6 +90,7 @@ export function Banners(input: BannerInput) {
     if (only.id === 'changes' && extra.compare) actions.push(extra.compare)
     if (
       only.id === 'changes' &&
+      input.onOpenComments &&
       input.changes?.compare &&
       input.changes.items.some((i) => i.href.includes('comments'))
     )

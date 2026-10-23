@@ -373,7 +373,7 @@ export function useArtifactViewer(
         highlight={highlight}
         onHighlight={setHighlight}
         onDismissChanges={() => setChangesShut(true)}
-        onOpenComments={() => setPanel('comments')}
+        onOpenComments={hides.has('comment') ? undefined : () => setPanel('comments')}
         onCompare={(from, to) => setComparing({ from, to })}
         requests={requests.data ?? []}
         onDecide={(rid, decision) => decide.mutate({ id: rid, decision })}
