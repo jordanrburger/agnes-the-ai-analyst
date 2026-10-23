@@ -606,3 +606,19 @@ def test_removing_a_connection_drops_only_its_own_access_state(pg_env):  # noqa:
         drives = conn.execute(sa.text("SELECT connection_id FROM sp_drives")).scalars().all()
         groups = conn.execute(sa.text("SELECT connection_id FROM sp_site_group_snapshots")).scalars().all()
     assert drives == ["c2"] and groups == ["c2"]
+
+
+def test_a_delta_request_skips_a_drive_whose_row_a_commit_holds(pg_env, monkeypatch):  # noqa: F811
+    from src.repositories import sharepoint_drive_sync_repo
+
+    monkeypatch.setattr("src.repositories.sharepoint_drive_sync_pg.drive_lock_wait_ms", lambda: 200)
+    _make_drive(pg_env, "d1", requested_gen=5, completed_gen=5)
+    repo = sharepoint_drive_sync_repo()
+    with pg_env.connect() as holder:
+        tx = holder.begin()
+        holder.execute(sa.text("SELECT 1 FROM sp_drives WHERE connection_id = 'c1' AND drive_id = 'd1' FOR UPDATE"))
+        started = datetime.now(UTC)
+        assert repo.request_delta("c1", "d1") is None
+        assert datetime.now(UTC) - started < timedelta(seconds=5)
+        tx.rollback()
+    assert repo.request_delta("c1", "d1") == 6
