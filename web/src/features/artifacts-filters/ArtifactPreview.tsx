@@ -79,10 +79,19 @@ export function coverImageUrl(row: ArtifactRowData): string | null {
 
 type State = 'waiting' | 'loading' | 'ready' | 'unavailable'
 
-export function ArtifactPreview({ row, api }: { row: ArtifactRowData; api: FiltersApi }) {
+export function ArtifactPreview({
+  row,
+  api,
+  staticOnly = false,
+}: {
+  row: ArtifactRowData
+  api: FiltersApi
+  staticOnly?: boolean
+}) {
   const next = useLookNext()
   const cover = coverImageUrl(row)
   if (cover) return <CoverImage url={cover} title={row.title} next={next} />
+  if (staticOnly) return <PlaceholderPreview row={row} next={next} />
   return <LivePreview row={row} api={api} next={next} />
 }
 
@@ -132,6 +141,34 @@ function CoverImage({
             : { display: 'block', width: '100%', height: '100%', objectFit: 'cover' }
         }
       />
+    </div>
+  )
+}
+
+function PlaceholderPreview({ row, next }: { row: ArtifactRowData; next: boolean }) {
+  return (
+    <div
+      aria-hidden
+      data-preview="placeholder"
+      className={next ? 'tw:relative tw:overflow-hidden' : CLASSIC_FRAME.className}
+      style={
+        next
+          ? { aspectRatio: PREVIEW_RATIO, background: T.surfaceDim }
+          : { aspectRatio: `${FRAME_WIDTH} / ${FRAME_HEIGHT}`, ...CLASSIC_FRAME.style }
+      }
+    >
+      {next ? (
+        <span className="tw:absolute tw:inset-0">
+          <ArtifactCover title={row.title || 'Untitled artifact'} kind="page" seed={row.id} />
+        </span>
+      ) : (
+        <span
+          className="tw:absolute tw:inset-0 tw:flex tw:items-center tw:justify-center"
+          style={{ color: T.textMuted }}
+        >
+          <FileText size={28} strokeWidth={1.5} />
+        </span>
+      )}
     </div>
   )
 }
