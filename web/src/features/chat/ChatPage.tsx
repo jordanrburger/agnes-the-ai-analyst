@@ -41,6 +41,13 @@ import { useComposerShortcuts } from './useComposerShortcuts'
 import { useIdlePrefetch } from './useIdlePrefetch'
 import { useLanding } from './useLanding'
 import { useRailSync } from './useRailSync'
+import { useNotifyNudge } from './useNotifyNudge'
+import { useWelcomeTour } from './useWelcomeTour'
+import { NotifyOfferCard } from './NotifyOfferCard'
+import { GapResolverCard } from './GapResolverCard'
+import { GAP_INTRO, gapCandidates, gapDone } from './gapResolver'
+import type { StackCandidate } from './addCommand'
+import { dismissTourIfShowing } from './shellBridge'
 import { useReleaseEmpty } from './useReleaseEmpty'
 import { landingApi } from './landingApi'
 import { useViewportRest } from './useViewportRest'
@@ -376,21 +383,68 @@ export const ChatPage = ({
     !session.topNotice &&
     !session.state.turnInFlight
 
-  const submit = (text: string) => {
+  const [gap, setGap] = useState<{
+    chatKey: string | null
+    question: string
+    candidates: StackCandidate[]
+  } | null>(null)
+  const nudge = useNotifyNudge({
+    chatId,
+    turnInFlight: session.state.turnInFlight,
+    client: lifecycle,
+  })
+  useWelcomeTour({
+    eligible:
+      chatId === null &&
+      embeddedAgent === null &&
+      landing.loaded &&
+      landing.newcomer &&
+      !landing.setupPending,
+    textareaRef,
+  })
+
+  const submit = (text: string, gapChecked = false) => {
     flushDeletes(false)
+    dismissTourIfShowing()
     const sendToAgent = () => {
       recordAccept(text)
       session.send(text, attachments.take(), composerContext.take(text.trim() !== ''))
       if (embeddedAgent === null && landing.greetIfNew()) session.localReply(greetingFor(brand))
     }
+    const offerGap = () => {
+      if (gapChecked || attachments.count > 0 || !landing.needsStack) {
+        sendToAgent()
+        return
+      }
+      void stack.browse().then((items) => {
+        const candidates = gapCandidates(items)
+        if (!candidates.length) {
+          sendToAgent()
+          return
+        }
+        session.localExchange(text, GAP_INTRO)
+        setGap({ chatKey: chatId, question: text, candidates })
+      }, sendToAgent)
+    }
     if (attachments.count > 0 || !addSubject(text)) {
-      sendToAgent()
+      offerGap()
       return
     }
     void runAddCommand(stack, text).then(
-      (reply) => (reply ? session.localExchange(text, reply) : sendToAgent()),
-      sendToAgent,
+      (reply) => (reply ? session.localExchange(text, reply) : offerGap()),
+      offerGap,
     )
+  }
+
+  const addFromGap = async (question: string, picks: readonly StackCandidate[]) => {
+    const results = await Promise.allSettled(
+      picks.map((pick) => stack.subscribe(pick.resource_type, pick.id)),
+    )
+    await stack.markStackSetup()
+    landing.stackDone()
+    setGap(null)
+    session.localReply(gapDone(results.filter((r) => r.status === 'fulfilled').length))
+    submit(question, true)
   }
 
   const pickStarter = (starter: Starter) => {
@@ -606,6 +660,20 @@ export const ChatPage = ({
                 />
               </div>
             )}
+          {!showLanding && gap && gap.chatKey === chatId && (
+            <div className="tw:mx-auto tw:w-full tw:max-w-4xl tw:px-4 tw:pb-2">
+              <GapResolverCard
+                candidates={gap.candidates}
+                seed={agent.seed}
+                onAdd={(picks) => addFromGap(gap.question, picks)}
+              />
+            </div>
+          )}
+          {!showLanding && nudge && (
+            <div className="tw:mx-auto tw:w-full tw:max-w-4xl tw:px-4 tw:pb-2">
+              <NotifyOfferCard nudge={nudge} seed={agent.seed} client={lifecycle} />
+            </div>
+          )}
           {session.line && (
             <div className="tw:mx-auto tw:w-full tw:max-w-4xl tw:px-4 tw:pb-2">
               <ChatNotice tone={session.line.tone}>{session.line.text}</ChatNotice>

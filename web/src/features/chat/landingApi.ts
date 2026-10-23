@@ -33,6 +33,10 @@ export const landingApi = (api: ApiClient) => ({
         body: { archived: true },
       }),
     ),
+  telegramLinked: async (): Promise<boolean> =>
+    (await unwrap(api.GET('/api/telegram/status'))).linked,
+  verifyTelegram: (code: string): Promise<unknown> =>
+    unwrap(api.POST('/api/telegram/verify', { body: { code } })),
   agentReach: (agentId: string): Promise<SharedAgentReach> =>
     unwrap(api.GET('/api/v1/agents/{agent_id}/reach', { params: { path: { agent_id: agentId } } })),
 })
