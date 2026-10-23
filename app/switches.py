@@ -2246,6 +2246,24 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="artifact_static_previews",
+        purpose="rollout",
+        issue=5411,
+        introduced="2026-10-23",
+        config_keys=("features", "artifact_static_previews"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The Artifacts grid shows each card as its stored cover image, or a generated placeholder when it has "
+            "none, and loads no live preview. "
+            "Off: a card without a stored cover renders a live preview of the artifact from the reader host."
+        ),
+    ),
+    Switch(
         name="artifact_comment_emails",
         purpose="rollout",
         issue=2982,

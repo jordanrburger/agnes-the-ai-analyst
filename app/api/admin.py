@@ -6691,6 +6691,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "slides from front matter. OFF by default. Takes effect on the next request."
             ),
         },
+        "artifact_static_previews": {
+            "kind": "bool",
+            "default": _flag_default("features", "artifact_static_previews", False),
+            "hint": (
+                "Show artifact cards in the list as the cover image or a placeholder, without a live preview. "
+                "OFF by default. Takes effect on the next request."
+            ),
+        },
         "artifact_comment_emails": {
             "kind": "bool",
             "default": _flag_default("features", "artifact_comment_emails", False),

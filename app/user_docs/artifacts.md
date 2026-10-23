@@ -743,7 +743,9 @@ count with a + means more may match further down.
 artifact is a card that opens with a small preview of how it looks now, or
 **List** (a table). The layout you pick applies on every tab and is remembered
 in this browser. A preview loads once its card comes on screen and is let go
-when it scrolls away, so a long grid stays quick. It is read
+when it scrolls away, so a long grid stays quick. When the
+`artifact_static_previews` switch is on, a card shows its cover image, or a
+placeholder when it has none, and loads no live preview. A preview is read
 only: live data and the reader menu load only when you open the artifact
 itself. Select a card or a row, anywhere outside its checkbox and buttons,
 to open the artifact in a new tab; its **…** menu has **Open settings** for its page.
@@ -809,9 +811,21 @@ watch the eye sits on a filled background; select it again to stop.
 A channel that posts to a URL of yours can send one extra request header with
 every delivery, for a receiver that wants an API key (`Authorization` or an
 `X-…` header). The watches page shows the header's name, never its value. You
-set or remove it with the command line (`agnes artifact channel add` and
-`agnes artifact channel update`, with `--header-stdin` so the value stays out
-of your shell history) or by asking your agent.
+set it in the dialog or on the watches page by filling **Auth header name** and
+**Auth header value** when you choose a URL; leave both empty for no header. To
+replace or remove it later, use the command line (`agnes artifact channel add`
+and `agnes artifact channel update`, with `--header-stdin` so the value stays
+out of your shell history) or ask your agent.
+
+On your own artifact's page, the **Webhooks** section sends a signed notice to a
+URL of yours when a version is published, someone comments or reads, or the
+artifact is about to expire. Enter the receiver URL, pick the events and select
+**Add webhook**; **Send test** tries the URL first. When the personal artifact
+agent is on, the form is for URLs only, because that agent already follows your
+own artifacts; webhooks that point to your agent from before stay listed and can
+be removed. A receiver that needs its own key takes the same optional **Auth
+header** (name and value) as a channel: it is stored encrypted and never shown
+again, and the table lists only its name. The value is sent with the test too.
 
 ### An artifact's details page
 

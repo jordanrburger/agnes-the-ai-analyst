@@ -8376,7 +8376,7 @@ def register_foundation_tools(
         Returns ``{"live_session_id": str | null, "items": [{id, title,
         started_at, last_message_at, message_count, archived, live}]}``. Mirrors
         ``GET /api/chat/agents/{agent_ref}/conversations`` and
-        ``agnes chat conversations``.
+        ``agnes chat conversations <agent>``.
         """
         async with httpx.AsyncClient() as c:
             r = await c.get(

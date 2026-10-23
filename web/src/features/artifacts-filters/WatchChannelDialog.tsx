@@ -17,6 +17,8 @@ import { useQuery } from '@tanstack/react-query'
 import { useEffect, useId, useMemo, useState } from 'react'
 import type { ApiClient } from '../../api/client'
 import {
+  AUTH_HEADER_HELP,
+  authHeaderFrom,
   channelItems,
   DEFAULT_INSTRUCTION,
   DIGEST_ITEMS,
@@ -149,6 +151,8 @@ function WatchForm({
     instruction: useId(),
     deliver: useId(),
     url: useId(),
+    headerName: useId(),
+    headerValue: useId(),
     digest: useId(),
     name: useId(),
     events: useId(),
@@ -160,6 +164,8 @@ function WatchForm({
   const [instruction, setInstruction] = useState(DEFAULT_INSTRUCTION)
   const [deliverTo, setDeliverTo] = useState<Surface>('agnes')
   const [url, setUrl] = useState('')
+  const [headerName, setHeaderName] = useState('')
+  const [headerValue, setHeaderValue] = useState('')
   const [digest, setDigest] = useState('15')
   const [name, setName] = useState<string | null>(null)
   const [events, setEvents] = useState<Record<WatchEvent, boolean>>({
@@ -234,6 +240,8 @@ function WatchForm({
     if (kind === 'url') {
       body.url = url.trim()
       if (!body.url) throw new Error("Enter the receiver's URL.")
+      const authHeader = authHeaderFrom(headerName, headerValue)
+      if (authHeader) body.auth_header = authHeader
     } else {
       body.agent = agentId
       body.instruction = instruction.trim()
@@ -471,6 +479,35 @@ function WatchForm({
                     value={url}
                     onValueChange={setUrl}
                   />
+                </FormGroup>
+              )}
+
+              {kind === 'url' && (
+                <FormGroup>
+                  <Label htmlFor={ids.headerName}>Auth header name (optional)</Label>
+                  <FormGroup.TextInput
+                    id={ids.headerName}
+                    placeholder="Authorization"
+                    autoComplete="off"
+                    maxLength={64}
+                    value={headerName}
+                    onValueChange={setHeaderName}
+                  />
+                </FormGroup>
+              )}
+
+              {kind === 'url' && (
+                <FormGroup>
+                  <Label htmlFor={ids.headerValue}>Auth header value (optional)</Label>
+                  <FormGroup.TextInput
+                    id={ids.headerValue}
+                    type="password"
+                    placeholder="Bearer …"
+                    autoComplete="new-password"
+                    value={headerValue}
+                    onValueChange={setHeaderValue}
+                  />
+                  <FormGroup.Help>{AUTH_HEADER_HELP}</FormGroup.Help>
                 </FormGroup>
               )}
 

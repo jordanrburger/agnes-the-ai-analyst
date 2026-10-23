@@ -1521,7 +1521,7 @@
 {{ detail.section_open('Webhooks', icon='history', id='pd-notifications', collapse='artifact-notifications', collapsed=True) }}
   <div class="aw-part" id="pd-webhooks-part" data-aw-owner
        data-webhooks-url="/api/artifacts/{{ pub.id }}/webhooks" data-watches-url="/api/artifacts/{{ pub.id }}/watches">
-    <p class="aw-intro">Tell a system — or your own agent — when something happens to this artifact. Only you and
+    <p class="aw-intro">Tell a system{% if not personal_agent_available %} — or your own agent —{% endif %} when something happens to this artifact. Only you and
       the other managers see these.</p>
     <div class="data-table-wrap">
       <table class="data-table aw-hooks" id="pd-webhooks-table">
@@ -1532,6 +1532,7 @@
     {% if pub.status != 'trashed' %}
     <div class="aw-add" id="pd-webhook-form">
       <h3 class="aw-part__title">Add a webhook</h3>
+      {% if not personal_agent_available %}
       <fieldset class="aw-cards" data-aw-target>
         <legend>Send to</legend>
         <label class="aw-card-opt"><input type="radio" name="pd-webhook-target" value="url" checked>
@@ -1541,17 +1542,22 @@
           <span class="aw-card-opt__title">My agent</span>
           <span class="aw-card-opt__desc">Your agent reads what happened and tells you what it means.</span></label>
       </fieldset>
+      {% endif %}
       <div class="aw-grid" data-aw-target-url>
         <div class="aw-full aw-inline">
           {{ ds.drawer_field(id='pd-webhook-url', label='Receiver URL', placeholder='https://example.com/hooks/agnes', klass='aw-grow') }}
           {{ ds.button('Send test', variant='secondary', size='sm', id='pd-webhook-test-url', attrs='data-test-url="/api/artifacts/' ~ pub.id ~ '/webhooks/test-url"') }}
         </div>
+        {% set aw_hdr_prefix = 'pd-webhook' %}
+        {% include "_aw_auth_header_fields.html" %}
         <span class="aw-result aw-full" id="pd-webhook-test-result" role="status"></span>
       </div>
+      {% if not personal_agent_available %}
       <div data-aw-target-agent hidden>
         {% set aw_mode = 'agent' %}
         {% include "_artifact_watch_form.html" %}
       </div>
+      {% endif %}
       <fieldset class="aw-cards aw-cards--grid" id="pd-webhook-events">
         <legend>When</legend>
         {% for e in _aw_events %}
