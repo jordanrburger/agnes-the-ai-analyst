@@ -36,6 +36,8 @@ import { paneContent, type PaneRoute } from './paneContent'
 import { typesOf, withTypes, type InboxSearch, type InboxTab } from './inboxSearch'
 import { isBacklog, kindLabel } from './kinds'
 import { ListSkeleton } from './skeletons'
+import { LoadMore as ClassicLoadMore } from './LoadMore'
+import { useLookNext } from '../../patterns/look'
 import { NEEDS_YOU_KEY, useNeedsYou } from '../dashboard/needsYouSource'
 import { useInboxKeys } from './useInboxKeys'
 import { useFoldedGroups } from './useFoldedGroups'
@@ -88,6 +90,8 @@ function plural(n: number, one: string, many: string): string {
 }
 
 function MoreRows({ busy, onLoad }: { busy: boolean; onLoad: () => void }) {
+  const lookNext = useLookNext()
+  if (!lookNext) return <ClassicLoadMore busy={busy} onClick={onLoad} />
   return (
     <div style={{ padding: '0 18px 12px' }}>
       <LoadMore hasMore busy={busy} onLoad={onLoad} />
@@ -810,6 +814,7 @@ export function InboxPage({
           if (el) rows.current.set(id, el)
           else rows.current.delete(id)
         }}
+        next={inboxNext}
         leaving={resolve.leaving}
         rowAction={(item) =>
           inboxNext && tab === 'needs_you' && inlineKind(item) ? (
@@ -927,7 +932,9 @@ export function InboxPage({
 
   const forYou =
     agentCount +
-    visibleNeeds.filter((item) => !isHandled(item) && item.kind !== 'admin_queue').length
+    (inboxNext ? visibleNeeds : needsRows).filter(
+      (item) => !isHandled(item) && item.kind !== 'admin_queue',
+    ).length
   const allClear =
     !narrow &&
     !decidingTab &&

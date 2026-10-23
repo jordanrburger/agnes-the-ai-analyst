@@ -31,7 +31,6 @@ const menu = () => document.getElementById('rail-collapse-toggle')
 
 afterEach(() => {
   document.body.innerHTML = ''
-  delete document.documentElement.dataset.look
   document.documentElement.removeAttribute('data-agents-inbox-next')
 })
 
@@ -79,11 +78,8 @@ describe('rail badges', () => {
     expect(badge('nav-notifications')?.className).toBe('rail-i-attn')
   })
 
-  it('the new look with the Agents and Inbox switch adds the agents and admin checks waiting', () => {
+  it('the Agents and Inbox switch adds the agents and admin checks waiting, with or without the new look', () => {
     rail()
-    syncRailBadge({ ...counts(5, 0, 0), agents_need_you: 2, admin_signals: 3 })
-    expect(badge('nav-notifications')?.textContent).toBe('5')
-    document.documentElement.dataset.look = 'next'
     syncRailBadge({ ...counts(5, 0, 0), agents_need_you: 2, admin_signals: 3 })
     expect(badge('nav-notifications')?.textContent).toBe('5')
     document.documentElement.setAttribute('data-agents-inbox-next', '')

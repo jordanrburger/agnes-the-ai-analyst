@@ -106,7 +106,10 @@ beforeEach(() => {
     return handler(req)
   })
 })
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  vi.unstubAllGlobals()
+  delete document.documentElement.dataset.look
+})
 
 function mount(
   needsYou: Item[],
@@ -117,14 +120,18 @@ function mount(
     updatesUnread = 2,
     needsYouNew = 0,
     next = true,
+    look = true,
   }: {
     at?: string
     admin?: boolean
     updatesUnread?: number
     needsYouNew?: number
     next?: boolean
+    look?: boolean
   } = {},
 ) {
+  if (look) document.documentElement.dataset.look = 'next'
+  else delete document.documentElement.dataset.look
   if (!handlers.has(`GET ${LIST}`))
     handlers.set(`GET ${LIST}`, (req) => {
       const params = new URL(req.url).searchParams
@@ -948,6 +955,17 @@ describe('Inbox', () => {
       const mark = row('Lucie wants access').querySelector('.list-row__mark')!
       expect(mark.querySelector('[data-kind-tile]')).toHaveStyle({ '--gi-size': '32px' })
       expect(row('Lucie wants access').querySelector('[data-new-dot]')).toBeNull()
+    })
+
+    it('keeps the classic row, with no action button, while both switches are off', async () => {
+      mount([request('r1', 'Lucie wants access', { read_at: read })], [[]], {
+        next: false,
+        look: false,
+      })
+      await screen.findByText('Lucie wants access')
+      expect(document.querySelector('.list-row')).toBeNull()
+      expect(document.querySelector('[data-kind-tile]')).toHaveStyle({ width: '28px' })
+      expect(screen.queryByRole('button', { name: /Review/ })).toBeNull()
     })
 
     it('refreshes the counts when a list refetches', async () => {
