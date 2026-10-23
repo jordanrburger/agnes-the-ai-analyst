@@ -208,7 +208,7 @@ No @mentions or mode chips exist on the Jinja page.
 
 ### Context chips
 
-- [ ] Selection from the docked artifact: label Selected / Picked / Region, text, "Show all" / "Show less", "Remove the selection", chart images — `#chat-artifact-selection`, `artifact_selection_panel.js` (composer side done: chip, Show all, remove, images and the `selection` on `user_msg` through `useComposerContext().setSelection`; the dock that stages it arrives in slice 4)
+- [x] Selection from the docked artifact: label Selected / Picked / Region, text, "Show all" / "Show less", "Remove the selection", chart images — `#chat-artifact-selection`, `artifact_selection_panel.js` (React: `ContextChip` in the composer, staged by the artifact dock's Text / Pick / Region modes through `useComposerContext().setSelection`)
 - [x] Sent message shows the selection as a quote above the question — `_decorateSelectionQuote`, `grounded_selection.js`
 - [x] Run reference chip "About: {headline}" with "Remove the reference to this run" — `#chat-run-reply`, `_createRunCards` (composer side done: chip, remove and `reply_to_run_id` on `user_msg` through `useComposerContext().setRun`; the run cards' "Ask about this" sets it, slice 4d)
 - [x] Sent message about a scheduled run shows its run context — `grounded_selection.js` `splitRunContext`
