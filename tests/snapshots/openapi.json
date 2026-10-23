@@ -15551,6 +15551,12 @@
       "ArtifactViewerContext": {
         "description": "What the artifact viewer needs about the caller (``include=viewer``).",
         "properties": {
+          "ai_available": {
+            "default": false,
+            "description": "A server-side model is configured, so summary and decision suggestions work.",
+            "title": "Ai Available",
+            "type": "boolean"
+          },
           "ask_url": {
             "anyOf": [
               {
@@ -15562,6 +15568,12 @@
             ],
             "description": "Ask Agnes on this artifact, when the caller may start one.",
             "title": "Ask Url"
+          },
+          "can_edit_summary": {
+            "default": false,
+            "description": "The caller may edit the current version's summary (an Editor or its author).",
+            "title": "Can Edit Summary",
+            "type": "boolean"
           },
           "is_admin": {
             "title": "Is Admin",
@@ -15587,6 +15599,21 @@
             "description": "The caller may open a chat, e.g. to incorporate a comment.",
             "title": "May Start Chat",
             "type": "boolean"
+          },
+          "my_tags": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The caller's own tags on it; null when they cannot tag it (an agent, or trashed).",
+            "title": "My Tags"
           },
           "owner_name": {
             "anyOf": [

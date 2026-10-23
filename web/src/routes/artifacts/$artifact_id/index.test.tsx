@@ -149,4 +149,42 @@ describe('artifact viewer', () => {
     expect(await screen.findByRole('dialog', { name: 'Compare versions' })).toBeInTheDocument()
     expect(await screen.findByText(/new line/)).toBeInTheDocument()
   })
+
+  it('shows recorded decisions and the facts in Details', async () => {
+    const user = userEvent.setup()
+    handlers.set(`GET /api/artifacts/${ID}/decisions`, () =>
+      json({
+        data: [
+          {
+            id: 'd1',
+            artifact_id: ID,
+            title: 'Report EMEA at constant currency',
+            statement: 'Both at actual and at Q2 FX.',
+            rationale: '',
+            outcome: 'accepted',
+            decided_at: '2026-10-15T12:00:00Z',
+            created_at: '2026-10-15T12:00:00Z',
+            updated_at: '2026-10-15T12:00:00Z',
+            superseded: false,
+            source_threads: [],
+            version_number: 2,
+          },
+        ],
+        may_manage: true,
+      }),
+    )
+    handlers.set(`GET /api/artifacts/${ID}/links`, () =>
+      json({ related: [], references: [], referenced_by: [] }),
+    )
+    handlers.set('GET /api/artifacts/tags', () => json({ data: [] }))
+    mount('owner', { head_summary: 'Q3 by region.', head_keywords: ['revenue'] })
+    await screen.findByRole('heading', { name: 'Q3 revenue review' })
+    await user.click(screen.getByRole('button', { name: 'Decisions' }))
+    expect(await screen.findByText('Report EMEA at constant currency')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Record a decision' })).toBeInTheDocument()
+    await user.click(screen.getAllByRole('button', { name: 'Details' })[0]!)
+    expect(await screen.findByText('Q3 by region.')).toBeInTheDocument()
+    expect(screen.getByText('Your role')).toBeInTheDocument()
+    expect(screen.getByText('Nothing linked yet.')).toBeInTheDocument()
+  })
 })

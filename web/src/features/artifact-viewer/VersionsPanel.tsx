@@ -110,11 +110,11 @@ export function VersionsBody({ ctx }: { ctx: VersionsContext }) {
               sub={[
                 isHead ? 'Current version' : null,
                 v.author_name,
+                versionWhen(v),
                 v.base_version ? `based on v${v.base_version}` : null,
               ]
                 .filter(Boolean)
                 .join(' · ')}
-              meta={versionWhen(v)}
               selected={v.number === ctx.showing}
               onClick={() => ctx.onView(v.number)}
               aria-label={`Show v${v.number}`}

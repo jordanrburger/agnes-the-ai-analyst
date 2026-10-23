@@ -11,7 +11,7 @@ import {
   type OverflowMenuItem,
   Segmented,
   StateView,
-  Timestamp,
+  relativeAgo,
 } from '../../patterns'
 import { ProseInline } from '../../patterns/ProseView'
 import { toast } from '../../patterns/toast'
@@ -273,6 +273,7 @@ function CommentRow({ t, ctx, state }: { t: Thread; ctx: CommentsContext; state:
         title={heading(t)}
         sub={[
           t.author_name || 'A reader',
+          t.created_at ? relativeAgo(String(t.created_at)) : null,
           t.version_number ? `on v${t.version_number}` : null,
           passage ? null : 'whole document',
           replies > 0 ? `${replies} ${replies === 1 ? 'reply' : 'replies'}` : null,
@@ -281,7 +282,6 @@ function CommentRow({ t, ctx, state }: { t: Thread; ctx: CommentsContext; state:
           .filter(Boolean)
           .join(' · ')}
         note={open ? undefined : preview(t, body)}
-        meta={<Timestamp value={t.created_at ? String(t.created_at) : null} />}
         muted={t.status !== 'open'}
         expanded={open}
         onClick={() => setOpen((v) => !v)}
@@ -292,7 +292,7 @@ function CommentRow({ t, ctx, state }: { t: Thread; ctx: CommentsContext; state:
         }
       />
       {open && (
-        <div className="tw:flex tw:flex-col tw:gap-2 tw:pb-3 tw:pl-1">
+        <div className="tw:flex tw:flex-col tw:gap-2 tw:pb-2 tw:pl-1">
           <ProseInline source={body} />
           {t.status_note && (
             <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">Note: {t.status_note}</p>

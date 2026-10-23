@@ -1,5 +1,5 @@
 import { Button, copyToClipboard } from '@keboola/design'
-import { History, MessageSquare } from '@keboola/design/icons'
+import { Gavel, History, Info, MessageSquare } from '@keboola/design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
@@ -14,6 +14,8 @@ import { viewerApi, VIEWER_KEYS, type ArtifactView, type VersionRow } from './ap
 import { Banners } from './banners'
 import { CommentComposer, CommentsBody, useComments } from './CommentsPanel'
 import { CompareDialog, VersionsBody } from './VersionsPanel'
+import { DecisionsBody } from './DecisionsPanel'
+import { DetailsBody } from './DetailsPanel'
 import { AskButton, Lead, Marks, VersionChip, at, viewerMenu } from './bar'
 import { ConfirmDialog, TextDialog, type ConfirmKind, type ViewerDialog } from './dialogs'
 
@@ -229,6 +231,46 @@ export function useArtifactViewer(
       wideOnly: true,
       body: <VersionsBody ctx={versionsCtx} />,
     },
+    {
+      value: 'decisions',
+      label: 'Decisions',
+      icon: <Gavel aria-hidden size={18} />,
+      wideOnly: true,
+      body: (
+        <DecisionsBody
+          ctx={{
+            api,
+            id,
+            canWrite: manage && !trashed,
+            aiAvailable: viewer?.ai_available === true,
+            versions: versionsCtx.versions.map((v) => v.number).sort((a, b) => b - a),
+            head,
+          }}
+        />
+      ),
+    },
+    ...(data
+      ? [
+          {
+            value: 'details',
+            label: 'Details',
+            icon: <Info aria-hidden size={18} />,
+            wideOnly: true,
+            body: (
+              <DetailsBody
+                ctx={{
+                  api,
+                  artifact: data,
+                  viewer,
+                  manage,
+                  head,
+                  publicLinks: bootstrap.artifacts?.public_links !== false,
+                }}
+              />
+            ),
+          },
+        ]
+      : []),
   ]
 
   const page: ArtifactViewerState['page'] = {

@@ -832,6 +832,12 @@ def get_artifact(
     return out
 
 
+def _ai_available() -> bool:
+    from src.artifacts.summaries import model_info
+
+    return bool(model_info()["configured"])
+
+
 def _viewer_context(request: Request, user: Any, pub: dict, level: str, svc: Any) -> dict:
     from app.api.chat import user_may_start_chat
     from app.artifacts import pages as artifact_pages
@@ -849,11 +855,25 @@ def _viewer_context(request: Request, user: Any, pub: dict, level: str, svc: Any
     if pub.get("readership_enabled"):
         try:
             mine = next((r for r in svc.reads.readers(pub["id"]) if r.get("user_id") == me), None)
-        except Exception:
+        except RequiresPostgresBackend:
             mine = None
         if mine and mine.get("last_read_at"):
             last_read = {"version": int(mine["version_number"]), "at": mine["last_read_at"]}
+    head = next((v for v in svc.repo.list_versions(pub["id"]) if v["number"] == pub.get("head_version")), None)
+    my_tags = None
+    if pub.get("status") != "trashed":
+        try:
+            from app.artifacts.access import require_person
+            from src.repositories import artifact_user_tags_repo
+
+            my_tags = artifact_user_tags_repo().tags_on(require_person(user), pub["id"])
+        except (HTTPException, RequiresPostgresBackend):
+            my_tags = None
     return {
+        "can_edit_summary": bool(head)
+        and (pub_access.at_least(level, "manage") or (head or {}).get("author_user_id") == me),
+        "my_tags": my_tags,
+        "ai_available": _ai_available(),
         "level": level,
         "is_admin": is_user_admin(me),
         "owner_name": owner.get("name") or owner.get("email") or None,
@@ -1073,15 +1093,12 @@ def _author_names(versions: list[dict]) -> dict[str, str]:
         key = uid or (f"agent:{aid}" if aid else "")
         if not key or key in names:
             continue
-        try:
-            if uid:
-                found = users_repo().get_by_id(uid) or {}
-                names[key] = found.get("name") or found.get("email") or uid
-            else:
-                found = agents_repo().get_by_id(aid) or {}
-                names[key] = found.get("name") or "An agent"
-        except Exception:
-            names[key] = uid or "An agent"
+        if uid:
+            found = users_repo().get_by_id(uid) or {}
+            names[key] = found.get("name") or found.get("email") or uid
+        else:
+            found = agents_repo().get_by_id(aid) or {}
+            names[key] = found.get("name") or "An agent"
     return names
 
 

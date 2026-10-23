@@ -37752,10 +37752,22 @@ export interface components {
          */
         ArtifactViewerContext: {
             /**
+             * Ai Available
+             * @description A server-side model is configured, so summary and decision suggestions work.
+             * @default false
+             */
+            ai_available: boolean;
+            /**
              * Ask Url
              * @description Ask Agnes on this artifact, when the caller may start one.
              */
             ask_url?: string | null;
+            /**
+             * Can Edit Summary
+             * @description The caller may edit the current version's summary (an Editor or its author).
+             * @default false
+             */
+            can_edit_summary: boolean;
             /** Is Admin */
             is_admin: boolean;
             /** @description The version the caller last opened and when, while readership is on. */
@@ -37770,6 +37782,11 @@ export interface components {
              * @description The caller may open a chat, e.g. to incorporate a comment.
              */
             may_start_chat: boolean;
+            /**
+             * My Tags
+             * @description The caller's own tags on it; null when they cannot tag it (an agent, or trashed).
+             */
+            my_tags?: string[] | null;
             /** Owner Name */
             owner_name?: string | null;
         };

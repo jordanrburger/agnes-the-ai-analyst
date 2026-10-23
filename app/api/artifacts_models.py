@@ -180,6 +180,15 @@ class ArtifactViewerContext(_Out):
     last_read: ArtifactLastRead | None = Field(
         default=None, description="The version the caller last opened and when, while readership is on."
     )
+    can_edit_summary: bool = Field(
+        default=False, description="The caller may edit the current version's summary (an Editor or its author)."
+    )
+    ai_available: bool = Field(
+        default=False, description="A server-side model is configured, so summary and decision suggestions work."
+    )
+    my_tags: list[str] | None = Field(
+        default=None, description="The caller's own tags on it; null when they cannot tag it (an agent, or trashed)."
+    )
 
 
 class ArtifactDetail(ArtifactOut, ArtifactHeadSummary):
