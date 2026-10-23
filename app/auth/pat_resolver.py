@@ -239,11 +239,21 @@ def credential_anchor_claims(payload: Mapping[str, Any], token: str | None) -> d
     return claims
 
 
+def _is_storable_text(value: Any) -> bool:
+    if not isinstance(value, str) or not value or "\x00" in value:
+        return False
+    try:
+        value.encode()
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def _session_anchor_refusal(user: Mapping[str, Any], session: Any) -> ResolutionReason | None:
     if not isinstance(session, Mapping):
         return "invalid_token"
     sub, iat = session.get("sub"), session.get("iat")
-    if not isinstance(sub, str) or not sub or "\x00" in sub or isinstance(iat, bool) or not isinstance(iat, int):
+    if not _is_storable_text(sub) or isinstance(iat, bool) or not isinstance(iat, int):
         return "invalid_token"
     try:
         issued_at = datetime.fromtimestamp(iat, tz=UTC)
