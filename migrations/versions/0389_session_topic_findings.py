@@ -1,7 +1,7 @@
 """session analysis: Topic Findings over Conversation Topics and Categories
 
-Revision ID: 0379_session_topic_findings
-Revises: 0378_users_managed_by
+Revision ID: 0389_session_topic_findings
+Revises: 0388_ops_export_state
 Create Date: 2026-10-21
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0379_session_topic_findings"
-down_revision: str | Sequence[str] | None = "0378_users_managed_by"
+revision: str = "0389_session_topic_findings"
+down_revision: str | Sequence[str] | None = "0388_ops_export_state"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
