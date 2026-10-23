@@ -80,7 +80,7 @@ export const AssistantMessage = ({
       timestamp="visible"
       collapseAfterPx={live ? undefined : COLLAPSE_AFTER_PX}
       actions={
-        live ? undefined : (
+        live || message.id.startsWith('local-') ? undefined : (
           <AnswerFooter
             copyText={copyText}
             question={question}
