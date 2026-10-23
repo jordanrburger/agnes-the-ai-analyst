@@ -229,11 +229,11 @@ def credential_anchor_claims(payload: Mapping[str, Any], token: str | None) -> d
     claims: dict[str, Any] = {}
     if payload.get("typ") == "session" and payload.get("iat") is not None and payload.get("sub"):
         claims[SESSION_CLAIM] = {"sub": payload["sub"], "iat": int(payload["iat"])}
-    elif payload.get(SESSION_CLAIM) is not None:
+    elif SESSION_CLAIM in payload:
         claims[SESSION_CLAIM] = payload[SESSION_CLAIM]
     if payload.get("scope") == "mcp-oauth" and token:
         claims[OAUTH_TOKEN_HASH_CLAIM] = hashlib.sha256(token.encode()).hexdigest()
-    elif payload.get(OAUTH_TOKEN_HASH_CLAIM) is not None:
+    elif OAUTH_TOKEN_HASH_CLAIM in payload:
         claims[OAUTH_TOKEN_HASH_CLAIM] = payload[OAUTH_TOKEN_HASH_CLAIM]
     return claims
 
@@ -252,20 +252,22 @@ def _session_anchor_refusal(user: Mapping[str, Any], session: Any) -> Resolution
         session_user = users_repo().get_by_id(sub)
     if not session_user or not bool(session_user.get("active", True)):
         return "session_revoked"
-    if session_revoked(dict(session_user), iat):
-        return "session_revoked"
-    return None
+    try:
+        revoked = session_revoked(dict(session_user), iat)
+    except (OverflowError, OSError, ValueError):
+        return "invalid_token"
+    return "session_revoked" if revoked else None
 
 
 def credential_anchor_refusal(user: Mapping[str, Any], payload: Mapping[str, Any]) -> ResolutionReason | None:
-    if payload.get(SESSION_CLAIM) is not None:
+    if SESSION_CLAIM in payload:
         refusal = _session_anchor_refusal(user, payload[SESSION_CLAIM])
         if refusal:
             return refusal
-    oauth_token_hash = payload.get(OAUTH_TOKEN_HASH_CLAIM)
-    if oauth_token_hash is not None:
+    if OAUTH_TOKEN_HASH_CLAIM in payload:
         from app.auth.mcp_oauth import access_token_hash_is_live
 
+        oauth_token_hash = payload[OAUTH_TOKEN_HASH_CLAIM]
         if not isinstance(oauth_token_hash, str) or not access_token_hash_is_live(oauth_token_hash):
             return "invalid_token"
     return None
