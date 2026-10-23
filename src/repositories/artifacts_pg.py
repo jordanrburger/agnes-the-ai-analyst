@@ -1308,6 +1308,7 @@ class ArtifactsPgRepository:
         writing_style_ref: str | None = None,
         writing_style_digest: str | None = None,
         publish_token: str | None = None,
+        inherit_keywords: bool = False,
     ) -> None:
         """Write the ``reserved`` row that claims the object keys.
 
@@ -1315,6 +1316,17 @@ class ArtifactsPgRepository:
         (``src/artifacts/summaries.py``); a summary given here is the
         author's, so it is stamped ``summary_source='author'``.
         """
+        if inherit_keywords and keywords is None:
+            served = conn.execute(
+                sa.text(
+                    "SELECT v.keywords FROM artifacts a JOIN artifact_versions v "
+                    "ON v.artifact_id = a.id AND v.number = a.head_version AND v.state = 'live' "
+                    "WHERE a.id = :id"
+                ),
+                {"id": artifact_id},
+            ).first()
+            if served is not None and served[0]:
+                keywords = list(served[0])
         conn.execute(
             sa.text(
                 """
@@ -1364,6 +1376,7 @@ class ArtifactsPgRepository:
         html_sha256: str | None,
         cover_key: str | None = None,
         cover_sha256: str | None = None,
+        inherit_keywords: bool = False,
     ) -> None:
         """Flip a ``reserved`` row to ``live`` once the blob is up.
 
@@ -1373,6 +1386,20 @@ class ArtifactsPgRepository:
         :class:`ReservationLost` when the reservation is gone — the caller's
         transaction then rolls back instead of publishing a row-less version.
         """
+        if inherit_keywords:
+            conn.execute(sa.text("SELECT 1 FROM artifacts WHERE id = :id FOR UPDATE"), {"id": artifact_id})
+            conn.execute(
+                sa.text(
+                    "UPDATE artifact_versions SET keywords = h.keywords FROM ("
+                    "SELECT v.keywords FROM artifacts a JOIN artifact_versions v "
+                    "ON v.artifact_id = a.id AND v.number = a.head_version AND v.state = 'live' "
+                    "WHERE a.id = :id) h "
+                    "WHERE artifact_versions.artifact_id = :id AND artifact_versions.number = :n "
+                    "AND artifact_versions.state = 'reserved' AND h.keywords IS NOT NULL "
+                    "AND jsonb_array_length(h.keywords) > 0"
+                ),
+                {"id": artifact_id, "n": number},
+            )
         result = conn.execute(
             sa.text(
                 """
@@ -1426,6 +1453,8 @@ class ArtifactsPgRepository:
         if not assignments:
             return self.get_version(artifact_id, number)
         with self._engine.begin() as conn:
+            if "keywords" in fields:
+                conn.execute(sa.text("SELECT 1 FROM artifacts WHERE id = :pid FOR UPDATE"), params)
             row = (
                 conn.execute(
                     sa.text(

@@ -1087,9 +1087,9 @@ and `/api/admin/telemetry/identities`.
   opening a new row, unless someone asks it again after the answer. A wording
   that does not belong there can be split out from the row's panel; to put
   questions together that were not grouped, select them and choose **Merge
-  into one question**. When {{ brand }} has no Conversation Topics to group by,
-  a row marked **similar** has look-alike questions; its panel lists them
-  under Similar questions with **Merge** and **Merge all**, and nothing is
+  into one question**. A row marked **similar** has look-alike questions that
+  were not grouped, also ones from another Conversation Topic; its panel lists
+  them under Similar questions with **Merge** and **Merge all**, and nothing is
   merged until you choose to. An open knowledge question keeps its history when
   {{ brand }} changes how it reads conversations and lists the Conversation
   Topics it keeps coming back in; `agnes admin memory questions show <id>`

@@ -61,7 +61,7 @@ describe('grouping', () => {
     expect(groupRows(rows, 'tags', null, ['q3'])?.map((g) => g.label)).toEqual([
       'q3',
       'board',
-      'No tags',
+      'No labels',
     ])
   })
   it('matches all of the ticked values when a facet asks for all', () => {

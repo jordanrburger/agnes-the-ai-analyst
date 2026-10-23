@@ -23207,8 +23207,8 @@ export interface paths {
          *     are the most-asked wording's. Answering, dismissing or deciding a group closes every question in it, and a
          *     later paraphrase joins the closed group. A closed group is open again (`reopened`) when a conversation no
          *     decision considered asks one of its questions after the decision. `domain` is the group's owning domain with
-         *     the people who hold decision rights on it. On an open group none of whose conversations has a Conversation
-         *     Topic, `suggested_merges` names the other such open groups worded alike (sharing at least two content words
+         *     the people who hold decision rights on it. On an open group, `suggested_merges` names the other open groups
+         *     worded alike that were not grouped, also across Conversation Topics (sharing at least two content words
          *     and 60% of the shorter wording's, and neither negated where the other is not), at most six, closest
          *     first, for an admin to merge; nothing is merged until they do. Pass
          *     `include_decided=true` to list answered, dismissed and decided groups too. A decided group names the company decision that answered it (`decision_id`, `decision_title`).

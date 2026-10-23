@@ -74,7 +74,7 @@ export function rowFacets(
     },
     {
       key: 'tags',
-      label: 'Tags',
+      label: 'My labels',
       values: (row) => row.my_tags ?? [],
       multi: true,
       match: tagMatch?.match ?? 'all',
@@ -116,7 +116,7 @@ export function rowFacets(
     },
     {
       key: 'topic',
-      label: 'Topic',
+      label: 'Tags',
       values: (row) => row.all_topics ?? [],
       multi: true,
       match: tagMatch?.topicMatch ?? 'any',
