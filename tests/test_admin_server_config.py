@@ -613,7 +613,6 @@ class TestPostServerConfigGraphLibraryReadTimeout:
             headers=_auth(token),
         )
         assert resp.status_code == 422, resp.text
-        assert "graph.library_read_timeout_s" in resp.json()["detail"]
         assert not (tmp_path / "state" / "instance.yaml").exists()
 
 

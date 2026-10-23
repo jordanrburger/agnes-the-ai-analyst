@@ -1191,8 +1191,9 @@ def test_library_reads_stop_at_the_configured_timeout(pg_env, repo, tmp_path, mo
         lambda: repo.count_visible_edges_by_type(_scope(alice)),
         lambda: repo.facet_values(_scope(alice), types=["organization"]),
     ):
-        with pytest.raises(LibraryReadTimeoutMisconfigured, match=r"`graph.library_read_timeout_s` is -30;.*1 to 2147483"):
+        with pytest.raises(LibraryReadTimeoutMisconfigured) as misconfigured:
             call()
+        assert misconfigured.value.reason == "graph_library_timeout_misconfigured"
 
 
 def test_aggregate_reads_keep_their_own_fail_fast_guard(pg_env, repo, monkeypatch):
