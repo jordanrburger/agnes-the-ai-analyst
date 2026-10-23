@@ -12,9 +12,7 @@ from src.artifacts.editor_editability import REASON_TEXT
 from src.artifacts.errors import ArtifactError
 from src.artifacts.store_probe import is_store_failure
 
-EDIT_PROMPT_TEMPLATE = (
-    'I want to edit the artifact "{title}" ({url}). Read its current version first, then ask me what to change.'
-)
+EDIT_PROMPT_TEMPLATE = "I want to edit the artifact \u201c{title}\u201d ({url}). Read its current version first, then ask me what to change."
 MAX_PROMPT_TITLE = 120
 
 
