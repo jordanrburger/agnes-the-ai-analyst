@@ -46,6 +46,19 @@ function readingVersions(versions: VersionRow[]) {
   }))
 }
 
+const PANEL_HASHES: Record<string, string> = {
+  'pd-comments-section': 'comments',
+  'pd-versions': 'versions',
+  'pd-decisions': 'decisions',
+  'pd-tags': 'details',
+  'pd-summary': 'details',
+  'pd-related': 'details',
+}
+
+function panelFor(hash: string): string | null {
+  return PANEL_HASHES[decodeURIComponent(hash.replace(/^#/, ''))] ?? null
+}
+
 function sheetTarget(hash: string): string | null {
   const key = decodeURIComponent(hash.replace(/^#/, ''))
   return (SHEET_TARGETS as readonly string[]).includes(key) ? key : null
@@ -87,9 +100,7 @@ export function useArtifactViewer(
   const head = data?.head_version ?? null
   const [picked, setPicked] = useState<number | null>(null)
   const showing = picked ?? head
-  const [panel, setPanel] = useState<string | null>(() =>
-    window.location.hash === '#pd-comments-section' ? 'comments' : null,
-  )
+  const [panel, setPanel] = useState<string | null>(() => panelFor(window.location.hash))
   const [presenting, setPresenting] = useState(false)
   const [highlight, setHighlight] = useState(false)
   const [changesShut, setChangesShut] = useState(false)
@@ -102,6 +113,8 @@ export function useArtifactViewer(
     const onHash = () => {
       const next = sheetTarget(window.location.hash)
       if (next) setSettings(next)
+      const tab = panelFor(window.location.hash)
+      if (tab) setPanel(tab)
     }
     window.addEventListener('hashchange', onHash)
     return () => window.removeEventListener('hashchange', onHash)
