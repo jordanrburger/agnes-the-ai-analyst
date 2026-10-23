@@ -2,9 +2,17 @@
   position: relative;
   display: flex;
   flex-direction: column;
-  height: var(--viewer-page-height, calc(100dvh - var(--app-header-height, 0px)));
+  height: var(
+    --viewer-page-height,
+    calc(100dvh - var(--app-header-height, 0px) - var(--viewer-page-offset, 0px))
+  );
   min-height: 0;
+  margin-top: var(--viewer-page-offset, 0px);
   background: var(--ds-surface);
+}
+
+body:has(.view-as-banner) .viewer-page {
+  --viewer-page-offset: 45px;
 }
 
 .viewer-page__bar {

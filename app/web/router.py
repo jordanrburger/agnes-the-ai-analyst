@@ -10638,6 +10638,25 @@ def artifact_settings_context(user: dict, pub: dict, level: str, svc: Any) -> di
         data_settings=data_settings,
         people=people,
     )
+    limits = _chat_questions_limits()
+    public_links = (artifacts_config() or {}).get("external_access") != "deny"
+    if not at_least(level, "manage"):
+        return {
+            "reach": reach,
+            "public_links": public_links,
+            "chat_switch": False,
+            "chat_agent_options": [],
+            "chat_questions_max": limits["max"],
+            "chat_question_max_chars": limits["max_chars"],
+            "remind_agent_ref": None,
+            "author_slides": None,
+            "reader_menu_items": [],
+            "cadence_choices": [],
+            "backing_accounts": [],
+            "other_service_accounts": 0,
+            "remote_tables_available": False,
+            "viewer_authors": None,
+        }
     chat_switch = artifact_chat_enabled()
     options: list[dict] = []
     if chat_switch:
@@ -10666,20 +10685,17 @@ def artifact_settings_context(user: dict, pub: dict, level: str, svc: Any) -> di
             author_slides = None
     accounts = _artifact_backing_accounts()
     _mark_unreadable_tables(accounts, svc, pub)
-    viewer_authors = None
-    if at_least(level, "manage"):
-        from src.artifacts.viewer_authors import AUTHORS_GROUP, authors_group_id, is_approved_author
+    from src.artifacts.viewer_authors import AUTHORS_GROUP, authors_group_id, is_approved_author
 
-        viewer_authors = {
-            "approved": is_approved_author(me),
-            "group": AUTHORS_GROUP,
-            "group_id": authors_group_id() if page_admin else None,
-        }
-    limits = _chat_questions_limits()
+    viewer_authors = {
+        "approved": is_approved_author(me),
+        "group": AUTHORS_GROUP,
+        "group_id": authors_group_id() if page_admin else None,
+    }
     brand = get_instance_brand_short() or "Agnes"
     return {
         "reach": reach,
-        "public_links": (artifacts_config() or {}).get("external_access") != "deny",
+        "public_links": public_links,
         "chat_switch": chat_switch,
         "chat_agent_options": options,
         "chat_questions_max": limits["max"],

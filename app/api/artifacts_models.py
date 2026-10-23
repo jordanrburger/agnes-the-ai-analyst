@@ -241,7 +241,7 @@ class ArtifactViewerAuthors(_Out):
 
 
 class ArtifactSettingsContext(_Out):
-    """What the artifact viewer's settings sheet needs (``include=settings``, Editors)."""
+    """What the artifact viewer's settings sheet needs (``include=settings``); readers get the reach card only."""
 
     reach: ArtifactReach
     public_links: bool
@@ -266,7 +266,7 @@ class ArtifactDetail(ArtifactOut, ArtifactHeadSummary):
         default=None, description="Only with include=viewer: the caller's view of the artifact."
     )
     settings: ArtifactSettingsContext | None = Field(
-        default=None, description="Only with include=settings, for an Editor: what its settings sheet needs."
+        default=None, description="Only with include=settings: what the settings sheet needs at the caller's level."
     )
 
     cover_source: Literal["author", "extracted", "generated"] | None = Field(

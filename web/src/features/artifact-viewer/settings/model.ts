@@ -55,7 +55,7 @@ export function initialDraft(
     remind_editors: a.expiry_remind_editors === true,
     presentation: ['off', 'available', 'start'].includes(presentation) ? presentation : 'available',
     reader_menu: a.reader_menu !== false,
-    hidden: ctx.reader_menu_items.filter((i) => !i.checked).map((i) => i.key),
+    hidden: (ctx.reader_menu_items ?? []).filter((i) => !i.checked).map((i) => i.key),
     chat_enabled: a.chat_enabled === true,
     chat_agent: a.chat_agent_id ?? '',
     chat_questions: (a.chat_suggested_questions ?? []).join('\n'),

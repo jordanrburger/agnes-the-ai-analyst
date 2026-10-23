@@ -36610,7 +36610,7 @@ export interface components {
             remote_allowed?: boolean | null;
             /** Review Url */
             review_url?: string | null;
-            /** @description Only with include=settings, for an Editor: what its settings sheet needs. */
+            /** @description Only with include=settings: what the settings sheet needs at the caller's level. */
             settings?: components["schemas"]["ArtifactSettingsContext"] | null;
             /** Share Generation */
             share_generation?: number | null;
@@ -36990,7 +36990,7 @@ export interface components {
              * @description With a search term: a short excerpt of the document body around the match, HTML-escaped, the matched words wrapped in <mark>. Null when the match was in the title or summary.
              */
             search_snippet?: string | null;
-            /** @description Only with include=settings, for an Editor: what its settings sheet needs. */
+            /** @description Only with include=settings: what the settings sheet needs at the caller's level. */
             settings?: components["schemas"]["ArtifactSettingsContext"] | null;
             /** Share Generation */
             share_generation?: number | null;
@@ -37398,7 +37398,7 @@ export interface components {
         };
         /**
          * ArtifactSettingsContext
-         * @description What the artifact viewer's settings sheet needs (``include=settings``, Editors).
+         * @description What the artifact viewer's settings sheet needs (``include=settings``); readers get the reach card only.
          */
         ArtifactSettingsContext: {
             /**

@@ -833,7 +833,7 @@ def get_artifact(
         _drop_manager_only(out)
     if include in ("viewer", "settings"):
         out["viewer"] = _viewer_context(request, user, pub, level, svc)
-    if include == "settings" and pub_access.at_least(level, "manage"):
+    if include == "settings":
         from app.web.router import artifact_settings_context
 
         out["settings"] = artifact_settings_context(user, pub, level, svc)

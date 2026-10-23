@@ -10680,7 +10680,7 @@
                 "type": "null"
               }
             ],
-            "description": "Only with include=settings, for an Editor: what its settings sheet needs."
+            "description": "Only with include=settings: what the settings sheet needs at the caller's level."
           },
           "share_generation": {
             "anyOf": [
@@ -12163,7 +12163,7 @@
                 "type": "null"
               }
             ],
-            "description": "Only with include=settings, for an Editor: what its settings sheet needs."
+            "description": "Only with include=settings: what the settings sheet needs at the caller's level."
           },
           "share_generation": {
             "anyOf": [
@@ -13810,7 +13810,7 @@
         "type": "object"
       },
       "ArtifactSettingsContext": {
-        "description": "What the artifact viewer's settings sheet needs (``include=settings``, Editors).",
+        "description": "What the artifact viewer's settings sheet needs (``include=settings``); readers get the reach card only.",
         "properties": {
           "author_slides": {
             "anyOf": [
