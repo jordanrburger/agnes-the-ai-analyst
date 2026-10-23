@@ -104,7 +104,7 @@ export const AgentPicker = ({
                   value={query}
                   onValueChange={setQuery}
                 />
-                <Command.List aria-label="Choose an agent" className="tw:max-h-72">
+                <Command.List aria-label="Choose an agent" className="tw:max-h-64">
                   {groupSize(groups) === 0 && (
                     <p className="tw:m-0 tw:px-3 tw:py-2 tw:text-sm tw:text-muted-foreground">
                       {NO_AGENT_MATCH}

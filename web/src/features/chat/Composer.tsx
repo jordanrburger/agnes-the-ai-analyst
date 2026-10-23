@@ -90,7 +90,7 @@ export const Composer = ({
   const locked = readOnly || paused
   return (
     <div
-      className={`tw:mx-auto tw:w-full tw:max-w-4xl tw:px-4 tw:pb-4${dragActive ? ' tw:rounded-xl tw:outline-2 tw:outline-dashed tw:outline-primary' : ''}`}
+      className={`tw:mx-auto tw:w-full tw:max-w-4xl tw:px-4 tw:pb-4${dragActive ? ' tw:rounded-xl tw:ring-2 tw:ring-primary' : ''}`}
       onFocus={() => {
         slash.want()
         onFocus()
