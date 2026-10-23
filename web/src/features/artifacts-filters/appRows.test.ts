@@ -1,0 +1,166 @@
+import { describe, expect, it } from 'vitest'
+import type { DataAppRow } from '../data-apps-index/types'
+import {
+  appInPlace,
+  appStatus,
+  appToRow,
+  isUnpublished,
+  kindOf,
+  mergeRows,
+  visibleAsAdmin,
+} from './appRows'
+import type { ArtifactRowData } from './types'
+
+function app(over: Partial<DataAppRow> = {}): DataAppRow {
+  return {
+    id: 'app_1',
+    slug: 'ceo-scorecard',
+    name: 'CEO scorecard',
+    effective_description: 'Revenue and retention on one screen',
+    owner_user_id: 'dana',
+    owner_email: 'dana@example.com',
+    owner_name: 'Dana Novak',
+    kind: 'hosted',
+    state: 'sleeping',
+    state_label: 'sleeping',
+    url: 'https://ceo-scorecard.apps.example.com/',
+    reachable: true,
+    my_role: 'viewer',
+    can_edit: false,
+    managed: false,
+    data_identity: 'owner',
+    data_package_ids: [],
+    usage_tracking: false,
+    repo_mode: 'internal',
+    created_at: '2026-10-10T10:00:00',
+    updated_at: '2026-10-12T10:00:00',
+    last_deploy_at: '2026-10-17T18:38:00',
+    visibility: 'workspace',
+    ...over,
+  } as DataAppRow
+}
+
+const page = (id: string, updated: string, title = id): ArtifactRowData => ({
+  id,
+  title,
+  updated_at: updated,
+  created_at: updated,
+})
+
+describe('appToRow', () => {
+  it('turns an app into a list row that knows it is an app', () => {
+    const row = appToRow(app())
+    expect(kindOf(row)).toBe('App')
+    expect(row.id).toBe('app:ceo-scorecard')
+    expect(row.owner_name).toBe('Dana Novak')
+    expect(row.updated_at).toBe('2026-10-17T18:38:00')
+    expect(row.access_label).toBe('everyone')
+    expect(row.capabilities).toEqual({
+      share: false,
+      edit: false,
+      public_links: false,
+      ask_agnes: false,
+    })
+  })
+
+  it('lets the people who manage an app share it from the list', () => {
+    expect(appToRow(app({ can_edit: true, my_role: 'owner' })).capabilities?.share).toBe(true)
+    expect(appToRow(app({ can_edit: true, my_role: 'admin' })).capabilities?.share).toBe(true)
+  })
+
+  it('shows a Markdown description as plain text', () => {
+    const row = appToRow(
+      app({ effective_description: '## Weekly **revenue** by [region](https://example.com)' }),
+    )
+    expect(row.head_summary).toBe('Weekly revenue by region')
+  })
+
+  it('links a published app to itself and an unpublished one nowhere', () => {
+    expect(appToRow(app()).url).toBe('https://ceo-scorecard.apps.example.com/')
+    const draft = appToRow(app({ state: 'created', reachable: false }))
+    expect(draft.url).toBeNull()
+    expect(draft.head_summary).toBe('Not published yet')
+  })
+
+  it('offers Open only when the server says the app answers', () => {
+    expect(appToRow(app({ state: 'running', reachable: false })).url).toBeNull()
+    expect(appToRow(app({ state: 'stopped', reachable: true })).url).toBe(
+      'https://ceo-scorecard.apps.example.com/',
+    )
+    expect(appToRow(app({ kind: 'linked', state: 'linked', url: '' })).url).toBeNull()
+  })
+
+  it('credits a linked app to the person who added it', () => {
+    const row = appToRow(app({ kind: 'linked', state: 'linked' }))
+    expect(row.owner_name).toBe('Dana Novak')
+    expect(row.owner_email).toBe('dana@example.com')
+  })
+})
+
+describe('appStatus', () => {
+  it('says only what blocks use', () => {
+    expect(appStatus(app({ state: 'error' }))).toEqual({ label: 'Failed', tone: 'failed' })
+    expect(appStatus(app({ state: 'stopped' }))).toEqual({ label: 'Stopped', tone: 'stopped' })
+    expect(appStatus(app({ state: 'sleeping' }))).toBeNull()
+    expect(appStatus(app({ state: 'created' }))).toBeNull()
+    expect(isUnpublished(app({ state: 'created' }))).toBe(true)
+  })
+})
+
+describe('visibleAsAdmin', () => {
+  it('marks an app an admin sees only because they are an admin', () => {
+    expect(visibleAsAdmin(app({ my_role: 'admin', visibility: 'private' }))).toBe(true)
+    expect(visibleAsAdmin(app({ my_role: 'admin', visibility: 'shared', sent_to_me: true }))).toBe(
+      false,
+    )
+    expect(visibleAsAdmin(app({ my_role: 'admin', visibility: 'workspace' }))).toBe(false)
+    expect(visibleAsAdmin(app({ my_role: 'owner', visibility: 'private' }))).toBe(false)
+    expect(visibleAsAdmin({ ...app({ my_role: 'admin' }), visible_as_admin: false })).toBe(false)
+  })
+})
+
+describe('appInPlace', () => {
+  it('puts an app in My work for its owner and collaborators, and in Sent to me only when shared to you', () => {
+    expect(appInPlace('mine', app(), 'dana')).toBe(true)
+    expect(appInPlace('mine', app({ my_role: 'collaborator' }), 'olga')).toBe(true)
+    expect(appInPlace('mine', app(), 'olga')).toBe(false)
+    expect(appInPlace('shared', app({ sent_to_me: true }), 'olga')).toBe(true)
+    expect(appInPlace('shared', app(), 'olga')).toBe(false)
+    expect(appInPlace('watching', app(), 'dana')).toBe(false)
+    expect(appInPlace('trash', app(), 'dana')).toBe(false)
+  })
+})
+
+describe('mergeRows', () => {
+  it('keeps one newest-first stream of pages and apps', () => {
+    const merged = mergeRows(
+      [page('a', '2026-10-19T08:00:00+00:00'), page('b', '2026-10-10T08:00:00+00:00')],
+      [appToRow(app())],
+      'updated',
+    )
+    expect(merged.map((row) => row.id)).toEqual(['a', 'app:ceo-scorecard', 'b'])
+  })
+
+  it('lifts title matches of either kind above body matches when searching', () => {
+    const pages = [
+      page('nps', '2026-10-06', 'NPS verbatims'),
+      page('wh', '2026-10-05', 'Warehouse cost'),
+    ]
+    const apps = [appToRow(app({ slug: 'cloud', name: 'Cloud cost explorer' }))]
+    expect(mergeRows(pages, apps, 'relevance', 'Cost').map((row) => row.id)).toEqual([
+      'wh',
+      'app:cloud',
+      'nps',
+    ])
+    expect(mergeRows(pages, apps, 'relevance').map((row) => row.id)).toEqual([
+      'nps',
+      'wh',
+      'app:cloud',
+    ])
+  })
+
+  it('leaves the server order alone when there are no apps', () => {
+    const pages = [page('b', '2026-10-10T08:00:00'), page('a', '2026-10-19T08:00:00')]
+    expect(mergeRows(pages, [], 'updated').map((row) => row.id)).toEqual(['b', 'a'])
+  })
+})

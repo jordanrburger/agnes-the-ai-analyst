@@ -1,6 +1,7 @@
 import { Button, FormGroup, TextInput } from '@keboola/design'
 import { Layers } from '@keboola/design/icons'
 import { useState, type ReactNode } from 'react'
+import { AppliedFilters } from './AppliedFilters'
 import { ConfirmAction } from './ConfirmAction'
 import { MAX_VIEW_DESCRIPTION, MAX_VIEW_NAME, type ViewDraft } from './savedViews'
 
@@ -77,20 +78,12 @@ export function ViewBar({
   if (!editing && !hasChips && !showActions) return null
   if (!editing) {
     return (
-      <div className="index-viewbar">
-        <div
-          className={
-            narrow
-              ? 'fbar-viewbar index-viewbar__row index-viewbar__row--narrow'
-              : 'fbar-viewbar index-viewbar__row'
-          }
-        >
-          <div className="index-viewbar__main">
-            {hasChips ? chips : <span className="index-viewbar__hint">{note ?? emptyHint}</span>}
-          </div>
-          {actions && showActions && <ViewBarButtons actions={actions} />}
-        </div>
-      </div>
+      <AppliedFilters
+        chips={chips}
+        hasChips={hasChips}
+        note={note ?? emptyHint}
+        end={actions && showActions ? <ViewBarButtons actions={actions} /> : null}
+      />
     )
   }
   return (

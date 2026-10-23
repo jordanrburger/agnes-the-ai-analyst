@@ -18,6 +18,11 @@ describe('ListRow', () => {
     expect(screen.getByRole('option')).toHaveAttribute('aria-selected', 'true')
   })
 
+  it('marks the large size on the row for resource lists', () => {
+    const { container } = render(<ListRow size="large" title="Finance ledger" sub="Finance" />)
+    expect(container.querySelector('.list-row')).toHaveAttribute('data-size', 'large')
+  })
+
   it('reports expanded', () => {
     render(<ListRow title="Fold" expanded />)
     expect(screen.getByRole('button')).toHaveAttribute('aria-expanded', 'true')

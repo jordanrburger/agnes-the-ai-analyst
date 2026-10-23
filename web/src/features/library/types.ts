@@ -58,6 +58,8 @@ export interface Entry {
 
 export type ViewId = 'all' | 'data' | 'files' | 'memory' | 'skills' | 'apps' | 'connections'
 
+export type Surface = 'library' | 'plugins'
+
 export const IN_STACK = 'in_stack'
 export const AVAILABLE = 'available'
 

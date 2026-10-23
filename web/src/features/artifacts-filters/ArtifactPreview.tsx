@@ -1,4 +1,4 @@
-import { FileText } from '@keboola/design/icons'
+import { ArtifactCover } from '../../patterns'
 import { useEffect, useRef, useState } from 'react'
 import { T } from './styles'
 import type { ArtifactRowData } from './types'
@@ -6,6 +6,7 @@ import type { FiltersApi } from './api'
 
 const FRAME_WIDTH = 1280
 const FRAME_HEIGHT = 800
+export const PREVIEW_RATIO = '16 / 10'
 const MAX_LOADING = 3
 const MAX_LIVE = 16
 const EMBED_GATE = 'agnes-artifact-embed-gate'
@@ -86,12 +87,8 @@ function CoverImage({ url, title }: { url: string; title: string | null | undefi
   return (
     <div
       data-preview="cover"
-      className="tw:relative tw:overflow-hidden tw:rounded-md"
-      style={{
-        aspectRatio: '1200 / 630',
-        border: `1px solid ${T.border}`,
-        background: T.surfaceDim,
-      }}
+      className="tw:relative tw:overflow-hidden"
+      style={{ aspectRatio: PREVIEW_RATIO, background: T.surfaceDim }}
     >
       <img
         src={url}
@@ -102,7 +99,14 @@ function CoverImage({ url, title }: { url: string; title: string | null | undefi
         height={630}
         loading="lazy"
         decoding="async"
-        style={{ display: 'block', width: '100%', height: '100%', objectFit: 'cover' }}
+        className="artifact-cover-image"
+        style={{
+          display: 'block',
+          width: '100%',
+          height: '100%',
+          objectFit: 'contain',
+          objectPosition: 'center',
+        }}
       />
     </div>
   )
@@ -237,12 +241,8 @@ function LivePreview({ row, api }: { row: ArtifactRowData; api: FiltersApi }) {
       aria-hidden
       inert
       data-preview={state}
-      className="tw:relative tw:overflow-hidden tw:rounded-md"
-      style={{
-        aspectRatio: `${FRAME_WIDTH} / ${FRAME_HEIGHT}`,
-        border: `1px solid ${T.border}`,
-        background: T.surfaceDim,
-      }}
+      className="tw:relative tw:overflow-hidden"
+      style={{ aspectRatio: PREVIEW_RATIO, background: T.surfaceDim }}
     >
       {src && state !== 'unavailable' && (
         <iframe
@@ -274,11 +274,8 @@ function LivePreview({ row, api }: { row: ArtifactRowData; api: FiltersApi }) {
         />
       )}
       {!shown && (
-        <span
-          className="tw:absolute tw:inset-0 tw:flex tw:items-center tw:justify-center"
-          style={{ color: T.textMuted }}
-        >
-          <FileText size={28} strokeWidth={1.5} />
+        <span className="tw:absolute tw:inset-0">
+          <ArtifactCover title={row.title || 'Untitled artifact'} kind="page" seed={row.id} />
         </span>
       )}
     </div>

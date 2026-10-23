@@ -1,16 +1,20 @@
 import { Button, Card, Modal, Tooltip } from '@keboola/design'
-import { Copy, Info } from '@keboola/design/icons'
+import { ArrowRight, Check, Copy, Info } from '@keboola/design/icons'
 import { useQuery } from '@tanstack/react-query'
-import { useState, type CSSProperties, type ReactNode } from 'react'
-import { ChoiceList } from '../../patterns'
+import { useState, type CSSProperties } from 'react'
+import { ChoiceList, KindGlyph, KindTile } from '../../patterns'
 import { T } from './styles'
 import type { FiltersApi } from './api'
 import { NewArtifactButton } from './Menus'
+import { MakeScene, useTyped, type SceneKey } from './MakeScenes'
 
-export type ExampleKey = 'research' | 'meeting' | 'product' | 'team' | 'live' | 'watch'
+export type ExampleKey = SceneKey
+
+export type ExampleKind = 'page' | 'app'
 
 export interface ArtifactExample {
   key: ExampleKey
+  kind: ExampleKind
   title: string
   story: string
   prompt: string
@@ -26,6 +30,7 @@ export interface ArtifactsGuide {
 
 export interface ArtifactExamplesProps {
   narrow?: boolean
+  apps?: boolean
   guide?: ArtifactsGuide | null
   note?: string
   origin?: string | null
@@ -35,130 +40,77 @@ export const ARTIFACTS_GUIDE_KEYWORD = 'artifacts-guide'
 export const LIBRARY_PATH = '/library'
 
 const DOCS = '/marketplace/curated/agnes-builtin/artifact-publisher/skill/'
+const APP_DOCS = '/marketplace/curated/agnes-builtin/data-app-builder/skill/agnes-data-apps-extras'
+
+export const MADE_HERE = 'Ask Agnes for a page to read or an app to use.'
+const PAGES_ONLY =
+  'One stable link, every version kept, shared with exactly the people who should read it.'
 
 export const ARTIFACT_EXAMPLES: readonly ArtifactExample[] = [
   {
-    key: 'research',
-    title: 'Research your agent presents to you',
-    story:
-      'Your assistant turns a deep research into a readable, versioned report, with a summary and keywords you can search later.',
+    key: 'report',
+    kind: 'page',
+    title: 'Report',
+    story: 'Research, written up to share',
     prompt:
-      'Using the Agnes artifact-publisher skill, publish my research on <topic> as an artifact: a readable report with a one-to-two sentence summary and a few keywords. Share it with <group> and send me the link.',
+      'Turn my research on <topic> into a report page with a short summary, and share it with <group>.',
     docs: DOCS + 'artifact-publisher',
-    docsLabel: 'Publishing artifacts (skill)',
+    docsLabel: 'Publishing pages',
     showsGuide: false,
   },
   {
-    key: 'meeting',
-    title: 'Meeting prep that becomes the deck',
-    story:
-      'Notes and numbers you present from, shared with the attendees before the meeting. The same link on the screen and in their inbox.',
-    prompt:
-      'Using the Agnes artifact-publisher skill, turn my notes for <meeting> into an artifact I can present from: the key numbers up front and one idea per section. Share it with <attendees group> and give me the link.',
+    key: 'deck',
+    kind: 'page',
+    title: 'Deck',
+    story: 'Notes you present from',
+    prompt: 'Make a deck from my notes for <meeting>: key numbers first, one idea per slide.',
     docs: DOCS + 'artifact-publisher',
-    docsLabel: 'Publishing and sharing (skill)',
+    docsLabel: 'Presenting a page',
     showsGuide: false,
   },
   {
-    key: 'product',
-    title: 'Product research across its lifecycle',
-    story:
-      'One living document collecting customer feedback. Every round is a new version, every version is kept, and the diff shows what changed.',
+    key: 'living',
+    kind: 'page',
+    title: 'Living page',
+    story: 'Grows version by version',
     prompt:
-      "Using the Agnes artifact-publisher skill, start a living product-research artifact for <product or feature> and publish today's customer feedback as version 1 with a summary. Each time I bring new feedback, publish a new version and tell me what changed since the last one.",
-    docs: DOCS + 'artifact-publisher',
-    docsLabel: 'Versions and review (skill)',
-    showsGuide: false,
-  },
-  {
-    key: 'team',
-    title: 'A shared space for a team and its agents',
-    story:
-      "Colleagues' assistants read it and leave comments. You and your assistant fold them into the next version and mark each one addressed.",
-    prompt:
-      'Using the Agnes artifact-collaboration skill, go through the open comments on my artifact <link>, draft the next version that incorporates them and show me the changes. Once I approve, publish it and mark each comment addressed in that version.',
+      'Start a living page for feedback on <feature>. Publish each new round as a version and tell me what changed.',
     docs: DOCS + 'artifact-collaboration',
-    docsLabel: 'Collaboration and comments (skill)',
+    docsLabel: 'Versions and comments',
     showsGuide: false,
   },
   {
-    key: 'live',
-    title: 'A live app on Agnes data',
-    story:
-      'A dashboard that refreshes from the catalog: the same numbers for a whole team, or each reader their own.',
+    key: 'dashboard',
+    kind: 'page',
+    title: 'Live dashboard',
+    story: 'Numbers that keep updating',
     prompt:
-      'Using the Agnes artifact-live-data skill, build an artifact dashboard of <metric> by <dimension> from the Agnes catalog. Use shared mode so the whole team sees the same numbers (or viewer mode so each reader sees only their own) and share it with <group>.',
+      'Build a dashboard page of <metric> by <dimension> that refreshes from our data, and share it with <group>.',
     docs: DOCS + 'artifact-live-data',
-    docsLabel: 'Live data (skill)',
+    docsLabel: 'Live data',
     showsGuide: true,
   },
   {
-    key: 'watch',
-    title: 'Watch a policy and let an agent react',
-    story:
-      'Subscribe your agent to changes, for example to the travel policy, and get told what changed for you.',
-    prompt:
-      'Using the Agnes artifact-publisher skill, watch the artifact <link to the travel policy> for new versions. Whenever it changes, read the diff against the version I last saw and tell me in two or three sentences what changed for me.',
-    docs: DOCS + 'artifact-collaboration',
-    docsLabel: 'Watching and collaboration (skill)',
-    showsGuide: true,
+    key: 'tool',
+    kind: 'app',
+    title: 'Team tool',
+    story: 'Filters and drill-downs',
+    prompt: 'Build an app where <team> can filter <data> by <field> and open any row for detail.',
+    docs: APP_DOCS,
+    docsLabel: 'Building apps',
+    showsGuide: false,
+  },
+  {
+    key: 'form',
+    kind: 'app',
+    title: 'Form',
+    story: 'Answers saved to a table',
+    prompt: 'Build a form that collects <answers> from <group> and saves each one to a table.',
+    docs: APP_DOCS,
+    docsLabel: 'Building apps',
+    showsGuide: false,
   },
 ]
-
-const TINT: Record<ExampleKey, { ink: string; soft: string }> = {
-  research: { ink: 'var(--ds-kind-library)', soft: 'var(--ds-kind-library-soft)' },
-  meeting: { ink: 'var(--ds-kind-memory)', soft: 'var(--ds-kind-memory-soft)' },
-  product: { ink: 'var(--ds-kind-recipe)', soft: 'var(--ds-kind-recipe-soft)' },
-  team: { ink: 'var(--ds-kind-agent)', soft: 'var(--ds-kind-agent-soft)' },
-  live: { ink: 'var(--ds-kind-app)', soft: 'var(--ds-kind-app-soft)' },
-  watch: { ink: 'var(--ds-assistant-ink)', soft: 'var(--ds-assistant-soft)' },
-}
-
-const GLYPH: Record<ExampleKey, ReactNode> = {
-  research: (
-    <>
-      <path d="M7 3h7l4 4v14H7z" />
-      <path d="M14 3v4h4" />
-      <circle cx="11.5" cy="13" r="2.6" />
-      <path d="m13.4 14.9 2.1 2.1" />
-    </>
-  ),
-  meeting: (
-    <>
-      <rect x="3" y="4" width="18" height="12" rx="1.5" />
-      <path d="M12 16v4M8 20h8" />
-      <path d="M7 12l3-3 2.5 2L17 8" />
-    </>
-  ),
-  product: (
-    <>
-      <path d="M5 7h10v12H5z" />
-      <path d="M8 4h11v12" />
-      <path d="M8 11h4M8 14h4" />
-    </>
-  ),
-  team: (
-    <>
-      <circle cx="8" cy="9" r="3" />
-      <path d="M3 19c.6-3 2.6-4.5 5-4.5s4.4 1.5 5 4.5" />
-      <rect x="14" y="5" width="7" height="6" rx="1.5" />
-      <path d="M16.5 11v2l2-2" />
-    </>
-  ),
-  live: (
-    <>
-      <rect x="3" y="4" width="18" height="16" rx="2" />
-      <path d="M7 16v-4M11 16V9M15 16v-6M19 16v-2" />
-      <circle cx="18" cy="7" r="1" fill="currentColor" />
-    </>
-  ),
-  watch: (
-    <>
-      <path d="M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15z" />
-      <path d="M10 20.5a2 2 0 0 0 4 0" />
-    </>
-  ),
-}
 
 export function useArtifactsGuide(api: FiltersApi, enabled = true): ArtifactsGuide | null {
   const { data } = useQuery({
@@ -201,34 +153,16 @@ function copyWithSelection(text: string): Promise<void> {
   })
 }
 
-function ExampleIcon({ example, size }: { example: ExampleKey; size: 32 | 40 }) {
-  const style: CSSProperties = {
-    display: 'inline-grid',
-    placeItems: 'center',
-    flexShrink: 0,
-    width: size,
-    height: size,
-    borderRadius: size === 40 ? 11 : 9,
-    color: TINT[example].ink,
-    background: TINT[example].soft,
-  }
-  const glyph = size === 40 ? 22 : 18
+function ExampleIcon({ example, size }: { example: ArtifactExample; size: 32 | 40 }) {
   return (
-    <span aria-hidden data-example-icon={example} style={style}>
-      <svg
-        viewBox="0 0 24 24"
-        width={glyph}
-        height={glyph}
-        fill="none"
-        stroke="currentColor"
-        strokeWidth={1.7}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      >
-        {GLYPH[example]}
-      </svg>
+    <span data-example-icon={example.key} className="tw:inline-flex">
+      <KindTile kind={example.kind} size={size} />
     </span>
   )
+}
+
+export function examplesFor(apps: boolean): readonly ArtifactExample[] {
+  return apps ? ARTIFACT_EXAMPLES : ARTIFACT_EXAMPLES.filter((example) => example.kind === 'page')
 }
 
 function TryButton({
@@ -261,7 +195,7 @@ function FullCard({
   return (
     <li className="tw:flex tw:min-w-0">
       <Card bordered padding="medium" className="tw:flex tw:w-full tw:flex-col tw:gap-2">
-        <ExampleIcon example={example.key} size={40} />
+        <ExampleIcon example={example} size={40} />
         <h3 className="tw:mt-1 tw:text-base tw:font-semibold" style={{ color: T.text, margin: 0 }}>
           {example.title}
         </h3>
@@ -349,7 +283,15 @@ function displayOrigin(origin: string) {
   return origin.replace(/^https:\/\//, '')
 }
 
-function Hero({ narrow, origin }: { narrow: boolean; origin?: string | null }) {
+function Hero({
+  narrow,
+  origin,
+  apps,
+}: {
+  narrow: boolean
+  origin?: string | null
+  apps: boolean
+}) {
   return (
     <Card
       bordered
@@ -362,21 +304,24 @@ function Hero({ narrow, origin }: { narrow: boolean; origin?: string | null }) {
           className="tw:mb-2 tw:text-xs tw:font-bold tw:uppercase"
           style={{ color: T.primary, letterSpacing: '0.06em', marginTop: 0 }}
         >
-          What artifacts are for
+          What you make here
         </p>
         <h2
           id="artifact-examples-title"
           className={narrow ? 'tw:text-xl tw:font-bold' : 'tw:text-2xl tw:font-bold'}
           style={{ color: T.text, margin: '0 0 10px', maxWidth: '30ch', lineHeight: 1.25 }}
         >
-          Turn what you and your assistant make into a document people can open, trust and build on.
+          {apps
+            ? 'Turn what you and your assistant make into a page people read or an app they use.'
+            : 'Turn what you and your assistant make into a page people can open, trust and build on.'}
         </h2>
         <p
           className="tw:text-sm"
           style={{ color: T.textSecondary, margin: '0 0 18px', maxWidth: '60ch', lineHeight: 1.55 }}
         >
-          One stable link, every version kept, shared with exactly the people who should read it,
-          and readable by their assistants too.
+          {apps
+            ? MADE_HERE
+            : 'One stable link, every version kept, shared with exactly the people who should read it, and readable by their assistants too.'}
         </p>
         <div className="tw:mb-3 tw:flex tw:flex-wrap tw:gap-2">
           <NewArtifactButton />
@@ -503,7 +448,13 @@ function TryDialog({
   )
 }
 
-export function ArtifactExamples({ narrow = false, guide, note, origin }: ArtifactExamplesProps) {
+export function ArtifactExamples({
+  narrow = false,
+  apps = false,
+  guide,
+  note,
+  origin,
+}: ArtifactExamplesProps) {
   const [trying, setTrying] = useState<ArtifactExample | null>(null)
   return (
     <section
@@ -516,9 +467,9 @@ export function ArtifactExamples({ narrow = false, guide, note, origin }: Artifa
           {note}
         </p>
       )}
-      <Hero narrow={narrow} origin={origin} />
+      <Hero narrow={narrow} origin={origin} apps={apps} />
       <ul className="tw:grid tw:gap-3" style={gridStyle(narrow, 260)}>
-        {ARTIFACT_EXAMPLES.map((example) => (
+        {examplesFor(apps).map((example) => (
           <FullCard key={example.key} example={example} onTry={setTrying} />
         ))}
       </ul>
@@ -527,39 +478,57 @@ export function ArtifactExamples({ narrow = false, guide, note, origin }: Artifa
   )
 }
 
-function PromptText({ prompt }: { prompt: string }) {
+function TypedPrompt({ prompt }: { prompt: string }) {
+  const plain = prompt.replace(/[<>]/g, '')
+  const typed = useTyped(plain)
+  const parts: { text: string; slot: boolean }[] = []
+  let left = typed
+  for (const part of prompt.split(/(<[^>]+>)/)) {
+    if (left <= 0 || part === '') continue
+    const slot = /^<[^>]+>$/.test(part)
+    const text = slot ? part.slice(1, -1) : part
+    parts.push({ text: text.slice(0, left), slot })
+    left -= text.length
+  }
   return (
     <>
-      {prompt.split(/(<[^>]+>)/).map((part, i) =>
-        /^<[^>]+>$/.test(part) ? (
-          <mark
-            key={i}
-            className="tw:rounded tw:px-1"
-            style={{ background: T.primaryLight, color: T.primary }}
-          >
-            {part.slice(1, -1)}
-          </mark>
-        ) : (
-          part
-        ),
-      )}
+      <span className="tw:sr-only">{plain}</span>
+      <span aria-hidden>
+        {parts.map((part, index) =>
+          part.slot ? (
+            <span key={index} className="make-ask__slot">
+              {part.text}
+            </span>
+          ) : (
+            <span key={index}>{part.text}</span>
+          ),
+        )}
+        {typed < plain.length && <span className="make-ask__caret" />}
+      </span>
     </>
   )
 }
 
+export function chatHref(prompt: string): string {
+  return `/chat?q=${encodeURIComponent(prompt)}`
+}
+
 export function ArtifactExamplesButton({
   narrow = false,
+  apps = false,
   guide,
-  origin,
 }: {
   narrow?: boolean
+  apps?: boolean
   guide?: ArtifactsGuide | null
   origin?: string | null
 }) {
+  const examples = examplesFor(apps)
+  const title = apps ? 'What can you make here?' : 'What can artifacts do?'
   const [open, setOpen] = useState(false)
-  const [pickedKey, setPickedKey] = useState<ExampleKey>(ARTIFACT_EXAMPLES[0]!.key)
+  const [pickedKey, setPickedKey] = useState<ExampleKey>(examples[0]!.key)
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle')
-  const picked = ARTIFACT_EXAMPLES.find((e) => e.key === pickedKey) ?? ARTIFACT_EXAMPLES[0]!
+  const picked = examples.find((e) => e.key === pickedKey) ?? examples[0]!
   const pick = (key: ExampleKey) => {
     setPickedKey(key)
     setCopyState('idle')
@@ -571,84 +540,77 @@ export function ArtifactExamplesButton({
     )
   }
   const walkthrough = picked.showsGuide ? guide : null
-  const panel = (
+  const stage = (
     <section
-      aria-labelledby="artifact-example-prompt-label"
-      className={
-        narrow
-          ? 'tw:flex tw:min-w-0 tw:flex-col tw:gap-3 tw:px-3 tw:pb-2'
-          : 'tw:flex tw:min-w-0 tw:flex-col tw:gap-4 tw:rounded-xl tw:p-6'
-      }
-      style={narrow ? undefined : { background: T.surfaceDim }}
+      aria-label={`Example: ${picked.title}`}
+      className={`make-stage make-stage--${picked.kind}`}
     >
-      <div className="tw:flex tw:flex-col tw:gap-1">
-        <h3
-          id="artifact-example-prompt-label"
-          className="tw:text-xs tw:font-semibold tw:uppercase"
-          style={{ color: T.textMuted, letterSpacing: '0.06em', margin: 0 }}
-        >
-          Prompt for your assistant
-        </h3>
-        <p className="tw:text-sm" style={{ color: T.textSecondary, margin: 0 }}>
-          Paste it into your assistant and fill in the highlighted parts.
-        </p>
+      <span className="make-stage__tag">
+        <KindGlyph kind={picked.kind} size={14} />
+        {picked.kind === 'page' ? 'A page people read' : 'An app people use'}
+      </span>
+      <div className="make-stage__view">
+        <MakeScene key={picked.key} scene={picked.key} />
       </div>
-      <p
-        aria-label={`Prompt: ${picked.title}`}
-        tabIndex={0}
-        className="tw:rounded-lg tw:p-4"
-        style={{
-          margin: 0,
-          fontSize: 15,
-          lineHeight: 1.65,
-          color: T.text,
-          background: narrow ? T.surfaceDim : T.surface,
-        }}
-      >
-        <PromptText prompt={picked.prompt} />
-      </p>
-      <div className="tw:mt-auto tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-3">
-        <p className="tw:text-sm" style={{ color: T.textMuted, margin: 0 }}>
-          <a href={picked.docs} target="_blank" rel="noopener" style={{ color: T.link }}>
-            Guide: {picked.docsLabel}
-          </a>
-          {walkthrough && (
-            <>
-              {' '}
-              <span aria-hidden>·</span>{' '}
-              <a
-                href={`/artifacts/${encodeURIComponent(walkthrough.id)}`}
-                style={{ color: T.link }}
-              >
+      <div className="make-ask">
+        <p className="make-ask__prompt" aria-label={`Prompt: ${picked.title}`} tabIndex={0}>
+          <TypedPrompt key={picked.key} prompt={picked.prompt} />
+        </p>
+        <div className="make-ask__row">
+          <span className="make-ask__hint">
+            {walkthrough ? (
+              <a href={`/artifacts/${encodeURIComponent(walkthrough.id)}`}>
                 Walkthrough: {walkthrough.title}
               </a>
-            </>
-          )}
-        </p>
-        <Button type="button" variant="primary" size="small" onClick={copy}>
-          <Copy aria-hidden size={16} />
-          {copyState === 'copied'
-            ? 'Copied'
-            : copyState === 'failed'
-              ? 'Select and copy the text'
-              : 'Copy prompt'}
-        </Button>
+            ) : copyState === 'failed' ? (
+              'Select the prompt to copy it'
+            ) : (
+              'Fill in the highlighted parts in chat'
+            )}
+          </span>
+          <span className="make-ask__acts">
+            <Tooltip tooltip={copyState === 'copied' ? 'Copied' : 'Copy prompt'} triggerAsChild>
+              <Button
+                type="button"
+                variant="invisible"
+                size="icon-sm"
+                aria-label="Copy prompt"
+                onClick={copy}
+              >
+                {copyState === 'copied' ? (
+                  <Check aria-hidden size={16} />
+                ) : (
+                  <Copy aria-hidden size={16} />
+                )}
+              </Button>
+            </Tooltip>
+            <Button
+              type="button"
+              variant="primary"
+              size="small"
+              onClick={() => window.location.assign(chatHref(picked.prompt))}
+            >
+              Ask Agnes
+              <ArrowRight aria-hidden size={14} />
+            </Button>
+          </span>
+        </div>
+        <span className="tw:sr-only" aria-live="polite">
+          {copyState === 'copied' ? 'Prompt copied' : ''}
+        </span>
       </div>
-      <span className="tw:sr-only" aria-live="polite">
-        {copyState === 'copied' ? 'Prompt copied' : ''}
-      </span>
     </section>
   )
   return (
     <>
-      <Tooltip tooltip="What can artifacts do?" triggerAsChild>
+      <Tooltip tooltip={title} triggerAsChild>
         <Button
           type="button"
           variant="invisible"
           size="icon-xs"
-          aria-label="What can artifacts do?"
+          aria-label={title}
           onClick={() => {
-            pick(ARTIFACT_EXAMPLES[0]!.key)
+            pick(examples[0]!.key)
             setOpen(true)
           }}
         >
@@ -657,51 +619,33 @@ export function ArtifactExamplesButton({
       </Tooltip>
       <Modal open={open} onOpenChange={setOpen}>
         <Modal.Content size="large" data-artifact-examples="modal">
-          <Modal.Header description="One stable link, every version kept, shared with exactly the people who should read it, and readable by their assistants too.">
-            What can artifacts do?
-          </Modal.Header>
+          <Modal.Header description={apps ? MADE_HERE : PAGES_ONLY}>{title}</Modal.Header>
           <Modal.Body>
-            <div
-              className="tw:grid tw:gap-6"
-              style={{
-                gridTemplateColumns: narrow ? 'minmax(0, 1fr)' : 'minmax(0, 300px) minmax(0, 1fr)',
-              }}
-            >
-              <ChoiceList<ExampleKey>
-                label="Situations"
-                value={picked.key}
-                onChange={pick}
-                items={ARTIFACT_EXAMPLES.map((example) => ({
-                  value: example.key,
-                  title: example.title,
-                  description: example.story,
-                  leading: <ExampleIcon example={example.key} size={32} />,
-                  detail: narrow ? panel : undefined,
-                }))}
-              />
-              {!narrow && panel}
-            </div>
-            <p className="tw:mt-6 tw:text-xs" style={{ color: T.textMuted, marginBottom: 0 }}>
-              The Artifacts skills and the Artifacts assistant are in everyone&apos;s{' '}
-              <a href={LIBRARY_PATH} style={{ color: T.link }}>
-                Library
-              </a>
-              .
-              {origin && (
-                <>
-                  {' '}
-                  Other agents can read the same know-how at{' '}
-                  <a
-                    href={`${origin}/skill`}
-                    rel="noopener"
-                    style={{ color: T.link, overflowWrap: 'anywhere' }}
-                  >
-                    {displayOrigin(origin)}/skill
+            <div className="make-guide">
+              <div className="make-guide__side">
+                <ChoiceList<ExampleKey>
+                  label={title}
+                  value={picked.key}
+                  onChange={pick}
+                  describe="always"
+                  followHover={!narrow}
+                  items={examples.map((example) => ({
+                    value: example.key,
+                    title: example.title,
+                    description: example.story,
+                    leading: <ExampleIcon example={example} size={32} />,
+                    group: apps ? (example.kind === 'page' ? 'Pages' : 'Apps') : undefined,
+                    detail: narrow ? stage : undefined,
+                  }))}
+                />
+                <p className="make-guide__how">
+                  <a href={picked.docs} target="_blank" rel="noopener">
+                    How it works: {picked.docsLabel} ↗
                   </a>
-                  .
-                </>
-              )}
-            </p>
+                </p>
+              </div>
+              {!narrow && stage}
+            </div>
           </Modal.Body>
         </Modal.Content>
       </Modal>

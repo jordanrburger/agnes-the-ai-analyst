@@ -11,6 +11,7 @@ import { ShareDialog } from '../share-dialog/ShareDialog'
 import { dataAppDetailApi } from './api'
 import { CollaboratorsEditor } from './collaborators'
 import { DETAIL_QUERY_KEY, LOGS_QUERY_KEY, SHARING_QUERY_KEYS } from './keys'
+import { canOpenApp } from '../artifacts-filters/appRows'
 import type { DataAppDetail } from './types'
 
 export interface DataAppHeaderActions {
@@ -82,11 +83,13 @@ export function useDataAppHeaderActions(
 
   if (!app) return undefined
 
-  const secondaryAction = app.reachable ? (
-    <IconButton asChild variant="secondary" label="Open the app in a new tab">
-      <Link href={app.url}>Open ↗</Link>
-    </IconButton>
-  ) : undefined
+  const openButton = (variant: 'primary' | 'secondary') =>
+    canOpenApp(app) ? (
+      <IconButton asChild variant={variant} label="Open the app in a new tab">
+        <Link href={app.url}>Open ↗</Link>
+      </IconButton>
+    ) : undefined
+  const secondaryAction = openButton('secondary')
   const copyLinkItem: OverflowMenuItem = {
     label: 'Copy link',
     onSelect: () => {
@@ -96,7 +99,8 @@ export function useDataAppHeaderActions(
     },
   }
 
-  if (!canManage) return { secondaryAction, menu: [copyLinkItem], dialog: null }
+  if (!canManage)
+    return { primaryAction: openButton('primary'), menu: [copyLinkItem], dialog: null }
 
   const canOwn = app.my_role === undefined || app.my_role === 'owner' || app.my_role === 'admin'
   const shareItem: OverflowMenuItem = { label: 'Share…', onSelect: () => setSharing(true) }

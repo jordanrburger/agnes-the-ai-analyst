@@ -198,7 +198,7 @@ function NewArtifactForm({
   return (
     <>
       <Modal.Header description="Upload an HTML or Markdown file, or paste Markdown directly.">
-        New artifact
+        New page
       </Modal.Header>
       <Modal.Body>
         <div className="tw:flex tw:flex-col tw:gap-4">

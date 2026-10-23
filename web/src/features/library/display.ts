@@ -18,7 +18,7 @@ const ACRONYMS = new Set([
 
 export function humanize(slug: string): string {
   return slug
-    .split('-')
+    .split(/[-_]/)
     .map((word, i) =>
       ACRONYMS.has(word)
         ? word.toUpperCase()

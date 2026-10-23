@@ -117,10 +117,13 @@
   function eventList(events) {
     return (events || []).map(function (e) { return EVENT_LABELS[e] || e; }).join(", ");
   }
+  function ago(iso) {
+    return window.AgnesTime && window.AgnesTime.formatRelative ? window.AgnesTime.formatRelative(iso) : new Date(iso).toLocaleString();
+  }
   function statusLine(row) {
     if (!row.last_status) return { text: "Nothing delivered yet", failed: false };
     var when = row.last_delivery_at || row.last_event_at;
-    var text = "Last: " + row.last_status + (when ? " · " + new Date(when).toLocaleString() : "");
+    var text = "Last: " + row.last_status + (when ? " · " + ago(when) : "");
     if (row.last_error) text += " — " + row.last_error;
     return { text: text, failed: row.last_status === "failed" };
   }
@@ -793,7 +796,7 @@
       var run = c.last_run;
       if (!run) return null;
       var when = run.finished_at || run.started_at;
-      line.textContent = "Last run: " + (RUN_LABELS[run.status] || run.status) + (when ? " · " + new Date(when).toLocaleString() : "");
+      line.textContent = "Last run: " + (RUN_LABELS[run.status] || run.status) + (when ? " · " + ago(when) : "");
       if (run.status === "failed" || run.status === "expired" || run.status === "cancelled") {
         line.className += " is-failed";
         if (run.error_message) line.textContent += " — " + run.error_message;
