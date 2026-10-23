@@ -19,9 +19,9 @@
 
 /* ── 1. Hero (borderless — whitespace, not chrome) ───────────────── */
 .aic-hero { display: grid; grid-template-columns: 1.05fr 0.95fr; gap: 32px; align-items: center; padding: 8px 0 4px; }
-.aic-eyebrow { font-size: 11px; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; color: var(--ds-primary); margin: 0 0 10px; }
-.aic-hero h1 { font-size: 28px; line-height: 1.12; letter-spacing: -0.02em; font-weight: 800; color: var(--ds-text-primary); margin: 0 0 12px; }
-.aic-hero-desc { font-size: 15px; line-height: 1.55; color: var(--ds-text-secondary); margin: 0 0 18px; max-width: 42ch; }
+.aic-eyebrow { font-size: var(--fs-11, 11px); font-weight: var(--fw-700, 700); letter-spacing: var(--ls-label, .09em); text-transform: var(--tt-label, uppercase); color: var(--ds-primary); margin: 0 0 10px; }
+.aic-hero h1 { font-size: var(--fs-28, 28px); line-height: 1.12; letter-spacing: -0.02em; font-weight: var(--fw-800, 800); color: var(--ds-text-primary); margin: 0 0 12px; }
+.aic-hero-desc { font-size: var(--fs-15, 15px); line-height: 1.55; color: var(--ds-text-secondary); margin: 0 0 18px; max-width: 42ch; }
 /* The three reassurances are a single wrapped footnote row rather than the
    stacked column they started as — three full lines in the most valuable
    space on the page, answering a question ("is this safe?") the reader has
@@ -29,13 +29,13 @@
 .aic-benefits { display: flex; flex-wrap: wrap; gap: 7px 18px; }
 .aic-benefit { display: flex; align-items: center; gap: 7px; }
 .aic-benefit .ui-ico { color: var(--ds-primary); flex-shrink: 0; }
-.aic-benefit span { font-size: 12.5px; line-height: 1.4; color: var(--ds-text-secondary); }
+.aic-benefit span { font-size: var(--fs-12-5, 12.5px); line-height: 1.4; color: var(--ds-text-secondary); }
 
 /* Hero illustration — Agnes is the hub; knowledge + tools connect to it */
 .aic-art { display: flex; align-items: center; justify-content: center; min-height: 200px; }
 .aic-art-knowledge { display: flex; flex-direction: column; align-items: center; gap: 8px; }
 .aic-art-node { width: 46px; height: 46px; border-radius: 12px; background: var(--ds-surface); border: 1px solid var(--ds-border); display: flex; align-items: center; justify-content: center; color: var(--ds-text-secondary); }
-.aic-art-node-label { font-size: 10.5px; color: var(--ds-text-muted); max-width: 76px; text-align: center; line-height: 1.3; }
+.aic-art-node-label { font-size: var(--fs-10-5, 10.5px); color: var(--ds-text-muted); max-width: 76px; text-align: center; line-height: 1.3; }
 .aic-art-wire { width: 30px; height: 1px; border-top: 1px dashed var(--ds-border); flex-shrink: 0; }
 .aic-hub { position: relative; width: 156px; height: 156px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
 .aic-hub::before, .aic-hub::after { content: ""; position: absolute; border-radius: 50%; border: 1px solid var(--ds-border); }
@@ -46,13 +46,13 @@
 .aic-art-tools { display: flex; flex-direction: column; gap: 10px; }
 .aic-art-tool { width: 40px; height: 40px; border-radius: 11px; background: var(--ds-surface); border: 1px solid var(--ds-border); display: flex; align-items: center; justify-content: center; }
 .aic-art-tool img { width: 21px; height: 21px; }
-.aic-art-tool--more { color: var(--ds-text-muted); font-size: 20px; font-weight: 300; }
+.aic-art-tool--more { color: var(--ds-text-muted); font-size: var(--fs-20, 20px); font-weight: var(--fw-300, 300); }
 
 /* ── Section head (plain — no state-bearing circle) ──────────────── */
 .aic-sec-head { margin-bottom: 18px; }
-.aic-sec-title { font-size: 17px; font-weight: 700; letter-spacing: -0.01em; color: var(--ds-text-primary); margin: 0; }
-.aic-sec-num { color: var(--ds-text-muted); font-weight: 700; margin-right: 6px; }
-.aic-sec-desc { font-size: 13px; color: var(--ds-text-secondary); margin: 4px 0 0; line-height: 1.5; }
+.aic-sec-title { font-size: var(--fs-17, 17px); font-weight: var(--fw-700, 700); letter-spacing: -0.01em; color: var(--ds-text-primary); margin: 0; }
+.aic-sec-num { color: var(--ds-text-muted); font-weight: var(--fw-700, 700); margin-right: 6px; }
+.aic-sec-desc { font-size: var(--fs-13, 13px); color: var(--ds-text-secondary); margin: 4px 0 0; line-height: 1.5; }
 
 /* Card primitive — hairline border, no shadow, soft radius */
 .aic-card { background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-card); padding: 24px; }
@@ -65,16 +65,16 @@
 
 /* ── Connector URL ───────────────────────────────────────────────── */
 .aic-url-box { display: flex; align-items: center; gap: 16px; background: var(--ds-surface-sunken, var(--ds-surface-dim)); border: 1px solid var(--ds-border); border-radius: 12px; padding: 15px 16px; }
-.aic-url { flex: 1; font-family: var(--ds-font-mono, monospace); font-size: 15px; color: var(--ds-text-primary); word-break: break-all; }
-.aic-url-note { display: flex; align-items: center; gap: 8px; margin-top: 14px; font-size: 12.5px; color: var(--ds-text-muted); }
+.aic-url { flex: 1; font-family: var(--ds-font-mono, monospace); font-size: var(--fs-15, 15px); color: var(--ds-text-primary); word-break: break-all; }
+.aic-url-note { display: flex; align-items: center; gap: 8px; margin-top: 14px; font-size: var(--fs-12-5, 12.5px); color: var(--ds-text-muted); }
 .aic-url-note .ui-ico { flex-shrink: 0; }
 
 /* ── Configure — tabs + single vertical flow ─────────────────────── */
 /* Segmented tab control — one container, not separate buttons */
 .aic-tabs { display: flex; gap: 4px; padding: 4px; border: 1px solid var(--ds-border); border-radius: 12px; background: var(--ds-surface-dim); margin-bottom: 24px; overflow-x: auto; }
-.aic-tab { display: flex; align-items: center; gap: 7px; padding: 8px 13px; border: 0; border-radius: 9px; background: transparent; cursor: pointer; font-size: 13.5px; font-weight: 500; color: var(--ds-text-secondary); white-space: nowrap; transition: background var(--ds-motion-fast, .12s) var(--ds-ease-standard, ease), color var(--ds-motion-fast, .12s) var(--ds-ease-standard, ease); }
+.aic-tab { display: flex; align-items: center; gap: 7px; padding: 8px 13px; border: 0; border-radius: 9px; background: transparent; cursor: pointer; font-size: var(--fs-13-5, 13.5px); font-weight: var(--fw-500, 500); color: var(--ds-text-secondary); white-space: nowrap; transition: background var(--ds-motion-fast, .12s) var(--ds-ease-standard, ease), color var(--ds-motion-fast, .12s) var(--ds-ease-standard, ease); }
 .aic-tab:hover { color: var(--ds-text-primary); }
-.aic-tab.is-active { background: var(--ds-surface); color: var(--ds-primary); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,.05); }
+.aic-tab.is-active { background: var(--ds-surface); color: var(--ds-primary); font-weight: var(--fw-600, 600); box-shadow: 0 1px 2px rgba(0,0,0,.05); }
 .aic-tab:focus-visible { outline: 2px solid var(--ds-primary); outline-offset: 1px; }
 .aic-tab img { width: 17px; height: 17px; }
 .aic-panel { display: none; }
@@ -91,8 +91,8 @@
 .aic-mode-tabs { display: flex; border-bottom: 1px solid var(--ds-border); background: var(--ds-surface-dim); }
 .aic-mode-tab { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 13px 16px; border: 0; background: transparent; cursor: pointer; color: var(--ds-text-secondary); transition: background var(--ds-motion-fast, .12s) var(--ds-ease-standard, ease), color var(--ds-motion-fast, .12s) var(--ds-ease-standard, ease); }
 .aic-mode-tab + .aic-mode-tab { border-left: 1px solid var(--ds-border); }
-.aic-mode-tab-label { font-size: 14.5px; font-weight: 600; }
-.aic-mode-tab-sub { font-size: 12px; font-weight: 500; color: var(--ds-text-muted); }
+.aic-mode-tab-label { font-size: var(--fs-14-5, 14.5px); font-weight: var(--fw-600, 600); }
+.aic-mode-tab-sub { font-size: var(--fs-12, 12px); font-weight: var(--fw-500, 500); color: var(--ds-text-muted); }
 .aic-mode-tab:hover { color: var(--ds-text-primary); background: var(--ds-surface); }
 .aic-mode-tab.is-active, .aic-mode-tab.is-active:hover { background: var(--ds-primary); color: #fff; }
 .aic-mode-tab.is-active .aic-mode-tab-label { color: #fff; }
@@ -115,12 +115,12 @@
    they open it. Collapsed: title + what it costs, on one line. Open: the
    prose comes back above the walkthrough. */
 .aic-tut > summary { list-style: none; cursor: pointer; display: grid; grid-template-columns: 1fr auto 20px; gap: 13px; align-items: center; }
-.aic-tut > summary .aic-sec-title { font-size: 15px; }
-.aic-tut > summary .aic-sec-desc { margin-top: 5px; font-size: 13px; }
+.aic-tut > summary .aic-sec-title { font-size: var(--fs-15, 15px); }
+.aic-tut > summary .aic-sec-desc { margin-top: 5px; font-size: var(--fs-13, 13px); }
 .aic-tut:not([open]) > summary .aic-sec-desc { display: none; }
 .aic-tut:not([open]) { padding: 15px 20px; }
 .aic-tut[open] { padding: 20px; }
-.aic-tut-meta { font-size: 12px; color: var(--ds-text-muted); white-space: nowrap; }
+.aic-tut-meta { font-size: var(--fs-12, 12px); color: var(--ds-text-muted); white-space: nowrap; }
 /* Anything that exists for one platform only rides the tab's switch, so
    the promise in the OS bar holds for EVERY command on the page — not
    just the ones that happen to have both shapes. */
@@ -131,9 +131,9 @@
 .aic-tut-body { margin-top: 20px; }
 /* OS toggle — one segmented control; choice applies to every step via [data-os] */
 .aic-tut-os { display: inline-flex; gap: 4px; padding: 4px; border: 1px solid var(--ds-border); border-radius: 10px; background: var(--ds-surface-dim); margin-bottom: 16px; }
-.aic-tut-os-btn { border: 0; border-radius: 7px; background: transparent; cursor: pointer; padding: 6px 12px; font-size: 12.5px; font-weight: 500; color: var(--ds-text-secondary); }
+.aic-tut-os-btn { border: 0; border-radius: 7px; background: transparent; cursor: pointer; padding: 6px 12px; font-size: var(--fs-12-5, 12.5px); font-weight: var(--fw-500, 500); color: var(--ds-text-secondary); }
 .aic-tut-os-btn:hover { color: var(--ds-text-primary); }
-.aic-tut-os-btn.is-active { background: var(--ds-surface); color: var(--ds-primary); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,.05); }
+.aic-tut-os-btn.is-active { background: var(--ds-surface); color: var(--ds-primary); font-weight: var(--fw-600, 600); box-shadow: 0 1px 2px rgba(0,0,0,.05); }
 .aic-tut-os-btn:focus-visible { outline: 2px solid var(--ds-primary); outline-offset: 1px; }
 /* Step 1's masked credential command. `user-select: none` is the first
    line of defence (the JS copy/cut suppression is the fallback): the
@@ -168,17 +168,17 @@
 #cli > .aic-card + .aic-card { margin-top: 0; }
 #cli > .aic-card:not(.aic-tut) + .aic-card:not(.aic-tut) { padding-top: 24px; border-top: 1px solid var(--ds-border); }
 #cli > .aic-tut + .aic-card { margin-top: 6px; }
-.hiw-osbar-label { font-size: 12.5px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--ds-text-muted); }
+.hiw-osbar-label { font-size: var(--fs-12-5, 12.5px); font-weight: var(--fw-600, 600); letter-spacing: var(--ls-label, .04em); text-transform: var(--tt-label, uppercase); color: var(--ds-text-muted); }
 .hiw-os-tabs { margin-bottom: 0; }
 /* CSS-driven OS switch: hide the command block that doesn't match the toggle */
 .aic-tut[data-os="unix"] .aic-term[data-os="windows"],
 .aic-tut[data-os="windows"] .aic-term[data-os="unix"] { display: none; }
 /* Step tabs */
 .aic-step-tabs { display: flex; gap: 4px; padding: 4px; border: 1px solid var(--ds-border); border-radius: 11px; background: var(--ds-surface-dim); margin-bottom: 20px; overflow-x: auto; }
-.aic-step-tab { display: flex; align-items: center; gap: 8px; padding: 8px 13px; border: 0; border-radius: 8px; background: transparent; cursor: pointer; font-size: 13px; font-weight: 500; color: var(--ds-text-secondary); white-space: nowrap; }
+.aic-step-tab { display: flex; align-items: center; gap: 8px; padding: 8px 13px; border: 0; border-radius: 8px; background: transparent; cursor: pointer; font-size: var(--fs-13, 13px); font-weight: var(--fw-500, 500); color: var(--ds-text-secondary); white-space: nowrap; }
 .aic-step-tab:hover { color: var(--ds-text-primary); }
-.aic-step-tab-num { display: flex; align-items: center; justify-content: center; width: 19px; height: 19px; border-radius: 50%; background: var(--ds-surface); border: 1px solid var(--ds-border); font-size: 11px; font-weight: 700; color: var(--ds-text-muted); }
-.aic-step-tab.is-active { background: var(--ds-surface); color: var(--ds-primary); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,.05); }
+.aic-step-tab-num { display: flex; align-items: center; justify-content: center; width: 19px; height: 19px; border-radius: 50%; background: var(--ds-surface); border: 1px solid var(--ds-border); font-size: var(--fs-11, 11px); font-weight: var(--fw-700, 700); color: var(--ds-text-muted); }
+.aic-step-tab.is-active { background: var(--ds-surface); color: var(--ds-primary); font-weight: var(--fw-600, 600); box-shadow: 0 1px 2px rgba(0,0,0,.05); }
 .aic-step-tab.is-active .aic-step-tab-num { background: var(--ds-primary); border-color: var(--ds-primary); color: #fff; }
 .aic-step-tab:focus-visible { outline: 2px solid var(--ds-primary); outline-offset: 1px; }
 .aic-step-panel { display: none; }
@@ -190,78 +190,78 @@
 .aic-sub + .aic-sub { margin-top: 24px; padding-top: 24px; border-top: 1px solid var(--ds-border); }
 .aic-sub-icon { width: 34px; height: 34px; border-radius: 50%; background: var(--ds-surface-dim); border: 1px solid var(--ds-border); display: flex; align-items: center; justify-content: center; color: var(--ds-text-secondary); }
 .aic-sub-icon .ui-ico { width: 17px; height: 17px; }
-.aic-sub-title { font-size: 15px; font-weight: 700; color: var(--ds-text-primary); margin: 5px 0 0; }
-.aic-sub-req { font-size: 12.5px; color: var(--ds-text-muted); margin: 4px 0 0; }
-.aic-sub-desc { font-size: 13.5px; color: var(--ds-text-secondary); margin: 5px 0 0; line-height: 1.55; }
-.aic-substep { font-size: 13px; font-weight: 700; color: var(--ds-text-primary); margin: 16px 0 6px; }
+.aic-sub-title { font-size: var(--fs-15, 15px); font-weight: var(--fw-700, 700); color: var(--ds-text-primary); margin: 5px 0 0; }
+.aic-sub-req { font-size: var(--fs-12-5, 12.5px); color: var(--ds-text-muted); margin: 4px 0 0; }
+.aic-sub-desc { font-size: var(--fs-13-5, 13.5px); color: var(--ds-text-secondary); margin: 5px 0 0; line-height: 1.55; }
+.aic-substep { font-size: var(--fs-13, 13px); font-weight: var(--fw-700, 700); color: var(--ds-text-primary); margin: 16px 0 6px; }
 
 /* Terminal — the primary action, strongest emphasis (dark surface) */
 .aic-term { border-radius: 12px; overflow: hidden; border: 1px solid var(--ds-hero-line, rgba(0,0,0,.12)); margin: 14px 0 0; }
 .aic-term-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 12px; background: var(--ds-hero-bg, #14181f); border-bottom: 1px solid rgba(255,255,255,.08); }
-.aic-term-file { font-family: var(--ds-font-mono, monospace); font-size: 12px; color: var(--ds-hero-ink, #cfd6df); opacity: .65; }
-.aic-term-copy { appearance: none; cursor: pointer; font-size: 12px; font-weight: 600; color: var(--ds-hero-ink, #e6e9ee); background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.14); border-radius: 7px; padding: 3px 10px; display: inline-flex; align-items: center; gap: 6px; }
+.aic-term-file { font-family: var(--ds-font-mono, monospace); font-size: var(--fs-12, 12px); color: var(--ds-hero-ink, #cfd6df); opacity: .65; }
+.aic-term-copy { appearance: none; cursor: pointer; font-size: var(--fs-12, 12px); font-weight: var(--fw-600, 600); color: var(--ds-hero-ink, #e6e9ee); background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.14); border-radius: 7px; padding: 3px 10px; display: inline-flex; align-items: center; gap: 6px; }
 .aic-term-copy:hover { background: rgba(255,255,255,.16); }
-.aic-term-body { margin: 0; padding: 16px; background: var(--ds-hero-bg, #14181f); color: var(--ds-hero-ink, #e6e9ee); font-family: var(--ds-font-mono, monospace); font-size: 14px; line-height: 1.6; white-space: pre; overflow-x: auto; }
+.aic-term-body { margin: 0; padding: 16px; background: var(--ds-hero-bg, #14181f); color: var(--ds-hero-ink, #e6e9ee); font-family: var(--ds-font-mono, monospace); font-size: var(--fs-14, 14px); line-height: 1.6; white-space: pre; overflow-x: auto; }
 .aic-term-url { color: #7ee787; }
 
 /* Light JSON code block */
 .aic-codeblock { border-radius: 12px; overflow: hidden; border: 1px solid var(--ds-border); margin: 14px 0 0; }
 .aic-codeblock-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; background: var(--ds-surface); border-bottom: 1px solid var(--ds-border); }
-.aic-codeblock-file { font-family: var(--ds-font-mono, monospace); font-size: 12px; color: var(--ds-text-muted); }
-.aic-codeblock pre { margin: 0; padding: 14px 16px; background: var(--ds-surface-dim); color: var(--ds-text-primary); font-family: var(--ds-font-mono, monospace); font-size: 13px; line-height: 1.55; white-space: pre; overflow-x: auto; }
+.aic-codeblock-file { font-family: var(--ds-font-mono, monospace); font-size: var(--fs-12, 12px); color: var(--ds-text-muted); }
+.aic-codeblock pre { margin: 0; padding: 14px 16px; background: var(--ds-surface-dim); color: var(--ds-text-primary); font-family: var(--ds-font-mono, monospace); font-size: var(--fs-13, 13px); line-height: 1.55; white-space: pre; overflow-x: auto; }
 
 /* Callouts — informational, never success/completion */
-.aic-callout { display: flex; align-items: flex-start; gap: 10px; margin-top: 12px; padding: 10px 12px; border: 1px solid var(--ds-border); border-radius: 10px; background: var(--ds-surface-dim); font-size: 12.5px; color: var(--ds-text-secondary); line-height: 1.5; }
+.aic-callout { display: flex; align-items: flex-start; gap: 10px; margin-top: 12px; padding: 10px 12px; border: 1px solid var(--ds-border); border-radius: 10px; background: var(--ds-surface-dim); font-size: var(--fs-12-5, 12.5px); color: var(--ds-text-secondary); line-height: 1.5; }
 .aic-callout .ui-ico { color: var(--ds-text-muted); flex-shrink: 0; margin-top: 1px; }
 .aic-callout .aic-admin-row { margin-top: 10px; }
 
 /* Auth as a visual numbered checklist (local order, not page progress) */
 .aic-checklist { list-style: none; margin: 10px 0 0; padding: 0; counter-reset: aic-ck; display: flex; flex-direction: column; gap: 9px; }
-.aic-checklist li { counter-increment: aic-ck; display: flex; align-items: flex-start; gap: 11px; font-size: 13.5px; color: var(--ds-text-primary); line-height: 1.45; }
-.aic-checklist li::before { content: counter(aic-ck); flex-shrink: 0; width: 22px; height: 22px; border-radius: 50%; background: var(--ds-surface); border: 1px solid var(--ds-border); color: var(--ds-text-muted); font-size: 11.5px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
+.aic-checklist li { counter-increment: aic-ck; display: flex; align-items: flex-start; gap: 11px; font-size: var(--fs-13-5, 13.5px); color: var(--ds-text-primary); line-height: 1.45; }
+.aic-checklist li::before { content: counter(aic-ck); flex-shrink: 0; width: 22px; height: 22px; border-radius: 50%; background: var(--ds-surface); border: 1px solid var(--ds-border); color: var(--ds-text-muted); font-size: var(--fs-11-5, 11.5px); font-weight: var(--fw-700, 700); display: flex; align-items: center; justify-content: center; }
 
-.aic-code { font-family: var(--ds-font-mono, monospace); font-size: 12.5px; background: var(--ds-surface-dim); border: 1px solid var(--ds-border); border-radius: 6px; padding: 1px 6px; overflow-wrap: anywhere; }
-.aic-prompt { margin-top: 10px; font-family: var(--ds-font-mono, monospace); font-size: 13px; color: var(--ds-text-primary); background: var(--ds-surface-dim); border: 1px solid var(--ds-border); border-radius: 8px; padding: 10px 12px; }
+.aic-code { font-family: var(--ds-font-mono, monospace); font-size: var(--fs-12-5, 12.5px); background: var(--ds-surface-dim); border: 1px solid var(--ds-border); border-radius: 6px; padding: 1px 6px; overflow-wrap: anywhere; }
+.aic-prompt { margin-top: 10px; font-family: var(--ds-font-mono, monospace); font-size: var(--fs-13, 13px); color: var(--ds-text-primary); background: var(--ds-surface-dim); border: 1px solid var(--ds-border); border-radius: 8px; padding: 10px 12px; }
 
 /* ── CLI quick-install — one-click token → clipboard ─────────────── */
-.aic-oneclick { display: inline-flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 14px; font-weight: 600; color: #fff; background: var(--ds-primary); border: 0; border-radius: 9px; padding: 11px 20px; cursor: pointer; transition: background var(--ds-motion-fast, .15s) var(--ds-ease-standard, ease), transform var(--ds-motion-fast, .15s) var(--ds-ease-standard, ease); }
+.aic-oneclick { display: inline-flex; align-items: center; gap: 8px; margin-top: 6px; font-size: var(--fs-14, 14px); font-weight: var(--fw-600, 600); color: #fff; background: var(--ds-primary); border: 0; border-radius: 9px; padding: 11px 20px; cursor: pointer; transition: background var(--ds-motion-fast, .15s) var(--ds-ease-standard, ease), transform var(--ds-motion-fast, .15s) var(--ds-ease-standard, ease); }
 .aic-oneclick .ui-ico { color: currentColor; }
 .aic-oneclick:hover { background: var(--ds-primary-dark, var(--ds-primary)); transform: translateY(-1px); }
 .aic-oneclick[disabled] { opacity: .7; cursor: wait; transform: none; }
 .aic-oneclick.copied { background: var(--ds-primary-dark, var(--ds-primary)); }
 .aic-oneclick:focus-visible { outline: 2px solid var(--ds-primary); outline-offset: 2px; }
-.aic-oneclick-note { font-size: 12.5px; color: var(--ds-text-muted); margin: 8px 0 0; }
-.hiw-macos-steps { margin: 14px 0; padding-left: 20px; display: grid; gap: 6px; font-size: 14px; color: var(--ds-text-primary); }
+.aic-oneclick-note { font-size: var(--fs-12-5, 12.5px); color: var(--ds-text-muted); margin: 8px 0 0; }
+.hiw-macos-steps { margin: 14px 0; padding-left: 20px; display: grid; gap: 6px; font-size: var(--fs-14, 14px); color: var(--ds-text-primary); }
 a.aic-oneclick { text-decoration: none; }
 .hiw-macos-sha { word-break: break-all; }
 .hiw-macos-downloads { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 /* Neutral pointer to the token fallback (/mcp-connect) — deliberately muted,
    not a callout: warning colours would over-signal an ordinary alternative
    path. */
-.aic-token-fallback { font-size: 12.5px; color: var(--ds-text-muted); margin: 18px 0 0; }
-.aic-oneclick-error { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--ds-accent-warn-line, var(--ds-border)); border-left-width: 3px; border-radius: 8px; background: var(--ds-accent-warn-bg, var(--ds-surface-dim)); color: var(--ds-accent-warn-ink, var(--ds-text-primary)); font-size: 13px; }
+.aic-token-fallback { font-size: var(--fs-12-5, 12.5px); color: var(--ds-text-muted); margin: 18px 0 0; }
+.aic-oneclick-error { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--ds-accent-warn-line, var(--ds-border)); border-left-width: 3px; border-radius: 8px; background: var(--ds-accent-warn-bg, var(--ds-surface-dim)); color: var(--ds-accent-warn-ink, var(--ds-text-primary)); font-size: var(--fs-13, 13px); }
 
 /* Collapsible preview / manual aside — shared summary affordance */
 .aic-preview { margin-top: 14px; }
-.aic-preview > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: var(--ds-text-secondary); user-select: none; }
+.aic-preview > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 8px; font-size: var(--fs-13, 13px); font-weight: var(--fw-600, 600); color: var(--ds-text-secondary); user-select: none; }
 .aic-preview > summary::-webkit-details-marker { display: none; }
 .aic-preview > summary:hover { color: var(--ds-text-primary); }
 .aic-preview > summary:focus-visible { outline: 2px solid var(--ds-primary); outline-offset: 2px; border-radius: 6px; }
-.aic-preview-sub { font-size: 12.5px; color: var(--ds-text-muted); margin: 10px 0; line-height: 1.5; }
+.aic-preview-sub { font-size: var(--fs-12-5, 12.5px); color: var(--ds-text-muted); margin: 10px 0; line-height: 1.5; }
 
 /* Read-only setup-script preview — markup emitted by _claude_setup_instructions.jinja */
-.setup-preview-pre { margin: 10px 0 0; padding: 14px 16px; border-radius: 10px; max-height: 360px; overflow: auto; background: var(--ds-hero-bg, #14181f); color: var(--ds-hero-ink, #e6e9ee); font-family: var(--ds-font-mono, monospace); font-size: 12.5px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; }
+.setup-preview-pre { margin: 10px 0 0; padding: 14px 16px; border-radius: 10px; max-height: 360px; overflow: auto; background: var(--ds-hero-bg, #14181f); color: var(--ds-hero-ink, #e6e9ee); font-family: var(--ds-font-mono, monospace); font-size: var(--fs-12-5, 12.5px); line-height: 1.55; white-space: pre-wrap; word-break: break-word; }
 .setup-preview-code { font-family: inherit; font-size: inherit; }
 .setup-preview-pre .placeholder-token { background: rgba(249, 226, 175, .14); color: #f9e2af; padding: 0 4px; border-radius: 3px; font-style: italic; }
 
 /* Clipboard-blocked fallback modal — built in JS */
 .setup-fallback-overlay { position: fixed; inset: 0; z-index: 1000; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.45); }
 .setup-fallback-modal { display: flex; flex-direction: column; gap: 12px; width: calc(100% - 32px); max-width: 720px; max-height: calc(100vh - 64px); padding: 20px; border-radius: 14px; background: var(--ds-surface); box-shadow: 0 20px 48px rgba(0,0,0,.3); }
-.setup-fallback-modal h4 { margin: 0; font-size: 15px; color: var(--ds-text-primary); }
-.setup-fallback-modal p { margin: 0; font-size: 13px; color: var(--ds-text-secondary); }
-.setup-fallback-modal textarea { flex: 1; min-height: 260px; padding: 10px; border: 1px solid var(--ds-border); border-radius: 8px; background: var(--ds-surface-dim); color: var(--ds-text-primary); font-family: var(--ds-font-mono, monospace); font-size: 12px; resize: vertical; }
+.setup-fallback-modal h4 { margin: 0; font-size: var(--fs-15, 15px); color: var(--ds-text-primary); }
+.setup-fallback-modal p { margin: 0; font-size: var(--fs-13, 13px); color: var(--ds-text-secondary); }
+.setup-fallback-modal textarea { flex: 1; min-height: 260px; padding: 10px; border: 1px solid var(--ds-border); border-radius: 8px; background: var(--ds-surface-dim); color: var(--ds-text-primary); font-family: var(--ds-font-mono, monospace); font-size: var(--fs-12, 12px); resize: vertical; }
 .setup-fallback-actions { display: flex; justify-content: flex-end; gap: 8px; }
-.setup-fallback-actions button { padding: 8px 16px; border: 1px solid var(--ds-border); border-radius: 8px; background: var(--ds-surface); color: var(--ds-text-primary); font-size: 13px; font-weight: 500; cursor: pointer; }
+.setup-fallback-actions button { padding: 8px 16px; border: 1px solid var(--ds-border); border-radius: 8px; background: var(--ds-surface); color: var(--ds-text-primary); font-size: var(--fs-13, 13px); font-weight: var(--fw-500, 500); cursor: pointer; }
 .setup-fallback-actions button.primary { background: var(--ds-primary); border-color: var(--ds-primary); color: #fff; }
 
 /* Shared collapsible chevron (rotates on open) */
@@ -281,11 +281,11 @@ details[open] > summary .aic-chev { transform: rotate(180deg); }
 .aic-issue:hover { border-color: var(--ds-text-muted); }
 .aic-issue-icon { width: 34px; height: 34px; border-radius: 9px; background: var(--ds-surface-dim); border: 1px solid var(--ds-border); display: flex; align-items: center; justify-content: center; color: var(--ds-text-secondary); }
 .aic-issue-icon .ui-ico { width: 17px; height: 17px; }
-.aic-issue-title { display: block; font-size: 13.5px; font-weight: 700; color: var(--ds-text-primary); line-height: 1.35; }
-.aic-issue-preview { display: block; font-size: 12.5px; color: var(--ds-text-muted); margin-top: 5px; line-height: 1.5; }
+.aic-issue-title { display: block; font-size: var(--fs-13-5, 13.5px); font-weight: var(--fw-700, 700); color: var(--ds-text-primary); line-height: 1.35; }
+.aic-issue-preview { display: block; font-size: var(--fs-12-5, 12.5px); color: var(--ds-text-muted); margin-top: 5px; line-height: 1.5; }
 .aic-issue[open] .aic-issue-preview { display: none; }
 .aic-issue .aic-chev { margin-top: 2px; }
-.aic-issue-body { padding: 0 16px 16px 62px; font-size: 12.5px; color: var(--ds-text-secondary); line-height: 1.65; }
+.aic-issue-body { padding: 0 16px 16px 62px; font-size: var(--fs-12-5, 12.5px); color: var(--ds-text-secondary); line-height: 1.65; }
 .aic-issue-body p { margin: 0; }
 
 /* ── Advanced & reference — one collapsed card, compact rows ─────── */
@@ -295,10 +295,10 @@ details[open] > summary .aic-chev { transform: rotate(180deg); }
 .aic-adv-icon { width: 36px; height: 36px; border-radius: 10px; background: var(--ds-surface-dim); border: 1px solid var(--ds-border); display: flex; align-items: center; justify-content: center; color: var(--ds-text-secondary); }
 .aic-adv-body { margin-top: 18px; border-top: 1px solid var(--ds-border); }
 .aic-adv-row { border-bottom: 1px solid var(--ds-border); }
-.aic-adv-row > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 10px; padding: 14px 2px; font-size: 14px; font-weight: 600; color: var(--ds-text-primary); }
+.aic-adv-row > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 10px; padding: 14px 2px; font-size: var(--fs-14, 14px); font-weight: var(--fw-600, 600); color: var(--ds-text-primary); }
 .aic-adv-row > summary::-webkit-details-marker { display: none; }
 .aic-adv-row > summary:focus-visible { outline: 2px solid var(--ds-primary); outline-offset: 2px; border-radius: 6px; }
-.aic-adv-count { font-size: 11px; font-weight: 700; color: var(--ds-text-muted); background: var(--ds-surface-dim); border: 1px solid var(--ds-border); border-radius: 999px; padding: 1px 8px; }
+.aic-adv-count { font-size: var(--fs-11, 11px); font-weight: var(--fw-700, 700); color: var(--ds-text-muted); background: var(--ds-surface-dim); border: 1px solid var(--ds-border); border-radius: 999px; padding: 1px 8px; }
 .aic-adv-row > summary .aic-adv-count { margin-left: auto; }
 .aic-adv-row:last-child { border-bottom: 0; }
 .aic-adv-row-body { padding: 2px 2px 18px; }
@@ -309,27 +309,27 @@ details[open] > summary .aic-chev { transform: rotate(180deg); }
 .cowork-tools-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 14px; }
 .cowork-tool-card { background: var(--ds-surface-dim); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-card); padding: 14px 16px; }
 .cowork-tool-card.is-passthrough { border-color: var(--ds-accent-info-line); background: var(--ds-accent-info-bg); }
-.cowork-tool-card .tool-name { font-family: var(--ds-font-mono, monospace); font-size: var(--text-sm); font-weight: 600; color: var(--ds-primary); margin-bottom: 4px; }
+.cowork-tool-card .tool-name { font-family: var(--ds-font-mono, monospace); font-size: var(--text-sm); font-weight: var(--fw-600, 600); color: var(--ds-primary); margin-bottom: 4px; }
 .cowork-tool-card.is-passthrough .tool-name { color: var(--ds-accent-info-ink); }
 .cowork-tool-card .tool-desc { font-size: var(--text-xs); color: var(--ds-text-secondary); line-height: var(--leading-normal); margin: 0; }
-.cowork-tool-card .tool-source { margin-top: 8px; font-size: 11px; color: var(--ds-text-muted); }
+.cowork-tool-card .tool-source { margin-top: 8px; font-size: var(--fs-11, 11px); color: var(--ds-text-muted); }
 .cowork-skills-list { display: flex; flex-direction: column; gap: 8px; }
 .cowork-skill-card { background: var(--ds-surface-dim); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-card); padding: 14px 16px; display: flex; gap: 16px; align-items: flex-start; }
 .cowork-skill-inv { flex-shrink: 0; font-family: var(--ds-font-mono, monospace); font-size: 11.5px; font-weight: 600; color: var(--ds-accent-success-ink); background: var(--ds-accent-success-bg); border-radius: var(--radius-md, 8px); padding: 2px 7px; white-space: nowrap; margin-top: 2px; }
 .cowork-skill-inv.no-inv { color: var(--ds-accent-warn-ink); background: var(--ds-accent-warn-bg); }
 .cowork-skill-body .skill-name { font-size: var(--text-sm); font-weight: 600; color: var(--ds-text-primary); margin: 0 0 2px; }
 .cowork-skill-body .skill-desc { font-size: var(--text-xs); color: var(--ds-text-secondary); margin: 0; line-height: var(--leading-normal); }
-.cowork-skill-body .skill-plugin { margin-top: 4px; font-size: 11px; color: var(--ds-text-muted); }
+.cowork-skill-body .skill-plugin { margin-top: 4px; font-size: var(--fs-11, 11px); color: var(--ds-text-muted); }
 .cowork-empty { text-align: center; padding: 40px 16px; color: var(--ds-text-secondary); font-size: var(--text-sm); border: 1px dashed var(--ds-border); border-radius: var(--radius-lg, 12px); }
-.cowork-empty .big { font-size: var(--text-base); font-weight: 500; color: var(--ds-text-primary); margin-bottom: 4px; }
+.cowork-empty .big { font-size: var(--text-base); font-weight: var(--fw-500, 500); color: var(--ds-text-primary); margin-bottom: 4px; }
 .cowork-plugin-list { display: flex; flex-direction: column; gap: 8px; }
 .cowork-plugin-empty { font-size: var(--text-sm); color: var(--ds-text-muted); margin: 4px 0; }
 .cowork-plugin-empty a { color: var(--ds-primary); }
 a.cowork-plugin-row { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border: 1px solid var(--ds-border); border-radius: var(--radius-lg, 12px); background: var(--ds-surface-dim); text-decoration: none; color: var(--ds-text-primary); font-size: var(--text-sm); transition: border-color 0.12s ease, background 0.12s ease; }
 a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--ds-surface); }
-.cowork-plugin-name { font-weight: 600; }
+.cowork-plugin-name { font-weight: var(--fw-600, 600); }
 .cowork-plugin-ver { color: var(--ds-text-muted); font-family: var(--ds-font-mono, monospace); font-size: var(--text-xs); }
-.cowork-plugin-dl { margin-left: auto; color: var(--ds-primary); font-weight: 600; white-space: nowrap; }
+.cowork-plugin-dl { margin-left: auto; color: var(--ds-primary); font-weight: var(--fw-600, 600); white-space: nowrap; }
 
 /* ═══════════════════════════════════════════════════════════════════
    Consolidated-page chrome (.hiw-*) — the orientation sections that
@@ -386,7 +386,7 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
    the same level paint in DOM order, so the hub and its two rings painted
    THROUGH the open panel: ring strokes crossing the labels, over an opaque
    backdrop. The panel is a flyout and must own the top layer. */
-.hiw-toc { display: block; position: sticky; top: calc(var(--app-header-height, 0px) + 24px); font-size: 13px; height: 0; z-index: 20; }
+.hiw-toc { display: block; position: sticky; top: calc(var(--app-header-height, 0px) + 24px); font-size: var(--fs-13, 13px); height: 0; z-index: 20; }
 .hiw-toc-inner { position: absolute; top: 0; right: 0; display: flex; flex-direction: column; align-items: stretch; padding: 8px 9px; border: 1px solid transparent; border-radius: 10px; transition: background var(--ds-motion-med, .24s) var(--ds-ease-standard, ease), border-color var(--ds-motion-med, .24s) var(--ds-ease-standard, ease), box-shadow var(--ds-motion-med, .24s) var(--ds-ease-standard, ease); }
 /* Open state — a floating layer over the gutter. Backdropped because on a
    narrow window the labels reach across the content column's right margin,
@@ -400,7 +400,7 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
    invisible panel lying over the content column's right edge, intercepting
    clicks on anything beneath it. Collapsed, the panel must measure exactly
    the tick plus its padding. */
-.hiw-toc-h { margin: 0; width: 0; font-size: 10.5px; font-weight: 800; letter-spacing: .09em; text-transform: uppercase; color: var(--ds-text-muted); white-space: nowrap; overflow: hidden; max-height: 0; opacity: 0; transition: max-height var(--ds-motion-med, .24s) var(--ds-ease-standard, ease), opacity var(--ds-motion-fast, .16s) var(--ds-ease-standard, ease), margin var(--ds-motion-med, .24s) var(--ds-ease-standard, ease); }
+.hiw-toc-h { margin: 0; width: 0; font-size: var(--fs-10-5, 10.5px); font-weight: var(--fw-800, 800); letter-spacing: var(--ls-label, .09em); text-transform: var(--tt-label, uppercase); color: var(--ds-text-muted); white-space: nowrap; overflow: hidden; max-height: 0; opacity: 0; transition: max-height var(--ds-motion-med, .24s) var(--ds-ease-standard, ease), opacity var(--ds-motion-fast, .16s) var(--ds-ease-standard, ease), margin var(--ds-motion-med, .24s) var(--ds-ease-standard, ease); }
 .hiw-toc:hover .hiw-toc-h,
 .hiw-toc:focus-within .hiw-toc-h { max-height: 20px; width: auto; opacity: 1; margin: 0 0 8px; }
 
@@ -422,7 +422,7 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
 .hiw-toc-tick { display: block; flex: none; width: 14px; height: 3px; border-radius: 2px; background: var(--ds-border-strong, #cbd5e1); transition: width var(--ds-motion-fast, .16s) var(--ds-ease-standard, ease), background var(--ds-motion-fast, .16s) var(--ds-ease-standard, ease); }
 .hiw-toc a:hover { color: var(--ds-text-primary); }
 .hiw-toc a:hover .hiw-toc-tick { background: var(--ds-text-muted); width: 20px; }
-.hiw-toc a.is-active { color: var(--ds-primary); font-weight: 600; }
+.hiw-toc a.is-active { color: var(--ds-primary); font-weight: var(--fw-600, 600); }
 /* The active tick carries its OWN class, written by the scroll-spy alongside
    the link's. A single-class selector at the same level as the base rule
    above it — the descendant form (`.hiw-toc a.is-active .hiw-toc-tick`)
@@ -435,7 +435,7 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
 .hiw-toc-foot { display: flex; flex-direction: column; gap: 8px; width: 0; max-height: 0; opacity: 0; overflow: hidden; transition: max-height var(--ds-motion-med, .24s) var(--ds-ease-standard, ease), opacity var(--ds-motion-fast, .16s) var(--ds-ease-standard, ease), margin var(--ds-motion-med, .24s) var(--ds-ease-standard, ease), padding var(--ds-motion-med, .24s) var(--ds-ease-standard, ease); }
 .hiw-toc:hover .hiw-toc-foot,
 .hiw-toc:focus-within .hiw-toc-foot { width: auto; max-height: 120px; opacity: 1; margin-top: 12px; padding-top: 11px; border-top: 1px solid var(--ds-border); }
-.hiw-toc-foot a { justify-content: flex-end; font-size: 12.5px; color: var(--ds-text-muted); white-space: nowrap; }
+.hiw-toc-foot a { justify-content: flex-end; font-size: var(--fs-12-5, 12.5px); color: var(--ds-text-muted); white-space: nowrap; }
 .hiw-toc-foot a:hover { color: var(--ds-text-primary); }
 
 /* Motion is decoration here — the open/closed states must be instant for
@@ -448,8 +448,8 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
 /* scroll-margin so an anchored jump doesn't tuck the heading under the
    sticky TOC bar in the stacked layout below. */
 .hiw-sec { scroll-margin-top: calc(var(--app-header-height, 0px) + 24px); }
-.hiw-sec > h2, .hiw-fold > summary h2 { font-size: 23px; line-height: 1.15; letter-spacing: -.021em; font-weight: 800; color: var(--ds-text-primary); margin: 0 0 10px; }
-.hiw-lede { font-size: 14.5px; line-height: 1.6; color: var(--ds-text-secondary); margin: 0 0 18px; max-width: 62ch; }
+.hiw-sec > h2, .hiw-fold > summary h2 { font-size: var(--fs-23, 23px); line-height: 1.15; letter-spacing: -.021em; font-weight: var(--fw-800, 800); color: var(--ds-text-primary); margin: 0 0 10px; }
+.hiw-lede { font-size: var(--fs-14-5, 14.5px); line-height: 1.6; color: var(--ds-text-secondary); margin: 0 0 18px; max-width: 62ch; }
 
 /* ── Section folds — every section is one collapsed row ───────────────
    Fully expanded this page is ~4,000px of six sections all shaped alike
@@ -480,10 +480,10 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
 /* Inside a summary the three text lines are one block, so they drop the
    section-level margins they carry in the open flow. */
 .hiw-fold > summary .aic-eyebrow { margin: 0 0 6px; }
-.hiw-fold > summary h2 { margin: 0; font-size: 20px; transition: color var(--ds-motion-fast, .15s) var(--ds-ease-standard, ease); }
+.hiw-fold > summary h2 { margin: 0; font-size: var(--fs-20, 20px); transition: color var(--ds-motion-fast, .15s) var(--ds-ease-standard, ease); }
 /* The lede is the closed row's whole answer, so it stays in the summary at
    every state rather than disappearing into the body on open. */
-.hiw-fold > summary .hiw-lede { margin: 7px 0 0; font-size: 13.5px; }
+.hiw-fold > summary .hiw-lede { margin: 7px 0 0; font-size: var(--fs-13-5, 13.5px); }
 .hiw-fold-body { padding-top: 18px; }
 /* The fold rules are the section list's separators, so the closing CTA carries
    the last one — otherwise the list runs off the bottom of the page unclosed. */
@@ -495,16 +495,16 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
    because there is nothing to click: promising one and doing nothing is worse
    than a plain card. */
 .hiw-pillar { background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: 12px; padding: 15px 16px; }
-.hiw-pillar-t { font-size: 13.5px; font-weight: 700; color: var(--ds-text-primary); margin: 0 0 3px; }
-.hiw-pillar-d { font-size: 12.5px; color: var(--ds-text-muted); line-height: 1.45; margin: 0; }
+.hiw-pillar-t { font-size: var(--fs-13-5, 13.5px); font-weight: var(--fw-700, 700); color: var(--ds-text-primary); margin: 0 0 3px; }
+.hiw-pillar-d { font-size: var(--fs-12-5, 12.5px); color: var(--ds-text-muted); line-height: 1.45; margin: 0; }
 
 /* ── #surfaces — the rewritten "Four places" ─────────────────────── */
 .hiw-surfaces { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
 .hiw-surface { background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: 12px; padding: 16px; }
-.hiw-surface-ey { font-size: 10px; font-weight: 800; letter-spacing: .07em; text-transform: uppercase; color: var(--ds-text-muted); margin: 0 0 7px; }
-.hiw-surface h3 { font-size: 14.5px; font-weight: 700; color: var(--ds-text-primary); margin: 0 0 5px; }
-.hiw-surface p { font-size: 12.5px; line-height: 1.5; color: var(--ds-text-secondary); margin: 0 0 11px; }
-.hiw-surface a { font-size: 12.5px; font-weight: 600; color: var(--ds-primary); text-decoration: none; }
+.hiw-surface-ey { font-size: var(--fs-10, 10px); font-weight: var(--fw-800, 800); letter-spacing: var(--ls-label, .07em); text-transform: var(--tt-label, uppercase); color: var(--ds-text-muted); margin: 0 0 7px; }
+.hiw-surface h3 { font-size: var(--fs-14-5, 14.5px); font-weight: var(--fw-700, 700); color: var(--ds-text-primary); margin: 0 0 5px; }
+.hiw-surface p { font-size: var(--fs-12-5, 12.5px); line-height: 1.5; color: var(--ds-text-secondary); margin: 0 0 11px; }
+.hiw-surface a { font-size: var(--fs-12-5, 12.5px); font-weight: var(--fw-600, 600); color: var(--ds-primary); text-decoration: none; }
 .hiw-surface a:hover { text-decoration: underline; }
 /* "You are here" — the surface the reader is already using. Tinted with
    --ds-agnes (the platform green) rather than --ds-primary, which the
@@ -515,21 +515,21 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
 /* ── #first-run — three beats ────────────────────────────────────── */
 .hiw-beats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 14px; }
 .hiw-beat { background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: 12px; padding: 15px; }
-.hiw-beat-n { width: 22px; height: 22px; border-radius: 50%; background: var(--ds-primary); color: #fff; display: flex; align-items: center; justify-content: center; font-size: 11.5px; font-weight: 800; margin-bottom: 9px; }
-.hiw-beat h3 { font-size: 13.5px; font-weight: 700; color: var(--ds-text-primary); margin: 0 0 4px; }
-.hiw-beat p { font-size: 12.5px; line-height: 1.5; color: var(--ds-text-secondary); margin: 0; }
+.hiw-beat-n { width: 22px; height: 22px; border-radius: 50%; background: var(--ds-primary); color: #fff; display: flex; align-items: center; justify-content: center; font-size: var(--fs-11-5, 11.5px); font-weight: var(--fw-800, 800); margin-bottom: 9px; }
+.hiw-beat h3 { font-size: var(--fs-13-5, 13.5px); font-weight: var(--fw-700, 700); color: var(--ds-text-primary); margin: 0 0 4px; }
+.hiw-beat p { font-size: var(--fs-12-5, 12.5px); line-height: 1.5; color: var(--ds-text-secondary); margin: 0; }
 
 /* ── #privacy ────────────────────────────────────────────────────── */
-.hiw-priv-row { display: grid; grid-template-columns: 20px 1fr; gap: 12px; font-size: 13.5px; line-height: 1.55; color: var(--ds-text-secondary); }
+.hiw-priv-row { display: grid; grid-template-columns: 20px 1fr; gap: 12px; font-size: var(--fs-13-5, 13.5px); line-height: 1.55; color: var(--ds-text-secondary); }
 .hiw-priv-row + .hiw-priv-row { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--ds-border-light); }
 .hiw-priv-row strong { color: var(--ds-text-primary); }
-.hiw-priv-mark { font-weight: 800; color: var(--ds-agnes); }
+.hiw-priv-mark { font-weight: var(--fw-800, 800); color: var(--ds-agnes); }
 .hiw-priv-mark.is-flow { color: var(--ds-accent-warn-ink, var(--ds-text-secondary)); }
 .aic-sub-desc + .hiw-surfaces { margin-top: 12px; }
 
 /* ── Keep going ──────────────────────────────────────────────────── */
 .hiw-next { display: flex; flex-wrap: wrap; gap: 10px; }
-.hiw-next a { background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-pill); padding: 8px 15px; font-size: 13px; font-weight: 600; color: var(--ds-text-primary); text-decoration: none; }
+.hiw-next a { background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-pill); padding: 8px 15px; font-size: var(--fs-13, 13px); font-weight: var(--fw-600, 600); color: var(--ds-text-primary); text-decoration: none; }
 .hiw-next a:hover { border-color: var(--ds-primary); color: var(--ds-primary); }
 /* The same pills used as a section's own hand-off row rather than the page
    foot, so they sit closer to the cards they follow. */
@@ -558,7 +558,7 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
   .hiw-toc-inner { position: static; background: var(--ds-surface); border-color: var(--ds-border); border-radius: 10px; padding: 10px 13px; box-shadow: none; }
   .hiw-toc-h, .hiw-toc-foot { display: none; }
   .hiw-toc ol { flex-direction: row; flex-wrap: wrap; gap: 4px; }
-  .hiw-toc a { justify-content: center; gap: 0; padding: 4px 9px; border-radius: var(--ds-radius-pill); background: var(--ds-surface-dim); font-size: 12px; }
+  .hiw-toc a { justify-content: center; gap: 0; padding: 4px 9px; border-radius: var(--ds-radius-pill); background: var(--ds-surface-dim); font-size: var(--fs-12, 12px); }
   .hiw-toc a.is-active { background: var(--ds-primary-light); }
   .hiw-toc-tick { display: none; }
   .hiw-toc-label, .hiw-toc:hover .hiw-toc-label { max-width: none; opacity: 1; }
@@ -1255,7 +1255,7 @@ a.cowork-plugin-row:hover { border-color: var(--ds-primary); background: var(--d
         </div>
       </div>
       <details class="aic-card">
-        <summary style="cursor:pointer;font-size:14px;font-weight:600;">Working in the terminal instead? See the five-beat CLI session</summary>
+        <summary style="cursor:pointer;font-size:var(--fs-14, 14px);font-weight:var(--fw-600, 600);">Working in the terminal instead? See the five-beat CLI session</summary>
         <p class="aic-sub-desc" style="margin-top:12px;">Launch your workspace &rarr; pick a project &rarr; Claude loads that project's memory &rarr; ask anything &rarr; close when done. Everything you need to get there is in <a href="#cli">Terminal &amp; data</a> above.</p>
       </details>
         </div>

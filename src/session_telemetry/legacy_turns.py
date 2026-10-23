@@ -84,6 +84,10 @@ def _named_agents(rows: Sequence[Mapping[str, Any]]) -> Sequence[Mapping[str, An
     return [{**row, "agent": names[row["agent"]]} if row.get("agent") in names else row for row in rows]
 
 
+def _cwd(row: Mapping[str, Any]) -> str | None:
+    return (row.get("attrs") or {}).get("cwd")
+
+
 def legacy_turns(
     rows: Sequence[Mapping[str, Any]],
     *,
@@ -95,6 +99,10 @@ def legacy_turns(
     lines: list[dict] = []
     by_ref: dict[str, dict] = {}
     current: dict[str | None, dict] = {}
+    cwds: dict[str | None, str] = {}
+    for row in rows:
+        if value := _cwd(row):
+            cwds.setdefault(row.get("agent") or None, value)
 
     def base(kind: str, row: Mapping[str, Any]) -> dict:
         line = {
@@ -104,6 +112,9 @@ def legacy_turns(
             "sessionId": client_session_id,
             "client": client,
         }
+        cwd = cwds.get(row.get("agent") or None) or cwds.get(None)
+        if cwd:
+            line["cwd"] = cwd
         if row.get("agent"):
             line["agent"] = row["agent"]
         return line
@@ -116,6 +127,8 @@ def legacy_turns(
 
     for row in rows:
         agent = row.get("agent")
+        if value := _cwd(row):
+            cwds[agent or None] = value
         if agent and not include_agents:
             continue
         kind = row["kind"]

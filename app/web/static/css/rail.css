@@ -299,8 +299,8 @@ html[data-ui-layout="rail"] .rail-logo-mono {
     color: var(--ds-text-primary);
     /* 15px/700 in a 28px tile — the wordmark it stands in for is 16px/650, and
        a single glyph needs the extra weight to carry the same presence. */
-    font-size: 15px;
-    font-weight: 700;
+    font-size: var(--fs-15, 15px);
+    font-weight: var(--fw-700, 700);
     letter-spacing: 0;
     line-height: 1;
 }
@@ -399,11 +399,11 @@ html[data-ui-layout="rail"] .rail-logo-txt {
 }
 
 html[data-ui-layout="rail"] .rail-logo-name {
-    font-size: 15px;
+    font-size: var(--fs-15, 15px);
     /* 600, not a half-step: 650 only exists on a VARIABLE font, and where Inter
        is loaded as static faces it snaps to 700 — chrome that renders a full
        weight heavier depending on how the font shipped. */
-    font-weight: 600;
+    font-weight: var(--fw-600, 600);
     letter-spacing: -.012em;
     color: var(--ds-text-primary);
     overflow: hidden;
@@ -415,8 +415,8 @@ html[data-ui-layout="rail"] .rail-logo-name {
    it (see the template). Same relationship to its name as the account block's
    email has to its own: one step down, muted. */
 html[data-ui-layout="rail"] .rail-logo-sub {
-    font-size: 11.5px;
-    font-weight: 400;
+    font-size: var(--fs-11-5, 11.5px);
+    font-weight: var(--fw-400, 400);
     color: var(--ds-text-muted);
     overflow: hidden;
     text-overflow: ellipsis;
@@ -456,8 +456,8 @@ html[data-ui-layout="rail"] .rail-i {
     cursor: pointer;
     color: var(--ds-text-secondary);
     font-family: inherit;
-    font-weight: 500;
-    font-size: 13px;
+    font-weight: var(--fw-500, 500);
+    font-size: var(--fs-13, 13px);
     /* Explicit line-height so the label's line-box never exceeds the icon and
        every row resolves to the same height from `--rail-row-h` rather than from
        whatever its text happens to measure. */
@@ -497,7 +497,7 @@ html[data-ui-layout="rail"] .rail-i:hover {
 html[data-ui-layout="rail"] .rail-i.on {
     background: var(--rail-active-bg);
     color: var(--ds-primary-dark);
-    font-weight: 600;
+    font-weight: var(--fw-600, 600);
 }
 
 html[data-ui-layout="rail"] .rail-i:focus-visible {
@@ -512,8 +512,8 @@ html[data-ui-layout="rail"] .rail-i-count {
     border-radius: var(--ds-radius-pill);
     background: var(--ds-surface-sunken);
     color: var(--ds-text-muted);
-    font-size: 11px;
-    font-weight: 600;
+    font-size: var(--fs-11, 11px);
+    font-weight: var(--fw-600, 600);
     font-variant-numeric: tabular-nums;
     line-height: 1.5;
     text-align: center;
@@ -530,6 +530,17 @@ html[data-ui-layout="rail"] .rail-getstarted-btn .rail-i-count {
 html[data-ui-layout="rail"] .rail-i.on .rail-i-count {
     background: var(--ds-surface);
     color: var(--ds-primary-dark);
+}
+
+html[data-ui-layout="rail"][data-look="next"] .rail-i-count,
+html[data-ui-layout="rail"][data-look="next"] .rail-setup .rail-i-count,
+html[data-ui-layout="rail"][data-look="next"] .rail-getstarted-btn .rail-i-count,
+html[data-ui-layout="rail"][data-look="next"] .rail-i.on .rail-i-count {
+    height: 18px;
+    padding: 0 5px;
+    background: var(--ds-accent-info-bg);
+    color: var(--ds-accent-info-ink);
+    line-height: 18px;
 }
 
 /* A row that reports a STATE rather than offering a destination of the same
@@ -564,8 +575,8 @@ html[data-ui-layout="rail"] .rail-i-kbd {
     border-radius: 5px;
     color: var(--ds-text-muted);
     font-family: inherit;
-    font-size: 10.5px;
-    font-weight: 500;
+    font-size: var(--fs-10-5, 10.5px);
+    font-weight: var(--fw-500, 500);
     line-height: 1.5;
 }
 
@@ -586,11 +597,11 @@ html[data-ui-layout="rail"] .agnes-search {
     max-height: min(560px, 76vh);
     margin: 12vh auto auto;
     padding: 0;
-    border: 1px solid var(--ds-border);
+    border: 1px solid var(--ds-border-float);
     border-radius: 14px;
-    background: var(--ds-surface);
+    background: var(--ds-surface-float);
     color: var(--ds-text-primary);
-    box-shadow: var(--ds-shadow-lg);
+    box-shadow: var(--ds-shadow-float, var(--ds-shadow-lg));
     overflow: hidden;
 }
 html[data-ui-layout="rail"] .agnes-search[open] {
@@ -604,11 +615,11 @@ html[data-ui-layout="rail"] .rail-shortcuts {
     width: min(420px, calc(100vw - 32px));
     margin: 14vh auto auto;
     padding: 0;
-    border: 1px solid var(--ds-border);
+    border: 1px solid var(--ds-border-float);
     border-radius: 14px;
-    background: var(--ds-surface);
+    background: var(--ds-surface-float);
     color: var(--ds-text-primary);
-    box-shadow: var(--ds-shadow-lg);
+    box-shadow: var(--ds-shadow-float, var(--ds-shadow-lg));
 }
 html[data-ui-layout="rail"] .rail-shortcuts::backdrop {
     background: color-mix(in srgb, black 32%, transparent);
@@ -625,8 +636,8 @@ html[data-ui-layout="rail"] .rail-shortcuts-head {
 }
 html[data-ui-layout="rail"] .rail-shortcuts-title {
     margin: 0;
-    font-size: 15px;
-    font-weight: 600;
+    font-size: var(--fs-15, 15px);
+    font-weight: var(--fw-600, 600);
     color: var(--ds-text-primary);
 }
 html[data-ui-layout="rail"] .rail-shortcuts-close {
@@ -668,7 +679,7 @@ html[data-ui-layout="rail"] .rail-shortcuts-row:first-child {
     border-top: 0;
 }
 html[data-ui-layout="rail"] .rail-shortcuts-row dt {
-    font-size: 13px;
+    font-size: var(--fs-13, 13px);
     color: var(--ds-text-primary);
 }
 html[data-ui-layout="rail"] .rail-shortcuts-row dd {
@@ -681,7 +692,7 @@ html[data-ui-layout="rail"] .rail-shortcuts-row kbd {
     background: var(--ds-surface-sunken);
     color: var(--ds-text-secondary);
     font-family: inherit;
-    font-size: 12px;
+    font-size: var(--fs-12, 12px);
     line-height: 1.6;
     white-space: nowrap;
 }
@@ -711,7 +722,7 @@ html[data-ui-layout="rail"] .agnes-search-input {
     outline: 0;
     background: none;
     font-family: inherit;
-    font-size: 15px;
+    font-size: var(--fs-15, 15px);
     color: var(--ds-text-primary);
 }
 html[data-ui-layout="rail"] .agnes-search-input::placeholder { color: var(--ds-text-muted); }
@@ -723,7 +734,7 @@ html[data-ui-layout="rail"] .agnes-search-foot kbd {
     background: var(--ds-surface-sunken);
     color: var(--ds-text-secondary);
     font-family: inherit;
-    font-size: 11px;
+    font-size: var(--fs-11, 11px);
     line-height: 1.6;
 }
 html[data-ui-layout="rail"] .agnes-search-results {
@@ -747,10 +758,10 @@ html[data-ui-layout="rail"] .agnes-search-typed .agnes-search-row-sub {
 }
 html[data-ui-layout="rail"] .agnes-search-group {
     padding: 10px 10px 4px;
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: .04em;
-    text-transform: uppercase;
+    font-size: var(--fs-11, 11px);
+    font-weight: var(--fw-600, 600);
+    letter-spacing: var(--ls-label, .04em);
+    text-transform: var(--tt-label, uppercase);
     color: var(--ds-text-muted);
 }
 html[data-ui-layout="rail"] .agnes-search-row {
@@ -760,7 +771,7 @@ html[data-ui-layout="rail"] .agnes-search-row {
     padding: 8px 10px;
     border-radius: 8px;
     color: var(--ds-text-primary);
-    font-size: 13.5px;
+    font-size: var(--fs-13-5, 13.5px);
     text-decoration: none;
     cursor: pointer;
 }
@@ -779,7 +790,7 @@ html[data-ui-layout="rail"] .agnes-search-row[aria-selected="true"] .agnes-searc
 }
 html[data-ui-layout="rail"] .agnes-search-status {
     padding: 4px 16px 10px;
-    font-size: 13px;
+    font-size: var(--fs-13, 13px);
     color: var(--ds-text-muted);
 }
 html[data-ui-layout="rail"] .agnes-search-status[hidden] {
@@ -808,12 +819,12 @@ html[data-ui-layout="rail"] .agnes-search-row-sub {
     white-space: nowrap;
 }
 html[data-ui-layout="rail"] .agnes-search-row-sub {
-    font-size: 12px;
+    font-size: var(--fs-12, 12px);
     color: var(--ds-text-secondary);
 }
 html[data-ui-layout="rail"] .agnes-search-row-where {
     flex: none;
-    font-size: 11.5px;
+    font-size: var(--fs-11-5, 11.5px);
     color: var(--ds-text-muted);
 }
 html[data-ui-layout="rail"] .agnes-search-foot {
@@ -822,7 +833,7 @@ html[data-ui-layout="rail"] .agnes-search-foot {
     gap: 6px 16px;
     padding: 8px 14px;
     border-top: 1px solid var(--ds-border);
-    font-size: 12px;
+    font-size: var(--fs-12, 12px);
     color: var(--ds-text-muted);
 }
 html[data-ui-layout="rail"] .agnes-search-foot kbd {
@@ -983,8 +994,8 @@ html[data-ui-layout="rail"] .rail-history-foot {
     border-top: 1px solid var(--ds-border);
     border-radius: 0 0 9px 9px;
     color: var(--ds-primary-dark);
-    font-size: 13px;
-    font-weight: 600;
+    font-size: var(--fs-13, 13px);
+    font-weight: var(--fw-600, 600);
     line-height: 1.2;
     text-decoration: none;
 }
@@ -1112,6 +1123,13 @@ html[data-ui-layout="rail"] .rail-chatsec.is-collapsed .rail-chatsec-toggle[data
     background: var(--ds-accent-warn-icon);
 }
 
+html[data-ui-layout="rail"][data-look="next"] .rail-chatsec.is-collapsed .rail-chatsec-toggle[data-attention]::after {
+    width: 8px;
+    height: 8px;
+    border-radius: var(--ds-radius-pill);
+    background: var(--ds-primary);
+}
+
 @media (hover: hover) and (pointer: fine) {
     html[data-ui-layout="rail"] .rail-history-all,
     html[data-ui-layout="rail"] .rail-chatsec-chev {
@@ -1141,11 +1159,11 @@ html[data-ui-layout="rail"] .rail-chatsec-hd {
     margin: 20px 0 2px;
     padding: 0 var(--rail-row-pad-x) 0 var(--rail-content-x);
     font-family: inherit;
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: .04em;
+    font-size: var(--fs-11, 11px);
+    font-weight: var(--fw-600, 600);
+    letter-spacing: var(--ls-label, .04em);
     line-height: 1.6;
-    text-transform: uppercase;
+    text-transform: var(--tt-label, uppercase);
     color: var(--ds-text-muted);
 }
 
@@ -1165,7 +1183,7 @@ html[data-ui-layout="rail"] .rail-history .cloud-chat-list li[data-id] {
     min-height: var(--rail-row-h);
     padding: 0;
     border-radius: 8px;
-    font-size: 13px;
+    font-size: var(--fs-13, 13px);
     line-height: 1.3;
     color: var(--ds-text-secondary);
     border: 1px solid transparent;
@@ -1222,7 +1240,7 @@ html[data-ui-layout="rail"] .rail-history .cloud-chat-list li[data-id].is-active
 html[data-ui-layout="rail"] .rail-history .cloud-chat-list li[data-id].active:hover {
     background: var(--rail-active-bg);
     color: var(--ds-primary-dark);
-    font-weight: 600;
+    font-weight: var(--fw-600, 600);
 }
 
 html[data-ui-layout="rail"] .rail-history .cloud-chat-list-link:focus-visible {
@@ -1309,13 +1327,24 @@ html[data-ui-layout="rail"] .rail-history .cloud-chat-list-status[data-state="er
     }
 }
 
+html[data-ui-layout="rail"][data-look="next"] .rail-history .cloud-chat-list-status[data-state] {
+    background: var(--ds-text-muted);
+    box-shadow: none;
+    animation: none;
+}
+
+html[data-ui-layout="rail"][data-look="next"] .rail.rail-icon-mode #nav-chats[data-attention]::after {
+    border-radius: var(--ds-radius-pill);
+    background: var(--ds-primary);
+}
+
 /* Origin pill (Slack) — small, non-interactive. */
 html[data-ui-layout="rail"] .rail-history .cloud-chat-surface-badge {
     flex-shrink: 0;
-    font-size: 9.5px;
-    font-weight: 700;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
+    font-size: var(--fs-9-5, 9.5px);
+    font-weight: var(--fw-700, 700);
+    letter-spacing: var(--ls-label, 0.04em);
+    text-transform: var(--tt-label, uppercase);
     color: var(--ds-text-muted);
     background: var(--ds-surface-dim);
     border-radius: 5px;
@@ -1448,7 +1477,7 @@ html[data-ui-layout="rail"] .rail-history .chat-rowmenu-btn:focus-visible {
 html[data-ui-layout="rail"] .rail-history-empty {
     margin: 4px 0 0;
     padding: 6px 9px;
-    font-size: 12.5px;
+    font-size: var(--fs-12-5, 12.5px);
     color: var(--ds-text-muted);
 }
 
@@ -1464,8 +1493,8 @@ html[data-ui-layout="rail"] .rail-history-all {
     padding: 0 6px;
     border-radius: 6px;
     color: var(--ds-text-muted);
-    font-size: 12px;
-    font-weight: 500;
+    font-size: var(--fs-12, 12px);
+    font-weight: var(--fw-500, 500);
     letter-spacing: 0;
     text-transform: none;
     text-decoration: none;
@@ -1478,7 +1507,7 @@ html[data-ui-layout="rail"] .rail-history-all:hover {
 
 html[data-ui-layout="rail"] .rail-history-all[aria-current="page"] {
     color: var(--ds-primary-dark);
-    font-weight: 600;
+    font-weight: var(--fw-600, 600);
 }
 
 html[data-ui-layout="rail"] .rail-history-all:focus-visible {
@@ -1498,7 +1527,7 @@ html[data-ui-layout="rail"] .rail:not(.rail-flat) .rail-nav-browse:not(:has(~ .r
 html[data-ui-layout="rail"] .rail-i.rail-exit {
     background: transparent;
     color: var(--ds-primary-dark);
-    font-weight: 600;
+    font-weight: var(--fw-600, 600);
 }
 html[data-ui-layout="rail"] .rail-i.rail-exit:hover {
     background: color-mix(in srgb, var(--ds-primary) 7%, transparent);
@@ -1534,11 +1563,11 @@ html[data-ui-layout="rail"] .rail-admin-nav__sections.is-fade-bottom {
 html[data-ui-layout="rail"] .rail-admin-nav__label {
     margin: 10px 0 2px;
     padding: 0 var(--rail-row-pad-x) 0 var(--rail-content-x);
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: .04em;
+    font-size: var(--fs-11, 11px);
+    font-weight: var(--fw-600, 600);
+    letter-spacing: var(--ls-label, .04em);
     line-height: 1.6;
-    text-transform: uppercase;
+    text-transform: var(--tt-label, uppercase);
     color: var(--ds-text-muted);
 }
 html[data-ui-layout="rail"] .rail-admin-group__chev {
@@ -1574,8 +1603,8 @@ html[data-ui-layout="rail"] .rail-admin-group__link {
     padding: 5px var(--rail-row-pad-x) 5px var(--rail-label-indent);
     border-radius: 8px;
     color: var(--ds-text-secondary);
-    font-size: 13px;
-    font-weight: 500;
+    font-size: var(--fs-13, 13px);
+    font-weight: var(--fw-500, 500);
     line-height: 1.25;
     text-decoration: none;
 }
@@ -1586,7 +1615,7 @@ html[data-ui-layout="rail"] .rail-admin-group__link:hover {
 html[data-ui-layout="rail"] .rail-admin-group__link.on {
     background: var(--rail-active-bg);
     color: var(--ds-primary-dark);
-    font-weight: 600;
+    font-weight: var(--fw-600, 600);
 }
 html[data-ui-layout="rail"] .rail-admin-group__link:focus-visible {
     outline: var(--ds-focus-outline);
@@ -1644,7 +1673,7 @@ html[data-ui-layout="rail"] .rail-admin-docs__out {
     margin-left: auto;
     padding-left: 10px;
     color: var(--ds-text-muted);
-    font-size: 12px;
+    font-size: var(--fs-12, 12px);
 }
 
 /* `.rail-flat` — the named-destinations layout (`named_browse_destinations`,
@@ -1766,10 +1795,10 @@ html[data-ui-layout="rail"] .rail-help-panel {
     max-height: calc(100vh - 120px);
     overflow-y: auto;
     padding: 6px;
-    background: var(--ds-surface);
-    border: 1px solid var(--ds-border);
+    background: var(--ds-surface-float);
+    border: 1px solid var(--ds-border-float);
     border-radius: 10px;
-    box-shadow: var(--ds-shadow-lg);
+    box-shadow: var(--ds-shadow-float, var(--ds-shadow-lg));
     /* One scale for every rail popover — see `--rail-z-popover`. */
     z-index: var(--rail-z-popover);
 }
@@ -1792,8 +1821,8 @@ html[data-ui-layout="rail"] .rail-help-item {
     background: none;
     color: var(--ds-text-primary);
     font-family: inherit;
-    font-size: 13px;
-    font-weight: 500;
+    font-size: var(--fs-13, 13px);
+    font-weight: var(--fw-500, 500);
     line-height: 1.3;
     text-align: left;
     text-decoration: none;
@@ -1821,8 +1850,8 @@ html[data-ui-layout="rail"] .rail-user-menu .app-user-menu-item {
     padding: 8px 10px;
     border-radius: 7px;
     color: var(--ds-text-primary);
-    font-size: 13px;
-    font-weight: 500;
+    font-size: var(--fs-13, 13px);
+    font-weight: var(--fw-500, 500);
     line-height: 1.3;
 }
 
@@ -1833,7 +1862,7 @@ html[data-ui-layout="rail"] .rail-user-menu .app-user-menu-item:hover {
 html[data-ui-layout="rail"] .rail-user-menu .app-user-menu-item.is-active {
     background: var(--rail-active-bg);
     color: var(--ds-primary-dark);
-    font-weight: 600;
+    font-weight: var(--fw-600, 600);
 }
 
 html[data-ui-layout="rail"] .rail-user-menu .app-user-menu-item:focus-visible {
@@ -1850,8 +1879,8 @@ html[data-ui-layout="rail"] .rail-user-menu .app-user-menu-header {
 html[data-ui-layout="rail"] .rail-user-menu .app-user-menu-name {
     overflow: hidden;
     color: var(--ds-text-primary);
-    font-size: 13px;
-    font-weight: 600;
+    font-size: var(--fs-13, 13px);
+    font-weight: var(--fw-600, 600);
     text-overflow: ellipsis;
     white-space: nowrap;
 }
@@ -1862,8 +1891,8 @@ html[data-ui-layout="rail"] .rail-user-menu .app-user-menu-email {
     gap: 6px;
     margin-top: 1px;
     color: var(--ds-text-muted);
-    font-size: 12px;
-    font-weight: 400;
+    font-size: var(--fs-12, 12px);
+    font-weight: var(--fw-400, 400);
 }
 
 html[data-ui-layout="rail"] .rail-user-menu .app-user-menu-role {
@@ -1873,8 +1902,8 @@ html[data-ui-layout="rail"] .rail-user-menu .app-user-menu-role {
     border-radius: var(--ds-radius-pill, 999px);
     background: var(--ds-surface-sunken);
     color: var(--ds-text-secondary);
-    font-size: 10px;
-    font-weight: 600;
+    font-size: var(--fs-10, 10px);
+    font-weight: var(--fw-600, 600);
     line-height: 1.6;
 }
 
@@ -1909,7 +1938,7 @@ html[data-ui-layout="rail"] .rail-user-menu .app-user-menu-item.is-state {
 
 html[data-ui-layout="rail"] .rail-user-menu .app-user-menu-hint {
     color: var(--ds-text-muted);
-    font-weight: 400;
+    font-weight: var(--fw-400, 400);
 }
 
 html[data-ui-layout="rail"] .rail-user-menu .app-user-menu-sep {
@@ -1931,7 +1960,7 @@ html[data-ui-layout="rail"] .rail-help-item:focus-visible {
 html[data-ui-layout="rail"] .rail-help-item.is-active {
     background: var(--rail-active-bg);
     color: var(--ds-primary-dark);
-    font-weight: 600;
+    font-weight: var(--fw-600, 600);
 }
 
 /* The one divider in the menu, between "something is wrong" and "I do not
@@ -1984,7 +2013,7 @@ html[data-ui-layout="rail"] .rail-user .app-avatar-img {
        Agnes's mark is a sphere, so squaring the avatar to copy it would make
        the pair LESS consistent. Take the anatomy, not the radius. */
     border-radius: var(--ds-radius-pill);
-    font-size: 10px;
+    font-size: var(--fs-10, 10px);
 }
 
 html[data-ui-layout="rail"] .rail-user-txt {
@@ -2010,8 +2039,8 @@ html[data-ui-layout="rail"] .rail-user-name {
 }
 
 html[data-ui-layout="rail"] .rail-user-txt b {
-    font-weight: 500;
-    font-size: 13px;
+    font-weight: var(--fw-500, 500);
+    font-size: var(--fs-13, 13px);
     color: var(--ds-text-primary);
     overflow: hidden;
     text-overflow: ellipsis;
@@ -2181,10 +2210,10 @@ html[data-ui-layout="rail"] .rail-getstarted-panel {
     bottom: -6px;
     width: 300px;
     margin-top: 0;
-    background: var(--ds-surface);
-    border: 1px solid var(--ds-border);
+    background: var(--ds-surface-float);
+    border: 1px solid var(--ds-border-float);
     border-radius: 12px;
-    box-shadow: var(--ds-shadow-lg);
+    box-shadow: var(--ds-shadow-float, var(--ds-shadow-lg));
     padding: 6px;
     z-index: var(--rail-z-popover);
     /* Room for the whole list. In the column it was capped at 240px against
@@ -2224,8 +2253,8 @@ html[data-ui-layout="rail"] .cloud-chat-journey-head {
 
 html[data-ui-layout="rail"] .cloud-chat-journey-head h3 {
     margin: 0;
-    font-size: 14px;
-    font-weight: 650;
+    font-size: var(--fs-14, 14px);
+    font-weight: var(--fw-650, 650);
     color: var(--ds-text-primary);
     min-width: 0;
     overflow: hidden;
@@ -2234,7 +2263,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-head h3 {
 }
 
 html[data-ui-layout="rail"] .cloud-chat-journey-badge {
-    font-size: 11px;
+    font-size: var(--fs-11, 11px);
     color: var(--ds-accent-success-ink);
     background: var(--ds-accent-success-bg);
     border: 1px solid var(--ds-accent-success-line);
@@ -2256,8 +2285,8 @@ html[data-ui-layout="rail"] .cloud-chat-journey-iconbtn {
     width: 20px;
     height: 20px;
     padding: 0;
-    font-size: 12px;
-    font-weight: 600;
+    font-size: var(--fs-12, 12px);
+    font-weight: var(--fw-600, 600);
     line-height: 1;
     color: var(--ds-text-muted);
     background: transparent;
@@ -2291,7 +2320,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-iconbtn:hover {
    would draw the same fraction twice. */
 html[data-ui-layout="rail"] .cloud-chat-journey-sub {
     margin: 2px 0 8px;
-    font-size: 12px;
+    font-size: var(--fs-12, 12px);
     color: var(--ds-text-muted);
 }
 
@@ -2317,7 +2346,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-step {
     border-radius: 8px;
     background: transparent;
     color: var(--ds-text-secondary);
-    font-size: 13.5px;
+    font-size: var(--fs-13-5, 13.5px);
     line-height: 1.35;
     font-family: inherit;
     cursor: pointer;
@@ -2336,7 +2365,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-mark {
     flex-shrink: 0;
     width: 16px;
     text-align: center;
-    font-weight: 600;
+    font-weight: var(--fw-600, 600);
 }
 
 html[data-ui-layout="rail"] .cloud-chat-journey-body {
@@ -2354,7 +2383,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-label {
 html[data-ui-layout="rail"] .cloud-chat-journey-why {
     display: block;
     margin-top: 2px;
-    font-size: 12px;
+    font-size: var(--fs-12, 12px);
     line-height: 1.4;
     color: var(--ds-text-muted);
 }
@@ -2376,7 +2405,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-step.done .cloud-chat-journey-ma
 html[data-ui-layout="rail"] .cloud-chat-journey-step.active {
     color: var(--ds-text-primary);
     background: var(--ds-state-selected-bg);
-    font-weight: 600;
+    font-weight: var(--fw-600, 600);
 }
 
 html[data-ui-layout="rail"] .cloud-chat-journey-step.active:hover {
@@ -2388,7 +2417,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-step.active .cloud-chat-journey-
 }
 
 html[data-ui-layout="rail"] .cloud-chat-journey-step.active .cloud-chat-journey-why {
-    font-weight: 400;
+    font-weight: var(--fw-400, 400);
 }
 
 /* A step further down the list — still a real control (pointer cursor + hover
@@ -2411,7 +2440,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-sub-action {
     display: block;
     margin: -1px 0 2px 32px;
     padding: 2px 0;
-    font-size: 12px;
+    font-size: var(--fs-12, 12px);
     line-height: 1.45;
     color: var(--ds-text-muted);
     text-decoration: none;
@@ -2444,7 +2473,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish {
     background: transparent;
     color: var(--ds-text-muted);
     font: inherit;
-    font-size: 12px;
+    font-size: var(--fs-12, 12px);
     cursor: pointer;
 }
 
@@ -2517,7 +2546,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
         min-width: 16px;
         height: 16px;
         padding: 0 4px;
-        font-size: 10px;
+        font-size: var(--fs-10, 10px);
         line-height: 16px;
         box-shadow: 0 0 0 2px var(--ds-surface);
     }
@@ -2593,8 +2622,8 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
         background: var(--ds-text-primary);
         color: var(--ds-text-inverse);
         box-shadow: var(--ds-shadow-md);
-        font-size: 12px;
-        font-weight: 500;
+        font-size: var(--fs-12, 12px);
+        font-weight: var(--fw-500, 500);
         line-height: 1.25;
         white-space: nowrap;
         pointer-events: none;
@@ -2608,7 +2637,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
     html[data-ui-layout="rail"] .rail:not(.rail-icon-mode):not(.rail-topbar):not(.rail-menu-open) :is(.rail-toggle, .rail-help-trigger):is(:hover, :focus-visible) > .rail-icon-tip[data-shortcut-text]::after {
         content: attr(data-shortcut-text);
         margin-left: 8px;
-        font-weight: 400;
+        font-weight: var(--fw-400, 400);
         opacity: .72;
     }
 }
@@ -2740,7 +2769,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
     html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-menu-open):not(.rail-chip-hidden):not(:has(.rail-getstarted.is-open)) .rail-i:hover .rail-i-label[data-hint]::after,
     html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-menu-open):not(.rail-chip-hidden):not(:has(.rail-getstarted.is-open)):not(:hover) .rail-i:focus-visible .rail-i-label[data-hint]::after {
         content: " · " attr(data-hint);
-        font-weight: 400;
+        font-weight: var(--fw-400, 400);
     }
     html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-menu-open):not(.rail-chip-hidden):not(:has(.rail-getstarted.is-open)) .rail-i:hover .rail-i-label[data-shortcut-text]::after,
     html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-menu-open):not(.rail-chip-hidden):not(:has(.rail-getstarted.is-open)):not(:hover) .rail-i:focus-visible .rail-i-label[data-shortcut-text]::after,
@@ -2748,7 +2777,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
     html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-menu-open):not(.rail-chip-hidden):not(:hover) .rail-toggle:focus-visible .rail-toggle-tip[data-shortcut-text]::after {
         content: attr(data-shortcut-text);
         margin-left: 8px;
-        font-weight: 400;
+        font-weight: var(--fw-400, 400);
         opacity: .72;
     }
     html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-menu-open):not(.rail-chip-hidden) .rail-toggle:hover .rail-toggle-tip,
@@ -2775,8 +2804,8 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
         background: var(--ds-text-primary);
         color: var(--ds-text-inverse);
         box-shadow: var(--ds-shadow-md);
-        font-size: 12px;
-        font-weight: 500;
+        font-size: var(--fs-12, 12px);
+        font-weight: var(--fw-500, 500);
         line-height: 1.25;
         pointer-events: none;
         opacity: 1;
@@ -2840,7 +2869,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
         transform: translateY(-50%);
         min-width: 15px;
         padding: 0 4px;
-        font-size: 10px;
+        font-size: var(--fs-10, 10px);
         line-height: 15px;
         transition: right var(--ds-motion-fast) var(--ds-ease-standard),
                     font-size var(--ds-motion-fast) var(--ds-ease-standard);
@@ -2924,10 +2953,10 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
         max-height: min(560px, calc(100vh - 32px));
         width: 264px;
         padding: 8px;
-        background: var(--ds-surface);
-        border: 1px solid var(--ds-border);
+        background: var(--ds-surface-float);
+        border: 1px solid var(--ds-border-float);
         border-radius: 12px;
-        box-shadow: var(--ds-shadow-lg);
+        box-shadow: var(--ds-shadow-float, var(--ds-shadow-lg));
         z-index: var(--rail-z-popover);
         opacity: 1;
         visibility: visible;
@@ -3160,11 +3189,17 @@ html[data-ui-layout="rail"] .rail-i-attn {
     border-radius: var(--ds-radius-pill);
     background: var(--ds-accent-danger-bg);
     color: var(--ds-accent-danger-ink);
-    font-size: 11px;
-    font-weight: 700;
+    font-size: var(--fs-11, 11px);
+    font-weight: var(--fw-700, 700);
     line-height: 18px;
     text-align: center;
     font-variant-numeric: tabular-nums;
+}
+
+html[data-ui-layout="rail"][data-look="next"] .rail-i-attn {
+    background: var(--ds-accent-info-bg);
+    color: var(--ds-accent-info-ink);
+    font-weight: var(--fw-600, 600);
 }
 
 html[data-ui-layout="rail"] .rail-i-attn.is-quiet {
@@ -3199,7 +3234,7 @@ html[data-ui-layout="rail"] .rail-i-dot {
         min-width: 16px;
         height: 16px;
         padding: 0 4px;
-        font-size: 10px;
+        font-size: var(--fs-10, 10px);
         line-height: 16px;
         /* A ring in the rail's own surface so the badge reads as ON the glyph
            rather than beside it, whatever the icon underneath is doing. */
@@ -4083,7 +4118,7 @@ html[data-ui-layout="rail"] .rail-collapse-toggle-close {
         min-width: 16px;
         height: 16px;
         padding: 0 4px;
-        font-size: 10px;
+        font-size: var(--fs-10, 10px);
         line-height: 16px;
         box-shadow: 0 0 0 2px var(--ds-surface);
     }
@@ -4103,6 +4138,12 @@ html[data-ui-layout="rail"] .rail-collapse-toggle-close {
     }
     html[data-ui-layout="rail"] .rail-collapse-toggle.has-unread.is-quiet::after {
         background: var(--ds-primary);
+    }
+    html[data-ui-layout="rail"][data-look="next"] .rail-collapse-toggle.has-unread::after {
+        background: var(--ds-primary);
+    }
+    html[data-ui-layout="rail"][data-look="next"] .rail-collapse-toggle.has-unread.is-quiet::after {
+        background: var(--ds-text-muted);
     }
     html[data-ui-layout="rail"] .rail-collapse-toggle.has-unread[aria-expanded="true"]::after {
         display: none;
@@ -4208,12 +4249,12 @@ html[data-ui-layout="rail"] .rail-setupchain-head {
     padding: 4px 9px 8px;
 }
 html[data-ui-layout="rail"] .rail-setupchain-title {
-    font-size: 13px;
-    font-weight: 600;
+    font-size: var(--fs-13, 13px);
+    font-weight: var(--fw-600, 600);
     color: var(--ds-text-primary);
 }
 html[data-ui-layout="rail"] .rail-setupchain-sub {
-    font-size: 12px;
+    font-size: var(--fs-12, 12px);
     color: var(--ds-text-muted);
     font-variant-numeric: tabular-nums;
 }
@@ -4228,7 +4269,7 @@ html[data-ui-layout="rail"] .rail-setupchain-all {
     margin-top: 4px;
     padding: 8px 9px 4px;
     border-top: 1px solid var(--ds-border);
-    font-size: 12px;
+    font-size: var(--fs-12, 12px);
     color: var(--ds-text-muted);
     text-decoration: none;
 }
@@ -4252,7 +4293,7 @@ html[data-ui-layout="rail"] .rail-setupchain-step a {
     border-radius: 7px;
     color: var(--ds-text-primary);
     text-decoration: none;
-    font-size: 13px;
+    font-size: var(--fs-13, 13px);
     line-height: 1.35;
 }
 html[data-ui-layout="rail"] .rail-setupchain-step a:hover {
@@ -4264,7 +4305,7 @@ html[data-ui-layout="rail"] .rail-setupchain-mark {
     flex: 0 0 auto;
     width: 15px;
     text-align: center;
-    font-weight: 700;
+    font-weight: var(--fw-700, 700);
     color: var(--ds-text-muted);
 }
 html[data-ui-layout="rail"] .rail-setupchain-step.is-done .rail-setupchain-mark {
@@ -4282,7 +4323,7 @@ html[data-ui-layout="rail"] .rail-setupchain-step.is-done .rail-setupchain-label
 }
 html[data-ui-layout="rail"] .rail-setupchain-note {
     margin-left: auto;
-    font-size: 11px;
+    font-size: var(--fs-11, 11px);
     color: var(--ds-warn-ink);
     white-space: nowrap;
 }
@@ -4317,7 +4358,7 @@ html[data-ui-layout="rail"] .rail-channelsec[hidden] {
 
 html[data-ui-layout="rail"] .rail-agentsec .cloud-chat-list li.is-unread > .cloud-chat-list-link > .cloud-chat-list-label,
 html[data-ui-layout="rail"] .rail-channelsec .cloud-chat-list li.is-unread .cloud-chat-list-label {
-    font-weight: 600;
+    font-weight: var(--fw-600, 600);
     color: var(--ds-text-primary);
 }
 
@@ -4331,8 +4372,8 @@ html[data-ui-layout="rail"] .rail-agent-avatar {
     border-radius: var(--ds-radius-pill);
     background: var(--ds-surface-sunken);
     color: var(--ds-text-secondary);
-    font-size: 9px;
-    font-weight: 600;
+    font-size: var(--fs-9, 9px);
+    font-weight: var(--fw-600, 600);
     line-height: 1;
     letter-spacing: 0.02em;
 }
@@ -4421,7 +4462,7 @@ html[data-ui-layout="rail"] .rail-topic-list {
 
 html[data-ui-layout="rail"] .rail-history .cloud-chat-list li[data-id].rail-topic-row {
     min-height: 26px;
-    font-size: 12px;
+    font-size: var(--fs-12, 12px);
 }
 
 html[data-ui-layout="rail"] .rail-topic-row > .cloud-chat-list-link {
@@ -4455,7 +4496,7 @@ html[data-ui-layout="rail"] .rail-topic-new-input {
     box-sizing: border-box;
     padding: 4px 8px;
     font: inherit;
-    font-size: 13px;
+    font-size: var(--fs-13, 13px);
     color: var(--ds-text-primary);
     background: var(--ds-surface);
     border: 1px solid var(--ds-border);
@@ -4464,7 +4505,7 @@ html[data-ui-layout="rail"] .rail-topic-new-input {
 
 html[data-ui-layout="rail"] .rail-topic-new-error {
     margin: 2px var(--rail-row-pad-x) 4px 0;
-    font-size: 12px;
+    font-size: var(--fs-12, 12px);
     line-height: 1.3;
     color: var(--ds-text-secondary);
     list-style: none;
@@ -4475,7 +4516,7 @@ html[data-ui-layout="rail"] .rail-topics-closed-toggle {
     background: none;
     padding: 0;
     font: inherit;
-    font-size: 11px;
+    font-size: var(--fs-11, 11px);
     color: var(--ds-text-muted);
     text-decoration: underline;
     cursor: pointer;
@@ -4492,7 +4533,7 @@ html[data-ui-layout="rail"] .rail-topic-reopen {
     background: none;
     padding: 2px 6px;
     font: inherit;
-    font-size: 11px;
+    font-size: var(--fs-11, 11px);
     color: var(--ds-text-muted);
     cursor: pointer;
     border-radius: 6px;
@@ -4510,14 +4551,14 @@ html[data-ui-layout="rail"] .rail-topics-closed {
 
 html[data-ui-layout="rail"] .rail-topics-note {
     padding: 3px 0 3px 4px;
-    font-size: 11px;
+    font-size: var(--fs-11, 11px);
     color: var(--ds-text-muted);
     list-style: none;
 }
 
 html[data-ui-layout="rail"] .rail-channels-empty {
     padding: 3px var(--rail-row-pad-x) 3px calc(var(--rail-content-x) + 4px);
-    font-size: 12px;
+    font-size: var(--fs-12, 12px);
     color: var(--ds-text-muted);
     list-style: none;
 }
@@ -4527,7 +4568,7 @@ html[data-ui-layout="rail"] .rail-history .cloud-chat-list li[data-channel-id] {
     min-height: var(--rail-row-h);
     padding: 0;
     border-radius: 8px;
-    font-size: 13px;
+    font-size: var(--fs-13, 13px);
     line-height: 1.3;
     color: var(--ds-text-secondary);
     border: 1px solid transparent;
@@ -4546,7 +4587,7 @@ html[data-ui-layout="rail"] .rail-history .cloud-chat-list li[data-channel-id].i
 html[data-ui-layout="rail"] .rail-history .cloud-chat-list li[data-channel-id].is-active:hover {
     background: var(--rail-active-bg);
     color: var(--ds-primary-dark);
-    font-weight: 600;
+    font-weight: var(--fw-600, 600);
 }
 
 html[data-ui-layout="rail"] .rail-channel-hash {
@@ -4577,14 +4618,14 @@ html[data-ui-layout="rail"] .rail-channel-agent {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: 11px;
-    font-weight: 400;
+    font-size: var(--fs-11, 11px);
+    font-weight: var(--fw-400, 400);
     color: var(--ds-text-muted);
 }
 
 html[data-ui-layout="rail"] .rail-channel-state {
     flex: 0 0 auto;
-    font-size: 11px;
+    font-size: var(--fs-11, 11px);
     color: var(--ds-text-muted);
 }
 
@@ -4597,8 +4638,8 @@ html[data-ui-layout="rail"] .rail-channel-mention {
     border-radius: var(--ds-radius-pill);
     background: var(--ds-primary);
     color: var(--ds-text-inverse);
-    font-size: 11px;
-    font-weight: 600;
+    font-size: var(--fs-11, 11px);
+    font-weight: var(--fw-600, 600);
     line-height: 16px;
     text-align: center;
 }
@@ -4662,7 +4703,7 @@ html[data-ui-layout="rail"] .rail-agent-topic-count {
     display: inline-flex;
     align-items: center;
     gap: 3px;
-    font-size: 12px;
+    font-size: var(--fs-12, 12px);
     color: var(--ds-text-muted);
     font-variant-numeric: tabular-nums;
 }

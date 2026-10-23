@@ -1,0 +1,8 @@
+{
+  "apply": [
+    "0380_knowledge_repository_index",
+    "0381_user_comment_emails",
+    "0382_usage_events_file_idx"
+  ],
+  "stamp": "0385_marketplace_history_owner"
+}

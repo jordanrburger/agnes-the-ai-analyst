@@ -12,7 +12,7 @@ export function lineDiff(before: string, after: string): DiffLine[] | null {
   const b = after === '' ? [] : after.split('\n')
   if (a.length > LINE_DIFF_LIMIT || b.length > LINE_DIFF_LIMIT) return null
   const lengths: number[][] = Array.from({ length: a.length + 1 }, () =>
-    new Array<number>(b.length + 1).fill(0),
+    Array.from<number>({ length: b.length + 1 }).fill(0),
   )
   for (let i = a.length - 1; i >= 0; i--)
     for (let j = b.length - 1; j >= 0; j--)

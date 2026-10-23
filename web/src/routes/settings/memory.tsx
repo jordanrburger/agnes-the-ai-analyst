@@ -26,6 +26,7 @@ import {
   RowActions,
   StateView,
   type RowAction,
+  useLookNext,
 } from '../../patterns'
 import { SectionCard } from '../../patterns/SectionCard'
 import { plural } from '../../features/admin-users/format'
@@ -46,6 +47,7 @@ export const Route = createFileRoute('/settings/memory')({
 type Act = { id: string; action: MemoryAction; content?: string }
 
 function UserMemoriesRoute() {
+  const lookNext = useLookNext()
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => userMemoryApi(api), [api])
   const queryClient = useQueryClient()
@@ -216,7 +218,7 @@ function UserMemoriesRoute() {
     <IndexPage
       nav={settingsNav(bootstrap, 'memory')}
       header={{
-        eyebrow: 'Settings',
+        eyebrow: lookNext ? undefined : 'Settings',
         title: 'Memory',
         subtitle: `Notes ${bootstrap.instance.brand_short || bootstrap.instance.brand} uses at the start of every conversation. Only you can see them.`,
       }}

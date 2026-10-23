@@ -282,6 +282,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="new_look",
+        purpose="rollout",
+        introduced="2026-10-22",
+        issue=5321,
+        config_keys=("features", "new_look"),
+        env_var="",
+        kind="select",
+        options=("off", "preview", "on"),
+        default="off",
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "The new look: a tinted shell with a raised content panel, one type scale and accent, "
+            "the sidebar ordered by use, and the chat, chat list, Inbox count and switched-off page "
+            "behaviours that come with it. off: nobody gets it and ?look=next does nothing. preview: "
+            "a person opts in per browser with ?look=next and back with ?look=current. on: everyone "
+            "gets it, and ?look=current still takes one browser back to today's look."
+        ),
+    ),
+    Switch(
         name="chat_data_overview",
         purpose="rollout",
         introduced="2026-10-02",
@@ -773,6 +794,27 @@ SWITCHES: tuple[Switch, ...] = (
             "second person, when its memory check passes, it names one domain, has no conflict or directive "
             "finding and an organisation-wide audience. Inert until memory checks exist. Needs "
             "`corporate_memory_v2` on."
+        ),
+    ),
+    Switch(
+        name="memory_proposal_merge",
+        purpose="rollout",
+        issue=3258,
+        introduced="2026-10-21",
+        config_keys=("corporate_memory_v2", "proposal_merge"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Keeps one piece of knowledge in one memory proposal. When the improvement run finds new knowledge "
+            "about the same task as an open proposal in the same domain and scope, such as a caveat to a "
+            "recipe, a model check combines them into that proposal with the evidence of both instead of opening "
+            "a second one. Reviewers can also merge two open proposals of one domain and scope, editing the "
+            "combined statement; the other proposal closes as merged and never reaches anyone. Needs "
+            "`corporate_memory_v2` on. Off: every piece of knowledge opens its own proposal, as before."
         ),
     ),
     Switch(
@@ -2060,7 +2102,12 @@ SWITCHES: tuple[Switch, ...] = (
             "at /knowledge-repository.git, which only that person fetches and pushes with their own token. "
             "Admins see counts and sizes and can erase one, never its content. Members of "
             "`knowledge_repository.include_groups` may create one; the list is empty, so nobody, until set. "
-            "Off: the git route and /api/me/knowledge-repository answer 404; repositories already created "
+            "The owner searches and reads it (knowledge_repository_search/read/links, `agnes knowledge-repo "
+            "search|read|links`) through an index refreshed on every push; in chat only in a conversation that is "
+            "theirs alone, which the first read makes private, withholds from admin transcript routes and keeps "
+            "out of OTLP content export. "
+            "Off: the git route and /api/me/knowledge-repository answer 404 and the tools are not listed; "
+            "repositories already created "
             "stay on disk and the admin count and erase keep working. Postgres only. Read on every request."
         ),
     ),
@@ -2082,6 +2129,27 @@ SWITCHES: tuple[Switch, ...] = (
             "instance. A shared agent run by someone else only reaches what both people can open; "
             "Slack and team channels reach no artifacts. It never edits, publishes or manages an artifact it did not publish itself. "
             "Off: an agent sees only the artifacts it published and those named in its owner's artifact grants."
+        ),
+    ),
+    Switch(
+        name="artifact_comment_emails",
+        purpose="rollout",
+        issue=2982,
+        introduced="2026-10-22",
+        config_keys=("features", "artifact_comment_emails"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Artifact comment emails: a reply in a comment thread emails at once everyone who started or replied "
+            "in that thread and can still read it, never the person who replied; a reply that also mentions "
+            "someone sends them one email, the mention. Each person picks All, Mentions only or None on their "
+            "profile (`/api/me/preferences/artifact-comment-emails`); None also stops the mention email. "
+            "Off: only mentions send an email, as before, and the preference route answers "
+            "`409 artifact_comment_emails_disabled`. Postgres only."
         ),
     ),
 )
@@ -2171,6 +2239,8 @@ def switch_value(name: str) -> Any:
         except (TypeError, ValueError):
             return switch.default
 
+    if switch.kind == "select" and isinstance(raw, bool):
+        raw = "on" if raw else "off"
     value = str(raw).strip().lower()
     if switch.kind == "select" and value not in switch.options:
         if switch.on_invalid == "raise":

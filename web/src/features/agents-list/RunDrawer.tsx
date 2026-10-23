@@ -243,7 +243,7 @@ export function RunDrawer({
     const aiSetup = error?.cause === 'ai_setup'
     const ended: Record<string, string> = {
       timed_out: 'It ran too long and was stopped.',
-      budget_exhausted: 'It hit its spending limit for one run.',
+      budget_exhausted: 'It hit a spending limit and was stopped.',
       max_turns: 'It reached the most steps one run may take.',
       context_exhausted: 'The conversation got too long to continue.',
       cancelled: 'It was stopped before it finished.',

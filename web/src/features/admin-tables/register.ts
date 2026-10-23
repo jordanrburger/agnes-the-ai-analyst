@@ -5,7 +5,13 @@ type RegisterRequest = components['schemas']['RegisterTableRequest']
 
 export type RegisterSource = 'keboola' | 'bigquery' | 'databricks' | 'snowflake'
 export type RegisterMode =
-  'whole' | 'direct' | 'custom' | 'remote' | 'live' | 'synced_whole' | 'synced_custom'
+  | 'whole'
+  | 'direct'
+  | 'custom'
+  | 'remote'
+  | 'live'
+  | 'synced_whole'
+  | 'synced_custom'
 export type RefreshMode = 'on_change' | 'scheduled' | 'manual'
 export type SyncStrategy = 'full_refresh' | 'incremental' | 'partitioned'
 export type Enforcement = 'inherit' | 'service' | 'passthrough'

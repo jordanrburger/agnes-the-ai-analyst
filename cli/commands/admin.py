@@ -16,6 +16,7 @@ from cli.commands.admin_config import admin_config_app
 from cli.commands.admin_connection import admin_connection_app
 from cli.commands.admin_conversations import app as admin_conversations_app
 from cli.commands.admin_data_app_files import admin_data_app_files_secret_app
+from cli.commands.admin_data_apps import admin_data_apps_app
 from cli.commands.admin_data_package import admin_data_package_app
 from cli.commands.admin_digest import admin_digest_app
 from cli.commands.admin_directory import admin_directory_app
@@ -230,6 +231,12 @@ admin_app.add_typer(
     name="support-secret",
     help="Set the shared secrets for mirroring issue reports to a support tracker.\n\nWrite-only; the values are kept in the server's vault.",
     rich_help_panel=_SECTION_INSTANCE,
+)
+admin_app.add_typer(
+    admin_data_apps_app,
+    name="apps",
+    help="See every app, hand one to another owner, remove unused ones.",
+    rich_help_panel=_SECTION_CONTENT,
 )
 admin_app.add_typer(
     admin_data_app_files_secret_app,

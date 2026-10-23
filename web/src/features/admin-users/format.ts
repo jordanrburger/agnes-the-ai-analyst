@@ -12,5 +12,8 @@ export function plural(count: number, one: string, many: string): string {
 }
 
 export function foldAccents(value: string): string {
-  return value.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+  return value
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
 }

@@ -23,7 +23,8 @@ export interface ShareState {
   locked_groups?: { group_id: string; name: string }[] | null
   levels?: Record<string, string> | null
   users?:
-    { user_id: string; email?: string | null; name?: string | null; level?: string | null }[] | null
+    | { user_id: string; email?: string | null; name?: string | null; level?: string | null }[]
+    | null
   audience?: string | null
   visibility?: string
 }
@@ -83,7 +84,7 @@ export function newModel(opts: OpenRequest, groups: ShareGroup[], state: ShareSt
     pending: onlyShareable(state.pending_group_ids),
     declined: agent ? [...(state.declined ?? [])] : [],
     locked,
-    levelsAtOpen: { ...(state.levels ?? {}) },
+    levelsAtOpen: { ...state.levels },
     people: (state.users ?? []).map((u) => ({
       id: u.user_id,
       name: u.name || u.email || u.user_id,
@@ -93,7 +94,7 @@ export function newModel(opts: OpenRequest, groups: ShareGroup[], state: ShareSt
     removed: {},
     cleared: {},
     added: [],
-    levels: { ...(state.levels ?? {}) },
+    levels: { ...state.levels },
   }
 }
 

@@ -226,32 +226,24 @@
   // builds itself. Handles the future too (next refresh), which the global
   // datetime.js `formatRelative` does not.
   function parseTime(iso) {
-    if (!iso) return null;
-    if (window.AgnesTime && window.AgnesTime.parse) return window.AgnesTime.parse(String(iso));
-    const d = new Date(iso);
-    return isNaN(d.getTime()) ? null : d;
+    return iso ? window.AgnesWhen.parse(String(iso)) : null;
   }
   function relText(iso) {
     const d = parseTime(iso);
     if (!d) return "";
-    const diff = Math.round((d.getTime() - Date.now()) / 1000);
-    const future = diff > 0;
-    const sec = Math.abs(diff);
-    let span;
-    if (sec < 45) return future ? "in a moment" : "just now";
-    if (sec < 3600) span = Math.round(sec / 60) + " min";
-    else if (sec < 86400) span = Math.round(sec / 3600) + " h";
-    else if (sec < 86400 * 30) {
+    const sec = Math.round((d.getTime() - Date.now()) / 1000);
+    if (sec <= 0) return window.AgnesWhen.text(iso);
+    if (sec < 45) return "in a moment";
+    if (sec < 3600) return "in " + Math.round(sec / 60) + " min";
+    if (sec < 86400) return "in " + Math.round(sec / 3600) + " h";
+    if (sec < 86400 * 30) {
       const days = Math.round(sec / 86400);
-      span = days + (days === 1 ? " day" : " days");
-    } else {
-      return d.toLocaleDateString();
+      return "in " + days + (days === 1 ? " day" : " days");
     }
-    return future ? "in " + span : span + " ago";
+    return window.AgnesWhen.text(iso);
   }
   function fullTime(iso) {
-    const d = parseTime(iso);
-    return d ? d.toLocaleString() : "";
+    return window.AgnesWhen.exact(iso);
   }
   /** A `<time>` element reading "5 min ago", tooltip = local date + time. */
   function timeEl(iso) {
@@ -677,7 +669,7 @@
       } else if (action === "pin") {
         btn.addEventListener("click", function () {
           withConfirmedAction(
-            { title: "Pin v" + number + " as head?", message: "Readers see this version until you change it again.", confirmText: "Pin", danger: false, successMsg: "Head pinned to v" + number },
+            { title: "Make v" + number + " the current version?", message: "Readers see this version until you change it again.", confirmText: "Make current", danger: false, successMsg: "v" + number + " is now the current version" },
             function () { return putJSON(base + "/head", { mode: "pinned", number: Number(number) }); }
           );
         });
@@ -2082,10 +2074,10 @@
 
       function statusBadge(row) {
         if (row.status === "addressed") {
-          return el("span", "badge badge--success", "addressed in v" + row.addressed_in_version);
+          return el("span", "badge badge--success", "Addressed in v" + row.addressed_in_version);
         }
-        if (row.status === "dismissed") return el("span", "badge", "dismissed");
-        return el("span", "badge badge--info", "open");
+        if (row.status === "dismissed") return el("span", "badge", "Dismissed");
+        return el("span", "badge badge--info", "Open");
       }
 
       function renderMarkdown(target, text) {
@@ -2285,7 +2277,7 @@
         } catch (e) {
           showErr(errEl, "Request failed: " + (e && e.message ? e.message : e));
         } finally {
-          setBusy(submitBtn, false, "Post comment");
+          setBusy(submitBtn, false, "Post");
         }
       });
 
