@@ -6,6 +6,7 @@ import { OverflowMenu, useNarrow, type OverflowMenuItem } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { ApiError } from '../../api/errors'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
+import { canChangeLook } from '../agents-list/AgentLookDialog'
 import {
   agentDisplayName,
   agentStatus,
@@ -246,6 +247,7 @@ export function ConversationHeader({
   onDuplicate,
   onDelete,
   onTogglePanel,
+  onChangeLook,
   parentTopics,
 }: {
   agent: AgentIndexRow
@@ -259,6 +261,7 @@ export function ConversationHeader({
   onDuplicate: () => void
   onDelete: () => void
   onTogglePanel?: () => void
+  onChangeLook?: () => void
   parentTopics?: { items: TopicItem[] | null | undefined }
 }) {
   const recipient = isRecipient(agent)
@@ -331,6 +334,9 @@ export function ConversationHeader({
     ...topicItems,
     ...(owner && named && agent.editable
       ? [{ label: 'Edit agent', href: builderHref(agent) }]
+      : []),
+    ...(owner && onChangeLook && canChangeLook(agent)
+      ? [{ label: 'Change look…', onSelect: onChangeLook }]
       : []),
     ...(owner && named ? [{ label: 'Save as template…', onSelect: onSaveTemplate }] : []),
     ...(named ? [{ label: 'Duplicate', onSelect: onDuplicate }] : []),

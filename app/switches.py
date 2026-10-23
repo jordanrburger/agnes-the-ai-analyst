@@ -294,11 +294,8 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Glass-bot avatars for named agents: a body colour that identifies the agent and an "
-            "accessory that shows its role (glasses for an analyst, a headset for support), chosen "
-            "from the agent's name, role, description, instructions and attached plugins and "
-            "knowledge. An AI step refines the choice when a model credential is available; "
-            "otherwise a keyword rule decides. Owners can change the look or ask Agnes to choose "
+            "Glass-bot avatars for named agents: a body colour and shape that identify the agent, "
+            "picked so an owner's agents are easy to tell apart. Owners can change the look or ask Agnes to choose "
             "again. Off: agents keep the single-colour avatar they have today and the avatar "
             "routes answer 404. Choices are stored only on a Postgres-backed instance; on DuckDB "
             "the keyword look is computed on the fly and an owner's override is unavailable."

@@ -1259,15 +1259,6 @@ a.msg-source-chip.is-link:focus-visible {
 .msg-foot-toggle[aria-expanded="true"] .msg-foot-toggle-chevron {
   transform: rotate(180deg);
 }
-/* Deliberately declares NO `display`. A plain div is block already, and any
-   author `display` here would beat the UA stylesheet's
-   `[hidden] { display: none }` outright — cascade ORIGIN, which no
-   specificity on this rule can change — leaving the row open with `hidden`
-   set and ignored. That is exactly what happened while this was being built,
-   and only a browser could show it: the JS sets `hidden` correctly, so every
-   DOM test passed. The explicit rule below is the belt to that brace, so a
-   later `display:` added here cannot silently re-break the collapse. Same
-   trap documented at `.cloud-chat-jump[hidden]` and in activity_center.css. */
 .msg-trail,
 .msg-assumptions-list {
   margin-top: var(--space-2);
@@ -3483,12 +3474,36 @@ summary.cloud-chat-tool-head::-webkit-details-marker { display: none; }
   display: none;
 }
 
+/* --- Paused-session chip -----------------------------------------------
+ * Shown when the server reports sandbox_paused_at is set (session is
+ * memory-snapshotted, will resume on next connect). Uses the warning-
+ * accent tokens so it reads as a quiet "attention" state without alarming
+ * the user. Tokens only (var(--ds-*)); no raw hex. */
 .cloud-chat-paused-badge {
   flex: 0 0 auto;
   margin-left: var(--space-2);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--ds-accent-warn-line, var(--ds-border));
+  border-radius: var(--radius-pill, 999px);
+  background: var(--ds-accent-warn-bg, var(--ds-surface-dim));
+  color: var(--ds-accent-warn-ink, var(--ds-text-secondary));
   font-size: var(--text-xs);
+  line-height: 1.6;
+  letter-spacing: 0.02em;
+  text-transform: var(--tt-label, uppercase);
   pointer-events: none;
   user-select: none;
+}
+
+:root[data-look="next"] .cloud-chat-paused-badge {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: inherit;
+  line-height: inherit;
+  letter-spacing: normal;
+  text-transform: none;
 }
 
 .cloud-chat-shell.is-mini .cloud-chat-paused-badge {

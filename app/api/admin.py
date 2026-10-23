@@ -6287,10 +6287,9 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "agent_glass_avatars_enabled", False),
             "hint": (
-                "Glass-bot avatars for named agents: a body colour that identifies the agent and an "
-                "accessory that shows its role, chosen from its name, role, description, instructions "
-                "and attached plugins and knowledge. A model call refines the choice when a credential "
-                "is available. Owners can change the look or ask Agnes to choose again. OFF by default. "
+                "Glass-bot avatars for named agents: a body colour and shape that identify the agent, "
+                "picked so an owner's agents are easy to tell apart. "
+                "Owners can change the look or ask Agnes to choose again. OFF by default. "
                 "OFF: the avatar routes answer 404 and agents keep today's single-colour avatar. Choices "
                 "are stored only on a Postgres-backed instance. Read on every request."
             ),

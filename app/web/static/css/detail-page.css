@@ -466,6 +466,7 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .item-detail .pill,
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .plugin-detail .pill {
     background: var(--ds-surface-dim);
+    border: 1px solid var(--ds-border-light);
     color: var(--ds-text-secondary);
 }
 
@@ -477,6 +478,7 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .item-detail .pill.muted,
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .plugin-detail .pill.muted {
     background: none;
+    border-color: transparent;
     color: var(--ds-text-muted);
 }
 
@@ -485,8 +487,10 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
    place in the header where the resource colour appears as a fill. */
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .item-detail .pill.type {
     background: var(--kind-soft);
+    border: 1px solid color-mix(in srgb, var(--kind) 20%, transparent);
     color: var(--kind);
     font-weight: var(--fw-700, 700);
+    letter-spacing: var(--ls-label, 0.04em);
 }
 
 /* Curated / Flea provenance chips carry hardcoded amber and violet pairs.
@@ -496,13 +500,24 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .item-detail .pill.curated,
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .plugin-detail .pill.curated {
     background: var(--ds-accent-warn-bg);
+    border-color: var(--ds-accent-warn-line);
     color: var(--ds-accent-warn-ink);
 }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .item-detail .pill.flea,
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .plugin-detail .pill.flea {
     background: var(--ds-surface-dim);
+    border-color: var(--ds-border);
     color: var(--ds-text-secondary);
+}
+
+html[data-look="next"]:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) :is(.item-detail, .plugin-detail) .pill,
+html[data-look="next"]:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) :is(.item-detail, .plugin-detail) .pill.muted,
+html[data-look="next"]:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) .item-detail .pill.type,
+html[data-look="next"]:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) :is(.item-detail, .plugin-detail) .pill.curated,
+html[data-look="next"]:is([data-theme="paper"], [data-theme="dark"][data-theme-variant="paper"]) :is(.item-detail, .plugin-detail) .pill.flea {
+    border: 0;
+    letter-spacing: normal;
 }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .item-detail .hero-telemetry,
@@ -1144,8 +1159,17 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 /* The chip loses its own fill and rim: the panel is already the surface, and a
    pill inside a tinted box is two nested containers saying one thing. */
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-side__panel .detail-status {
+    height: auto;
+    padding: 0;
+    background: none;
+    border: 0;
+    color: var(--ds-text-primary);
     font-size: var(--fs-13, 13px);
-    font-weight: var(--fw-600, 600);
+    font-weight: var(--fw-650, 650);
+}
+
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-side__panel .detail-status::before {
+    background: var(--panel-ink);
 }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-side__panel .detail-side__note {
@@ -1166,6 +1190,57 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
     font-family: var(--ds-font-mono);
     font-size: var(--fs-11-5, 11.5px);
     color: var(--ds-text-secondary);
+}
+
+/* ── Status pills ─────────────────────────────────────────────────────
+   One badge vocabulary for every status on every detail page, routed
+   through the design system's status accents. Never colour-only: each
+   state carries its own word. */
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 22px;
+    padding: 0 9px;
+    border-radius: var(--ds-radius-pill);
+    background: var(--ds-surface-dim);
+    border: 1px solid var(--ds-border);
+    color: var(--ds-text-secondary);
+    font-size: var(--fs-11-5, 11.5px);
+    font-weight: var(--fw-600, 600);
+    white-space: nowrap;
+}
+
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-status::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-radius: var(--ds-radius-pill);
+    background: currentColor;
+}
+
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-status--ok {
+    background: var(--ds-accent-success-bg);
+    border-color: var(--ds-accent-success-line);
+    color: var(--ds-accent-success-ink);
+}
+
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-status--warn {
+    background: var(--ds-accent-warn-bg);
+    border-color: var(--ds-accent-warn-line);
+    color: var(--ds-accent-warn-ink);
+}
+
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-status--danger {
+    background: var(--ds-accent-danger-bg);
+    border-color: var(--ds-accent-danger-line);
+    color: var(--ds-accent-danger-ink);
+}
+
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-status--info {
+    background: var(--ds-accent-info-bg);
+    border-color: color-mix(in srgb, var(--ds-accent-info-line) 40%, transparent);
+    color: var(--ds-accent-info-ink);
 }
 
 /* ── Activity timeline ────────────────────────────────────────────────

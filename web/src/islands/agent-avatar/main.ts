@@ -23,7 +23,7 @@ function paint(host: HTMLElement): void {
   const state: AuraState = STATES.has(raw) ? raw : 'idle'
   const glass = kind !== 'default' && glassEnabled() ? lookFor(seed || 'agent') : null
   if (glass && seed && !hasLook(seed)) void refreshLooks()
-  const key = `${seed}|${kind}|${state}|${host.dataset.agentAvatarFace ?? ''}|${glass ? glass.colour : ''}`
+  const key = `${seed}|${kind}|${state}|${host.dataset.agentAvatarFace ?? ''}|${glass ? `${glass.colour}|${glass.shape}` : ''}`
   if (host.dataset.agentAvatarPainted === key) return
   if (kind !== 'default' && !seed) return
   const size = sizeOf(host)

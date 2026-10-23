@@ -2019,6 +2019,27 @@ def test_a_failed_turn_with_an_answer_is_not_written_twice(manager: ChatManager)
     asyncio.run(_run())
 
 
+def test_a_failed_turn_with_a_blank_answer_keeps_its_error(manager: ChatManager):
+    async def _run():
+        rows = await _run_turn(
+            manager,
+            [
+                {"type": "error", "kind": "engine_error", "message": "engine turn failed: 503"},
+                {"type": "assistant_message", "content": ""},
+                {"type": "done"},
+            ],
+        )
+        assert len(rows) == 1
+        assert rows[0].tool_calls[0] == {
+            "interrupted": True,
+            "reason": "turn_failed",
+            "error_kind": "engine_error",
+            "error_message": "engine turn failed: 503",
+        }
+
+    asyncio.run(_run())
+
+
 def _paused_turn_frames(answer: str) -> list[dict]:
     return [
         {"type": "token", "text": answer},
