@@ -50,6 +50,13 @@
     if (text !== undefined && text !== null) n.textContent = String(text);
     return n;
   }
+  function mark(tone, color, word) {
+    var n = el("span", "status-mark");
+    n.setAttribute("data-tone", tone);
+    n.setAttribute("data-color", color);
+    n.appendChild(el("span", "status-mark__label", word));
+    return n;
+  }
   function button(label, variant) {
     var b = el("button", "btn btn-" + (variant || "secondary") + " btn-sm", label);
     b.type = "button";
@@ -476,7 +483,7 @@
       tr.appendChild(td(target));
       tr.appendChild(td(eventList(w.events)));
       var status = el("span");
-      status.appendChild(el("span", "badge " + (w.active ? "badge--success" : "badge--danger"), w.active ? "active" : "disabled"));
+      status.appendChild(w.active ? mark("ready", "success", "Active") : mark("stopped", "neutral", "Disabled"));
       if (w.failures) status.appendChild(el("span", "aw-sub", w.failures + " failed deliver" + (w.failures === 1 ? "y" : "ies") + " in a row"));
       tr.appendChild(td(status));
       var actions = td(null, "aw-row-actions");
@@ -513,7 +520,7 @@
       tr.appendChild(td(eventList(w.events)));
       var st = statusLine(w.last_status ? w : { last_status: w.channel_last_status, last_error: w.channel_last_error, last_delivery_at: w.channel_last_delivery_at });
       var status = el("span");
-      status.appendChild(el("span", "badge " + (w.channel_active === false ? "badge--danger" : "badge--success"), w.channel_active === false ? "paused" : "active"));
+      status.appendChild(w.channel_active === false ? mark("paused", "neutral", "Paused") : mark("ready", "success", "Active"));
       status.appendChild(el("span", "aw-sub" + (st.failed ? " is-failed" : ""), st.text));
       tr.appendChild(td(status));
       var actions = td(null, "aw-row-actions");

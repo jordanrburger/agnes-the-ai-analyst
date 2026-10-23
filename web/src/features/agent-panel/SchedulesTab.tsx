@@ -15,7 +15,8 @@ import { ApiError } from '../../api/errors'
 import type { AgentSchedulesApi } from '../agent-schedules/api'
 import { nextRunState } from '../agent-schedules/nextRunState'
 import { TERMINAL_RUN_STATUSES, runOutcomeMessage } from '../agent-schedules/runs'
-import { StatusBadge, runStatusTone } from '../agent-schedules/StatusBadge'
+import { StatusMark } from '../../patterns/StatusMark'
+import { runStatus } from '../../patterns/statusWords'
 import type { ScheduleRow } from '../agent-schedules/types'
 
 const SCHEDULES_KEY = ['agent-schedules'] as const
@@ -34,17 +35,6 @@ interface LiveRun {
   name: string
   stale?: boolean
   stopped?: boolean
-}
-
-const RUN_STATUS_LABEL: Record<string, string> = {
-  queued: 'Queued',
-  running: 'Running',
-  succeeded: 'Succeeded',
-  failed: 'Failed',
-  needs_input: 'Needs input',
-  needs_attention: 'Needs attention',
-  cancelled: 'Cancelled',
-  expired: 'Expired',
 }
 
 const isActive = (status: string | undefined) => status === 'queued' || status === 'running'
@@ -97,9 +87,7 @@ function LastRunLine({ schedule, live }: { schedule: ScheduleRow; live: LiveRun 
   return (
     <p className="tw:flex tw:flex-wrap tw:items-center tw:gap-2 tw:text-sm" aria-live="polite">
       <span>{isActive(view.status) ? 'Run' : 'Last run'}</span>
-      <StatusBadge tone={runStatusTone(view.status)}>
-        {RUN_STATUS_LABEL[view.status] ?? view.status.replace(/_/g, ' ')}
-      </StatusBadge>
+      <StatusMark {...runStatus(view.status, null)} />
       {view.at ? <Timestamp value={view.at} /> : null}
       {view.sessionId ? (
         <ResourceChip

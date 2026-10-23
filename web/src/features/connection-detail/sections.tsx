@@ -2,34 +2,27 @@ import { Badge, Button } from '@keboola/design'
 import {
   IndexBody,
   Note,
-  signInStatus,
+  StatusMark,
   type SignInState as SignInWord,
   type Column,
   type DetailSection,
   type PageHeaderFact,
   type PageHeaderProps,
+  type PageHeaderStatus,
 } from '../../patterns'
 import type { SourceDetail, SourceTool } from './types'
 
-type BadgeColor = 'green-inverse' | 'orange-inverse' | 'red' | 'gray-inverse'
-
-interface Status {
-  label: string
-  color: BadgeColor
-}
-
-function StatusBadge({ status }: { status: Status }) {
-  return (
-    <Badge variant="pill" color={status.color}>
-      {status.label}
+function ToolPermission({ tool }: { tool: SourceTool }) {
+  if (!tool.allowed) return <StatusMark tone="unavailable" label="Writes not allowed" />
+  return tool.mutating ? (
+    <Badge variant="pill" color="orange-inverse">
+      Can change data
+    </Badge>
+  ) : (
+    <Badge variant="pill" color="gray-inverse">
+      Read-only
     </Badge>
   )
-}
-
-function toolStatus(tool: SourceTool): Status {
-  if (!tool.allowed) return { label: 'Writes not allowed', color: 'red' }
-  if (tool.mutating) return { label: 'Can change data', color: 'orange-inverse' }
-  return { label: 'Read-only', color: 'gray-inverse' }
 }
 
 interface SignInState {
@@ -80,7 +73,7 @@ const TOOL_COLUMNS: Column<SourceTool>[] = [
   {
     id: 'status',
     header: 'Status',
-    cell: (tool) => <StatusBadge status={toolStatus(tool)} />,
+    cell: (tool) => <ToolPermission tool={tool} />,
   },
 ]
 
@@ -91,7 +84,7 @@ export function headerSignIn(
 ): Pick<PageHeaderProps, 'status' | 'primaryAction' | 'secondaryAction'> {
   if (source.scope !== 'per_user') return {}
   const state = signInState(source)
-  const status = signInStatus(state.state)
+  const status: PageHeaderStatus = { signIn: state.state }
   if (state.primary) {
     return {
       status,

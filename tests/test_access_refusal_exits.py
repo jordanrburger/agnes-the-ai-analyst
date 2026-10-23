@@ -859,7 +859,8 @@ class TestADanglingGrantIsVisibleInstanceWide:
         # `itemOf` is an arrow const, not a function declaration — lifted by
         # its own anchor rather than by the brace walker.
         item_of = js[js.index("  const itemOf = (type, rid) => {") : js.index("  //: Does an everyone-wide grant")]
-        fns = f"{item_of}\n{fns}"
+        status_mark = js[js.index("  const STATUS_SHAPE = ") : js.index("  // datetime.js is loaded `defer`")]
+        fns = f"{status_mark}\n{item_of}\n{fns}"
         overview = {
             "groups": [{"id": "g1", "name": "Finance", "member_count": 3}],
             "families": [{"key": "knowledge", "display_name": "Knowledge", "blurb": ""}],

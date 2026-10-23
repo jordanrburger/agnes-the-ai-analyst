@@ -58,6 +58,8 @@ import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
 from src import url_safety
+from src.db_pg import exceeded_statement_bound
+from src.graph_read_bounds import library_read_bound
 from src.ingest.member_identity import is_reserved_member_stable_id
 from src.sharepoint_access import acl_facets
 from src.sharepoint_access.scope import ReadScope, Sql, merge_params
@@ -317,16 +319,6 @@ class GraphQueryTimeout(RuntimeError):
             self.reason = reason
 
 
-_PG_QUERY_CANCELED_SQLSTATE = "57014"
-
-
-def _is_statement_timeout(exc: sa.exc.DBAPIError) -> bool:
-    """True when a SQLAlchemy-wrapped driver error is Postgres cancelling the
-    statement because ``statement_timeout`` fired."""
-    orig = exc.orig
-    return getattr(orig, "sqlstate", None) == _PG_QUERY_CANCELED_SQLSTATE or type(orig).__name__ == "QueryCanceled"
-
-
 def _search_timeout_message(timeout_ms: int) -> str:
     return (
         f"The fact search did not finish within {timeout_ms / 1000:g} s and was cancelled. Narrow `q` to a "
@@ -375,7 +367,7 @@ def _typed_statement_timeout(budget: _ReadBudget) -> Iterator[None]:
     try:
         yield
     except sa.exc.DBAPIError as exc:
-        if _is_statement_timeout(exc):
+        if exceeded_statement_bound(exc):
             raise GraphQueryTimeout(budget.message, reason=budget.reason) from exc
         raise
 
@@ -2498,7 +2490,7 @@ class GraphPgRepository:
                         scope=scope,
                     )
         except sa.exc.DBAPIError as exc:
-            if _is_statement_timeout(exc):
+            if exceeded_statement_bound(exc):
                 raise GraphQueryTimeout(_search_timeout_message(timeout_ms)) from exc
             raise
 
@@ -3255,7 +3247,7 @@ class GraphPgRepository:
     # ------------------------------------------------------------------
 
     def _visible_nodes_for_corpus_cte(
-        self, scope: ReadScope, *, all_collections: bool = False, file_scoped: bool = False
+        self, scope: ReadScope, *, all_collections: bool = False, file_scoped: bool = False, materialized: bool = False
     ) -> Sql:
         """SQL for a ``visible(subject_id, is_revealed)`` CTE: facts with at
         least one OWN claim evidenced by ``:corpus_id`` (bound by the
@@ -3389,8 +3381,8 @@ class GraphPgRepository:
         if scope.unrestricted and not scope.all_evidence:
             return Sql(
                 candidates_sql
-                + """,
-            visible AS (
+                + f""",
+            visible AS {"MATERIALIZED " if materialized else ""}(
                 SELECT cand.subject_id,
                        (cand.subject_id IN (SELECT subject_id FROM revealed_ids)) AS is_revealed
                 FROM candidates cand
@@ -3415,7 +3407,7 @@ class GraphPgRepository:
                       AND co.verdict IN ('wrong', 'restricted')
                 )
             ),
-            visible AS (
+            visible AS {"MATERIALIZED " if materialized else ""}(
                 SELECT cand.subject_id,
                        (cand.subject_id IN (SELECT subject_id FROM revealed_ids)) AS is_revealed
                 FROM candidates cand
@@ -3463,13 +3455,13 @@ class GraphPgRepository:
         "none you can see", which is the same non-disclosure
         ``search()`` makes.
         """
-        cte = self._visible_nodes_for_corpus_cte(scope, all_collections=True)
+        cte = self._visible_nodes_for_corpus_cte(scope, all_collections=True, materialized=True)
         sql = sa.text(
             f"WITH {cte} "
             "SELECT f.type, COUNT(*) AS n FROM visible v JOIN nodes f ON f.id = v.subject_id "
             "GROUP BY f.type ORDER BY f.type"
         )
-        with self._engine.connect() as conn:
+        with library_read_bound("type map"), self._engine.connect() as conn:
             rows = conn.execute(sql, cte.params).mappings().all()
         return {r["type"]: int(r["n"]) for r in rows}
 
@@ -3489,7 +3481,7 @@ class GraphPgRepository:
         ``all_collections=True`` — never a naive
         ``SELECT type, COUNT(*) FROM edges GROUP BY type``, which would be
         the S2 existence oracle for edges."""
-        cte = self._visible_edges_for_corpus_cte(scope, all_collections=True)
+        cte = self._visible_edges_for_corpus_cte(scope, all_collections=True, materialized=True)
         # An edge's own evidence is not the whole of what makes it reachable:
         # `neighbors` resolves the OTHER endpoint per hop and skips the edge
         # when that fact is withheld, so an edge into a `wrong`/`restricted`
@@ -3520,7 +3512,7 @@ class GraphPgRepository:
             f"{endpoint_gate} "
             "GROUP BY e.type ORDER BY e.type"
         )
-        with self._engine.connect() as conn:
+        with library_read_bound("type map"), self._engine.connect() as conn:
             rows = conn.execute(sql, cte.params).mappings().all()
         return {r["type"]: int(r["n"]) for r in rows}
 
@@ -3590,7 +3582,7 @@ class GraphPgRepository:
             """
         )
         out: Dict[str, List[Dict[str, Any]]] = {t: [] for t in types}
-        with self._engine.connect() as conn:
+        with library_read_bound("facets"), self._engine.connect() as conn:
             for r in conn.execute(sql, params).mappings():
                 bucket = out.setdefault(r["type"], [])
                 if len(bucket) >= limit_per_type:
@@ -3888,7 +3880,9 @@ class GraphPgRepository:
                 out[corpus_id] = int(row[0]) if row else 0
         return out
 
-    def _visible_edges_for_corpus_cte(self, scope: ReadScope, *, all_collections: bool = False) -> Sql:
+    def _visible_edges_for_corpus_cte(
+        self, scope: ReadScope, *, all_collections: bool = False, materialized: bool = False
+    ) -> Sql:
         """SQL for an ``edge_visible(subject_id)`` CTE over EDGES evidenced
         by ``:corpus_id`` — the edge analogue of
         :meth:`_visible_nodes_for_corpus_cte`, used by
@@ -3972,8 +3966,8 @@ class GraphPgRepository:
         if scope.unrestricted:
             return Sql(
                 candidates_sql
-                + """,
-            edge_visible AS (
+                + f""",
+            edge_visible AS {"MATERIALIZED " if materialized else ""}(
                 SELECT cand.subject_id
                 FROM edge_candidates cand
             )
@@ -3982,7 +3976,7 @@ class GraphPgRepository:
         return Sql(
             candidates_sql
             + f""",
-            edge_visible AS (
+            edge_visible AS {"MATERIALIZED " if materialized else ""}(
                 SELECT cand.subject_id
                 FROM edge_candidates cand
                 WHERE {revealed_visible}
