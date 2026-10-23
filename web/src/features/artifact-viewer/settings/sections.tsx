@@ -29,7 +29,7 @@ export function ReachSection({
   const r = ctx.reach
   const account = isAdmin && r.data.account_id && r.data.account_name ? r.data : null
   return (
-    <SidePanelSection title="Who sees what" description={r.who.text}>
+    <SidePanelSection title="Who sees what">
       <FactList
         layout="rows"
         wrapLabels

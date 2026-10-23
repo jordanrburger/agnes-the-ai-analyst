@@ -85,7 +85,7 @@ export function AnalyticsSection({
   return (
     <SidePanelSection
       title="Who opened it"
-      description="Reads are recorded only while this is on: who opened the artifact and which version, at most once per reader every 15 minutes. Visitors of a public link are counted without a name."
+      description="Applies at once, without Save. Reads are recorded only while this is on: who opened the artifact and which version, at most once per reader every 15 minutes. Visitors of a public link are counted without a name."
       end={
         <span className="tw:flex tw:items-center tw:gap-2">
           <Label htmlFor={switchId} className="tw:sr-only">
@@ -161,6 +161,16 @@ const EVENTS = [
   { value: 'read', label: 'Read' },
   { value: 'expiry', label: 'Expiry (timed by the reminder under Lifecycle)' },
 ]
+
+const EVENT_WORD: Record<string, string> = {
+  version: 'New version',
+  comment: 'Comment',
+  read: 'Read',
+  expiry: 'Expiry',
+}
+
+const eventWords = (events: string[] | null | undefined) =>
+  (events ?? []).map((e) => EVENT_WORD[e] ?? e).join(', ')
 
 export function NotificationsSection({
   api,
@@ -304,13 +314,19 @@ export function NotificationsSection({
               title={w.url ?? 'URL'}
               sub={[
                 'URL',
-                (w.events ?? []).join(', '),
-                w.active === false ? 'Disabled' : 'Active',
-                w.failures ? `${w.failures} failed deliveries in a row` : null,
+                eventWords(w.events),
                 w.auth_header_name ? `Auth header: ${w.auth_header_name}` : null,
               ]
                 .filter(Boolean)
                 .join(' · ')}
+              note={
+                w.active === false
+                  ? 'Disabled'
+                  : w.failures
+                    ? `${w.failures} failed deliveries in a row`
+                    : undefined
+              }
+              noteTone={w.active === false ? 'warning' : 'danger'}
               action={
                 <OverflowMenu
                   label={`Actions for ${w.url ?? 'this webhook'}`}
@@ -333,9 +349,10 @@ export function NotificationsSection({
               key={`a-${w.id}`}
               interactive={false}
               title={w.channel_name || (w.target_kind === 'agent' ? 'My agent' : 'My channel')}
+              note={w.channel_active === false ? 'Paused' : undefined}
+              noteTone="warning"
               sub={[
-                (w.events ?? []).join(', '),
-                w.channel_active === false ? 'Paused' : 'Active',
+                eventWords(w.events),
                 w.channel_last_delivery_at
                   ? `Last: ${relativeAgo(w.channel_last_delivery_at)}`
                   : 'Nothing delivered yet',
@@ -418,6 +435,7 @@ export function NotificationsSection({
                   Send test
                 </Button>
                 <Button
+                  variant="secondary"
                   size="small"
                   disabled={!url.trim() || events.length === 0 || add.isPending}
                   onClick={() => add.mutate()}

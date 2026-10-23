@@ -391,7 +391,14 @@ function SecurityCheck({
       )}
       {review.findings.map((f, i) => (
         <p key={i} className={HINT}>
-          {`[${String(f.severity ?? '')}] ${String(f.where ?? '')}: ${String(f.why ?? '')}`}
+          {[
+            f.severity
+              ? String(f.severity).charAt(0).toUpperCase() + String(f.severity).slice(1)
+              : null,
+            [f.where, f.why].filter(Boolean).map(String).join(': '),
+          ]
+            .filter(Boolean)
+            .join(' · ')}
         </p>
       ))}
       {(isAdmin || !state || state === 'error') && (

@@ -213,7 +213,7 @@ export function SettingsSheet({
             ? 'Saving…'
             : dirty.length > 0
               ? 'Unsaved changes'
-              : 'Changes to comments, lifecycle, readers, Ask and data save together here.'}
+              : 'Comments, lifecycle, readers, Ask and data save together with Save. The other sections apply at once.'}
       </span>
       <Button variant="invisible" onClick={close} disabled={save.isPending}>
         Cancel
