@@ -310,6 +310,28 @@ An Admin can look at the same list for a named person with
 starts no run, uses no sign-in of that person and is recorded in the audit
 trail.
 
+## How your agent looks
+
+When your administrator turns on agent looks, each named agent you see is
+drawn as a small glass bot with its own colour and one of six shapes, so your
+agents are easy to tell apart in lists and chats. Agnes picks the look for
+you and avoids repeating a colour and shape you already use on another
+agent. The bot's face and motion show what the agent is doing:
+thinking, working, waiting for you, failed or paused. In lists the bots stay
+calm and only look around when your pointer comes near; with reduced motion
+turned on in your system settings they stay still. A browser without WebGL
+keeps the plain round avatar.
+
+To choose the look yourself, open an agent you own on [Agents](/agents), open
+its **⋯** menu and pick **Change look…**. Pick a shape and a colour, check the preview and
+select **Save look**. Your choice stays until you change it. To hand the
+choice back, open **Change look…** again and select **Let Agnes choose**.
+
+Only the agent's owner can change its look, and the default agent keeps
+Agnes's own mark. Choosing a look by hand needs an instance that stores app
+state in Postgres; on other instances Agnes still picks a look, but
+**Change look…** is not shown.
+
 ## Sharing an agent
 
 Only a ready agent can be shared, so the people you share it with always get
