@@ -68,6 +68,7 @@ export function LiveEditor({
   const [baseVersion, setBaseVersion] = useState(copy.base_version ?? null)
   const [busy, setBusy] = useState(false)
   const [resolving, setResolving] = useState(false)
+  const [conflictHidden, setConflictHidden] = useState(false)
   const [revision, setRevision] = useState(copy.revision)
 
   const frontMatterRef = useRef(prepared.frontMatter)
@@ -350,6 +351,10 @@ export function LiveEditor({
   const conflict = status.state === 'conflict'
 
   useEffect(() => {
+    if (!conflict) setConflictHidden(false)
+  }, [conflict])
+
+  useEffect(() => {
     editor?.setEditable(ready && !conflict)
   }, [editor, ready, conflict])
 
@@ -428,6 +433,7 @@ export function LiveEditor({
     <div
       ref={rootRef}
       style={{
+        position: 'relative',
         display: 'flex',
         flexDirection: 'column',
         minHeight: 0,
@@ -603,12 +609,23 @@ export function LiveEditor({
           }
         />
       )}
-      {conflict && (
+      {conflict && conflictHidden && (
+        <div style={{ position: 'absolute', top: 64, left: 0, right: 0, padding: '0 16px' }}>
+          <Note
+            tone="warn"
+            heading="This document changed somewhere else"
+            action={{ label: 'Choose a version', onClick: () => setConflictHidden(false) }}
+          >
+            Saving is paused until you choose.
+          </Note>
+        </div>
+      )}
+      {conflict && !conflictHidden && (
         <DialogShell
           open
           title="This document changed somewhere else"
           body="It was saved from another tab or window. Your text is still here. Choose which version to keep."
-          onDismiss={() => undefined}
+          onDismiss={() => setConflictHidden(true)}
           actions={
             <>
               <Button
