@@ -282,6 +282,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="library_knowledge_map",
+        purpose="rollout",
+        introduced="2026-10-22",
+        issue=5315,
+        config_keys=("features", "library_knowledge_map"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A 'What Agnes knows' card at the top of the Library's All view: a live map of the "
+            "Knowledge Graph (entities and how they connect, only what the reader may see), with "
+            "a panel per entity listing its connections and the documents behind it. Needs `graph` "
+            "on; with an empty graph the card stays hidden. Hides UI only."
+        ),
+    ),
+    Switch(
         name="new_look",
         purpose="rollout",
         introduced="2026-10-22",
@@ -318,6 +337,25 @@ SWITCHES: tuple[Switch, ...] = (
             "Apps folded into Artifacts: /apps opens Artifacts filtered to apps, the Apps rail row "
             "hides, and Artifacts lists apps with Kind and Hosting filters. Needs Artifacts and data "
             "apps on. Off: /apps is its own page and Artifacts lists only pages."
+        ),
+    ),
+    Switch(
+        name="plugins_destination",
+        purpose="rollout",
+        introduced="2026-10-22",
+        issue=5323,
+        config_keys=("features", "plugins_destination_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "A Plugins page in the sidebar for skills, plugins and connections, with the Library "
+            "keeping data and knowledge only; old Library and marketplace links open Plugins, and a "
+            "skill or plugin a person publishes is added to their own stack. Off: /plugins is not "
+            "reachable and the Library keeps its Overview, skills, plugins and connections."
         ),
     ),
     Switch(

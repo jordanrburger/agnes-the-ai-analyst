@@ -6546,6 +6546,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "results reach the model unchanged. Takes effect on the next tool call."
             ),
         },
+        "library_knowledge_map": {
+            "kind": "bool",
+            "default": _flag_default("features", "library_knowledge_map", False),
+            "hint": (
+                "A 'What Agnes knows' map of the Knowledge Graph at the top of the "
+                "Library, with a panel per entity and the documents behind it. Needs "
+                "the graph on. OFF by default. Hides UI only."
+            ),
+        },
         "new_look": {
             "kind": "select",
             "options": ["off", "preview", "on"],
@@ -6562,6 +6571,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Apps listed inside Artifacts with Kind and Hosting filters; /apps opens that list "
                 "and the Apps sidebar row hides. OFF by default: Apps keeps its own page."
+            ),
+        },
+        "plugins_destination_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "plugins_destination_enabled", False),
+            "hint": (
+                "A Plugins page for skills, plugins and connections, with the Library keeping data "
+                "and knowledge. OFF by default: the Library keeps all of them and /plugins is not "
+                "reachable."
             ),
         },
         "agent_artifact_reach": {
@@ -18432,6 +18450,13 @@ async def admin_override_store_submission(
             # Re-read after promotion so attribution picks up the
             # new version's name/type if a rename was bundled in.
             entity_row = ents_repo.get(entity_id) or entity_row
+    if target_version_no == 1:
+        from app.api.store import add_for_author
+
+        try:
+            add_for_author(entity_id)
+        except Exception:
+            logger.exception("admin override: could not add %s for its author", entity_id)
 
     # v46: attribution lookup is live — the next UsageProcessor tick
     # preloads the newly-approved entity by name.
@@ -18644,6 +18669,13 @@ def _rescan_under_claim(
         entity_row = ents.get(entity_id) or {}
         if target_n is not None and target_n > int(entity_row.get("version_no") or 0):
             promote_to_version(entity_id, target_n, ents)
+        if target_n == 1:
+            from app.api.store import add_for_author
+
+            try:
+                add_for_author(entity_id)
+            except Exception:
+                logger.exception("admin rescan: could not add %s for its author", entity_id)
         # v46: attribution lookup is live — no explicit refresh needed.
     audit_repo().log(
         user_id=user["id"],

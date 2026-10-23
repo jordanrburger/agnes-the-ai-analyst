@@ -603,11 +603,17 @@ auth:
 #                                    # Independent of `instance.theme`: set each one
 #                                    # directly. Env override:
 #                                    # AGNES_STACK_AUTO_MEMBERSHIP.
+#   library_knowledge_map: true      # "What Agnes knows" map at the top of the
+#                                    # Library's All view. Needs graph on.
+#                                    # Off (default): no map.
+#
 #   new_look: "off"                  # The new look: "off" (default) for nobody,
 #                                    # "preview" lets a person opt in per browser
 #                                    # with ?look=next, "on" for everyone.
 #   artifacts_apps_merged_enabled: true  # Apps listed inside Artifacts; /apps opens
 #                                    # that list. Off (default): Apps keeps its page.
+#   plugins_destination_enabled: true    # A Plugins page for skills, plugins and
+#                                    # connections. Off (default): they stay in Library.
 #
 #   # Four surfaces the admin cleanup retired. All default false — the pages
 #   # and their APIs are intact, so setting one to true brings the surface

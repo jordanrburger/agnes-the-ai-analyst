@@ -60,6 +60,7 @@ from app.instance_config import (
     get_nav_style,
     get_news_enabled,
     get_onboarding_enabled,
+    get_plugins_destination_enabled,
     get_privacy_policy_url,
     get_rail_library_bands_enabled,
     get_store_moderation_enabled,
@@ -786,6 +787,7 @@ def _journey_rail(user_id: object) -> object:
 templates.env.globals["journey_rail"] = _journey_rail
 templates.env.globals["data_apps_enabled"] = _data_apps_nav_enabled
 templates.env.globals["look_mode"] = look_mode
+templates.env.globals["plugins_destination_enabled"] = get_plugins_destination_enabled
 templates.env.globals["artifacts_apps_merged_enabled"] = get_artifacts_apps_merged_enabled
 
 
@@ -1058,11 +1060,11 @@ _RAIL_DETAIL_BACK: dict[str, tuple[str, str]] = {
     "memory_domain": ("/library?section=memory_domain", "All memory"),
     "recipe": ("/library?section=recipe", "All recipes"),
     "data_app": ("/apps", "All apps"),
-    "plugin": ("/library?section=plugin", "All plugins"),
-    "skill": ("/library?section=skill", "All skills"),
+    "plugin": ("/plugins?view=plugins", "All plugins"),
+    "skill": ("/plugins?view=skills", "All skills"),
     "agent": ("/agents?view=templates", "All agent templates"),
     "files": ("/library?section=files", "Library"),
-    "mcp_source": ("/library?section=mcp_source", "All connections"),
+    "mcp_source": ("/plugins?view=connections", "All connections"),
     # The flat metric/glossary registries are not a `type_key`: they are a
     # destination the Library links OUT to, not one of its bands, so they have
     # no `?section=` to open. They get the Definitions strip's anchor instead.
@@ -1073,6 +1075,13 @@ _RAIL_DETAIL_BACK: dict[str, tuple[str, str]] = {
     # a bare /library did anyway. The strip sits ABOVE the inventory now, so
     # the anchor lands at the head of the page either way.
     "semantics": ("/library#lib-defs", "Library"),
+}
+
+
+_RAIL_DETAIL_BACK_LIBRARY: dict[str, tuple[str, str]] = {
+    "plugin": ("/library?section=plugin", "All plugins"),
+    "skill": ("/library?section=skill", "All skills"),
+    "mcp_source": ("/library?section=mcp_source", "All connections"),
 }
 
 
@@ -1094,7 +1103,8 @@ def _detail_back(kind: str, href: str, label: str, marketplace_tab: str | None =
     """
     if kind == "data_app" and _artifacts_nav_enabled() and get_artifacts_apps_merged_enabled():
         return {"href": "/artifacts?kind=App", "label": "Artifacts"}
-    rail = _RAIL_DETAIL_BACK.get(kind)
+    rail = _RAIL_DETAIL_BACK.get(kind) if get_plugins_destination_enabled() else _RAIL_DETAIL_BACK_LIBRARY.get(kind)
+    rail = rail or _RAIL_DETAIL_BACK.get(kind)
     if not rail:
         return {"href": "/library", "label": "Library"}
     # Named browse destinations own their sections outright once the switch
@@ -1999,7 +2009,8 @@ async def catalog(
     """
     if get_named_browse_destinations_enabled():
         return RedirectResponse(url="/data-packages", status_code=302)
-    return RedirectResponse(url="/library?scope=available", status_code=302)
+    target = "/library?view=data" if get_plugins_destination_enabled() else "/library?scope=available"
+    return RedirectResponse(url=target, status_code=302)
 
 
 @router.get("/stack", response_class=HTMLResponse)
@@ -5082,7 +5093,10 @@ async def marketplace_listing(
         if tab == "my":
             return RedirectResponse(url="/marketplace?stack=in_stack", status_code=302)
         return await run_in_threadpool(_render_library, request, user, conn, destination=MARKETPLACE)
-    target = "/library?scope=mine" if tab == "my" else "/library?scope=available"
+    if get_plugins_destination_enabled():
+        target = "/plugins?avail=Added%2CAlways+on" if tab == "my" else "/plugins"
+    else:
+        target = "/library?scope=mine" if tab == "my" else "/library?scope=available"
     return RedirectResponse(url=target, status_code=302)
 
 

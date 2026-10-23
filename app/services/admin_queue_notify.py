@@ -14,6 +14,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.services.memory_queue_counts import invalidate_counts
 from src.models.issue_reports import issue_ref
+from src.store_naming import TITLE_ACRONYMS
 
 logger = logging.getLogger(__name__)
 
@@ -171,10 +172,20 @@ def _person(value: Any) -> str | None:
     return text
 
 
+def keep_acronyms(text: str) -> str:
+    def canonical(match: re.Match[str]) -> str:
+        word = match.group(0)
+        if word != word.lower() and word != word.capitalize():
+            return word
+        return TITLE_ACRONYMS.get(word.lower(), word)
+
+    return re.sub(r"[A-Za-z][A-Za-z0-9]*", canonical, text)
+
+
 def display_name(name: Any) -> str:
     text = re.sub(r"__archived__\d+$", "", str(name or "")).strip()
     if re.fullmatch(r"[a-z0-9]+(?:[-_][a-z0-9]+)*", text):
-        words = _humanize(text)
+        words = keep_acronyms(_humanize(text))
         return words[:1].upper() + words[1:]
     return text
 
@@ -185,7 +196,8 @@ def _readable_version(version: Any) -> str | None:
 
 
 def _submission_card(row: dict) -> dict:
-    name = _join(row.get("title") or display_name(row.get("name")), _readable_version(row.get("version")), sep=" ")
+    title = keep_acronyms(str(row.get("title") or "")) or display_name(row.get("name"))
+    name = _join(title, _readable_version(row.get("version")), sep=" ")
     name = name or "Untitled"
     event = _SUBMISSION_EVENTS.get(row.get("status"), "Blocked before publishing")
     return {

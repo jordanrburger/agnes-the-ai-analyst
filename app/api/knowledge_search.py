@@ -163,7 +163,7 @@ def _result_web_path(result: dict, corpus_slugs: dict[str, str] | None = None) -
         name = result.get("slug") or result.get("name")
         if marketplace_id and name:
             return f"/marketplace/curated/{quote(str(marketplace_id), safe='')}/{quote(str(name), safe='')}"
-        return "/library?section=plugin"
+        return "/plugins?view=plugins"
     # Any other/future type: the Library is the closest browsable
     # destination this endpoint knows about — the same fallback `hrefFor`
     # uses when nothing more specific applies.

@@ -1823,6 +1823,22 @@ FIELDS: dict[str, _Field] = {
         "help": "Lists apps in Artifacts with Kind and Hosting filters. Off: Apps keeps its own page.",
         "control": "toggle",
     },
+    "features.plugins_destination_enabled": {
+        "label": "Plugins page",
+        "area": "look",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "Skills, plugins and connections get their own page; the Library keeps data and knowledge.",
+        "control": "toggle",
+    },
+    "features.library_knowledge_map": {
+        "label": "Knowledge map in Library",
+        "area": "knowledge",
+        "group": "Library",
+        "tier": "advanced",
+        "help": "A map of what Agnes knows at the top of the Library. Needs the Knowledge Graph on.",
+        "control": "toggle",
+    },
     "features.news_enabled": {
         "label": "Product news page",
         "area": "look",

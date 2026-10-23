@@ -281,7 +281,28 @@ def _owner_sign_ins(agent_ids: List[str]) -> Dict[str, set[str]]:
     }
 
 
-_ACRONYMS = frozenset({"ai", "api", "bi", "crm", "csv", "kpi", "mrr", "pdf", "sql", "ui", "url"})
+_ACRONYMS = frozenset(
+    {
+        "ai",
+        "api",
+        "arr",
+        "bi",
+        "crm",
+        "csv",
+        "kpi",
+        "mrr",
+        "nps",
+        "pdf",
+        "q1",
+        "q2",
+        "q3",
+        "q4",
+        "roi",
+        "sql",
+        "ui",
+        "url",
+    }
+)
 _SLUG = re.compile(r"^[a-z0-9]+(?:[-_][a-z0-9]+)+$")
 
 
