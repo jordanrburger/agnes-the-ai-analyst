@@ -65,6 +65,9 @@ export const BootstrapSchema = z.object({
   standing_instructions: z.boolean().optional(),
   news: z.boolean().optional(),
   graph: z.boolean().optional(),
+  feature_off: z
+    .object({ name: z.string(), what: z.string(), setting_href: z.string().nullable() })
+    .optional(),
   web_journey_metrics: z.boolean().optional(),
   switches: z
     .object({ plugins_destination: z.boolean(), agents_inbox_next: z.boolean() })

@@ -128,36 +128,6 @@
   .fbar__count { font-size: var(--fs-12-5, 12.5px); color: var(--ds-text-muted); white-space: nowrap; }
   .adp-noresults { padding: 22px 14px; text-align: center; color: var(--ds-text-muted); font-size: var(--fs-13, 13px); }
 
-  /* ── The two status cells ────────────────────────────────────────────
-     WHO CAN USE THIS — a fact, in the shared read-only access vocabulary
-     (`.fbar-card__access--fixed`: bare text, no box, no chevron, which is
-     exactly what "a state you cannot change from here" looks like on the
-     Library row). Only the unshared state takes a colour: it is the one that
-     strands analysts, and a package nobody can see is worth spotting down a
-     column of forty. */
-  .adp-share--none { color: var(--ds-accent-warn-ink); font-weight: 600; }
-  .adp-share--none svg { color: currentColor; }
-
-  /* ACCESS — one chip, for the one thing worth acting on. An empty package
-     shows no tier at all rather than a misleading one: it delivers nothing
-     however it is shared, and the Tables column beside it already says so in
-     the place a reader scanning for emptiness is looking. Same 26px box in
-     every state, so the rows keep one height.
-
-     `max-width: 100%`, not 60%: the columns are fixed percentages, so 60% of
-     the Tables cell was 41px of pill around 58px of nowrap text — the words
-     hung outside their own tint. The cell is the cap. */
-  .adp-chip {
-    flex: none; display: inline-flex; align-items: center; gap: 5px;
-    box-sizing: border-box; height: 26px; max-width: 100%; padding: 0 10px;
-    border-radius: var(--ds-radius-pill);
-    font-size: var(--fs-12, 12px); font-weight: 600; white-space: nowrap;
-    color: var(--ds-text-muted); background: color-mix(in srgb, var(--ds-text-primary) 6%, transparent);
-  }
-  .adp-chip svg { width: 12px; height: 12px; flex: none; }
-  .adp-chip--warn { color: var(--ds-accent-warn-ink); background: var(--ds-accent-warn-bg); }
-  .adp-chip--auto { color: var(--ds-primary-dark); background: var(--ds-primary-light); }
-
   /* The unpackaged pile used to be a page-local tray — a dashed amber card
      with a wall of up to 24 mono table-name chips in it. It said the same KIND
      of thing the Tables lens says in one shared `.apg-strip--warn` line

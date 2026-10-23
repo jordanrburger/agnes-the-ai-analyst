@@ -54,6 +54,7 @@ from connectors.snowflake.settings import (
     SF_TOKEN_ENV,
 )
 from src.audit_helpers import client_kind_from_user, log_safe
+from src.graph_read_bounds import LIBRARY_READ_TIMEOUT_S_DEFAULT
 from src.identifier_validation import (
     is_safe_identifier as _is_safe_identifier,
 )
@@ -5840,6 +5841,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "rule."
             ),
         },
+        "library_read_timeout_s": {
+            "kind": "int",
+            "default": LIBRARY_READ_TIMEOUT_S_DEFAULT,
+            "hint": (
+                "Seconds each Library graph query (the type map's node count, its edge count, and the "
+                "facets query, each separately) may run before the database cancels it and the caller "
+                "gets a timeout error. Applies on the next request."
+            ),
+        },
     },
     "acl_sync": {
         "guarantee_mode": {
@@ -6481,7 +6491,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "coach-mark tours (the welcome walkthrough on /chat, the /agents "
                 "and Connect cards, the skill-builder mark) and the analyst "
                 "checklist card in the rail foot, with its popover, its replay "
-                'control and the profile menu\'s "Start over onboarding" entry. '
+                'control and the Help menu\'s "Restart getting started" entry. '
                 "ON by default — a kill switch for an instance whose users already "
                 "know the product, not a new feature. The ADMIN setup chain is a "
                 "different card and is not affected. Hides UI only: "

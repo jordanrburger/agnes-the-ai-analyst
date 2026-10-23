@@ -334,7 +334,7 @@
       }
     },
     "agents.status_ready": {
-      "text": "\u25cf Ready",
+      "text": "Ready",
       "vars": [],
       "web": {
         "file": "app/web/templates/agents.html",
@@ -343,7 +343,7 @@
       }
     },
     "agents.status_draft": {
-      "text": "\u25cb Draft",
+      "text": "Draft",
       "vars": [],
       "web": {
         "file": "app/web/templates/agents.html",

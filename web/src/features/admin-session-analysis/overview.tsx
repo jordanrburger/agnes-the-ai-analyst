@@ -133,7 +133,7 @@ function sortCategories(rows: CategoryRow[], ordering: CategoryOrdering): Catego
 export function SuccessCell({ rate }: { rate: number }) {
   if (rate >= 40) return <>{`${rate}%`}</>
   return (
-    <Badge variant="pill" color="red">
+    <Badge variant="pill" color="orange-inverse">
       {`${rate}%`}
     </Badge>
   )

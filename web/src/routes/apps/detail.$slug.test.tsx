@@ -101,14 +101,14 @@ function mount(overrides: Record<string, Handler> = {}, userId = 'user_1') {
 }
 
 describe('DataAppDetailPage', () => {
-  it('shows a hosted app owner, state, sharing badge and data packages', async () => {
+  it('shows a hosted app owner, no status while it is healthy, and data packages', async () => {
     handlers.set(`GET /api/data-apps/${SLUG}`, () => json(HOSTED_APP))
     mount()
     await screen.findByText('My App')
     expect(screen.getByText('App')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /All apps/ })).toHaveAttribute('href', '/apps')
     expect(screen.getByText('a hosted app')).toBeInTheDocument()
-    expect(screen.getByText('Running')).toBeInTheDocument()
+    expect(document.querySelector('.page-header')).not.toHaveTextContent('Running')
     const band = screen.getByLabelText('At a glance')
     expect(band).toHaveTextContent('Owner')
     expect(band).toHaveTextContent('ada@example.com')
@@ -155,7 +155,7 @@ describe('DataAppDetailPage', () => {
     mount({}, 'system')
     await screen.findByText('My App')
     expect(screen.getByText('Keboola')).toBeInTheDocument()
-    expect(screen.getByText('Linked')).toBeInTheDocument()
+    expect(document.querySelector('.page-header')).not.toHaveTextContent('Linked')
   })
 
   it('shows the state_detail error as a warning note', async () => {
@@ -165,7 +165,7 @@ describe('DataAppDetailPage', () => {
     mount()
     await screen.findByText('My App')
     expect(screen.getByText('boom').closest('.note')).toHaveClass('note--warn')
-    expect(screen.getByText('Failed')).toBeInTheDocument()
+    expect(screen.getByText('Failed', { selector: '.status-mark__label' })).toBeInTheDocument()
   })
 
   it('does not show a note when there is no error', async () => {
