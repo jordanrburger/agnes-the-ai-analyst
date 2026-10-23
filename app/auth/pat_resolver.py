@@ -229,7 +229,7 @@ OAUTH_TOKEN_HASH_CLAIM = "parent_oauth_token_hash"
 def credential_anchor_claims(payload: Mapping[str, Any], token: str | None) -> dict[str, Any]:
     claims: dict[str, Any] = {}
     if payload.get("typ") == "session" and payload.get("iat") is not None and payload.get("sub"):
-        claims[SESSION_CLAIM] = {"sub": payload["sub"], "iat": int(payload["iat"])}
+        claims[SESSION_CLAIM] = {"sub": payload["sub"], "iat": int(payload["iat"]), "exp": payload.get("exp")}
     elif SESSION_CLAIM in payload:
         claims[SESSION_CLAIM] = payload[SESSION_CLAIM]
     if payload.get("scope") == "mcp-oauth" and token:
@@ -249,15 +249,22 @@ def _is_storable_text(value: Any) -> bool:
     return True
 
 
+def _is_epoch_seconds(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
 def _session_anchor_refusal(user: Mapping[str, Any], session: Any) -> ResolutionReason | None:
     if not isinstance(session, Mapping):
         return "invalid_token"
-    sub, iat = session.get("sub"), session.get("iat")
-    if not _is_storable_text(sub) or isinstance(iat, bool) or not isinstance(iat, int):
+    sub, iat, exp = session.get("sub"), session.get("iat"), session.get("exp")
+    if not _is_storable_text(sub) or not _is_epoch_seconds(iat) or not _is_epoch_seconds(exp):
         return "invalid_token"
     try:
         issued_at = datetime.fromtimestamp(iat, tz=UTC)
+        expires_at = datetime.fromtimestamp(exp, tz=UTC)
     except (OverflowError, OSError, ValueError):
+        return "invalid_token"
+    if expires_at <= datetime.now(UTC):
         return "invalid_token"
     if sub == user.get("id"):
         session_user: Mapping[str, Any] | None = user

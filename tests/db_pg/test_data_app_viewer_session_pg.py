@@ -245,6 +245,17 @@ def _browser_session(world) -> tuple[str, object]:
     return world.browser_token, revoke
 
 
+def _expiring_browser_session(world) -> tuple[str, object]:
+    import time
+    from datetime import timedelta
+
+    from app.auth.jwt import create_access_token
+
+    token = create_access_token("owner1", "owner@test.com", expires_delta=timedelta(seconds=3))
+    expires_at = time.time() + 3
+    return token, lambda: time.sleep(max(0.0, expires_at - time.time()) + 1)
+
+
 def _mcp_oauth(world) -> tuple[str, object]:
     import time
 
@@ -258,7 +269,11 @@ def _mcp_oauth(world) -> tuple[str, object]:
     return token, lambda: oauth_clients_repo().revoke_access_token(token)
 
 
-@pytest.mark.parametrize("credential", [_browser_session, _mcp_oauth], ids=["session", "mcp-oauth"])
+@pytest.mark.parametrize(
+    "credential",
+    [_browser_session, _expiring_browser_session, _mcp_oauth],
+    ids=["session", "expired-session", "mcp-oauth"],
+)
 @pytest.mark.parametrize("mint", [_viewer_token_via_bearer, _viewer_token_via_preview], ids=["direct", "preview"])
 def test_a_viewer_token_dies_with_the_session_or_connector_token_it_was_minted_from(world, mint, credential):
     token, revoke = credential(world)
