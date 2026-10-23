@@ -1,6 +1,7 @@
 import { Editor, type AnyExtension, type JSONContent } from '@tiptap/core'
 import { collapseBlankRuns, tidyProse, findRefusal, REFUSAL_ROUND_TRIP } from './guard'
 import { splitFrontMatter } from './frontMatter'
+import { protectSizeLookalikes, restoreSizeLookalikes } from './resizableImage'
 
 export interface Prepared {
   frontMatter: string
@@ -102,7 +103,9 @@ export function contentKey(editor: Editor): string {
 export function serializeBody(editor: Editor): string {
   const manager = editor.markdown
   if (!manager) throw new Error('The Markdown extension is not loaded')
-  const markdown = manager.serialize(withoutEmptyParagraphs(editor.getJSON()))
+  const markdown = restoreSizeLookalikes(
+    manager.serialize(protectSizeLookalikes(withoutEmptyParagraphs(editor.getJSON()))),
+  )
   const trimmed = tidyProse(collapseBlankRuns(markdown.replace(/^\n+/, '').replace(/\s+$/, '')))
   return trimmed ? `${trimmed}\n` : ''
 }

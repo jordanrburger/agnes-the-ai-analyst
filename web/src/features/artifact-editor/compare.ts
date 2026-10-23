@@ -1,6 +1,7 @@
 import { Editor } from '@tiptap/core'
 import { diffArrays, diffLines, structuredPatch } from 'diff'
 import { editorExtensions } from './extensions'
+import { protectSizeLookalikes, restoreSizeLookalikes } from './resizableImage'
 
 export const COMPARE_MAX_CHARS = 2_000_000
 const COMPARE_TIMEOUT_MS = 4000
@@ -100,7 +101,11 @@ export function splitBlocks(markdownBody: string): string[] {
     editor.state.doc.forEach((node) => {
       const json = node.toJSON()
       blocks.push(
-        manager ? manager.serialize({ type: 'doc', content: [json] }).trim() : JSON.stringify(json),
+        manager
+          ? restoreSizeLookalikes(
+              manager.serialize(protectSizeLookalikes({ type: 'doc', content: [json] })),
+            ).trim()
+          : JSON.stringify(json),
       )
     })
     return blocks

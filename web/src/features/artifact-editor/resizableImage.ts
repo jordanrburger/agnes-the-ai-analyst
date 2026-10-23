@@ -1,5 +1,6 @@
 import { mergeAttributes } from '@tiptap/core'
 import { Image } from '@tiptap/extension-image'
+import type { JSONContent } from '@tiptap/core'
 import type { Node as PmNode } from '@tiptap/pm/model'
 import type { NodeView } from '@tiptap/pm/view'
 
@@ -13,8 +14,10 @@ const INERT_IMAGE_STYLE =
   'display:inline-block;padding:.25rem .5rem;border-radius:var(--ds-radius-sm);background:var(--ds-surface-sunken);color:var(--ds-text-muted);font-size:.8125rem'
 const HANDLE_STYLE =
   'position:absolute;right:-6px;bottom:-6px;width:14px;height:14px;padding:0;border:2px solid var(--ds-surface);border-radius:50%;background:var(--ds-primary);cursor:nwse-resize;touch-action:none;display:none'
-const SIZED_IMAGE =
-  /^!\[((?:[^[\]\\]|\\.)*)\]\(\s*(<[^>\n]*>|[^\s()<>]*)(?:\s+"((?:[^"\\]|\\.)*)")?\s*\)\{width=([1-9][0-9]|100)%\}/
+const SIZE_ATTR = /[)\]]\{width=([1-9][0-9]|100)%\}/
+const WIDTH_STYLE = /^([1-9][0-9]|100)%$/
+const LOOKALIKE = /^\{width=/
+const ESCAPE_MARK = '\uE000'
 
 export function clampWidth(value: number): number {
   return Math.min(MAX_IMAGE_WIDTH, Math.max(MIN_IMAGE_WIDTH, Math.round(value)))
@@ -89,6 +92,7 @@ class ResizableImageView implements NodeView {
     const handle = document.createElement('button')
     handle.type = 'button'
     handle.setAttribute('aria-label', 'Resize image')
+    handle.title = 'Drag to resize, or use the left and right arrow keys'
     handle.setAttribute('style', HANDLE_STYLE)
     handle.addEventListener('pointerdown', (event) => this.startDrag(event))
     handle.addEventListener('keydown', (event) => this.nudge(event))
@@ -104,7 +108,8 @@ class ResizableImageView implements NodeView {
     event.stopPropagation()
     const startX = event.clientX
     const startWidth = this.dom.getBoundingClientRect().width
-    let current = validWidth(this.node.attrs.width) ?? MAX_IMAGE_WIDTH
+    const original = validWidth(this.node.attrs.width)
+    let current = original ?? MAX_IMAGE_WIDTH
     this.dragging = true
     handle.setPointerCapture?.(event.pointerId)
     const move = (next: PointerEvent) => {
@@ -117,7 +122,9 @@ class ResizableImageView implements NodeView {
       handle.removeEventListener('pointerup', end)
       handle.removeEventListener('pointercancel', end)
       const pos = this.getPos()
-      if (pos !== undefined) this.commit(pos, current >= MAX_IMAGE_WIDTH ? null : current)
+      if (pos === undefined) return
+      if (current === (original ?? MAX_IMAGE_WIDTH)) this.applyWidth(original)
+      else this.commit(pos, current)
     }
     handle.addEventListener('pointermove', move)
     handle.addEventListener('pointerup', end)
@@ -131,7 +138,7 @@ class ResizableImageView implements NodeView {
     const pos = this.getPos()
     if (pos === undefined) return
     const next = clampWidth((validWidth(this.node.attrs.width) ?? MAX_IMAGE_WIDTH) + delta)
-    this.commit(pos, next >= MAX_IMAGE_WIDTH ? null : next)
+    if (next !== (validWidth(this.node.attrs.width) ?? MAX_IMAGE_WIDTH)) this.commit(pos, next)
   }
 
   update(node: PmNode): boolean {
@@ -170,7 +177,10 @@ export const ResizableImage = Image.extend({
       title: { default: null },
       width: {
         default: null,
-        parseHTML: () => null,
+        parseHTML: (element: HTMLElement) => {
+          const match = WIDTH_STYLE.exec(element.style.width)
+          return match ? Number(match[1]) : null
+        },
         renderHTML: () => ({}),
       },
     }
@@ -211,17 +221,17 @@ export const ResizableImage = Image.extend({
     name: 'sizedImage',
     level: 'inline',
     start: (src: string) => src.indexOf('!['),
-    tokenize: (src: string) => {
-      const match = SIZED_IMAGE.exec(src)
-      if (!match) return undefined
-      return {
-        type: 'image',
-        raw: match[0],
-        href: (match[2] ?? '').replace(/^<|>$/g, ''),
-        text: match[1] ?? '',
-        title: match[3] ?? null,
-        width: Number(match[4]),
-      }
+    tokenize: (src, _tokens, helpers) => {
+      if (!src.startsWith('![')) return undefined
+      const found = SIZE_ATTR.exec(src)
+      if (!found) return undefined
+      const end = found.index + found[0].length
+      const image = src.slice(0, end - found[0].length + 1)
+      if (image.indexOf('![', 2) >= 0) return undefined
+      const parsed = helpers.inlineTokens(image)
+      const only = parsed.length === 1 ? parsed[0] : undefined
+      if (!only || only.type !== 'image' || only.raw !== image) return undefined
+      return { ...only, type: 'image', raw: src.slice(0, end), width: Number(found[1]) }
     },
   },
 
@@ -242,3 +252,27 @@ export const ResizableImage = Image.extend({
     return width ? `${image}{width=${width}%}` : image
   },
 })
+
+function lookalikeText(node: JSONContent): boolean {
+  return (
+    node.type === 'text' &&
+    LOOKALIKE.test(node.text ?? '') &&
+    !(node.marks ?? []).some((mark) => mark.type === 'code')
+  )
+}
+
+export function protectSizeLookalikes(node: JSONContent): JSONContent {
+  if (!node.content) return node
+  const content = node.content.map((child, index) => {
+    const previous = node.content?.[index - 1]
+    if (previous?.type === 'image' && lookalikeText(child) && !validWidth(previous.attrs?.width)) {
+      return { ...child, text: `${ESCAPE_MARK}${(child.text ?? '').slice(1)}` }
+    }
+    return protectSizeLookalikes(child)
+  })
+  return { ...node, content }
+}
+
+export function restoreSizeLookalikes(markdown: string): string {
+  return markdown.split(ESCAPE_MARK).join('\\{')
+}

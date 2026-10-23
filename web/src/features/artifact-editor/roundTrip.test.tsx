@@ -1,4 +1,4 @@
-import { Editor } from '@tiptap/core'
+import { Editor, type JSONContent } from '@tiptap/core'
 import { describe, expect, it } from 'vitest'
 import {
   composeMarkdown,
@@ -93,7 +93,7 @@ describe('what the editor writes back', () => {
     it('reads the width after an image and writes it back', () => {
       const opened = open(sized('50%'))
       if ('refusal' in opened) throw new Error(opened.refusal)
-      const image = opened.editor.getJSON().content?.[1]
+      const image = opened.editor.getJSON().content?.[1]?.content?.[0] as JSONContent | undefined
       expect(image?.attrs?.width).toBe(50)
       const written = serializeBody(opened.editor)
       expect(written).toContain(`](${PNG}){width=50%}`)
@@ -130,12 +130,75 @@ describe('what the editor writes back', () => {
       (width) => {
         const opened = open(sized(width))
         if ('refusal' in opened) throw new Error(opened.refusal)
-        const image = opened.editor.getJSON().content?.[1]
+        const image = opened.editor.getJSON().content?.[1]?.content?.[0] as JSONContent | undefined
+        expect(image?.type).toBe('image')
         expect(image?.attrs?.width ?? null).toBeNull()
         expect(serializeBody(opened.editor)).toContain(`{width=${width}}`)
         opened.editor.destroy()
       },
     )
+
+    it.each([
+      ['a single-quoted title', `![a](${PNG} 't'){width=50%}`],
+      ['brackets in the alt text', `![a [b] c](${PNG}){width=50%}`],
+      ['an image inside a list item', `- ![a](${PNG}){width=50%}`],
+      ['an image inside bold text', `**![a](${PNG}){width=50%}**`],
+    ])('sizes an image written with %s and does not refuse it', (_name, markdown) => {
+      const opened = open(`${markdown}\n`)
+      if ('refusal' in opened) throw new Error(opened.refusal)
+      const written = serializeBody(opened.editor)
+      expect(written).toContain('{width=50%}')
+      expect(writesBackSame(opened.editor, written, () => editorExtensions())).toBe(true)
+      opened.editor.destroy()
+    })
+
+    it.each(['', '{width=50%}'])(
+      'puts an image on its own line inside a paragraph so later edits do not throw %s',
+      (attr) => {
+        const opened = open(`# T\n\ntext\n\n![image](${PNG})${attr}\n`)
+        if ('refusal' in opened) throw new Error(opened.refusal)
+        const { editor } = opened
+        const last = editor.getJSON().content?.at(-1)
+        expect(last?.type).toBe('paragraph')
+        expect(last?.content?.[0]?.type).toBe('image')
+        const { state } = editor
+        editor.view.dispatch(
+          state.tr.insert(state.doc.content.size, state.schema.nodes.paragraph!.create()),
+        )
+        editor.commands.insertContent('x')
+        const written = serializeBody(editor)
+        expect(writesBackSame(editor, written, () => editorExtensions())).toBe(true)
+        editor.destroy()
+      },
+    )
+
+    it('keeps an explicit 100% width', () => {
+      const opened = open(`![a](${PNG}){width=100%}\n`)
+      if ('refusal' in opened) throw new Error(opened.refusal)
+      expect(serializeBody(opened.editor)).toContain('{width=100%}')
+      opened.editor.destroy()
+    })
+
+    it('keeps the size of an image pasted as HTML', () => {
+      const opened = open('Text\n')
+      if ('refusal' in opened) throw new Error(opened.refusal)
+      opened.editor.commands.insertContent(`<img src="${PNG}" style="width:35%;max-width:100%">`)
+      expect(serializeBody(opened.editor)).toContain('{width=35%}')
+      opened.editor.destroy()
+    })
+
+    it('writes literal text that looks like a width after an unsized image so it reads back as text', () => {
+      const opened = open(`![a](${PNG})\\{width=40%}\n`)
+      if ('refusal' in opened) throw new Error(opened.refusal)
+      const written = serializeBody(opened.editor)
+      expect(written).toContain(`](${PNG})\\{width=40%}`)
+      expect(writesBackSame(opened.editor, written, () => editorExtensions())).toBe(true)
+      const reopened = open(written)
+      if ('refusal' in reopened) throw new Error(reopened.refusal)
+      expect(JSON.stringify(reopened.editor.getJSON())).not.toContain('"width":40')
+      reopened.editor.destroy()
+      opened.editor.destroy()
+    })
 
     it('leaves a width attribute that is not after an image as text', () => {
       const opened = open('Some {width=50%} text\n')

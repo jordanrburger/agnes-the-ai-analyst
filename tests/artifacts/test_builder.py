@@ -68,19 +68,20 @@ class TestBuildFromMarkdown:
 
     @pytest.mark.parametrize("width", ["10", "50", "100"])
     def test_image_width_after_an_image_becomes_a_percent_style(self, width):
-        result = build_from_markdown(f"![a](x.png){{width={width}%}} tail\n")
+        result = build_from_markdown(f"![a](x.png){{width={width}%}} tail\n", sized_images=True)
         assert f'style="width:{width}%"' in result.html
         assert "{width=" not in result.html
 
     @pytest.mark.parametrize("attr", ["{width=9%}", "{width=101%}", "{width=abc}", "{width=50px}", "{width=050%}"])
     def test_invalid_image_width_is_left_as_text(self, attr):
-        result = build_from_markdown(f"![a](x.png){attr}\n")
+        result = build_from_markdown(f"![a](x.png){attr}\n", sized_images=True)
         assert "style=" not in result.html
         assert attr in result.html
 
     def test_image_attribute_cannot_inject_anything_else(self):
         result = build_from_markdown(
-            '![a](x.png){width=50% style="x" .cls #id onerror=alert(1)}\n![b](y.png){width=50%}{.cls}\n'
+            '![a](x.png){width=50% style="x" .cls #id onerror=alert(1)}\n![b](y.png){width=50%}{.cls}\n',
+            sized_images=True,
         )
         images = re.findall(r"<img[^>]*>", result.html)
         assert images == [
@@ -91,9 +92,24 @@ class TestBuildFromMarkdown:
         assert "{.cls}" in result.html
 
     def test_width_attribute_outside_an_image_stays_text(self):
-        result = build_from_markdown("Some text {width=50%} and [link](u){width=50%}\n")
+        result = build_from_markdown("Some text {width=50%} and [link](u){width=50%}\n", sized_images=True)
         assert "style=" not in result.html
         assert result.html.count("{width=50%}") == 2
+
+    def test_escaped_width_after_an_image_stays_text_and_other_image_forms_are_sized(self):
+        result = build_from_markdown(
+            "![a](x.png)\\{width=40%}\n\n![b](y.png 't'){width=50%}\n\n![c [d] e](<z w.png>){width=60%}\n",
+            sized_images=True,
+        )
+        assert "{width=40%}" in result.html
+        assert result.html.count('style="width:') == 2
+        assert 'style="width:50%"' in result.html
+        assert 'style="width:60%"' in result.html
+
+    def test_image_width_stays_literal_text_while_the_switch_is_off(self):
+        result = build_from_markdown("![a](x.png){width=50%}\n")
+        assert "style=" not in result.html
+        assert "{width=50%}" in result.html
 
     def test_mermaid_fence_becomes_pre_mermaid(self):
         md = "```mermaid\ngraph TD;\nA-->B;\n```\n"

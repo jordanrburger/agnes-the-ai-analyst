@@ -335,7 +335,7 @@ def _linkify_available() -> bool:
     return True
 
 
-def make_markdown() -> MarkdownIt:
+def make_markdown(*, sized_images: bool = False) -> MarkdownIt:
     """Build the configured MarkdownIt instance used for every render."""
     linkify = _linkify_available()
     md = MarkdownIt(
@@ -346,7 +346,8 @@ def make_markdown() -> MarkdownIt:
     md.use(tasklists_plugin, enabled=True)
     md.use(anchors_plugin, max_level=ANCHOR_MAX_LEVEL)
     _install_mermaid_fence(md)
-    md.core.ruler.after("inline", "image_width", _image_width_rule)
+    if sized_images:
+        md.core.ruler.after("inline", "image_width", _image_width_rule)
     return md
 
 
@@ -354,12 +355,6 @@ _IMAGE_WIDTH_ATTR = re.compile(r"\{width=([1-9][0-9]|100)%\}")
 
 
 def _image_width_rule(state: Any) -> None:
-    """Honour ``{width=NN%}`` written directly after an image, nothing else.
-
-    Only an integer percentage from 10 to 100 is accepted; the attribute is
-    turned into a fixed ``style="width:NN%"`` and removed from the text.
-    Any other ``{...}`` stays plain text.
-    """
     for block in state.tokens:
         if block.type != "inline" or not block.children:
             continue
@@ -396,9 +391,9 @@ def _install_mermaid_fence(md: MarkdownIt) -> None:
     md.renderer.rules["fence"] = fence
 
 
-def _render_markdown_body(md_text: str) -> str:
+def _render_markdown_body(md_text: str, *, sized_images: bool = False) -> str:
     """Render Markdown source into an HTML fragment."""
-    return make_markdown().render(md_text)
+    return make_markdown(sized_images=sized_images).render(md_text)
 
 
 _SLIDES_FRONT_MATTER_MAX_CHARS = 4096
@@ -428,8 +423,8 @@ def slides_mode(md_text: str) -> bool:
     return isinstance(agnes, dict) and agnes.get("mode") == "slides"
 
 
-def _render_slides_body(md_text: str) -> str:
-    md = make_markdown()
+def _render_slides_body(md_text: str, *, sized_images: bool = False) -> str:
+    md = make_markdown(sized_images=sized_images)
     env: dict[str, Any] = {}
     tokens = md.parse(md_text, env)
     pages: list[list[Any]] = [[]]
@@ -665,7 +660,12 @@ def build_from_html(html: str, title: str | None = None) -> BuiltDocument:
 
 
 def build_from_markdown(
-    md: str, title: str | None = None, *, static_base: str = DEFAULT_STATIC_BASE, slides: bool = False
+    md: str,
+    title: str | None = None,
+    *,
+    static_base: str = DEFAULT_STATIC_BASE,
+    slides: bool = False,
+    sized_images: bool = False,
 ) -> BuiltDocument:
     """Render Markdown into a full standalone HTML page.
 
@@ -676,7 +676,11 @@ def build_from_markdown(
     CDN.
     """
     resolved = _clean(title) or _title_from_markdown(md) or DEFAULT_TITLE
-    body = _render_slides_body(md) if slides and slides_mode(md) else _render_markdown_body(md)
+    body = (
+        _render_slides_body(md, sized_images=sized_images)
+        if slides and slides_mode(md)
+        else _render_markdown_body(md, sized_images=sized_images)
+    )
     page = _render_page(body, resolved, static_base=static_base)
     logger.debug("Built markdown artifact (title=%r, %d bytes)", resolved, len(page))
     return BuiltDocument(html=page, title=resolved, source_type="markdown")
