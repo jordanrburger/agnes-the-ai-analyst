@@ -1,5 +1,5 @@
 import { Alert, Badge } from '@keboola/design'
-import { CodeBlock, Note, StatusMark } from '../../patterns'
+import { CodeBlock, Note, StatusMark, Timestamp } from '../../patterns'
 import type {
   DangerAction,
   FormField,
@@ -132,7 +132,7 @@ function Updated({ copy, prompt }: { copy: KindCopy; prompt: Prompt }) {
       {prompt.updated_at && (
         <>
           {' '}
-          Updated {prompt.updated_at}
+          Updated <Timestamp value={prompt.updated_at} />
           {prompt.updated_by ? ` by ${prompt.updated_by}` : ''}.
         </>
       )}
