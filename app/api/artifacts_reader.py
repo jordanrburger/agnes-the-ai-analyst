@@ -2358,13 +2358,19 @@ def version_embed(request: Request, share_id: str, number: int, c: str = "", vs:
 @router.get("/w/{working_copy_id}/preview", dependencies=[Depends(_require_host_scope)])
 @_content_route
 def working_copy_preview(request: Request, working_copy_id: str, c: str = "") -> Response:
-    from src.artifacts.builder import build_from_markdown
+    from src.artifacts.builder import render_markdown
+    from src.repositories import artifacts_repo
 
     row = _preview_code_row(c, working_copy_id)
     if row is None:
         raise NotFound("no such preview")
     parent = main_origin()
-    built = build_from_markdown(row["markdown"], row["title"] or None, slides=True, sized_images=True)
+    title = (row["title"] or "").strip()
+    if row["artifact_id"] is not None:
+        artifact = artifacts_repo().get(row["artifact_id"])
+        if artifact is not None and title == artifact["title"]:
+            title = ""
+    built = render_markdown(row["markdown"], title or None, web_editor=True)
     page = built.html + "\n" + pages.present_script_tag(str(row["id"]), presentation="available")
     response = Response(content=page, media_type="text/html; charset=utf-8")
     apply_content_headers(response, asset_origin=asset_origin_for(request))

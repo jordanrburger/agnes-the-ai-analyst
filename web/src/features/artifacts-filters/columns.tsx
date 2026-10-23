@@ -122,6 +122,13 @@ export function rowFlags(
         New
       </Badge>,
     )
+  const verifiable = row.verifiable_numbers ?? 0
+  if (verifiable > 0)
+    flags.push(
+      <Badge key="report" color="gray-inverse">
+        {`Report · ${verifiable} verifiable ${verifiable === 1 ? 'number' : 'numbers'}`}
+      </Badge>,
+    )
   if (row.data_mode && row.data_mode !== 'none')
     flags.push(
       <IconFlag key="live" tooltip="Live data">

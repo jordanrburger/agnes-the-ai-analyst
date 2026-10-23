@@ -221,6 +221,10 @@ _HEAD_VERSION_JOIN = "LEFT JOIN artifact_versions hv ON hv.artifact_id = p.id AN
 
 _TITLE_MATCH_RANK = 100
 
+_VERIFIABLE_NUMBERS_SQL = (
+    "(CASE WHEN hv.state = 'live' THEN COALESCE(jsonb_array_length(hv.queries_metrics), 0) ELSE 0 END)"
+)
+
 _SEARCH_JOIN = "LEFT JOIN artifact_search_index si ON si.artifact_id = p.id AND si.version_number = p.head_version"
 
 _ACCESS_LABEL_SIGNED_IN_BRANCHES = """WHEN p.visibility = 'instance' AND p.instance_audience = 'everyone' THEN 'everyone'
@@ -444,6 +448,7 @@ class ArtifactsPgRepository:
         agent: str | None = None,
         artifact_id: str | None = None,
         made_by_agents: bool = False,
+        report: bool = False,
     ) -> tuple[list[dict[str, Any]], int]:
         """One page of the artifacts list, fully decorated, in ONE query.
 
@@ -518,6 +523,7 @@ class ArtifactsPgRepository:
             agent=agent,
             artifact_id=artifact_id,
             made_by_agents=made_by_agents,
+            report=report,
         )
         params["limit"] = max(1, min(int(limit), 1000))
         params["offset"] = max(0, int(offset))
@@ -578,6 +584,7 @@ class ArtifactsPgRepository:
                    hv.summary_source AS head_summary_source,
                    hv.cover_key AS head_cover_key,
                    hv.cover_sha256 AS head_cover_sha256,
+                   {_VERIFIABLE_NUMBERS_SQL} AS verifiable_numbers,
                    ag.name AS created_by_agent_name,
                    {_ACCESS_LABEL} AS access_label,
                    {_ACCESS_LABEL_SIGNED_IN} AS signed_in_access_label,
@@ -611,6 +618,7 @@ class ArtifactsPgRepository:
             row["new_for_me"] = bool(row.get("new_for_me"))
             row["has_user_grants"] = bool(row.get("has_user_grants"))
             row["caller_edits"] = bool(row.get("caller_edits"))
+            row["verifiable_numbers"] = int(row.get("verifiable_numbers") or 0)
             for key in ("opens_total", "opens_unique"):
                 if row[key] is not None:
                     row[key] = int(row[key])
@@ -658,6 +666,7 @@ class ArtifactsPgRepository:
         made_by_agents: bool = False,
         principal_ids: Collection[str] | None = None,
         principal_agent_id: str | None = None,
+        report: bool = False,
     ) -> dict[str, Any]:
         """Counts for the list's sidebar, over exactly the rows :meth:`list_view` would page.
 
@@ -681,6 +690,7 @@ class ArtifactsPgRepository:
             "watching": watching,
             "agent": agent,
             "made_by_agents": made_by_agents,
+            "report": report,
             "principal_ids": principal_ids,
             "principal_agent_id": principal_agent_id,
         }
@@ -865,6 +875,7 @@ class ArtifactsPgRepository:
         agent: str | None = None,
         artifact_id: str | None = None,
         made_by_agents: bool = False,
+        report: bool = False,
     ) -> tuple[str, dict[str, Any], bool]:
         """The list's visibility predicate plus its structured filters.
 
@@ -953,6 +964,8 @@ class ArtifactsPgRepository:
             params["agent"] = agent
         if made_by_agents:
             where += " AND p.owner_user_id = :uid AND p.created_by_agent_id IS NOT NULL"
+        if report:
+            where += f" AND {_VERIFIABLE_NUMBERS_SQL} > 0"
         if q and q.strip():
             tag_match = (
                 "OR EXISTS (SELECT 1 FROM artifact_user_tags ut "

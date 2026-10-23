@@ -1616,6 +1616,7 @@ def _artifact_settings() -> dict[str, Any]:
         "host": cfg.get("host") or None,
         "origin": artifacts_origin(str(cfg.get("host") or "")) or None,
         "apps": get_artifacts_apps_merged_enabled(),
+        "metric_governance": get_metric_governance_enabled(),
     }
 
 
