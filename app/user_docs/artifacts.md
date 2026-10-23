@@ -136,9 +136,13 @@ What you type lives in a **working copy**: your private text, visible to nobody
 else. It is saved as you type and the header of the editor says where it stands: *Saving*,
 *Saved privately*, *Offline, kept on this device* or *Save failed*. Closing the
 tab loses nothing; the next time you open the working copy, {{ brand }} offers to restore what
-this browser still held. Your working copies are listed under **My working
-copies** at the top of [Artifacts](/artifacts), where you can open or discard
-them.
+this browser still held. Your working copies are listed under **Open in the editor, not
+published** at the top of [Artifacts](/artifacts), where you can open or
+discard them. Each says when it was last saved: *Unpublished changes* for an
+edit of a published artifact, *New page, never published* for a new document.
+An artifact you have unpublished changes in also shows the status
+**Unpublished changes** in the list, to you only; nobody else sees it, and it
+goes away when you publish or discard the working copy.
 
 - **Formatting.** Use the toolbar for headings, bold, italic, links, lists,
   checklists, tables, images, quotes, code and dividers. Select text to get the
