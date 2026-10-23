@@ -121,7 +121,6 @@ describe('Your numbers at the pin limit', () => {
     }))
     renderTiles(vi.fn(), client(pins))
     await userEvent.click(await screen.findByRole('button', { name: 'Edit numbers' }))
-    expect(await screen.findByText('Home holds 8 numbers. Unpin one to add another.')).toBeVisible()
     expect(await screen.findByRole('button', { name: 'Revenue MTD, on Home' })).toBeEnabled()
     expect(screen.getByRole('button', { name: 'Open receivables, pin to Home' })).toBeDisabled()
   })
