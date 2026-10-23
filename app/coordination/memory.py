@@ -156,15 +156,16 @@ class MemoryCoordinationBackend(CoordinationBackend):
 
     # -- Streams ------------------------------------------------------------------
 
-    def _drop_expired_stream(self, key: str) -> None:
-        expiry = self._stream_expiry.get(key)
-        if expiry is not None and expiry <= self._now():
+    def _drop_expired_streams(self) -> None:
+        now = self._now()
+        for key in [k for k, expiry in self._stream_expiry.items() if expiry <= now]:
             self._streams.pop(key, None)
-            self._stream_expiry.pop(key, None)
+            self._stream_ids.pop(key, None)
+            del self._stream_expiry[key]
 
     def stream_append(self, key: str, entry: dict, *, maxlen: int, ttl_s: int) -> str:
         with self._lock:
-            self._drop_expired_stream(key)
+            self._drop_expired_streams()
             self._stream_expiry[key] = self._now() + ttl_s
             stream = self._streams.get(key)
             if stream is None:
@@ -177,7 +178,7 @@ class MemoryCoordinationBackend(CoordinationBackend):
 
     def stream_read(self, key: str, after_seq: Optional[int] = None) -> list[dict]:
         with self._lock:
-            self._drop_expired_stream(key)
+            self._drop_expired_streams()
             stream = self._streams.get(key)
             if stream is None:
                 return []
