@@ -817,6 +817,7 @@ def test_build_bootstrap_carries_artifact_settings_only_on_artifact_pages(
     data = spa.build_bootstrap(PLAIN_USER, "tok", artifacts, [artifacts])
     assert data["artifacts"] == {
         "web_editor": False,
+        "editor_assistant": {"enabled": False, "configured": False},
         "edit_prompt": EDIT_PROMPT_TEMPLATE,
         "static_previews": False,
         "public_links": False,
