@@ -43,6 +43,7 @@ export const BootstrapSchema = z.object({
   chat_return: z.object({ href: z.string(), label: z.string() }).optional(),
   artifacts: z
     .object({
+      web_editor: z.boolean().optional(),
       public_links: z.boolean(),
       default_visibility: z.enum(['instance', 'public']),
       host: z.string().nullable(),
