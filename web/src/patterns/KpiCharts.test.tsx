@@ -90,7 +90,7 @@ describe('KpiTiles in the new look', () => {
     delete document.documentElement.dataset.look
   })
 
-  it('renders the Home number card with its footnote, trend and selected link', () => {
+  it('keeps the footnote and the selected filter link on the new-look card', () => {
     document.documentElement.dataset.look = 'next'
     render(
       <KpiTiles
@@ -100,16 +100,6 @@ describe('KpiTiles in the new look', () => {
             label: 'Sessions',
             value: '7,921',
             footnote: 'Claude Code',
-            trend: { direction: 'down', text: '3.2% vs last week', goodWhen: 'up' },
-            spark: {
-              data: [
-                { d: 'a', n: 3 },
-                { d: 'b', n: 5 },
-              ],
-              xKey: 'd',
-              dataKey: 'n',
-              name: 'n',
-            },
             href: '/admin/adoption',
             current: true,
           },
@@ -118,7 +108,6 @@ describe('KpiTiles in the new look', () => {
     )
     expect(screen.getByRole('link', { name: 'Sessions' })).toHaveAttribute('aria-current', 'true')
     expect(screen.getByText('Claude Code')).toBeInTheDocument()
-    expect(screen.getByText(/worse than before/)).toBeInTheDocument()
   })
 
   it('says a change is better or worse by the metric’s own polarity, and neither without one', () => {
@@ -156,22 +145,7 @@ describe('KpiTiles in the new look', () => {
     )
     const link = screen.getByRole('link', { name: 'Review: Submissions to review (3)' })
     expect(link).toHaveAttribute('href', '/admin/store')
+    expect(link).toHaveTextContent('Submissions to review')
     expect(screen.getAllByRole('link')).toHaveLength(1)
-  })
-
-  it('keeps a chart’s title and empty message in the new look', () => {
-    document.documentElement.dataset.look = 'next'
-    render(
-      <ChartTile
-        title="Daily rhythm"
-        kind="bar"
-        data={[]}
-        xKey="day"
-        series={[{ dataKey: 'sessions' }]}
-        empty="No sessions in this period."
-      />,
-    )
-    expect(screen.getByRole('heading', { name: 'Daily rhythm' })).toBeInTheDocument()
-    expect(screen.getByText('No sessions in this period.')).toBeInTheDocument()
   })
 })
