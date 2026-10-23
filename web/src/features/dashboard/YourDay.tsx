@@ -1,7 +1,7 @@
-import { Button, Skeleton } from '@keboola/design'
+import { Badge, Button, Skeleton } from '@keboola/design'
 import { ChevronRight, Circle, CircleDot, Sparkles } from '@keboola/design/icons'
 import type { ReactNode } from 'react'
-import { AppLink, ListRow, StatusMark, clock, toDate } from '../../patterns'
+import { AppLink, ListRow, clock, toDate } from '../../patterns'
 import { ConnectTile } from '../../patterns/ConnectTile'
 import { LandingCard, LandingGroup, LandingList, LandingRunRow } from '../../patterns/LandingPage'
 import { SectionFailed } from '../../patterns/SectionEmpty'
@@ -13,6 +13,7 @@ import { connectionsHref, usePluginsDestination } from '../library-classic/switc
 import { InboxMark } from '../notifications/InboxMark'
 import {
   DAY_ROWS_SHOWN,
+  briefLabel,
   NEEDS_ID,
   TASKS_ID,
   TODAY_ID,
@@ -37,6 +38,14 @@ import {
   type DaySource,
   type TaskStatus,
 } from './dayModel'
+import {
+  canPrepare,
+  meetingFact,
+  nextToPrepare,
+  taskFact,
+  type RowFact,
+  type RowFactTone,
+} from './rowFacts'
 
 const AVATAR_STATE: Record<string, 'error' | 'attention' | 'working'> = {
   failed: 'error',
@@ -67,7 +76,45 @@ const AGENT_RUNS: DayGroup = { kind: 'agent', source: AGNES_SOURCE, state: 'read
 const TASK_MARK: Record<TaskStatus, { icon: ReactNode; label: string }> = {
   todo: { icon: <Circle size={16} />, label: 'To do' },
   in_progress: { icon: <CircleDot size={16} />, label: 'In progress' },
-  blocked: { icon: <StatusMark tone="failed" label="Blocked" bare />, label: 'Blocked' },
+  blocked: { icon: <Circle size={16} />, label: 'Blocked' },
+}
+
+const FACT_COLOR: Record<RowFactTone, 'blue-inverse' | 'orange-inverse' | 'gray-inverse'> = {
+  now: 'blue-inverse',
+  late: 'orange-inverse',
+  related: 'gray-inverse',
+}
+
+function FactBadge({ fact }: { fact: RowFact }) {
+  return (
+    <span className="landing-day__fact">
+      <Badge variant="pill" color={FACT_COLOR[fact.tone]}>
+        {fact.label}
+      </Badge>
+    </span>
+  )
+}
+
+function PrepareButton({
+  item,
+  later,
+}: {
+  item: Extract<DayItem, { kind: 'meeting' }>
+  later: boolean
+}) {
+  return (
+    <span className="landing-day__action landing-day__prepare" data-later={later || undefined}>
+      <Button
+        variant="secondary"
+        size="small"
+        aria-label={`Prepare for ${item.title}`}
+        onClick={() => void askInChat(briefLabel(item.title), [], item.about)}
+      >
+        <Sparkles size={14} aria-hidden />
+        <span className="landing-day__prepare-label">Prepare</span>
+      </Button>
+    </span>
+  )
 }
 
 function Calm({ children }: { children: ReactNode }) {
@@ -133,13 +180,17 @@ export function NeedItemRow({
   item,
   now,
   opensRow = false,
+  next = false,
 }: {
   item: DayItem
   now: Date
   opensRow?: boolean
+  next?: boolean
 }) {
   if (item.kind === 'meeting') {
     const join = canJoin(item, now) ? item.join : undefined
+    const prepare = canPrepare(item, now)
+    const fact = meetingFact(item, now)
     return (
       <ListRow
         size="large"
@@ -149,12 +200,23 @@ export function NeedItemRow({
         title={item.title}
         sub={item.context}
         clamp={1}
-        action={join ? <ActionButton action={join} name={item.title} /> : undefined}
+        meta={fact ? <FactBadge fact={fact} /> : undefined}
+        action={
+          join || prepare ? (
+            <span className="landing-day__actions">
+              {join && <ActionButton action={join} name={item.title} />}
+              {prepare && <PrepareButton item={item} later={!next && !join} />}
+            </span>
+          ) : undefined
+        }
+        actionReveal={next || join ? undefined : 'hover'}
       />
     )
   }
   if (item.kind === 'task') {
     const mark = TASK_MARK[item.status]
+    const fact = taskFact(item, now)
+    const due = fact?.due ? null : dueLabel(item.due, now)
     return (
       <ListRow
         size="large"
@@ -164,8 +226,9 @@ export function NeedItemRow({
           </span>
         }
         title={item.title}
-        sub={[dueLabel(item.due, now), item.project, item.context].filter(Boolean).join(' · ')}
+        sub={[due, item.project, item.context].filter(Boolean).join(' · ')}
         clamp={1}
+        meta={fact ? <FactBadge fact={fact} /> : undefined}
         href={item.action.href}
         newTab={isExternal(item.action.href)}
         trailing={chevron}
@@ -321,14 +384,16 @@ function GroupBody({ group, now, onRetry }: { group: DayGroup; now: Date; onRetr
     ) : (
       <Calm>{DAY_EMPTY[group.kind]}</Calm>
     )
-  if (group.kind !== 'agent')
+  if (group.kind !== 'agent') {
+    const next = nextToPrepare(group.items, now)
     return (
       <LandingList label={DAY_HEADING[group.kind]}>
         {group.items.map((item) => (
-          <NeedItemRow key={item.id} item={item} now={now} />
+          <NeedItemRow key={item.id} item={item} now={now} next={item.id === next} />
         ))}
       </LandingList>
     )
+  }
   return (
     <>
       {group.items.slice(0, DAY_ROWS_SHOWN).map((item) => (

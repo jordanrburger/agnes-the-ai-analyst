@@ -44109,8 +44109,19 @@ export interface components {
              * @default false
              */
             all_day: boolean;
+            /**
+             * Attendees
+             * @description The other people invited, by name or email.
+             * @default []
+             */
+            attendees: string[];
             /** Context */
             context?: string | null;
+            /**
+             * Description
+             * @description The agenda or issue text, plain, clipped.
+             */
+            description?: string | null;
             /** Due */
             due?: string | null;
             /** End */
@@ -44119,6 +44130,15 @@ export interface components {
             id: string;
             /** Join Url */
             join_url?: string | null;
+            /**
+             * Labels
+             * @default []
+             */
+            labels: string[];
+            /** Location */
+            location?: string | null;
+            /** Organizer */
+            organizer?: string | null;
             /** Project */
             project?: string | null;
             /**
@@ -44127,7 +44147,9 @@ export interface components {
              */
             start?: string | null;
             /** Status */
-            status?: ("todo" | "in_progress") | null;
+            status?: ("todo" | "in_progress" | "blocked") | null;
+            /** Status Name */
+            status_name?: string | null;
             /** Title */
             title: string;
             /** Url */

@@ -14,6 +14,32 @@ export function askAgnes(text: string) {
 
 export const HANDOFF_DB = 'agnes-handoff'
 
+export type ChatAbout =
+  | {
+      kind: 'meeting'
+      title: string
+      start?: string
+      end?: string
+      all_day?: boolean
+      organizer?: string
+      location?: string
+      attendees?: string[]
+      description?: string
+      url?: string
+      join_url?: string
+    }
+  | {
+      kind: 'issue'
+      key?: string
+      title: string
+      status?: string
+      due?: string
+      project?: string
+      labels?: string[]
+      description?: string
+      url?: string
+    }
+
 function stashFiles(files: File[]): Promise<void> {
   return new Promise((resolve, reject) => {
     const open = indexedDB.open(HANDOFF_DB, 1)
@@ -47,14 +73,18 @@ function clearFiles() {
   }
 }
 
-export function askInChat(question: string, files: File[] = []): Promise<boolean> {
+export function askInChat(
+  question: string,
+  files: File[] = [],
+  about?: ChatAbout,
+): Promise<boolean> {
   const text = question.trim()
   if (!text && files.length === 0) return Promise.resolve(false)
   const go = (count: number) => {
     try {
       sessionStorage.setItem(
         ASK_HANDOFF_KEY,
-        JSON.stringify({ text, files: count, at: Date.now() }),
+        JSON.stringify({ text, files: count, at: Date.now(), ...(about && text ? { about } : {}) }),
       )
       window.location.assign('/chat')
     } catch {

@@ -1,5 +1,6 @@
-import { render, screen } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { fireEvent, render, screen } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
+import { ASK_HANDOFF_KEY } from '../../patterns/askHandoff'
 import { TasksCard, TodayCard } from './YourDay'
 import { withFeed, type DayGroup } from './dayModel'
 import type { DayFeed } from './api'
@@ -11,11 +12,12 @@ const connected = (kind: 'meeting' | 'task'): DayGroup => ({
   items: [],
 })
 
-type Row = Omit<DayFeed['items'][number], 'all_day'> & { all_day?: boolean }
+type Row = Omit<DayFeed['items'][number], 'all_day' | 'attendees' | 'labels'> &
+  Partial<Pick<DayFeed['items'][number], 'all_day' | 'attendees' | 'labels'>>
 
 const feed = (items: Row[]): DayFeed => ({
   state: 'ready',
-  items: items.map((row) => ({ all_day: false, ...row })),
+  items: items.map((row) => ({ all_day: false, attendees: [], labels: [], ...row })),
 })
 
 const now = new Date('2026-10-23T08:00:00+02:00')
@@ -68,8 +70,57 @@ describe('a connected calendar and Linear', () => {
       '_blank',
     )
     expect(screen.queryByText(/is connected/)).toBeNull()
-    expect(screen.getByText(/Due today · TEAG-1/)).toBeTruthy()
+    expect(screen.getByText('Due today')).toBeTruthy()
+    expect(screen.queryByText(/Due today ·/)).toBeNull()
     expect(screen.queryByText(/In Progress/)).toBeNull()
+  })
+
+  it('hands the real meeting to chat from Prepare', () => {
+    const assign = vi.fn()
+    vi.stubGlobal('location', { ...window.location, assign })
+    render(
+      <TodayCard
+        runs={[]}
+        now={now}
+        groups={[
+          withFeed(
+            connected('meeting'),
+            feed([
+              {
+                id: 'e1',
+                title: 'Agnes Sync',
+                start: '2026-10-23T08:20:00+02:00',
+                end: '2026-10-23T09:00:00+02:00',
+                url: 'https://calendar.example.com/e1',
+                attendees: ['Ana', 'Petr'],
+                description: 'Q4 numbers',
+              },
+              {
+                id: 'e2',
+                title: 'Focus time',
+                start: '2026-10-23T11:00:00+02:00',
+                end: '2026-10-23T12:00:00+02:00',
+              },
+            ]),
+          ),
+        ]}
+      />,
+    )
+    expect(screen.getByText('Starts in 20 min')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Prepare for Focus time' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Prepare for Agnes Sync' }))
+    const handoff = JSON.parse(sessionStorage.getItem(ASK_HANDOFF_KEY) ?? '{}')
+    expect(handoff.text).toBe('Brief me for the Agnes Sync')
+    expect(handoff.about).toMatchObject({
+      kind: 'meeting',
+      title: 'Agnes Sync',
+      attendees: ['Ana', 'Petr'],
+      description: 'Q4 numbers',
+      url: 'https://calendar.example.com/e1',
+    })
+    expect(assign).toHaveBeenCalledWith('/chat')
+    vi.unstubAllGlobals()
+    sessionStorage.clear()
   })
 
   it('links each card to the full list', () => {

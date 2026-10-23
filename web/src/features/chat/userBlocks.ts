@@ -7,12 +7,14 @@ const FENCE_END = '<<<END_UNTRUSTED_ARTIFACT_CONTENT '
 const SELECTION_LEAD = 'Selection from the document'
 const ATTACHED_LEAD = 'Attached artifacts'
 const RUN_LEAD = 'About a scheduled run'
+const DAY_LEAD = "About an item from the person's day"
 const UPLOAD_LINE =
   /^\[Attached (image|file): (uploads\/[^\]\n]+?) — (?:open it with the Read tool|read it from your working directory) before answering\.\]$/
 
 export interface UserBlocks {
   artifacts: string[]
   run: string | null
+  about: { kind: 'meeting' | 'issue'; label: string; url: string | null } | null
   askContext: AskContext | null
   files: string[]
   quote: string | null
@@ -68,6 +70,20 @@ const splitRun = (text: string) => {
   return { run: headline || payload.run_id, question: parsed.question }
 }
 
+const splitDay = (text: string) => {
+  const parsed = fenced(text, DAY_LEAD)
+  const { payload } = parsed ?? {}
+  if (!parsed || !payload || typeof payload.title !== 'string') return null
+  const kind: 'meeting' | 'issue' | null =
+    payload.kind === 'meeting' ? 'meeting' : payload.kind === 'issue' ? 'issue' : null
+  if (!kind) return null
+  const key = kind === 'issue' && typeof payload.key === 'string' ? payload.key : ''
+  const url =
+    typeof payload.url === 'string' && payload.url.startsWith('https://') ? payload.url : null
+  const label = [key, payload.title].filter(Boolean).join(' · ')
+  return { about: { kind, label, url }, question: parsed.question }
+}
+
 const splitSelection = (text: string) => {
   const parsed = fenced(text, SELECTION_LEAD)
   const quote = parsed?.payload.quote
@@ -99,18 +115,21 @@ export const userBlocks = (text: string): UserBlocks => {
   const afterAttached = attached?.question ?? text
   const run = splitRun(afterAttached)
   const afterRun = run?.question ?? afterAttached
-  const asked = splitAskContext(afterRun)
-  const afterAsked = asked?.question ?? afterRun
+  const day = run ? null : splitDay(afterRun)
+  const afterDay = day?.question ?? afterRun
+  const asked = splitAskContext(afterDay)
+  const afterAsked = asked?.question ?? afterDay
   const uploads = splitUploads(afterAsked)
   const afterUploads = uploads.files.length > 0 ? uploads.rest : afterAsked
   const selection = splitSelection(afterUploads)
   return {
     artifacts: attached?.titles ?? [],
     run: run?.run ?? null,
+    about: day?.about ?? null,
     askContext: asked?.context ?? null,
     files: uploads.files,
     quote: selection?.quote ?? null,
     question: selection?.question ?? afterUploads,
-    rewritten: attached !== null || run !== null || uploads.files.length > 0,
+    rewritten: attached !== null || run !== null || day !== null || uploads.files.length > 0,
   }
 }
