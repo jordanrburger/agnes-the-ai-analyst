@@ -520,17 +520,21 @@ class ReadScope:
             merge_params(membership, audience),
         )
 
-    def edge_endpoint_evidence(self, alias: str, *, all_evidence: bool) -> Sql:
+    def edge_endpoint_evidence(self, alias: str, *, all_evidence: bool, candidates: str | None = None) -> Sql:
         rule = self.claim_visible("ec")
+        source = (
+            "claims ec JOIN edges e ON e.id = ec.edge_id CROSS JOIN LATERAL (VALUES (e.src), (e.dst)) AS ends(subject_id)"
+            if candidates is None
+            else f"{candidates} ends JOIN edges e ON (e.src = ends.subject_id OR e.dst = ends.subject_id)"
+            " JOIN claims ec ON ec.edge_id = e.id"
+        )
         flags = (
             f"bool_or({rule.text}) AS any_readable, bool_and({rule.text}) AS all_readable"
             if all_evidence
             else "TRUE AS any_readable, TRUE AS all_readable"
         )
         return Sql(
-            f"(SELECT ends.subject_id, {flags}"
-            " FROM claims ec JOIN edges e ON e.id = ec.edge_id"
-            " CROSS JOIN LATERAL (VALUES (e.src), (e.dst)) AS ends(subject_id)"
+            f"(SELECT ends.subject_id, {flags} FROM {source}"
             f" WHERE {_and('TRUE' if all_evidence else rule.text, 'ec.edge_id IS NOT NULL')}"
             " AND NOT EXISTS (SELECT 1 FROM corrections co WHERE co.subject_kind = 'edge'"
             " AND co.subject_id = e.id AND co.verdict IN ('wrong', 'restricted'))"

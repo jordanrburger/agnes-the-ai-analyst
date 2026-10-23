@@ -12,7 +12,7 @@ from tests.helpers.read_scope import collection_scope
 COLLECTIONS = [f"col{i}" for i in range(6)]
 
 
-def _reference_visible_cte(scope) -> Sql:
+def _reference_visible_cte(scope, corpus_id: str | None = None) -> Sql:
     own_vis = scope.fact_claim_visible("c2", "cand.subject_id")
     vis3 = scope.claim_visible("c3")
     vis_ec = scope.claim_visible("ec")
@@ -24,7 +24,7 @@ def _reference_visible_cte(scope) -> Sql:
         f"""
         candidates AS (
             SELECT DISTINCT m.fact_id AS subject_id FROM node_collection_membership m
-            WHERE NOT EXISTS (
+            WHERE {"TRUE" if corpus_id is None else "m.corpus_id = :corpus_id"} AND NOT EXISTS (
                 SELECT 1 FROM corrections co
                 WHERE co.subject_kind = 'fact' AND co.subject_id = m.fact_id
                   AND co.verdict IN ('wrong', 'restricted')
@@ -169,9 +169,11 @@ READERS = {
 }
 
 
-def _rows(engine, cte: Sql) -> set[tuple[str, bool]]:
+def _rows(engine, cte: Sql, **params) -> set[tuple[str, bool]]:
     with engine.connect() as conn:
-        rows = conn.execute(sa.text(f"WITH {cte.text} SELECT subject_id, is_revealed FROM visible"), cte.params)
+        rows = conn.execute(
+            sa.text(f"WITH {cte.text} SELECT subject_id, is_revealed FROM visible"), {**cte.params, **params}
+        )
         return {(r[0], bool(r[1])) for r in rows}
 
 
@@ -196,6 +198,17 @@ def test_visible_nodes_match_reference_for_every_reader(seeded, monkeypatch, mod
         assert actual == expected, name
         sizes[name] = len(expected)
     assert sizes["zero_acl"] < sizes["narrow"] < sizes["broad"] < sizes["admin"]
+
+
+@pytest.mark.parametrize("mode", ["any_evidence", "all_evidence"])
+def test_visible_nodes_for_one_collection_match_reference(seeded, monkeypatch, mode):
+    engine, repo = seeded
+    monkeypatch.setattr(scope_module, "_visibility_mode", lambda: mode)
+    for name, make in READERS.items():
+        for corpus_id in ("col1", "col5"):
+            expected = _rows(engine, _reference_visible_cte(make(), corpus_id), corpus_id=corpus_id)
+            actual = _rows(engine, repo._visible_nodes_for_corpus_cte(make()), corpus_id=corpus_id)
+            assert actual == expected, (name, corpus_id)
 
 
 def test_endpoint_evidence_respects_withheld_edges(seeded, monkeypatch):

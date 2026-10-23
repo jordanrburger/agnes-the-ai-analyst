@@ -3321,13 +3321,14 @@ class GraphPgRepository:
         FURTHER: `wrong`/`restricted` subjects are already excluded upstream
         in `candidates`, and a `revealed` correction adds no subject an admin
         could not already see, so ORing `revealed_ids` back in is a no-op.
-        Deliberately scoped to `all_evidence=False` only — the
-        `all_evidence=True` branch keeps its own `NOT EXISTS` checks
-        unchanged below, out of caution, even though the same admin
-        short-circuit makes them vacuous too."""
+        Deliberately scoped to `all_evidence=False` only."""
         own_vis = scope.fact_claim_visible("c2", "cand.subject_id")
         vis3 = scope.claim_visible("c3")
-        endpoints = scope.edge_endpoint_evidence("endpoint_claims", all_evidence=scope.all_evidence)
+        endpoints = scope.edge_endpoint_evidence(
+            "endpoint_claims",
+            all_evidence=scope.all_evidence,
+            candidates=None if all_collections and not file_scoped else "candidates",
+        )
         revealed_visible = scope.revealed_with_evidence(
             "cand.subject_id IN (SELECT subject_id FROM revealed_ids)", "rv.fact_id = cand.subject_id"
         )
