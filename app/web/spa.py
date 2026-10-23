@@ -1411,7 +1411,7 @@ def build_bootstrap(
     can_chat: bool = False,
     chat_return: Mapping[str, str] | None = None,
     request: Request | None = None,
-    feature_off: Mapping[str, Any] | None = None,
+    off_page: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     user = user or {}
     uid = user.get("id")
@@ -1439,8 +1439,8 @@ def build_bootstrap(
     }
     if any(switches.values()):
         bootstrap["switches"] = switches
-    if feature_off:
-        bootstrap["feature_off"] = dict(feature_off)
+    if off_page:
+        bootstrap["feature_off"] = dict(off_page)
     if chat_return:
         bootstrap["chat_return"] = {"href": chat_return["href"], "label": chat_return["label"]}
     if uid is not None and route.path.startswith("/settings/"):
@@ -1567,7 +1567,7 @@ def render_shell(
     user: dict | None,
     route: SpaRoute,
     routes: list[SpaRoute],
-    feature_off: Mapping[str, Any] | None = None,
+    off_page: Mapping[str, Any] | None = None,
 ) -> Response:
     token = _get_or_mint_web_csrf(request)
     ctx = _build_context(request, user=user)
@@ -1595,15 +1595,15 @@ def render_shell(
                 can_chat=bool(ctx.get("can_chat")),
                 chat_return=ctx.get("chat_return"),
                 request=request,
-                feature_off=feature_off,
+                off_page=off_page,
             )
         ),
         spa_asset_tags=asset_tags(None if serving_from_dev else read_manifest(), dev_server),
-        spa_skeleton=Markup("") if serving_from_dev or feature_off else page_skeleton(route.path),
+        spa_skeleton=Markup("") if serving_from_dev or off_page else page_skeleton(route.path),
         spa_tokens_css=Markup(brand_tokens_css()),
     )
     response = templates.TemplateResponse(
-        request, _SHELL_TEMPLATES[route.chrome], ctx, status_code=404 if feature_off else 200
+        request, _SHELL_TEMPLATES[route.chrome], ctx, status_code=404 if off_page else 200
     )
     _set_web_csrf_cookie(response, request, token)
     if route.private:

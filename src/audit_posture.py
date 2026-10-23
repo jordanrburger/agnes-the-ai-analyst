@@ -1088,6 +1088,11 @@ POSTURE: dict[str, str] = {
     # fallback middleware writes the row; the codes themselves never reach
     # `params`. Redemption rides the embed route's own posture below.
     "POST /api/artifacts/{artifact_id}/embed-codes": "artifact.embed_code.create",
+    "POST /api/artifacts/working-copies": "artifact.working_copy.create",
+    "PUT /api/artifacts/working-copies/{working_copy_id}": "exempt:noise",
+    "DELETE /api/artifacts/working-copies/{working_copy_id}": "artifact.working_copy.delete",
+    "POST /api/artifacts/working-copies/{working_copy_id}/publish": "artifact.working_copy.publish",
+    "POST /api/artifacts/working-copies/{working_copy_id}/preview-code": "artifact.working_copy.preview_code",
     # Live data (Task 4, wave 2 spec §2.1/§2.3).
     "PUT /api/artifacts/{artifact_id}/data-settings": "artifact.data_settings.update",
     "POST /api/artifacts/{artifact_id}/data/refresh": "artifact.data.refresh",
@@ -2451,6 +2456,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/artifacts": "artifact.read",
     "GET /api/artifacts/facets": "artifact.read",
     "GET /api/artifacts/tags": "exempt:self",
+    "GET /api/artifacts/working-copies": "exempt:self",
+    "GET /api/artifacts/working-copies/{working_copy_id}": "exempt:self",
     "GET /api/artifacts/people": "exempt:ui_support",
     "GET /api/artifacts/{artifact_id}": "artifact.read",
     "GET /api/artifacts/{artifact_id}/versions": "artifact.read",
@@ -2527,6 +2534,7 @@ READ_POSTURE: dict[str, str] = {
     # The read-only preview the main origin's compare modal frames: the same
     # act of reading one version as the route above, so the same posture.
     "GET /_pub/p/{share_id}/v/{number}/embed": "exempt:noise",
+    "GET /_pub/w/{working_copy_id}/preview": "exempt:noise",
     "GET /_pub/p/{share_id}/source": "exempt:noise",
     "GET /_pub/p/{share_id}/cover.{ext}": "exempt:noise",
     "GET /_pub/p/{share_id}/review": "exempt:noise",

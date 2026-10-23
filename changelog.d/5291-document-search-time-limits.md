@@ -1,0 +1,2 @@
+### Fixed
+- **Document search with several common words no longer hangs for a minute or more.** The slow per-word top-up of `knowledge_search` and `collections_search` now stops after 10 seconds and the search answers with the results of the main search, and the main search stops after 35 seconds instead of running past the client timeout. Common words such as "what" or "the" are no longer searched one by one in the top-up.
