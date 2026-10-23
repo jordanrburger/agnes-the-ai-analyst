@@ -288,7 +288,7 @@ const document = {
 // shared helpers, which live outside the slice this harness evals. Stubbed to
 // the shape the renderer uses: an icon element, and the [meta, button] pair.
 function iconEl(name) { const i = new El("svg"); i.className = "icon-" + name; return i; }
-const _lookNext = () => true;
+const _lookNext = () => LOOK_NEXT;
 // The citation panel lives in its own module (chat_citation_panel.js) and is
 // imported, so the slice this harness evals does not carry it. Stubbed to the
 // shape renderSourcesChips uses: the kind set it asks, and an opener that
@@ -306,7 +306,7 @@ function _expandInPlace({ paint, expandLabel }) {
 """
 
 
-def _render(verdict: dict, figures: list[dict] | None = None) -> list[dict]:
+def _render(verdict: dict, figures: list[dict] | None = None, look_next: bool = True) -> list[dict]:
     """Run renderSourcesChips over a fake bubble; return the rows it appended."""
     node = shutil.which("node")
     if not node:
@@ -314,7 +314,8 @@ def _render(verdict: dict, figures: list[dict] | None = None) -> list[dict]:
     js = _read(CHAT_JS)
     fn = js[js.index("const _CLAIM_LABEL") : js.index("// ---------- Next-actions block")]
     script = (
-        _MINI_DOM
+        f"const LOOK_NEXT = {json.dumps(look_next)};\n"
+        + _MINI_DOM
         + fn
         + f"""
 const bubble = new El("div");
@@ -798,3 +799,16 @@ def test_a_diagram_counts_as_a_figure_before_and_after_it_renders():
     for figure in ({"tag": "code", "cls": "language-mermaid"}, {"tag": "div", "cls": "msg-mermaid"}):
         (row,) = _render({"declared": False, "claims": []}, figures=[figure])
         assert [c["text"] for c in _chips(row)] == ["none declared"]
+
+
+def test_classic_a_figure_with_nothing_cited_says_none_declared():
+    (row,) = _render({"declared": False, "claims": []}, figures=[{"tag": "table"}], look_next=False)
+    (label,) = _find(row, "msg-sources-label")
+    assert label["text"] == "Sources"
+    (chip,) = _chips(row)
+    assert "is-none" in chip["cls"]
+    assert chip["text"] == "none declared"
+
+
+def test_classic_a_greeting_gets_no_sources_row():
+    assert _render({"declared": False, "claims": []}, look_next=False) == []
