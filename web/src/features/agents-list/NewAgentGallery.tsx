@@ -171,7 +171,9 @@ export function NewAgentGallery({
       <Fragment key={id}>
         <ListRow
           {...common}
-          mark={<AgentAvatar seed={entry.template.id} size={28} flat />}
+          mark={
+            <AgentAvatar seed={entry.template.id} size={28} flat look={entry.template.avatar} />
+          }
           title={entry.template.name}
           sub={entry.template.description ?? undefined}
           note={rowNote(entry, share?.label ?? null)}

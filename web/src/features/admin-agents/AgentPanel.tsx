@@ -14,6 +14,7 @@ import {
   type ResourceKind,
 } from '../../patterns'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
+import { adminAvatarState } from './avatarState'
 import { SHARING_FIELD, SHARING_PENDING } from '../../patterns/sharing'
 import type { KindGlyphName } from '../../patterns/KindGlyph'
 import { actsAsWords, reachLine, reachWords, type ReachAccess } from '../agents-list/reachWords'
@@ -342,7 +343,13 @@ export function AgentPanel({ row, brand, history, viewerId, onClose }: AgentPane
       onOpenChange={(open) => !open && onClose()}
       lead={
         row ? (
-          <AgentAvatar seed={row.id} kind={row.is_default ? 'default' : 'named'} size={40} />
+          <AgentAvatar
+            seed={row.id}
+            kind={row.is_default ? 'default' : row.owner_state === 'deactivated' ? 'gone' : 'named'}
+            size={40}
+            state={adminAvatarState(row)}
+            look={row.avatar}
+          />
         ) : undefined
       }
       title={row ? agentName(row, brand) : ''}

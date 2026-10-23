@@ -35,6 +35,11 @@ export function agentStatus(a: AgentIndexRow): AgentStatus {
   return isRecipient(a) ? calm(s) : s
 }
 
+export function runOutcome(a: AgentIndexRow): 'success' | 'error' | null {
+  if (a.running) return null
+  return a.failed ? 'error' : 'success'
+}
+
 export function agentStatusLabel(a: AgentIndexRow, s: AgentStatus = agentStatus(a)): string {
   const base = statusWordsFor(s, a.asking)
   const live: StatusTone | null = a.stuck ? 'stuck' : a.running ? 'running' : null
