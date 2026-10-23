@@ -335,6 +335,7 @@ _CREATOR_POST_ALLOWLIST = frozenset(
         # path renders the confirmation form (security audit F2 CSRF fix).
         "/slack/bind",
         "/api/v1/agents/{agent_id}/pause",
+        "/api/metric-approvals/{metric_id}/preview",
     }
 )
 

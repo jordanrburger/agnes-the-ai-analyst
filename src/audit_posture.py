@@ -201,6 +201,7 @@ POSTURE: dict[str, str] = {
     # A dry-run diagnostic: reports what a backfill would cost, spends and
     # writes nothing. POST only because it takes no cacheable identity.
     "POST /api/admin/session-analysis/backfill/estimate": "exempt:ui_support",
+    "POST /api/metric-approvals/{metric_id:path}/preview": "exempt:ui_support",
     "POST /api/admin/session-analysis/run": "session_analysis.run",
     # Spends real money (one LLM call) and REWRITES a stored verdict, so it
     # gets its own cataloged action rather than riding the fallback — who
@@ -2061,7 +2062,6 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/metrics": "exempt:ui_support",
     "GET /api/metrics/{metric_id:path}": "exempt:ui_support",
     "GET /api/metric-approvals/{metric_id:path}/preview": "exempt:ui_support",
-    "POST /api/metric-approvals/{metric_id:path}/preview": "exempt:ui_support",
     "GET /api/certification-requests/suggestions": "exempt:ui_support",
     "GET /api/certification-requests/prefill": "exempt:ui_support",
     "GET /api/admin/certification-requests": "exempt:ui_support",
