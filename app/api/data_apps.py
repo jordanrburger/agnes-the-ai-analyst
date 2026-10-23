@@ -82,6 +82,7 @@ from app.auth.dependencies import (
     is_chat_session_credential,
     is_mcp_connector_credential,
     reject_keboola_header_credential,
+    request_credential_anchor_claims,
     revocable_credential_id,
 )
 from app.auth.jwt import create_access_token
@@ -1690,10 +1691,12 @@ class SlugNotCookieSafeError(ValueError):
 _PREVIEW_TOKEN_TTL_S = 1800
 
 
-def _preview_claims(slug: str, chat_session_id: str | None, parent_token_id: str | None) -> dict[str, str]:
+def _preview_claims(
+    slug: str, chat_session_id: str | None, parent_token_id: str | None, anchor_claims: dict[str, Any] | None = None
+) -> dict[str, Any]:
     from app.auth.session_binding import CARRIED_SESSION_CLAIM
 
-    claims = {"scope": f"{DATA_APP_PREVIEW_SCOPE_PREFIX}{slug}"}
+    claims: dict[str, Any] = {"scope": f"{DATA_APP_PREVIEW_SCOPE_PREFIX}{slug}", **(anchor_claims or {})}
     if chat_session_id:
         claims[CARRIED_SESSION_CLAIM] = chat_session_id
     if parent_token_id:
@@ -1708,6 +1711,7 @@ def _mint_preview_token(
     ttl_s: int = _PREVIEW_TOKEN_TTL_S,
     chat_session_id: str | None = None,
     parent_token_id: str | None = None,
+    anchor_claims: dict[str, Any] | None = None,
 ) -> tuple[str, str]:
     """Mint a short-TTL `data-app-preview:<slug>` scoped token for the
     ``requester`` (the RBAC-approved caller who asked for the grant — owner,
@@ -1754,7 +1758,7 @@ def _mint_preview_token(
         token_id=token_id,
         typ="pat",
         expires_delta=ttl,
-        extra_claims=_preview_claims(slug, chat_session_id, parent_token_id),
+        extra_claims=_preview_claims(slug, chat_session_id, parent_token_id, anchor_claims),
     )
     access_token_repo().create(
         id=token_id,
@@ -3349,7 +3353,11 @@ async def create_preview_grant(
         refuse_viewer_data_for_a_refused_session(chat_session_id, user)
     try:
         _token, cookie = _mint_preview_token(
-            row, user, chat_session_id=chat_session_id, parent_token_id=revocable_credential_id(request)
+            row,
+            user,
+            chat_session_id=chat_session_id,
+            parent_token_id=revocable_credential_id(request),
+            anchor_claims=request_credential_anchor_claims(request),
         )
     except SlugNotCookieSafeError:
         # The mint's own header-safety refusal (slug unsafe in a cookie name)
@@ -3896,7 +3904,7 @@ async def get_data_app_readiness(slug: str, request: Request, response: Response
     from app.api.data_apps_proxy import _resolve_proxy_caller
 
     _feature_gate()
-    user, via_preview, _lineage = await run_in_threadpool(_resolve_proxy_caller, request, slug, None)
+    user, via_preview, _credential_claims = await run_in_threadpool(_resolve_proxy_caller, request, slug, None)
     if user is None:
         raise HTTPException(status_code=401, detail=MISSING_AUTH_HEADER_DETAIL)
     row = _get_row_or_404(slug)

@@ -4,6 +4,7 @@ import {
   groupByPeriod,
   momentText,
   periodLabel,
+  recencyLabel,
   relativeAgo,
   shortDate,
   sinceWord,
@@ -53,6 +54,19 @@ describe('periodLabel', () => {
       ['Yesterday', 1],
       [periodLabel(at(-60), NOW), 1],
     ])
+  })
+})
+
+describe('recencyLabel', () => {
+  it('names today, yesterday, the rest of this week and month, then the month', () => {
+    expect(recencyLabel(at(0), NOW)).toBe('Today')
+    expect(recencyLabel(at(-1), NOW)).toBe('Yesterday')
+    expect(recencyLabel(at(-3), NOW)).toBe('Earlier this week')
+    expect(recencyLabel(at(-9), NOW)).toBe('Earlier this month')
+    expect(recencyLabel(at(-20), NOW)).toBe(
+      at(-20).toLocaleDateString(undefined, { month: 'long' }),
+    )
+    expect(recencyLabel(new Date(2025, 9, 3), NOW)).toContain('2025')
   })
 })
 

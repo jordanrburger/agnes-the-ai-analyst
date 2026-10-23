@@ -4240,6 +4240,8 @@
         if (viewMode === "person") loadUsers();
         paintTabState();
         await repaint();
+        const strip = el("ax-by");
+        if (strip && document.documentElement.dataset.look === "next" && strip.getBoundingClientRect().top < 0) strip.scrollIntoView({ block: "start" });
       }
       return;
     }
