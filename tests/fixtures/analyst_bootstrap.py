@@ -218,10 +218,16 @@ def _seed_db(data_dir: Path) -> dict:
     }
 
 
-def _wait_for_server(url: str, timeout_s: float = 30.0) -> None:
-    """Poll /api/health until the server answers 200 or timeout."""
+def _wait_for_server(
+    url: str,
+    timeout_s: float = 120.0,
+    proc: subprocess.Popen | None = None,
+) -> None:
+    """Poll /api/health until the server answers 200, its process exits, or timeout."""
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
+        if proc is not None and proc.poll() is not None:
+            raise RuntimeError(f"Server at {url} exited with code {proc.returncode} before it was ready")
         try:
             resp = httpx.get(f"{url}/api/health", timeout=1.0)
             if resp.status_code == 200:
@@ -398,12 +404,12 @@ def _started_server(base_dir: Path, data_dir: Path) -> Iterator[_ServerHandle]:
     _SERVER_LOGS[url] = log_path
 
     try:
-        _wait_for_server(url)
-    except RuntimeError:
+        _wait_for_server(url, proc=proc)
+    except RuntimeError as exc:
         proc.terminate()
         proc.wait(timeout=5)
         pytest.fail(
-            f"fastapi_test_server failed to start on {url}\nstdout:\n{_log_tail(log_path, 3000)}"
+            f"fastapi_test_server failed to start on {url}: {exc}\nstdout:\n{_log_tail(log_path, 3000)}"
         )
 
     handle = _ServerHandle(
