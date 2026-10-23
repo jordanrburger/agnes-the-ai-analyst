@@ -46,7 +46,9 @@ export function PageButton({ context }: { context: EditorSlotContext }): ReactNo
 
   const apply = (next: string | null) => {
     if (next === null) {
-      toast.error('The page settings cannot be changed here because the document header is unusual.')
+      toast.error(
+        'The page settings cannot be changed here because the document header is unusual.',
+      )
       return
     }
     if (!context.setFrontMatter(next)) {
