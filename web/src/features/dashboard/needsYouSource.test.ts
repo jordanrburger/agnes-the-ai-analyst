@@ -11,24 +11,32 @@ const group = (agent: number, inbox: number, signal: number): NeedsYouList => ({
 })
 
 describe('needsYouTotal', () => {
-  it('uses the server total so Home, the rail poll and the first paint agree', () => {
-    const counts = {
-      needs_you: 4,
-      needs_you_new: 0,
-      updates_unread: 0,
-      agents_need_you: 2,
-      admin_signals: 1,
-    }
-    expect(needsYouTotal(group(5, 9, 3), counts)).toBe(7)
-  })
-
-  it('falls back to the loaded lists before the count arrives', () => {
-    expect(needsYouTotal(group(1, 2, 3), undefined)).toBe(6)
-  })
-
-  it('falls back per part when an older server leaves a part out', () => {
-    expect(
-      needsYouTotal(group(1, 2, 3), { needs_you: 4, needs_you_new: 0, updates_unread: 0 }),
-    ).toBe(8)
+  it.each([
+    {
+      id: 'uses the server total so Home, the rail poll and the first paint agree',
+      counts: {
+        needs_you: 4,
+        needs_you_new: 0,
+        updates_unread: 0,
+        agents_need_you: 2,
+        admin_signals: 1,
+      },
+      lists: group(5, 9, 3),
+      expected: 7,
+    },
+    {
+      id: 'falls back to the loaded lists before the count arrives',
+      counts: undefined,
+      lists: group(1, 2, 3),
+      expected: 6,
+    },
+    {
+      id: 'falls back per part when an older server leaves a part out',
+      counts: { needs_you: 4, needs_you_new: 0, updates_unread: 0 },
+      lists: group(1, 2, 3),
+      expected: 8,
+    },
+  ])('$id', ({ lists, counts, expected }) => {
+    expect(needsYouTotal(lists, counts)).toBe(expected)
   })
 })

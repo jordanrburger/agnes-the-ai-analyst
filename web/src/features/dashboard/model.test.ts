@@ -73,12 +73,19 @@ function summary(over: Partial<HomeSummary>): HomeSummary {
 }
 
 describe('greeting and firstName', () => {
-  it('follow the time of day and the first word of the name', () => {
-    expect(greeting(8)).toBe('Good morning')
-    expect(greeting(14)).toBe('Good afternoon')
-    expect(greeting(22)).toBe('Good evening')
-    expect(firstName('Dana Novak')).toBe('Dana')
-    expect(firstName(null)).toBeNull()
+  it.each([
+    { hour: 8, expected: 'Good morning' },
+    { hour: 14, expected: 'Good afternoon' },
+    { hour: 22, expected: 'Good evening' },
+  ])('greets at $hour h with $expected', ({ hour, expected }) => {
+    expect(greeting(hour)).toBe(expected)
+  })
+
+  it.each([
+    { name: 'Dana Novak', expected: 'Dana' },
+    { name: null, expected: null },
+  ])('takes $expected as the first name of $name', ({ name, expected }) => {
+    expect(firstName(name)).toBe(expected)
   })
 })
 
@@ -113,11 +120,21 @@ describe('agentDayRows', () => {
     expect(rows[1]?.action).toEqual({ label: 'See why', href: '/agents?open=agent-2' })
   })
 
-  it('shortens the server’s fix labels to one or two words', () => {
-    expect(shortAction({ kind: 'section', label: 'Allow the tool it needed' })).toBe('Allow tool')
-    expect(shortAction({ kind: 'section', label: 'Reconnect Notion' })).toBe('Reconnect')
-    expect(shortAction({ kind: 'retry', label: 'Run it again' })).toBe('Retry')
-    expect(shortAction(null)).toBe('Open')
+  it.each([
+    {
+      id: 'mapped label',
+      fix: { kind: 'section', label: 'Allow the tool it needed' },
+      expected: 'Allow tool',
+    },
+    {
+      id: 'reconnect prefix',
+      fix: { kind: 'section', label: 'Reconnect Notion' },
+      expected: 'Reconnect',
+    },
+    { id: 'retry kind', fix: { kind: 'retry', label: 'Run it again' }, expected: 'Retry' },
+    { id: 'no fix', fix: null, expected: 'Open' },
+  ] as const)('shortens the server’s fix label: $id', ({ fix, expected }) => {
+    expect(shortAction(fix)).toBe(expected)
   })
 })
 
@@ -261,25 +278,25 @@ describe('agentDayRows for a lost sign-in', () => {
 })
 
 describe('humanRunMessage', () => {
-  it('says what went wrong in plain words and keeps what it cost', () => {
-    expect(
-      humanRunMessage(
-        'mcp_auth_failed',
+  const plain =
+    'The model stayed busy for 10 minutes, so the run gave up before ranking the renewals.'
+  it.each([
+    {
+      id: 'lost sign-in keeps what it cost',
+      code: 'mcp_auth_failed',
+      message:
         'notion: 401 Unauthorized. No Notion sign-in for this user, so the CSM heads-up pages were not written.',
-      ),
-    ).toBe('Notion sign-in expired, so the CSM heads-up pages were not written.')
-    expect(
-      humanRunMessage(
-        'source_timeout',
-        'Keboola Storage API: 504 Gateway Timeout while listing table sync times.',
-      ),
-    ).toBe('Keboola Storage API didn’t answer in time.')
-  })
-
-  it('leaves a message that is already plain alone', () => {
-    const plain =
-      'The model stayed busy for 10 minutes, so the run gave up before ranking the renewals.'
-    expect(humanRunMessage('rate_limit', plain)).toBe(plain)
+      expected: 'Notion sign-in expired, so the CSM heads-up pages were not written.',
+    },
+    {
+      id: 'timeout',
+      code: 'source_timeout',
+      message: 'Keboola Storage API: 504 Gateway Timeout while listing table sync times.',
+      expected: 'Keboola Storage API didn’t answer in time.',
+    },
+    { id: 'already plain is left alone', code: 'rate_limit', message: plain, expected: plain },
+  ])('says what went wrong in plain words: $id', ({ code, message, expected }) => {
+    expect(humanRunMessage(code, message)).toBe(expected)
   })
 })
 
