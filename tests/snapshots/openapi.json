@@ -67115,6 +67115,57 @@
         "title": "PreviewComponent",
         "type": "object"
       },
+      "PreviewDraft": {
+        "properties": {
+          "dimensions": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Dimensions",
+            "type": "array"
+          },
+          "grains": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 10,
+            "title": "Grains",
+            "type": "array"
+          },
+          "required_predicates": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Required Predicates",
+            "type": "array"
+          },
+          "time_column": {
+            "default": "",
+            "maxLength": 128,
+            "title": "Time Column",
+            "type": "string"
+          },
+          "time_column_cast": {
+            "anyOf": [
+              {
+                "enum": [
+                  "DATE",
+                  "TIMESTAMP"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Time Column Cast"
+          }
+        },
+        "title": "PreviewDraft",
+        "type": "object"
+      },
       "PreviewFieldIssue": {
         "description": "One reason the accompanying form fields would be refused on save.\n\nPreview validates the ZIP; the metadata the author typed alongside it\n(name, description, category) went unchecked until Save, so a \"Check\nbundle\" could come back clean and the very next click still 409 on a\nname the author already owns. Same codes the create endpoint raises, so\nthe two verdicts read as one system.",
         "properties": {
@@ -173021,6 +173072,79 @@
           }
         },
         "summary": "Preview Metric Approval",
+        "tags": [
+          "metrics"
+        ]
+      },
+      "post": {
+        "description": "Validate the contract draft being edited (time column, conversion, predicates, dimensions, grains) against the metric.\n\nSame response as the GET preview, but the draft in the body replaces the\nmetric row's values. Nothing is saved.",
+        "operationId": "preview_metric_approval_draft_api_metric_approvals__metric_id__preview_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "metric_id",
+            "required": true,
+            "schema": {
+              "title": "Metric Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreviewDraft"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalPreview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Metric Approval Draft",
         "tags": [
           "metrics"
         ]

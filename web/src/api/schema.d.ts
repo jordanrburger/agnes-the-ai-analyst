@@ -23763,7 +23763,14 @@ export interface paths {
          */
         get: operations["preview_metric_approval_api_metric_approvals__metric_id__preview_get"];
         put?: never;
-        post?: never;
+        /**
+         * Preview Metric Approval Draft
+         * @description Validate the contract draft being edited (time column, conversion, predicates, dimensions, grains) against the metric.
+         *
+         *     Same response as the GET preview, but the draft in the body replaces the
+         *     metric row's values. Nothing is saved.
+         */
+        post: operations["preview_metric_approval_draft_api_metric_approvals__metric_id__preview_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -56323,6 +56330,22 @@ export interface components {
             ok: boolean;
             /** Type */
             type: string;
+        };
+        /** PreviewDraft */
+        PreviewDraft: {
+            /** Dimensions */
+            dimensions?: string[];
+            /** Grains */
+            grains?: string[];
+            /** Required Predicates */
+            required_predicates?: string[];
+            /**
+             * Time Column
+             * @default
+             */
+            time_column: string;
+            /** Time Column Cast */
+            time_column_cast?: ("DATE" | "TIMESTAMP") | null;
         };
         /**
          * PreviewFieldIssue
@@ -116132,6 +116155,57 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalPreview"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_metric_approval_draft_api_metric_approvals__metric_id__preview_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                metric_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreviewDraft"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
