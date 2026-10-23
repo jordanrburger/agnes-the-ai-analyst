@@ -247,6 +247,7 @@ export interface ArtifactsFiltersPageProps {
 
 export interface ArtifactSettings {
   web_editor?: boolean
+  static_previews?: boolean
   public_links: boolean
   default_visibility: 'instance' | 'public'
   host: string | null
@@ -1239,7 +1240,11 @@ export function ArtifactsFiltersPage({
               layout !== 'grid' ? undefined : row.app ? (
                 <AppPreview row={row} />
               ) : (
-                <ArtifactPreview row={row} api={api} />
+                <ArtifactPreview
+                  row={row}
+                  api={api}
+                  staticOnly={instanceSettings?.static_previews === true}
+                />
               )
             }
           />

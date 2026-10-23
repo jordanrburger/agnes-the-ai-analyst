@@ -3195,6 +3195,15 @@ FIELDS: dict[str, _Field] = {
         "published. A shared agent only reaches what both people can open.",
         "control": "toggle",
     },
+    "features.artifact_static_previews": {
+        "label": "Static artifact previews",
+        "area": "integrations",
+        "group": "Artifacts",
+        "tier": "advanced",
+        "help": "Artifact cards in the list show the cover image or a placeholder instead of a live preview, "
+        "so the list opens faster.",
+        "control": "toggle",
+    },
     "features.artifact_comment_emails": {
         "label": "Email replies to comment threads",
         "area": "integrations",
