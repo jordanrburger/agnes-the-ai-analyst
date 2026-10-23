@@ -68,7 +68,15 @@ const TEXT_BLOCKS = new Set(['paragraph', 'heading'])
 function withPlainImages(node: JSONContent): JSONContent {
   if (node.type === 'image') {
     const attrs = node.attrs ?? {}
-    return { ...node, attrs: { ...attrs, alt: attrs.alt ?? '', title: attrs.title ?? '' } }
+    return {
+      ...node,
+      attrs: {
+        ...attrs,
+        alt: attrs.alt ?? '',
+        title: attrs.title ?? '',
+        width: attrs.width ?? null,
+      },
+    }
   }
   if (!node.content) return node
   const wrap = !TEXT_BLOCKS.has(String(node.type)) && node.type !== 'codeBlock'

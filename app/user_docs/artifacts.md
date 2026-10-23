@@ -144,7 +144,9 @@ them.
   checklists, tables, images, quotes, code and dividers. Select text to get the
   short formatting menu. **Insert** (+) adds a table, image, divider, code block,
   checklist or quote. An image is stored inside the document and shrunk if it is
-  large; pictures from other websites are not shown.
+  large; pictures from other websites are not shown. Click an image and drag the
+  round handle at its corner to resize it; the size is kept as a share of the
+  page width, so it scales down on a phone.
 - **Slides.** Switch **Document** to **Slides** to turn the document into a deck.
   Every divider becomes a *page break* and starts a new slide.
 - **Preview.** **Preview** shows the saved text exactly as a reader would see

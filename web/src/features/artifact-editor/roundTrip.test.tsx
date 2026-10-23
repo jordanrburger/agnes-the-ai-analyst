@@ -87,6 +87,64 @@ describe('what the editor writes back', () => {
     opened.editor.destroy()
   })
 
+  describe('image width', () => {
+    const sized = (width: string) => `# T\n\n![a](${PNG}){width=${width}}\n`
+
+    it('reads the width after an image and writes it back', () => {
+      const opened = open(sized('50%'))
+      if ('refusal' in opened) throw new Error(opened.refusal)
+      const image = opened.editor.getJSON().content?.[1]
+      expect(image?.attrs?.width).toBe(50)
+      const written = serializeBody(opened.editor)
+      expect(written).toContain(`](${PNG}){width=50%}`)
+      expect(writesBackSame(opened.editor, written, () => editorExtensions())).toBe(true)
+      opened.editor.destroy()
+    })
+
+    it('saves a width set by resizing and reads it back as the same document', () => {
+      const opened = open('# T\n\nText\n')
+      if ('refusal' in opened) throw new Error(opened.refusal)
+      opened.editor.chain().focus('end').setImage({ src: PNG, alt: 'a' }).run()
+      let at = -1
+      opened.editor.state.doc.descendants((node, pos) => {
+        if (node.type.name === 'image') at = pos
+      })
+      opened.editor.view.dispatch(
+        opened.editor.state.tr.setNodeMarkup(at, undefined, { src: PNG, alt: 'a', width: 35 }),
+      )
+      const written = serializeBody(opened.editor)
+      expect(written).toContain('{width=35%}')
+      expect(writesBackSame(opened.editor, written, () => editorExtensions())).toBe(true)
+      opened.editor.destroy()
+    })
+
+    it('writes no attribute for an image without a width', () => {
+      const opened = open(`![a](${PNG})\n`)
+      if ('refusal' in opened) throw new Error(opened.refusal)
+      expect(serializeBody(opened.editor)).not.toContain('{')
+      opened.editor.destroy()
+    })
+
+    it.each(['abc', '9%', '101%', '50px', '050%'])(
+      'keeps {width=%s} as plain text and does not refuse the document',
+      (width) => {
+        const opened = open(sized(width))
+        if ('refusal' in opened) throw new Error(opened.refusal)
+        const image = opened.editor.getJSON().content?.[1]
+        expect(image?.attrs?.width ?? null).toBeNull()
+        expect(serializeBody(opened.editor)).toContain(`{width=${width}}`)
+        opened.editor.destroy()
+      },
+    )
+
+    it('leaves a width attribute that is not after an image as text', () => {
+      const opened = open('Some {width=50%} text\n')
+      if ('refusal' in opened) throw new Error(opened.refusal)
+      expect(serializeBody(opened.editor)).toBe('Some {width=50%} text\n')
+      opened.editor.destroy()
+    })
+  })
+
   it('still refuses an image whose address was changed by the write', () => {
     const opened = open('# T\n\nText\n')
     if ('refusal' in opened) throw new Error(opened.refusal)

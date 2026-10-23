@@ -346,7 +346,34 @@ def make_markdown() -> MarkdownIt:
     md.use(tasklists_plugin, enabled=True)
     md.use(anchors_plugin, max_level=ANCHOR_MAX_LEVEL)
     _install_mermaid_fence(md)
+    md.core.ruler.after("inline", "image_width", _image_width_rule)
     return md
+
+
+_IMAGE_WIDTH_ATTR = re.compile(r"\{width=([1-9][0-9]|100)%\}")
+
+
+def _image_width_rule(state: Any) -> None:
+    """Honour ``{width=NN%}`` written directly after an image, nothing else.
+
+    Only an integer percentage from 10 to 100 is accepted; the attribute is
+    turned into a fixed ``style="width:NN%"`` and removed from the text.
+    Any other ``{...}`` stays plain text.
+    """
+    for block in state.tokens:
+        if block.type != "inline" or not block.children:
+            continue
+        children = block.children
+        for idx in range(len(children) - 1):
+            image = children[idx]
+            following = children[idx + 1]
+            if image.type != "image" or following.type != "text":
+                continue
+            match = _IMAGE_WIDTH_ATTR.match(following.content)
+            if not match:
+                continue
+            image.attrSet("style", f"width:{int(match.group(1))}%")
+            following.content = following.content[match.end() :]
 
 
 def _install_mermaid_fence(md: MarkdownIt) -> None:
