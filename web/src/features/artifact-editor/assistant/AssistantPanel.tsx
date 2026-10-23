@@ -50,6 +50,7 @@ export function AssistantPanel({
 
   const pending = state.phase === 'pending'
   const canAsk = reading.ok && !pending
+  const focusInput = () => document.getElementById(messageId)?.focus()
   const sendMessage = () => {
     if (!canAsk || !message.trim()) return
     store.send(context, { message })
@@ -59,7 +60,7 @@ export function AssistantPanel({
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-        <span style={{ fontSize: 12, color: 'var(--ds-text-muted)' }}>Selected text</span>
+        <Label>Selected text</Label>
         {reading.ok ? (
           <span
             style={{
@@ -161,7 +162,10 @@ export function AssistantPanel({
                 type="button"
                 variant="secondary"
                 size="small"
-                onClick={() => store.reset(context.editor)}
+                onClick={() => {
+                  store.reset(context.editor)
+                  focusInput()
+                }}
               >
                 Dismiss
               </Button>
@@ -178,8 +182,8 @@ export function AssistantPanel({
               style={{
                 fontSize: 13,
                 padding: '8px 10px',
-                background: 'var(--ds-accent-success-bg)',
-                color: 'var(--ds-accent-success-ink)',
+                background: 'var(--ds-primary-tint)',
+                color: 'var(--ds-text-primary)',
                 borderRadius: 'var(--ds-radius-md)',
                 whiteSpace: 'pre-wrap',
                 overflowWrap: 'anywhere',
@@ -194,7 +198,10 @@ export function AssistantPanel({
                   type="button"
                   variant="primary"
                   size="small"
-                  onClick={() => store.accept(context)}
+                  onClick={() => {
+                    store.accept(context)
+                    focusInput()
+                  }}
                 >
                   Accept
                 </Button>
@@ -204,7 +211,10 @@ export function AssistantPanel({
                   type="button"
                   variant="primary"
                   size="small"
-                  onClick={() => void copyText(state.proposal ?? '')}
+                  onClick={() => {
+                    void copyText(state.proposal ?? '')
+                    focusInput()
+                  }}
                 >
                   Copy text
                 </Button>
@@ -213,9 +223,12 @@ export function AssistantPanel({
                 type="button"
                 variant="secondary"
                 size="small"
-                onClick={() => store.reject(context.editor)}
+                onClick={() => {
+                  store.reject(context.editor)
+                  focusInput()
+                }}
               >
-                {state.canApply ? 'Reject' : 'Dismiss'}
+                Reject
               </Button>
             </div>
           </>

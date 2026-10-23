@@ -42,10 +42,10 @@ function select(editor: Editor, needle: string) {
 }
 
 function propose(editor: Editor, needle: string, markdown: string) {
-  const range = select(editor, needle)
+  select(editor, needle)
   const reading = readSelection(editor)
   if (!reading.ok) throw new Error(reading.reason)
-  beginTarget(context(editor), { id: 'r1', kind: reading.kind, ...range })
+  beginTarget(context(editor), { id: 'r1', kind: reading.kind, from: reading.from, to: reading.to })
   fillTarget(editor, 'r1', markdown)
   return reading
 }
@@ -66,6 +66,13 @@ describe('accepting a proposal', () => {
     expect(currentTarget(editor)).toBeNull()
     editor.commands.undo()
     expect(serializeBody(editor)).toBe(before)
+  })
+
+  it('keeps the spaces around the selected words outside the replaced range', () => {
+    const editor = open('The quick brown fox.\n')
+    propose(editor, 'quick ', 'speedy')
+    expect(acceptTarget(context(editor), 'r1')).toBe('applied')
+    expect(serializeBody(editor)).toContain('The speedy brown fox.')
   })
 
   it('follows edits made before the text but refuses edits inside it, new marks and reloads', () => {

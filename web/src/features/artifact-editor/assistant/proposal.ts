@@ -28,13 +28,18 @@ function proposalWidget(text: string): HTMLElement {
   const box = document.createElement('span')
   box.setAttribute('contenteditable', 'false')
   box.setAttribute('role', 'note')
-  box.setAttribute('aria-label', 'Proposed text')
   box.dataset.assistantProposal = 'true'
   box.style.cssText =
     'display:block;margin:4px 0;padding:6px 10px;white-space:pre-wrap;' +
-    'background:var(--ds-accent-success-bg);color:var(--ds-accent-success-ink);' +
+    'background:var(--ds-primary-tint);color:var(--ds-text-primary);' +
     'border-radius:var(--ds-radius-md)'
-  box.textContent = text
+  const label = document.createElement('span')
+  label.style.cssText =
+    'position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap'
+  label.textContent = 'The struck-through text will be replaced by: '
+  const body = document.createElement('span')
+  body.textContent = text
+  box.append(label, body)
   return box
 }
 
@@ -81,8 +86,8 @@ export const AssistantTarget = Extension.create({
                 target.from,
                 target.to,
                 target.markdown === null
-                  ? { style: 'background:var(--ds-primary-tint)' }
-                  : { style: 'text-decoration:line-through;opacity:0.55' },
+                  ? { style: 'background:var(--ds-state-selected-bg)' }
+                  : { style: 'text-decoration:line-through;opacity:var(--ds-disabled-opacity)' },
               ),
             ]
             if (target.markdown !== null) {

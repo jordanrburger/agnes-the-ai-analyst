@@ -234,3 +234,41 @@ def test_only_an_unsent_request_is_released_and_every_doubt_stays_charged(state_
     assert Decimal(repo.get(complete)["actual_usd"]) == Decimal("0.001800")
     assert spend.finish(complete, submitted=False, uncertain=False) == "released"
     assert repo.get(complete)["state"] == "settled"
+
+
+def test_the_reservation_covers_truncation_escalation_and_every_strategy_attempt():
+    class Anthropic:
+        pass
+
+    class Compat:
+        def _get_strategies(self):
+            return ["json_schema", "json_object"]
+
+    assert spend.worst_case_output_tokens(Anthropic(), 2000) == 2000 + 4000 + 8000
+    assert spend.worst_case_output_tokens(Compat(), 2000) == 6 * 2000
+    assert spend.reservation_bound("claude-sonnet-5-5", 1000, 14000, 3) > spend.reservation_bound(
+        "claude-sonnet-5-5", 1000, 6000, 3
+    )
+
+
+def test_a_turn_with_a_lost_ledger_row_stays_charged(state_backend, seeded_app_both):
+    from src.observability import llm_ledger
+    from src.repositories import artifact_editor_assist_spend_repo, llm_calls_repo
+
+    turn = spend.reserve(USER, "wc-lost-row", "claude-sonnet-5-5", Decimal("0.10"))
+    record = build_record(
+        kind="generation",
+        context=current_llm_context().merged(turn_id=turn, user_id=USER, workload="artifacts"),
+        provider="anthropic",
+        upstream="anthropic",
+        model_requested="claude-sonnet-5-5",
+        model_response=None,
+        usage={"input_tokens": 100, "output_tokens": 100},
+        latency_ms=1,
+        status="ok",
+    )
+    llm_calls_repo().insert_batch([record.to_row()])
+    with llm_ledger._attempts_lock:
+        llm_ledger._attempts[turn] += 2
+    assert spend.finish(turn, submitted=True, uncertain=False) == "unknown"
+    assert artifact_editor_assist_spend_repo().get(turn)["state"] == "unknown"

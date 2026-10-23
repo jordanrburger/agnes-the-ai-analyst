@@ -36,7 +36,8 @@ export function readSelection(editor: Editor): SelectionReading {
     return { ok: false, reason: 'Select some text in the document first.' }
   }
   const { doc } = editor.state
-  const { from, to, $from, $to } = selection
+  const { $from, $to } = selection
+  let { from, to } = selection
   if (to - from > MAX_SELECTION_CHARS * 2) return { ok: false, reason: TOO_LONG }
   let blocked: string | null = null
   doc.nodesBetween(from, to, (node) => {
@@ -67,6 +68,12 @@ export function readSelection(editor: Editor): SelectionReading {
       ok: false,
       reason: 'Select text inside one paragraph, or whole paragraphs from start to end.',
     }
+  }
+  if (kind === 'inline') {
+    const raw = doc.textBetween(from, to, '\n', ' ')
+    from += raw.length - raw.trimStart().length
+    to -= raw.length - raw.trimEnd().length
+    if (from >= to) return { ok: false, reason: 'Select some text in the document first.' }
   }
   const content = doc.slice(from, to, false).content.toJSON() as unknown[]
   const markdown = trimEnd(

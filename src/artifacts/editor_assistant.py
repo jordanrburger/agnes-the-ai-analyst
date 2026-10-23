@@ -246,7 +246,12 @@ def assist(
     model = str(override or getattr(extractor, "_model", None) or "")
     prompt = build_prompt(instruction=instruction, selection_markdown=selection_markdown, context=context)
     input_bytes = len((SYSTEM_PROMPT + json.dumps(OUTPUT_SCHEMA) + prompt).encode("utf-8"))
-    bound = spend.reservation_bound(model, input_bytes, MAX_OUTPUT_TOKENS, spend.max_attempts(extractor))
+    bound = spend.reservation_bound(
+        model,
+        input_bytes,
+        spend.worst_case_output_tokens(extractor, MAX_OUTPUT_TOKENS),
+        spend.max_attempts(extractor),
+    )
     turn_id = spend.reserve(user_id, working_copy_id, model, bound)
 
     submitted = False

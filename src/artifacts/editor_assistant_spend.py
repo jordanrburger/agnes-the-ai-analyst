@@ -8,6 +8,7 @@ from uuid import uuid4
 
 from src.artifacts.errors import AssistDailyLimit, AssistInProgress
 from src.llm_pricing import cost_usd
+from src.observability.llm_ledger import expect_attempts, take_attempts
 
 log = logging.getLogger(__name__)
 
@@ -43,11 +44,23 @@ def max_attempts(extractor: Any) -> int:
     return anthropic_provider.MAX_RETRIES
 
 
-def reservation_bound(model: str, input_bytes: int, max_output_tokens: int, attempts: int) -> Decimal:
-    input_tokens = input_bytes + PROVIDER_OVERHEAD_TOKENS
-    as_input = cost_usd(model=model, input_tokens=input_tokens, output_tokens=max_output_tokens)
-    as_cache_write = cost_usd(model=model, cache_creation_tokens=input_tokens, output_tokens=max_output_tokens)
-    return _money(max(as_input, as_cache_write) * max(1, attempts))
+def worst_case_output_tokens(extractor: Any, max_output_tokens: int) -> int:
+    from connectors.llm import anthropic_provider
+
+    if callable(getattr(extractor, "_get_strategies", None)):
+        return max_attempts(extractor) * max_output_tokens
+    return sum(
+        max_output_tokens
+        * anthropic_provider.TRUNCATION_BUDGET_MULTIPLIER ** min(n, anthropic_provider.MAX_TRUNCATION_RETRIES)
+        for n in range(anthropic_provider.MAX_RETRIES)
+    )
+
+
+def reservation_bound(model: str, input_bytes: int, output_tokens: int, attempts: int) -> Decimal:
+    input_tokens = (input_bytes + PROVIDER_OVERHEAD_TOKENS) * max(1, attempts)
+    as_input = cost_usd(model=model, input_tokens=input_tokens, output_tokens=output_tokens)
+    as_cache_write = cost_usd(model=model, cache_creation_tokens=input_tokens, output_tokens=output_tokens)
+    return _money(max(as_input, as_cache_write))
 
 
 def reserve(user_id: str, working_copy_id: str, model: str, bound: Decimal) -> str:
@@ -81,6 +94,7 @@ def reserve(user_id: str, working_copy_id: str, model: str, bound: Decimal) -> s
                     "resets_at": resets_at().isoformat(),
                 },
             )
+        expect_attempts(attempt_id)
         repo.insert(
             conn,
             attempt_id=attempt_id,
@@ -98,6 +112,7 @@ def finish(attempt_id: str, *, submitted: bool, uncertain: bool) -> str:
 
     repo = artifact_editor_assist_spend_repo()
     now = datetime.now(UTC)
+    made = take_attempts(attempt_id)
     if not submitted:
         repo.release(attempt_id, now)
         return "released"
@@ -107,7 +122,7 @@ def finish(attempt_id: str, *, submitted: bool, uncertain: bool) -> str:
         except Exception:
             log.warning("editor assistant: could not read the ledger for %s", attempt_id, exc_info=True)
             usage = None
-        if usage is not None and usage["complete"]:
+        if usage is not None and usage["complete"] and made > 0 and usage["calls"] == made:
             repo.settle(attempt_id, _money(usage["cost_usd"]), now)
             return "settled"
     repo.mark_unknown(attempt_id, now)

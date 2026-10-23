@@ -94,7 +94,7 @@ function describe(error: unknown): AssistantFailure {
   }
   if (code === 'stale_revision') {
     return {
-      message: 'The document was saved while the request was sent. Ask again.',
+      message: 'The document changed while Agnes worked. Ask again.',
       tone: 'warn',
     }
   }
