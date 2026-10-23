@@ -7442,6 +7442,13 @@ button.resource-chip:active {
   margin-top: 0;
 }
 
+@media (min-width: 641px) {
+  [role='dialog'].dialog-shell--wide {
+    width: min(1040px, calc(100vw - 48px));
+    max-width: none;
+  }
+}
+
 @media (max-width: 640px) {
   .dialog-shell--large {
     top: 0;
@@ -9584,7 +9591,7 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
     .artifact-cards.index-cards > .index-card--activatable,
     .library-cards.index-cards > .index-card--activatable,
     .landing-artifact,
-    .metric-tile:not(.metric-tile--notice),
+    .metric-tile[data-link],
     .cta-tile:not([data-inert]),
     .ask-prompt,
     .agents-welcome__starter,
@@ -9604,7 +9611,7 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
     .artifact-cards.index-cards > .index-card--activatable,
     .library-cards.index-cards > .index-card--activatable,
     .landing-artifact,
-    .metric-tile:not(.metric-tile--notice),
+    .metric-tile[data-link]:not([data-pressed]),
     .cta-tile:not([data-inert], :disabled),
     .ask-prompt:not(:disabled),
     .agents-welcome__starter,
@@ -9621,7 +9628,7 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
     .artifact-cards.index-cards > .index-card--activatable:not(.is-selected, .is-checked),
     .library-cards.index-cards > .index-card--activatable:not(.is-selected, .is-checked),
     .landing-artifact,
-    .metric-tile:not(.metric-tile--notice),
+    .metric-tile[data-link]:not([data-pressed]),
     .ask-prompt:not(:disabled),
     .agents-welcome__starter,
     .editorial-card--link
@@ -9637,7 +9644,7 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
       .artifact-cards.index-cards > .index-card--activatable,
       .library-cards.index-cards > .index-card--activatable,
       .landing-artifact,
-      .metric-tile,
+      .metric-tile[data-link],
       .cta-tile,
       .ask-prompt,
       .agents-welcome__starter,

@@ -213,6 +213,9 @@ export {
   type KpiTile,
   type KpiTilesProps,
 } from './KpiCharts'
+export { DeltaChip, type DeltaChipProps, type DeltaMovement, type DeltaTone } from './DeltaChip'
+export { MetricCard, MetricCardGrid, type MetricCardProps } from './MetricCard'
+export { Sparkline, type SparklineProps, type SparklineTone } from './Sparkline'
 export { AskAgnesButton, type AskAgnesButtonProps } from './AskAgnesButton'
 export { FeatureOff, type FeatureOffProps } from './FeatureOff'
 export {

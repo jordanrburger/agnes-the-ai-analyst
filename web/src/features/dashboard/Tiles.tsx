@@ -1,5 +1,5 @@
-import { Button, ButtonInline, Skeleton } from '@keboola/design'
-import { ChartLine, Check, Plus, Sparkles } from '@keboola/design/icons'
+import { Button, ButtonInline } from '@keboola/design'
+import { ChartLine, Pencil, Plus, RotateCw, Sparkles } from '@keboola/design/icons'
 import {
   useMutation,
   useQueries,
@@ -10,14 +10,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ApiError } from '../../api/errors'
 import { apiErrorCode, humanError } from '../../api/errorMessages'
-import {
-  AppLink,
-  DialogShell,
-  ListRow,
-  StateView,
-  matchesAllTerms,
-  type OverflowMenuItem,
-} from '../../patterns'
+import { AppLink, DialogShell, ListRow, StateView, matchesAllTerms } from '../../patterns'
 import { LandingArrange } from '../../patterns/LandingArrange'
 import { LandingSection } from '../../patterns/LandingPage'
 import {
@@ -110,20 +103,19 @@ function ReviewLink({ href, isAdmin }: { href: string; isAdmin: boolean }) {
   )
 }
 
-function TileActions({ source, onRetry }: { source: string; onRetry?: () => void }) {
+function RetryButton({ onRetry }: { onRetry: () => void }) {
   return (
-    <>
-      {onRetry && (
-        <Button variant="secondary" size="small" onClick={onRetry}>
-          Retry
-        </Button>
-      )}
-      <AppLink href={source} className="landing-card__link">
-        Open artifact
-      </AppLink>
-    </>
+    <Button variant="secondary" size="small" onClick={onRetry}>
+      <RotateCw size={14} aria-hidden />
+      Retry
+    </Button>
   )
 }
+
+const FAILED_TITLE = 'Couldn’t load'
+
+const shortTitle = (title: string) =>
+  title === tileBlocked(undefined).title ? FAILED_TITLE : title
 
 function PinnedTile({
   pin,
@@ -137,27 +129,20 @@ function PinnedTile({
   onRemove: (pin: HomePin) => void
 }) {
   const label = tileLabel(pin.query_name, pin.query_description)
-  const source = `/artifacts/${encodeURIComponent(pin.artifact_id)}`
+  const href = `/artifacts/${encodeURIComponent(pin.artifact_id)}`
   const retry = () => void data.refetch()
-  const menu: OverflowMenuItem[] = [
-    ...(pin.available ? [{ label: 'Open', href: source }] : []),
-    ...(pin.available
-      ? [{ label: 'Ask why', onSelect: () => askInChat(whyQuestion(label, pin)) }]
-      : []),
-    { label: 'Remove from Home', onSelect: () => onRemove(pin), danger: true, separator: true },
-  ]
+  const remove = () => onRemove(pin)
   if (!pin.available) {
     const why = UNAVAILABLE[pin.unavailable_reason ?? ''] ?? UNAVAILABLE.removed!
     return (
       <MetricTile
         label={label}
-        menu={menu}
         state={{
           kind: 'unavailable',
           title: why.title,
           message: why.message,
           action: (
-            <Button variant="secondary" size="small" onClick={() => onRemove(pin)}>
+            <Button variant="secondary" size="small" onClick={remove}>
               Remove
             </Button>
           ),
@@ -165,9 +150,10 @@ function PinnedTile({
       />
     )
   }
-  if (data.isPending) return <MetricTile label={label} menu={menu} state={{ kind: 'loading' }} />
+  if (data.isPending)
+    return <MetricTile label={label} href={href} onRemove={remove} state={{ kind: 'loading' }} />
   const value = data.data
-  const artifact = { label: value?.title ?? pin.artifact_title ?? 'Artifact', href: source }
+  const source = value?.title ?? pin.artifact_title ?? 'Artifact'
   if (!value) {
     const code = apiErrorCode(data.error)
     const blocked = tileBlocked(code)
@@ -176,17 +162,16 @@ function PinnedTile({
       return (
         <MetricTile
           label={label}
-          menu={menu}
-          source={artifact}
+          href={href}
+          source={source}
+          onRemove={remove}
           state={{
             kind: 'unavailable',
             title: blocked.title,
             message: blocked.message,
             action: waitsForApproval(code) ? (
-              <ReviewLink href={source} isAdmin={isAdmin} />
-            ) : (
-              <TileActions source={source} />
-            ),
+              <ReviewLink href={href} isAdmin={isAdmin} />
+            ) : undefined,
           }}
         />
       )
@@ -194,14 +179,15 @@ function PinnedTile({
     return (
       <MetricTile
         label={label}
-        menu={menu}
-        source={artifact}
+        href={href}
+        source={source}
+        onRemove={remove}
         state={{
           kind: 'unavailable',
-          title: blocked.title,
+          title: FAILED_TITLE,
           message: reason.message,
           detail: reason.detail,
-          action: <TileActions source={source} onRetry={retry} />,
+          action: <RetryButton onRetry={retry} />,
         }}
       />
     )
@@ -211,10 +197,15 @@ function PinnedTile({
     return (
       <MetricTile
         label={label}
-        menu={menu}
-        source={artifact}
+        href={href}
+        source={source}
+        onRemove={remove}
         updated={value.refreshed_at}
-        state={{ ...view.state, action: <TileActions source={source} onRetry={retry} /> }}
+        state={{
+          ...view.state,
+          title: shortTitle(view.state.title),
+          action: <RetryButton onRetry={retry} />,
+        }}
       />
     )
   const moved =
@@ -223,12 +214,13 @@ function PinnedTile({
   return (
     <MetricTile
       label={label}
-      menu={menu}
+      href={href}
+      source={source}
+      onRemove={remove}
       onAsk={moved ? () => askInChat(whyQuestion(label, pin)) : undefined}
       state={view.state}
       stale={view.stale || data.isError}
       updated={value.refreshed_at}
-      source={artifact}
       problem={
         data.isError
           ? {
@@ -260,8 +252,25 @@ function useSeen<T extends Element>() {
   return { ref, seen }
 }
 
-function CandidateValue({ client, candidate }: { client: Client; candidate: TileCandidate }) {
-  const { ref, seen } = useSeen<HTMLSpanElement>()
+const candidateKey = (c: { artifact_id: string; query_name: string }) =>
+  `${c.artifact_id}:${c.query_name}`
+
+function CandidateCard({
+  client,
+  candidate,
+  pressed,
+  busy,
+  disabled,
+  onToggle,
+}: {
+  client: Client
+  candidate: TileCandidate
+  pressed: boolean
+  busy: boolean
+  disabled: boolean
+  onToggle: () => void
+}) {
+  const { ref, seen } = useSeen<HTMLDivElement>()
   const data = useQuery({
     queryKey: ['home-dashboard', 'tile', candidate.artifact_id, candidate.query_name],
     queryFn: () => client.tileData(candidate.artifact_id, candidate.query_name),
@@ -269,28 +278,97 @@ function CandidateValue({ client, candidate }: { client: Client; candidate: Tile
     staleTime: 60_000,
     retry: false,
   })
-  const view = data.data ? tileView(data.data) : null
-  const state = view?.state
+  const label = tileLabel(candidate.query_name, candidate.description)
+  const source = candidate.artifact_title ?? 'Artifact'
+  const select = { pressed, onToggle, busy, disabled: disabled && !pressed }
+  const value = data.data
+  const state = (() => {
+    if (!value && !data.isError) return { kind: 'loading' as const }
+    if (!value) {
+      const code = apiErrorCode(data.error)
+      const blocked = tileBlocked(code)
+      return {
+        kind: 'unavailable' as const,
+        title: blocked.title === tileBlocked(undefined).title ? FAILED_TITLE : blocked.title,
+        message: blocked.message,
+      }
+    }
+    const view = tileView(value)
+    return view.state.kind === 'unavailable'
+      ? { ...view.state, title: shortTitle(view.state.title) }
+      : view.state
+  })()
   return (
-    <span ref={ref} className="metric-candidate__value">
-      {!data.data && !data.isError ? (
-        <Skeleton className="metric-candidate__skeleton" />
-      ) : state?.kind === 'ready' ? (
-        <>
-          <span className="metric-candidate__figure">{state.value}</span>
-          {state.change?.short && (
-            <span className="metric-candidate__change" data-tone={state.change.tone}>
-              {state.change.short}
-            </span>
-          )}
-        </>
-      ) : (
-        <span className="metric-candidate__none">
-          {waitsForApproval(apiErrorCode(data.error)) ? 'Waiting for approval' : 'No value yet'}
-        </span>
-      )}
-    </span>
+    <div ref={ref} className="metric-gallery__cell">
+      <MetricTile
+        label={label}
+        state={state}
+        source={source}
+        updated={value?.refreshed_at}
+        stale={value ? tileView(value).stale : undefined}
+        select={select}
+      />
+    </div>
   )
+}
+
+export interface CandidateGroup {
+  id: string
+  title: string
+  items: TileCandidate[]
+}
+
+function groupCandidates(rows: TileCandidate[], rank: Map<string, number>): CandidateGroup[] {
+  const groups = new Map<string, CandidateGroup>()
+  const ordered = [...rows].sort(
+    (a, b) => (rank.get(candidateKey(a)) ?? rank.size) - (rank.get(candidateKey(b)) ?? rank.size),
+  )
+  for (const row of ordered) {
+    const group = groups.get(row.artifact_id) ?? {
+      id: row.artifact_id,
+      title: row.artifact_title ?? 'Artifact',
+      items: [],
+    }
+    group.items.push(row)
+    groups.set(row.artifact_id, group)
+  }
+  return [...groups.values()]
+}
+
+const GALLERY_COLUMNS = 3
+
+interface Placed {
+  group: CandidateGroup
+  span: number
+}
+
+export function packed(groups: CandidateGroup[]): Placed[] {
+  const rest = [...groups]
+  const out: Placed[] = []
+  while (rest.length > 0) {
+    let room = GALLERY_COLUMNS
+    for (let i = 0; i < rest.length && room > 0;) {
+      const span = Math.min(rest[i]!.items.length, GALLERY_COLUMNS)
+      if (span <= room) {
+        out.push({ group: rest.splice(i, 1)[0]!, span })
+        room -= span
+      } else i += 1
+    }
+  }
+  return out
+}
+
+function openingRank(rows: TileCandidate[]): Map<string, number> {
+  const byArtifact = new Map<string, TileCandidate[]>()
+  for (const row of rows)
+    byArtifact.set(row.artifact_id, [...(byArtifact.get(row.artifact_id) ?? []), row])
+  const artifacts = [...byArtifact.values()].sort(
+    (a, b) => Number(b.some((c) => c.pinned)) - Number(a.some((c) => c.pinned)),
+  )
+  const order = artifacts.flatMap((items) =>
+    [...items].sort((a, b) => Number(b.pinned) - Number(a.pinned)),
+  )
+  return new Map(order.map((c, index) => [candidateKey(c), index]))
 }
 
 export function AddTileDialog({
@@ -311,36 +389,66 @@ export function AddTileDialog({
   const queryClient = useQueryClient()
   const [term, setTerm] = useState('')
   const [handing, setHanding] = useState<string | null>(null)
+  const [rank, setRank] = useState<Map<string, number> | null>(null)
   const candidates = useQuery({
     queryKey: CANDIDATES_KEY,
     queryFn: client.candidates,
     enabled: open,
   })
+  const pins = useQuery({ queryKey: PINS_KEY, queryFn: client.pins, enabled: open })
+  useEffect(() => {
+    if (!open) setRank(null)
+    else if (!rank && candidates.data) setRank(openingRank(candidates.data))
+  }, [open, rank, candidates.data])
+  const refresh = () => {
+    void queryClient.invalidateQueries({ queryKey: PINS_KEY })
+    void queryClient.invalidateQueries({ queryKey: CANDIDATES_KEY })
+  }
   const pin = useMutation({
     mutationFn: (c: TileCandidate) => client.pin(c.artifact_id, c.query_name),
-    onSuccess: (_, c) => {
-      void queryClient.invalidateQueries({ queryKey: PINS_KEY })
-      void queryClient.invalidateQueries({ queryKey: CANDIDATES_KEY })
-      toast.success(`Pinned “${tileLabel(c.query_name, c.description)}” to Home`)
-      onClose()
-    },
+    onSuccess: refresh,
     onError: () => toast.error('Could not pin this number. Try again.'),
   })
-  const shown = useMemo(
-    () =>
-      (candidates.data ?? [])
-        .filter((c) =>
-          matchesAllTerms([c.artifact_title ?? '', c.query_name, c.description ?? ''], term),
-        )
-        .sort((a, b) => Number(a.pinned) - Number(b.pinned)),
-    [candidates.data, term],
-  )
+  const unpin = useMutation({
+    mutationFn: (c: TileCandidate) => {
+      const id = pins.data?.pins.find(
+        (p) => p.artifact_id === c.artifact_id && p.query_name === c.query_name,
+      )?.id
+      return id ? client.unpin(id) : Promise.reject(new Error('not pinned'))
+    },
+    onSuccess: refresh,
+    onError: () => toast.error('Could not remove this number. Try again.'),
+  })
+  const pending = (c: TileCandidate) =>
+    (pin.isPending && pin.variables && candidateKey(pin.variables) === candidateKey(c)) ||
+    (unpin.isPending && unpin.variables && candidateKey(unpin.variables) === candidateKey(c))
+  const pressedOf = (c: TileCandidate) => {
+    if (pin.isPending && pin.variables && candidateKey(pin.variables) === candidateKey(c))
+      return true
+    if (unpin.isPending && unpin.variables && candidateKey(unpin.variables) === candidateKey(c))
+      return false
+    return c.pinned
+  }
+  const pinnedCount = pins.data?.pins.length
+  const limit = pins.data?.limit ?? 8
+  const atLimit = pinnedCount === undefined ? full : pinnedCount >= limit
+  const toggle = (c: TileCandidate) => {
+    if (pending(c)) return
+    if (pressedOf(c)) unpin.mutate(c)
+    else if (!atLimit) pin.mutate(c)
+  }
+  const groups = useMemo(() => {
+    const rows = (candidates.data ?? []).filter((c) =>
+      matchesAllTerms([c.artifact_title ?? '', c.query_name, c.description ?? ''], term),
+    )
+    return groupCandidates(rows, rank ?? openingRank(candidates.data ?? []))
+  }, [candidates.data, term, rank])
   const subject = term.trim()
   const track =
-    onTrack && !full ? (
+    onTrack && !atLimit ? (
       <ListRow
         mark={
-          <span className="metric-candidate__ask" aria-hidden="true">
+          <span className="metric-gallery__ask" aria-hidden="true">
             <Sparkles size={16} />
           </span>
         }
@@ -352,11 +460,12 @@ export function AddTileDialog({
         }}
       />
     ) : null
+  const count = pinnedCount ?? 0
   return (
     <DialogShell
       open={open}
-      title="Add a number to Home"
-      size="large"
+      title="Add numbers to Home"
+      size="wide"
       onDismiss={onClose}
       handOff={
         handing !== null && onTrack
@@ -367,74 +476,72 @@ export function AddTileDialog({
           : null
       }
       body={
-        full
-          ? 'Home holds 8 numbers. Remove one to add another.'
-          : 'Numbers come from artifacts with live data. Each person sees them with their own access.'
+        atLimit
+          ? `Home holds ${limit} numbers. Unpin one to add another.`
+          : 'Pick the numbers you want to see every day. Each person sees them with their own access.'
       }
       actions={
-        <Button variant="secondary" onClick={onClose}>
-          Close
-        </Button>
+        <>
+          <span className="metric-gallery__count" aria-live="polite">
+            {count} of {limit} on Home
+          </span>
+          <Button variant="primary" onClick={onClose}>
+            Done
+          </Button>
+        </>
       }
     >
-      <div className="tw:flex tw:flex-col tw:gap-3">
+      <div className="metric-gallery">
         <DebouncedSearchInput
           q={term}
           label="Search numbers and artifacts"
           placeholder="Search numbers and artifacts"
           onCommit={setTerm}
         />
+        {track}
         {candidates.isPending ? (
           <StateView state="loading" message="Finding numbers you can pin…" />
         ) : candidates.isError ? (
           <StateView state="failed" message="Numbers you can pin could not be loaded." />
         ) : candidates.data.length === 0 ? (
-          <>
-            <StateView
-              state="empty"
-              message="No artifact you can open has live data yet. Numbers you can pin show up here."
-            />
-            {track}
-          </>
-        ) : shown.length === 0 ? (
-          <>
-            <StateView state="nothing_found" message="Nothing matches your search." />
-            {track}
-          </>
+          <StateView
+            state="empty"
+            message="No artifact you can open has live data yet. Numbers you can pin show up here."
+          />
+        ) : groups.length === 0 ? (
+          <StateView state="nothing_found" message="Nothing matches your search." />
         ) : (
-          <div className="tw:flex tw:flex-col tw:gap-1">
-            {shown.map((c) => (
-              <ListRow
-                key={`${c.artifact_id}:${c.query_name}`}
-                title={tileLabel(c.query_name, c.description)}
-                sub={[
-                  c.artifact_title ?? 'Artifact',
-                  c.description !== tileLabel(c.query_name, c.description) && c.description,
-                ]
-                  .filter(Boolean)
-                  .join(' · ')}
-                trailing={<CandidateValue client={client} candidate={c} />}
-                action={
-                  c.pinned ? (
-                    <span className="metric-candidate__on">
-                      <Check size={14} aria-hidden />
-                      On Home
-                    </span>
-                  ) : (
-                    <Button
-                      variant="secondary"
-                      size="small"
-                      aria-label={`Pin ${tileLabel(c.query_name, c.description)} to Home`}
-                      disabled={full || pin.isPending}
-                      onClick={() => pin.mutate(c)}
-                    >
-                      Pin
-                    </Button>
-                  )
-                }
-              />
+          <div className="metric-gallery__groups">
+            {packed(groups).map(({ group, span }) => (
+              <section
+                key={group.id}
+                className="metric-gallery__group"
+                aria-label={group.title}
+                data-span={span}
+              >
+                <h3 className="metric-gallery__heading" title={group.title}>
+                  {group.title}
+                </h3>
+                <div
+                  className="metric-gallery__cards"
+                  role="group"
+                  aria-label={group.title}
+                  data-count={span}
+                >
+                  {group.items.map((c) => (
+                    <CandidateCard
+                      key={candidateKey(c)}
+                      client={client}
+                      candidate={c}
+                      pressed={pressedOf(c)}
+                      busy={Boolean(pending(c))}
+                      disabled={atLimit}
+                      onToggle={() => toggle(c)}
+                    />
+                  ))}
+                </div>
+              </section>
             ))}
-            {track && <div className="metric-candidate__track">{track}</div>}
           </div>
         )}
       </div>
@@ -612,16 +719,23 @@ export function Tiles({
       id={NUMBERS_ID}
       title="Your numbers"
       aside={
-        canAdd && filled > 0 && !addTile ? (
-          <Button
-            variant="invisible"
-            size="small"
-            aria-label="Add a number"
-            onClick={() => setAdding(true)}
-          >
-            <Plus size={14} aria-hidden />
-            Add
-          </Button>
+        filled > 0 && !addTile ? (
+          canAdd ? (
+            <Button
+              variant="invisible"
+              size="small"
+              aria-label="Add a number"
+              onClick={() => setAdding(true)}
+            >
+              <Plus size={14} aria-hidden />
+              Add
+            </Button>
+          ) : (
+            <Button variant="invisible" size="small" onClick={() => setAdding(true)}>
+              <Pencil size={14} aria-hidden />
+              Edit numbers
+            </Button>
+          )
         ) : undefined
       }
     >

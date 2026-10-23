@@ -31,13 +31,10 @@ function signalTile(signal: DashboardSignal, verb: string): KpiTile {
   }
   return {
     label: signal.title,
-    value: signal.href ? (
-      <AppLink href={signal.href} aria-label={`${verb}: ${signal.title} (${signal.count})`}>
-        {signal.count}
-      </AppLink>
-    ) : (
-      signal.count
-    ),
+    value: signal.count,
+    valueLink: signal.href
+      ? { href: signal.href, label: `${verb}: ${signal.title} (${signal.count})` }
+      : undefined,
     footnote: signal.blurb,
   }
 }

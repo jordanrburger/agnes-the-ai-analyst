@@ -56,7 +56,9 @@ describe('tileView', () => {
       result({ columns: ['value', 'target', 'unit'], rows: [[1.17e6, 1.14e6, 'EUR']] }),
     )
 
-    expect(view.state).toMatchObject({ change: { text: '2.6% over target', tone: 'neutral' } })
+    expect(view.state).toMatchObject({
+      change: { text: '2.6% over target', tone: 'neutral', against: 'target' },
+    })
   })
 
   it('turns a series into the latest value, the change since the period before and a sparkline', () => {
