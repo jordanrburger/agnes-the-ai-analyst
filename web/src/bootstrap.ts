@@ -43,6 +43,7 @@ export const BootstrapSchema = z.object({
   chat_return: z.object({ href: z.string(), label: z.string() }).optional(),
   artifacts: z
     .object({
+      web_editor: z.boolean().optional(),
       public_links: z.boolean(),
       default_visibility: z.enum(['instance', 'public']),
       host: z.string().nullable(),
@@ -73,6 +74,7 @@ export const BootstrapSchema = z.object({
     .object({ plugins_destination: z.boolean(), agents_inbox_next: z.boolean() })
     .optional(),
   chat_media_upload: z.object({ accept: z.string(), hint: z.string() }).optional(),
+  voice: z.object({ available: z.boolean(), ready: z.boolean() }).optional(),
   user_memory: z
     .object({
       on: z.boolean(),
