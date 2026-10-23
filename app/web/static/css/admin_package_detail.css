@@ -61,14 +61,8 @@
   background: var(--ds-surface-dim);
   border-radius: 10px; padding: 12px 14px; margin-top: 14px; font-size: var(--fs-13, 13px);
 }
-.apd-d-line { display: flex; align-items: baseline; gap: 9px; padding: 3px 0; color: var(--ds-text-secondary); }
+.apd-d-line { display: flex; align-items: flex-start; gap: 6px; padding: 3px 0; color: var(--ds-text-secondary); }
 .apd-d-line b { color: var(--ds-text-primary); font-variant-numeric: tabular-nums; }
-
-.apd-dot { width: 7px; height: 7px; border-radius: 50%; flex: 0 0 auto; transform: translateY(-1px); }
-.apd-dot--auto { background: var(--ds-primary); }
-.apd-dot--ok { background: var(--ds-accent-success-ink); }
-.apd-dot--stale { background: var(--ds-accent-warn-icon); }
-.apd-dot--none { background: var(--ds-text-muted); }
 
 /* ── At a glance ─────────────────────────────────────────────────── */
 .apd-facts { display: flex; flex-direction: column; gap: 9px; font-size: var(--fs-13, 13px); }

@@ -24,9 +24,23 @@ function source(id: string, name: string) {
 }
 
 let connectionsDown = false
+let extraItems: unknown[] = []
+
+function item(type: string, id: string, name: string, extra: Record<string, unknown> = {}) {
+  return {
+    resource_type: type,
+    resource_id: id,
+    name,
+    href: null,
+    unresolved: false,
+    via_groups: [{ group_id: 'everyone', group_name: 'Everyone (workspace)', kind: 'scope' }],
+    ...extra,
+  }
+}
 
 beforeEach(() => {
   connectionsDown = false
+  extraItems = []
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = new URL(new Request(input, init).url).pathname
     if (path === '/api/me/profile')
@@ -38,7 +52,7 @@ beforeEach(() => {
     if (path === '/api/me/effective-access')
       return json({
         is_admin: false,
-        items: [source('notion', 'Notion'), source('wiki', 'Team wiki')],
+        items: [source('notion', 'Notion'), source('wiki', 'Team wiki'), ...extraItems],
         tables: [],
       })
     if (path === '/api/me/connections' && connectionsDown)
@@ -95,4 +109,21 @@ it('says where to find connections when they cannot be loaded, without guessing 
   )
   expect(screen.getByText('Notion').closest('a')).toBeNull()
   expect(screen.getByText('Team wiki').closest('a')).toBeNull()
+})
+
+it('names resources readably, merges plugins with skills and leaves out removed grants', async () => {
+  extraItems = [
+    item('marketplace_plugin', 'agent-wallet', 'agent-wallet'),
+    item('marketplace_plugin', 'kit/chart-maker', 'kit/chart-maker', { unresolved: true }),
+    item('store_entity', 's1', 'Expense policy Q&A'),
+  ]
+  mount()
+  expect(await screen.findByText('Agent wallet')).toBeInTheDocument()
+  expect(screen.getByText('Expense policy Q&A')).toBeInTheDocument()
+  expect(screen.queryByText(/chart-maker/)).toBeNull()
+  expect(screen.queryByText(/no longer exists/)).toBeNull()
+  expect(screen.getByText(/1 more grant points to something that was removed/)).toBeInTheDocument()
+  expect(screen.getAllByText('Skills and plugins')).toHaveLength(1)
+  expect(screen.queryByText('Plugins')).toBeNull()
+  expect(screen.queryByText('Everyone (workspace)')).toBeNull()
 })

@@ -3,6 +3,7 @@ import type { ApiClient } from '../../api/client'
 import { ApiError, errorDetail } from '../../api/errors'
 import type { components } from '../../api/schema'
 import type { UploadRow } from './attachments'
+import type { Citation, CitationOutcome } from './citation'
 import type { CreatedSession, HistoryMessage } from './model'
 import type { SkillsCatalog } from './slashCommands'
 import type { OpenSocket, Ticket } from './stream'
@@ -12,6 +13,11 @@ export type TurnStatus = components['schemas']['TurnStatusResponse']
 export type TurnCancel = components['schemas']['TurnCancelResponse']
 export type ThreadView = components['schemas']['ThreadOut']
 export type SessionFiles = components['schemas']['SessionFilesResponse']
+export type SessionFile = components['schemas']['SessionFileEntry']
+export type FilePreview = components['schemas']['SessionFilePreview']
+export type SavedFile = components['schemas']['SaveArtefactResponse']
+export type PublishedFile = components['schemas']['ArtifactOut']
+export type PublishBody = Omit<components['schemas']['PublishSessionFileBody'], 'path'>
 export type RailConversation = components['schemas']['RailConversationOut']
 export type MemoryRow = components['schemas']['MemoryRow']
 export type JourneySample = components['schemas']['WebJourneySampleIn']
@@ -152,6 +158,39 @@ export const chatApi = (api: ApiClient) => {
           },
         }),
       ),
+    createDiscuss: (artifact: string, ask: boolean): Promise<CreatedSession> =>
+      call(
+        api.POST('/api/chat/sessions', {
+          body: {
+            surface: 'web',
+            memory_off: false,
+            profile: 'artifact-discuss',
+            profile_context: ask ? { artifact_id: artifact, ask: true } : { artifact_id: artifact },
+          },
+        }),
+      ),
+    createForAction: (
+      action_preview: components['schemas']['ActionPreviewRef'],
+    ): Promise<CreatedSession> =>
+      call(
+        api.POST('/api/chat/sessions', {
+          body: { surface: 'web', memory_off: false, action_preview },
+        }),
+      ),
+    discussSessions: async (artifact: string): Promise<SessionRow[]> => {
+      const body = await call(
+        api.GET('/api/chat/sessions', {
+          params: { query: { profile: 'artifact-discuss', subject: artifact } },
+        }),
+      )
+      return Array.isArray(body) ? body : body.sessions
+    },
+    openInFullChat: (chatId: string) =>
+      call(
+        api.POST('/api/chat/sessions/{chat_id}/open-in-full-chat', {
+          params: { path: path(chatId) },
+        }),
+      ),
     acceptNextAction: async (
       chatId: string,
       body: components['schemas']['NextActionAcceptBody'],
@@ -234,9 +273,92 @@ export const chatApi = (api: ApiClient) => {
       ),
     files: (chatId: string): Promise<SessionFiles> =>
       call(api.GET('/api/chat/sessions/{chat_id}/files', { params: { path: path(chatId) } })),
+    filePreview: (chatId: string, filePath: string): Promise<FilePreview> =>
+      call(
+        api.GET('/api/chat/sessions/{chat_id}/files/preview', {
+          params: { path: path(chatId), query: { path: filePath } },
+        }),
+      ),
+    saveFile: (chatId: string, filePath: string): Promise<SavedFile> =>
+      call(
+        api.POST('/api/chat/sessions/{chat_id}/files/save-artefact', {
+          params: { path: path(chatId) },
+          body: { path: filePath },
+        }),
+      ),
+    publishFile: (chatId: string, filePath: string, body: PublishBody): Promise<PublishedFile> =>
+      call(
+        api.POST('/api/chat/sessions/{chat_id}/files/publish', {
+          params: { path: path(chatId) },
+          body: { ...body, path: filePath },
+        }),
+      ),
+    citation: async (kind: string, ref: string): Promise<CitationOutcome> => {
+      const { data, error, response } = await api.GET('/api/chat/citation', {
+        params: { query: { kind, ref } },
+      })
+      if (response.status === 403) {
+        return {
+          kind: 'denied',
+          detail: isRecord(error) && typeof error.detail === 'string' ? error.detail : '',
+        }
+      }
+      const citation: Citation | undefined = data
+      if (!response.ok || citation === undefined) {
+        throw new ApiError(
+          `${response.status} ${response.statusText}`.trim(),
+          response.status,
+          [],
+          error,
+        )
+      }
+      return { kind: 'found', citation }
+    },
+    previewGrant: async (slug: string): Promise<void> => {
+      const { error, response } = await api.POST('/api/data-apps/{slug}/preview-grant', {
+        params: { path: { slug } },
+      })
+      if (error !== undefined || !response.ok) {
+        throw new ApiError(
+          `${response.status} ${response.statusText}`.trim(),
+          response.status,
+          [],
+          error,
+        )
+      }
+    },
     uploads: (): Promise<UploadRow[]> => call(api.GET('/api/chat/uploads')),
     skills: (): Promise<SkillsCatalog> => call(api.GET('/api/chat/skills')),
     rail: (): Promise<RailConversation[]> => call(api.GET('/api/v1/agent-conversations')),
+    agentRuns: (agentRef: string, sessionId: string | null) =>
+      call(
+        api.GET('/api/chat/agents/{agent_ref}/runs', {
+          params: {
+            path: { agent_ref: agentRef },
+            query: sessionId ? { session_id: sessionId } : undefined,
+          },
+        }),
+      ),
+    agentConversations: (agentRef: string) =>
+      call(
+        api.GET('/api/chat/agents/{agent_ref}/conversations', {
+          params: { path: { agent_ref: agentRef } },
+        }),
+      ),
+    runConversation: (agentRef: string, runId: string) =>
+      call(
+        api.GET('/api/chat/agents/{agent_ref}/runs/{run_id}/conversation', {
+          params: { path: { agent_ref: agentRef, run_id: runId } },
+        }),
+      ),
+    cancelRun: (runId: string) =>
+      call(api.POST('/api/v1/agent-runs/{run_id}/cancel', { params: { path: { run_id: runId } } })),
+    runNow: (slug: string, scheduleId: string) =>
+      call(
+        api.POST('/api/v1/agents/{slug}/schedules/{schedule_id}/runs', {
+          params: { path: { slug, schedule_id: scheduleId } },
+        }),
+      ),
     answerQuestion: (questionId: string, text: string) =>
       call(
         api.POST('/api/v1/agent-questions/{question_id}/answer', {

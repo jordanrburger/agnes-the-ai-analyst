@@ -51,7 +51,6 @@
   .item-detail .pill.type {
     background: rgba(255,255,255,0.22); color: #fff;
     font-weight: var(--font-semibold);
-    text-transform: uppercase; letter-spacing: 0.5px;
   }
   /* Hero telemetry chip — same shape as the plugin detail page, with
      a "Plugin:" prefix on the installed segment because skills/agents
@@ -201,6 +200,7 @@
     color: #fff;
     cursor: default; user-select: none;
   }
+  .item-detail .detail-hero__actions .status-pill .status-mark__label { color: inherit; }
   /* Remove from stack — unified with the shared detail.hero() danger
      button used across the catalog / memory / library detail pages:
      translucent white "glass" by default (a quiet secondary control on
@@ -641,11 +641,11 @@
        'created_at': v.created_at if v.created_at is string else '',
        'size_display': (_size | humanbytes(1)) if _size else None,
        'restorable': _st in ['approved', None],
-       'state': {'blocked_inline': 'blocked', 'blocked_llm': 'blocked',
-                 'review_error': 'errored', 'pending_inline': 'pending',
-                 'pending_llm': 'pending'}.get(_st),
+       'state': {'blocked_inline': 'Blocked', 'blocked_llm': 'Blocked',
+                 'review_error': 'Review errored', 'pending_inline': 'In review',
+                 'pending_llm': 'In review'}.get(_st),
        'state_tone': {'blocked_inline': 'danger', 'blocked_llm': 'danger',
-                      'review_error': 'warn', 'pending_inline': 'info',
+                      'review_error': 'danger', 'pending_inline': 'info',
                       'pending_llm': 'info'}.get(_st, 'warn'),
        'state_title': {'blocked_inline': 'This version was blocked by guardrails — restore disabled.',
                        'blocked_llm': 'This version was blocked by guardrails — restore disabled.',
@@ -662,7 +662,7 @@
     {# The resource type is the header's own badge under the redesign
        (`type_label`), so the pill row states it only on the legacy path. #}
     {%- if not detail.redesign %}
-    <span class="pill type">{{ kind }}</span>
+    <span class="pill type">{{ kind|capitalize }}</span>
     <span class="pill {{ source }}">{{ 'Curated' if source == 'curated' else 'Flea' }}</span>
     {%- endif %}
   </div>
@@ -886,15 +886,14 @@
     .item-detail .trust-chip {
       display: inline-flex; align-items: center; gap: 4px;
       padding: 2px 9px; border-radius: var(--ds-radius-pill);
-      border: 1px solid transparent; font-size: 11px; font-weight: 700;
+      font-size: var(--fs-11, 11px); font-weight: var(--fw-600, 600);
     }
     .item-detail .trust-chip--org {
-      background: var(--ds-surface); border-color: var(--ds-border);
+      background: var(--ds-surface-sunken);
       color: var(--ds-text-secondary);
     }
     .item-detail .trust-chip--verified {
       background: var(--ds-accent-success-bg);
-      border-color: var(--ds-accent-success-line);
       color: var(--ds-accent-success-ink);
     }
   </style>
@@ -1174,7 +1173,7 @@
      standalone install, so there would be nothing true to say. #}
   {{ detail.side_open('Availability', icon='stack', id='rail-stack', hidden=True) }}
     {{ detail.side_panel_open('') }}
-      <span id="rail-stack-status">{{ detail.status('Checking…') }}</span>
+      <span id="rail-stack-status">{{ detail.status('Checking…', mark='running') }}</span>
       <p class="detail-side__note" id="rail-stack-note"></p>
     {{ detail.side_panel_close() }}
   {{ detail.side_close() }}
@@ -1376,7 +1375,7 @@
   // freshness. Blue keeps the type + Curated/Flea badges: the split is
   // retired in the browse UI (v104) but the default look does not change.
   const inHeader = !!root.dataset.trustInHeader;
-  const typeBadge = inHeader ? '' : `<span class="pill type">${esc(kind)}</span>`;
+  const typeBadge = inHeader ? '' : `<span class="pill type">${esc(String(kind).charAt(0).toUpperCase() + String(kind).slice(1))}</span>`;
   const sourceBadge = inHeader
     ? ''
     : (source === 'curated'
@@ -1486,7 +1485,7 @@
   function renderInstallActionsHtml(installed) {
     if (installed) {
       return `
-        <span class="status-pill" id="status-pill">✓ Agents can use this</span>
+        <span class="status-pill status-mark" id="status-pill" data-tone="ready" data-color="success"><span class="status-mark__label">Agents can use this</span></span>
         <button class="btn-remove" id="remove-btn" type="button">✕ Remove from stack</button>
       `;
     }
@@ -1505,10 +1504,10 @@
     const panel = chip.closest('.detail-side__panel');
     if (panel) {
       panel.classList.remove('detail-side__panel--ok', 'detail-side__panel--warn');
-      panel.classList.add(installed ? 'detail-side__panel--ok' : 'detail-side__panel--warn');
+      if (installed) panel.classList.add('detail-side__panel--ok');
     }
-    chip.innerHTML = `<span class="detail-status detail-status--${installed ? 'ok' : 'warn'}">`
-      + (installed ? 'Agents can use this' : 'Not added yet') + '</span>';
+    chip.innerHTML = `<span class="status-mark detail-status" data-tone="${installed ? 'ready' : 'draft'}" data-color="${installed ? 'success' : 'neutral'}">`
+      + `<span class="status-mark__label">${installed ? 'Agents can use this' : 'Not added yet'}</span></span>`;
     note.textContent = installed
       ? 'Run /update-agnes-plugins in Claude Code to pick up the latest version.'
       : 'Add it to your agents to use it in Claude Code.';

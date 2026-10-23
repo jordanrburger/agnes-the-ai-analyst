@@ -301,3 +301,21 @@ def test_the_sent_message_chips_are_watched_for_conversion():
     start = source.index("function _uploadChipsNode(files, createdAt) {")
     body = source[start : source.index("function _decorateArtifactChips", start)]
     assert "_sentConversions.track(chip, file.name, createdAt)" in body
+
+
+def test_every_conversion_state_renders_a_status_mark():
+    result = _node_run(
+        """
+const states = ["pending", "ready", "failed", "refused", "unavailable"];
+const out = {};
+for (const s of states) {
+  const b = Badge.render(s);
+  const m = b.innerHTML.match(/data-tone="([^"]+)" data-color="([^"]+)"/);
+  out[s] = [m[1], m[2], b.innerHTML.includes("#triangle-alert")];
+}
+console.log(JSON.stringify(out));
+"""
+    )
+    assert result["refused"] == ["needs-you", "warning", True]
+    assert result["unavailable"] == ["needs-you", "warning", True]
+    assert result["failed"][1] == "destructive"

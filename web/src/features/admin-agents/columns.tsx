@@ -191,13 +191,9 @@ function OwnerCell({ row }: { row: AdminAgentRow }) {
   if (row.owner_state === 'unknown') {
     return (
       <>
-        <Badge
-          variant="pill"
-          color="gray-inverse"
-          title="The users table could not be read, so nothing can be said about this owner right now — reload to try again"
-        >
-          Owner unknown
-        </Badge>
+        <span title="The users table could not be read, so nothing can be said about this owner right now — reload to try again">
+          <StatusMark tone="unavailable" label="Owner unknown" />
+        </span>
         <div>
           <small>{row.owner_id}</small>
         </div>
@@ -207,14 +203,9 @@ function OwnerCell({ row }: { row: AdminAgentRow }) {
   if (row.owner_state === 'missing') {
     return (
       <>
-        <Badge
-          variant="pill"
-          color="red"
-          className="tw:bg-error-100 tw:text-error-700"
-          title="The owner's account no longer exists; nothing can authenticate as it"
-        >
-          Account gone
-        </Badge>
+        <span title="The owner's account no longer exists; nothing can authenticate as it">
+          <StatusMark tone="failed" label="Account gone" />
+        </span>
         <div>
           <small>{row.owner_id}</small>
         </div>
@@ -225,13 +216,9 @@ function OwnerCell({ row }: { row: AdminAgentRow }) {
     <>
       <a href={`/admin/users/${encodeURIComponent(row.owner_id ?? '')}`}>{row.owner_name}</a>{' '}
       {row.owner_state === 'deactivated' && (
-        <Badge
-          variant="pill"
-          color="orange-inverse"
-          title="Deactivated account — its agents, tokens and shares stay until an admin acts"
-        >
-          Deactivated
-        </Badge>
+        <span title="Deactivated account — its agents, tokens and shares stay until an admin acts">
+          <StatusMark tone="stopped" label="Deactivated" />
+        </span>
       )}
       {row.owner_state === 'system' && (
         <Badge
@@ -346,11 +333,9 @@ function SharePendingChip({ row }: { row: AdminAgentRow }) {
     <div className="tw:mt-1">
       <a
         href={`/admin/agents/requests#request-${first.request_id}`}
-        title={`${n} ${n === 1 ? 'request' : 'requests'} to share this agent ${n === 1 ? 'is' : 'are'} waiting on the Requests tab`}
+        title={`${n} ${n === 1 ? 'request' : 'requests'} to share this agent with ${row.pending_shares.map((p) => p.group).join(', ')} ${n === 1 ? 'is' : 'are'} waiting on the Requests tab`}
       >
-        <Badge variant="pill" color="orange-inverse">
-          {`${SHARING_PENDING}: ${row.pending_shares.map((p) => p.group).join(', ')}`}
-        </Badge>
+        <StatusMark tone="needs-you" label={SHARING_PENDING} />
       </a>
     </div>
   )

@@ -123,23 +123,14 @@
     border-color: rgba(255, 255, 255, 0.55);
     color: #fff;
   }
-  /* Status label — inline text indicator, NOT a button. No border, no
-     fill, no padding-as-chrome: this is a label that says "currently
-     in stack" sitting before the Remove button. The check glyph + light
-     green color carry the meaning; visual weight stays below the
-     adjacent button so the user's eye lands on the action. The system
-     variant uses an amber tone for the same lock semantic the SYSTEM
-     pill uses elsewhere. */
   .plugin-detail .status-pill {
     display: inline-flex; align-items: center;
     font-size: 13px; font-weight: 500;
     color: #fff;
     cursor: default; user-select: none;
   }
-  .plugin-detail .status-pill.is-system {
-    color: #fef3c7;
-    cursor: not-allowed;
-  }
+  .plugin-detail .status-pill .status-mark__label { color: inherit; }
+  .plugin-detail .status-pill.is-system { cursor: not-allowed; }
   /* Remove from stack — unified with the shared detail.hero() danger
      button used across the catalog / memory / library detail pages:
      translucent white "glass" by default (reads as a quiet secondary
@@ -789,11 +780,11 @@
        'created_at': v.created_at if v.created_at is string else '',
        'size_display': (_size | humanbytes(1)) if _size else None,
        'restorable': _st in ['approved', None],
-       'state': {'blocked_inline': 'blocked', 'blocked_llm': 'blocked',
-                 'review_error': 'errored', 'pending_inline': 'pending',
-                 'pending_llm': 'pending'}.get(_st),
+       'state': {'blocked_inline': 'Blocked', 'blocked_llm': 'Blocked',
+                 'review_error': 'Review errored', 'pending_inline': 'In review',
+                 'pending_llm': 'In review'}.get(_st),
        'state_tone': {'blocked_inline': 'danger', 'blocked_llm': 'danger',
-                      'review_error': 'warn', 'pending_inline': 'info',
+                      'review_error': 'danger', 'pending_inline': 'info',
                       'pending_llm': 'info'}.get(_st, 'warn'),
        'state_title': {'blocked_inline': 'This version was blocked by guardrails — restore disabled.',
                        'blocked_llm': 'This version was blocked by guardrails — restore disabled.',
@@ -814,7 +805,7 @@
      {installBtn} vs {statusPill + removeBtn} is visible at a time. #}
   <div class="actions-row">
     <button class="btn-install" id="install-btn" type="button" hidden>+ Add to my agents</button>
-    <span class="status-pill" id="status-pill" hidden>✓ Agents can use this</span>
+    <span class="status-pill status-mark" id="status-pill" data-tone="ready" data-color="success" hidden><span class="status-mark__label">Agents can use this</span></span>
     <button class="btn-remove" id="remove-btn" type="button" hidden>✕ Remove from stack</button>
     {# Legacy keeps Cowork as a header button; the redesign moves it into the
        overflow menu above, so the header carries one action. #}
@@ -1053,7 +1044,7 @@
      retints and rewords it once the payload resolves. #}
   {{ detail.side_open('Availability', icon='stack') }}
     {{ detail.side_panel_open('') }}
-      <span id="rail-stack-status">{{ detail.status('Checking…') }}</span>
+      <span id="rail-stack-status">{{ detail.status('Checking…', mark='running') }}</span>
       <p class="detail-side__note" id="rail-stack-note">
         Looking up whether your agents can already use this plugin.
       </p>
@@ -1309,10 +1300,10 @@
     const panel = chip.closest('.detail-side__panel');
     if (panel) {
       panel.classList.remove('detail-side__panel--ok', 'detail-side__panel--warn');
-      panel.classList.add(installed ? 'detail-side__panel--ok' : 'detail-side__panel--warn');
+      if (installed) panel.classList.add('detail-side__panel--ok');
     }
-    chip.innerHTML = `<span class="detail-status detail-status--${installed ? 'ok' : 'warn'}">`
-      + (installed ? 'Agents can use this' : 'Not added yet') + '</span>';
+    chip.innerHTML = `<span class="status-mark detail-status" data-tone="${installed ? 'ready' : 'draft'}" data-color="${installed ? 'success' : 'neutral'}">`
+      + `<span class="status-mark__label">${installed ? 'Agents can use this' : 'Not added yet'}</span></span>`;
     note.textContent = installed
       ? 'Run /update-agnes-plugins in Claude Code to pick up the latest version.'
       : 'Add it to your agents to use it in Claude Code.';
@@ -1322,7 +1313,7 @@
     installBtn.hidden = installed;
     statusPill.hidden = !installed;
     statusPill.classList.remove('is-system');
-    statusPill.textContent = '✓ Agents can use this';
+    statusPill.querySelector('.status-mark__label').textContent = 'Agents can use this';
     statusPill.removeAttribute('title');
     removeBtn.hidden = !installed;
     renderRailStack(installed);
@@ -1409,7 +1400,7 @@
     removeBtn.hidden = true;
     statusPill.hidden = false;
     statusPill.classList.add('is-system');
-    statusPill.textContent = '✓ Automatic — set by your org';
+    statusPill.querySelector('.status-mark__label').textContent = 'Automatic — set by your org';
     statusPill.title = 'Automatic — set by your organization, managed by admin';
   }
 

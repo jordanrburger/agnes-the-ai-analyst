@@ -1,6 +1,7 @@
-import { Button, Kbd, ToggleGroup } from '@keboola/design'
+import { Button, Kbd } from '@keboola/design'
 import { CopyValue, Note } from '../../patterns'
 import { createContext, useContext, useState, type ReactNode } from 'react'
+import { Segmented } from '../../patterns/Segmented'
 
 export type Os = 'unix' | 'windows'
 
@@ -21,16 +22,16 @@ export function useOs() {
 export function OsTabs() {
   const { os, setOs } = useOs()
   return (
-    <ToggleGroup
+    <Segmented
       type="single"
       size="small"
       aria-label="Operating system"
       value={os}
       onValueChange={(value: string) => value && setOs(value as Os)}
     >
-      <ToggleGroup.Item value="unix">macOS / Linux</ToggleGroup.Item>
-      <ToggleGroup.Item value="windows">Windows (PowerShell)</ToggleGroup.Item>
-    </ToggleGroup>
+      <Segmented.Item value="unix">macOS / Linux</Segmented.Item>
+      <Segmented.Item value="windows">Windows (PowerShell)</Segmented.Item>
+    </Segmented>
   )
 }
 

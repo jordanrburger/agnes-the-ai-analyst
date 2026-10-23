@@ -20,7 +20,7 @@ mount or absorb them.
 - [x] Agent badge naming who answers (default agent: neutral glyph and instance name; own agent: accent and monogram) — `#chat-thread-agent`, `_syncAgentIdentity` (default agent shows the instance name)
 - [x] Artifact-bound conversation badge "About this artifact", tooltip "This conversation answers from the artifact's own instructions" — `_syncAgentIdentity`, `ARTIFACT_BOUND_AGENT_LABEL`
 - [x] Shared-agent meta line (owner, "via" groups, "About" link); hidden for own agents — `#chat-thread-agent-meta`, `_paintSharedAgentLine` (React: the line has no "N tools aren't available to you" warning yet)
-- [x] Narrow-width "More actions" menu holding the header actions (Session files, Copy transcript, Rename topic, Mark done, Open as a separate chat, Agent settings, Agent panel) — `_ensureThreadMoreMenu`, `_syncThreadMoreVisibility` (React: the ⋯ menu holds them at every width; Session files opens a side panel with downloads, Agent settings and Agent panel link to `/me/personal-agent` and `/agents?open=`, the fallback the Jinja page uses without its panel island)
+- [x] Narrow-width "More actions" menu holding the header actions (Session files, Copy transcript, Rename topic, Mark done, Open as a separate chat, Agent settings, Agent panel) — `_ensureThreadMoreMenu`, `_syncThreadMoreVisibility` (React: the ⋯ menu holds them at every width except Session files, which is the header Files button; Agent settings and Agent panel link to `/me/personal-agent` and `/agents?open=`, the fallback the Jinja page uses without its panel island)
 - [x] Toast region (polite live region, auto-dismiss, kinds ok/info/warn/error) — `#chat-toasts`, `showToast` (shell Toaster via `patterns/toast`)
 - [x] Status line, empty while connected (no "Connected" pill) — `#chat-status`, `setStatus`
 - [x] Web journey timings (chat_load, chat_new, chat_open, chat_first_token) posted to `/api/telemetry/web-journeys` when enabled — `_journeyStart`, `_journeyFlush`, `data-web-journey-metrics` (React: `journeys.ts`; enabled by the `web_journey_metrics` bootstrap flag)
@@ -208,9 +208,9 @@ No @mentions or mode chips exist on the Jinja page.
 
 ### Context chips
 
-- [ ] Selection from the docked artifact: label Selected / Picked / Region, text, "Show all" / "Show less", "Remove the selection", chart images — `#chat-artifact-selection`, `artifact_selection_panel.js` (composer side done: chip, Show all, remove, images and the `selection` on `user_msg` through `useComposerContext().setSelection`; the dock that stages it arrives in slice 4)
+- [x] Selection from the docked artifact: label Selected / Picked / Region, text, "Show all" / "Show less", "Remove the selection", chart images — `#chat-artifact-selection`, `artifact_selection_panel.js` (React: `ContextChip` in the composer, staged by the artifact dock's Text / Pick / Region modes through `useComposerContext().setSelection`)
 - [x] Sent message shows the selection as a quote above the question — `_decorateSelectionQuote`, `grounded_selection.js`
-- [ ] Run reference chip "About: {headline}" with "Remove the reference to this run" — `#chat-run-reply`, `_createRunCards` (composer side done: chip, remove and `reply_to_run_id` on `user_msg` through `useComposerContext().setRun`; the run cards that set it arrive in slice 6)
+- [x] Run reference chip "About: {headline}" with "Remove the reference to this run" — `#chat-run-reply`, `_createRunCards` (composer side done: chip, remove and `reply_to_run_id` on `user_msg` through `useComposerContext().setRun`; the run cards' "Ask about this" sets it, slice 4d)
 - [x] Sent message about a scheduled run shows its run context — `grounded_selection.js` `splitRunContext`
 - [x] Composer reach line under the hero — `#chat-composer-reach`, `_renderAgentHero` (slice 6: over the composer while the agent cannot reach its data or a connection needs signing in)
 
@@ -286,81 +286,81 @@ No @mentions or mode chips exist on the Jinja page.
 
 ### Artifact dock and Discuss conversation
 
-- [ ] "Discussing: {title} vN" line with comment label — `#chat-subject`, `_syncSubjectLine`
-- [ ] "Show beside chat" opens the artifact dock — `#chat-subject-dock`, `_showBesideChat`, `_showBesideChatButton`
-- [ ] Dock: title, "Hide the artifact", sandboxed frame — `#chat-artifact-dock`, `artifact_dock.js`
-- [ ] Dock select mode Off / Text / Pick / Region — `#chat-artifact-dock-mode`
-- [ ] Dock status copy: turned off, version gone, not on this instance, signed-in session only, no access, password-protected, no reader host, "Opening the document…", open failure — `artifact_dock.js`
-- [ ] Toast "This artifact cannot be shown beside the chat." — `_showBesideChat`
-- [ ] Dock follows a newly published version — `_adoptPublishedVersion`
-- [ ] "New conversation" for an artifact-bound chat — `#chat-subject-new`, `_startNewBoundArtifactConversation`
-- [ ] "Task proposed by the report author: …" — `#chat-action-note`, `_syncActionNote`
-- [ ] "Continue in a new chat" for a legacy companion conversation — `#chat-subject-legacy`, `_continueLegacyCompanionInNewChat`
-- [ ] Starter question chips for an empty Discuss conversation — `#chat-artifact-questions`, `_syncArtifactStarterChips`, `suggested_questions.js`
-- [ ] Prefill "Summarize this artifact and its key numbers." — `_prefillArtifactStarter`
-- [ ] Comment deep link prefills "Incorporate comment … into a new version…" (never sends) — `chat_fold_comment.js`, `_setFoldCommentNote`
-- [ ] Deep links `?artifact=`, `?ask=`, `?v=`, `?comment=`, `?action_preview=` / `?action=` — `_takeArtifactIdFromUrl`, `_takeArtifactAskFromUrl`, `_takeArtifactVersionFromUrl`, `_takeFoldCommentIdFromUrl`, `_takeActionPreviewFromUrl`
-- [ ] Companion closed: note with "Start a new conversation" — `_renderArtifactChatClosed`
-- [ ] Artifact and action start errors — `_artifactStartMessage`, `_actionStartMessage`
+- [x] "Discussing: {title} vN" line with comment label — `#chat-subject`, `_syncSubjectLine`
+- [x] "Show beside chat" opens the artifact dock — `#chat-subject-dock`, `_showBesideChat`, `_showBesideChatButton` (decided: hiding the dock and showing it again mints a fresh embed code instead of keeping the hidden frame alive)
+- [x] Dock: title, "Hide the artifact", sandboxed frame — `#chat-artifact-dock`, `artifact_dock.js`
+- [x] Dock select mode Off / Text / Pick / Region — `#chat-artifact-dock-mode` (decided: a design-system segmented control; the dock docks beside the transcript in a resizable pane and a phone gets the overlay sheet)
+- [x] Dock status copy: turned off, version gone, not on this instance, signed-in session only, no access, password-protected, no reader host, "Opening the document…", open failure — `artifact_dock.js`
+- [x] Toast "This artifact cannot be shown beside the chat." — `_showBesideChat`
+- [x] Dock follows a newly published version — `_adoptPublishedVersion`
+- [x] "New conversation" for an artifact-bound chat — `#chat-subject-new`, `_startNewBoundArtifactConversation`
+- [x] "Task proposed by the report author: …" — `#chat-action-note`, `_syncActionNote`
+- [x] "Continue in a new chat" for a legacy companion conversation — `#chat-subject-legacy`, `_continueLegacyCompanionInNewChat` (decided: the copy opens inside the SPA by its session id, no full page reload)
+- [x] Starter question chips for an empty Discuss conversation — `#chat-artifact-questions`, `_syncArtifactStarterChips`, `suggested_questions.js` (decided: design-system suggested prompts)
+- [x] Prefill "Summarize this artifact and its key numbers." — `_prefillArtifactStarter`
+- [x] Comment deep link prefills "Incorporate comment … into a new version…" (never sends) — `chat_fold_comment.js`, `_setFoldCommentNote` (decided: the comment text resolves while the session is created, so the composer fills once with the request and never shows the starter first)
+- [x] Deep links `?artifact=`, `?ask=`, `?v=`, `?comment=`, `?action_preview=` / `?action=` — `_takeArtifactIdFromUrl`, `_takeArtifactAskFromUrl`, `_takeArtifactVersionFromUrl`, `_takeFoldCommentIdFromUrl`, `_takeActionPreviewFromUrl`
+- [x] Companion closed: note with "Start a new conversation" — `_renderArtifactChatClosed` (decided: a notice above the composer, not a transcript row)
+- [x] Artifact and action start errors — `_artifactStartMessage`, `_actionStartMessage`
 
 ### Artifacts strip and result cards
 
-- [ ] "Artifacts in this conversation:" strip with what happened to each, more toggle — `#chat-artifacts`, `_syncArtifactsStrip`, `_artifactRow`
-- [ ] Artifact result card: title, audience, version, lazy preview frame, open link — `_buildArtifactResultCard`, `_loadArtifactResultFrame`, island `transcript-items/ArtifactResult.tsx`
-- [ ] Undo (move to trash) and Restore, "Versions" link, "No longer available", "Moved to the trash" — `_undoArtifactCreate`, `_markArtifactResultGone`
-- [ ] Trash and restore errors — `_undoArtifactCreate`
+- [x] "Artifacts in this conversation:" strip with what happened to each, more toggle — `#chat-artifacts`, `_syncArtifactsStrip`, `_artifactRow`
+- [x] Artifact result card: title, audience, version, lazy preview frame, open link — `_buildArtifactResultCard`, `_loadArtifactResultFrame`, island `transcript-items/ArtifactResult.tsx` (decided: absorbed into `ArtifactCard.tsx`; the island stays for the Jinja head until the flip; audience words come from the shared sharing vocabulary, D46: Private, Public link)
+- [x] Undo (move to trash) and Restore, "Versions" link, "No longer available", "Moved to the trash" — `_undoArtifactCreate`, `_markArtifactResultGone`
+- [x] Trash and restore errors — `_undoArtifactCreate`
 
 ### Session files
 
-- [ ] "Files" header button with count badge (hidden at zero) — `#chat-session-files`, `#chat-files-count`
-- [ ] Drawer "Session files" with description, Refresh, Close, Escape — `#chat-files-drawer`
-- [ ] "Open a conversation first" toast — files drawer open
-- [ ] Rows deliverables first; name opens preview; Download; "⋮" with Preview, Download, Open in Library, "Publish as artifact…" — files drawer row
-- [ ] Save to Library with "Saving to Library…" / "Saved to Library" pill, toast "Saved to your Library" — files drawer row
-- [ ] Empty "No files here yet — …", "Showing the most recent files only.", load error, engine sandbox note — `#chat-files-status`, `#chat-files-error`
-- [ ] Publish dialog: Title, Design system, Visibility, Cancel / Publish; "Published to your Artifacts"; errors — files drawer publish dialog
-- [ ] Drawer opens by itself when a turn writes a deliverable — files drawer `agnes:turn-end`
-- [ ] File preview modal with "Open file page" — `file_preview.js`
-- [ ] File chips under the answer: Download, Save to Library ("Saving…", "In Library ↗"), Preview — `__agnesAttachFileChipsToBubble`
+- [x] "Files" header button with count badge (hidden at zero) — `#chat-session-files`, `#chat-files-count` (decided: the header button replaces the ⋯ menu's Session files item, and the Files button sits in the thread header at every width)
+- [x] Drawer "Session files" with description, Refresh, Close, Escape — `#chat-files-drawer` (React: a docked side pane that pushes the transcript, a sheet on a phone; Escape closes it unless a dialog or menu is open)
+- [x] "Open a conversation first" toast — files drawer open (decided: the thread header, and so the button, exists only inside a conversation, so the case cannot occur)
+- [x] Rows deliverables first; name opens preview; Download; "⋮" with Preview, Download, Open in Library, "Publish as artifact…" — files drawer row
+- [x] Save to Library with "Saving to Library…" / "Saved to Library" pill, toast "Saved to your Library" — files drawer row
+- [x] Empty "No files here yet — …", "Showing the most recent files only.", load error, engine sandbox note — `#chat-files-status`, `#chat-files-error`
+- [x] Publish dialog: Title, Design system, Visibility, Cancel / Publish; "Published to your Artifacts"; errors — files drawer publish dialog (React: errors show inside the dialog)
+- [x] Drawer opens by itself when a turn writes a deliverable — files drawer `agnes:turn-end` (decided: the Jinja page never opens the drawer; a deliverable lands as a chip on the answer and a deck opens its pane, both done here)
+- [x] File preview modal with "Open file page" — `file_preview.js` (decided: no "Open file page" for chat files, the Jinja drawer passes no detail link either; text previews show the source, without Jinja's grid drawing of markdown pipe tables)
+- [x] File chips under the answer: Download, Save to Library ("Saving…", "In Library ↗"), Preview — `__agnesAttachFileChipsToBubble` (React: history answers carry their files from the server; the chip names open the preview for any file type, Jinja previews decks only)
 
 ### Deck preview
 
-- [ ] Deck chip opens the deck pane — files drawer deck chip, island `deck-preview`
-- [ ] Pane: slides, Previous / Next (← / →), Enlarge, Download, "Rendering slides…", errors with "Try again" — `DeckPreviewPane.tsx`
+- [x] Deck chip opens the deck pane — files drawer deck chip, island `deck-preview` (decided: reuses `DeckPreviewPane` as the `deck` side pane; "Show slide text" opens the file preview dialog)
+- [x] Pane: slides, Previous / Next (← / →), Enlarge, Download, "Rendering slides…", errors with "Try again" — `DeckPreviewPane.tsx`
 
 ### Sources and citations
 
-- [ ] "Sources" chips under the answer; chips nothing ran on flagged with a tooltip, one shape per state (#5341) — `renderSourcesChips` (React: the design-system `SourceChip` `state="unverified"` marks each unverified chip instead of a separate "N unverified" triangle)
-- [ ] "Assumptions" chips with origin (from your question, definitions, data, the answer's own choice) — `_renderAssumptionChip`
-- [ ] "Answered from N documents in M collections you can access." — `renderFactsScopeLine`
-- [ ] Artifact names in the answer linked — `_linkArtifactIds`
-- [ ] Chip click opens the citation panel beside the answer; modified click navigates — `chat_citation_panel.js` `openCitationPanel`
-- [ ] Citation panel states: "Loading…", "You cannot open this", "Could not load this" + "Try again", not found / more than one match, columns, "Open the full page", "Open in source", file preview — `chat_citation_panel.js`
-- [ ] Fact evidence preview: "Corrected by an admin…", "No readable evidence for this fact.", "Open in source" — `_renderFactClaimsPreview`
+- [x] "Sources" chips under the answer; chips nothing ran on flagged with a tooltip, one shape per state (#5341) — `renderSourcesChips` (React: the design-system `SourceChip` `state="unverified"` marks each unverified chip instead of a separate "N unverified" triangle; the artifact chip's version, query and data-as-of ride its label after " · "; sources arrive on the assistant frame and in history, a turn with a figure but no sources shows "none declared")
+- [x] "Assumptions" chips with origin (from your question, definitions, data, the answer's own choice) — `_renderAssumptionChip` (decided: a collapsed row with the count and "N on own judgment" on the toggle, each assumption a bordered row with an origin badge)
+- [x] "Answered from N documents in M collections you can access." — `renderFactsScopeLine` (decided: tallied from the answer's own graph_claims results, so history shows it too)
+- [x] Artifact names in the answer linked — `_linkArtifactIds` (decided: the inline code span becomes a markdown link before rendering, outside fenced code)
+- [x] Chip click opens the citation panel beside the answer; modified click navigates — `chat_citation_panel.js` `openCitationPanel` (decided: a docked `citation` side pane; focus does not return to the chip on close)
+- [x] Citation panel states: "Loading…", "You cannot open this", "Could not load this" + "Try again", not found / more than one match, columns, "Open the full page", "Open in source", file preview — `chat_citation_panel.js`
+- [x] Fact evidence preview: "Corrected by an admin…", "No readable evidence for this fact.", "Open in source" — `_renderFactClaimsPreview`
 
 ### Data-app preview
 
-- [ ] "App preview" split pane with frame and "Close preview" — `_ensurePreviewPane`, `renderDataAppPreview`
-- [ ] Refresh and close driven by the agent — `refreshDataAppPreview`, `closeDataAppPreview`
-- [ ] "Preview unavailable." errors in the pane or inline — `_previewPaneError`, `_renderPreviewToolError`
-- [ ] Credentials block with "Password:" — `renderDataAppCredentials`
+- [x] "App preview" split pane with frame and "Close preview" — `_ensurePreviewPane`, `renderDataAppPreview` (the `app` side pane; directives apply once per tool call from live frames, never on history; the preview tools' step rows are hidden)
+- [x] Refresh and close driven by the agent — `refreshDataAppPreview`, `closeDataAppPreview`
+- [x] "Preview unavailable." errors in the pane or inline — `_previewPaneError`, `_renderPreviewToolError`
+- [x] Credentials block with "Password:" — `renderDataAppCredentials` (decided: a block under the answer drawn from the tool result, so it survives history)
 
 ### Copy transcript
 
-- [ ] "Copy transcript" copies the whole conversation, tool calls included, as Markdown — `#chat-copy-transcript`, `wireCopyTranscript`, `fetchTranscriptMarkdown`
-- [ ] Toasts "Transcript copied" / "Couldn't read this conversation" — `wireCopyTranscript`
+- [x] "Copy transcript" copies the whole conversation, tool calls included, as Markdown — `#chat-copy-transcript`, `wireCopyTranscript`, `fetchTranscriptMarkdown` (verified; the lazy clipboard write that keeps Safari's click gesture was added)
+- [x] Toasts "Transcript copied" / "Couldn't read this conversation" — `wireCopyTranscript`
 
 ### Agent panel, agent conversation, runs
 
-- [ ] "Agent panel" header button — `#chat-agent-panel-open`, `_syncAgentPanelButton`
-- [ ] Title and agent badge open the panel — `_syncTitleOpener`, `_paintAgentPanelOpener`
-- [ ] Docked agent panel: sections, "Close agent panel", "Loading the agent…", errors, "Open in the agent builder" — island `agent-panel`
-- [ ] Agent conversation header and runs — `#agent-conv-header`, island `agent-conversation`
-- [ ] Run cards: Running, Run finished, "Stop run" with "Stop this run?", "Run again", "Ask about this", "Run details", "Show the runs" / "Hide the runs", "Files from this run" — `_createRunCards`, island `run-cards`
-- [ ] Run errors: "Could not start the run…", "Could not stop the run…", "Stopping runs is turned off on this instance…", "It already finished." — `_createRunCards`
-- [ ] `agnes:show-run` (event or parent frame message) opens that run — `_showRun`
-- [ ] Earlier conversation bar "Earlier conversation · read only" with "Back to current" — `#chat-readonly-bar`, `_publishAgentConversation`
-- [ ] Side panes (deck, agent panel, preview) share the layout track — `_syncAgentPanelTrack`, `_syncDeckPaneTrack`
+- [x] "Agent panel" header button — `#chat-agent-panel-open`, `_syncAgentPanelButton` (header button opens and toggles the docked agent pane)
+- [x] Title and agent badge open the panel — `_syncTitleOpener`, `_paintAgentPanelOpener` (decided: the agent badge opens the pane; the title is not a button because the PageHeader pattern takes a plain string, and the header button and the ⋯ menu entry cover it)
+- [x] Docked agent panel: sections, "Close agent panel", "Loading the agent…", errors, "Open in the agent builder" — island `agent-panel` (the island body, reused as the `agent` side pane kind; "Agent settings" for a personal agent stays the Jinja link)
+- [x] Agent conversation header and runs — `#agent-conv-header`, island `agent-conversation` (the thread header already carries the agent, topic menu and Files; the runs are placed in the transcript by time; decided: no History/topic switcher or Share here yet, they stay on /agents)
+- [x] Run cards: Running, Run finished, "Stop run" with "Stop this run?", "Run again", "Ask about this", "Run details", "Show the runs" / "Hide the runs", "Files from this run" — `_createRunCards`, island `run-cards` (the `agent-conversation` RunCard, polled 20 s or 5 s while one works)
+- [x] Run errors: "Could not start the run…", "Could not stop the run…", "Stopping runs is turned off on this instance…", "It already finished." — `_createRunCards`
+- [x] `agnes:show-run` (event or parent frame message) opens that run — `_showRun` (a topic first opens the main conversation)
+- [x] Earlier conversation bar "Earlier conversation · read only" with "Back to current" — `#chat-readonly-bar`, `_publishAgentConversation`
+- [x] Side panes (deck, agent panel, preview) share the layout track — `_syncAgentPanelTrack`, `_syncDeckPaneTrack` (one `useSidePane` track, one kind open at a time)
 
 ## Slice 5 — co-presence and voice
 

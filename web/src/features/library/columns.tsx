@@ -12,6 +12,7 @@ import {
   SIGN_IN_WORDS,
   SignInStatus,
   StatusLabel,
+  StatusMark,
   type CardContext,
   type Column,
   type DisplayField,
@@ -266,7 +267,7 @@ function withReview(entry: Entry, text: ReactNode): ReactNode {
   return (
     <>
       <span className="tw:inline-flex tw:items-center tw:whitespace-nowrap">
-        <StatusLabel status="warning" label={SHARING_PENDING} />
+        <StatusMark tone="draft" label={SHARING_PENDING} />
       </span>
       {text && <> · {text}</>}
     </>
@@ -358,10 +359,9 @@ const FIELD_COLUMNS: Record<FieldId, FieldColumn> = {
       if (signIn) return <SignInStatus state={signIn} quiet />
       const text = statusText(entry)
       return text ? (
-        <StatusLabel
-          status={entry.page.status_label ? 'warning' : isConnected(entry) ? 'success' : 'neutral'}
+        <StatusMark
+          tone={entry.page.status_label ? 'needs-you' : isConnected(entry) ? 'ready' : 'draft'}
           label={text}
-          size="large"
         />
       ) : null
     },

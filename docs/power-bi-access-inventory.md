@@ -148,13 +148,23 @@ reports both:
   `Snowflake.Databases("account", "warehouse")`, `Databricks.Catalogs(...)`,
   `GoogleBigQuery.Database(...)`, `PostgreSQL.Database(...)`, any
   `<Vendor>.Database|Databases|Catalogs|Contents|DataSource|Workspace|Lakehouse|Warehouse|Tables`)
-  and its first two string arguments; the navigation steps
+  and its first two arguments; the navigation steps
   (`Source{[Schema="s", Item="t"]}[Data]` or the
   `{[Name="x", Kind="Database"|"Schema"|"Table"|"View"]}` chain); a
   `Value.NativeQuery(Source, "SELECT …")` whose `FROM` / `JOIN` references are
   listed; and a step that references one of the dataset's shared
   `expressions[]` (a `let Source = WarehouseSql, …` pattern), which is
   resolved up to three levels deep.
+  A connector argument or a navigation `Name` may be a Power Query parameter
+  instead of a literal (`Name = DatabaseName`); the instrument reads the
+  parameter's current value from the dataset's shared `expressions[]`
+  (`"value" meta [IsParameterQuery=true, …]`). M escapes in strings
+  (`#(lf)`, `#(tab)`, `#(cr,lf)`, `#(000D)`) are decoded before a native query
+  is read, and `/* … */` and `// …` comments are skipped, so commented-out
+  steps do not count as sources. For `Snowflake.Databases` the second argument
+  is the warehouse, reported as `warehouse`; `database` comes from the
+  navigation step (`Kind="Database"`, or the first `{[Name=…]}` step when it
+  has no `Kind`).
 
 A model table that navigates to several warehouse tables, or combines a
 navigated table with a `Value.NativeQuery`, lists every one of them in
@@ -164,11 +174,19 @@ navigated table with a `Value.NativeQuery`, lists every one of them in
 no inventory. A table whose M text builds data in memory (`List.Dates`, `#table`,
 `Table.FromRows`), reads a file, or navigates with a step the parser does not
 know is reported with `source_tables: []` and its raw `sources` kept in the
-JSON for a person to read. The M and DAX text is read by single-pass
-tokenizers (possessive quantifiers, no backtracking regex over the whole
-expression), so a hostile expression from the tenant cannot stall the run;
-`tests/test_pbi_access_inventory.py` feeds it twenty-thousand-character
-pathological inputs.
+JSON for a person to read. Each model table carries `source_status`:
+`resolved` (at least one warehouse table named), `connector_without_table`
+(a connector call was found but no table, such as a CSV file read with
+`File.Contents`), `no_connector` (no connector call the parser knows: a DAX
+calculated table, data entered in Power BI, a table built in M, or a custom
+connector function) and `no_expression` (the scan returned no source
+expression). `summary.unresolved_tables` counts `connector_without_table`;
+`summary.tables_by_source_status` counts all four.
+
+The M and DAX text is read by single-pass tokenizers (possessive quantifiers,
+no backtracking regex over the whole expression), so a hostile expression from
+the tenant cannot stall the run; `tests/test_pbi_access_inventory.py` feeds it
+twenty-thousand-character pathological inputs.
 
 ## 3. App audiences: not exposed
 
@@ -351,8 +369,8 @@ FILTER PATTERNS: 4 distinct (table/column names kept), 3 shapes (names abstracte
 
 The inventory is only as complete as the scan: a dataset not refreshed since
 the tenant settings were enabled shows roles but no filters, and a model
-table whose M expression the parser does not understand is listed as
-unresolved. Both are visible in the report rather than silently absent.
+table whose M expression the parser does not understand is listed with its
+`source_status`. Both are visible in the report rather than silently absent.
 
 ## 7. Shipping form
 
