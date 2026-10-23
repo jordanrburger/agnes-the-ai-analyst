@@ -91,3 +91,15 @@ def test_calendar_connect_from_home_returns_home():
 
     assert verify_connect_state(state)["origin"] == "home"
     assert _login_return_path(state) == "/dashboard"
+
+
+def test_the_unread_poll_stops_using_admin_checks_once_they_expire(monkeypatch):
+    from app.services import admin_dashboard
+
+    monkeypatch.setattr(admin_dashboard, "_cache_value", [])
+    monkeypatch.setattr(admin_dashboard, "_cache_at", admin_dashboard.time.monotonic())
+    assert admin_dashboard.needs_fixing_if_cached() == []
+    monkeypatch.setattr(
+        admin_dashboard, "_cache_at", admin_dashboard.time.monotonic() - admin_dashboard._ZONE_FIXING_TTL_SECONDS
+    )
+    assert admin_dashboard.needs_fixing_if_cached() is None
