@@ -93,11 +93,14 @@ Existing code is not precedent: these are migrations, not patterns to copy.
 | Instance defaults | Data-app runtime `data-app-python-js:1.6.2_python-3.13_node-24` and `APPS_RUNNER_IMAGE_PREFIX` | `infra/modules/customer-instance/variables.tf`, `app/instance_config.py`, `app/api/data_apps.py`, `docker-compose.yml`, `config/instance.yaml.example` | `keboolapublic.azurecr.io` |
 | Build stages | `python:3.13-slim`, `node:22-alpine`, `ghcr.io/astral-sh/uv` | `Dockerfile`, `app/initial_workspace_default/docker-sandbox/Dockerfile`, `tests/e2e/Dockerfile.e2e` | Docker Hub, GHCR |
 | CI | Smoke and verification pulls of the built image | `.github/workflows/release.yml`, `.github/workflows/image-rich.yml` | GHCR |
+| CI | `python:3.13-slim` pulled and run directly (wheel install, Docker tests) | `.github/workflows/ci.yml` | Docker Hub |
+| CI | Authenticated Docker Hub pre-pull of every `FROM` and compose image | `.github/workflows/release.yml`, `.github/workflows/ci.yml` | Docker Hub |
 | CI | Native-runtime release source image and generated `FROM` | `scripts/ci/build_native_runtime_release.py`, `.github/workflows/native-runtime-release.yml` | GHCR |
 | Tests | `postgres:16-alpine`, `chrislusf/seaweedfs:latest`, `python:3.12-alpine` | `tests/e2e/docker-compose.e2e.pg.yml`, `tests/e2e/artifacts/docker-compose.yml` | Docker Hub |
 | Tests | Data-app runtime and `python:3.13-slim` in Docker tests | `tests/test_data_apps_e2e_docker.py`, `tests/test_chat_docker_provider_daemon.py` | `keboolapublic.azurecr.io`, Docker Hub |
-| Tests | `postgres:16-alpine` testcontainer for the Postgres test backend | `tests/db_pg/conftest.py` | Docker Hub |
-| Dev tooling | `postgres:16` and `python:3.12-slim` benchmark containers; `Dockerfile.demo` build example on GHCR | `scripts/bench_memory/stack.sh`, `Dockerfile.demo` | Docker Hub, GHCR |
+| Tests | `postgres:16-alpine` testcontainer for the Postgres test backend, plus the `testcontainers/ryuk` cleanup container it starts (override: `RYUK_CONTAINER_IMAGE`) | `tests/db_pg/conftest.py` | Docker Hub |
+| Tests | `postgres:16-alpine` for the UI end-to-end run | `tests/e2e/ui/test_agents_builder_autonomy_ui.py` | Docker Hub |
+| Dev tooling | `postgres:16`, `python:3.12-slim` and `node:24-trixie` benchmark containers (and `postgres:16` in `scripts/bench_memory/cbb/README.md`); `Dockerfile.demo` build example on GHCR | `scripts/bench_memory/stack.sh`, `Dockerfile.demo` | Docker Hub, GHCR |
 | Dev tooling | `structurizr/structurizr:latest`, `plantuml/plantuml:latest` for the C4 render | `scripts/dev/render_c4.sh` | Docker Hub |
 | Overlay | `redis`, `caddy`, `prom/prometheus`, `gcr.io/cadvisor/cadvisor` | `docker-compose.mtier.yml` | Docker Hub, gcr.io |
 
