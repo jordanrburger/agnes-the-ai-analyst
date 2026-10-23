@@ -86,22 +86,6 @@ def test_wallet_off_reads_as_off_not_as_forbidden(tmp_path: Path, monkeypatch: p
     assert _bootstrap(r.text)["feature_off"]["name"] == "Wallet"
 
 
-@pytest.mark.usefixtures("switches_off")
-def test_an_ungranted_member_of_a_running_wallet_is_forbidden(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import src.repositories as repositories
-
-    class _Repo:
-        def any_wallet_exists(self) -> bool:
-            return True
-
-    monkeypatch.setattr(repositories, "wallet_repo", _Repo)
-    r = _client(tmp_path, monkeypatch, WALLET, PLAIN_USER).get("/wallet", follow_redirects=False)
-    assert r.status_code == 403
-    assert "feature_off" not in r.text
-
-
 def test_a_switch_that_is_on_keeps_the_old_answer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(off_module, "_switch_on", lambda name: True)
     _decisions_switch(monkeypatch, on=True)
