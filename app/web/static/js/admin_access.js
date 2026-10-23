@@ -156,7 +156,7 @@
   const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;")
     .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   const STATUS_SHAPE = { "needs-you": "triangle-alert", stuck: "triangle-alert", failed: "octagon-alert", running: "loader-circle" };
-  const STATUS_COLOUR = { "needs-you": "warning", stuck: "warning", failed: "destructive", running: "info", ready: "success" };
+  const STATUS_COLOR = { "needs-you": "warning", stuck: "warning", failed: "destructive", running: "info", ready: "success" };
   const sentence = (word) => {
     const text = String(word || "").replace(/_/g, " ").trim();
     return text.charAt(0).toUpperCase() + text.slice(1);
@@ -166,7 +166,7 @@
     const mark = shape
       ? `<svg class="ds-icon status-mark__shape${tone === "running" ? " status-mark__spin" : ""}" aria-hidden="true"><use href="#${shape}"/></svg>`
       : "";
-    return `<span class="status-mark" data-tone="${tone}" data-colour="${STATUS_COLOUR[tone] || "neutral"}"${
+    return `<span class="status-mark" data-tone="${tone}" data-color="${STATUS_COLOR[tone] || "neutral"}"${
       title ? ` title="${esc(title)}"` : ""}>${mark}<span class="status-mark__label">${esc(label)}</span></span>`;
   };
   // datetime.js is loaded `defer`, so window.AgnesTime does not exist until

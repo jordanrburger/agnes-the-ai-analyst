@@ -2017,10 +2017,6 @@ html[data-ui-layout="rail"] .rail-user-chev {
     color: var(--ds-text-muted);
 }
 
-/* The one <button> in the profile menu ("Start over onboarding"). The shared
-   `.app-user-menu-item` skin is written for <a>, so restate the bits a button
-   doesn't inherit — otherwise it renders in the UA font, centred, and only as
-   wide as its text, next to links that fill the panel. */
 html[data-ui-layout="rail"] .rail-user-menu .app-user-menu-btn {
     width: 100%;
     border: none;
@@ -2068,9 +2064,7 @@ html[data-ui-layout="rail"] .rail-getstarted {
    in the scarcest column in the app. Finishing the steps and clicking
    "Skip onboarding" (which lands all five at once) are deliberately the
    same state: the skip toast tells the caller the card is gone and where
-   to find it again, and it has to be true. The profile menu's "Start over
-   onboarding" is the way back to 0/5 — restartJourney() clears every step,
-   which drops this class and brings the row back. */
+   to find it again, and it has to be true. */
 html[data-ui-layout="rail"] .rail-getstarted.is-complete {
     display: none;
 }

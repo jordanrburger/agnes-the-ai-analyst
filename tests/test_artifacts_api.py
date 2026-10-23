@@ -274,6 +274,7 @@ class FakeArtifactsRepo:
         content_system_digest=None,
         writing_style_ref=None,
         writing_style_digest=None,
+        publish_token=None,
     ) -> None:
         self._versions[(artifact_id, number)] = {
             "summary": summary,

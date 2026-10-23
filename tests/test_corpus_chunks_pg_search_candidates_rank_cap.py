@@ -18,6 +18,11 @@ design and trade-off.
 
 from __future__ import annotations
 
+import logging
+
+import pytest
+import sqlalchemy as sa
+
 from src.repositories.corpus_chunks_pg import (
     _RANK_CANDIDATE_FLOOR,
     _RANK_CANDIDATE_MULTIPLIER,
@@ -62,8 +67,9 @@ def _run(limit: int):
     engine = _FakeEngine()
     repo = CorpusChunksPgRepository(engine)
     repo.search_candidates(collection_scope(["col_1"]), "contract", limit=limit)
-    assert len(engine.calls) == 1
-    return engine.calls[0]
+    calls = [c for c in engine.calls if "statement_timeout" not in c[0]]
+    assert len(calls) == 1
+    return calls[0]
 
 
 def test_search_candidates_wraps_fts_predicate_in_a_capped_inner_subquery():
@@ -164,3 +170,70 @@ def test_search_by_filename_scopes_both_sides_of_the_join_by_corpus():
     assert "cf.filename ILIKE :t0" in sql and "cf.filename ILIKE :t1" in sql
     assert sql.rstrip().endswith("LIMIT :limit")
     assert params == {"rs_readable": ["col_1"], "limit": 20, "t0": "%quarterly%", "t1": "%report%"}
+
+
+class _PgError(Exception):
+    def __init__(self, sqlstate):
+        super().__init__(sqlstate)
+        self.sqlstate = sqlstate
+
+
+class _TopUpFailsConn(_FakeConn):
+    def __init__(self, calls, sqlstate):
+        super().__init__(calls)
+        self._sqlstate = sqlstate
+        self.rollbacks = 0
+
+    def execute(self, stmt, params=None):
+        text = str(stmt)
+        self._calls.append((text, dict(params or {})))
+        if "t0" in (params or {}):
+            raise sa.exc.OperationalError(text, params, _PgError(self._sqlstate))
+        return _FakeResult()
+
+    def rollback(self):
+        self.rollbacks += 1
+
+
+class _TopUpFailsEngine(_FakeEngine):
+    def __init__(self, sqlstate):
+        super().__init__()
+        self.conn = _TopUpFailsConn(self.calls, sqlstate)
+
+    def connect(self):
+        return self.conn
+
+
+def test_any_term_top_up_timeout_keeps_the_all_terms_rows_and_logs(caplog):
+    engine = _TopUpFailsEngine("57014")
+    repo = CorpusChunksPgRepository(engine)
+    with caplog.at_level(logging.WARNING, logger="src.repositories.corpus_chunks_pg"):
+        rows = repo.search_candidates(collection_scope(["col_1"]), "quarterly report", limit=20)
+    assert rows == []
+    assert engine.conn.rollbacks == 1
+    assert any("any-term top-up timed out" in r.getMessage() for r in caplog.records)
+    timeouts = [c[0] for c in engine.calls if "statement_timeout" in c[0]]
+    assert len(timeouts) == 2 and timeouts[0] != timeouts[1]
+
+
+def test_any_term_top_up_error_other_than_a_timeout_propagates():
+    repo = CorpusChunksPgRepository(_TopUpFailsEngine("08006"))
+    with pytest.raises(sa.exc.OperationalError):
+        repo.search_candidates(collection_scope(["col_1"]), "quarterly report", limit=20)
+
+
+def test_any_term_top_up_drops_stop_words_and_is_skipped_when_only_stop_words_remain():
+    engine = _FakeEngine()
+    repo = CorpusChunksPgRepository(engine)
+    repo.search_candidates(collection_scope(["col_1"]), "what is", limit=20)
+    assert not any("t0" in c[1] for c in engine.calls)
+
+    engine = _FakeEngine()
+    repo = CorpusChunksPgRepository(engine)
+    repo.search_candidates(collection_scope(["col_1"]), "what is the acl check", limit=20)
+    top_up = [c[1] for c in engine.calls if "t0" in c[1]]
+    assert len(top_up) == 1
+    assert [top_up[0][k] for k in sorted(k for k in top_up[0] if k.startswith("t") and k[1:].isdigit())] == [
+        "acl",
+        "check",
+    ]
