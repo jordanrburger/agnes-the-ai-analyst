@@ -26,7 +26,7 @@ describe('artifactResultOf', () => {
     })
     const item = artifactResultOf(
       part('mcp__agnes__artifact_create', { content: [{ type: 'text', text: body }] }),
-      '',
+      'https://r.example',
     )
     expect(item).toMatchObject({
       id: 'a1',
@@ -44,7 +44,7 @@ describe('artifactResultOf', () => {
         number: 4,
         url: 'https://r.example/p/s1/',
       }),
-      '',
+      'https://r.example',
     )
     expect(item).toMatchObject({ id: 'a1', version: 4, created: false, title: 'From args' })
   })

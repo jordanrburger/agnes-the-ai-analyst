@@ -3,7 +3,9 @@ import { refusalCopy, targetFrom } from './artifactTarget'
 
 describe('targetFrom', () => {
   it('takes the share id from a reader url and strips the trailing slash', () => {
-    expect(targetFrom({ url: 'https://r.example/p/abc/', version: 2, title: ' T ' }, '')).toEqual({
+    expect(
+      targetFrom({ url: 'https://r.example/p/abc/', version: 2, title: ' T ' }, 'https://r.example'),
+    ).toEqual({
       ref: 'abc',
       version: 2,
       title: 'T',
@@ -11,9 +13,10 @@ describe('targetFrom', () => {
     })
   })
 
-  it('refuses a plain http url unless it is the configured reader origin', () => {
+  it('refuses any url that is not on the configured reader origin', () => {
     const item = { url: 'http://reader.test/p/abc', version: 1 }
     expect(targetFrom(item, '')).toBeNull()
+    expect(targetFrom({ url: 'https://evil.example/p/abc', version: 1 }, 'http://reader.test')).toBeNull()
     expect(targetFrom(item, 'http://reader.test')?.ref).toBe('abc')
   })
 

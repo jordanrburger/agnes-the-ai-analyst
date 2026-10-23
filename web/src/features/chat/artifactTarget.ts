@@ -25,9 +25,7 @@ export const cleanTitle = (title: string | null | undefined): string => {
 export const subjectTitle = (title: string): string => cleanTitle(title) || 'Untitled artifact'
 
 export const readerUrl = (url: unknown, origin: string): string => {
-  if (typeof url !== 'string') return ''
-  if (/^https:\/\//.test(url)) return url
-  if (!origin || !/^http:\/\//.test(url)) return ''
+  if (typeof url !== 'string' || !origin || !/^https?:\/\//.test(url)) return ''
   try {
     return new URL(url).origin === origin ? url : ''
   } catch {
