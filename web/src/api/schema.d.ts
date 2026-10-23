@@ -13525,6 +13525,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/artifacts/working-copies/{working_copy_id}/rebase": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Rebase Working Copy */
+        post: operations["rebase_working_copy_api_artifacts_working_copies__working_copy_id__rebase_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/artifacts/{artifact_id}": {
         parameters: {
             query?: never;
@@ -66063,6 +66080,55 @@ export interface components {
             /** Version */
             version: number;
         };
+        /** WorkingCopyRebase */
+        WorkingCopyRebase: {
+            /** Expected Revision */
+            expected_revision: number;
+            /**
+             * Markdown
+             * @description Replaces the working copy's text. Omitted: the text is kept as it is.
+             */
+            markdown?: string | null;
+            /** Title */
+            title?: string | null;
+            /**
+             * To Version
+             * @description Must be the artifact's newest live version.
+             */
+            to_version: number;
+        };
+        /** WorkingCopySaved */
+        WorkingCopySaved: {
+            /** Artifact Id */
+            artifact_id?: string | null;
+            /** Base Version */
+            base_version?: number | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Id */
+            id: string;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "document" | "slides";
+            /** Published Revision */
+            published_revision?: number | null;
+            /** Published Version */
+            published_version?: number | null;
+            /** Revision */
+            revision: number;
+            /** Title */
+            title: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
         /** WorkingCopySummary */
         WorkingCopySummary: {
             /** Artifact Id */
@@ -93153,7 +93219,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["WorkingCopyOut"];
+                    "application/json": components["schemas"]["WorkingCopySaved"];
                 };
             };
             /** @description Not authenticated */
@@ -93301,6 +93367,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkingCopyPublished"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rebase_working_copy_api_artifacts_working_copies__working_copy_id__rebase_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                working_copy_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkingCopyRebase"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkingCopySaved"];
                 };
             };
             /** @description Not authenticated */
