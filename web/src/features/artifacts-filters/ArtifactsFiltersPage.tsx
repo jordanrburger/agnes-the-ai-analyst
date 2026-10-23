@@ -28,6 +28,7 @@ import {
   ViewBar,
 } from '../../patterns'
 import { appliedCount, applyFacets, type FacetSelection } from '../../patterns/facets'
+import { WorkingCopiesSection } from '../artifact-editor/WorkingCopiesSection'
 import { listWords, plural } from './format'
 import { useElementHeight } from '../../patterns/useElementHeight'
 import { T } from './styles'
@@ -245,6 +246,7 @@ export interface ArtifactsFiltersPageProps {
 }
 
 export interface ArtifactSettings {
+  web_editor?: boolean
   public_links: boolean
   default_visibility: 'instance' | 'public'
   host: string | null
@@ -1920,6 +1922,7 @@ export function ArtifactsFiltersPage({
                 )}
               </>
             )}
+            {!isLibrary && instanceSettings?.web_editor && <WorkingCopiesSection client={client} />}
             {isLibrary && (
               <SystemsList
                 design={designSystemRows}
@@ -2169,6 +2172,7 @@ export function ArtifactsFiltersPage({
           client={client}
           publicLinks={instanceSettings?.public_links ?? true}
           defaultVisibility={instanceSettings?.default_visibility ?? 'instance'}
+          webEditor={instanceSettings?.web_editor === true}
           preset={newArtifactPreset}
         />
       </div>
