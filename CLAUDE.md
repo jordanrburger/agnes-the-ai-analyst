@@ -109,14 +109,8 @@ structure (a type, a guard in CI) before it becomes another rule —
     `tests/test_switches.py` (registry fields), backlog lint F5, review (whether the feature
     is gated) · [`CONTRIBUTING.md`](CONTRIBUTING.md#new-features-ship-behind-a-rollout-switch),
     [`docs/feature-flags.md`](docs/feature-flags.md#lifecycle-of-a-feature-switch).
-20. **Images come from our private registries.** Every image a component, instance, CI
-    job or development environment pulls comes from `agnes-upstream`, `agnes-releases` or
-    another private Keboola registry, never a public one; a public image is allowed on a
-    branch only until the merge, which needs an automatic way to make a bumped version
-    available (preferred: the agnes-fleet release and platform manifests), and a manual
-    copy needs the person's approval — review ·
-    [`CONTRIBUTING.md`](CONTRIBUTING.md#container-images-come-from-our-private-registries),
-    [`docs/container-images.md`](docs/container-images.md).
+20. **Images come only from private registries** — review ·
+    [`container-images.md`](docs/container-images.md).
 
 ## Where the rules for each area live
 
@@ -148,7 +142,6 @@ Read the linked file before changing the area.
 | LLM pricing, budgets, telemetry (`src/llm_pricing.py`, `src/observability/**`) | [`docs/observability.md`](docs/observability.md), [`llm-cost-accounting.md`](.claude/rules/llm-cost-accounting.md) |
 | The analyst prompt (`config/claude_md_template.txt`, `app/initial_workspace_default/CLAUDE.md`, `cli/skills/**`) | [`CONTRIBUTING.md`](CONTRIBUTING.md#sync-map) (the template rows); analyst query rails live in `cli/skills/agnes-data-querying.md` |
 | `infra/**`, the VM startup script, release channels | [`docs/ecosystem-map.md`](docs/ecosystem-map.md) |
-| A container image reference (compose, module default, startup or host script, `FROM`, CI job, an image the app pulls) | [`docs/container-images.md`](docs/container-images.md), [`CONTRIBUTING.md`](CONTRIBUTING.md#container-images-come-from-our-private-registries) |
 | Setting up an instance for a person | [`docs/QUICKSTART.md`](docs/QUICKSTART.md#what-to-decide-first), [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md), [`docs/ONBOARDING.md`](docs/ONBOARDING.md) |
 | How the whole system fits together; a new component, relationship, process, datastore or outside system (update the C4 model in the same PR, then `python3 scripts/c4.py generate`) | [`docs/c4/MODEL.md`](docs/c4/MODEL.md), [`docs/c4/README.md`](docs/c4/README.md), [`docs/architecture.md`](docs/architecture.md) |
 | A release, tag or release-cut PR | [`docs/RELEASING.md`](docs/RELEASING.md), [`agnes-release-process`](.claude/skills/agnes-release-process/SKILL.md) |

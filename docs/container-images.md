@@ -11,7 +11,7 @@ rule.
 
 | Registry | Holds | Filled by |
 |---|---|---|
-| `europe-west1-docker.pkg.dev/agnes-fleet-control/agnes-upstream` | Every Agnes app build: channel tags (`stable`, `rapid`, `daily`, `standard`), `stable-YYYY.MM.N`, `vX.Y.Z`, branch builds | `release.yml`, `promote-daily.yml` and `rollback.yml` on every build, through Workload Identity Federation ([`RELEASING.md` → *Artifact Registry mirror*](RELEASING.md#artifact-registry-mirror)) |
+| `europe-west1-docker.pkg.dev/agnes-fleet-control/agnes-upstream` | Agnes app builds: channel tags (`stable`, `rapid`, `daily`, `standard`), `stable-YYYY.MM.N`, `vX.Y.Z`, branch builds (`dev`, `dev-YYYY.MM.N`, `dev-<slug>`, `dev-<prefix>-latest`). Not `sha-*` and not the `image-rich.yml` variants, which only GHCR carries | `release.yml`, `promote-daily.yml` and `rollback.yml`, through Workload Identity Federation, while the five `AR_*` repository variables are set ([`RELEASING.md` → *Artifact Registry mirror*](RELEASING.md#artifact-registry-mirror)) |
 | `europe-west1-docker.pkg.dev/agnes-fleet-control/agnes-releases` | Everything a fleet release or platform runs (`agnes`, `kai-agent`, `kai-sandbox`, `caddy`, `postgres`) under immutable `<release id>` / `<platform id>` tags | The keboola/agnes-fleet release and platform cut: the merge that adds a manifest copies each image from the source it names, by digest |
 | Keboola's own private Artifact Registry repositories (for example `keboola-prod-artifacts`) | Images other Keboola teams build (`kai-agent`, `kai-sandbox`) | Those teams' pipelines; the fleet cut reads them as sources and copies into `agnes-releases` |
 
@@ -20,10 +20,14 @@ organization; `agnes-releases` also by every project under the fleet folder and
 the external readers the fleet's `infra/fleet-control` names. An identity
 outside these, such as a customer's own project, needs a grant managed in
 keboola/agnes-fleet. A developer machine reads them after
-`gcloud auth configure-docker europe-west1-docker.pkg.dev`; a VM reads them with
+`gcloud auth configure-docker europe-west1-docker.pkg.dev`. A VM reads them with
 its service account through the same credential helper, which the
-customer-instance startup script configures for every `*-docker.pkg.dev` host
-it is given.
+customer-instance startup script configures for the hosts of `image_repo`,
+`caddy_image`, `postgres_image`, `extraction_worker_image`, `kai_agent_image`
+and `kai_sandbox_image` when they are `*-docker.pkg.dev`. It does not for
+`data_apps_runtime_image` or `dispatcher_image`: moving one of those to a
+private registry on another host also needs that host's credential helper
+configured.
 
 ## Keeping a version available automatically
 
@@ -39,8 +43,10 @@ registry it is pulled from, in this order of preference:
    instance is applied. A new image is added to that machinery
    (`releases/README.md`, `platforms/README.md` in keboola/agnes-fleet), and a
    bump is a new manifest naming the new digest.
-2. **The Agnes app image.** Every build lands in `agnes-upstream`; nothing to
-   add.
+2. **The Agnes app image.** The `release.yml` builds and the channel and
+   version tags land in `agnes-upstream` while the mirror is configured;
+   reference one of the tags it carries (see the table above), never `sha-*`
+   or an `image-rich.yml` variant, which exist only in GHCR.
 3. **Any other image** (a CI-only image, a build stage outside the fleet's
    manifests): a workflow that copies the version the code names into a
    private repository when the reference changes, and a check that fails the
@@ -78,15 +84,20 @@ description records the approval, and the copy follows this procedure:
 
 Existing code is not precedent: these are migrations, not patterns to copy.
 
-| Reference | Where | Pulls from |
-|---|---|---|
-| `image_repo` default `ghcr.io/keboola/agnes-the-ai-analyst` | `infra/modules/customer-instance/variables.tf` | GHCR |
-| `${AGNES_IMAGE_REPO:-ghcr.io/keboola/agnes-the-ai-analyst}` fallbacks | `docker-compose.prod.yml`, `docker-compose.postgres.yml`, `scripts/ops/agnes-auto-upgrade.sh`, `scripts/ops/agnes-state-applier.sh` | GHCR |
-| `caddy:2-alpine`, `postgres:16-alpine` fallbacks | `docker-compose.yml`, `docker-compose.postgres.yml`, the customer-instance startup script | Docker Hub |
-| `redis:7-alpine`, with no override variable | the customer-instance startup script (extraction lane) | Docker Hub |
-| `data_apps_runtime_image` default and `APPS_RUNNER_IMAGE_PREFIX` | `infra/modules/customer-instance/variables.tf`, `docker-compose.yml` | `keboolapublic.azurecr.io` (public) |
-| Build stages `python:3.13-slim`, `node:22-alpine`, `ghcr.io/astral-sh/uv` | `Dockerfile`, the docker chat sandbox `Dockerfile` | Docker Hub, GHCR |
-| `redis`, `caddy`, `prom/prometheus`, `gcr.io/cadvisor/cadvisor` | `docker-compose.mtier.yml` | Docker Hub, gcr.io |
+| Area | Reference | Where | Pulls from |
+|---|---|---|---|
+| Instance defaults | `image_repo` default `ghcr.io/keboola/agnes-the-ai-analyst` | `infra/modules/customer-instance/variables.tf` | GHCR |
+| Instance defaults | `${AGNES_IMAGE_REPO:-ghcr.io/keboola/agnes-the-ai-analyst}` fallbacks | `docker-compose.prod.yml`, `docker-compose.postgres.yml`, `scripts/ops/agnes-auto-upgrade.sh`, `scripts/ops/agnes-state-applier.sh` | GHCR |
+| Instance defaults | `caddy:2-alpine`, `postgres:16-alpine` fallbacks | `docker-compose.yml`, `docker-compose.postgres.yml`, the customer-instance startup script | Docker Hub |
+| Instance defaults | `redis:7-alpine`, with no override variable | the customer-instance startup script (extraction lane) | Docker Hub |
+| Instance defaults | Data-app runtime `data-app-python-js:1.6.2_python-3.13_node-24` and `APPS_RUNNER_IMAGE_PREFIX` | `infra/modules/customer-instance/variables.tf`, `app/instance_config.py`, `app/api/data_apps.py`, `docker-compose.yml` | `keboolapublic.azurecr.io` |
+| Build stages | `python:3.13-slim`, `node:22-alpine`, `ghcr.io/astral-sh/uv` | `Dockerfile`, `app/initial_workspace_default/docker-sandbox/Dockerfile`, `tests/e2e/Dockerfile.e2e` | Docker Hub, GHCR |
+| CI | Smoke and verification pulls of the built image | `.github/workflows/release.yml`, `.github/workflows/image-rich.yml` | GHCR |
+| CI | Native-runtime release source image and generated `FROM` | `scripts/ci/build_native_runtime_release.py`, `.github/workflows/native-runtime-release.yml` | GHCR |
+| Tests | `postgres:16-alpine`, `chrislusf/seaweedfs:latest`, `python:3.12-alpine` | `tests/e2e/docker-compose.e2e.pg.yml`, `tests/e2e/artifacts/docker-compose.yml` | Docker Hub |
+| Tests | Data-app runtime and `python:3.13-slim` in Docker tests | `tests/test_data_apps_e2e_docker.py`, `tests/test_chat_docker_provider_daemon.py` | `keboolapublic.azurecr.io`, Docker Hub |
+| Dev tooling | `python:3.12-slim` benchmark container; `Dockerfile.demo` build example on GHCR | `scripts/bench_memory/stack.sh`, `Dockerfile.demo` | Docker Hub, GHCR |
+| Overlay | `redis`, `caddy`, `prom/prometheus`, `gcr.io/cadvisor/cadvisor` | `docker-compose.mtier.yml` | Docker Hub, gcr.io |
 
 On-prem installs point the image overrides (`AGNES_IMAGE_REPO`,
 `AGNES_CADDY_IMAGE`, `AGNES_POSTGRES_IMAGE`) at whatever registry the customer

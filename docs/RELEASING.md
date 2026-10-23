@@ -1084,8 +1084,9 @@ carries the same channel tags as GHCR — `stable`, `rapid`, `daily`,
 was enabled, the branch (`dev`, `dev-YYYY.MM.N`) tags, and the
 `vX.Y.Z` version-tag images built while it was enabled, and the
 `deprecated-*` markers `rollback.yml` writes; `rollback.yml` re-points its
-`stable` and `rapid` together with GHCR's. GHCR alone carries `sha-*`,
-`dev-<slug>` and `dev-<prefix>-latest`.
+`stable` and `rapid` together with GHCR's. Branch builds also carry
+`dev-<slug>` and `dev-<prefix>-latest` in both. GHCR alone carries `sha-*` and
+the `image-rich.yml` variants.
 
 `promote-daily.yml` runs daily and re-points `:daily` and `:standard` (GHCR,
 plus the Artifact Registry mirror when configured) at the digest `:rapid` holds
