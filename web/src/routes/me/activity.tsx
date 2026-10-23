@@ -65,7 +65,7 @@ function MeActivityRoute() {
     <DetailPage<ActivitySummary>
       query={query}
       header={(summary) => ({
-        ...(lookNext ? {} : { eyebrow: 'You' }),
+        eyebrow: lookNext ? undefined : 'You',
         title: 'Activity center',
         subtitle: summary.leaderboard
           ? 'Small habits, shared momentum: your progress, your team, and a little friendly competition.'
