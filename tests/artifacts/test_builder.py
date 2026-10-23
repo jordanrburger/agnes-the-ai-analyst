@@ -564,3 +564,15 @@ def test_slides_front_matter_accepts_flow_style_and_ignores_unrelated_mode_keys(
         "---\n- agnes\n---\n# A\n",
     ):
         assert _pages(build_from_markdown(text, slides=True).html) == 0
+
+
+def test_slides_front_matter_that_would_blow_the_yaml_parser_is_not_slides():
+    deep = "[" * 5000 + "]" * 5000
+    within_cap = "[" * 2000 + "]" * 2000
+    for text in (
+        f"---\nagnes: {deep}\n---\n# A\n",
+        f"---\nagnes: {within_cap}\n---\n# A\n",
+        "---\nagnes:\n  mode: slides\n  pad: " + "x" * 5000 + "\n---\n# A\n",
+    ):
+        built = build_from_markdown(text, slides=True)
+        assert _pages(built.html) == 0
