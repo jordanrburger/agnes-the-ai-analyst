@@ -161,7 +161,7 @@ def _web_relay_with_retry(chat: agnes.WebChat, send: Callable[[agnes.WebChat], d
     for attempt, pause in enumerate(RELAY_BACKOFF_S):
         try:
             return send(chat)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             raise_if_refused(exc)
             if attempt == len(RELAY_BACKOFF_S) - 1:
                 raise
@@ -224,10 +224,9 @@ def _ingest_item(settings: Settings, admin: agnes.Admin, user: agnes.BenchUser, 
         if status != "ok":
             (directory / "failed.json").write_text(json.dumps(row))
             return
+    _freeze_notebook(directory, user, arm, item, ingest_id)
     if arm == "b1" and E2E_ARM in settings.arms and not _e2e_item(settings, admin, user, chat, item, ingest_id):
         (directory / "failed.json").write_text(json.dumps({"reason": "an end-to-end question failed"}))
-        return
-    _freeze_notebook(directory, user, arm, item, ingest_id)
 
 
 def _freeze_notebook(directory: Path, user: agnes.BenchUser, arm: str, item: Item, ingest_id: str) -> None:
