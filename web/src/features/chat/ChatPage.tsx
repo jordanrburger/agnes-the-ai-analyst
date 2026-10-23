@@ -5,9 +5,13 @@ import type { ApiClient } from '../../api/client'
 import { StateView } from '../../patterns'
 import type { OverflowMenuItem } from '../../patterns/OverflowMenu'
 import { toast } from '../../patterns/toast'
+import { AgentPicker } from './AgentPicker'
 import { isAgentPaused, isArtifactBound, pausedLine, sharedAgentLine } from './agentIdentity'
 import type { SendFeedback } from './AnswerFooter'
-import { chatApi, errorStatus } from './api'
+import { agentStartMessage } from './errorCopy'
+import { acceptBody, type ComposerSeed } from './nextActions'
+import { useAgentPick, type AgentPick } from './useAgentPick'
+import { chatApi, errorCode, errorStatus } from './api'
 import { addSubject, runAddCommand } from './addCommand'
 import { Composer } from './Composer'
 import { EMPTY_TAKEN } from './attachments'
@@ -73,7 +77,10 @@ export const ChatPage = ({
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
   const attachmentsRef = useRef<ComposerAttachments | null>(null)
   const memoryRef = useRef<MemoryChoice | null>(null)
+  const agentPickRef = useRef<AgentPick | null>(null)
   const composerContext = useComposerContext()
+  const agentPick = useAgentPick(chatId)
+  const seedRef = useRef<ComposerSeed | null>(null)
   const contextRestore = useRef(composerContext.restore)
   const [renaming, setRenaming] = useState(false)
   const [filesOpen, setFilesOpen] = useState(false)
@@ -178,6 +185,8 @@ export const ChatPage = ({
     composerAttachments: () => attachmentsRef.current?.snapshot() ?? EMPTY_TAKEN,
     onRestoreAttachments: (taken) => attachmentsRef.current?.restore(taken),
     memoryOff: () => memoryRef.current?.wantsOff() ?? false,
+    pickedAgent: () => agentPickRef.current?.key ?? null,
+    onAgentRefused: () => agentPickRef.current?.refuse(),
     onRestoreContext: (taken) => contextRestore.current(taken),
   })
 
@@ -192,6 +201,7 @@ export const ChatPage = ({
 
   useEffect(() => {
     attachmentsRef.current = attachments
+    agentPickRef.current = agentPick
     contextRestore.current = composerContext.restore
   })
 
@@ -234,7 +244,7 @@ export const ChatPage = ({
     chatId,
     row,
     hasTurns,
-    agentPicked: embeddedAgent !== null,
+    agentPicked: embeddedAgent !== null || agentPick.key !== null,
   })
   const slash = useSlashCommands(client, draft.value)
   const stack = useMemo(() => stackApi(api), [api])
@@ -279,6 +289,27 @@ export const ChatPage = ({
     }
   }
 
+  const setDraft = (value: string) => {
+    if (!value.trim()) seedRef.current = null
+    draft.setValue(value)
+  }
+
+  const suggest = {
+    disabled: readOnly || paused,
+    onPick: (text: string, turnId: string | null) => {
+      seedRef.current = { text, turnId }
+      draft.setValue(text)
+      textareaRef.current?.focus()
+    },
+  }
+
+  const recordAccept = (sent: string) => {
+    const seed = seedRef.current
+    seedRef.current = null
+    const body = seed && chatId ? acceptBody(seed, sent) : null
+    if (body && chatId) client.acceptNextAction(chatId, body).catch(() => undefined)
+  }
+
   const lastQuestion = history[history.length - 1]
   const askAgain = lastQuestion && !readOnly ? () => session.send(lastQuestion) : null
 
@@ -313,7 +344,14 @@ export const ChatPage = ({
                 onSelect: () => {
                   client.create(agentId).then(
                     (created) => onCreated(created.id),
-                    () => toast.error('Could not start a chat with that agent.'),
+                    (error: unknown) =>
+                      toast.error(
+                        agentStartMessage(
+                          brand,
+                          errorCode(error),
+                          error instanceof Error ? error.message : '',
+                        ),
+                      ),
                   )
                 },
               },
@@ -403,6 +441,7 @@ export const ChatPage = ({
             onFeedback={feedback}
             onAskAgain={askAgain}
             notes={{ client, chatId, agentId: agentId ?? null }}
+            suggest={suggest}
             decisionHandlers={{
               brand,
               client,
@@ -430,13 +469,25 @@ export const ChatPage = ({
               <ChatNotice tone={session.line.tone}>{session.line.text}</ChatNotice>
             </div>
           )}
+          {!chatId && (
+            <AgentPicker
+              agents={agents.data ?? []}
+              sessions={sessions.data ?? []}
+              brand={brand}
+              selectedId={agentPick.id}
+              refused={agentPick.refused}
+              onPick={(choice) => agentPick.pick(choice.id, choice.key)}
+            />
+          )}
           <Composer
             value={draft.value}
-            onValueChange={draft.setValue}
+            onValueChange={setDraft}
             onSend={(text) => {
               flushDeletes(false)
-              const sendToAgent = () =>
+              const sendToAgent = () => {
+                recordAccept(text)
                 session.send(text, attachments.take(), composerContext.take(text.trim() !== ''))
+              }
               if (attachments.count > 0 || !addSubject(text)) {
                 sendToAgent()
                 return

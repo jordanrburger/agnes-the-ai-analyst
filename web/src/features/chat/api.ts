@@ -36,6 +36,10 @@ const OwnershipSchema = z
 const PickerAgentSchema = z.object({
   id: z.string(),
   name: z.string().nullish(),
+  slug: z.string().nullish(),
+  role: z.string().nullish(),
+  status: z.string().nullish(),
+  is_default: z.boolean().nullish(),
   mine: z.boolean().nullish(),
   owner_name: z.string().nullish(),
   ownership: OwnershipSchema,
@@ -148,6 +152,17 @@ export const chatApi = (api: ApiClient) => {
           },
         }),
       ),
+    acceptNextAction: async (
+      chatId: string,
+      body: components['schemas']['NextActionAcceptBody'],
+    ): Promise<void> => {
+      await call(
+        api.POST('/api/chat/sessions/{chat_id}/next-actions/accept', {
+          params: { path: path(chatId) },
+          body,
+        }),
+      )
+    },
     ticket: async (chatId: string, turnIds: readonly string[] = []): Promise<Ticket> => {
       const t = await call(
         api.POST('/api/chat/sessions/{chat_id}/ticket', {

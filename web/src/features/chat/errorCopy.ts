@@ -154,6 +154,14 @@ export const chatErrorCopy = (
   return `${brand} could not finish that answer. Try again, and if it keeps happening, ask an admin to check the chat engine.`
 }
 
+export const AGENT_START_FALLBACK = 'Could not start a chat with that agent.'
+
+export const agentStartMessage = (brand: string, code: string, message: string): string => {
+  if (code === 'concurrency_cap') return say(brand).conversationCap
+  if (code || message.includes('429')) return chatErrorCopy(brand, message, code)
+  return AGENT_START_FALLBACK
+}
+
 export const SESSION_EXPIRED_COPY = 'Your session expired — taking you to sign in…'
 export const NO_CHAT_ACCESS_COPY =
   'You do not have access to chat — ask an administrator to grant it.'

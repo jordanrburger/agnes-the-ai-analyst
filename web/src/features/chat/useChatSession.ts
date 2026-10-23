@@ -90,6 +90,8 @@ export interface ChatSessionOptions {
   composerAttachments: () => TakenAttachments
   onRestoreAttachments: (taken: TakenAttachments) => void
   memoryOff: () => boolean
+  pickedAgent: () => string | null
+  onAgentRefused: () => void
   onRestoreContext: (taken: ComposerContext) => void
   openSocket?: OpenSocket
 }
@@ -198,6 +200,8 @@ export const useChatSession = ({
   composerAttachments,
   onRestoreAttachments,
   memoryOff,
+  pickedAgent,
+  onAgentRefused,
   onRestoreContext,
   openSocket = browserSocket,
 }: ChatSessionOptions): ChatSession => {
@@ -232,6 +236,8 @@ export const useChatSession = ({
     composerAttachments,
     onRestoreAttachments,
     memoryOff,
+    pickedAgent,
+    onAgentRefused,
     onRestoreContext,
   })
   const created = useRef<string | null>(null)
@@ -264,6 +270,8 @@ export const useChatSession = ({
       composerAttachments,
       onRestoreAttachments,
       memoryOff,
+      pickedAgent,
+      onAgentRefused,
       onRestoreContext,
     }
   })
@@ -771,7 +779,7 @@ export const useChatSession = ({
   >(() => {})
 
   const createChat = useCallback(async (): Promise<string> => {
-    const agent = fallbackAgent.current ?? undefined
+    const agent = fallbackAgent.current ?? live.current.pickedAgent() ?? undefined
     const session = await live.current.client.create(agent, !agent && live.current.memoryOff())
     fallbackAgent.current = null
     const id = session.id
@@ -820,6 +828,11 @@ export const useChatSession = ({
         if (handleAccess(error, [typed], stash)) return
         live.current.onRestoreAttachments(extras)
         live.current.onRestoreContext(context)
+        if (errorStatus(error) === 404 && errorCode(error) === 'agent_not_found') {
+          live.current.onRestoreDraft(typed)
+          live.current.onAgentRefused()
+          return
+        }
         const b = live.current.brand
         const message = errorMessage(error)
         const code = errorCode(error)

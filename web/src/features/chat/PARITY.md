@@ -223,16 +223,16 @@ No @mentions or mode chips exist on the Jinja page.
 
 ### Suggested actions and agent picker
 
-- [ ] "Suggested actions" under an answer; a click fills the composer, held while the answer streams — `renderNextActions`, `_holdComposer`, `_releaseComposer`
-- [ ] Accepting a suggestion is recorded on send — `_recordNextActionAccept`
-- [ ] Agent picker: the hero identity is a button opening a listbox — `#chat-agent-select-btn`, `_renderAgentSelectMenu`
-- [ ] "Filter agents" input — `#chat-agent-select-filter`
-- [ ] Groups "Your agents" / "Shared with you", ranked by recent use; "No agent matches that." — `_rankByRecency`, `_rankedSharedAgents`
-- [ ] Picker keyboard: Up/Down, Home/End, Tab, type-ahead, Escape — `_onAgentListKey`
-- [ ] "Manage agents" link — `chat-agent-select-menu`
-- [ ] Picking an agent changes who answers the next new chat — `_selectedAgent`, `_pendingPickChangesAgent`
-- [ ] "Agent unavailable or you lack access." — `#chat-agent-refusal`, `_setAgentRefusal`
-- [ ] Agent start errors in readable copy — `_agentStartMessage`
+- [x] "Suggested actions" under an answer; a click fills the composer, held while the answer streams — `renderNextActions`, `_holdComposer`, `_releaseComposer` (decided: chips disabled while the answer streams instead of a composer lock; the composer reconnect hold is the PromptInput busy state)
+- [x] Accepting a suggestion is recorded on send — `_recordNextActionAccept` (decided: recorded when the send is handed to the session, not after the socket confirms)
+- [x] Agent picker: the hero identity is a button opening a listbox — `#chat-agent-select-btn`, `_renderAgentSelectMenu` (shown above the composer on the new-chat state until the slice 6 hero takes it; a single agent renders as static identity)
+- [x] "Filter agents" input — `#chat-agent-select-filter` (decided: always shown, it carries the typed search)
+- [x] Groups "Your agents" / "Shared with you", ranked by recent use; "No agent matches that." — `_rankByRecency`, `_rankedSharedAgents`
+- [x] Picker keyboard: Up/Down, Home/End, Tab, type-ahead, Escape — `_onAgentListKey` (decided: DS listbox keyboard — typing goes to the filter instead of type-ahead; Tab leaves the popover)
+- [x] "Manage agents" link — `chat-agent-select-menu`
+- [x] Picking an agent changes who answers the next new chat — `_selectedAgent`, `_pendingPickChangesAgent`
+- [x] "Agent unavailable or you lack access." — `#chat-agent-refusal`, `_setAgentRefusal`
+- [x] Agent start errors in readable copy — `_agentStartMessage`
 
 ## Slice 3 — approvals and questions
 
