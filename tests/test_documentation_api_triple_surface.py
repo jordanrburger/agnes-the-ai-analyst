@@ -2342,6 +2342,7 @@ _EXEMPT: dict[str, str] = {
         "registering the number the phone channel trusts as the caller is an "
         "identity binding, session-only"
     ),
+    "/api/me/home/day/brief": "the Home day panel's on-request brief, written for the person looking at their own meeting or issue - an agent or the CLI asks chat, which reads the same connections and writes its own brief",
     "/api/me/home/day/{kind}": "presentation feed for the Home Today and Tasks cards (filtered, sorted and capped for that layout, like the other Home endpoints) - the underlying data is already MCP-exposed as the list_events and list_issues passthrough rows, which agents and CLI query directly with their own filters",
     "/api/me/home/layout": "caller's own saved Home arrangement, synced across their devices - a web-only preference of the Home page, not data an agent reads or changes",
     "/api/me/home/pins": "caller's own Home layout (pinned tiles) - a web-only arrangement of the Home page, not data an agent reads or changes",
@@ -2674,6 +2675,35 @@ _EXEMPT: dict[str, str] = {
         "tool that reads back every person's recorded activity is a bulk admin "
         "export, not an agent-facing query (same reasoning as "
         "`/api/admin/conversations/corpus`)"
+    ),
+    "/api/admin/ops-export/token": (
+        "the ops export Storage token presence/set/clear — write-only vault write; "
+        "CLI-reachable via `agnes admin ops-export token set|clear|status`, "
+        "deliberately never MCP-exposed. GET (presence-only) is the 'operator "
+        "security-posture diagnostics' standing exemption in CONTRIBUTING.md, "
+        "PUT/DELETE the 'admin credential-provisioning writes' one (same reasoning "
+        "as `/api/admin/product-events/auth-header`); DELETE also switches the "
+        "export off for good"
+    ),
+    "/api/admin/ops-export/status": (
+        "ops export health (last attempt and success, failure streak, per-table "
+        "outcome) — CLI-reachable via `agnes admin ops-export status`, deliberately "
+        "never MCP-exposed per the 'operator security-posture diagnostics' standing "
+        "exemption in CONTRIBUTING.md: it discloses whether outbound delivery of "
+        "operating aggregates to an operator-chosen Storage destination is healthy"
+    ),
+    "/api/admin/ops-export/runs": (
+        "queues an export run ahead of its schedule — CLI-reachable via `agnes "
+        "admin ops-export run`, deliberately never MCP-exposed per the 'admin "
+        "credential-provisioning writes' standing exemption in CONTRIBUTING.md "
+        "(an operator action on the pipeline the token write provisions; it "
+        "re-sends a window of aggregates in bulk)"
+    ),
+    "/api/admin/ops-export/setup": (
+        "configures the ops export destination and Storage token by hand — "
+        "CLI-reachable via `agnes admin ops-export setup`, deliberately never "
+        "MCP-exposed per the 'admin credential-provisioning writes' standing "
+        "exemption in CONTRIBUTING.md: the request body carries the Storage token"
     ),
     "/api/me/product-events": (
         "the local MCP bridge's own channel for reporting a tool call it served "

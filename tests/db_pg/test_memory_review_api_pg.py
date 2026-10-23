@@ -1552,8 +1552,8 @@ def test_a_spent_check_budget_saves_the_edit_and_leaves_the_run_for_when_it_rese
         def __init__(self, config):
             pass
 
-        def has_room(self):
-            return False
+        def spent(self):
+            return True
 
     monkeypatch.setattr("src.corporate_memory.review.CheckBudget", _Spent)
     proposal = api["propose"]()

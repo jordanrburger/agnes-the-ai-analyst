@@ -1,0 +1,57 @@
+import { describe, expect, it } from 'vitest'
+import { ApiError } from '../../api/errors'
+import { agentLinkOutcome, openMainConversation } from './useAgentLink'
+import { homeFilesShortfall, seededDraft } from './useBootHandoffs'
+
+describe('boot hand-offs', () => {
+  it('warns when fewer files arrive than Home counted', () => {
+    expect(homeFilesShortfall(2, 2)).toBe('none')
+    expect(homeFilesShortfall(1, 2)).toBe('partial')
+    expect(homeFilesShortfall(0, 2)).toBe('missing')
+  })
+
+  it('puts a seeded question above a draft once and never twice', () => {
+    expect(seededDraft('Why?', 'my notes')).toBe('Why?\n\nmy notes')
+    expect(seededDraft('Why?', 'Why?\n\nmy notes')).toBeNull()
+  })
+
+  it('sends a named non-default agent to its page and an unknown one to the first session', () => {
+    const agents = [
+      { id: 'a1', slug: 'sales', is_default: false },
+      { id: 'a2', slug: 'main', is_default: true },
+    ]
+    expect(agentLinkOutcome('sales', agents)).toEqual({ kind: 'open', href: '/agents?open=sales' })
+    expect(agentLinkOutcome('sales', agents, false, 'Why?')).toEqual({
+      kind: 'open',
+      href: '/agents?open=sales&ask=Why%3F',
+    })
+    expect(agentLinkOutcome('main', agents)).toEqual({ kind: 'none' })
+    expect(agentLinkOutcome('ghost', agents)).toEqual({ kind: 'pick', id: null, key: 'ghost' })
+    expect(agentLinkOutcome('sales', agents, true)).toEqual({ kind: 'main' })
+  })
+})
+
+describe('opening the main conversation from a link', () => {
+  const failing = (status: number, code: string) =>
+    new ApiError(String(status), status, [], { detail: code })
+  const clientWith = (
+    get: () => Promise<{ session_id: string }>,
+    post: () => Promise<{ session_id: string }>,
+  ) => ({ mainConversation: get, ensureMainConversation: post })
+
+  it('creates the conversation when there is none yet', async () => {
+    const client = clientWith(
+      () => Promise.reject(failing(404, 'conversation_not_found')),
+      () => Promise.resolve({ session_id: 's2' }),
+    )
+    await expect(openMainConversation(client, 'sales')).resolves.toBe('s2')
+  })
+
+  it('falls back to a plain chat when conversations are disabled', async () => {
+    const client = clientWith(
+      () => Promise.reject(failing(409, 'agent_conversations_disabled')),
+      () => Promise.reject(new Error('unused')),
+    )
+    await expect(openMainConversation(client, 'sales')).resolves.toBeNull()
+  })
+})

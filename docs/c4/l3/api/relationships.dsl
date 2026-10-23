@@ -454,6 +454,10 @@ apiProductEvents -> appState "Product events outbox, delivery state and MCP clie
 apiProductEvents -> usageReceiver "Test send" "HTTPS"
 apiProductEvents -> apiConfig "The switch, the settings and the receiver's vault secrets" "in-process"
 
+apiOpsExport -> appState "Provisioning marker and run state; the Storage token in the vault; audit" "SQL"
+apiOpsExport -> apiConfig "Writes the ops_export overlay section; reads the switch and settings" "in-process"
+apiOpsExport -> wkRuntime "Queues the first run and manual runs as ops-export jobs" "job queue"
+
 apiIssues -> apiNotify "Mirrors reports and comments to the tracker" "in-process"
 apiIssues -> apiConfig "Support intake and push secrets" "in-process"
 apiIssues -> stateDisk "Attachments and screenshots" "File"

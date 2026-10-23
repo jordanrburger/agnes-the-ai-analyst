@@ -1747,6 +1747,12 @@ CATALOG: dict[str, AuditEvent] = {
     "agent.avatar.reset": AuditEvent(
         "agent.avatar.reset", "mutation", "An agent's owner cleared the hand-picked avatar so Agnes chooses it again."
     ),
+    "home.day.brief": AuditEvent(
+        "home.day.brief",
+        "mutation",
+        "A person asked for a brief on one of their meetings or issues (returned to them and kept for the day; "
+        "the model call itself is in the llm_calls ledger).",
+    ),
     "home.layout.save": AuditEvent("home.layout.save", "mutation", "A person saved how their Home is arranged."),
     "home.layout.reset": AuditEvent("home.layout.reset", "mutation", "A person reset their Home to the default arrangement."),
     "home.pin.add": AuditEvent("home.pin.add", "mutation", "A person pinned a live-data query to their Home."),
@@ -3896,6 +3902,46 @@ CATALOG: dict[str, AuditEvent] = {
         "product_events.client_record",
         "mutation",
         "The local MCP bridge reported one tool call it served, recorded as a product event.",
+    ),
+    "ops_export.run": AuditEvent(
+        "ops_export.run",
+        "system",
+        "An ops export run pushed the operating aggregates to the configured Storage destination (counts only).",
+    ),
+    "ops_export.run_requested": AuditEvent(
+        "ops_export.run_requested",
+        "mutation",
+        "An admin queued an ops export run ahead of its schedule, optionally widening the re-sent window.",
+    ),
+    "ops_export.setup": AuditEvent(
+        "ops_export.setup",
+        "mutation",
+        "An admin configured the ops export destination and Storage token by hand.",
+    ),
+    "ops_export.provisioned": AuditEvent(
+        "ops_export.provisioned",
+        "mutation",
+        "The operator's provisioning call configured the ops export destination and Storage token.",
+    ),
+    "ops_export.status.read": AuditEvent(
+        "ops_export.status.read",
+        "read",
+        "An admin read the ops export status (last run, failure streak, per-table outcome).",
+    ),
+    "ops_export.token.read": AuditEvent(
+        "ops_export.token.read",
+        "read",
+        "The ops export Storage token presence was read (never a value).",
+    ),
+    "ops_export.token.set": AuditEvent(
+        "ops_export.token.set",
+        "mutation",
+        "The ops export Storage token was set/rotated in the vault.",
+    ),
+    "ops_export.token.clear": AuditEvent(
+        "ops_export.token.clear",
+        "mutation",
+        "The ops export Storage token was cleared from the vault and the export switched off.",
     ),
     "agent.builder.proposal_decided": AuditEvent(
         "agent.builder.proposal_decided",

@@ -1,4 +1,5 @@
 import type { ClientFrame, ServerFrame } from '../../api/chatFrames'
+import type { ChatAbout } from '../../patterns/askHandoff'
 import { errorStatus, type TurnCancel, type TurnStatus } from './api'
 import {
   QUIESCE_COPY,
@@ -29,6 +30,7 @@ import {
 export interface SendContext {
   selection?: SelectionWire
   runId?: string
+  about?: ChatAbout
 }
 
 export const RECONNECT_MAX_ATTEMPTS = 3
@@ -506,6 +508,7 @@ export const createChatStream = (deps: StreamDeps) => {
         ...(artifacts.length > 0 ? { artifacts: artifacts.map(({ ref }) => ({ ref })) } : {}),
         ...(context.selection ? { selection: context.selection } : {}),
         ...(context.runId ? { reply_to_run_id: context.runId } : {}),
+        ...(context.about ? { about: context.about } : {}),
       }
       current.socket.send(encodeClientFrame(frame))
     } catch {

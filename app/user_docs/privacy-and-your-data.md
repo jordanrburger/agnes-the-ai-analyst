@@ -43,6 +43,7 @@ Your admin decides who gets access to what. To ask for more data, see
 | Actions that change things (grants, uploads, settings) | The audit log | Admins, or only people with Audit log access (see below) |
 | What you did, as metadata only (a chat answered, an artifact published, a tool called), never the content | Only when your operator turns usage reporting on; see [Usage reporting](/documentation/usage-reporting) | Admins, in the server settings |
 | How the instance as a whole runs, as totals per day plus a few lists of recent calls and sessions with opaque ids, never account ids, email addresses or message text | Only when maintainer access is turned on for this instance; see [What the people who run the instance can see](#what-the-people-who-run-the-instance-can-see) | Not shown to people; admins see the setting in [Instance settings](/admin/server-config) |
+| The same operating numbers, written once a day to a Storage bucket the operator chose, never account ids, email addresses or message text | Only when the ops export is turned on for this instance; see [Ops export](/documentation/ops-export) | Not shown to people; admins see the setting and its status in [Instance settings](/admin/server-config) |
 
 ### Claude Code sessions and `agnes push`
 
@@ -291,14 +292,25 @@ organization has agreed to it. When it is on:
 - The reading is done by a service account that an admin has added to the
   seeded **Maintainer** group (an admin can add a person too), through the same
   query API as any other table.
-  The instance does not send anything out. A service account can never be an
-  admin, and your chats and agents cannot read these tables.
+  Maintainer access itself sends nothing out: the operator reads. A service
+  account can never be an admin, and your chats and agents cannot read these
+  tables.
 - Turning it off applies at once: nothing can query the tables then, admins
   included. Turning it on applies after a restart. Admins can also revoke the
   account's tokens or its grant at any time.
 - Turning it on or off is a settings change, so it is recorded in the audit
   log like any other.
 
+Ask your admin whether it is on for your instance.
+
+**The ops export** is a separate, optional feature that writes the same
+operating numbers out instead of waiting for the operator to read them: once a
+day the instance sends them to one Keboola Storage bucket the operator chose,
+tagged with the instance's name. It is off unless the operator's provisioning
+or an administrator turns it on; an administrator can switch it off, or clear its
+token, at any time, and neither is ever undone by the operator's provisioning.
+It is independent of maintainer access: turning maintainer access off does not
+stop it. What it sends and how to stop it: [Ops export](/documentation/ops-export).
 Ask your admin whether it is on for your instance.
 
 ## Who is responsible for your data

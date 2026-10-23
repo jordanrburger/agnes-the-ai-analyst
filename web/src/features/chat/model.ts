@@ -1,5 +1,6 @@
 import type { JsonValue } from '../../api/chatFrames'
 import type { components } from '../../api/schema'
+import type { ChatAbout } from '../../patterns/askHandoff'
 
 export type HistoryMessage = components['schemas']['ChatMessage']
 export type ReissuedTicket = components['schemas']['ReissuedTicket']
@@ -108,6 +109,7 @@ export interface ChatMessage {
   clientMsgId?: string
   attachedArtifacts?: readonly string[]
   quote?: string
+  about?: ChatAbout
   turnId?: string
   status?: DeliveryStatus
   streaming?: boolean

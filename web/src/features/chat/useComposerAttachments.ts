@@ -183,14 +183,15 @@ export const useComposerAttachments = ({
   }, [coDrive])
 
   const addFiles = useCallback(
-    (files: readonly File[]) => {
-      if (refuseIfCoDrive()) return
+    (files: readonly File[]): number => {
+      if (refuseIfCoDrive()) return 0
       const now = new Date()
+      let added = 0
       for (const file of files) {
         const refusal = addRefusal(itemsRef.current.length, file)
         if (refusal) {
           toast.warning(refusal, { timeout: 6000 })
-          if (itemsRef.current.length >= MAX_ATTACHMENTS) return
+          if (itemsRef.current.length >= MAX_ATTACHMENTS) return added
           continue
         }
         const id = nextId()
@@ -212,9 +213,11 @@ export const useComposerAttachments = ({
           file,
         }
         commitItems([...itemsRef.current, item])
+        added += 1
         const settled = upload(item, file)
         patch(id, (current) => ({ ...current, settled }))
       }
+      return added
     },
     [refuseIfCoDrive, commitItems, nextId, patch, upload],
   )

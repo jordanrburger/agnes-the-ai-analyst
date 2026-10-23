@@ -509,7 +509,7 @@ def test_suspended_run_shows_progress_detail_and_cancelling(client, suspended_ru
 - Modify: the header of `formal/agent_job/AgentRunRestart.tla`, replacing design-section names with `file:function` for every action now in code
 - Modify: `.github/workflows/formal-models.yml`: add `app/restart_drain.py`, `app/serve.py`, `app/chat/drain_gate.py`, `services/apps_runner/sandbox_api.py` to `paths`
 
-- [ ] **Step 1: Update the header mapping.** Run `formal/run_tlc.sh formal/agent_job/AgentRunRestart.cfg formal/agent_job/AgentRunRestart__liveness.cfg` (TLC is not pytest; it is allowed locally). Expected: both `PASS`.
+- [ ] **Step 1: Update the header mapping.** Run `FORMAL_SLOW=1 formal/run_tlc.sh formal/agent_job/AgentRunRestart__base__slow.cfg formal/agent_job/AgentRunRestart__liveness__slow.cfg` (TLC is not pytest; it is allowed locally). Expected: both `PASS`.
 - [ ] **Step 2: Acceptance on dev.** This needs Petr's go and a release on dev with the switch on and `chat_provider=docker`. Record evidence with `verify-agnes-app` for each scenario:
   - `agnes-auto-upgrade` during a scheduled run that makes a wallet purchase: the run completes and the purchase happens once;
   - a forced deadline mid-purchase: replayed with its key;

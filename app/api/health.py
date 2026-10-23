@@ -212,6 +212,12 @@ def _check_artifacts_store() -> dict | None:
     return {"status": "ok" if probe["ok"] else "warning", **probe}
 
 
+def health_summary() -> dict:
+    schema_check = _cached_db_schema()
+    status = "ok" if schema_check["db_schema"] == "ok" else "unhealthy"
+    return {"status": status, "vault_key_configured": vault_key_configured(), **schema_check}
+
+
 @router.get("/api/health")
 async def health_check():
     """Minimal health check for load balancers / compose healthcheck. No auth required.
@@ -221,19 +227,10 @@ async def health_check():
     `_cached_db_schema` — so a probe never blocks the event loop on DB
     contention during an orchestrator rebuild.
     """
-    schema_check = await asyncio.to_thread(_cached_db_schema)
+    summary = await asyncio.to_thread(health_summary)
     upload_limit = await asyncio.to_thread(local_md_max_bytes)
     super_admin = await asyncio.to_thread(super_admin_status)
-    status = "ok"
-    if schema_check["db_schema"] != "ok":
-        status = "unhealthy"
-    return {
-        "status": status,
-        "vault_key_configured": vault_key_configured(),
-        "upload_limits": {"local_md_max_bytes": upload_limit},
-        "super_admin": super_admin,
-        **schema_check,
-    }
+    return {**summary, "upload_limits": {"local_md_max_bytes": upload_limit}, "super_admin": super_admin}
 
 
 @router.get("/api/health/detailed")
@@ -474,9 +471,7 @@ def _config_hash() -> str:
     return raw if re.fullmatch(r"[0-9a-f]{64}", raw) else "unknown"
 
 
-@router.get("/api/version")
-async def version_info():
-    """Lightweight version info — cacheable, no DB touch. Used by UI footer badge."""
+def version_payload() -> dict:
     return {
         "version": os.environ.get("AGNES_VERSION", "dev"),
         # Build channel baked at build time (stable/dev) — the same on every
@@ -490,3 +485,9 @@ async def version_info():
         "config_hash": _config_hash(),
         "deployed_at": _DEPLOYED_AT,
     }
+
+
+@router.get("/api/version")
+async def version_info():
+    """Lightweight version info — cacheable, no DB touch. Used by UI footer badge."""
+    return version_payload()
