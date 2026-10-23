@@ -371,7 +371,10 @@ export const ChatPage = ({
     )
   }, [lifecycle, queryClient, topicView])
   const showLanding =
-    embeddedAgent === null && !hasTurns && !session.topNotice && !session.state.turnInFlight
+    embeddedAgent === null &&
+    !session.state.items.some((item) => item.kind === 'message' && item.message.role === 'user') &&
+    !session.topNotice &&
+    !session.state.turnInFlight
 
   const submit = (text: string) => {
     flushDeletes(false)
