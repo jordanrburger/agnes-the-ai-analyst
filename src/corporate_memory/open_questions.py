@@ -129,7 +129,6 @@ class OpenQuestion:
     split: bool = False
     domain_id: str | None = None
     threads: list[str] = field(default_factory=list)
-    has_topic: bool = False
     suggested: list[tuple[str, str]] = field(default_factory=list)
 
     @property
@@ -387,8 +386,6 @@ def _all_groups(*, suggestions: bool = False) -> list[OpenQuestion]:
     groups.sort(
         key=lambda g: (-g.distinct_users, -(g.last_seen_at.timestamp() if g.last_seen_at else 0), g.question_id)
     )
-    for group in groups:
-        group.has_topic = any(key in dominant for key in group.member_keys)
     if suggestions:
         _attach_suggestions(groups)
     return groups
@@ -398,7 +395,7 @@ def _attach_suggestions(groups: list[OpenQuestion]) -> None:
     eligible = {
         g.question_id: g
         for g in groups
-        if g.status == QUESTION_OPEN and not g.has_topic and not any(v.split for v in g.wordings)
+        if g.status == QUESTION_OPEN and not any(v.split for v in g.wordings)
     }
     suggested = suggest_merges({qid: [v.subject for v in g.wordings] for qid, g in eligible.items()})
     for question_id, others in suggested.items():
