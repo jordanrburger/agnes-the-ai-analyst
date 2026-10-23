@@ -3378,6 +3378,7 @@ _KEY_EFFECT: dict[tuple[str, ...], str] = {
     ("chat", "sidecar_max_parts"): "live",
     ("chat", "sidecar_continuation_streak_cap"): "live",
     ("chat", "sidecar_progress_ttl_hours"): "live",
+    ("chat", "replay_stream_ttl_hours"): "live",
     ("auth", "sso", "group_sync_enabled"): "live",
 }
 
@@ -3867,6 +3868,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "How long an in-flight chunked-delivery cursor survives with no "
                 "further progress before it is treated as abandoned."
+            ),
+        },
+        "replay_stream_ttl_hours": {
+            "kind": "int",
+            "default": _chat_config_default("replay_stream_ttl_hours"),
+            "hint": (
+                "How long a chat's reconnect buffer is kept after its last message. "
+                "A client that reconnects later reloads the conversation instead."
             ),
         },
         "pdf_conversion": {

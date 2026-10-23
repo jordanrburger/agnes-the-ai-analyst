@@ -1,0 +1,2 @@
+### Fixed
+- **A chat's reconnect buffer no longer stays in Redis forever.** Each chat keeps the messages it sent in Redis, so a browser that drops its connection can catch up. That buffer had no expiry, so it grew with every chat ever held; on one instance it reached the Redis memory limit within weeks. It now expires `chat.replay_stream_ttl_hours` after the chat's last message (default 24, editable in `/admin/server-config`). A browser that reconnects later than that reloads the conversation, as it already did after a longer gap.

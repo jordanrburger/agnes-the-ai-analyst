@@ -160,7 +160,7 @@ class CoordinationBackend(ABC):
     # feature, not crash the coordination backend.
 
     @abstractmethod
-    def stream_append(self, key: str, entry: dict, *, maxlen: int) -> str:
+    def stream_append(self, key: str, entry: dict, *, maxlen: int, ttl_s: int) -> str:
         """Append ``entry`` to the bounded stream ``key``, trimming to at
         most the ``maxlen`` most-recently-appended entries.
 
