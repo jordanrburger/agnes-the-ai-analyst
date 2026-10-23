@@ -582,12 +582,6 @@ function renderJourneyPanel() {
     });
   }
 
-  // "Start over" — only rendered once every step is done ("Skip onboarding"
-  // has nothing left to skip in that state, and "↻" only relaunches the
-  // coach-mark tour, not the journey checklist itself, so there was no way back
-  // to the start). patchJourney's optimistic merge + synchronous re-render is
-  // the feedback: the checklist unchecks, the "Complete ✓" badge drops, and this
-  // button reverts to "Skip onboarding" — no separate toast needed.
   const restartBtn = el.querySelector("[data-journey-restart]");
   if (restartBtn) restartBtn.addEventListener("click", restartJourney);
 
