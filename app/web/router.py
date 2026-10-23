@@ -32,6 +32,7 @@ from app.auth.read_scope import get_read_scope
 from app.instance_config import (
     feature_enabled,
     get_agent_profiles_enabled,
+    get_agents_inbox_next_enabled,
     get_agnes_features_enabled,
     get_artifacts_apps_merged_enabled,
     get_company_decisions_enabled,
@@ -464,22 +465,9 @@ def _agent_attention_count(user: dict | None) -> int:
     """
     if not user or not get_agent_profiles_enabled():
         return 0
-    try:
-        from src.repositories import RequiresPostgresBackend, agent_runs_repo
+    from app.notifications import agent_attention_count
 
-        return int(agent_runs_repo().count_attention_for_owner(user["id"]))
-    except RequiresPostgresBackend:
-        # The frozen DuckDB backend cannot record runs. An ordinary state, not
-        # a fault — every instance on that backend hits it on every page.
-        logger.debug("rail: agent attention count needs the Postgres backend")
-        return 0
-    except Exception:
-        # Anything else — a dead pool, a half-applied migration, a timeout —
-        # produces a permanently-zero badge. The badge's whole premise is that
-        # a nightly failure finds you, so "the badge is broken" must not be the
-        # one failure nobody is told about.
-        logger.warning("rail: agent attention count failed", exc_info=True)
-        return 0
+    return agent_attention_count(user["id"])
 
 
 def _notifications_nav_enabled(user: dict | None) -> bool:
@@ -490,10 +478,14 @@ def _notifications_nav_enabled(user: dict | None) -> bool:
     return use_pg()
 
 
-def _notifications_bell(user: dict | None) -> dict:
-    from app.notifications import bell_counts, bell_label
+def _notifications_bell(user: dict | None, agents: int | None = None) -> dict:
+    from app.notifications import admin_signal_count, bell_counts, bell_label, with_agents
 
-    counts = bell_counts(user["id"]) if user and _notifications_nav_enabled(user) else {}
+    if not user or not _notifications_nav_enabled(user):
+        return {"label": bell_label({})}
+    counts = bell_counts(user["id"])
+    if agents is not None:
+        counts = with_agents(counts, agents, admin_signal_count(user, wait=False))
     return {**counts, "label": bell_label(counts)}
 
 
@@ -791,6 +783,7 @@ templates.env.globals["home_dashboard_enabled"] = get_home_dashboard_enabled
 templates.env.globals["look_mode"] = look_mode
 templates.env.globals["plugins_destination_enabled"] = get_plugins_destination_enabled
 templates.env.globals["artifacts_apps_merged_enabled"] = get_artifacts_apps_merged_enabled
+templates.env.globals["agents_inbox_next_enabled"] = get_agents_inbox_next_enabled
 
 
 @jinja2.pass_context
@@ -4440,8 +4433,8 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # past. `agent_activity_attention` is 0 whenever it cannot be answered
         # (agent profiles off, `agent_runs` unavailable, or the read failing) —
         # a badge that cannot be trusted to be right is worse than none.
-        "agent_attention_count": _agent_attention_count(user),
-        "notifications_bell": _notifications_bell(user),
+        "agent_attention_count": (_agents_waiting := _agent_attention_count(user)),
+        "notifications_bell": _notifications_bell(user, _agents_waiting if look_next(request) else None),
         # MCP connector surface visibility (#1024), same reason as
         # can_agent_profiles above — set independently here so it survives on
         # every _chrome_ctx page too.

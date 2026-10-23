@@ -1839,6 +1839,14 @@ FIELDS: dict[str, _Field] = {
         "help": "Skills, plugins and connections get their own page; the Library keeps data and knowledge.",
         "control": "toggle",
     },
+    "features.agents_inbox_next_enabled": {
+        "label": "Resolve in Inbox",
+        "area": "look",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "Approve, retry and fix from the Inbox with Undo, plus a Today digest of agent runs.",
+        "control": "toggle",
+    },
     "features.library_knowledge_map": {
         "label": "Knowledge map in Library",
         "area": "knowledge",

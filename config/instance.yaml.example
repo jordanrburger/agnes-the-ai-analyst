@@ -624,6 +624,8 @@ auth:
 #                                    # that list. Off (default): Apps keeps its page.
 #   plugins_destination_enabled: true    # A Plugins page for skills, plugins and
 #                                    # connections. Off (default): they stay in Library.
+#   agents_inbox_next_enabled: true  # Inbox resolve in place with Undo and keys, a
+#                                    # Today digest of agent runs. Off by default.
 #
 #   # Four surfaces the admin cleanup retired. All default false — the pages
 #   # and their APIs are intact, so setting one to true brings the surface

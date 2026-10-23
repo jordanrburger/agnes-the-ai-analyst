@@ -6604,6 +6604,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "reachable."
             ),
         },
+        "agents_inbox_next_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "agents_inbox_next_enabled", False),
+            "hint": (
+                "Inbox items resolved in place with Undo and keyboard keys, a Today digest of agent "
+                "runs, and one-click fixes on failed runs. OFF by default."
+            ),
+        },
         "agent_artifact_reach": {
             "kind": "bool",
             "default": _flag_default("features", "agent_artifact_reach", False),

@@ -400,6 +400,25 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="agents_inbox_next",
+        purpose="rollout",
+        introduced="2026-10-22",
+        issue=5324,
+        config_keys=("features", "agents_inbox_next_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Agents and Inbox workflow: Inbox items resolved in place with Undo and keyboard keys "
+            "(j, k, a, Enter, Esc), a Today digest of agent runs on Agents and Inbox "
+            "(GET /api/v1/agent-runs/recent), and one-click fixes on a failed run card. Off: Inbox "
+            "and Agents work as before and the recent-runs endpoint answers 404."
+        ),
+    ),
+    Switch(
         name="chat_data_overview",
         purpose="rollout",
         introduced="2026-10-02",

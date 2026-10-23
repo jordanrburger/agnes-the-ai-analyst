@@ -57,6 +57,7 @@ from app.chat.agent_conversations import conversations_enabled
 from app.instance_config import (
     feature_enabled_with_legacy,
     get_agent_profiles_enabled,
+    get_agents_inbox_next_enabled,
     get_agnes_features_enabled,
     get_artifacts_apps_merged_enabled,
     get_contribute_skill_enabled,
@@ -1450,6 +1451,7 @@ def build_bootstrap(
     }
     switches = {
         "plugins_destination": get_plugins_destination_enabled(),
+        "agents_inbox_next": get_agents_inbox_next_enabled(),
     }
     if any(switches.values()):
         bootstrap["switches"] = switches
