@@ -1103,8 +1103,10 @@
                 <button type="button" class="rail-help-item has-ico" role="menuitem"
                         id="rail-restart-onboarding">{{ _mi('checklist') }}<span>Start over onboarding</span></button>
                 {% endif %}
+                {% if look_next() %}
                 <div class="rail-help-sep rail-help-foot-sep" role="separator"></div>
                 {% with footer_class = 'rail-help-foot', footer_skip_modal = true, footer_build = (session.user.is_admin and 'member' not in dev_preview_on), footer_build_plain = true %}{% include '_footer.html' %}{% endwith %}
+                {% endif %}
             </div>
             </div>
         </div>

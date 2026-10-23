@@ -1107,11 +1107,6 @@ button.msg-source-chip:focus-visible {
   border-color: var(--ds-accent-warn-ink);
   color: var(--ds-accent-warn-ink);
 }
-.msg-source-chip.is-unverified {
-  border-style: dashed;
-  border-color: var(--ds-accent-warn-ink);
-  color: var(--ds-accent-warn-ink);
-}
 /* "+3 more" / "Show fewer" — the same link-shaped control the tool results
    use, sized to sit on this row. */
 .msg-source-more {
@@ -1169,23 +1164,6 @@ a.msg-source-chip.is-link:focus-visible {
      carry the emphasis. */
   letter-spacing: 0.03em;
   color: var(--ds-accent-warn-ink);
-}
-.msg-sources.is-assumptions {
-  display: block;
-  margin-top: 6px;
-  padding-top: 0;
-  border-top: 0;
-}
-.msg-assumptions-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 2px 0;
-  border: 0;
-  background: none;
-  cursor: pointer;
-  font: inherit;
-  color: inherit;
 }
 .msg-source-flag svg {
   width: 12px;
@@ -3228,12 +3206,36 @@ summary.cloud-chat-tool-head::-webkit-details-marker { display: none; }
   display: none;
 }
 
+/* --- Paused-session chip -----------------------------------------------
+ * Shown when the server reports sandbox_paused_at is set (session is
+ * memory-snapshotted, will resume on next connect). Uses the warning-
+ * accent tokens so it reads as a quiet "attention" state without alarming
+ * the user. Tokens only (var(--ds-*)); no raw hex. */
 .cloud-chat-paused-badge {
   flex: 0 0 auto;
   margin-left: var(--space-2);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--ds-accent-warn-line, var(--ds-border));
+  border-radius: var(--radius-pill, 999px);
+  background: var(--ds-accent-warn-bg, var(--ds-surface-dim));
+  color: var(--ds-accent-warn-ink, var(--ds-text-secondary));
   font-size: var(--text-xs);
+  line-height: 1.6;
+  letter-spacing: 0.02em;
+  text-transform: var(--tt-label, uppercase);
   pointer-events: none;
   user-select: none;
+}
+
+:root[data-look="next"] .cloud-chat-paused-badge {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: inherit;
+  line-height: inherit;
+  letter-spacing: normal;
+  text-transform: none;
 }
 
 .cloud-chat-shell.is-mini .cloud-chat-paused-badge {

@@ -3,7 +3,6 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo } from 'react'
 import { sectionTabsFor } from '../../../bootstrap'
 import {
-  AppLink,
   IndexPage,
   IndexSection,
   KindTile,
@@ -105,14 +104,7 @@ function AccessResourcesRoute() {
     <IndexPage<ResourceRow>
       header={{
         title: 'Access',
-        subtitle: (
-          <>
-            The groups every grant is written against, what each one can use, and what any one
-            person ends up with. Accounts and credentials live in{' '}
-            <AppLink href="/admin/users">People</AppLink>; the packages themselves in{' '}
-            <AppLink href="/admin/data-packages">Data</AppLink>.
-          </>
-        ),
+        subtitle: 'Who can use each thing on this instance, and how they get it.',
       }}
       tabs={<SectionTabs items={sectionTabsFor(bootstrap, '/admin/access/resources')} />}
       notice={
@@ -197,7 +189,7 @@ function AccessResourcesRoute() {
                 columns: RESOURCE_COLUMNS,
                 rowKey: (row) => row.key,
                 groups: kindGroups,
-                tableExtraClassName: 'data-table--stack library-table',
+                tableExtraClassName: 'data-table--stack',
                 selectedKey: selected?.key,
                 onRowActivate: open,
                 messages: { loading: 'Loading access…', empty: '', failed },
