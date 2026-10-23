@@ -1322,6 +1322,7 @@
 <script src="{{ static_url('js/components/chat_row_menu.js') }}" defer></script>
 <script src="{{ static_url('js/components/agent_mark.js') }}" defer></script>
 {{ spa_island_tags('src/islands/agent-avatar/main.ts') }}
+{% if can_chat %}{{ spa_island_tags('src/islands/ask-anywhere/main.ts') }}{% endif %}
 <script src="{{ static_url('js/rail_history.js') }}" defer></script>
 {# No topbar-specific history module. In the bar the conversation history is
    not on screen at all: "Chats" sits inside the "…" menu and simply

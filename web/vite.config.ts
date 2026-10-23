@@ -43,6 +43,8 @@ export default defineConfig({
         'decision-panel': 'src/islands/decision-panel/main.tsx',
         'transcript-items': 'src/islands/transcript-items/main.tsx',
         'agent-avatar': 'src/islands/agent-avatar/main.ts',
+        'thinking-orb': 'src/islands/thinking-orb/main.tsx',
+        'ask-anywhere': 'src/islands/ask-anywhere/main.ts',
         'run-cards': 'src/islands/run-cards/main.tsx',
         'agent-panel': 'src/islands/agent-panel/main.tsx',
       },

@@ -423,3 +423,9 @@ export {
   parseTimestamp,
   type TimestampInput,
 } from './timeFormat'
+export {
+  Composer,
+  type ComposerHandle,
+  type ComposerMenuItem,
+  type ComposerProps,
+} from './Composer'
