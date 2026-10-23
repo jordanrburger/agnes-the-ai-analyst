@@ -3,8 +3,10 @@
   off by default).** Access requests have Approve and Decline on the row (or `a` / `d`),
   agent questions open a small answer box, a failed task has Retry, and an agent that
   needs you gets its one-click fix (Retry, Allow tool, Sign in again) plus Done, each with
-  Undo for five seconds. `j` and `k` move between rows and Enter acts only on a focused
-  row.
+  Undo for five seconds that keeps running if you leave the Inbox. A fix clears only the
+  run it fixed, never another question or failure on the same schedule. The Inbox lists
+  agents and admin checks that need you, and the sidebar's Inbox count includes them in
+  the new look. `j` and `k` move between rows and Enter acts only on a focused row.
 - **A Today digest of your agents** on the Agents list and above the Inbox's agents, with
   the same one-click fixes, served by `GET /api/v1/agent-runs/recent` (404 while the
   switch is off). A conversation's run card offers Allow tool and Sign in again.
@@ -16,8 +18,7 @@
   there. An empty Agents list offers Ask Agnes to set one up. A conversation opens on its
   latest run.
 - **Inbox rows share one layout**, show store item names with acronyms intact, and move
-  their actions under the title when the list is narrow. In the new look the sidebar's
-  Inbox count includes agents waiting on you and, for admins, admin checks.
+  their actions under the title when the list is narrow.
 
 ### Internal
 - The status-glyph guard also catches icon names without the `Icon` suffix, now that the

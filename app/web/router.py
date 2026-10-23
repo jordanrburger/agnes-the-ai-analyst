@@ -4434,7 +4434,9 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # (agent profiles off, `agent_runs` unavailable, or the read failing) —
         # a badge that cannot be trusted to be right is worse than none.
         "agent_attention_count": (_agents_waiting := _agent_attention_count(user)),
-        "notifications_bell": _notifications_bell(user, _agents_waiting if look_next(request) else None),
+        "notifications_bell": _notifications_bell(
+            user, _agents_waiting if look_next(request) and get_agents_inbox_next_enabled() else None
+        ),
         # MCP connector surface visibility (#1024), same reason as
         # can_agent_profiles above — set independently here so it survives on
         # every _chrome_ctx page too.
