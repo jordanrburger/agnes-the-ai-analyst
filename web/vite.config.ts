@@ -45,7 +45,6 @@ export default defineConfig({
         'agent-avatar': 'src/islands/agent-avatar/main.ts',
         'run-cards': 'src/islands/run-cards/main.tsx',
         'agent-panel': 'src/islands/agent-panel/main.tsx',
-        'artifact-reading': 'src/islands/artifact-reading/main.tsx',
       },
     },
   },

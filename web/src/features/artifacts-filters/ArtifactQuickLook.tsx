@@ -2,7 +2,7 @@ import { Button } from '@keboola/design'
 import type { ApiClient } from '../../api/client'
 import { AppLink, ArtifactFrame, QuickLook } from '../../patterns'
 import { formatTimestamp } from '../../patterns/timeFormat'
-import { embedSrc } from '../artifact-reading/ArtifactReading'
+import { embedSrc } from '../artifact-viewer/embed'
 import { ownerName } from './columns'
 import type { ArtifactRowData } from './types'
 

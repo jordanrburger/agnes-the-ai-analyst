@@ -37,10 +37,8 @@
     return fallback + " (HTTP " + res.status + ")";
   }
 
-  let sheetBatch = null;
   function showErr(el, msg) {
     if (!el) return;
-    if (sheetBatch) sheetBatch.failed = true;
     el.textContent = msg;
     el.hidden = false;
   }
@@ -59,7 +57,6 @@
   function closeModal(el) { if (el) el.classList.remove("is-open"); }
 
   function toast(kind, msg) {
-    if (sheetBatch && kind === "success") return;
     if (window.appToast) window.appToast({ kind: kind, msg: msg });
   }
 
@@ -381,16 +378,7 @@
       window.addEventListener("resize", placeOpen);
     }
 
-    async function reload() {
-      if (sheetBatch) { sheetBatch.reload = true; return; }
-      window.location.reload();
-    }
-    const sheetSaves = new Map();
-    function onSave(btn, run) {
-      if (!btn) return;
-      sheetSaves.set(btn, run);
-      btn.addEventListener("click", run);
-    }
+    async function reload() { window.location.reload(); }
 
     async function withConfirmedAction(opts, run) {
       const ok = await window.confirmModal(opts);
@@ -670,47 +658,6 @@
       };
     })();
 
-    (function shareDialog() {
-      const buttons = document.querySelectorAll("[data-pd-share]");
-      if (!buttons.length) return;
-      let opener = null;
-      function openShare(btn) {
-        const mount = document.querySelector('[data-agnes-island="share-dialog"]');
-        if (!mount || mount.dataset.ready !== "1") {
-          toast("error", "Sharing is still loading. Try again in a moment.");
-          return;
-        }
-        opener = btn;
-        document.dispatchEvent(new CustomEvent("agnes:share-dialog-open", {
-          detail: {
-            resourceType: "artifact",
-            resourceId: pubId,
-            title: page.dataset.pubTitle || "",
-            isAdmin: page.dataset.isAdmin === "true",
-            linkUrl: page.dataset.shareLink || "",
-            publicLinks: page.dataset.publicLinks === "true",
-            instanceName: page.dataset.instanceName || "",
-          },
-        }));
-      }
-      buttons.forEach(function (btn) {
-        btn.addEventListener("click", function () { openShare(btn); });
-      });
-      document.addEventListener("agnes:share-dialog-saved", function (e) {
-        if ((e.detail || {}).resourceId === pubId) window.location.reload();
-      });
-      document.addEventListener("agnes:share-dialog-closed", function () {
-        const back = opener;
-        opener = null;
-        if (back && back.isConnected) window.setTimeout(function () { back.focus(); }, 60);
-      });
-    })();
-
-    document.addEventListener("agnes:artifact-compare", function (e) {
-      const pair = e.detail || {};
-      if (compare && pair.from && pair.to) compare.open(pair.from, pair.to);
-    });
-
     // Versions table: compare / pin / delete.
     page.querySelectorAll("[data-pub-action]").forEach(function (btn) {
       const action = btn.dataset.pubAction;
@@ -893,7 +840,7 @@
     const remindAgentInput = $("pd-remind-agent");
     const remindAgentInitial = remindAgentInput ? remindAgentInput.value.trim() : "";
     const saveSettingsBtn = $("pd-save-settings");
-    onSave(saveSettingsBtn, async function () {
+    if (saveSettingsBtn) saveSettingsBtn.addEventListener("click", async function () {
       setBusy(saveSettingsBtn, true, "Saving…");
       try {
         const status = $("pd-status").value;
@@ -972,7 +919,7 @@
       });
     }
     const saveReadersBtn = $("pd-save-readers");
-    onSave(saveReadersBtn, async function () {
+    if (saveReadersBtn) saveReadersBtn.addEventListener("click", async function () {
       setBusy(saveReadersBtn, true, "Saving…");
       try {
         const body = {};
@@ -1014,7 +961,7 @@
     const readChatQuestions = () => (chatQuestionsBox ? chatQuestionsBox.value : "")
       .split(/\r?\n/).map((q) => q.trim()).filter(Boolean);
     const chatQuestionsInitial = readChatQuestions().join("\n");
-    onSave(saveChatBtn, async function () {
+    if (saveChatBtn) saveChatBtn.addEventListener("click", async function () {
       setBusy(saveChatBtn, true, "Saving…");
       try {
         const body = {};
@@ -1476,7 +1423,7 @@
         return checked ? checked.value : initial.reach;
       }
 
-      onSave(saveBtn, async function () {
+      if (saveBtn) saveBtn.addEventListener("click", async function () {
         clearErr(errEl);
         const saved = [];
         const reach = currentReach();
@@ -1852,7 +1799,7 @@
         }
       }
 
-      onSave(saveBtn, async function () {
+      if (saveBtn) saveBtn.addEventListener("click", async function () {
         clearErr(errEl);
         const mode = currentMode();
         const payload = {
@@ -2335,183 +2282,6 @@
       });
 
       load();
-    })();
-
-    (function settingsSheet() {
-      const sheet = $("pd-sheet");
-      if (!sheet) return;
-      const panel = sheet.querySelector(".ds-drawer__panel");
-      const body = $("pd-sheet-body");
-      const saveBtn = $("pd-sheet-save");
-      const stateEl = $("pd-sheet-state");
-      const resting = stateEl ? stateEl.textContent : "";
-      const SAVED_KEY = "agnes.artifact.sheet-saved";
-      const dirty = new Set();
-      let opener = null;
-      let saving = false;
-
-      function setState(text, tone) {
-        if (!stateEl) return;
-        stateEl.textContent = text;
-        stateEl.classList.toggle("is-dirty", tone === "dirty");
-        stateEl.classList.toggle("is-error", tone === "error");
-      }
-      function handlerFor(section) {
-        for (const [btn, run] of sheetSaves) {
-          if (section.contains(btn)) return run;
-        }
-        return null;
-      }
-      function markDirty(target) {
-        const section = target.closest(".detail-section");
-        if (!section || !handlerFor(section)) return;
-        dirty.add(section);
-        if (saveBtn) saveBtn.disabled = saving;
-        setState("Unsaved changes", "dirty");
-      }
-      body.addEventListener("change", function (e) {
-        if (e.target.type === "search" || e.target.hasAttribute("list")) return;
-        markDirty(e.target);
-      });
-      body.addEventListener("input", function (e) {
-        if (e.target.type === "search" || e.target.hasAttribute("list")) return;
-        markDirty(e.target);
-      });
-      body.addEventListener("click", function (e) {
-        const btn = e.target.closest("#pd-menu-items-show-all");
-        if (btn) markDirty(btn);
-      });
-
-      function focusables() {
-        return Array.prototype.filter.call(
-          panel.querySelectorAll("a[href], button, input, select, textarea, [tabindex]:not([tabindex='-1'])"),
-          function (node) { return !node.disabled && node.offsetParent !== null; }
-        );
-      }
-      function open(target) {
-        if (sheet.hidden) {
-          opener = document.activeElement;
-          sheet.hidden = false;
-          sheet.classList.add("is-open");
-          document.documentElement.style.overflow = "hidden";
-        }
-        if (target && target !== sheet) {
-          if (window.AgnesDetailSections) window.AgnesDetailSections.expand(target);
-          window.setTimeout(function () {
-            target.scrollIntoView({ block: "start" });
-            const field = target.matches("input, select, textarea, button") ? target
-              : target.querySelector("input:not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled])");
-            const x = sheet.querySelector(".ds-drawer__x");
-            (field || x).focus({ preventScroll: true });
-          }, 120);
-        } else {
-          const x = sheet.querySelector(".ds-drawer__x");
-          if (x) x.focus();
-        }
-      }
-      function shut() {
-        sheet.classList.remove("is-open");
-        sheet.hidden = true;
-        document.documentElement.style.overflow = "";
-        if (opener && opener.isConnected) opener.focus();
-        opener = null;
-      }
-      async function close() {
-        if (saving) return;
-        if (!dirty.size) return shut();
-        const discard = await window.confirmModal({
-          title: "Discard your changes?",
-          message: "Nothing is saved yet. If you close now, the changes you made here are lost.",
-          confirmText: "Discard",
-          danger: true,
-        });
-        if (discard) window.location.reload();
-      }
-      sheet.querySelectorAll("[data-pd-sheet-close]").forEach(function (node) {
-        node.addEventListener("click", close);
-      });
-      sheet.addEventListener("keydown", function (e) {
-        if (e.key === "Escape") { e.preventDefault(); close(); return; }
-        if (e.key !== "Tab") return;
-        const nodes = focusables();
-        if (!nodes.length) return;
-        const first = nodes[0];
-        const last = nodes[nodes.length - 1];
-        if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
-        else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
-      });
-      document.querySelectorAll("[data-pd-sheet-open]").forEach(function (btn) {
-        btn.addEventListener("click", function () { open(null); });
-      });
-      function sheetTarget(hash) {
-        const id = hash ? decodeURIComponent(hash.replace(/^#/, "")) : "";
-        const target = id ? document.getElementById(id) : null;
-        return target && sheet.contains(target) ? target : null;
-      }
-      document.addEventListener("click", function (e) {
-        const link = e.target.closest('a[href^="#"]');
-        if (!link) return;
-        const target = sheetTarget(link.getAttribute("href"));
-        if (!target) return;
-        e.preventDefault();
-        open(target);
-      });
-      const landing = sheetTarget(window.location.hash);
-      if (landing) open(landing);
-
-      async function saveAll() {
-        if (saving || !dirty.size) return;
-        saving = true;
-        setBusy(saveBtn, true, "Saving…");
-        setState("Saving…");
-        const realAlert = window.alertModal;
-        sheetBatch = { failed: false, reload: false };
-        window.alertModal = function (msg) {
-          if (sheetBatch) sheetBatch.failed = true;
-          return realAlert ? realAlert(msg) : Promise.resolve();
-        };
-        const failed = [];
-        let saved = 0;
-        for (const section of Array.from(dirty)) {
-          const run = handlerFor(section);
-          if (!run) { dirty.delete(section); continue; }
-          sheetBatch.failed = false;
-          sheetBatch.message = sheetBatch.message || "";
-          try { await run(); } catch (e) {
-            sheetBatch.failed = true;
-            sheetBatch.message = e && e.message ? e.message : String(e);
-          }
-          if (sheetBatch.failed) failed.push(section);
-          else { dirty.delete(section); saved += 1; }
-        }
-        window.alertModal = realAlert;
-        const message = sheetBatch.message || "";
-        sheetBatch = null;
-        saving = false;
-        setBusy(saveBtn, false, "Save");
-        if (failed.length) {
-          saveBtn.disabled = false;
-          const why = message ? " " + message : "";
-          setState((saved ? "Some changes were saved. Fix the one marked below and save again." : "Nothing was saved. Fix the one marked below and save again.") + why, "error");
-          failed[0].scrollIntoView({ block: "start" });
-          return;
-        }
-        try { window.sessionStorage.setItem(SAVED_KEY, pubId); } catch (_) {}
-        window.location.reload();
-      }
-      if (saveBtn) saveBtn.addEventListener("click", saveAll);
-
-      let reopened = false;
-      try {
-        reopened = window.sessionStorage.getItem(SAVED_KEY) === pubId;
-        if (reopened) window.sessionStorage.removeItem(SAVED_KEY);
-      } catch (_) {}
-      if (reopened) {
-        open(null);
-        setState("Saved.");
-      } else {
-        setState(resting);
-      }
     })();
   })();
 })();

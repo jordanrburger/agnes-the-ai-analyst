@@ -1198,7 +1198,6 @@ ISLAND_ENTRIES: Final = frozenset(
         "src/islands/transcript-items/main.tsx",
         "src/islands/run-cards/main.tsx",
         "src/islands/agent-panel/main.tsx",
-        "src/islands/artifact-reading/main.tsx",
     }
 )
 

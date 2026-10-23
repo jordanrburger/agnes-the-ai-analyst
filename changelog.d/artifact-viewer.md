@@ -1,13 +1,15 @@
 ### Added
-- **A full-page artifact viewer, behind the `artifact_viewer` switch (off by default, #5318).** With it on,
-  opening an artifact lands on a viewer: a slim bar with Back, the title, status, Live data, a version
+- **A full-page artifact viewer, behind the `artifact_viewer` switch (off by default, #5318).** With it
+  on, opening an artifact lands on a viewer: a slim bar with Back, the title, status, Live data, a version
   picker that shows an older version in place, Ask Agnes, Present (full screen, Esc to leave), Share and ⋯
   (open, copy links, Watch, Settings, rename, link and password, trash, restore, purge), the artifact on
-  the whole canvas, and one notice area for what changed since your last visit, an older version, access
-  requests and the trash. Clicking an artifact (not an app) on Artifacts opens it in Agnes instead of a
-  new tab. Share opens one dialog for groups and their roles, people with their own access, who can open
-  the link, the link to copy and who opened it recently; apps show their link in it too. Artifacts adds
-  Quick look (Space or the expand button; ← and → step through the list), and watching asks one
-  question, "Tell me when this changes?", with the channel, agent, URL and timing under More options. A
-  preview whose version content can't be read shows the cover and an Open button. With the switch off,
-  the artifact page and the Artifacts list behave as before.
+  the whole canvas, one notice area for what changed since your last visit, an older version, access
+  requests and the trash, a side panel with Comments, Versions (with Compare), Decisions and Details, and
+  a settings sheet that saves lifecycle, readers, Ask Agnes, comment rules and data with one Save.
+  Clicking an artifact (not an app) on Artifacts opens it in Agnes instead of a new tab. Share opens one
+  dialog for groups and their roles, people with their own access, who can open the link, the link to copy
+  and who opened it recently; apps show their link in it too. Artifacts adds Quick look (Space or the
+  expand button; ← and → step through the list), and watching asks one question, "Tell me when this
+  changes?", with the channel, agent, URL and timing under More options. A preview whose version content
+  can't be read shows the cover and an Open button. With the switch off, the artifact page and the
+  Artifacts list behave as before.

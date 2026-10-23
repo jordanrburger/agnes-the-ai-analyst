@@ -22,11 +22,7 @@
         <span class="pd-reach__sub">{{ reach.who.detail }}</span>
         {% if _rs_owner and _rs_live %}
         {# Groups, levels and the link are all edited in People & access. #}
-        {% if artifact_viewer %}
-        <span class="pd-reach__actions"><button type="button" class="pd-reach__link" data-pd-share>Change sharing</button></span>
-        {% else %}
         <span class="pd-reach__actions"><a class="pd-reach__link" href="#pd-access" data-access-jump>Change sharing</a></span>
-        {% endif %}
         {% endif %}
       </dd>
     </div>

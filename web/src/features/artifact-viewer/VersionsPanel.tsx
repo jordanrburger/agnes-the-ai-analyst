@@ -14,7 +14,7 @@ import {
   StateView,
 } from '../../patterns'
 import { toast } from '../../patterns/toast'
-import { embedSrc } from '../artifact-reading/ArtifactReading'
+import { embedSrc } from './embed'
 import { VIEWER_KEYS, type VersionRow } from './api'
 import { versionWhen } from './bar'
 
