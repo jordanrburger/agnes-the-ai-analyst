@@ -108,7 +108,10 @@ def feature_off(guard: str | None, user: dict[str, Any] | None = None, path: str
 
 
 def setting_href(feature: OffFeature) -> str | None:
-    key = ".".join(get_switch(feature.switch).config_keys)
+    try:
+        key = ".".join(get_switch(feature.switch).config_keys)
+    except KeyError:
+        return None
     return setting_path(key) if key in FIELDS else None
 
 
