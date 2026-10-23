@@ -411,6 +411,18 @@ key is retired. See [`source-permissions.md`](source-permissions.md#where-the-mo
 > folder is always promoted to its own permission zone rather than merely
 > excluded.
 
+### `ops_export`
+
+A permanent configuration switch (`purpose="config"`), not a rollout switch, for
+the same reason as `maintainer_ops` and `product_events`: it decides whether
+operating numbers leave the instance, which the organization that owns the
+instance turns on only when it has agreed, so its default must never be
+flipped to on and the "Done" step of the lifecycle above does not apply to it.
+The operator's provisioning call may set it once, only on an instance that
+never stated a value; an admin's `false`, or a cleared Storage token, is never
+overwritten. Its row is in the table above; what is sent and how it fails:
+[`observability.md`](observability.md#ops-export).
+
 ### `maintainer_ops`
 
 A permanent configuration switch (`purpose="config"`), not a rollout switch: it
