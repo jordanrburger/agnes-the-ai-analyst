@@ -1,0 +1,75 @@
+import { Editor, type AnyExtension } from '@tiptap/core'
+import { closeHistory } from '@tiptap/pm/history'
+import { Node as PmNode, Slice } from '@tiptap/pm/model'
+import { serializeBody, verifyRoundTrip } from './document'
+import { findRefusal } from './guard'
+
+export interface RangeChange {
+  from: number
+  to: number
+  markdown: string
+  expectedSliceKey?: string
+}
+
+export type ApplyResult = 'applied' | 'refused'
+
+export function sliceKey(editor: Editor, from: number, to: number): string {
+  return JSON.stringify(editor.state.doc.slice(from, to, true).toJSON())
+}
+
+function candidateHolds(candidate: PmNode, extensions: () => AnyExtension[]): boolean {
+  const scratch = new Editor({ extensions: extensions(), content: candidate.toJSON() })
+  try {
+    const body = serializeBody(scratch)
+    return findRefusal(body) === null && verifyRoundTrip(scratch, body, extensions) === null
+  } finally {
+    scratch.destroy()
+  }
+}
+
+export function applyRange(
+  editor: Editor,
+  change: RangeChange,
+  extensions: () => AnyExtension[],
+): ApplyResult {
+  if (editor.isDestroyed || !editor.isEditable) return 'refused'
+  const { doc, schema } = editor.state
+  const { from, to } = change
+  if (!Number.isInteger(from) || !Number.isInteger(to)) return 'refused'
+  if (from < 0 || to < from || to > doc.content.size) return 'refused'
+  if (
+    change.expectedSliceKey !== undefined &&
+    sliceKey(editor, from, to) !== change.expectedSliceKey
+  ) {
+    return 'refused'
+  }
+  const markdown = change.markdown.replace(/\r\n/g, '\n')
+  if (!markdown.trim() || findRefusal(markdown) !== null) return 'refused'
+  const manager = editor.markdown
+  if (!manager) return 'refused'
+  try {
+    const parsed = PmNode.fromJSON(schema, manager.parse(markdown))
+    const first = parsed.firstChild
+    if (!first) return 'refused'
+    const tr = editor.state.tr
+    const $from = doc.resolve(from)
+    const $to = doc.resolve(to)
+    const inline =
+      parsed.childCount === 1 &&
+      first.isTextblock &&
+      $from.sameParent($to) &&
+      $from.parent.inlineContent &&
+      (first.type === $from.parent.type || first.type.name === 'paragraph')
+    if (inline) tr.replaceWith(from, to, first.content)
+    else tr.replaceRange(from, to, new Slice(parsed.content, 0, 0))
+    if (!tr.docChanged) return 'refused'
+    tr.doc.check()
+    if (!candidateHolds(tr.doc, extensions)) return 'refused'
+    tr.setMeta('addToHistory', true)
+    editor.view.dispatch(closeHistory(tr))
+    editor.view.dispatch(closeHistory(editor.view.state.tr))
+    return 'applied'
+  } catch {
+    return 'refused'
+  }
+}

@@ -5,10 +5,12 @@ import { TaskList } from '@tiptap/extension-task-list'
 import { Paragraph } from '@tiptap/extension-paragraph'
 import { Markdown } from '@tiptap/markdown'
 import { StarterKit } from '@tiptap/starter-kit'
+import { assistantExtensions } from './assistantSlot'
 import { EditorStyle } from './editorStyle'
 import { QuoteHighlight } from './highlight'
 import type { EditorMode } from './frontMatter'
 import { OpaqueBlock } from './opaqueBlock'
+import { pageExtensions } from './pageSlot'
 import { IMAGE_DATA_URL, ResizableImage } from './resizableImage'
 
 export { IMAGE_DATA_URL }
@@ -69,5 +71,7 @@ export function editorExtensions({ getMode }: ExtensionOptions = {}): AnyExtensi
     OpaqueBlock,
     QuoteHighlight,
     EditorStyle.configure({ getMode: getMode ?? (() => 'document') }),
+    ...assistantExtensions(),
+    ...pageExtensions(),
   ]
 }

@@ -8,6 +8,7 @@ import {
   SendIcon,
   Trash2Icon,
 } from '@keboola/design/icons'
+import type { ReactNode } from 'react'
 import { IconButton } from '../../patterns'
 import type { SaveStatus } from './autosave'
 import type { EditorMode } from './frontMatter'
@@ -34,9 +35,8 @@ export function TopBar({
   mode,
   onMode,
   busy,
-  canComment,
-  commentsOpen,
-  onComments,
+  panel,
+  actions,
   onBack,
   onPreview,
   onPublish,
@@ -50,9 +50,8 @@ export function TopBar({
   mode: EditorMode
   onMode: (mode: EditorMode) => void
   busy: boolean
-  canComment: boolean
-  commentsOpen: boolean
-  onComments: () => void
+  panel: { label: string; open: boolean; onToggle: () => void } | null
+  actions?: ReactNode
   onBack: () => void
   onPreview: () => void
   onPublish: () => void
@@ -112,13 +111,14 @@ export function TopBar({
         <ToggleGroup.Item value="document">Document</ToggleGroup.Item>
         <ToggleGroup.Item value="slides">Slides</ToggleGroup.Item>
       </ToggleGroup>
-      {canComment && (
+      {actions}
+      {panel && (
         <IconButton
-          label={commentsOpen ? 'Hide comments' : 'Show comments'}
-          variant={commentsOpen ? 'secondary' : 'invisible'}
+          label={`${panel.open ? 'Hide' : 'Show'} ${panel.label}`}
+          variant={panel.open ? 'secondary' : 'invisible'}
           size="icon-sm"
-          aria-pressed={commentsOpen}
-          onClick={onComments}
+          aria-pressed={panel.open}
+          onClick={panel.onToggle}
         >
           <MessageSquareIcon aria-hidden size={16} />
         </IconButton>
