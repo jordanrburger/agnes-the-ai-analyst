@@ -5,6 +5,8 @@ export const REFUSAL_HTML =
 export const REFUSAL_ENTITY =
   'This document writes special characters as codes (such as &copy;), which the editor cannot keep safely.'
 export const REFUSAL_FOOTNOTE = 'This document has footnotes, which the editor cannot keep safely.'
+export const REFUSAL_SIZE = 'This document is too long for the editor to open safely.'
+export const MAX_SCAN_BYTES = 1024 * 1024
 export const REFUSAL_ROUND_TRIP =
   'The editor cannot open this document without changing how it reads.'
 
@@ -16,36 +18,40 @@ const FOOTNOTE_DEFINITION = /^[ \t]{0,3}\[\^[^\]\s]+\]:/m
 const BLANK = /^[ \t]*$/
 
 function codeSpans(text: string): [number, number][] {
-  const spans: [number, number][] = []
+  const runs: [number, number][] = []
   let i = 0
   while (i < text.length) {
     if (text[i] !== '`') {
       i += 1
       continue
     }
-    let run = 1
-    while (text[i + run] === '`') run += 1
-    let j = i + run
-    let end = -1
-    while (j < text.length) {
-      if (text[j] !== '`') {
-        j += 1
-        continue
-      }
-      let close = 1
-      while (text[j + close] === '`') close += 1
-      if (close === run) {
-        end = j + close
-        break
-      }
-      j += close
+    let j = i
+    while (text[j] === '`') j += 1
+    runs.push([i, j - i])
+    i = j
+  }
+  const byLength = new Map<number, number[]>()
+  runs.forEach(([, length], index) => {
+    const same = byLength.get(length)
+    if (same) same.push(index)
+    else byLength.set(length, [index])
+  })
+  const cursor = new Map<number, number>()
+  const spans: [number, number][] = []
+  let k = 0
+  while (k < runs.length) {
+    const [start, length] = runs[k] as [number, number]
+    const same = byLength.get(length) as number[]
+    let at = cursor.get(length) ?? 0
+    while (at < same.length && (same[at] as number) <= k) at += 1
+    cursor.set(length, at)
+    if (at >= same.length) {
+      k += 1
+      continue
     }
-    if (end < 0) {
-      i += run
-    } else {
-      spans.push([i, end])
-      i = end
-    }
+    const closer = same[at] as number
+    spans.push([start, (runs[closer] as [number, number])[0] + length])
+    k = closer + 1
   }
   return spans
 }
@@ -165,6 +171,8 @@ export function tidyProse(markdown: string): string {
 }
 
 export function findRefusal(body: string): string | null {
+  if (body.length > MAX_SCAN_BYTES / 3 && new TextEncoder().encode(body).length > MAX_SCAN_BYTES)
+    return REFUSAL_SIZE
   const text = proseOf(body)
     .split(/\n[ \t]*\n/)
     .map(withoutCodeSpans)
