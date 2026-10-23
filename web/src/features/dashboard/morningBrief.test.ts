@@ -31,7 +31,12 @@ const update = (id: string, kind: string, title: string, created: string): Inbox
     resolved_by_you: false,
   }) as InboxItem
 
-const pin = (id: string, label: string, row: unknown[]): HomePin =>
+const pin = (
+  id: string,
+  label: string,
+  row: unknown[],
+  refreshed = '2026-10-22T06:30:00Z',
+): HomePin =>
   ({
     id,
     artifact_id: 'a',
@@ -46,6 +51,7 @@ const pin = (id: string, label: string, row: unknown[]): HomePin =>
       rows: [row],
       row_count: 1,
       truncated: false,
+      refreshed_at: refreshed,
     },
   }) as HomePin
 
@@ -139,7 +145,7 @@ describe('morning brief', () => {
         since: SINCE,
         now: NOW,
         schedules: [schedule('old', 'succeeded', '2026-10-20T04:00:00Z')],
-        pins: [],
+        pins: [pin('p1', 'Pipeline', [130, 100, 'up'], '2026-10-20T06:00:00Z')],
         updates: [],
         needs: 0,
       }),

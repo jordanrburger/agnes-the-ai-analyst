@@ -136,7 +136,9 @@ export function morningBrief({
   updates,
   needs,
 }: BriefInput): BriefLine[] {
-  const number = pins ? biggestMove(pins) : null
+  const number = pins
+    ? biggestMove(pins.filter((pin) => within(pin.last_value?.refreshed_at, since, now)))
+    : null
   const needsLine: BriefLine | null =
     needs && needs > 0
       ? {
