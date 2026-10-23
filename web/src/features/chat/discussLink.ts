@@ -37,6 +37,15 @@ export const parseVersion = (raw: string | undefined): number | null => {
   return n <= VERSION_MAX ? n : null
 }
 
+export const intentKey = (intent: DiscussIntent): string | null => {
+  if (intent.kind === 'none') return null
+  if (intent.kind === 'conflict') return 'conflict'
+  if (intent.kind === 'artifact') {
+    return JSON.stringify(['artifact', intent.artifact, intent.ask, intent.version, intent.comment])
+  }
+  return JSON.stringify(['action', intent.artifact, intent.action, intent.preview])
+}
+
 export const intentOf = (search: DiscussSearch): DiscussIntent => {
   if (search.action_preview) {
     const conflict =

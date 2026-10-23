@@ -147,18 +147,24 @@ export const previewTargetOf = (chatId: string, file: FileRef): PreviewTarget =>
   downloadName: file.name,
 })
 
-export const isSessionPreviewUrl = (chatId: string, url: string): boolean => {
+const isSessionFilesUrl = (chatId: string, url: string, action: 'preview' | 'download') => {
   try {
     const parsed = new URL(url, 'https://preview.invalid')
     return (
       parsed.origin === 'https://preview.invalid' &&
       !url.startsWith('//') &&
-      parsed.pathname === `/api/chat/sessions/${encodeURIComponent(chatId)}/files/preview`
+      parsed.pathname === `/api/chat/sessions/${encodeURIComponent(chatId)}/files/${action}`
     )
   } catch {
     return false
   }
 }
+
+export const isSessionPreviewUrl = (chatId: string, url: string): boolean =>
+  isSessionFilesUrl(chatId, url, 'preview')
+
+export const isSessionDownloadUrl = (chatId: string, url: string): boolean =>
+  isSessionFilesUrl(chatId, url, 'download')
 
 export const asPreviewTarget = (chatId: string | null, detail: unknown): PreviewTarget | null => {
   if (!chatId || !isRecord(detail)) return null
@@ -169,7 +175,7 @@ export const asPreviewTarget = (chatId: string | null, detail: unknown): Preview
     previewUrl,
     filename,
     sizeLabel: typeof sizeLabel === 'string' ? sizeLabel : undefined,
-    downloadHref: typeof href === 'string' ? href : undefined,
+    downloadHref: typeof href === 'string' && isSessionDownloadUrl(chatId, href) ? href : undefined,
     downloadName: typeof downloadName === 'string' ? downloadName : undefined,
   }
 }

@@ -7,7 +7,7 @@ import type { DockTarget } from './artifactTarget'
 import { ArtifactCallError, artifactsApi, bodyMessage } from './artifactsApi'
 import { chatErrorTone, actionStartMessage, artifactStartMessage } from './errorCopy'
 import { errorCode, errorStatus, type ChatApi, type SessionRow } from './api'
-import type { DiscussIntent } from './discussLink'
+import { intentKey, type DiscussIntent } from './discussLink'
 import { loadFoldPrefill } from './foldComment'
 import type { NoticeTone } from './model'
 import type { PrefillSpec } from './useDiscussPrefill'
@@ -73,7 +73,7 @@ export const useDiscussStart = ({
 }: DiscussStartOptions) => {
   const queryClient = useQueryClient()
   const artifacts = useMemo(() => artifactsApi(api), [api])
-  const handled = useRef(false)
+  const handled = useRef<string | null>(null)
   const [starting, setStarting] = useState(false)
   const [continuing, setContinuing] = useState(false)
   const live = useRef({ onOpen, onClearLink, pin, queue, generation })
@@ -140,8 +140,13 @@ export const useDiscussStart = ({
   }
 
   useEffect(() => {
-    if (handled.current || intent.kind === 'none') return
-    handled.current = true
+    const key = intentKey(intent)
+    if (key === null || intent.kind === 'none') {
+      handled.current = null
+      return
+    }
+    if (handled.current === key) return
+    handled.current = key
     const gen = live.current.generation()
     if (intent.kind === 'conflict') {
       toast.warning(CONFLICT_COPY)
