@@ -57,7 +57,7 @@ def expectation_text(expectations: Mapping) -> tuple[str | None, list[str]]:
         expect = parse_expect(expectations)
     except ExpectError:
         return None, []
-    return expected_claim(expect), list(expect.must_not_contain)
+    return expected_claim(expect) or ("; ".join(expect.rubric) or None), list(expect.must_not_contain)
 
 
 def problem_text(reason: object) -> str:

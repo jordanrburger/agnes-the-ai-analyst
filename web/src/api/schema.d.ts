@@ -23563,8 +23563,16 @@ export interface paths {
          *     `409 target_not_active` unless `as_new_item` is sent, which adds its statement as a new item instead; a retire
          *     proposal whose item is already retired closes as applied without changing it.
          *
-         *     A skill proposal (`target_kind=skill`) is decided by an admin and can only be rejected for now: approving it
-         *     answers `409 skill_apply_unavailable` until skill checks and apply land.
+         *     A skill proposal (`target_kind=skill`) is decided by an admin. Approving one applies it: a new skill is
+         *     published to the Store as an organisation skill (listed for everyone once the Store's review approves it) and
+         *     installed for `groups`, an update to a Store skill becomes
+         *     a pending Store version, and an update to a curated-marketplace skill is recorded for its maintainers to apply;
+         *     the proposal's `skill.applied` says which. Approval answers `409 skill_apply_unavailable` while skill checks
+         *     and apply are off, `409 skill_checks_running` while its checks run, `409 skill_not_checked` before
+         *     any check run, `409 skill_check_failed` when a check got
+         *     worse with the skill, `409 skill_store_blocked` when the Store's safety review refuses it, `409
+         *     skill_target_pending` while the Store skill it updates has a version under review, and `422
+         *     skill_groups_required` for a new skill without `groups`.
          */
         patch: operations["decide_memory_proposal_api_memory_proposals__proposal_id__patch"];
         trace?: never;
@@ -52465,6 +52473,11 @@ export interface components {
              * @description The title the approver was looking at; a different current one is `409 statement_changed`.
              */
             expected_title?: string | null;
+            /**
+             * Groups
+             * @description Skill proposals only: the groups a new skill is installed for when it is published to the Store (`everyone` for the whole workspace). Required for a new skill; refused for an update.
+             */
+            groups?: string[] | null;
             /** New Text */
             new_text?: string | null;
             /** Note */
@@ -61205,6 +61218,46 @@ export interface components {
                 [key: string]: number;
             };
         };
+        /** SkillAppliedOut */
+        SkillAppliedOut: {
+            /**
+             * Destination
+             * @description store: published to the Store; marketplace_manual: recorded for the curated marketplace's maintainers to apply by hand.
+             * @enum {string}
+             */
+            destination: "store" | "marketplace_manual";
+            /**
+             * Entity Id
+             * @description For store: the Store item the skill was published to or revised.
+             */
+            entity_id?: string | null;
+            /**
+             * Groups
+             * @description For a new Store skill: the groups it is installed for (`everyone` included).
+             */
+            groups?: string[];
+            /**
+             * Groups Failed
+             * @description Groups whose install grant could not be written; an admin adds them on the Access page.
+             */
+            groups_failed?: string[];
+            /** Marketplace Id */
+            marketplace_id?: string | null;
+            /**
+             * Path
+             * @description For marketplace_manual: the SKILL.md path inside the repository.
+             */
+            path?: string | null;
+            /** Plugin */
+            plugin?: string | null;
+            /**
+             * Store Review
+             * @description For store: the Store's own review state of the latest submission, read live (`approved`, `pending_llm`, `blocked_llm`, ...).
+             */
+            store_review?: string | null;
+            /** Version */
+            version?: string | null;
+        };
         /** SkillEntry */
         SkillEntry: {
             /** Body */
@@ -61224,6 +61277,8 @@ export interface components {
         };
         /** SkillProposalOut */
         SkillProposalOut: {
+            /** @description Where an approved skill went. Absent until approved. */
+            applied?: components["schemas"]["SkillAppliedOut"] | null;
             /**
              * Body
              * @description The drafted SKILL.md body, Markdown. Render it only through a renderer that escapes raw HTML.

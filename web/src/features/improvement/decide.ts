@@ -11,6 +11,26 @@ export const TARGET_NOT_ACTIVE = 'target_not_active'
 
 const MAX_IN_FLIGHT = 3
 
+const SKILL_APPLY_MESSAGES: Record<string, string> = {
+  skill_apply_unavailable:
+    'Publishing skills is turned off on this instance. An admin can turn it on in settings.',
+  skill_checks_running: 'Its checks are still running. Approve it when they finish.',
+  skill_check_failed: 'A check got worse with this skill, so it can only be rejected.',
+  skill_store_blocked:
+    'The Store’s safety review refused this skill. Reject it, or edit the skill and draft it again.',
+  skill_store_refused:
+    'The Store refused this skill. Its details are in the Store review; reject it or try again later.',
+  skill_target_pending:
+    'The Store skill it updates already has a version under review. Try again once that review finishes.',
+  skill_groups_required: 'Choose at least one group to install the skill for.',
+  skill_target_missing: 'The Store skill it updates no longer exists. Reject this proposal.',
+  skill_not_checked: 'It has not been checked yet. Re-run its checks, then approve it.',
+}
+
+export function skillApplyMessage(code: string): string | null {
+  return SKILL_APPLY_MESSAGES[code] ?? null
+}
+
 export function errorCode(error: Error): string {
   if (error instanceof ApiError && typeof error.detail === 'object' && error.detail !== null) {
     if ('error' in error.detail && typeof error.detail.error === 'string') return error.detail.error

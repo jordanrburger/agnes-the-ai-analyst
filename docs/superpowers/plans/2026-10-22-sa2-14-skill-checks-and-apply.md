@@ -4,7 +4,8 @@
 §3.6 and §9 (SA2-14) · **Builds on:** SA2-13 (#5177, skill proposals), SA2-12 (#5157, Topic Findings) ·
 **Refs:** #4330, TEAG-293
 
-**Status:** plan. The build waits for ruling R1 (destination) below.
+**Status:** built on 2026-10-22. R1 and R2 were ruled as recommended on 2026-10-22. *As built* at the end
+lists where the build differs from this plan.
 
 ## What SA2-13 leaves
 
@@ -231,3 +232,25 @@ Settled as conservative defaults (reopen if wrong):
 - a failed check makes the proposal reject-only;
 - one rollout switch for checks and apply;
 - no migration.
+
+## As built
+
+Where the build differs from the plan above:
+
+- **The shadow delivery reuses the draft-skill preview path.** It does not add new writers at the three spawn
+  seams: `ChatManager` writes the arm's skill with `materialize_preview_skill`, and both chat engines carry
+  it. The rules render stamps the fingerprint through `CheckDelivery.skill_fingerprint`.
+- **No exclusion of a plugin copy for update targets.** When the check-runner user already receives the old
+  skill through a plugin, both arms carry it, and the candidate arm also has the new version. This biases
+  toward *no clear gain*, never toward a false *verified*.
+- **No skill-own regression checks yet.** No applied skill has checks yet, so regression uses the nearest
+  memory items only.
+- **The Store's safety review runs before anything is created.** Apply first runs a dry run with the LLM
+  review and refuses with `409 skill_store_blocked`, writing nothing. The real create then reuses the
+  pre-check verdict, so a granted group is never served a skill the review would block.
+- **The drafter meets the Store's content floors.** A draft whose description or body is shorter than the
+  instance's configured Store minimums is held as `incomplete_draft`, so it never fails at approval.
+- **`target_id` is unchanged.** Where the skill went is recorded in `payload.applied`.
+- **Approval holds the proposal's row lock** across the Store write and records the decision in the same
+  transaction. A concurrent second approval waits, then finds the proposal decided.
+

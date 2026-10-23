@@ -44,9 +44,11 @@ from src.corporate_memory.improvement_decision import ACCOUNT_LEVEL_LLM_ERRORS
 from src.corporate_memory.review import auto_apply_if_allowed
 from src.corporate_memory.search import rank_items
 from src.repositories import improvement_proposals_repo, llm_calls_repo, memory_checks_repo, memory_items_repo
-from src.repositories.improvement_proposals_pg import STATUS_EVALUATING
+from src.repositories.improvement_proposals_pg import CHECKABLE_TARGET_KINDS, STATUS_EVALUATING
 from src.repositories.memory_checks_pg import REMATERIALISED_MISMATCH
 from src.repository_errors import RequiresPostgresBackend
+from src.session_analysis.skill_checks import checked_target_kinds, draft_skill_checks
+from src.session_analysis.skill_proposals import TARGET_KIND_SKILL
 from src.tool_call_capture import MalformedTranscript, extract_tool_calls, extract_tool_results
 
 logger = logging.getLogger(__name__)
@@ -219,7 +221,7 @@ def _sweep_stale(now: datetime, owner: str) -> int:
             evaluation, proposal_id, STATUS_UNVERIFIED, "stale", (None, None), _evaluation_cost(evaluation)
         )
         if settled and checks.evaluation_count(proposal_id, reader=MemoryReader.organisation()) < MAX_EVALUATIONS_PER_PROPOSAL:
-            improvement_proposals_repo().requeue_for_evaluation(proposal_id)
+            improvement_proposals_repo().requeue_for_evaluation(proposal_id, target_kinds=CHECKABLE_TARGET_KINDS)
         elif settled:
             file_for_proposal(proposal_id)
         swept += 1
@@ -262,6 +264,9 @@ def _open_or_resume(
         if proposal is None:
             _abandon(evaluation)
             continue
+        if (proposal.get("target_kind") or "memory") not in checked_target_kinds():
+            checks.release_evaluation(evaluation["id"], owner=owner)
+            continue
         work.append((proposal, checks.get_evaluation(evaluation["id"], reader=MemoryReader.organisation()) or evaluation))
         stats["resumed"] += 1
     if work:
@@ -271,7 +276,9 @@ def _open_or_resume(
         return work
     if proposal_ids is None:
         stats["requeued"] = len(requeue_budget_waiting(room))
-    for proposal in proposals.claim_for_evaluation(limit=room, proposal_ids=proposal_ids):
+    for proposal in proposals.claim_for_evaluation(
+        limit=room, proposal_ids=proposal_ids, target_kinds=checked_target_kinds()
+    ):
         try:
             evaluation = checks.open_evaluation(
                 proposal_id=proposal["id"],
@@ -296,7 +303,9 @@ def _draft_timeout(deadline: float) -> float:
 
 def _drafted_without_a_claim(checks: Sequence[Mapping]) -> bool:
     return all(
-        check.get("created_by") == CHECK_RUNNER_ACTOR and not (check.get("expectations") or {}).get("must_state")
+        check.get("created_by") == CHECK_RUNNER_ACTOR
+        and not (check.get("expectations") or {}).get("must_state")
+        and not (check.get("expectations") or {}).get("rubric")
         for check in checks
     )
 
@@ -309,16 +318,7 @@ def _ensure_checks(
     redraft = bool(existing) and _drafted_without_a_claim(existing) and not repo.runs_for_evaluation(evaluation["id"], reader=MemoryReader.organisation())
     if existing and not redraft:
         return existing
-    payload = proposal.get("payload") or {}
-    replaced = [proposal.get("target_id"), *(payload.get("conflict_item_ids") or [])]
-    drafted = draft_checks(
-        proposal,
-        extractor,
-        current=memory_items_rows_for(replaced),
-        known_tables=catalog.tables,
-        known_metrics=catalog.metrics,
-        timeout_s=_draft_timeout(deadline),
-    )
+    drafted = _draft(proposal, extractor, catalog, deadline=deadline)
     with memory_items_repo().transaction() as conn:
         locked = improvement_proposals_repo().lock(proposal["id"], conn=conn)
         if locked is None or locked["status"] != STATUS_EVALUATING:
@@ -341,6 +341,21 @@ def _ensure_checks(
         ]
 
 
+def _draft(proposal: Mapping, extractor, catalog: Catalog, *, deadline: float) -> list:
+    if proposal.get("target_kind") == TARGET_KIND_SKILL:
+        return draft_skill_checks(proposal, extractor, timeout_s=_draft_timeout(deadline))
+    payload = proposal.get("payload") or {}
+    replaced = [proposal.get("target_id"), *(payload.get("conflict_item_ids") or [])]
+    return draft_checks(
+        proposal,
+        extractor,
+        current=memory_items_rows_for(replaced),
+        known_tables=catalog.tables,
+        known_metrics=catalog.metrics,
+        timeout_s=_draft_timeout(deadline),
+    )
+
+
 def _unique(checks: Sequence[dict]) -> list[dict]:
     seen: set[str] = set()
     unique: list[dict] = []
@@ -357,7 +372,7 @@ def _regression_checks(proposal: Mapping) -> list[dict]:
     action, target = proposal.get("action"), proposal.get("target_id")
     removed = {target, *(payload.get("conflict_item_ids") or [])}
     chosen: list[dict] = []
-    if action in ("update", "resolve_conflict") and target:
+    if action in ("update", "resolve_conflict") and target and proposal.get("target_kind") != TARGET_KIND_SKILL:
         chosen.extend(repo.active_checks_for_items([target], limit=MAX_REGRESSION_CHECKS, reader=MemoryReader.organisation()))
     audience = check_audience(payload, domain_ids=runner_domain_ids())
     query = f"{proposal.get('subject') or ''} {payload.get('statement') or ''}"

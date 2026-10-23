@@ -212,6 +212,7 @@ def decide(
     expected_statement: str | None = None,
     expected_title: str | None = None,
     as_new_item: bool = False,
+    skill_applied: dict[str, Any] | None = None,
 ) -> dict:
     if decision not in ("approve", "reject"):
         raise ReviewError("invalid_decision", 422)
@@ -252,7 +253,15 @@ def decide(
         elif kind == TARGET_KIND_SOURCE_GAP:
             _dismiss_source_gap(conn, proposal, decision=decision, actor_id=actor_id, note=note, curated=curated)
         elif kind == TARGET_KIND_SKILL:
-            _reject_skill(conn, proposal, decision=decision, actor_id=actor_id, note=note, curated=curated)
+            _decide_skill(
+                conn,
+                proposal,
+                decision=decision,
+                actor_id=actor_id,
+                note=note,
+                curated=curated,
+                applied=skill_applied,
+            )
         elif kind != TARGET_KIND_MEMORY:
             raise ReviewError("unsupported_target_kind", 422)
         else:
@@ -465,7 +474,7 @@ def _dismiss_source_gap(
     )
 
 
-def _reject_skill(
+def _decide_skill(
     conn: Connection,
     proposal: dict[str, Any],
     *,
@@ -473,18 +482,22 @@ def _reject_skill(
     actor_id: str | None,
     note: str | None,
     curated: set[str] | None,
+    applied: dict[str, Any] | None,
 ) -> None:
     if curated is not None:
         raise ReviewError("not_a_curator", 403)
-    if decision != "reject":
+    if decision == "approve" and applied is None:
         raise ReviewError("skill_apply_unavailable", 409)
+    payload = dict(proposal.get("payload") or {})
+    if decision == "approve":
+        payload["applied"] = applied
     improvement_proposals_repo().mark_decided(
         proposal["id"],
-        status=STATUS_REJECTED,
+        status=STATUS_APPLIED if decision == "approve" else STATUS_REJECTED,
         decided_by=actor_id,
         note=note,
         policy_decision="review",
-        payload=proposal.get("payload") or {},
+        payload=payload,
         directive_findings=list(proposal.get("directive_findings") or []),
         conn=conn,
     )

@@ -1084,8 +1084,18 @@ and `/api/admin/telemetry/identities`.
   **Skill**. The drafter is told to leave out names and personal details; it
   removes email addresses and phone numbers and refuses a draft that copies
   conversation text, but read each draft before you keep it. A draft is
-  never applied automatically: for now you can read it
-  and **Reject** it, and applying skills comes in a later release. The
+  never applied automatically. If you also turn on **checking and publishing
+  drafted skills**, each draft is first tried on your default assistant with
+  and without the skill, inside the daily check budget. Then **Approve…**
+  does one of three things:
+  - a new skill is published to the Store as an organisation skill once the
+    Store's safety review passes. Anyone can find it there, and it is
+    installed for the groups you pick;
+  - an update to a Store skill becomes a new version under review;
+  - an update to a skill in a curated marketplace is shown with its file path,
+    for that marketplace's maintainers to apply.
+
+  A draft whose checks made something worse can only be rejected. The
   **Skill** column on the Topic Findings tab says what was decided for
   each Topic and why. `agnes admin memory proposals list --target skill`
   lists the drafts.

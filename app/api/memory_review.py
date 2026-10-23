@@ -7,7 +7,7 @@ from collections.abc import Collection, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.api.semantic_annotations import SemanticAnnotationAdminOut
@@ -193,6 +193,30 @@ class SkillProposalTargetOut(BaseModel):
     entity_id: str | None = Field(None, description="For a Store skill: the Store item id.")
 
 
+class SkillAppliedOut(BaseModel):
+    destination: Literal["store", "marketplace_manual"] = Field(
+        description="store: published to the Store; marketplace_manual: recorded for the curated marketplace's "
+        "maintainers to apply by hand."
+    )
+    entity_id: str | None = Field(None, description="For store: the Store item the skill was published to or revised.")
+    version: str | None = None
+    groups: list[str] = Field(
+        default_factory=list, description="For a new Store skill: the groups it is installed for (`everyone` included)."
+    )
+    groups_failed: list[str] = Field(
+        default_factory=list,
+        description="Groups whose install grant could not be written; an admin adds them on the Access page.",
+    )
+    marketplace_id: str | None = None
+    plugin: str | None = None
+    path: str | None = Field(None, description="For marketplace_manual: the SKILL.md path inside the repository.")
+    store_review: str | None = Field(
+        None,
+        description="For store: the Store's own review state of the latest submission, read live "
+        "(`approved`, `pending_llm`, `blocked_llm`, ...).",
+    )
+
+
 class SkillProposalOut(BaseModel):
     name: str
     description: str
@@ -205,6 +229,7 @@ class SkillProposalOut(BaseModel):
     overlap_checked: bool = Field(
         description="False when the marketplace or the Store could not be listed, so an overlapping skill may exist."
     )
+    applied: SkillAppliedOut | None = Field(None, description="Where an approved skill went. Absent until approved.")
 
 
 class MemoryProposalSummaryOut(BaseModel):
@@ -556,6 +581,12 @@ class MemoryProposalDecisionIn(BaseModel):
         description="Approve an `update` or `resolve_conflict` whose current item was retired by adding its statement "
         "as a new item; without it such an approval answers `409 target_not_active`.",
     )
+    groups: list[Annotated[str, Field(max_length=200)]] | None = Field(
+        None,
+        max_length=50,
+        description="Skill proposals only: the groups a new skill is installed for when it is published to the "
+        "Store (`everyone` for the whole workspace). Required for a new skill; refused for an update.",
+    )
 
     @model_validator(mode="after")
     def _scope_from_audience(self) -> MemoryProposalDecisionIn:
@@ -774,7 +805,22 @@ def _skill(row: dict[str, Any]) -> dict[str, Any]:
         "topic_name": str(payload.get("topic_name") or ""),
         "routing_reason": str(payload.get("routing_reason") or ""),
         "overlap_checked": payload.get("overlap_checked") is not False,
+        "applied": _skill_applied(payload.get("applied")),
     }
+
+
+def _skill_applied(applied: Any) -> dict[str, Any] | None:
+    if not isinstance(applied, dict):
+        return None
+    out = {key: applied.get(key) for key in SkillAppliedOut.model_fields if key in applied}
+    out["groups"] = [str(g) for g in applied.get("groups") or []]
+    out["groups_failed"] = [str(g) for g in applied.get("groups_failed") or []]
+    if applied.get("destination") == "store" and applied.get("entity_id"):
+        from src.repositories import store_submissions_repo
+
+        latest = store_submissions_repo().latest_for_entity(str(applied["entity_id"]))
+        out["store_review"] = str(latest.get("status")) if latest else None
+    return out
 
 
 def _findings_on() -> bool:
@@ -1319,7 +1365,11 @@ def get_memory_proposal(proposal_id: str, reviewer: _Reviewer = Depends(_proposa
 @router.patch("/proposals/{proposal_id}", response_model=MemoryDecisionOut)
 @refreshes_admin_queue
 def decide_memory_proposal(
-    proposal_id: str, body: MemoryProposalDecisionIn, reviewer: _Reviewer = Depends(_proposal_reviewer)
+    proposal_id: str,
+    body: MemoryProposalDecisionIn,
+    request: Request,
+    background_tasks: BackgroundTasks,
+    reviewer: _Reviewer = Depends(_proposal_reviewer),
 ) -> MemoryDecisionOut:
     """Approve (optionally with edits) or reject a memory proposal. Approval applies it to the item store.
 
@@ -1337,10 +1387,22 @@ def decide_memory_proposal(
     `409 target_not_active` unless `as_new_item` is sent, which adds its statement as a new item instead; a retire
     proposal whose item is already retired closes as applied without changing it.
 
-    A skill proposal (`target_kind=skill`) is decided by an admin and can only be rejected for now: approving it
-    answers `409 skill_apply_unavailable` until skill checks and apply land.
+    A skill proposal (`target_kind=skill`) is decided by an admin. Approving one applies it: a new skill is
+    published to the Store as an organisation skill (listed for everyone once the Store's review approves it) and
+    installed for `groups`, an update to a Store skill becomes
+    a pending Store version, and an update to a curated-marketplace skill is recorded for its maintainers to apply;
+    the proposal's `skill.applied` says which. Approval answers `409 skill_apply_unavailable` while skill checks
+    and apply are off, `409 skill_checks_running` while its checks run, `409 skill_not_checked` before
+    any check run, `409 skill_check_failed` when a check got
+    worse with the skill, `409 skill_store_blocked` when the Store's safety review refuses it, `409
+    skill_target_pending` while the Store skill it updates has a version under review, and `422
+    skill_groups_required` for a new skill without `groups`.
     """
-    guard = {"expected_statement", "expected_title", "as_new_item"}
+    if body.decision == "approve" and _proposal_or_404(proposal_id).get("target_kind") == TARGET_KIND_SKILL:
+        return _approve_skill(proposal_id, body, reviewer, request, background_tasks)
+    if body.groups:
+        raise HTTPException(status_code=422, detail={"error": "groups_not_applicable"})
+    guard = {"expected_statement", "expected_title", "as_new_item", "groups"}
     edits = body.model_dump(exclude={"decision", "note", *guard}, exclude_none=True) if body.decision == "approve" else {}
     try:
         result = decide(
@@ -1391,6 +1453,72 @@ def decide_memory_proposal(
         result="success",
     )
     return response
+
+
+def _approve_skill(
+    proposal_id: str,
+    body: MemoryProposalDecisionIn,
+    reviewer: _Reviewer,
+    request: Request,
+    background_tasks: BackgroundTasks,
+) -> MemoryDecisionOut:
+    from functools import partial
+
+    from anyio import from_thread
+
+    from app.services.skill_apply import SkillApplyError, apply_skill, ensure_approvable
+
+    if reviewer.curated is not None:
+        raise _review_error(ReviewError("not_a_curator", 403))
+    proposals = improvement_proposals_repo()
+    try:
+        with memory_items_repo().transaction() as conn:
+            locked = proposals.lock(proposal_id, conn=conn)
+            if locked is None:
+                raise HTTPException(status_code=404, detail={"error": "proposal_not_found"})
+            ensure_approvable(locked)
+            applied = from_thread.run(
+                partial(
+                    apply_skill,
+                    locked,
+                    user=reviewer.user,
+                    groups=body.groups or [],
+                    request=request,
+                    background_tasks=background_tasks,
+                    conn=None,
+                )
+            )
+            result = decide(
+                proposal_id,
+                decision="approve",
+                actor_id=reviewer.id,
+                note=body.note,
+                curated=reviewer.curated,
+                within=conn,
+                skill_applied=applied,
+            )
+    except SkillApplyError as exc:
+        raise HTTPException(status_code=exc.status, detail={"error": exc.code, **exc.detail}) from exc
+    except ReviewError as exc:
+        raise _review_error(exc) from exc
+    log_safe(
+        user_id=reviewer.id,
+        action="memory.proposal_decide",
+        resource=f"improvement_proposal:{proposal_id}",
+        params={
+            "decision": "approve",
+            "target_kind": TARGET_KIND_SKILL,
+            "action": result["proposal"]["action"],
+            "destination": applied.get("destination"),
+            "entity_id": applied.get("entity_id"),
+            "groups": list(applied.get("groups") or []),
+            "groups_failed": list(applied.get("groups_failed") or []),
+            "note": body.note,
+        },
+        result="success",
+    )
+    decided = _proposal_or_404(proposal_id)
+    return MemoryDecisionOut(proposal=_proposal(decided, reviewer), item=None, annotation=None)
 
 
 @router.put("/proposals/{proposal_id}/statement", response_model=MemoryStatementEditOut)

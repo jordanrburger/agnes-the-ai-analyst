@@ -37,6 +37,7 @@ export interface ReviewRoles {
   curator: boolean
   metricOwner: boolean
   skillProposals?: boolean
+  skillApply?: boolean
 }
 
 export function reviewRoles(bootstrap: Bootstrap): ReviewRoles {
@@ -47,6 +48,7 @@ export function reviewRoles(bootstrap: Bootstrap): ReviewRoles {
     curator: roles ? roles.curator : true,
     metricOwner: roles ? roles.metric_owner : false,
     skillProposals: roles?.skill_proposals === true,
+    skillApply: roles?.skill_apply === true,
   }
 }
 

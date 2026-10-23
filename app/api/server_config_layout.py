@@ -1329,6 +1329,13 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "After each Topic check, decide for every Topic where work keeps failing whether a missing procedure is the cause and, if so, draft a skill for an admin to review on the Improvement page. Nothing is applied. One LLM call per flagged Topic. Off by default.",
     },
+    "session_analysis.skill_proposals.apply": {
+        "label": "Check and publish drafted skills",
+        "area": "knowledge",
+        "group": "Session analysis",
+        "tier": "advanced",
+        "help": "Run each drafted skill on the default agent with and without it, inside the daily check budget, and let an admin publish an approved one to the Store for the groups they pick. Nothing is published without an admin. Off by default.",
+    },
     "wallet.enabled": {
         "label": "Let AI agents buy things",
         "area": "costs",

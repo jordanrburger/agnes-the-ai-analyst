@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import secrets
-from collections.abc import Iterator, Sequence
+from collections.abc import Collection, Iterator, Sequence
 from contextlib import contextmanager
 from datetime import datetime
 from typing import Any
@@ -41,6 +41,7 @@ STATEMENT_EDITED_AT_KEY = "statement_edited_at"
 EVALUATION_VERDICTS = frozenset({STATUS_VERIFIED, STATUS_UNVERIFIED})
 CHECK_VERDICT_REASONS = ("no_lift", "regression")
 CHECKED_TARGET_KINDS = frozenset({TARGET_KIND_MEMORY})
+CHECKABLE_TARGET_KINDS = frozenset({TARGET_KIND_MEMORY, "skill"})
 _CHUNK = 500
 _OPEN_SQL = "('drafted', 'evaluating', 'unverified', 'verified')"
 _EDITED_COUNT = (
@@ -955,10 +956,16 @@ class ImprovementProposalsPgRepository:
         )
         self._refresh_support(conn, proposal_id)
 
-    def claim_for_evaluation(self, *, limit: int, proposal_ids: Sequence[str] | None = None) -> list[dict]:
+    def claim_for_evaluation(
+        self,
+        *,
+        limit: int,
+        proposal_ids: Sequence[str] | None = None,
+        target_kinds: Collection[str] = CHECKED_TARGET_KINDS,
+    ) -> list[dict]:
         proposals = self._proposals
         select = sa.select(proposals.c.id).where(
-            proposals.c.target_kind.in_(CHECKED_TARGET_KINDS), proposals.c.status == STATUS_DRAFTED
+            proposals.c.target_kind.in_(list(target_kinds)), proposals.c.status == STATUS_DRAFTED
         )
         if proposal_ids is not None:
             select = select.where(proposals.c.id.in_(list(proposal_ids)))
@@ -966,7 +973,11 @@ class ImprovementProposalsPgRepository:
             ids = [
                 row[0]
                 for row in conn.execute(
-                    select.order_by(proposals.c.created_at, proposals.c.id)
+                    select.order_by(
+                        sa.case((proposals.c.target_kind == TARGET_KIND_MEMORY, 0), else_=1),
+                        proposals.c.created_at,
+                        proposals.c.id,
+                    )
                     .limit(limit)
                     .with_for_update(skip_locked=True)
                 )
@@ -1003,7 +1014,7 @@ class ImprovementProposalsPgRepository:
             rows = conn.execute(
                 sa.update(proposals)
                 .where(
-                    proposals.c.target_kind.in_(CHECKED_TARGET_KINDS),
+                    proposals.c.target_kind.in_(CHECKABLE_TARGET_KINDS),
                     proposals.c.status == STATUS_EVALUATING,
                     proposals.c.updated_at < updated_before,
                     ~running,
@@ -1013,7 +1024,14 @@ class ImprovementProposalsPgRepository:
             )
             return [row[0] for row in rows]
 
-    def check_queue(self, *, waiting_reason: str, max_evaluations: int, reader: MemoryReader) -> list[dict]:
+    def check_queue(
+        self,
+        *,
+        waiting_reason: str,
+        max_evaluations: int,
+        reader: MemoryReader,
+        target_kinds: Collection[str] = CHECKED_TARGET_KINDS,
+    ) -> list[dict]:
         reader.require_organisation()
         proposals = self._proposals
         evaluations = MemoryCheckEvaluation.__table__
@@ -1029,7 +1047,7 @@ class ImprovementProposalsPgRepository:
         stmt = (
             sa.select(proposals.c.id, proposals.c.status)
             .where(
-                proposals.c.target_kind.in_(CHECKED_TARGET_KINDS),
+                proposals.c.target_kind.in_(list(target_kinds)),
                 sa.or_(
                     proposals.c.status == STATUS_DRAFTED,
                     sa.and_(
@@ -1050,13 +1068,14 @@ class ImprovementProposalsPgRepository:
         proposal_id: str,
         *,
         statuses: Sequence[str] = (STATUS_EVALUATING, STATUS_UNVERIFIED, STATUS_VERIFIED),
+        target_kinds: Collection[str] = CHECKED_TARGET_KINDS,
     ) -> bool:
         with self._engine.begin() as conn:
             result = conn.execute(
                 sa.update(self._proposals)
                 .where(
                     self._proposals.c.id == proposal_id,
-                    self._proposals.c.target_kind.in_(CHECKED_TARGET_KINDS),
+                    self._proposals.c.target_kind.in_(list(target_kinds)),
                     self._proposals.c.status.in_(list(statuses)),
                 )
                 .values(status=STATUS_DRAFTED, updated_at=sa.func.now())

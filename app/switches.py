@@ -719,6 +719,28 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="session_analysis_skill_apply",
+        purpose="rollout",
+        issue=4330,
+        introduced="2026-10-22",
+        config_keys=("session_analysis", "skill_proposals", "apply"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Skill checks and apply: skill proposals join the memory check queue, where each is run on the "
+            "default agent with and without the drafted skill, inside the daily check budget and after memory "
+            "proposals. An admin can then approve one: a new skill is published to the Store as an organisation "
+            "skill and installed for the groups the admin picks, an update to a Store skill becomes a pending "
+            "Store version, and an update to a curated-marketplace skill is handed to its maintainers. Never "
+            "applied automatically. Needs `session_analysis_skill_proposals` and corporate memory checks. "
+            "Postgres-only. Off by default."
+        ),
+    ),
+    Switch(
         name="corporate_memory_v2",
         purpose="rollout",
         introduced="2026-10-02",

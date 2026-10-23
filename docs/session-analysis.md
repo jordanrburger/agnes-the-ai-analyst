@@ -1599,8 +1599,8 @@ is Postgres-only.
   replaced by a generic one. A failed call (timeout, rate limit, no LLM)
   records nothing, so the finding is tried again on a later run.
 - **The proposal.** `action` is `create` or `update`, `target_id` names the
-  existing skill for an update, and the status starts `unverified`, because
-  skills are not in `CHECKED_TARGET_KINDS`. The payload carries the skill,
+  existing skill for an update, and the status starts `drafted` (queued for
+  checks) while `session_analysis_skill_apply` is on, `unverified` otherwise. The payload carries the skill,
   its target, `finding_id`, `node_id`, `topic_name`, the routing reason and
   `admin_only: true`. It has no evidence rows and `support_distinct_users`
   is 0: the conversations behind it stay on the finding, which only the
@@ -1608,9 +1608,83 @@ is Postgres-only.
   with `proposal_id` set, in the same transaction.
 - **Review.** Admins review it on the Improvement page beside memory and
   semantic-layer proposals; curators and metric owners never see it. It is
-  never applied automatically. Until skill checks and apply land (SA2-14),
+  never applied automatically. While `session_analysis_skill_apply` is off,
   approving answers `409 skill_apply_unavailable` and the page offers only
   Reject. Rejecting closes it; the finding stays `acted`.
+
+### Skill checks and apply
+
+Behind the `session_analysis_skill_apply` rollout switch
+(`session_analysis.skill_proposals.apply`, off by default, needs
+`session_analysis_skill_proposals` and corporate memory checks), a skill
+proposal is checked like a memory proposal and an admin can apply it. Design:
+spec §3.6 and §9 (SA2-14).
+
+- **The shadow agent.** A skill check runs the instance's default agent as the
+  check-runner user, the same base memory checks use. It is not a stored
+  agent profile, so a draft never reaches anyone's session. At spawn
+  (`ChatManager`, `src/session_analysis/skill_checks.py::check_session_skill`)
+  the session's attempt row names its arm:
+  - the candidate arm gets the drafted skill;
+  - the baseline arm gets the target skill's current text for an update, and
+    nothing for a new skill.
+
+  The skill is written into that session's own `.claude/skills` (the
+  draft-skill preview path, so both chat engines carry it). Its fingerprint is
+  stamped as the attempt's `overlay_fingerprint`, and a candidate attempt
+  without it is discarded. Memory rules are the same in both arms.
+- **The queue.** Skill proposals join the memory check queue only while the
+  switch is on (`checked_target_kinds()`). They share the daily check budget,
+  and memory proposals are claimed first.
+- **Checks.** Two at most per proposal, drafted from the Topic's name, the
+  skill's name and description (never its body) and up to five failed facets
+  from the finding.
+  - Each check is a task and a rubric of two to four criteria (`rubric` in the
+    check's expectations).
+  - The same filters as the drafter apply: data fenced, contact details
+    redacted, and a task or criterion that repeats an eight-word run from the
+    facets is dropped.
+  - The judge (the memory-check judge's extractor, `skill_check_grade`) sees
+    the task, the answer and the tools called, and an attempt passes when
+    every criterion is met.
+  - Regression checks are the two memory items nearest the skill's
+    description, as for memory. A check that got worse makes the verdict
+    *Failed*.
+- **Approve and apply** (`PATCH /api/memory/proposals/{id}` with
+  `decision=approve`, admin only). Approval is refused:
+  - while the checks run (`409 skill_checks_running`);
+  - before any check run, for a proposal drafted while the switch was off
+    (`409 skill_not_checked`: re-run its checks first);
+  - after a check got worse (`409 skill_check_failed`);
+  - while the switch is off.
+
+  Verified, no clear gain and couldn't check may be approved, with the verdict
+  shown. Where the skill goes:
+  - **A new skill** is published to the Store as an organisation skill, owned
+    by the approving admin.
+    - The Store's safety review runs first, as a dry run with the LLM review.
+      A refusal is `409 skill_store_blocked`, with nothing created.
+    - Like every organisation item it is listed for everyone (`access=everyone`)
+      once the Store's review approves it, and it is served to nobody before
+      that.
+    - It is installed (`required` grant) for the `groups` the admin picks,
+      through the Access page's own grant path (`app/api/access.py::create_grant`),
+      so its invariants, audit row and review release all apply. `everyone` is
+      a choice, never a default, and no group is `422 skill_groups_required`.
+    - A grant that fails after publishing is listed in `applied.groups_failed`
+      for an admin to add on the Access page. The proposal still closes, so a
+      retry never publishes a second copy.
+  - **An update to a Store skill** becomes a pending Store version. Installers
+    keep the approved version until the Store's review promotes it, and a
+    version already under review is `409 skill_target_pending`.
+  - **An update to a curated-marketplace skill** is not written anywhere.
+    Agnes has no write access to marketplace repositories. Approval records
+    the decision, and the page shows the finished skill with its repository
+    path for the maintainers to apply.
+
+  The proposal moves to `applied` with `payload.applied` (`destination`,
+  `entity_id`, `version`, `groups`, or the marketplace path). The Store's
+  current review state is read live into `skill.applied.store_review`.
 
 Surfaces: `GET /api/memory/proposals?target_kind=skill`, `GET` and `PATCH
 /api/memory/proposals/{id}` (the `skill` field), `routing` on `GET

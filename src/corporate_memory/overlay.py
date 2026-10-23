@@ -53,6 +53,10 @@ class CheckDelivery:
     arm: str
     audience: DeliveryAudience
     overlay: CandidateOverlay | None
+    skill_fingerprint: str | None = None
+
+    def overlay_fingerprint(self) -> str | None:
+        return self.overlay.fingerprint() if self.overlay else self.skill_fingerprint
 
 
 def _row(item_id: str, revision: int, payload: dict, proposal: Mapping, updated_at: Any) -> dict:

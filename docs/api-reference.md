@@ -8907,9 +8907,27 @@ only through a renderer that escapes raw HTML) and `target` is `{"kind":
 "new"}` or `{"kind": "update", "source": "marketplace" | "store", "name",
 "marketplace_id", "plugin", "path", "entity_id"}`. A skill proposal has no
 evidence rows and `support_distinct_users` is 0; the conversations behind it
-stay on its finding. It is never checked or auto-applied. A PATCH may reject
-it; an approval answers `409 skill_apply_unavailable` until skill checks and
-apply land.
+stay on its finding. It is never auto-applied. While
+`session_analysis_skill_apply` is off it is not checked, and an approval
+answers `409 skill_apply_unavailable`. With it on, it is checked like a memory
+proposal (rubric checks on the default agent with and without the skill), and
+an admin's approval applies it:
+- a new skill is published to the Store as an organisation skill, listed for
+  everyone once the Store's review approves it, and installed (`required`
+  grant, written through the Access grant path) for the request's `groups`.
+  `everyone` is allowed, and no group is `422 skill_groups_required`. A grant
+  that fails is listed in `skill.applied.groups_failed`;
+- an update to a Store skill becomes a pending Store version (`409
+  skill_target_pending` while one is under review);
+- an update to a curated-marketplace skill is recorded for its maintainers.
+
+Approval is also refused with `409 skill_checks_running`, `409
+skill_not_checked` (it was never checked; re-run its checks), `409
+skill_check_failed`, or `409 skill_store_blocked` (the Store's safety review
+refused it; nothing is created). `groups` on any other approval is `422
+groups_not_applicable`. `skill.applied` then carries `{destination:
+"store" | "marketplace_manual", entity_id, version, groups, groups_failed,
+marketplace_id, plugin, path, store_review}`, with `store_review` read live from the Store.
 
 Each source gap's summary carries `gap_kind`: `fix` when it describes something
 someone must correct in the data or documents, `knowledge` when it states lasting

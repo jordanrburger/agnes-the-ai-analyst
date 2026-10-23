@@ -13,10 +13,12 @@ import {
   PROPOSAL_NOT_OPEN,
   PROPOSAL_NOT_REEVALUABLE,
   refreshAfterDecision,
+  skillApplyMessage,
   STATEMENT_CHANGED,
   TARGET_NOT_ACTIVE,
 } from '../../../../features/improvement/decide'
 import { RejectDialog } from '../../../../features/improvement/RejectDialog'
+import { SkillPublishDialog } from '../../../../features/improvement/SkillPublishDialog'
 import { itemPath, proposalPath, reviewRoles } from '../../../../features/improvement/paths'
 import { proposalFacets } from '../../../../features/improvement/proposal-columns'
 import {
@@ -62,6 +64,10 @@ export const Route = createFileRoute('/admin/improvement/proposals/$proposal_id'
 type Dialog = 'approve' | 'reject' | 'edit' | 'retarget' | 'promote' | null
 
 const decisionMessage = (decision: Decision, gap: boolean): string => {
+  const applied = decision.proposal.skill?.applied
+  if (applied?.destination === 'store')
+    return 'Submitted to the Store. It reaches people once its review passes.'
+  if (applied) return 'Approved. Hand the skill to the marketplace maintainers.'
   if (decision.proposal.status === 'applied') return 'Approved and applied.'
   return gap ? 'Dismissed.' : 'Rejected.'
 }
@@ -134,6 +140,12 @@ function ProposalRoute() {
     if (errorCode(error) === PROPOSAL_EVALUATING) {
       toast('The checks are running. Edit the statement when they finish.', 'error')
       setDialog(null)
+      void refresh()
+      return
+    }
+    const skillMessage = skillApplyMessage(errorCode(error))
+    if (skillMessage) {
+      toast(skillMessage, 'error')
       void refresh()
       return
     }
@@ -217,6 +229,7 @@ function ProposalRoute() {
 
   const handlers: ProposalHandlers = {
     isAdmin,
+    skillApply: reviewRoles(bootstrap).skillApply,
     approveLabel: proposal.data
       ? retiredTargetApproveLabel(proposal.data, current.data ?? null)
       : undefined,
@@ -245,6 +258,7 @@ function ProposalRoute() {
           client,
           current: current.data ?? null,
           isAdmin,
+          skillApply: handlers.skillApply,
         })
       }
       aside={(p) => proposalAside(p, domains.data ?? [])}
@@ -254,7 +268,16 @@ function ProposalRoute() {
     >
       {proposal.data && (
         <>
-          {dialog === 'approve' && (
+          {dialog === 'approve' && proposal.data.skill && (
+            <SkillPublishDialog
+              skill={proposal.data.skill}
+              audiences={audiences.data ?? []}
+              busy={decide.isPending}
+              onCancel={() => setDialog(null)}
+              onApprove={(body) => decide.mutate(body)}
+            />
+          )}
+          {dialog === 'approve' && !proposal.data.skill && (
             <DecisionDialog
               open
               proposal={proposal.data}

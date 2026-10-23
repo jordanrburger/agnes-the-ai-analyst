@@ -15,6 +15,8 @@
   "tests/db_pg/test_session_projection_pg.py": "new_feature",
   "tests/db_pg/test_session_telemetry_ingest.py": "security",
   "tests/db_pg/test_session_topic_findings_pg.py": "new_feature",
+  "tests/db_pg/test_skill_proposals_pg.py": "new_feature",
+  "tests/session_analysis/test_skill_checks.py": "security",
   "tests/session_analysis/test_topic_findings.py": "non_obvious_logic",
   "tests/test_adoption_connector_activity.py": "new_feature",
   "tests/test_agent_memory_materialize.py": "security",
