@@ -7107,7 +7107,13 @@ every call) bounds each statement of `type-map` (its node count and its edge
 count separately) and of `facets`. A statement that outlives it is cancelled by
 Postgres and the request answers `504` with `{"detail": {"reason":
 "graph_library_timeout", "hint": ...}}`; the MCP tools raise the hint as the
-tool error.
+tool error. The value must be a whole number from `1` to `2147483`; an absent
+key means the default. `/admin/server-config` refuses any other value with
+`422`, and a value that reaches the overlay another way is not replaced by the
+default: both reads answer `503` with `{"detail": {"reason":
+"graph_library_timeout_misconfigured", "hint": ...}}` naming the key, the bad
+value and the allowed range (the MCP tools raise the same hint) until an admin
+corrects it.
 
 Every successful ingest batch also persists a copy of its run report to
 `graph_ingest_runs` — written AFTER the ingest transaction commits, so a

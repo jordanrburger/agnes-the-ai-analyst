@@ -1158,7 +1158,7 @@ def test_library_reads_stop_at_the_configured_timeout(pg_env, repo, tmp_path, mo
     import sqlalchemy as sa
 
     from app.secrets import _state_dir
-    from src.graph_read_bounds import library_read_bound
+    from src.graph_read_bounds import LibraryReadTimeoutMisconfigured, library_read_bound
     from src.repositories.graph_pg import GraphQueryTimeout
 
     _seed_full_fixture()
@@ -1184,6 +1184,15 @@ def test_library_reads_stop_at_the_configured_timeout(pg_env, repo, tmp_path, mo
     finally:
         blocker.rollback()
         blocker.close()
+
+    overlay.write_text("graph:\n  library_read_timeout_s: -30\n")
+    for call in (
+        lambda: repo.count_visible_nodes_by_type(_scope(alice)),
+        lambda: repo.count_visible_edges_by_type(_scope(alice)),
+        lambda: repo.facet_values(_scope(alice), types=["organization"]),
+    ):
+        with pytest.raises(LibraryReadTimeoutMisconfigured, match=r"`graph.library_read_timeout_s` is -30;.*1 to 2147483"):
+            call()
 
 
 def test_aggregate_reads_keep_their_own_fail_fast_guard(pg_env, repo, monkeypatch):

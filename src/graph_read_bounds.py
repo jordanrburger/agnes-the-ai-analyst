@@ -12,11 +12,23 @@ LIBRARY_READ_TIMEOUT_S_DEFAULT = 20
 LIBRARY_READ_TIMEOUT_S_MAX = 2_147_483
 
 
+class LibraryReadTimeoutMisconfigured(RuntimeError):
+    reason = "graph_library_timeout_misconfigured"
+
+
+def check_library_read_timeout_s(value: object) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or not 0 < value <= LIBRARY_READ_TIMEOUT_S_MAX:
+        raise LibraryReadTimeoutMisconfigured(
+            f"`graph.library_read_timeout_s` is {value!r}; it must be a whole number of seconds from 1 to "
+            f"{LIBRARY_READ_TIMEOUT_S_MAX}. An admin can correct it in the server configuration, or remove it "
+            f"to use the default of {LIBRARY_READ_TIMEOUT_S_DEFAULT} s."
+        )
+    return value
+
+
 def library_read_timeout_ms() -> int:
     configured = get_value("graph", "library_read_timeout_s", default=LIBRARY_READ_TIMEOUT_S_DEFAULT)
-    if isinstance(configured, bool) or not isinstance(configured, int) or not 0 < configured <= LIBRARY_READ_TIMEOUT_S_MAX:
-        configured = LIBRARY_READ_TIMEOUT_S_DEFAULT
-    return configured * 1000
+    return check_library_read_timeout_s(configured) * 1000
 
 
 @contextlib.contextmanager

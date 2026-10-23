@@ -599,6 +599,24 @@ class TestPostServerConfigDailyBackupRetention:
         assert not (tmp_path / "state" / "instance.yaml").exists()
 
 
+class TestPostServerConfigGraphLibraryReadTimeout:
+    @pytest.mark.parametrize("bad", [0, -1, 2_147_484, 2.5, "lots", True])
+    def test_a_value_the_library_reads_would_refuse_is_refused(self, seeded_app, tmp_path, monkeypatch, bad):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        (tmp_path / "state").mkdir(parents=True, exist_ok=True)
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+
+        resp = c.post(
+            "/api/admin/server-config",
+            json={"sections": {"graph": {"library_read_timeout_s": bad}}},
+            headers=_auth(token),
+        )
+        assert resp.status_code == 422, resp.text
+        assert "graph.library_read_timeout_s" in resp.json()["detail"]
+        assert not (tmp_path / "state" / "instance.yaml").exists()
+
+
 class TestPostServerConfigCertifiedQueriesCheckTime:
     def test_admin_sets_a_daily_time_and_the_scheduler_resolves_it(self, seeded_app, tmp_path, monkeypatch):
         monkeypatch.setenv("DATA_DIR", str(tmp_path))
