@@ -72,6 +72,7 @@ export const BootstrapSchema = z.object({
   switches: z
     .object({ plugins_destination: z.boolean(), agents_inbox_next: z.boolean() })
     .optional(),
+  chat_media_upload: z.object({ accept: z.string(), hint: z.string() }).optional(),
   user_memory: z
     .object({
       on: z.boolean(),
