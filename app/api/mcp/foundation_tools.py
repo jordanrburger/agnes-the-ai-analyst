@@ -11214,6 +11214,7 @@ def register_foundation_tools(
         agent: str | None = None,
         made_by_agents: bool = False,
         watching: bool = False,
+        report: bool = False,
     ) -> dict:
         """List artifacts you can read — yours, and those shared with you.
 
@@ -11249,13 +11250,19 @@ def register_foundation_tools(
             made_by_agents: ``True`` for only your own artifacts that one of
                     your agents created.
             watching: ``True`` for only artifacts you watch.
+            report: ``True`` for only reports: artifacts whose current
+                    version holds at least one query bound to an approved
+                    metric or a certified query. Ignored while metric
+                    governance is off.
 
         Returns ``{"data": [{"id", "title", "status", "visibility",
         "head_version", "url", "owner_name", "via_group_ids", "my_tags",
         "head_summary", "head_keywords",
         "opens_total", "opens_unique", "open_comments",
         "head_topics", "access_label", "created_by_agent_name",
-        ...}, ...], "total", "limit", "offset", "view"}``. ``opens_*`` is
+        "verifiable_numbers", ...}, ...], "total", "limit", "offset", "view"}``.
+        ``verifiable_numbers`` counts the current version's bound queries
+        (a report has at least one). ``opens_*`` is
         ``null`` unless readership is on and you may see it (owner, manage,
         admin). Mirrors ``GET /api/artifacts`` and ``agnes artifact list``.
         """
@@ -11284,6 +11291,8 @@ def register_foundation_tools(
             params["made_by_agents"] = True
         if watching:
             params["watching"] = True
+        if report:
+            params["report"] = True
         async with httpx.AsyncClient() as c:
             r = await c.get(f"{base_url}/api/artifacts", params=params, headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
@@ -11302,12 +11311,14 @@ def register_foundation_tools(
         watching: bool = False,
         has_live_data: bool | None = None,
         include_trashed: bool = True,
+        report: bool = False,
     ) -> dict:
         """Counts for browsing artifacts: topics, people, agents, your labels and statuses.
 
         Takes the same filters as ``artifact_list`` and counts exactly the
         rows that list would return (the ``status`` counts ignore the
-        ``status`` filter so every state shows at once).
+        ``status`` filter so every state shows at once). ``report=True``
+        counts only reports, as on ``artifact_list``.
 
         Returns ``{"status": {"draft", "final", "trashed"}, "topics":
         [{"topic", "count"}], "owners": [{"user_id", "name", "count"}],
@@ -11332,6 +11343,8 @@ def register_foundation_tools(
             params["has_live_data"] = has_live_data
         if not include_trashed:
             params["include_trashed"] = False
+        if report:
+            params["report"] = True
         async with httpx.AsyncClient() as c:
             r = await c.get(f"{base_url}/api/artifacts/facets", params=params, headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)

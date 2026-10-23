@@ -655,6 +655,11 @@ def list_artifacts(
         False, "--made-by-agents", help="Only your own artifacts that one of your agents created"
     ),
     watching: bool = typer.Option(False, "--watching", help="Only artifacts you watch"),
+    reports: bool = typer.Option(
+        False,
+        "--reports",
+        help="Only reports: artifacts whose current version has a query bound to an approved metric or certified query",
+    ),
     sort: str | None = typer.Option(
         None, "--sort", help="updated | created | opens | title | relevance (default: relevance with a search term)"
     ),
@@ -707,6 +712,8 @@ def list_artifacts(
         params["made_by_agents"] = True
     if watching:
         params["watching"] = True
+    if reports:
+        params["report"] = True
     if exclude_trashed:
         params["include_trashed"] = False
     resp = api_get(_BASE, params=params)
@@ -729,10 +736,10 @@ def list_artifacts(
         typer.echo(json.dumps(rows, indent=2, default=str))
         return
     if not rows:
-        if query or tag or keyword or owner or status or live or agent or made_by_agents or watching:
+        if query or tag or keyword or owner or status or live or agent or made_by_agents or watching or reports:
             typer.echo(
                 "No artifacts match. Drop the search term or a filter (--tag, --keyword, --owner, --status, "
-                "--live, --agent, --made-by-agents, --watching) to see more."
+                "--live, --agent, --made-by-agents, --watching, --reports) to see more."
             )
         elif view == "shared":
             typer.echo("Nothing shared with you yet.")
@@ -747,6 +754,9 @@ def list_artifacts(
         updated = str(r.get("updated_at") or "")[:10]
         tags = r.get("my_tags") or []
         title = str(r.get("title") or "") + (f"  [{', '.join(tags)}]" if tags else "")
+        numbers = int(r.get("verifiable_numbers") or 0)
+        if numbers:
+            title += f"  [report: {numbers} verifiable {'number' if numbers == 1 else 'numbers'}]"
         typer.echo(
             f"{r.get('id', ''):<22}{r.get('status', ''):<9}{('-' if opens is None else str(opens)):<8}"
             f"{updated:<12}{owner[:21]:<22}{title}"
@@ -777,6 +787,7 @@ def facets(
     agent: str | None = typer.Option(None, "--agent", help="Only artifacts created by this agent id"),
     made_by_agents: bool = typer.Option(False, "--made-by-agents", help="Only your artifacts made by your agents"),
     watching: bool = typer.Option(False, "--watching", help="Only artifacts you watch"),
+    reports: bool = typer.Option(False, "--reports", help="Only reports, as on `artifact list`"),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Count artifacts by status, topic, person, agent and label.
@@ -802,6 +813,8 @@ def facets(
         params["made_by_agents"] = True
     if watching:
         params["watching"] = True
+    if reports:
+        params["report"] = True
     resp = api_get(f"{_BASE}/facets", params=params)
     if resp.status_code != 200:
         _fail(resp)
