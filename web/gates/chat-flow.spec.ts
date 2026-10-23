@@ -52,6 +52,7 @@ test.describe('chat on the scripted engine', () => {
     await expect(stop).toBeVisible()
     await stop.click()
     await expect(stop).toBeHidden({ timeout: 15_000 })
+    await expect(page.getByText('This answer was stopped.')).toBeVisible()
     await expect(page.getByRole('heading', { name: 'Section 30', exact: true })).toBeHidden()
   })
 
