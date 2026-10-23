@@ -46,44 +46,11 @@ WORKDIR /app
 COPY pyproject.toml uv.lock ./
 COPY scripts/ci/install-from-lock.sh scripts/ci/install-from-lock.sh
 
-# Install production dependencies from pyproject.toml. The `[server]` extra
-# pulls in connectors-only deps (kbcstorage) that the CLI wheel deliberately
-# omits; `[slack-socket]` adds slack_sdk so the optional Slack Socket Mode
-# inbound transport works out-of-the-box in the server image (HTTP-only
-# deployments simply never enable it; the import stays lazy + fail-closed).
-# See [project.optional-dependencies] in pyproject.toml.
-#
-#   docker build --build-arg EXTRA_EXTRAS=",docling,embeddings" .
-#
-# `.github/workflows/image-rich.yml` does exactly that and publishes it under
-# a `-rich` tag suffix, so an instance opts in by pointing its image_tag at
-# that tag. Note the leading comma — the value is concatenated inside the
-# bracket list.
 ARG EXTRA_EXTRAS=""
-# `extraction` is part of the DEFAULT image since the built-in SharePoint
-# pipeline became the only pipeline: its backends (markitdown, pypdfium2)
-# are megabytes, not the gigabytes that keep docling/embeddings opt-in, and
-# an image that can serve the connector but not convert a document would
-# turn every containerized deploy's first crawl into a typed refusal an
-# operator can do nothing about without a rebuild.
-#
-# The set is installed FROM uv.lock (scripts/ci/install-from-lock.sh: `uv export
-# --frozen` → `uv pip install`), the same pinned set CI tested — not re-resolved
-# from pyproject.toml's ranges at build time, which is how a fresh upstream
-# release used to reach the image untested. The lock is kept in step with
-# pyproject.toml by CI's blocking `lock-check` job. The comma-list ARG is
-# spliced in as extra positional extras; the script skips empty tokens.
-# `session-analysis` carries only langdetect — pure Python, no torch — so the
-# conversation_language facet works on the shipped image instead of being
-# permanently "und".
 RUN scripts/ci/install-from-lock.sh --no-dev --no-project server slack-socket telegram extraction session-analysis embeddings $(printf '%s' "$EXTRA_EXTRAS" | tr ',' ' ')
 
 ENV HF_HOME=/opt/agnes-models/huggingface
 
-# Run as non-root user for container hardening (C13).
-# uid/gid pinned to 999 so host-side chown in startup-script.sh.tpl can match
-# without parsing /etc/passwd inside the image. Changing this number breaks
-# every existing PD-backed deploy until the operator re-chowns /data.
 RUN useradd --system --uid 999 --create-home --shell /usr/sbin/nologin agnes && \
     mkdir -p /data && chown -R agnes:agnes /data && \
     chown agnes:agnes /app && \
@@ -98,14 +65,11 @@ COPY --chown=agnes:agnes scripts/install-adbc-driver.sh scripts/
 
 RUN python -c "from src.ingest.embeddings import embedding_model_name; from sentence_transformers import SentenceTransformer; SentenceTransformer(embedding_model_name())"
 
-# Pre-stage the ADBC Snowflake driver in DuckDB's extension directory so the
-# ``snowflake`` community extension can load without a runtime network fetch.
 RUN /app/scripts/install-adbc-driver.sh /app
 
 USER root
 
 COPY --chown=agnes:agnes . .
-
 
 # Bake every host-side artifact at /opt/agnes-host/ — the contract path
 # VM startup uses to extract files via `docker create` + `docker cp`
