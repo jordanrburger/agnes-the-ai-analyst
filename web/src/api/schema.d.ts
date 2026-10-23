@@ -23628,8 +23628,10 @@ export interface paths {
          *     ``count`` is every unread, unhandled notification. ``needs_you`` is how
          *     many items still wait on you, read or not, and ``needs_you_new`` how many
          *     of those arrived or came back since you last called ``POST /seen``. ``updates_unread`` counts unread
-         *     items that ask nothing of you. ``agents_need_you`` and, for an admin, ``admin_signals`` are the
-         *     agent runs and admin checks waiting on you; the Inbox badge adds both to ``needs_you``.
+         *     items that ask nothing of you. With the Home page on, ``agents_need_you`` and, for an admin,
+         *     ``admin_signals`` are the agent runs and admin checks waiting on you; Home adds both to
+         *     ``needs_you``. ``admin_signals`` is left out until the admin checks have been worked out once,
+         *     so this poll never runs them itself.
          */
         get: operations["unread_count_api_notifications_unread_count_get"];
         put?: never;
@@ -64021,16 +64023,10 @@ export interface components {
         };
         /** UnreadCount */
         UnreadCount: {
-            /**
-             * Admin Signals
-             * @default 0
-             */
-            admin_signals: number;
-            /**
-             * Agents Need You
-             * @default 0
-             */
-            agents_need_you: number;
+            /** Admin Signals */
+            admin_signals?: number | null;
+            /** Agents Need You */
+            agents_need_you?: number | null;
             /** Count */
             count: number;
             /**
