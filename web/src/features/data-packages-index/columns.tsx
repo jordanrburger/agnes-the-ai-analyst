@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import {
   KindGlyph,
+  StatusMark,
   type ActionsColumn,
   type Column,
   type Facet,
@@ -8,25 +9,6 @@ import {
   type FlatOrdering,
 } from '../../patterns'
 import type { OverviewDomain, OverviewPackage, OverviewShare } from './types'
-
-function WarnGlyph() {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <path
-        d="M12 4.5 21 19.5H3L12 4.5Z"
-        stroke="currentColor"
-        strokeWidth={1.8}
-        strokeLinejoin="round"
-      />
-      <path
-        d="M12 10v3.5M12 16.4v.2"
-        stroke="currentColor"
-        strokeWidth={1.8}
-        strokeLinecap="round"
-      />
-    </svg>
-  )
-}
 
 function NameCell({
   href,
@@ -64,11 +46,10 @@ export function shareReadout(shares: OverviewShare[]): ReactNode {
   if (shares.length === 0) {
     return (
       <span
-        className="fbar-card__access fbar-card__access--fixed adp-share--none"
+        className="fbar-card__access fbar-card__access--fixed"
         title="No group has been granted this — it appears in nobody's Library"
       >
-        <WarnGlyph />
-        <span>Not shared</span>
+        <StatusMark tone="needs-you" label="Not shared" />
       </span>
     )
   }
@@ -104,12 +85,10 @@ export const PACKAGE_COLUMNS: Column<OverviewPackage>[] = [
     cell: (p) =>
       p.table_count === 0 ? (
         <a
-          className="adp-chip adp-chip--warn"
           href={`/admin/tables?assign_to=${encodeURIComponent(p.id)}`}
           title="This package carries no tables — nothing is delivered until it does"
         >
-          <WarnGlyph />
-          <span>None</span>
+          <StatusMark tone="needs-you" label="None" />
         </a>
       ) : (
         <span className="adp-num">{p.table_count}</span>
@@ -172,8 +151,8 @@ export const DOMAIN_COLUMNS: Column<OverviewDomain>[] = [
     col: { width: '14%' },
     cell: (d) =>
       d.items_count === 0 ? (
-        <span className="adp-chip adp-chip--warn" title="This domain holds no memory items yet">
-          <span>None</span>
+        <span title="This domain holds no memory items yet">
+          <StatusMark tone="needs-you" label="None" />
         </span>
       ) : (
         <span className="adp-num">{d.items_count}</span>
@@ -242,17 +221,13 @@ export const FLAT_COLUMNS: Column<FlatEntry>[] = [
     cell: (e) =>
       e.contents === 0 && e.package ? (
         <a
-          className="adp-chip adp-chip--warn"
           href={`/admin/tables?assign_to=${encodeURIComponent(e.package.id)}`}
           title="This package carries no tables — nothing is delivered until it does"
         >
-          <WarnGlyph />
-          <span>None</span>
+          <StatusMark tone="needs-you" label="None" />
         </a>
       ) : e.contents === 0 ? (
-        <span className="adp-chip adp-chip--warn">
-          <span>None</span>
-        </span>
+        <StatusMark tone="needs-you" label="None" />
       ) : (
         <span className="adp-num">
           {e.contents}{' '}

@@ -623,7 +623,7 @@
                 {% for lv in ('read', 'contribute', 'manage') %}<option value="{{ lv }}"{% if g.level == lv %} selected{% endif %}>{{ _role[lv] }}</option>{% endfor %}
               </select></span>
               {% else %}
-              {{ detail.status(_role.get(g.level, g.level), 'info' if g.level != 'read' else '') }}
+              <span class="badge{% if g.level != 'read' %} badge--info{% endif %}">{{ _role.get(g.level, g.level) }}</span>
               {% endif %}
             </td>
             {% if _edit_groups %}
@@ -1606,7 +1606,7 @@
    its own value. #}
 {{ detail.side_open('') }}
   {{ detail.side_rows([
-       {'key': 'Status', 'html': True, 'val': detail.status(_status_label, _status_tone)|trim},
+       {'key': 'Status', 'html': True, 'val': detail.status(_status_label, _status_tone, mark={'final': 'ready', 'trashed': 'stopped'}.get(pub.status, 'draft'))|trim},
        {'key': 'Reach', 'val': _reach_label},
        {'key': 'Password', 'val': ('Set' if pub.password_active else 'Stored, inactive (not a public link)') if pub.has_password else 'None'},
        {'key': 'Head', 'val': ('v' ~ pub.head_version) if pub.head_version else ''},

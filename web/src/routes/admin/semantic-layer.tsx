@@ -14,6 +14,7 @@ import {
   SidePanel,
   ViewTabs,
   type FacetSelection,
+  type NoteItem,
 } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { needsPostgres, semanticLayerApi } from '../../features/admin-semantic-layer/api'
@@ -350,12 +351,42 @@ function AdminSemanticLayerRoute() {
     )
   })()
 
+  const sync = context.data?.sync
+  const syncNow = () => {
+    if (!refresh.isPending) refresh.mutate()
+  }
+  const syncItem: NoteItem | null =
+    sync && sync.last_status === 'error'
+      ? {
+          id: 'sync-failed',
+          tone: 'warn',
+          title: 'The last source sync failed',
+          detail: syncText(sync),
+          action: { label: refresh.isPending ? 'Syncing…' : 'Sync now', onClick: syncNow },
+        }
+      : sync && syncText(sync) === 'Never synced yet.'
+        ? {
+            id: 'sync-never',
+            tone: 'neutral',
+            title: 'Sources have never been synced',
+            detail: 'Coverage below is empty until the first sync reads each source.',
+            action: { label: refresh.isPending ? 'Syncing…' : 'Sync now', onClick: syncNow },
+          }
+        : null
+  const syncNotice = syncItem ? <Note items={[syncItem]} /> : null
+
   return (
     <IndexPage
       header={{
         title: 'Semantic layer',
         subtitle:
           'What each connected data source still has — and still lacks — across semantics, metrics, glossary, skills, agents and knowledge.',
+        menu: [
+          { label: refresh.isPending ? 'Syncing sources…' : 'Sync sources now', onSelect: syncNow },
+          { label: 'Sources', href: '/admin/data-sources' },
+          { label: 'Ontology builder', href: '/admin/ontology' },
+          { label: 'Semantic layer page', href: '/semantic-layer' },
+        ],
       }}
       primaryAction={{
         label: 'New',
@@ -379,29 +410,7 @@ function AdminSemanticLayerRoute() {
           }
         />
       }
-      notice={
-        <>
-          {context.data ? (
-            <Note
-              tone={context.data.sync.last_status === 'error' ? 'warn' : 'neutral'}
-              heading="Source sync"
-              action={{
-                label: refresh.isPending ? 'Syncing…' : 'Sync now',
-                onClick: () => {
-                  if (!refresh.isPending) refresh.mutate()
-                },
-              }}
-            >
-              {syncText(context.data.sync)}
-            </Note>
-          ) : null}
-          <Note tone="neutral" action={{ label: 'Ontology builder', href: '/admin/ontology' }}>
-            Definitions live on the <a href="/semantic-layer">Semantic layer</a> page and sources
-            connect at <a href="/admin/data-sources">Sources</a>. The ontology builder authors the
-            entity and relationship types the fact graph extracts against.
-          </Note>
-        </>
-      }
+      notice={syncNotice}
       sections={view}
     >
       <SidePanel

@@ -74,6 +74,8 @@ from app.instance_config import (
     get_studio_enabled,
 )
 from app.web.admin_nav import resolve_section_tabs
+from app.web.feature_off import feature_off, off_payload
+from app.web.look import look_next
 from app.web.page_registry import PAGES_DIR, fragment_name, routes_document
 from app.web.router import (
     _artifacts_enabled,
@@ -88,6 +90,8 @@ from app.web.router import (
     _personal_agent_conversation_agent_id,
     _set_web_csrf_cookie,
     _static_url,
+    _voice_enabled,
+    _voice_page_state,
     _web_journey_metrics_enabled,
     access_view_target,
     instance_initialized,
@@ -241,6 +245,7 @@ ACCESS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "memory_reviewer": _memory_reviewer_visible,
     "memory_proposal_reviewer": _memory_proposal_reviewer_visible,
 }
+WALLET_ACCESS: Final = frozenset({"wallet", "wallet_settings"})
 CHROMES: Final = frozenset({"admin", "app", "bare"})
 
 
@@ -280,6 +285,15 @@ def _library_named_redirect(request: Request, _user: dict[str, Any] | None) -> s
         return connections
     redirect = _library_redirect_when_named(request)
     return redirect.headers["location"] if redirect is not None else None
+
+
+def _named_destination_redirect(library_band: str) -> Callable[[Request, dict[str, Any] | None], str | None]:
+    def resolve(_request: Request, _user: dict[str, Any] | None) -> str | None:
+        from app.instance_config import get_named_browse_destinations_enabled
+
+        return None if get_named_browse_destinations_enabled() else library_band
+
+    return resolve
 
 
 _METRIC_CATALOG_CARRIED: Final = ("q", "model", "no_model", "domain", "source", "from_chat")
@@ -355,6 +369,8 @@ REDIRECTS: dict[str, Callable[[Request, dict[str, Any] | None], str | None]] = {
     "instance_initialized": _instance_initialized_redirect,
     "agents_builder": _agents_builder_redirect,
     "library_named": _library_named_redirect,
+    "data_packages_named": _named_destination_redirect("/library?section=data_package"),
+    "memory_named": _named_destination_redirect("/library?section=memory_domain"),
     "semantic_layer_tabs": _semantic_layer_redirect,
 }
 _SHELL_TEMPLATES: Final = {
@@ -1311,6 +1327,7 @@ def build_bootstrap(
     can_chat: bool = False,
     chat_return: Mapping[str, str] | None = None,
     request: Request | None = None,
+    off_page: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     user = user or {}
     uid = user.get("id")
@@ -1333,11 +1350,13 @@ def build_bootstrap(
         "route": route.path,
         "routes": [_route_entry(r, siblings or {}) for r in routes],
     }
+    if off_page:
+        bootstrap["feature_off"] = dict(off_page)
     if chat_return:
         bootstrap["chat_return"] = {"href": chat_return["href"], "label": chat_return["label"]}
     if uid is not None and route.path.startswith("/settings/"):
         bootstrap["settings"] = _settings_flags(request, user)
-    if route.guard in ("artifacts", "artifact_web_editor"):
+    if route.guard in ("artifacts", "artifact_web_editor", "chat"):
         bootstrap["artifacts"] = _artifact_settings()
     if route.path == "/me/personal-agent" and conversations_enabled():
         bootstrap["agent_conversations"] = True
@@ -1347,6 +1366,9 @@ def build_bootstrap(
         bootstrap["web_journey_metrics"] = True
     if route.guard == "chat" and uid is not None:
         bootstrap["user_memory"] = _chat_user_memory(user)
+    if route.guard == "chat":
+        bootstrap["chat_media_upload"] = _chat_media_upload()
+        bootstrap["voice"] = _voice_page_state() if _voice_enabled() else {"available": False, "ready": False}
     if get_news_enabled():
         bootstrap["news"] = True
     if _graph_enabled():
@@ -1373,6 +1395,12 @@ def _chat_user_memory(user: dict) -> dict[str, Any]:
     from src.source_access.principal import is_view_as
 
     return composer_state(str(user["id"]), user.get("email"), viewing_as=is_view_as(user))
+
+
+def _chat_media_upload() -> dict[str, str]:
+    from src.chat_upload_types import picker_accept, picker_hint
+
+    return {"accept": picker_accept("image", "document"), "hint": picker_hint("image", "document")}
 
 
 def _standing_instructions_enabled() -> bool:
@@ -1455,7 +1483,13 @@ def brand_tokens_css() -> str:
     return spa_theme_tokens_css(bundled_spa_theme(get_instance_theme()))
 
 
-def render_shell(request: Request, user: dict | None, route: SpaRoute, routes: list[SpaRoute]) -> Response:
+def render_shell(
+    request: Request,
+    user: dict | None,
+    route: SpaRoute,
+    routes: list[SpaRoute],
+    off_page: Mapping[str, Any] | None = None,
+) -> Response:
     token = _get_or_mint_web_csrf(request)
     ctx = _build_context(request, user=user)
     # The dev server serves its own assets, so a built manifest is neither read
@@ -1482,13 +1516,16 @@ def render_shell(request: Request, user: dict | None, route: SpaRoute, routes: l
                 can_chat=bool(ctx.get("can_chat")),
                 chat_return=ctx.get("chat_return"),
                 request=request,
+                off_page=off_page,
             )
         ),
         spa_asset_tags=asset_tags(None if serving_from_dev else read_manifest(), dev_server),
-        spa_skeleton=Markup("") if serving_from_dev else page_skeleton(route.path),
+        spa_skeleton=Markup("") if serving_from_dev or off_page else page_skeleton(route.path),
         spa_tokens_css=Markup(brand_tokens_css()),
     )
-    response = templates.TemplateResponse(request, _SHELL_TEMPLATES[route.chrome], ctx)
+    response = templates.TemplateResponse(
+        request, _SHELL_TEMPLATES[route.chrome], ctx, status_code=404 if off_page else 200
+    )
     _set_web_csrf_cookie(response, request, token)
     if route.private:
         response.headers["Referrer-Policy"] = "no-referrer"
@@ -1520,10 +1557,22 @@ def _make_handler(route: SpaRoute, routes: list[SpaRoute]) -> Callable[..., Any]
             if not await run_in_threadpool(REQUEST_GUARDS[route.guard], request, user):
                 return RedirectResponse("/")
         elif route.guard and not GUARDS[route.guard]():
+            off = feature_off(route.guard, user, request.url.path) if look_next(request) else None
+            if off is not None:
+                payload = off_payload(off, user, request.url.path)
+                return await run_in_threadpool(lambda: render_shell(request, user, route, routes, payload))
             if route.guard in NOT_FOUND_GUARDS:
                 raise HTTPException(status_code=404, detail="Not found")
             return RedirectResponse("/", status_code=302)
         if route.access and not await run_in_threadpool(ACCESS[route.access], user):
+            off = (
+                feature_off("wallet", user, request.url.path)
+                if route.access in WALLET_ACCESS and look_next(request)
+                else None
+            )
+            if off is not None:
+                payload = off_payload(off, user, request.url.path)
+                return await run_in_threadpool(lambda: render_shell(request, user, route, routes, payload))
             raise HTTPException(status_code=403, detail="Access denied")
         if param is not None or (splat and route.entity is not None):
             # Looked up live, not captured at build time: a test monkeypatches

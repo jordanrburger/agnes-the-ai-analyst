@@ -1,5 +1,6 @@
 import type { MouseEvent } from 'react'
-import { AppLink, Timestamp, type Column } from '../../patterns'
+import { AppLink, StatusMark, Timestamp, type Column } from '../../patterns'
+import type { StatusTone } from '../../patterns/statusWords'
 import type { IssueQueueRow } from './types'
 
 export function issueRef(row: IssueQueueRow): string {
@@ -12,24 +13,23 @@ export function issueDetailHref(row: IssueQueueRow, basePath: string): string {
 
 export type IssueViewer = 'admin' | 'reporter'
 
+function issueStatus(row: IssueQueueRow, isAdmin: boolean): { tone: StatusTone; label: string } {
+  if (row.status === 'resolved') return { tone: 'ready', label: 'Resolved' }
+  if (row.status === 'awaiting_customer')
+    return isAdmin
+      ? { tone: 'draft', label: 'Waiting on reporter' }
+      : { tone: 'needs-you', label: 'Waiting for you' }
+  return { tone: isAdmin ? 'needs-you' : 'draft', label: 'Open' }
+}
+
 export function statusBadge(row: IssueQueueRow, viewer: IssueViewer) {
   const isAdmin = viewer === 'admin'
-  const label =
-    row.status === 'resolved'
-      ? 'Resolved'
-      : row.status === 'awaiting_customer'
-        ? isAdmin
-          ? 'Waiting on reporter'
-          : 'Waiting for you'
-        : 'Open'
-  const accent =
-    row.status === 'resolved' ? 'success' : row.status === 'awaiting_customer' ? 'info' : 'warn'
   return (
     <>
-      <span className={'badge badge--' + accent}>{label}</span>
+      <StatusMark {...issueStatus(row, isAdmin)} />
       {isAdmin && row.external_error && (
-        <span className="badge badge--danger" title={row.external_error}>
-          Parked
+        <span title={row.external_error}>
+          <StatusMark tone="failed" label="Parked" />
         </span>
       )}
     </>

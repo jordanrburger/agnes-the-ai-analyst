@@ -1531,6 +1531,15 @@ FIELDS: dict[str, _Field] = {
         "help": "When a graph node is visible: if any of its supporting documents is "
         "readable (default), or only if all of them are, which hides more.",
     },
+    "graph.library_read_timeout_s": {
+        "label": "Library graph query time limit",
+        "area": "knowledge",
+        "group": "Node graph",
+        "tier": "advanced",
+        "unit": "seconds",
+        "help": "How long each Library graph query (the type map's node count, its edge count, and the "
+        "facets) may run before it is cancelled and the caller gets a timeout error.",
+    },
     "sharepoint.read_model": {
         "label": "How SharePoint access is decided",
         "area": "privacy",

@@ -1,3 +1,5 @@
+import { artifactLabel } from './artifactPick'
+
 const FENCE_BEGIN = '<<<UNTRUSTED_ARTIFACT_CONTENT '
 const FENCE_END = '<<<END_UNTRUSTED_ARTIFACT_CONTENT '
 const SELECTION_LEAD = 'Selection from the document'
@@ -44,7 +46,13 @@ const splitAttached = (text: string) => {
   const titles: string[] = []
   for (const item of list) {
     if (!isRecord(item) || typeof item.ref !== 'string') return null
-    titles.push(typeof item.title === 'string' && item.title ? item.title : item.ref)
+    titles.push(
+      artifactLabel({
+        ref: item.ref,
+        title: typeof item.title === 'string' ? item.title : null,
+        version: typeof item.version === 'number' ? item.version : null,
+      }),
+    )
   }
   return { titles, question: parsed.question }
 }

@@ -50,12 +50,12 @@ export const sameDisplay = (a: LibraryDisplay, b: LibraryDisplay) =>
 
 export const defaultDisplay = (): LibraryDisplay => ({ fields: null })
 
-export function viewHref(search: LibrarySearch): string {
+export function viewHref(search: LibrarySearch, path = '/library'): string {
   const params = new URLSearchParams()
   for (const [key, value] of Object.entries(nextSearch(search)))
     if (typeof value === 'string') params.set(key, value)
   const text = params.toString()
-  return text ? `/library?${text}` : '/library'
+  return text ? `${path}?${text}` : path
 }
 
 export const savedConfig: SavedViewsConfig<LibrarySearch, LibraryDisplay> = {
