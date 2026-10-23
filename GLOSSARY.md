@@ -281,6 +281,10 @@ _Avoid_: Group sync, directory sync, change feed
 The community marketplace where any signed-in user uploads their own skills, agents and plugins, gets them reviewed, and shares them; other users install, rate and vote on them.
 _Avoid_: Flea Market
 
+**Plugins (page)**:
+The page where a person sees and turns on what their agents can use: skills, plugins and connections, each with one button saying whether it is added, always on or needs a sign-in. Not the Store, where items are uploaded and reviewed, and not the Library, which holds data and files.
+_Avoid_: Marketplace (as the name of the page), integrations, extensions
+
 **Store Item**:
 One skill, agent or plugin uploaded to the Store, with its versions, review status and votes.
 _Avoid_: Entity, store entity

@@ -545,6 +545,12 @@ def test_required_org_entity_installs_for_group_members_and_locks(fresh_db):
     assert r2.status_code == 409
     assert r2.json()["detail"] == "entity_required"
 
+    page = client.get("/api/library/page", cookies={"access_token": anna_sess}).json()
+    row = next(r for sec in page["sections"] for r in sec["rows"] if r["id"] == "e1")
+    assert row["page"]["stack_locked"] is True
+    assert row["access"]["requirement"] == "required"
+    assert row["access"]["actions"]["remove"]["available"] is False
+
 
 # ---------------------------------------------------------------------------
 # The unified Browse shelf

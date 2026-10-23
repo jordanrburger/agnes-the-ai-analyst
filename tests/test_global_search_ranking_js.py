@@ -32,7 +32,7 @@ def _groups(query: str, **state) -> list[dict]:
         + json.dumps(query)
         + ", "
         + json.dumps(st)
-        + ");\nconsole.log(JSON.stringify(out.map((g) => ({label: g.label, typed: !!g.typed, lead: !!g.lead, tagless: !!g.tagless, rows: g.rows.map((r) => ({title: r.title, href: r.href, ask: !!r.ask}))}))));"
+        + ");\nconsole.log(JSON.stringify(out.map((g) => ({label: g.label, typed: !!g.typed, lead: !!g.lead, tagless: !!g.tagless, rows: g.rows.map((r) => ({title: r.title, href: r.href, ask: !!r.ask, where: r.where}))}))));"
     )
     out = subprocess.run([node, "-"], input=script, capture_output=True, text=True, check=False)
     assert out.returncode == 0, out.stderr
@@ -251,10 +251,12 @@ def test_admin_mode_puts_admin_pages_first_among_equal_matches():
     pages = PAGES + [
         {"label": "API tokens", "href": "/me/profile#tokens", "where": "Account", "keywords": "", "sub": ""},
         {"label": "People › Tokens", "href": "/admin/tokens", "where": "Admin", "keywords": "", "sub": ""},
+        {"label": "Access keys", "href": "/keys", "where": "Page", "keywords": "tokens", "sub": ""},
     ]
-    admin = next(g for g in _groups("tokens", admin=True, pages=pages) if g["label"] == "Pages")
+    admin = next(g for g in _groups("tokens", admin=True, pages=pages) if g["label"] == "Places")
+    assert {row["href"]: row["where"] for row in admin["rows"]}["/keys"] == "Go to"
     assert admin["rows"][0]["href"] == "/admin/tokens"
-    app = next(g for g in _groups("tokens", pages=pages) if g["label"] == "Pages")
+    app = next(g for g in _groups("tokens", pages=pages) if g["label"] == "Places")
     assert app["rows"][0]["href"] == "/me/profile#tokens"
 
 
@@ -357,5 +359,5 @@ def test_a_group_whose_heading_names_the_kind_drops_the_per_row_tag():
     chats = [{"id": "c1", "title": "Library cleanup", "message_count": 2}]
     groups = {g["label"]: g for g in _groups("library", chats=chats)}
     assert groups["Chats"]["tagless"] is True
-    assert groups["Pages"]["tagless"] is False, "pages mix Page, Help, Account and Admin"
+    assert groups["Places"]["tagless"] is False, "pages mix Page, Help, Account and Admin"
     assert "if (row.where && !group.tagless)" in SEARCH_JS.read_text(encoding="utf-8")
