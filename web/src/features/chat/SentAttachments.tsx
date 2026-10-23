@@ -1,7 +1,6 @@
-import { Badge } from '@keboola/design'
 import { ResourceChip } from '../../patterns/ResourceChip'
 import type { ChatApi } from './api'
-import { conversionLabel } from './uploadConversion'
+import { ConversionMark } from './ConversionMark'
 import type { UserBlocks } from './userBlocks'
 import { useSentConversions } from './useSentConversions'
 
@@ -27,11 +26,10 @@ export const SentAttachments = ({
         <ResourceChip key={`a-${i}`} kind="app" glyph="doc" name={title} neutral size="sm" />
       ))}
       {blocks.files.map((name, i) => {
-        const badge = conversionLabel(conversionOf(name))
         return (
           <span key={`f-${i}`} className="tw:inline-flex tw:items-center tw:gap-1">
             <ResourceChip kind="data" glyph="doc" name={name} neutral size="sm" />
-            {badge && <Badge>{badge}</Badge>}
+            <ConversionMark status={conversionOf(name)} />
           </span>
         )
       })}
