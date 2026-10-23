@@ -428,18 +428,20 @@ export const ChatPage = ({
   const starterQuestions = discuss.subject?.suggested_questions ?? []
   const voiceReady = voice?.ready === true
   const voiceAgents = agents.data ?? []
-  const voiceEnabled = voiceReady && voiceAgents.some((a) => a.voice_enabled === true)
-  const voiceCall = useVoiceCall(api, voiceReady, voiceEnabled)
+  const voiceCall = useVoiceCall(api, voiceReady, voiceReady)
   const refreshAfterCall = useVoiceRefresh(chatId, session.state.turnInFlight, session.reconcile)
-  useVoiceFrames(api, voiceEnabled, (frame) => {
+  useVoiceFrames(api, voiceReady, (frame) => {
     voiceCall.onPresence(frame)
     refreshAfterCall(frame)
   })
+  const boundAgentId = row?.agent_id ?? railRow?.agent_id ?? topic.data?.agent_id
   const callAgent =
     pickerAgent ??
-    (chatId
+    (chatId && boundAgentId
       ? undefined
-      : voiceAgents.find((a) => (agentPick.id ? a.id === agentPick.id : a.is_default === true)))
+      : voiceAgents.find((a) =>
+          !chatId && agentPick.id ? a.id === agentPick.id : a.is_default === true,
+        ))
   const target = callTarget(
     callAgent,
     discuss.subject !== null || isArtifactBound(row),
