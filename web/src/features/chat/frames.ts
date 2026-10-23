@@ -1,6 +1,7 @@
+import type { ChatAbout } from '../../patterns/askHandoff'
 import type { ClientFrame, ServerFrame, UserMsgFrame } from '../../api/chatFrames'
 
-export type UserMsgWire = UserMsgFrame & { reply_to_run_id?: string }
+export type UserMsgWire = UserMsgFrame & { reply_to_run_id?: string; about?: ChatAbout }
 
 const SERVER_FRAME_TYPES = {
   ready: true,

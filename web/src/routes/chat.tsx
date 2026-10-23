@@ -31,6 +31,9 @@ const validateSearch = (raw: Record<string, unknown>): ChatSearch =>
     }),
   )
 
+const withoutKey = (search: ChatSearch, drop: keyof ChatSearch): ChatSearch =>
+  Object.fromEntries(Object.entries(search).filter(([key]) => key !== drop))
+
 export const Route = createFileRoute('/chat')({
   validateSearch,
   component: ChatRoute,
@@ -85,6 +88,12 @@ function ChatRoute() {
       onCreated={(id) => void navigate({ search: { session: id }, replace: true })}
       onOpen={(id) => void navigate({ search: { session: id } })}
       onClearLink={() => void navigate({ search: {}, replace: true })}
+      onClearQuestion={() =>
+        void navigate({ search: (prev) => withoutKey(prev, 'q'), replace: true })
+      }
+      onClearAgent={() =>
+        void navigate({ search: (prev) => withoutKey(prev, 'agent'), replace: true })
+      }
       onNewChat={() => void navigate({ search: {} })}
     />
   )

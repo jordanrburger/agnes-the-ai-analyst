@@ -54,7 +54,9 @@ import { httpHref, refusalCopy, subjectTitle, targetFrom } from './artifactTarge
 import { intentOf, type DiscussSearch } from './discussLink'
 import { agentStartMessage, chatErrorCopy } from './errorCopy'
 import { acceptBody, type ComposerSeed } from './nextActions'
+import { useAgentLink } from './useAgentLink'
 import { useAgentPick, type AgentPick } from './useAgentPick'
+import { useBootHandoffs } from './useBootHandoffs'
 import { chatApi, errorCode, errorStatus } from './api'
 import { addSubject, runAddCommand } from './addCommand'
 import { Composer } from './Composer'
@@ -62,6 +64,7 @@ import { EMPTY_TAKEN } from './attachments'
 import type { MediaUpload } from './mediaAccept'
 import { createJourneys } from './journeys'
 import { ReachLineView } from './ReachLineView'
+import type { UploadAction } from './PlusMenu'
 import { RenameTopicDialog } from './RenameTopicDialog'
 import { SessionFilesPanel } from './SessionFilesPanel'
 import { StarterList } from './StarterList'
@@ -126,6 +129,8 @@ export interface ChatPageProps {
   onCreated: (chatId: string) => void
   onOpen: (chatId: string) => void
   onClearLink: () => void
+  onClearQuestion: () => void
+  onClearAgent: () => void
   onNewChat: () => void
 }
 
@@ -153,6 +158,8 @@ export const ChatPage = ({
   onCreated,
   onOpen,
   onClearLink,
+  onClearQuestion,
+  onClearAgent,
   onNewChat,
 }: ChatPageProps) => {
   const client = useMemo(() => chatApi(api), [api])
@@ -171,6 +178,7 @@ export const ChatPage = ({
   const contextDiscard = useRef(composerContext.discard)
   const lockedRef = useRef(false)
   const [renaming, setRenaming] = useState(false)
+  const [tool, setTool] = useState<UploadAction | null>(null)
   const sidePane = useSidePane()
   const [preview, setPreview] = useState<PreviewTarget | null>(null)
   const deckPane = useDeckPane(chatId, sidePane)
@@ -644,7 +652,7 @@ export const ChatPage = ({
     dismissTourIfShowing()
     const sendToAgent = () => {
       recordAccept(text)
-      session.send(text, attachments.take(), composerContext.take(text.trim() !== ''))
+      session.send(text, attachments.take(), composerContext.take(text.trim() !== '', text))
       if (embeddedAgent === null && landing.greetIfNew()) session.localReply(greetingFor(brand))
     }
     const offerGap = () => {
@@ -701,6 +709,35 @@ export const ChatPage = ({
       box?.setSelectionRange(blank[0], blank[1])
     })
   }
+
+  const bootTool = (action: UploadAction) => {
+    if (action !== 'artifact' && attachments.refuseIfCoDrive()) return
+    setTool(action)
+  }
+  useBootHandoffs({
+    chatId,
+    ready: !session.loading,
+    question: link.q,
+    value: draft.value,
+    setValue: setDraft,
+    setAbout: composerContext.setAbout,
+    addFiles: attachments.addFiles,
+    submit: (text) => submit(text),
+    openTool: bootTool,
+    clearQuestion: onClearQuestion,
+    focus: () => textareaRef.current?.focus(),
+  })
+  const linkedAgent =
+    embeddedAgent === null && chatId === null && !link.artifact && !link.action_preview
+      ? (link.agent ?? null)
+      : null
+  useAgentLink({
+    agentRef: linkedAgent,
+    settled: !agents.isPending,
+    agents: agents.data,
+    pick: agentPick.pick,
+    clear: onClearAgent,
+  })
 
   const lastQuestion = history[history.length - 1]
   const askAgain = lastQuestion && !readOnly ? () => session.send(lastQuestion) : null
@@ -1100,6 +1137,8 @@ export const ChatPage = ({
             idlePlaceholder={
               topicClosed ? 'This topic is done' : showLanding ? landing.view.placeholder : null
             }
+            dialog={tool === 'artifact' && canArtifacts.data !== true ? null : tool}
+            onDialogChange={setTool}
             call={
               target ? (
                 <CallButton
