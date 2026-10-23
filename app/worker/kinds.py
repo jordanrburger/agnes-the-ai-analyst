@@ -2496,6 +2496,20 @@ def _run_product_events_flush(payload: dict) -> dict:
     return flush()
 
 
+def _run_ops_export(payload: dict) -> dict:
+    from src.ops_export.runner import tick
+
+    days = payload.get("days")
+    return tick(
+        force=bool(payload.get("force")),
+        days=int(days) if days else None,
+        trigger=str(payload.get("trigger") or "scheduler"),
+    )
+
+
+_OPS_EXPORT_LEASE_S = 1800
+
+
 def _run_product_events_prune(payload: dict) -> dict:
     from src.product_events.sink import prune
 
@@ -3183,6 +3197,15 @@ def register_all_kinds() -> None:
             handler=_run_product_events_flush,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="ops-export",
+            handler=_run_ops_export,
+            lane=LIGHT_LANE,
+            lease_seconds=_OPS_EXPORT_LEASE_S,
             retry_in_seconds=None,
         )
     )

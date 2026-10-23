@@ -87,9 +87,9 @@ class OpsExportPgRepository:
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
-                    "INSERT INTO ops_export_state (id, tables) VALUES (:id, jsonb_build_object(:table, CAST(:outcome AS jsonb))) "
+                    "INSERT INTO ops_export_state (id, tables) VALUES (:id, jsonb_build_object(CAST(:table AS text), CAST(:outcome AS jsonb))) "
                     "ON CONFLICT (id) DO UPDATE SET "
-                    "tables = ops_export_state.tables || jsonb_build_object(:table, CAST(:outcome AS jsonb)), "
+                    "tables = ops_export_state.tables || jsonb_build_object(CAST(:table AS text), CAST(:outcome AS jsonb)), "
                     "updated_at = current_timestamp"
                 ),
                 {"id": _STATE_ID, "table": table, "outcome": json.dumps(outcome)},

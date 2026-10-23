@@ -830,6 +830,21 @@ def _product_events_schedules() -> "tuple[str, str] | None":
     return f"every {max(1, flush_interval_s // 60)}m", "daily 02:10"
 
 
+def _ops_export_schedule() -> "str | None":
+    try:
+        from src.ops_export import settings
+        from src.repositories import ops_export_repo, system_secrets_repo, use_pg
+
+        if not use_pg():
+            return None
+        provisioned = ops_export_repo().state().get("provisioned_at") is not None
+        armed = settings.enabled() and system_secrets_repo().has(settings.VAULT_TOKEN)
+    except Exception:
+        logger.exception("scheduler: could not read the ops export state; no ops-export row")
+        return None
+    return "every 1h" if provisioned or armed else None
+
+
 def _session_topics_schedule() -> "str | None":
     """``every Nh``/``every Nm`` row for the ``session-topics-assign`` job
     (design 2026-09-16), or ``None`` when clustering is off.
@@ -1191,6 +1206,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "product-events-prune": {
         "kind": "product-events-prune",
         "idempotency_key": "product-events-prune",
+    },
+    "ops-export": {
+        "kind": "ops-export",
+        "idempotency_key": "ops-export",
     },
 }
 
@@ -1934,6 +1953,12 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
     if product_events_scheds is not None:
         for name, sched in zip(("product-events-flush", "product-events-prune"), product_events_scheds):
             jobs.append((name, sched, "/api/jobs", "POST", _ENQUEUE_TIMEOUT_SEC, _ENQUEUE_BODIES[name]))
+
+    ops_export_sched = _ops_export_schedule()
+    if ops_export_sched is not None:
+        jobs.append(
+            ("ops-export", ops_export_sched, "/api/jobs", "POST", _ENQUEUE_TIMEOUT_SEC, _ENQUEUE_BODIES["ops-export"])
+        )
 
     return jobs
 

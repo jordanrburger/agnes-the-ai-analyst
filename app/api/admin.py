@@ -2221,6 +2221,52 @@ def _validate_product_events_section(sections: dict[str, dict[str, Any]]) -> Non
             )
 
 
+def _validate_ops_export_section(sections: dict[str, dict[str, Any]]) -> None:
+    if "ops_export" not in sections:
+        return
+    from src.ops_export import settings as ops_settings
+
+    patch = sections["ops_export"]
+    if not isinstance(patch, dict):
+        raise HTTPException(status_code=422, detail="ops_export must be an object")
+    unknown = sorted(key for key in patch if key not in ops_settings.EDITABLE_KEYS)
+    if unknown:
+        raise HTTPException(
+            status_code=422,
+            detail=f"unknown ops_export key(s): {', '.join(unknown)}. Editable: {', '.join(ops_settings.EDITABLE_KEYS)}",
+        )
+    for key in ("enabled", "include_recent"):
+        if patch.get(key) is not None and not isinstance(patch[key], bool):
+            raise HTTPException(status_code=422, detail=f"ops_export.{key} must be a boolean")
+    for key in ("endpoint", "bucket", "instance_slug"):
+        if patch.get(key) is not None and not isinstance(patch[key], str):
+            raise HTTPException(status_code=422, detail=f"ops_export.{key} must be a string")
+    endpoint = (patch.get("endpoint") or "").strip()
+    if endpoint:
+        try:
+            ops_settings.storage_hosts(endpoint)
+        except ops_settings.EndpointRefused as exc:
+            raise HTTPException(status_code=422, detail=f"ops_export.endpoint is not acceptable: {exc}") from exc
+    bucket = (patch.get("bucket") or "").strip()
+    if bucket and not ops_settings.valid_bucket(bucket):
+        raise HTTPException(status_code=422, detail=f"ops_export.bucket must look like in.c-<name>, got {bucket!r}")
+    slug = (patch.get("instance_slug") or "").strip()
+    if slug and not ops_settings.valid_slug(slug):
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "ops_export.instance_slug must be lower-case letters, digits and hyphens, starting with a "
+                f"letter or digit, at most 63 characters, got {slug!r}"
+            ),
+        )
+    for key, (_default, low, high) in ops_settings.INT_SETTINGS.items():
+        value = patch.get(key)
+        if value is None:
+            continue
+        if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+            raise HTTPException(status_code=422, detail=f"ops_export.{key} must be an integer between {low} and {high}")
+
+
 def _validate_jira_section(sections: dict[str, dict[str, Any]]) -> None:
     patch = sections.get("jira")
     if not isinstance(patch, dict):
@@ -3328,6 +3374,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "data_source": "restart",  # cross-process: THIS process reads it live (resolved per call; reset_cache() explicitly clears connectors.bigquery.access.get_bq_access's cache), but reset_cache() drops only the in-process overlay — under a role-split deployment (api/gateway/worker as separate processes, a documented mode) the scheduler and workers keep extracting against the pre-save coordinates until they are bounced, so a connection-settings save must not be reported as fully live; same reasoning as telegram above. NARROWED scope since D2.2/D2.3: this classification covers writes to THIS yaml overlay only — the Add-data wizard's Snowflake/Databricks panes (and every Keboola/BigQuery connection edit) now write the `source_connections` ROW instead (PUT/POST /api/admin/source-connections*), which every process reads live straight off the DB with no cache to bounce, so those saves carry no restart notice at all. A hand-edited `data_source.snowflake.*`/`data_source.databricks.*` yaml block is IGNORED (not merely stale) once a row of that type exists — connections_seed.py's own deprecation-warning pattern, not this restart flag — but still reachable (and still genuinely restart-classified) on an un-migrated instance with no row yet, or for a source this section still owns end-to-end (keboola's stack_url predates the registry too, though its own CRUD long since moved to source_connections as well).
     "support": "live",  # `intake_url` and `cutover_at` are read per send by the API and the worker (app/support_config.py::_setting -> get_value, no cache), and the scheduler re-derives its `support-sync` retry row and cadence (`support.retry_interval`) every minute (services/scheduler/__main__.py::reconcile_tick, #2855), so a save applies within a minute with no restart. An AGNES_SUPPORT_* environment override still needs a restart, but it locks the field read-only in the editor.
     "product_events": "live",
+    "ops_export": "live",
     "knowledge_repository": "live",
 }
 
@@ -4460,6 +4507,60 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "The model that reads a person's own message and picks out the standing instruction in it. It "
                 "sees that message and the person's current instructions only, with no tools. Read on every call."
+            ),
+        },
+    },
+    "ops_export": {
+        "enabled": {
+            "kind": "bool",
+            "default": _flag_default("ops_export", "enabled", False),
+            "hint": (
+                "Off by default. On: once a day Agnes writes the operating aggregates (the `agnes_ops_*` "
+                "numbers) to the Storage bucket below. Off, or a cleared token, stops the export and is never "
+                "turned back on by provisioning. Needs the Postgres app-state backend."
+            ),
+        },
+        "endpoint": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "The https address of the Storage API's connection host, `https://connection.<stack>`; only "
+                "Keboola stack hosts are accepted. Empty = nothing is sent. The Storage token goes in the "
+                "vault (`agnes admin ops-export token`), never in a field here."
+            ),
+        },
+        "bucket": {
+            "kind": "string",
+            "default": "",
+            "hint": "The Storage bucket id the tables live in, for example `in.c-<name>`. Read on every run.",
+        },
+        "instance_slug": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "The name every exported row carries: lower-case letters, digits and hyphens. Set by "
+                "provisioning; the export does not run without it."
+            ),
+        },
+        "interval_hours": {
+            "kind": "int",
+            "default": 24,
+            "hint": "Hours between runs, 1 to 168. Read on every scheduler tick.",
+        },
+        "window_days": {
+            "kind": "int",
+            "default": 7,
+            "hint": (
+                "Days of the daily tables re-sent on every run, 1 to 90. After a longer gap the window grows "
+                "on its own, up to 90."
+            ),
+        },
+        "include_recent": {
+            "kind": "bool",
+            "default": True,
+            "hint": (
+                "On by default. The most recent rows (recent LLM calls, sessions, audit errors, signals, "
+                "proposals, memory items and checks) go along with the aggregates; off sends aggregates only."
             ),
         },
     },
@@ -9137,6 +9238,7 @@ def update_server_config(
     # never typed.
     _validate_support_section(scrubbed_sections)
     _validate_product_events_section(scrubbed_sections)
+    _validate_ops_export_section(scrubbed_sections)
     _validate_jira_section(scrubbed_sections)
     _validate_sharepoint_section(scrubbed_sections)
     _validate_group_sources_section(scrubbed_sections)

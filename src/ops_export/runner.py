@@ -1,0 +1,409 @@
+from __future__ import annotations
+
+import hashlib
+import logging
+import time
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime, timedelta
+from typing import Any
+from uuid import uuid4
+
+from src.ops_export import rows, settings
+from src.ops_export.client import StorageClient, StorageError, TableMissing
+
+logger = logging.getLogger("src.ops_export")
+
+LEASE_NAME = "ops-export"
+LEASE_TTL_S = 1800
+MAX_WINDOW_DAYS = 90
+BACKOFF_BASE_S = 3600
+BACKOFF_MAX_S = 12 * 3600
+PAUSE_AFTER_FAILED_RUNS = 5
+OVERDUE_GRACE_H = 2
+JITTER_SPAN_S = 3600
+
+
+@dataclass
+class RunTotals:
+    ok: int = 0
+    missing: int = 0
+    skipped: int = 0
+    failed: int = 0
+    rows: int = 0
+    bytes: int = 0
+    first_failure: StorageError | None = None
+    failed_tables: list[str] = field(default_factory=list)
+
+
+def _emit(level: int, event: str, **fields: Any) -> None:
+    logger.log(level, event, extra={"event": event, **fields})
+
+
+def _utc(moment: datetime) -> datetime:
+    return moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
+
+
+def _age_h(moment: datetime | None, now: datetime) -> float | None:
+    return None if moment is None else round((now - _utc(moment)).total_seconds() / 3600, 2)
+
+
+def jitter_s(slug: str) -> int:
+    return int(hashlib.sha256(slug.encode("utf-8")).hexdigest(), 16) % JITTER_SPAN_S
+
+
+def due_at(state: dict[str, Any], cfg: dict[str, Any]) -> datetime | None:
+    last = state.get("last_attempt_at")
+    if last is None:
+        return None
+    failures = int(state.get("consecutive_failures") or 0)
+    if failures > 0:
+        delay = min(BACKOFF_MAX_S, BACKOFF_BASE_S * 2 ** (failures - 1))
+    else:
+        delay = max(0, cfg["interval_hours"] * 3600 - 3600) + jitter_s(cfg["instance_slug"])
+    return _utc(last) + timedelta(seconds=delay)
+
+
+def _token() -> str | None:
+    from src.repositories import system_secrets_repo
+
+    try:
+        return system_secrets_repo().get(settings.VAULT_TOKEN) or None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _window_days(table_state: dict[str, Any], now: datetime, cfg: dict[str, Any], override: int | None) -> int:
+    if override is not None:
+        return max(1, min(MAX_WINDOW_DAYS, override))
+    last = table_state.get("last_success_at")
+    if not last:
+        return MAX_WINDOW_DAYS
+    since = (now - datetime.fromisoformat(last)).days + 1
+    return max(cfg["window_days"], min(MAX_WINDOW_DAYS, since))
+
+
+def _export_table(
+    table: str,
+    *,
+    client: StorageClient,
+    repo: Any,
+    cfg: dict[str, Any],
+    now: datetime,
+    previous: dict[str, Any],
+    days_override: int | None,
+    totals: RunTotals,
+) -> dict[str, Any]:
+    table_id = f"{cfg['bucket']}.{table}"
+    description = client.describe(table_id)
+    kind = rows.table_kind(description.primary_key)
+    today = now.date()
+    since: date | None = None
+    if kind == rows.DAILY:
+        since = today - timedelta(days=_window_days(previous, now, cfg, days_override) - 1)
+    if table in rows.INSTANCE_TABLES:
+        from src.ops_export.instance_tables import read_instance_table
+
+        view_columns, view_rows = read_instance_table(table)
+    else:
+        view_columns, view_rows = repo.read_view(f"ops_{table}", since_day=since)
+    if since is not None:
+        client.delete_rows(table_id, [("instance", "eq", cfg["instance_slug"]), ("day", "ge", since.isoformat())])
+    imported = 0
+    if view_rows:
+        payload, imported = rows.build_csv(
+            description.columns,
+            description.primary_key,
+            view_columns,
+            view_rows,
+            instance=cfg["instance_slug"],
+            captured_at=now,
+            as_of=today,
+        )
+        client.import_csv(table_id, payload)
+        totals.bytes += len(payload)
+    totals.rows += imported
+    return {"status": "ok", "rows": imported, "kind": kind}
+
+
+def _run_tables(
+    tables: list[str],
+    *,
+    client: StorageClient,
+    repo: Any,
+    cfg: dict[str, Any],
+    now: datetime,
+    state: dict[str, Any],
+    days_override: int | None,
+    run_id: str,
+) -> RunTotals:
+    totals = RunTotals()
+    known = state.get("tables") or {}
+    for table in tables:
+        previous = known.get(table) or {}
+        outcome: dict[str, Any]
+        try:
+            outcome = _export_table(
+                table,
+                client=client,
+                repo=repo,
+                cfg=cfg,
+                now=now,
+                previous=previous,
+                days_override=days_override,
+                totals=totals,
+            )
+            outcome["last_success_at"] = now.isoformat()
+            totals.ok += 1
+        except TableMissing:
+            _emit(
+                logging.WARNING, "ops_export_table_missing", instance=cfg["instance_slug"], table=table, run_id=run_id
+            )
+            outcome = {"status": "missing", "last_success_at": previous.get("last_success_at")}
+            totals.missing += 1
+        except StorageError as exc:
+            outcome = _failed(table, exc, previous, cfg, run_id)
+            totals.failed += 1
+            totals.failed_tables.append(table)
+            totals.first_failure = totals.first_failure or exc
+        except Exception as exc:  # noqa: BLE001
+            wrapped = StorageError("read", type(exc).__name__)
+            outcome = _failed(table, wrapped, previous, cfg, run_id)
+            totals.failed += 1
+            totals.failed_tables.append(table)
+            totals.first_failure = totals.first_failure or wrapped
+        outcome["updated_at"] = now.isoformat()
+        repo.record_table(table, outcome)
+    return totals
+
+
+def _failed(
+    table: str, exc: StorageError, previous: dict[str, Any], cfg: dict[str, Any], run_id: str
+) -> dict[str, Any]:
+    _emit(
+        logging.WARNING,
+        "ops_export_table_failed",
+        instance=cfg["instance_slug"],
+        run_id=run_id,
+        table=table,
+        step=exc.step,
+        http_status=exc.http_status,
+        attempt=exc.attempt,
+        error_class=exc.error_class,
+    )
+    return {
+        "status": "failed",
+        "step": exc.step,
+        "error_class": exc.error_class,
+        "http_status": exc.http_status,
+        "last_success_at": previous.get("last_success_at"),
+    }
+
+
+def _tables(repo: Any, cfg: dict[str, Any]) -> tuple[list[str], int]:
+    names = [rows.view_table_name(v) for v in repo.ops_views()] + list(rows.INSTANCE_TABLES)
+    if cfg["include_recent"]:
+        return names, 0
+    kept = [n for n in names if not rows.is_recent_table(n)]
+    return kept, len(names) - len(kept)
+
+
+def tick(
+    *, force: bool = False, days: int | None = None, now: datetime | None = None, trigger: str = "scheduler"
+) -> dict[str, Any]:
+    from src.repositories import ops_export_repo, use_pg
+
+    if not use_pg():
+        return {"status": "skipped", "reason": "requires_postgres_backend"}
+    now = now or datetime.now(UTC)
+    cfg = settings.settings()
+    repo = ops_export_repo()
+    state = repo.state()
+    slug = cfg["instance_slug"]
+    provisioned = state.get("provisioned_at") is not None
+    token = _token() if (cfg["enabled"] or provisioned) else None
+    last_success_age = _age_h(state.get("last_success_at") or state.get("provisioned_at"), now)
+
+    def finish(label: str, **extra: Any) -> dict[str, Any]:
+        if provisioned or cfg["enabled"]:
+            _emit(
+                logging.INFO,
+                "ops_export_tick",
+                instance=slug,
+                state=label,
+                last_success_age_h=_age_h(state.get("last_success_at"), now),
+            )
+        return {"status": label, **extra}
+
+    if not cfg["enabled"] or not token:
+        reason = "switch_off" if not cfg["enabled"] else "token_cleared"
+        if provisioned:
+            _emit(logging.INFO, "ops_export_disabled", instance=slug, reason=reason)
+            return finish("disabled", reason=reason)
+        _emit(logging.INFO, "ops_export_skipped", instance=slug, reason="not_configured")
+        return {"status": "skipped", "reason": "not_configured"}
+
+    overdue_after = cfg["interval_hours"] + OVERDUE_GRACE_H
+    if last_success_age is not None and last_success_age > overdue_after:
+        _emit(
+            logging.ERROR,
+            "ops_export_overdue",
+            instance=slug,
+            last_success_age_h=last_success_age,
+            last_error_class=state.get("last_error_class"),
+        )
+
+    try:
+        connection_host, import_host = settings.storage_hosts(cfg["endpoint"])
+        refusal = None if settings.valid_bucket(cfg["bucket"]) and settings.valid_slug(slug) else "invalid_destination"
+    except settings.EndpointRefused:
+        refusal = "endpoint_refused"
+    if refusal is not None:
+        _emit(
+            logging.ERROR,
+            "ops_export_push_failed",
+            instance=slug,
+            run_id=None,
+            destination_host=None,
+            bucket=cfg["bucket"],
+            table=None,
+            http_status=None,
+            attempt=0,
+            error_class=refusal,
+            tables_failed=0,
+            paused=bool(state.get("paused")),
+        )
+        return finish("failing", reason=refusal)
+
+    due = due_at(state, cfg)
+    if not force and due is not None and now < due:
+        return finish("paused" if state.get("paused") else "not_due", next_due_at=due.isoformat())
+
+    from app.coordination.base import CoordinationUnavailable
+    from app.coordination.factory import coordination
+    from app.coordination.leases import default_holder_id
+
+    holder = default_holder_id()
+    held = False
+    try:
+        if not coordination().lease_acquire(LEASE_NAME, holder, ttl_s=LEASE_TTL_S):
+            return finish("running")
+        held = True
+    except CoordinationUnavailable:
+        logger.warning("ops export: coordination backend unavailable; proceeding unserialized")
+    try:
+        return _run(
+            repo=repo,
+            cfg=cfg,
+            state=state,
+            token=token,
+            hosts=(connection_host, import_host),
+            now=now,
+            days=days,
+            trigger=trigger,
+        )
+    finally:
+        if held:
+            try:
+                coordination().lease_release(LEASE_NAME, holder)
+            except CoordinationUnavailable:
+                pass
+
+
+def _run(
+    *,
+    repo: Any,
+    cfg: dict[str, Any],
+    state: dict[str, Any],
+    token: str,
+    hosts: tuple[str, str],
+    now: datetime,
+    days: int | None,
+    trigger: str,
+) -> dict[str, Any]:
+    from src.audit_helpers import log_safe
+
+    run_id = uuid4().hex[:12]
+    slug = cfg["instance_slug"]
+    started = time.monotonic()
+    repo.set_state(last_attempt_at=now)
+    tables, skipped_recent = _tables(repo, cfg)
+    client = StorageClient(hosts[0], hosts[1], token)
+    totals = _run_tables(
+        tables,
+        client=client,
+        repo=repo,
+        cfg=cfg,
+        now=now,
+        state=state,
+        days_override=days,
+        run_id=run_id,
+    )
+    totals.skipped = totals.missing + skipped_recent
+    duration_ms = int((time.monotonic() - started) * 1000)
+    failed = totals.failed > 0 or (totals.ok == 0 and bool(tables))
+    previous_failures = int(state.get("consecutive_failures") or 0)
+    if not failed:
+        repo.set_state(last_success_at=now, consecutive_failures=0, paused=False, last_error_class=None)
+        if state.get("paused"):
+            _emit(logging.INFO, "ops_export_resumed", instance=slug, consecutive_failures=0)
+        _emit(
+            logging.INFO,
+            "ops_export_push_ok",
+            instance=slug,
+            run_id=run_id,
+            window_days=days or cfg["window_days"],
+            tables_ok=totals.ok,
+            tables_skipped=totals.skipped,
+            rows=totals.rows,
+            bytes=totals.bytes,
+            duration_ms=duration_ms,
+            destination_host=hosts[0],
+        )
+        label = "ok"
+    else:
+        failures = previous_failures + 1
+        paused = failures >= PAUSE_AFTER_FAILED_RUNS
+        first = totals.first_failure
+        error_class = first.error_class if first else "no_table_imported"
+        repo.set_state(consecutive_failures=failures, paused=paused, last_error_class=error_class)
+        _emit(
+            logging.ERROR,
+            "ops_export_push_failed",
+            instance=slug,
+            run_id=run_id,
+            destination_host=hosts[0],
+            bucket=cfg["bucket"],
+            table=totals.failed_tables[0] if totals.failed_tables else None,
+            http_status=first.http_status if first else None,
+            attempt=first.attempt if first else 0,
+            error_class=error_class,
+            tables_failed=totals.failed,
+            paused=paused,
+        )
+        if paused and not state.get("paused"):
+            _emit(logging.ERROR, "ops_export_paused", instance=slug, consecutive_failures=failures)
+        label = "failing"
+    log_safe(
+        user_id=None,
+        action="ops_export.run",
+        resource="ops_export",
+        params={
+            "run_id": run_id,
+            "trigger": trigger,
+            "tables_ok": totals.ok,
+            "tables_failed": totals.failed,
+            "tables_skipped": totals.skipped,
+            "rows": totals.rows,
+            "bytes": totals.bytes,
+        },
+        client_kind="scheduler",
+    )
+    return {
+        "status": label,
+        "run_id": run_id,
+        "tables_ok": totals.ok,
+        "tables_failed": totals.failed,
+        "tables_skipped": totals.skipped,
+        "rows": totals.rows,
+        "bytes": totals.bytes,
+    }

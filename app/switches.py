@@ -2180,6 +2180,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="ops_export",
+        purpose="config",
+        config_keys=("ops_export", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Ops export: once a day Agnes computes the operating aggregates behind the `agnes_ops_*` views "
+            "(counts, rates, durations, labels and, unless `ops_export.include_recent` is off, the most recent "
+            "rows with opaque ids; never a prompt, message, title, query, file name or person) and writes them "
+            "to the Keboola Storage bucket set under `ops_export.endpoint` and `ops_export.bucket`, tagged with "
+            "this instance's name. The Storage token lives in the vault. Off by default; the operator's "
+            "provisioning call may turn it on once, and an explicit off, or clearing the token, is never "
+            "overwritten. Postgres only; on the DuckDB app-state backend the switch has no effect. Independent "
+            "of `maintainer_ops`."
+        ),
+    ),
+    Switch(
         name="knowledge_repository",
         purpose="rollout",
         introduced="2026-10-20",
