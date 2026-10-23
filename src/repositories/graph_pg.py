@@ -3324,11 +3324,10 @@ class GraphPgRepository:
         Deliberately scoped to `all_evidence=False` only — the
         `all_evidence=True` branch keeps its own `NOT EXISTS` checks
         unchanged below, out of caution, even though the same admin
-        short-circuit makes them vacuous too. The non-fast-path SQL text
-        below (non-admin, or `all_evidence=True`) is unchanged."""
+        short-circuit makes them vacuous too."""
         own_vis = scope.fact_claim_visible("c2", "cand.subject_id")
         vis3 = scope.claim_visible("c3")
-        vis_ec = scope.claim_visible("ec")
+        endpoints = scope.edge_endpoint_evidence("endpoint_claims", all_evidence=scope.all_evidence)
         revealed_visible = scope.revealed_with_evidence(
             "cand.subject_id IN (SELECT subject_id FROM revealed_ids)", "rv.fact_id = cand.subject_id"
         )
@@ -3392,50 +3391,28 @@ class GraphPgRepository:
         return Sql(
             candidates_sql
             + f""",
-            endpoint_claims AS (
-                -- `audience` selected alongside `corpus_id` so `vis_ec`
-                -- (Task 10's audience selector) has a column to read off
-                -- this alias — same reasoning as `search()`'s own copy.
-                SELECT DISTINCT cand.subject_id AS subject_id, c.corpus_id AS corpus_id, c.audience AS audience,
-                       c.corpus_file_id AS corpus_file_id
-                FROM candidates cand
-                JOIN edges e ON (e.src = cand.subject_id OR e.dst = cand.subject_id)
-                JOIN claims c ON c.edge_id = e.id
-                WHERE NOT EXISTS (
-                    SELECT 1 FROM corrections co
-                    WHERE co.subject_kind = 'edge' AND co.subject_id = e.id
-                      AND co.verdict IN ('wrong', 'restricted')
-                )
-            ),
             visible AS {"MATERIALIZED " if materialized else ""}(
                 SELECT cand.subject_id,
                        (cand.subject_id IN (SELECT subject_id FROM revealed_ids)) AS is_revealed
                 FROM candidates cand
+                LEFT JOIN {endpoints} ON endpoint_claims.subject_id = cand.subject_id
                 WHERE {revealed_visible}
-                   OR (
-                        NOT {all_ev_sql}
-                        AND (
-                            {own_vis}
-                            OR EXISTS (SELECT 1 FROM endpoint_claims ec WHERE ec.subject_id = cand.subject_id AND {vis_ec})
-                        )
-                   )
+                   OR (NOT {all_ev_sql} AND (endpoint_claims.any_readable OR {own_vis}))
                    OR (
                         {all_ev_sql}
                         AND (
                             EXISTS (SELECT 1 FROM claims c2 WHERE c2.fact_id = cand.subject_id)
-                            OR EXISTS (SELECT 1 FROM endpoint_claims ec WHERE ec.subject_id = cand.subject_id)
+                            OR endpoint_claims.subject_id IS NOT NULL
                         )
                         AND NOT EXISTS (
                             SELECT 1 FROM claims c3
                             WHERE c3.fact_id = cand.subject_id AND NOT ({vis3})
                         )
-                        AND NOT EXISTS (
-                            SELECT 1 FROM endpoint_claims ec WHERE ec.subject_id = cand.subject_id AND NOT ({vis_ec})
-                        )
+                        AND COALESCE(endpoint_claims.all_readable, TRUE)
                    )
             )
             """,
-            merge_params(own_vis, vis3, vis_ec),
+            merge_params(own_vis, vis3, endpoints),
         )
 
     def count_visible_nodes_by_type(self, scope: ReadScope) -> Dict[str, int]:
