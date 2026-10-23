@@ -22,6 +22,7 @@ import {
   useFacetMenu,
 } from '../../patterns'
 import { appliedCount, applyFacets, type FacetSelection } from '../../patterns/facets'
+import { WorkingCopiesSection } from '../artifact-editor/WorkingCopiesSection'
 import { plural } from './format'
 import { T } from './styles'
 import type { ArtifactRowData, FacetQuery } from './types'
@@ -195,6 +196,7 @@ export interface ArtifactsFiltersPageProps {
 }
 
 export interface ArtifactSettings {
+  web_editor?: boolean
   public_links: boolean
   default_visibility: 'instance' | 'public'
   host: string | null
@@ -1425,6 +1427,7 @@ export function ArtifactsFiltersPage({
               primaryAction={headerPrimary}
             />
             {viewTabs}
+            {!isLibrary && instanceSettings?.web_editor && <WorkingCopiesSection client={client} />}
             {isLibrary && (
               <>
                 <div className="fbar fbar--ranked" role="group" aria-label="Find systems">
@@ -1657,6 +1660,7 @@ export function ArtifactsFiltersPage({
           client={client}
           publicLinks={instanceSettings?.public_links ?? true}
           defaultVisibility={instanceSettings?.default_visibility ?? 'instance'}
+          webEditor={instanceSettings?.web_editor === true}
           preset={newArtifactPreset}
         />
       </div>

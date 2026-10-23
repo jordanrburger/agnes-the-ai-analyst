@@ -537,6 +537,11 @@
   {% if can_manage and pub.status == 'trashed' %}
   <button type="button" class="btn btn-primary" id="pd-restore" data-pd-restore>Restore from trash</button>
   {% endif %}
+  {% if web_editor_state == 'edit' %}
+  <button type="button" class="btn btn-secondary" id="pd-edit">Edit</button>
+  {% elif web_editor_state == 'final' %}
+  <button type="button" class="btn btn-secondary" id="pd-edit-final" disabled>Reopen as draft to edit</button>
+  {% endif %}
   {% if can_owner and pub.status != 'trashed' %}
   {# A shortcut, not a second editing path: sharing is edited in the People
      & access section below, and this jumps there (js focuses its picker). #}
