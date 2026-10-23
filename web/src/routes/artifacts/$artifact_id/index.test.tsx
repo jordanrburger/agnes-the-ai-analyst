@@ -185,6 +185,6 @@ describe('artifact viewer', () => {
     await user.click(screen.getAllByRole('button', { name: 'Details' })[0]!)
     expect(await screen.findByText('Q3 by region.')).toBeInTheDocument()
     expect(screen.getByText('Your role')).toBeInTheDocument()
-    expect(screen.getByText('Nothing linked yet.')).toBeInTheDocument()
+    expect(screen.getByText(/^Nothing linked yet\./)).toBeInTheDocument()
   })
 })

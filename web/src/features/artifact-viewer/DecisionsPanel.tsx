@@ -11,6 +11,7 @@ import {
   OverflowMenu,
   StateView,
   StatusMark,
+  shortDate,
   type OverflowMenuItem,
 } from '../../patterns'
 import { ProseInline } from '../../patterns/ProseView'
@@ -132,7 +133,7 @@ function decisionsApi(api: ApiClient, id: string) {
 function OutcomeMark({ d }: { d: Decision | Draft }) {
   if (d.outcome === 'rejected') return <StatusMark tone="stopped" label="Rejected" compact />
   if (d.outcome === 'deferred') return <StatusMark tone="paused" label="Deferred" compact />
-  return <StatusMark tone="ready" label="Accepted" compact />
+  return null
 }
 
 interface FormValues {
@@ -245,7 +246,7 @@ export function DecisionsBody({ ctx }: { ctx: DecisionsContext }) {
       )}
       {writer && !ctx.aiAvailable && ctx.versions.length > 0 && (
         <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
-          Suggestions need a server-side model; an admin sets one in the AI config.
+          AI suggestions aren’t set up on this instance. Ask an admin to turn them on.
         </p>
       )}
       {drafts && (
@@ -314,7 +315,14 @@ export function DecisionsBody({ ctx }: { ctx: DecisionsContext }) {
       ) : list.isError ? (
         <StateView state="failed" message="Decisions couldn’t be loaded." />
       ) : decisions.length === 0 ? (
-        <StateView state="empty" message="No decisions recorded yet." />
+        <StateView
+          state="empty"
+          message={
+            writer
+              ? 'No decisions recorded yet. Record the first one with Record a decision.'
+              : 'No decisions recorded yet.'
+          }
+        />
       ) : (
         <div className="tw:flex tw:flex-col tw:gap-1">
           {decisions.map((d) => {
@@ -344,7 +352,7 @@ export function DecisionsBody({ ctx }: { ctx: DecisionsContext }) {
                     d.superseded ? 'superseded' : null,
                     d.version_number ? `v${d.version_number}` : null,
                     d.decided_by_name,
-                    d.decided_at ? d.decided_at.slice(0, 10) : null,
+                    d.decided_at ? shortDate(new Date(d.decided_at)) : null,
                   ]
                     .filter(Boolean)
                     .join(' · ')}
@@ -638,6 +646,11 @@ function DecisionForm({
           <span className="tw:text-sm tw:font-medium">Comments it came from</span>
           {threads.isPending ? (
             <StateView state="loading" message="Loading comments…" />
+          ) : threads.isError ? (
+            <StateView
+              state="failed"
+              message="Comments couldn’t be loaded, so none can be picked."
+            />
           ) : shown.length === 0 ? (
             <span className="tw:text-sm tw:text-muted-foreground">No comments yet.</span>
           ) : (

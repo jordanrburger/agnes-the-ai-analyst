@@ -185,7 +185,7 @@ function Summary({ ctx }: { ctx: DetailsContext }) {
           </div>
           {!ctx.viewer?.ai_available && (
             <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
-              Generate with AI needs a server-side model; an admin sets one in the AI config.
+              AI suggestions aren’t set up on this instance. Ask an admin to turn them on.
             </p>
           )}
         </div>
@@ -247,7 +247,12 @@ function Related({ ctx }: { ctx: DetailsContext }) {
   })
   const related = links.data?.related ?? []
   const groups: { label: string; rows: LinkRow[]; empty: string; removable: boolean }[] = [
-    { label: 'Related', rows: related, empty: 'Nothing linked yet.', removable: canChange },
+    {
+      label: 'Related',
+      rows: related,
+      empty: canChange ? 'Nothing linked yet. Add one with Add related.' : 'Nothing linked yet.',
+      removable: canChange,
+    },
     {
       label: 'References',
       rows: links.data?.references ?? [],
