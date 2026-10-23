@@ -1568,7 +1568,12 @@
           if (!res.ok) { await window.alertModal(await errorMessage(res, "Could not generate a summary")); return; }
           const s = await res.json();
           $("pd-summary-input").value = s.summary || "";
-          $("pd-keywords-input").value = (s.keywords || []).join(", ");
+          const tagsInput = $("pd-public-tags-input");
+          if (tagsInput && s.keywords && s.keywords.length) {
+            tagsInput.value = s.keywords.join(", ");
+            $("pd-public-tags-form").hidden = false;
+            $("pd-public-tags-edit").hidden = true;
+          }
           suggestionToken = s.suggestion_token || null;
           toast("success", "Suggestion ready — review it, then save");
           $("pd-summary-input").focus();
@@ -1581,12 +1586,9 @@
       });
       const saveSummaryBtn = $("pd-summary-save");
       saveSummaryBtn.addEventListener("click", async function () {
-        const keywords = $("pd-keywords-input").value.split(",")
-          .map(function (k) { return k.trim(); })
-          .filter(function (k) { return k; });
         setBusy(saveSummaryBtn, true, "Saving…");
         try {
-          const body = { summary: $("pd-summary-input").value.trim() || null, keywords: keywords };
+          const body = { summary: $("pd-summary-input").value.trim() || null };
           if (suggestionToken) body.suggestion_token = suggestionToken;
           const res = await patchJSON(
             base + "/versions/" + encodeURIComponent(summaryEditBtn.dataset.version) + "/summary",

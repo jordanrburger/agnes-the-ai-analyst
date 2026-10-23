@@ -160,7 +160,7 @@ const APP_BULK_WORDS: Record<BulkAction, string> = {
   final: 'marked as final',
   draft: 'reopened as drafts',
   watch: 'watched',
-  tag: 'tagged',
+  tag: 'labelled',
   trash: 'moved to trash',
   restore: 'restored',
 }

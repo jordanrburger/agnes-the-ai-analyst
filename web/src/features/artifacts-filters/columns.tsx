@@ -168,7 +168,9 @@ export function rowTags(
       key={`${source}:${tag}`}
       variant="tag"
       color={active.includes(tag) ? 'blue-inverse' : 'gray-inverse'}
+      title={source === 'mine' ? 'My label: only you see it' : undefined}
     >
+      {source === 'mine' && <Lock aria-hidden size={10} style={{ marginRight: 3 }} />}
       {tag}
     </Badge>
   ))

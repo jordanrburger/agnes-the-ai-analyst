@@ -1308,6 +1308,7 @@ class ArtifactsPgRepository:
         writing_style_ref: str | None = None,
         writing_style_digest: str | None = None,
         publish_token: str | None = None,
+        inherit_keywords: bool = False,
     ) -> None:
         """Write the ``reserved`` row that claims the object keys.
 
@@ -1315,6 +1316,17 @@ class ArtifactsPgRepository:
         (``src/artifacts/summaries.py``); a summary given here is the
         author's, so it is stamped ``summary_source='author'``.
         """
+        if inherit_keywords and keywords is None:
+            served = conn.execute(
+                sa.text(
+                    "SELECT v.keywords FROM artifacts a JOIN artifact_versions v "
+                    "ON v.artifact_id = a.id AND v.number = a.head_version AND v.state = 'live' "
+                    "WHERE a.id = :id"
+                ),
+                {"id": artifact_id},
+            ).first()
+            if served is not None and served[0]:
+                keywords = list(served[0])
         conn.execute(
             sa.text(
                 """

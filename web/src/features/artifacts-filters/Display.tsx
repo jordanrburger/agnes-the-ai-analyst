@@ -48,7 +48,7 @@ export interface DisplayPrefs {
   cardShown?: readonly Property[]
 }
 
-export const CARD_OPT_IN: readonly Property[] = ['summary', 'tags', 'marks']
+export const CARD_OPT_IN: readonly Property[] = ['summary', 'topics', 'tags', 'marks']
 
 export function layoutOf(prefs: DisplayPrefs): Layout {
   return prefs.layout === 'grid' ? 'grid' : 'list'
@@ -222,7 +222,7 @@ const UNKNOWN = '\u0000unknown'
 const LAST = new Set([NO_AGENT, NO_TAGS, UNKNOWN])
 const SENTINEL_LABELS: Record<string, string> = {
   [NO_AGENT]: 'Not made by an agent',
-  [NO_TAGS]: 'No tags',
+  [NO_TAGS]: 'No labels',
   [UNKNOWN]: 'Unknown',
 }
 
