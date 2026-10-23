@@ -498,7 +498,7 @@ function WatchForm({
 
               {kind === 'url' && (
                 <FormGroup>
-                  <Label htmlFor={ids.headerValue}>Auth header value</Label>
+                  <Label htmlFor={ids.headerValue}>Auth header value (optional)</Label>
                   <FormGroup.TextInput
                     id={ids.headerValue}
                     type="password"

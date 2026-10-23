@@ -30,7 +30,7 @@ export const WATCH_CHANNEL_KEYS = {
 export const NEW_CHANNEL = '__new'
 
 export const AUTH_HEADER_HELP =
-  'For receivers that need their own key, e.g. Authorization: Bearer … Stored encrypted, never shown again.'
+  'For receivers that need their own key, for example Authorization: Bearer … Stored encrypted and never shown again.'
 
 export function authHeaderFrom(
   name: string,
@@ -39,7 +39,8 @@ export function authHeaderFrom(
   const n = name.trim()
   const v = value.trim()
   if (!n && !v) return null
-  if (!n || !v) throw new Error('Fill in both the header name and its value, or leave both empty.')
+  if (!n || !v)
+    throw new Error('Fill in both the auth header name and its value, or leave both empty.')
   return { name: n, value: v }
 }
 
