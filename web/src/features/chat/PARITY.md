@@ -366,7 +366,7 @@ No @mentions or mode chips exist on the Jinja page.
 
 ### Co-presence
 
-- [x] Participant roster from `session_participants` — `renderParticipants`, `renderCoPresence`
+- [x] Participant roster from `session_participants` — `renderParticipants`, `renderCoPresence` (React: `useParticipants` renders the frame like Jinja; neither head gets one today because no server code sends `session_participants` — the frame is declared in `app/chat/frames.py` only)
 - [x] "Co-drive" pill — `renderCoPresence`
 - [x] Sender email on messages from another participant — `renderMessage` (`msg-sender-attr`) (`MessageBubble` `author`, already in `UserMessage`)
 - [x] Attachments off in co-drive: "Attachments aren't available in a co-drive session — the shared sandbox can't reach your workspace." — `ChatAttachments.setCoDrive`
