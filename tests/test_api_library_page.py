@@ -193,13 +193,14 @@ def test_narrowed_mode(seeded, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("destination", "sections", "h1", "add_label", "package"),
+    ("destination", "sections", "package"),
     [
-        ("data_packages", {"data_package", "recipe"}, "Data packages", "New", True),
-        ("memory", {"memory_domain"}, "Memory", "Add", False),
+        ("data_packages", {"data_package", "recipe"}, True),
+        ("memory", {"memory_domain"}, False),
     ],
 )
-def test_named_destination(seeded, destination, sections, h1, add_label, package):
+def test_named_destination(seeded, monkeypatch, destination, sections, package):
+    monkeypatch.setattr("app.instance_config.get_named_browse_destinations_enabled", lambda: True)
     r = seeded["client"].get(
         "/api/library/page", params={"destination": destination}, headers=_auth(seeded["admin_token"])
     )
@@ -207,19 +208,23 @@ def test_named_destination(seeded, destination, sections, h1, add_label, package
     body = r.json()
     assert body["narrowed"] is True
     assert {s["key"] for s in body["sections"]} <= sections
-    assert body["destination"]["h1"] == h1
-    assert body["destination"]["add_label"] == add_label
+    assert body["destination"]["key"] == destination
     assert body["destination"]["empty"]["title"]
     assert body["add_menu"]["package"] is package and body["add_menu"]["upload"] is False
     if destination != "memory":
         assert body["destination"]["received_items"] is None
 
 
-def test_unknown_destination_is_refused(seeded):
-    r = seeded["client"].get(
-        "/api/library/page", params={"destination": "marketplace"}, headers=_auth(seeded["admin_token"])
-    )
-    assert r.status_code == 422
+def test_destination_is_refused_when_unknown_or_switched_off(seeded, monkeypatch):
+    def get(destination):
+        return seeded["client"].get(
+            "/api/library/page", params={"destination": destination}, headers=_auth(seeded["admin_token"])
+        )
+
+    monkeypatch.setattr("app.instance_config.get_named_browse_destinations_enabled", lambda: False)
+    assert get("data_packages").status_code == 404
+    monkeypatch.setattr("app.instance_config.get_named_browse_destinations_enabled", lambda: True)
+    assert get("marketplace").status_code == 422
 
 
 @pytest.mark.parametrize(

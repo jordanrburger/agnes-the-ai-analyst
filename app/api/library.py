@@ -659,6 +659,8 @@ def _build_library_page(
     from app.web.browse_destinations import DESTINATIONS, LIBRARY_NARROW
 
     if named is not None:
+        if not get_named_browse_destinations_enabled():
+            raise HTTPException(status_code=404, detail="not_found")
         destination = DESTINATIONS[named]
     else:
         destination = LIBRARY_NARROW if get_named_browse_destinations_enabled() else None

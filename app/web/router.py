@@ -2215,7 +2215,7 @@ def _library_redirect_when_named(request: Request) -> RedirectResponse | None:
     if section == "data_package":
         return RedirectResponse(url="/data-packages", status_code=302)
     if section == "recipe":
-        return RedirectResponse(url="/data-packages#recipes", status_code=302)
+        return RedirectResponse(url="/data-packages?section=recipe", status_code=302)
     if section == "memory_domain":
         return RedirectResponse(url="/memory", status_code=302)
     if section in ("skill", "plugin"):

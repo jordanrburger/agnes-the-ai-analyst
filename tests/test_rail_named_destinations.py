@@ -126,7 +126,7 @@ class TestRedirectsOn:
     def test_library_section_bands_redirect_to_their_destination(self, seeded_app):
         cases = {
             "/library?section=data_package": "/data-packages",
-            "/library?section=recipe": "/data-packages#recipes",
+            "/library?section=recipe": "/data-packages?section=recipe",
             "/library?section=memory_domain": "/memory",
             "/library?section=skill": "/marketplace?section=skill",
             "/library?section=plugin": "/marketplace?section=plugin",
