@@ -992,7 +992,8 @@ export function Review({
     const value = side === 'before' ? c.before : c.after
     if (c.item.kind !== 'secret' && c.item.control !== 'secret' && isEmptyValue(value)) {
       const meaning = emptyMeaning?.(c, side)
-      if (meaning) return `empty, so ${meaning.charAt(0).toLowerCase()}${meaning.slice(1)}`
+      if (meaning)
+        return `empty, so ${meaning.replace(/^(The|Any|Nothing)\b/, (word) => word.toLowerCase())}`
     }
     return shownValue(c.item, value, side === 'after' && c.reset)
   }
