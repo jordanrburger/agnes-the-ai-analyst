@@ -1982,15 +1982,19 @@ async def _run_turn(manager: ChatManager, frames: list[dict]):
     return [m for m in manager._repo.list_messages(s.id) if m.role == "assistant"]
 
 
-def test_a_failed_turn_keeps_its_error_for_the_next_visit(manager: ChatManager):
+_FAILED = {"type": "error", "kind": "engine_error", "message": "engine turn failed: 503"}
+
+
+@pytest.mark.parametrize(
+    "frames",
+    [
+        pytest.param([_FAILED, {"type": "done"}], id="no-answer"),
+        pytest.param([_FAILED, {"type": "assistant_message", "content": ""}, {"type": "done"}], id="blank-answer"),
+    ],
+)
+def test_a_failed_turn_keeps_its_error_for_the_next_visit(manager: ChatManager, frames: list[dict]):
     async def _run():
-        rows = await _run_turn(
-            manager,
-            [
-                {"type": "error", "kind": "engine_error", "message": "engine turn failed: 503"},
-                {"type": "done"},
-            ],
-        )
+        rows = await _run_turn(manager, frames)
         assert len(rows) == 1
         assert rows[0].content == ""
         marker = rows[0].tool_calls[0]
@@ -2015,27 +2019,6 @@ def test_a_failed_turn_with_an_answer_is_not_written_twice(manager: ChatManager)
             ],
         )
         assert [r.content for r in rows] == ["Half an answer"]
-
-    asyncio.run(_run())
-
-
-def test_a_failed_turn_with_a_blank_answer_keeps_its_error(manager: ChatManager):
-    async def _run():
-        rows = await _run_turn(
-            manager,
-            [
-                {"type": "error", "kind": "engine_error", "message": "engine turn failed: 503"},
-                {"type": "assistant_message", "content": ""},
-                {"type": "done"},
-            ],
-        )
-        assert len(rows) == 1
-        assert rows[0].tool_calls[0] == {
-            "interrupted": True,
-            "reason": "turn_failed",
-            "error_kind": "engine_error",
-            "error_message": "engine turn failed: 503",
-        }
 
     asyncio.run(_run())
 
