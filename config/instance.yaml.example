@@ -1529,10 +1529,6 @@ graph:
   # A second distinct dst becomes a `single_valued_conflict` review item on
   # the collection detail page instead of silently picking one.
   single_valued_edges: ["owned_by", "for_client"]
-  # Seconds each Library graph query (type map, facets) may run; a whole
-  # number from 1 to 2147483, default 20 when the key is absent. Any other
-  # value is refused when saved in /admin/server-config and makes those
-  # reads answer 503 `graph_library_timeout_misconfigured` until corrected.
   library_read_timeout_s: 20
 
 
