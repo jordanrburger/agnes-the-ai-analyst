@@ -1747,6 +1747,12 @@ CATALOG: dict[str, AuditEvent] = {
     "agent.avatar.reset": AuditEvent(
         "agent.avatar.reset", "mutation", "An agent's owner cleared the hand-picked avatar so Agnes chooses it again."
     ),
+    "home.day.brief": AuditEvent(
+        "home.day.brief",
+        "mutation",
+        "A person asked for a brief on one of their meetings or issues (returned to them and kept for the day; "
+        "the model call itself is in the llm_calls ledger).",
+    ),
     "home.layout.save": AuditEvent("home.layout.save", "mutation", "A person saved how their Home is arranged."),
     "home.layout.reset": AuditEvent("home.layout.reset", "mutation", "A person reset their Home to the default arrangement."),
     "home.pin.add": AuditEvent("home.pin.add", "mutation", "A person pinned a live-data query to their Home."),

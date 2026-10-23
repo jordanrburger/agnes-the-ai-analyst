@@ -27,6 +27,7 @@ export type ChatAbout =
       description?: string
       url?: string
       join_url?: string
+      brief?: string[]
     }
   | {
       kind: 'issue'
@@ -38,6 +39,7 @@ export type ChatAbout =
       labels?: string[]
       description?: string
       url?: string
+      brief?: string[]
     }
 
 function stashFiles(files: File[]): Promise<void> {

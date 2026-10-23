@@ -208,7 +208,7 @@ export function withFeed(group: DayGroup, feed: Loaded<DayFeed>, retries = 0): D
   }
 }
 
-const MENTION_MIN = 8
+const MENTION_MIN = 12
 
 const words = (text: string) => new Set(text.toUpperCase().split(/[^A-Z0-9-]+/))
 
@@ -216,7 +216,7 @@ const mentionIn = (task: Extract<DayItem, { kind: 'task' }>, text: string) => {
   const key = task.about?.key?.toUpperCase()
   if (key && words(text).has(key)) return true
   const title = task.title.trim().toLowerCase()
-  return title.length >= MENTION_MIN && text.toLowerCase().includes(title)
+  return title.length >= MENTION_MIN && title.includes(' ') && text.toLowerCase().includes(title)
 }
 
 export function withMentions(tasks: DayGroup, meetings: DayGroup | undefined): DayGroup {

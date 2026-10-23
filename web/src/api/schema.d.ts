@@ -21729,6 +21729,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/home/day/brief": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Day Brief
+         * @description A short cited brief on one of the caller's meetings or issues from
+         *     today's Home lists, written on request from what their own connections
+         *     return (the item, the meeting's previous occurrence, related issues) and
+         *     the Home numbers the page sends, and kept for the rest of the day.
+         */
+        post: operations["day_brief_api_me_home_day_brief_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/home/day/{kind}": {
         parameters: {
             query?: never;
@@ -38880,6 +38903,49 @@ export interface components {
              */
             password: string;
         };
+        /** BriefBullet */
+        BriefBullet: {
+            /** Sources */
+            sources: string[];
+            /** Text */
+            text: string;
+        };
+        /** BriefRequest */
+        BriefRequest: {
+            /**
+             * Fresh
+             * @default false
+             */
+            fresh: boolean;
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "meeting" | "issue";
+            /**
+             * Numbers
+             * @default []
+             */
+            numbers: components["schemas"]["NumberNote"][];
+            /** Tz */
+            tz?: string | null;
+        };
+        /** BriefSource */
+        BriefSource: {
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "meeting" | "issue" | "previous" | "number";
+            /** Label */
+            label: string;
+            /** Url */
+            url?: string | null;
+        };
         /**
          * BuilderAttachment
          * @description One file the author attached to this turn, already read as text.
@@ -44080,6 +44146,43 @@ export interface components {
             can_store_secrets: boolean;
             /** Secrets */
             secrets: components["schemas"]["DatasourceSecretStatus"][];
+        };
+        /** DayBrief */
+        DayBrief: {
+            /**
+             * Bullets
+             * @default []
+             */
+            bullets: components["schemas"]["BriefBullet"][];
+            /**
+             * Compared
+             * @description A previous occurrence or a related meeting or issue was read for this brief.
+             * @default false
+             */
+            compared: boolean;
+            /** Message */
+            message?: string | null;
+            /**
+             * Nothing New
+             * @default false
+             */
+            nothing_new: boolean;
+            /**
+             * Prepared At
+             * @description When this brief was written, ISO 8601 UTC.
+             */
+            prepared_at?: string | null;
+            /**
+             * Sources
+             * @default []
+             */
+            sources: components["schemas"]["BriefSource"][];
+            /**
+             * State
+             * @description ready: bullets (maybe none, with nothing_new) are the caller's; not_found: the item is no longer on today's list; not_connected / expired / unavailable: as the day list; not_configured: the instance has no server-side model; error: a read or the model failed (message says so).
+             * @enum {string}
+             */
+            state: "ready" | "not_found" | "not_connected" | "expired" | "unavailable" | "not_configured" | "error";
         };
         /** DayFeed */
         DayFeed: {
@@ -54123,6 +54226,15 @@ export interface components {
             items: components["schemas"]["NotificationItem"][];
             /** Next Cursor */
             next_cursor?: string | null;
+        };
+        /** NumberNote */
+        NumberNote: {
+            /** Change */
+            change?: string | null;
+            /** Label */
+            label: string;
+            /** Value */
+            value: string;
         };
         /**
          * OAuthClientConfigRequest
@@ -110681,6 +110793,55 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HomeStatsResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    day_brief_api_me_home_day_brief_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BriefRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DayBrief"];
                 };
             };
             /** @description Not authenticated */
