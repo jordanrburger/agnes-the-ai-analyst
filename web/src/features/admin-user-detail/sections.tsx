@@ -121,7 +121,7 @@ const membershipColumns: Column<Membership>[] = [
   {
     id: 'group',
     header: 'Group',
-    cell: (m) => <a href={accessHref(m.group_id)}>{m.group_name}</a>,
+    cell: (m) => <a href={accessHref(m.group_id)}>{m.group_display_name || m.group_name}</a>,
   },
   {
     id: 'how',
@@ -235,7 +235,7 @@ function GroupsBody(props: GroupsProps) {
                   label: 'Remove',
                   tone: 'danger',
                   disabled: props.busy,
-                  ariaLabel: `Remove from ${m.group_name}`,
+                  ariaLabel: `Remove from ${m.group_display_name || m.group_name}`,
                   onClick: () => props.onRemove(m),
                 },
               ]}

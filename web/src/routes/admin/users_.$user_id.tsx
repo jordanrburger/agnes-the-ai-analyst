@@ -324,7 +324,7 @@ function AdminUserDetailRoute() {
               : confirm?.kind === 'reset'
                 ? `Reset password for ${name}?`
                 : confirm?.kind === 'remove-group'
-                  ? `Remove from ${confirm.membership.group_name}?`
+                  ? `Remove from ${confirm.membership.group_display_name || confirm.membership.group_name}?`
                   : confirm?.kind === 'revoke'
                     ? `Revoke ${confirm.token.name}?`
                     : ''
@@ -337,7 +337,7 @@ function AdminUserDetailRoute() {
               : confirm?.kind === 'reset'
                 ? 'A one-time link to set a new password is created and, when email is set up, sent to them.'
                 : confirm?.kind === 'remove-group'
-                  ? `${name} loses everything that ${confirm.membership.group_name} grants.`
+                  ? `${name} loses everything that ${confirm.membership.group_display_name || confirm.membership.group_name} grants.`
                   : confirm?.kind === 'revoke'
                     ? 'Anything signing in with this token stops working right away.'
                     : ''

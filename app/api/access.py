@@ -65,6 +65,7 @@ from app.services.user_shares import shares_owned_by
 from connectors.sharepoint import site_group_map
 from src.audit_helpers import log_safe
 from src.grant_scopes import (
+    AUDIENCE_KIND_GROUP,
     EVERYONE_TARGET_ID,
     EVERYONE_TARGET_LABEL,
     carrier_group_id,
@@ -2688,9 +2689,12 @@ def _via(grant: dict) -> dict:
     lets a reader tell a group from the audience that is not one without
     recognising the sentinel.
     """
+    name = grant["audience_name"]
+    if grant["audience_kind"] == AUDIENCE_KIND_GROUP and name:
+        name = group_display_name({"is_system": True, "name": name})
     return {
         "group_id": grant["audience"],
-        "group_name": grant["audience_name"],
+        "group_name": name,
         "kind": grant["audience_kind"],
     }
 
