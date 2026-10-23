@@ -224,3 +224,12 @@ export function ChatStarterChips({
     </div>
   )
 }
+
+export function ChatCardEyebrow({ icon, children }: { icon?: ReactNode; children: ReactNode }) {
+  return (
+    <p className="chat-card-eyebrow">
+      {icon}
+      {children}
+    </p>
+  )
+}

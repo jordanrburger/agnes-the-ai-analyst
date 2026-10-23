@@ -446,6 +446,7 @@ export { RESOLVE_LEAVE_MS } from './resolveTiming'
 export {
   ChatAgentChip,
   ChatAnswerFoot,
+  ChatCardEyebrow,
   ChatAnswerWithAfter,
   ChatFootPanel,
   ChatFootToggle,

@@ -309,6 +309,24 @@ button.chat-agent-chip:focus-visible {
   font-size: var(--fs-12-5, 12.5px);
 }
 
+.chat-card-eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 12px 12px 0;
+  color: var(--ds-text-primary);
+  font-size: var(--fs-13, 13px);
+  font-weight: var(--fw-600, 600);
+}
+
+.chat-card-eyebrow svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  color: var(--ds-text-secondary);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .chat-foot-toggle,
   .chat-foot-toggle__chevron,
