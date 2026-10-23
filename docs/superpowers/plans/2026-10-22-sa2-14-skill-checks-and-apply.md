@@ -225,6 +225,7 @@ Sent to the brain coordinator in plain language on 2026-10-22.
 |---|---|---|
 | R1 | Where an approved skill goes | Store for new skills and Store updates; marketplace updates are a manual hand-off until a write-capable credential flow exists |
 | R2 | Who receives a published skill | The approving admin picks the groups each time; no default |
+| R2a | Whether a published skill is listed in the Store for everyone | Yes: an organisation item, listed only after the Store's review approves it, installed only for the chosen groups (ruled 2026-10-23) |
 
 Settled as conservative defaults (reopen if wrong):
 - the shadow is the default agent; named-agent shadowing comes with the prompts loop;
