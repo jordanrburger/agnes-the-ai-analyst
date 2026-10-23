@@ -395,7 +395,11 @@
   .pd-ar__when { display: block; font-size: 12px; color: var(--ds-text-muted); }
   .pd-ar__msg { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ds-text); }
   .pd-ar__actions { display: flex; gap: 8px; flex-wrap: wrap; }
-  .pd-ar__error { margin: 0; font-size: 13px; color: var(--ds-danger); }
+  .pd-ar__error { margin: 0; font-size: var(--fs-13, 13px); color: var(--ds-danger); }
+  :root[data-look="next"][data-palette="next"] :is(.pd-tile, .pd-share__url, .pd-context__seg, .pd-reach__check, .pd-mode__empty, .detail-vis) { border-color: transparent; }
+  :root[data-look="next"][data-palette="next"] .pd-ar__row { border-color: transparent; background: var(--ds-surface-dim); }
+  :root[data-look="next"][data-palette="next"] :is(.pd-iconbtn, .pd-rowmenu__btn) { border-color: transparent; background: transparent; }
+  :root[data-look="next"][data-palette="next"] :is(.pd-iconbtn, .pd-rowmenu__btn):hover { background: var(--ds-state-hover); }
 </style>
 {% endblock %}
 

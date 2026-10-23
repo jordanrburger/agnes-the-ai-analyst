@@ -35,7 +35,6 @@ function SettingsNotificationsRoute() {
       failed="Your notification settings could not be loaded. Reload to try again."
       notFound={query.error instanceof ApiError && query.error.status === 404}
       header={() => ({
-        eyebrow: 'Settings',
         title: 'Notifications',
         subtitle: `How ${brand} reaches you, and what is allowed to.`,
       })}

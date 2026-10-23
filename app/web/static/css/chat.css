@@ -1107,6 +1107,11 @@ button.msg-source-chip:focus-visible {
   border-color: var(--ds-accent-warn-ink);
   color: var(--ds-accent-warn-ink);
 }
+.msg-source-chip.is-unverified {
+  border-style: dashed;
+  border-color: var(--ds-accent-warn-ink);
+  color: var(--ds-accent-warn-ink);
+}
 /* "+3 more" / "Show fewer" — the same link-shaped control the tool results
    use, sized to sit on this row. */
 .msg-source-more {
@@ -1164,6 +1169,23 @@ a.msg-source-chip.is-link:focus-visible {
      carry the emphasis. */
   letter-spacing: 0.03em;
   color: var(--ds-accent-warn-ink);
+}
+.msg-sources.is-assumptions {
+  display: block;
+  margin-top: 6px;
+  padding-top: 0;
+  border-top: 0;
+}
+.msg-assumptions-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
 }
 .msg-source-flag svg {
   width: 12px;
@@ -3206,23 +3228,10 @@ summary.cloud-chat-tool-head::-webkit-details-marker { display: none; }
   display: none;
 }
 
-/* --- Paused-session chip -----------------------------------------------
- * Shown when the server reports sandbox_paused_at is set (session is
- * memory-snapshotted, will resume on next connect). Uses the warning-
- * accent tokens so it reads as a quiet "attention" state without alarming
- * the user. Tokens only (var(--ds-*)); no raw hex. */
 .cloud-chat-paused-badge {
   flex: 0 0 auto;
   margin-left: var(--space-2);
-  padding: 0 var(--space-2);
-  border: 1px solid var(--ds-accent-warn-line, var(--ds-border));
-  border-radius: var(--radius-pill, 999px);
-  background: var(--ds-accent-warn-bg, var(--ds-surface-dim));
-  color: var(--ds-accent-warn-ink, var(--ds-text-secondary));
   font-size: var(--text-xs);
-  line-height: 1.6;
-  letter-spacing: 0.02em;
-  text-transform: uppercase;
   pointer-events: none;
   user-select: none;
 }
@@ -3815,7 +3824,6 @@ html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden]
 .cloud-chat-plus-menu-item-text {
   flex: 1 1 auto;
   min-width: 0;
-  /* Stack label over hint — both are inline <span>s in the markup. */
   display: flex;
   flex-direction: column;
 }
@@ -3831,7 +3839,6 @@ html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden]
   margin-top: 2px;
   line-height: 1.3;
 }
-
 /* ============================================================ upload dialog
    A lightweight modal overlay for each upload action.  Uses a backdrop
    <div> + a centered panel inside a fixed-position host.  Shares the same
@@ -7136,7 +7143,6 @@ span.cloud-chat-cite-ref.is-dead {
 .cloud-chat-cite-verdict svg { width: 13px; height: 13px; flex: 0 0 auto; margin-top: 1px; }
 .cloud-chat-cite-verdict.is-ok { color: var(--ds-text-muted); }
 .cloud-chat-cite-verdict.is-unverified { color: var(--ds-accent-warn-ink); }
-
 /* A table's columns. Two columns of text, not a data table: the panel is
    narrow and the answer to "what is in here" is the names. */
 .cloud-chat-cite-cols {

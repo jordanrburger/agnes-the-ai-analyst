@@ -36,7 +36,6 @@ function SettingsProfileRoute() {
       failed="Your profile could not be loaded. Reload to try again."
       notFound={query.error instanceof ApiError && query.error.status === 404}
       header={() => ({
-        eyebrow: 'Settings',
         title: 'Profile',
         subtitle: 'Who you are in Agnes and how you sign in.',
       })}

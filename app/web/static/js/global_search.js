@@ -216,6 +216,7 @@
         .map((a) => ({
           key: "agent:" + a.id,
           icon: "agent",
+          avatar: a.id,
           title: a.name || a.slug || "Agent",
           sub: a.description || "",
           where: "Agent",
@@ -297,12 +298,8 @@
   const ICONS = {
     ask: '<path d="M12 3.5 13.9 9 19.5 12 13.9 15 12 20.5 10.1 15 4.5 12 10.1 9z"/>',
     page: '<path d="M5 12h14M13 6l6 6-6 6"/>',
-    chat: '<path d="M20 12a8 8 0 0 1-11.6 7.1L4 20l.9-4.4A8 8 0 1 1 20 12Z"/>',
-    agent: '<rect x="4" y="8" width="16" height="12" rx="3.5"/><path d="M12 4.2v3.8M9.3 13.5h.01M14.7 13.5h.01"/>',
-    artifact: '<rect x="4" y="4" width="16" height="16" rx="2.5"/><path d="M8 9h8M8 13h8M8 17h4"/>',
-    library: '<path d="M5 4v16M9.5 6v14M14 6v14M17.2 6.4l3.6 13.2"/>',
-    data: '<ellipse cx="12" cy="6" rx="7" ry="2.8"/><path d="M5 6v12c0 1.5 3.1 2.8 7 2.8s7-1.3 7-2.8V6"/>',
   };
+  const SHARED_ICONS = { chat: "chat", agent: "agents", artifact: "artifacts", library: "library", data: "data" };
 
   let chats = [];
   let libraryPages = [];
@@ -421,7 +418,24 @@
     });
   }
 
-  function icon(name) {
+  function icon(row) {
+    const name = row.icon;
+    if (row.avatar) {
+      const avatar = document.createElement("span");
+      avatar.className = "agnes-search-row-ico agnes-search-row-avatar";
+      avatar.setAttribute("aria-hidden", "true");
+      avatar.dataset.agentAvatarSize = "16";
+      avatar.dataset.agentAvatar = row.avatar;
+      return avatar;
+    }
+    const shared = SHARED_ICONS[name] && window.AgnesIconSvg && window.AgnesIconSvg[SHARED_ICONS[name]];
+    if (shared) {
+      const holder = document.createElement("span");
+      holder.innerHTML = shared;
+      const svg = holder.firstElementChild;
+      svg.classList.add("agnes-search-row-ico");
+      return svg;
+    }
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     svg.setAttribute("class", "agnes-search-row-ico");
     svg.setAttribute("viewBox", "0 0 24 24");
@@ -479,7 +493,7 @@
         el.setAttribute("role", "option");
         el.setAttribute("aria-selected", "false");
         el.tabIndex = -1;
-        el.appendChild(icon(row.icon));
+        el.appendChild(icon(row));
         const main = document.createElement("span");
         main.className = "agnes-search-row-main";
         if (row.kicker) {

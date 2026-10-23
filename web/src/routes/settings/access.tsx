@@ -41,7 +41,6 @@ function SettingsAccessRoute() {
       failed="Your access could not be loaded. Reload to try again."
       notFound={query.error instanceof ApiError && query.error.status === 404}
       header={() => ({
-        eyebrow: 'Settings',
         title: 'Access',
         subtitle: `What you can reach in ${brand}, and why.`,
       })}
