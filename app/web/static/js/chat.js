@@ -651,8 +651,8 @@ function _isDefaultAgentSlug(agentSlug) {
   return !!fallback && fallback.slug === agentSlug;
 }
 
-function _memoryOffForNewChat(agentSlug, artifactId) {
-  if (!_pendingMemoryOff || !_userMemoryOn || artifactId) return false;
+function _memoryOffForNewChat(agentSlug, artifactId, dataAppSlug) {
+  if (!_pendingMemoryOff || !_userMemoryOn || artifactId || dataAppSlug) return false;
   return _isDefaultAgentSlug(agentSlug);
 }
 
@@ -5337,6 +5337,19 @@ function _takeArtifactIdFromUrl() {
   }
 }
 
+function _takeDataAppSlugFromUrl() {
+  try {
+    const url = new URL(window.location.href);
+    const slug = url.searchParams.get("data_app");
+    if (!slug) return null;
+    url.searchParams.delete("data_app");
+    window.history.replaceState({}, "", url.toString());
+    return slug;
+  } catch (_) {
+    return null;
+  }
+}
+
 function _takeArtifactAskFromUrl() {
   try {
     const url = new URL(window.location.href);
@@ -6907,6 +6920,16 @@ function _artifactStartMessage(err) {
   return "Could not open a conversation about this artifact — you may not have access to it.";
 }
 
+function _dataAppStartMessage(err) {
+  const code = String((err && err.code) || "");
+  const msg = String((err && err.message) || "");
+  if (code === "concurrency_cap") return SAY.conversationCap;
+  if (code || msg.includes("429")) {
+    return chatErrorCopy(msg, code);
+  }
+  return "Could not open a conversation about this data app — you may not have access to build it.";
+}
+
 /** What the LANDING says when a send could not start a conversation, and what
  *  to list under it.
  *
@@ -7031,18 +7054,21 @@ async function _followersStillUploaded(followerIds) {
   }
 }
 
-async function newChat(agentSlug, artifactId, { ask = false, dockVersion = null, attachUploadIds = [], onAttached = null } = {}) {
+async function newChat(agentSlug, artifactId, { ask = false, dockVersion = null, attachUploadIds = [], onAttached = null, dataAppSlug = null } = {}) {
   _flushUserNoteDismissals();
   await _releaseEmptyCurrentSession();
   const following = _chipsThatFollowANewChat();
   const body = { surface: "web" };
   if (agentSlug) body.agent_slug = agentSlug;
-  if (_memoryOffForNewChat(agentSlug, artifactId)) body.memory_off = true;
+  if (_memoryOffForNewChat(agentSlug, artifactId, dataAppSlug)) body.memory_off = true;
   if (artifactId) {
     // Seeds a normal, full-tool session that knows which artifact it is
     // about — see `_takeArtifactIdFromUrl` and `app/chat/profile_context.py`.
     body.profile = "artifact-discuss";
     body.profile_context = ask ? { artifact_id: artifactId, ask: true } : { artifact_id: artifactId };
+  } else if (dataAppSlug) {
+    body.profile = "data-app-discuss";
+    body.profile_context = { data_app_slug: dataAppSlug };
   }
   const followerIds = await _followersStillUploaded(following.map((item) => item.uploadId));
   let wantedIds = [...new Set([...attachUploadIds, ...followerIds])];
@@ -18485,6 +18511,7 @@ if (_recoveredDraftAttachments.length) {
   const _foldCommentId = _takeFoldCommentIdFromUrl();
   const _artifactAsk = _takeArtifactAskFromUrl();
   const _artifactVersion = _artifactId ? _takeArtifactVersionFromUrl() : null;
+  const _dataAppSlug = _takeDataAppSlugFromUrl();
   if ((_agentSlug || _artifactId) && !currentChatId && !_hadInitialSession) {
     if (_artifactId && _artifactAsk) {
       hideCapabilities();
@@ -18519,6 +18546,16 @@ if (_recoveredDraftAttachments.length) {
           if (refused && !currentChatId) _setAgentRefusal(true);
         });
     }
+  } else if (_dataAppSlug && !currentChatId && !_hadInitialSession) {
+    hideCapabilities();
+    newChat(null, null, { dataAppSlug: _dataAppSlug }).catch((err) => {
+      console.error("chat: could not start a session for this deep link", err);
+      if (!handleExpiredSession(err) && window.appToast) {
+        window.appToast({ kind: requestErrorTone(err.status, err.code || err.message), msg: _dataAppStartMessage(err) });
+      }
+      showCapabilities();
+      _syncAgentIdentity();
+    });
   }
   // Chat-driven onboarding — render the journey panel and prime the greeting/
   // gap-resolver hooks. Best-effort: a failure here never blocks the chat.

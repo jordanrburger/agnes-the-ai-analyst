@@ -27,6 +27,7 @@ from app.chat.profiles import (
     AGENT_BUILDER_SLUG,
     ARTIFACT_COMPANION_SLUG,
     ARTIFACT_DISCUSS_SLUG,
+    DATA_APP_DISCUSS_SLUG,
     ChatProfile,
     get_profile,
 )
@@ -47,7 +48,7 @@ SUBJECT_TITLE_MAX = 120
 
 
 def profile_takes_context(profile: str) -> bool:
-    return profile in (AGENT_BUILDER_SLUG, ARTIFACT_DISCUSS_SLUG, ARTIFACT_COMPANION_SLUG)
+    return profile in (AGENT_BUILDER_SLUG, ARTIFACT_DISCUSS_SLUG, ARTIFACT_COMPANION_SLUG, DATA_APP_DISCUSS_SLUG)
 
 
 def profile_context_revalidates_access(profile: str) -> bool:
@@ -67,8 +68,11 @@ def profile_context_revalidates_access(profile: str) -> bool:
     ``artifact-companion`` answers True for the same reason and goes one
     step further: it is never rendered from a cached string at all — its
     persisted binding (``chat_sessions.profile_context``) is re-validated
-    on every resolve (``app/chat/artifact_companion.py``)."""
-    return profile in (ARTIFACT_DISCUSS_SLUG, ARTIFACT_COMPANION_SLUG)
+    on every resolve (``app/chat/artifact_companion.py``). ``data-app-discuss``
+    answers True too: whether this caller may still build on the app is an
+    owner-or-Admin check, and a respawn after that grant is revoked must
+    re-check it rather than replay a stale rendering."""
+    return profile in (ARTIFACT_DISCUSS_SLUG, ARTIFACT_COMPANION_SLUG, DATA_APP_DISCUSS_SLUG)
 
 
 def profile_requires_context(profile: str) -> bool:
@@ -90,8 +94,10 @@ def profile_requires_context(profile: str) -> bool:
     ``artifact-companion`` answers True too, but its failure outcome is NOT
     the plain-chat fallback: a companion whose binding cannot be honoured
     is refused outright (``CompanionRefused``), on every provider — see
-    :func:`resolve_session_profile`."""
-    return profile in (ARTIFACT_DISCUSS_SLUG, ARTIFACT_COMPANION_SLUG)
+    :func:`resolve_session_profile`. ``data-app-discuss``'s persona talks
+    about "this conversation['s] data app" the same way ``artifact-discuss``
+    does, so it is just as misleading without the context naming it."""
+    return profile in (ARTIFACT_DISCUSS_SLUG, ARTIFACT_COMPANION_SLUG, DATA_APP_DISCUSS_SLUG)
 
 
 def profile_subject_is_exclusive(profile: str) -> bool:
@@ -103,7 +109,10 @@ def profile_subject_is_exclusive(profile: str) -> bool:
     for a profile answering True here: an artifact is read by many users at
     once, and archiving user A's ``artifact-discuss`` conversation about it
     because user B opened one of their own would silently destroy someone
-    else's transcript."""
+    else's transcript. A data app is narrower than an artifact (only its
+    owner or an Admin may ever discuss building it) but still not exclusive
+    in this sense: an Admin and the owner can each hold their own live
+    conversation about the same app at once."""
     return profile == AGENT_BUILDER_SLUG
 
 
@@ -116,6 +125,8 @@ def profile_context_from_subject(profile: str, subject: str) -> dict[str, Any]:
         return {"agent_id": subject}
     if profile == ARTIFACT_DISCUSS_SLUG:
         return {"artifact_id": subject}
+    if profile == DATA_APP_DISCUSS_SLUG:
+        return {"data_app_slug": subject}
     # The companion is deliberately absent: its context is the PERSISTED
     # binding (version + pin), never something rebuilt from the bare
     # subject — rebuilding would re-resolve "latest" and re-read the pin,
@@ -140,6 +151,9 @@ def profile_subject_id(profile: str, context: dict[str, Any] | None) -> str | No
     if profile in (ARTIFACT_DISCUSS_SLUG, ARTIFACT_COMPANION_SLUG):
         artifact_id = context.get("artifact_id")
         return str(artifact_id) if artifact_id else None
+    if profile == DATA_APP_DISCUSS_SLUG:
+        data_app_slug = context.get("data_app_slug")
+        return str(data_app_slug) if data_app_slug else None
     return None
 
 
@@ -155,6 +169,8 @@ def render_profile_context(profile: str, context: dict[str, Any], user: dict[str
         return _artifact_discuss_context(context, user)
     if profile == ARTIFACT_COMPANION_SLUG:
         return _artifact_companion_context(context, user)
+    if profile == DATA_APP_DISCUSS_SLUG:
+        return _data_app_discuss_context(context, user)
     raise ValueError(f"profile {profile!r} takes no context")
 
 
@@ -227,6 +243,58 @@ def _artifact_companion_context(context: dict[str, Any], user: dict[str, Any]) -
     from app.chat.artifact_companion import _session_context
 
     return _session_context(resolution.binding)
+
+
+class _DataAppDiscussContext:
+    """Validates ``{"data_app_slug": str}`` the same way
+    :class:`_ArtifactDiscussContext` validates ``{"artifact_id": str}`` — a
+    non-str, missing, or over-long slug raises ``ValidationError`` (a
+    ``ValueError``)."""
+
+    def __init__(self, **raw: Any) -> None:
+        from pydantic import BaseModel, Field
+
+        class _Model(BaseModel):
+            data_app_slug: str = Field(min_length=1, max_length=64)
+
+        self.data_app_slug = _Model(**raw).data_app_slug
+
+
+def _data_app_discuss_context(context: dict[str, Any], user: dict[str, Any]) -> str:
+    """The Markdown appended to the ``data-app-discuss`` profile's CLAUDE.md.
+
+    Gated with the SAME checks ``app.api.data_apps``'s own write endpoints
+    use on an existing app (``create_draft``, ``deploy_data_app``): the
+    caller's data-app-authoring capability, the feature switch, the row
+    itself (404 ``data_app_not_found``, matching ``_get_row_or_404``'s own
+    shape — a hidden linked app 404s the same way), then owner-or-Admin (403
+    ``forbidden``). Building a data app has no reader/viewer split the way an
+    artifact does — it is owner-or-Admin or nothing — so there is no lesser
+    access level this falls back to.
+
+    The rendered text carries ONLY the app's slug and its state: never its
+    name or description, which an owner (or a linked ingest) controls and
+    which must not reach the system prompt as trusted instructions.
+    """
+    from app.api.data_apps import (
+        _feature_gate,
+        _get_row_or_404,
+        _require_data_app_authoring,
+        _require_owner_or_admin,
+    )
+    from app.chat.session_principal_guard import deny_principal
+
+    deny_principal(user)
+
+    ctx = _DataAppDiscussContext(**context)
+    _require_data_app_authoring(user)
+    _feature_gate()
+    row = _get_row_or_404(ctx.data_app_slug)
+    _require_owner_or_admin(user, row)
+    return (
+        f"This conversation is about the data app with slug {ctx.data_app_slug} "
+        f"(state: {row.get('state')}). Start by reading it with data_app_get."
+    )
 
 
 # ---------------------------------------------------------------------------

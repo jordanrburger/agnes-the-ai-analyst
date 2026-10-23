@@ -177,6 +177,10 @@
     <span class="dda-handoff-note">Copies a prompt to your clipboard — paste it into your own Claude Code session.</span>
   </div>
 
+  <div class="dda-handoff">
+    {{ ds.button('Discuss in ' ~ (instance_brand_short or 'Agnes'), variant='secondary', id='dda-discuss-btn', href='/chat?data_app=' ~ (app.slug | urlencode)) }}
+  </div>
+
   {# One source for both the server-rendered note and the script that
      re-renders it after a save — neutral wording, because an Admin may be
      managing someone else's app: the data is read under the OWNER's grants,

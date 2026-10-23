@@ -68,7 +68,12 @@ export function useDataAppHeaderActions(
       Copy local AI command
     </ClipboardButton>
   )
-  if (!canManage || app.kind !== 'hosted') return { secondaryAction, dialog: null }
+  const discussItem: OverflowMenuItem = {
+    label: 'Discuss in Agnes',
+    href: `/chat?data_app=${encodeURIComponent(app.slug)}`,
+  }
+  if (!canManage || app.kind !== 'hosted')
+    return { secondaryAction, menu: [discussItem], dialog: null }
 
   const primaryAction = (
     <Button
@@ -97,8 +102,11 @@ export function useDataAppHeaderActions(
     secondaryAction,
     menu:
       app.state === 'stopped'
-        ? []
-        : [{ label: 'Stop app', danger: true, onSelect: () => setConfirmingStop(true) }],
+        ? [discussItem]
+        : [
+            discussItem,
+            { label: 'Stop app', danger: true, onSelect: () => setConfirmingStop(true) },
+          ],
     dialog,
   }
 }
