@@ -1,7 +1,6 @@
 import { MessageBubble } from '@keboola/design'
 import { Fragment } from 'react'
-import { AgentAvatar } from '../../patterns/AgentAvatar'
-import { ChatAnswerWithAfter, ChatSuggestions } from '../../patterns'
+import { ChatAnswerFrame, ChatSuggestions } from '../../patterns'
 import { AgentQuestionCard } from './AgentQuestionCard'
 import { notesOf } from './userNotes'
 import { UserNoteLine } from './UserNoteLine'
@@ -27,7 +26,6 @@ const COLLAPSE_AFTER_PX = 2500
 export interface AssistantIdentity {
   seed: string
   isDefault: boolean
-  bare?: boolean
 }
 
 export interface ArtifactCards {
@@ -42,7 +40,7 @@ export interface Suggest {
 
 export const AssistantMessage = ({
   message,
-  identity,
+  latest = false,
   onFeedback,
   onAskAgain,
   question,
@@ -56,6 +54,7 @@ export const AssistantMessage = ({
 }: {
   message: ChatMessage
   identity: AssistantIdentity
+  latest?: boolean
   onFeedback: SendFeedback
   onAskAgain: (() => void) | undefined
   question: string
@@ -83,11 +82,10 @@ export const AssistantMessage = ({
       />
     ) : null
   return (
-    <ChatAnswerWithAfter after={suggestions} flush={identity.bare === true}>
+    <ChatAnswerFrame latest={latest} after={suggestions}>
       <MessageBubble
         variant="assistant"
         createdAt={message.createdAt}
-        timestamp="visible"
         collapseAfterPx={live ? undefined : COLLAPSE_AFTER_PX}
         actions={
           live || message.id.startsWith('local-') ? undefined : (
@@ -97,16 +95,6 @@ export const AssistantMessage = ({
               turnId={message.turnId}
               onFeedback={onFeedback}
               onAskAgain={onAskAgain}
-            />
-          )
-        }
-        avatar={
-          identity.bare ? undefined : (
-            <AgentAvatar
-              seed={identity.seed}
-              size={24}
-              kind={identity.isDefault ? 'default' : 'named'}
-              state={live ? 'responding' : 'idle'}
             />
           )
         }
@@ -162,6 +150,6 @@ export const AssistantMessage = ({
           )}
         </div>
       </MessageBubble>
-    </ChatAnswerWithAfter>
+    </ChatAnswerFrame>
   )
 }

@@ -1,3 +1,4 @@
+import { chatColumn } from '../../patterns'
 import { Button, ChatNotice, useFileDropTarget } from '@keboola/design'
 import { Copy } from '@keboola/design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -915,7 +916,10 @@ export const ChatPage = ({
             </div>
           )}
           {chatId && (
-            <div className="tw:mx-auto tw:flex tw:w-full tw:max-w-4xl tw:flex-col tw:gap-2 tw:px-4 tw:pt-2 tw:empty:hidden">
+            <div
+              className="tw:mx-auto tw:flex tw:w-full tw:flex-col tw:gap-2 tw:px-4 tw:pt-2 tw:empty:hidden"
+              style={chatColumn}
+            >
               <ToolsNote
                 key={chatId}
                 chatId={chatId}
@@ -1075,7 +1079,6 @@ export const ChatPage = ({
               identity={{
                 seed: agent.seed,
                 isDefault: agent.isDefault,
-                bare: embeddedAgent !== null,
               }}
               viewer={viewer}
               topNotice={session.topNotice}
@@ -1115,7 +1118,7 @@ export const ChatPage = ({
             userMemory?.on &&
             userMemory.agent_id &&
             userMemory.auto_noted.length > 0 && (
-              <div className="tw:mx-auto tw:w-full tw:max-w-4xl tw:px-4 tw:pb-2">
+              <div className="tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
                 <AutoNoted
                   notes={userMemory.auto_noted}
                   agentId={userMemory.agent_id}
@@ -1124,7 +1127,7 @@ export const ChatPage = ({
               </div>
             )}
           {!showLanding && gap && gap.chatKey === chatId && (
-            <div className="tw:mx-auto tw:w-full tw:max-w-4xl tw:px-4 tw:pb-2">
+            <div className="tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
               <GapResolverCard
                 candidates={gap.candidates}
                 seed={agent.seed}
@@ -1133,17 +1136,17 @@ export const ChatPage = ({
             </div>
           )}
           {!showLanding && nudge && (
-            <div className="tw:mx-auto tw:w-full tw:max-w-4xl tw:px-4 tw:pb-2">
+            <div className="tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
               <NotifyOfferCard nudge={nudge} seed={agent.seed} client={lifecycle} />
             </div>
           )}
           {session.line && (
-            <div className="tw:mx-auto tw:w-full tw:max-w-4xl tw:px-4 tw:pb-2">
+            <div className="tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
               <ChatNotice tone={session.line.tone}>{session.line.text}</ChatNotice>
             </div>
           )}
           {earlier && (
-            <div className="tw:mx-auto tw:w-full tw:max-w-4xl tw:px-4 tw:pb-2">
+            <div className="tw:mx-auto tw:w-full tw:px-4 tw:pb-2" style={chatColumn}>
               <EarlierConversationBar
                 onBack={
                   conversation.liveSessionId

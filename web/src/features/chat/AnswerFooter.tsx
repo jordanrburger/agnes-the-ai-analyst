@@ -1,6 +1,7 @@
 import { AnswerActions, type AnswerVote } from '@keboola/design'
 import { FilePlus, Zap } from '@keboola/design/icons'
 import { useState } from 'react'
+import { ChatAnswerActions } from '../../patterns'
 import { toast } from '../../patterns/toast'
 import { handAnswerToArtifact, handQuestionToAgentBuilder } from './answerHandoff'
 
@@ -30,44 +31,46 @@ export const AnswerFooter = ({
     })
   }
   return (
-    <AnswerActions
-      copyText={copyText}
-      extraActions={
-        copyText
-          ? [
-              {
-                id: 'artifact',
-                label: 'Save as artifact',
-                icon: <FilePlus />,
-                onSelect: () => {
-                  if (!handAnswerToArtifact(copyText, question)) {
-                    toast.warning("Couldn't hand the answer to the new artifact form.")
-                  }
+    <ChatAnswerActions>
+      <AnswerActions
+        copyText={copyText}
+        extraActions={
+          copyText
+            ? [
+                {
+                  id: 'artifact',
+                  label: 'Save as artifact',
+                  icon: <FilePlus />,
+                  onSelect: () => {
+                    if (!handAnswerToArtifact(copyText, question)) {
+                      toast.warning("Couldn't hand the answer to the new artifact form.")
+                    }
+                  },
                 },
-              },
-              {
-                id: 'agent',
-                label: 'Make it an agent',
-                icon: <Zap />,
-                onSelect: () => {
-                  if (!handQuestionToAgentBuilder(question)) {
-                    toast.warning("Couldn't hand the question to the agent builder.")
-                  }
+                {
+                  id: 'agent',
+                  label: 'Make it an agent',
+                  icon: <Zap />,
+                  onSelect: () => {
+                    if (!handQuestionToAgentBuilder(question)) {
+                      toast.warning("Couldn't hand the question to the agent builder.")
+                    }
+                  },
                 },
-              },
-            ]
-          : undefined
-      }
-      onCopy={() => toast.success('Message copied')}
-      vote={vote}
-      onVote={rate}
-      labels={{ up: 'Good answer', down: 'Bad answer' }}
-      onDownComment={(text) => {
-        if (turnId && text.trim()) void onFeedback(turnId, 'down', text.trim())
-      }}
-      commentPlaceholder="What was wrong? (optional)"
-      onRegenerate={onAskAgain}
-      regenerateLabel="Ask the same question again"
-    />
+              ]
+            : undefined
+        }
+        onCopy={() => toast.success('Message copied')}
+        vote={vote}
+        onVote={rate}
+        labels={{ up: 'Good answer', down: 'Bad answer' }}
+        onDownComment={(text) => {
+          if (turnId && text.trim()) void onFeedback(turnId, 'down', text.trim())
+        }}
+        commentPlaceholder="What was wrong? (optional)"
+        onRegenerate={onAskAgain}
+        regenerateLabel="Ask the same question again"
+      />
+    </ChatAnswerActions>
   )
 }

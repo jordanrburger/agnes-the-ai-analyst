@@ -27,9 +27,10 @@
 
 .chat-foot__panel {
   min-width: 0;
-  padding: 12px;
-  border-radius: var(--ds-radius-md);
-  background: var(--ds-surface-dim);
+  padding: 2px 0 2px 14px;
+  border-left: 1px solid var(--ds-border-light, var(--ds-border));
+  color: var(--ds-text-secondary);
+  font-size: var(--fs-13, 13px);
 }
 
 .chat-foot-toggle {
@@ -95,61 +96,60 @@
   transform: rotate(180deg);
 }
 
-.chat-answer-with-after {
+.chat-answer-frame {
   display: flex;
   flex-direction: column;
   gap: 12px;
   min-width: 0;
 }
 
-.chat-answer-with-after__after {
+.chat-answer-frame__after {
   min-width: 0;
-  padding-left: 36px;
 }
 
-.chat-answer-with-after__after[data-flush] {
-  padding-left: 0;
+.chat-answer-actions {
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.chat-answer-frame:hover .chat-answer-actions,
+.chat-answer-frame:focus-within .chat-answer-actions,
+.chat-answer-frame[data-latest] .chat-answer-actions {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .chat-answer-actions {
+    opacity: 1;
+  }
 }
 
 .chat-suggestions {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
   min-width: 0;
-}
-
-.chat-suggestions__label {
-  margin: 0;
-  color: var(--ds-text-secondary);
-  font-size: var(--fs-12, 12px);
-  font-weight: var(--fw-600, 600);
+  border-top: 1px solid var(--ds-border-light, var(--ds-border));
 }
 
 .chat-suggestion {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 8px;
-  max-width: 100%;
-  min-height: 36px;
-  padding: 6px 12px;
-  border: 1px solid var(--ds-border);
-  border-radius: var(--ds-radius-btn);
-  background: var(--ds-surface);
+  gap: 10px;
+  width: 100%;
+  padding: 9px 4px;
+  border: 0;
+  border-bottom: 1px solid var(--ds-border-light, var(--ds-border));
+  background: transparent;
   color: var(--ds-text-primary);
   font: inherit;
-  font-size: var(--fs-13-5, 13.5px);
-  font-weight: var(--fw-600, 600);
+  font-size: var(--fs-14, 14px);
   text-align: left;
   cursor: pointer;
-  transition:
-    border-color 0.15s ease,
-    transform 0.15s ease;
+  transition: color 0.15s ease;
 }
 
 .chat-suggestion:hover:not(:disabled) {
-  border-color: var(--ds-primary);
-  transform: translateY(-1px);
+  color: var(--ds-primary);
 }
 
 .chat-suggestion:focus-visible {
@@ -164,8 +164,12 @@
 
 .chat-suggestion svg {
   flex: none;
-  width: 16px;
-  height: 16px;
+  width: 15px;
+  height: 15px;
+  color: var(--ds-text-muted);
+}
+
+.chat-suggestion:hover:not(:disabled) svg {
   color: var(--ds-primary);
 }
 
@@ -334,12 +338,12 @@ button.chat-agent-chip:focus-visible {
 @media (prefers-reduced-motion: reduce) {
   .chat-foot-toggle,
   .chat-foot-toggle__chevron,
+  .chat-answer-actions,
   .chat-suggestion,
   .chat-starter {
     transition: none;
   }
 
-  .chat-suggestion:hover:not(:disabled),
   .chat-starter:hover:not(:disabled) {
     transform: none;
   }

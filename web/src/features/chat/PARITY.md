@@ -475,6 +475,15 @@ No @mentions or mode chips exist on the Jinja page.
 - [x] Approval card leads with "{brand} needs your OK" and the hand icon (React: `ChatCardEyebrow` as `ToolCallApproval` `eyebrow`)
 - [x] A chat opened in an agent's pane runs as that agent, shows its name and opens with its greeting, without per-message avatars (React: the shell's `framed` bootstrap flag, read only by the chat route so links in the pane still open in the main window; the pane's `agent` is the new session's `agent_slug`, the greeting comes from the picker row)
 
+## Decided changes from the Jinja chat (Evgeniia, 23 Oct)
+
+- [x] Reading column 720px, shared by the thread, its notices and the composer (`chatColumn`)
+- [x] No avatar on each answer; the header carries who answers
+- [x] Answer actions show on hover or keyboard focus and stay visible on the latest answer and on touch screens (`ChatAnswerFrame`, `ChatAnswerActions`); the answer's time is the bubble's tooltip
+- [x] Suggested actions are quiet full-width rows under the latest answer only (`ChatSuggestions`)
+- [x] How I got this and Assumptions open as light panels with a hairline instead of filled cards
+- [x] The composer is the Composer pill: the new-look AIKit input override in `look-next.css` skips `.composer-shell > form`, so the beam follows its corners
+
 ## Not ported (decided)
 
 - [ ] "Allow for session" approval button (decided: removed in #4196; history still labels old `allow_session` decisions)

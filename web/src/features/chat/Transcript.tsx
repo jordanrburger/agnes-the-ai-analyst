@@ -1,3 +1,4 @@
+import { chatColumn } from '../../patterns'
 import { JumpToLatest, ThinkingIndicator } from '@keboola/design'
 import { Fragment, useLayoutEffect, useMemo, useRef } from 'react'
 import { activityLabel } from './activityLabel'
@@ -192,6 +193,7 @@ export const Transcript = ({
         identity={identity}
         onFeedback={onFeedback}
         onAskAgain={index === lastAnswer && onAskAgain ? onAskAgain : undefined}
+        latest={index === lastAnswer}
         question={questionBefore(state.items, index)}
         decisions={state.decisions}
         decisionHandlers={decisionHandlers}
@@ -221,7 +223,7 @@ export const Transcript = ({
         aria-busy={revalidating || hidden > 0}
         inert={revalidating}
       >
-        <div className="tw:mx-auto tw:flex tw:max-w-4xl tw:flex-col tw:gap-6">
+        <div className="tw:mx-auto tw:flex tw:flex-col tw:gap-6" style={chatColumn}>
           {topNotice && <NoticeRow notice={topNotice} onContinue={null} onRetry={null} />}
           {shown.map((item, offset) => (
             <Fragment key={itemKey(item)}>

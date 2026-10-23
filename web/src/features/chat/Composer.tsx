@@ -1,3 +1,4 @@
+import { chatColumn } from '../../patterns'
 import { Badge, ModeChip, PromptInput } from '@keboola/design'
 import { useState, type ReactNode, type RefObject } from 'react'
 import type { ApiClient } from '../../api/client'
@@ -103,7 +104,8 @@ export const Composer = ({
   const locked = readOnly || paused
   return (
     <div
-      className={`tw:mx-auto tw:w-full tw:max-w-4xl tw:px-4 tw:pb-4${dragActive ? ' tw:rounded-xl tw:ring-2 tw:ring-primary' : ''}`}
+      style={chatColumn}
+      className={`tw:mx-auto tw:w-full tw:px-4 tw:pb-4${dragActive ? ' tw:rounded-xl tw:ring-2 tw:ring-primary' : ''}`}
       onFocus={() => {
         slash.want()
         mentions.want()

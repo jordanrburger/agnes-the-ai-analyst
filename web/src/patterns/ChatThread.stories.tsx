@@ -5,7 +5,8 @@ import { useState } from 'react'
 import {
   ChatAgentChip,
   ChatAnswerFoot,
-  ChatAnswerWithAfter,
+  ChatAnswerActions,
+  ChatAnswerFrame,
   ChatCardEyebrow,
   ChatFootPanel,
   ChatFootToggle,
@@ -94,7 +95,8 @@ export const AnswerFoot: Story = {
 export const Suggestions: Story = {
   args: { title: '', chip: null },
   render: () => (
-    <ChatAnswerWithAfter
+    <ChatAnswerFrame
+      latest
       after={
         <ChatSuggestions
           items={['Break revenue down by country', 'Chart the last 90 days']}
@@ -103,7 +105,13 @@ export const Suggestions: Story = {
       }
     >
       <p>Revenue last month was 4.2M CZK, up 8% on the month before.</p>
-    </ChatAnswerWithAfter>
+      <ChatAnswerActions>
+        <Button variant="invisible" size="small">
+          <Copy aria-hidden />
+          Copy
+        </Button>
+      </ChatAnswerActions>
+    </ChatAnswerFrame>
   ),
 }
 

@@ -1,8 +1,11 @@
 import { ArrowRight, ChevronDown, MessageCircle } from '@keboola/design/icons'
-import type { ReactNode } from 'react'
+import type { CSSProperties, ReactNode } from 'react'
 import { AgentAvatar } from './AgentAvatar'
 import { OverflowMenu, type OverflowMenuItem } from './OverflowMenu'
 import './ChatThread.css'
+
+/** The chat thread's reading column: text, notices and the composer share it. */
+export const chatColumn: CSSProperties = { maxWidth: 752 }
 
 export function ChatAnswerFoot({ row, children }: { row: ReactNode; children?: ReactNode }) {
   return (
@@ -13,24 +16,25 @@ export function ChatAnswerFoot({ row, children }: { row: ReactNode; children?: R
   )
 }
 
-export function ChatAnswerWithAfter({
+export function ChatAnswerFrame({
+  latest = false,
   after,
-  flush = false,
   children,
 }: {
+  latest?: boolean
   after?: ReactNode
-  flush?: boolean
   children: ReactNode
 }) {
-  if (!after) return <>{children}</>
   return (
-    <div className="chat-answer-with-after">
+    <div className="chat-answer-frame" data-latest={latest || undefined}>
       {children}
-      <div className="chat-answer-with-after__after" data-flush={flush || undefined}>
-        {after}
-      </div>
+      {after && <div className="chat-answer-frame__after">{after}</div>}
     </div>
   )
+}
+
+export function ChatAnswerActions({ children }: { children: ReactNode }) {
+  return <div className="chat-answer-actions">{children}</div>
 }
 
 export function ChatFootToggles({ children }: { children: ReactNode }) {
@@ -103,8 +107,7 @@ export function ChatSuggestions({
   onPick: (text: string) => void
 }) {
   return (
-    <div role="group" aria-label="Suggested actions" className="chat-suggestions">
-      <p className="chat-suggestions__label">Suggested actions</p>
+    <div role="group" aria-label="Ask next" className="chat-suggestions">
       {items.map((item) => (
         <button
           key={item}
