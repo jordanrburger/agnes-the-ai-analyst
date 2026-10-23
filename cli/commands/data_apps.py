@@ -1057,7 +1057,9 @@ def query_cost_app(
         return
     summary = body["summary"]
     typer.echo(f"Period:          {body['since']} to {body['until']}")
-    typer.echo(f"Estimated spend: ${summary['spend_usd']:.2f} ({_bytes_label(summary['bytes_billed'])} billed at ${body['usd_per_tib']} per TiB)")
+    typer.echo(
+        f"Estimated spend: ${summary['spend_usd']:.2f} ({_bytes_label(summary['bytes_billed'])} billed at ${body['usd_per_tib']} per TiB)"
+    )
     typer.echo(f"Queries:         {summary['queries']} ({summary['failed']} failed)")
     typer.echo(f"Data scanned:    {_bytes_label(summary['bytes_scanned'])}")
     if body["data_identity"] == "owner":
