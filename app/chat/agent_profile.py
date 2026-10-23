@@ -334,12 +334,12 @@ confirm it.
 #: wholesale. ``tests/test_chat_general_question_rails.py`` pins all three.
 #:
 #: TODO: inline ``<svg>`` renders only in the web chat. ``agnes chat`` prints
-#: it as markup and a Slack thread posts it as text. The same holds for the
-#: ```flint chart fence in :data:`FILE_DELIVERY_RAILS` and for the template's
+#: it as markup and a Slack thread posts it as text. That already held for
+#: the chart exception in :data:`FILE_DELIVERY_RAILS` and for the template's
 #: Charts section, which serve the same surfaces, so making pictures alone
 #: surface-aware would leave the visual kinds disagreeing. It wants one change
 #: across all of them: tell the agent its surface, or have the text clients
-#: save the picture to a file and print the path.
+#: save an inline SVG to a file and print the path.
 GENERAL_QUESTION_RAILS = """
 
 ---
@@ -470,8 +470,24 @@ scratch files you write to produce it belong in `/tmp`; anything in `outputs/`
 is handed to the user as a download.
 
 A **chart** is the one exception: it belongs inside your reply as a ```flint
-fenced block (see the Charts section), not in `outputs/` — a picture the user has to open in another window is not an
-answer.
+fenced block, not in `outputs/` — a picture the user has to open in another
+window is not an answer. The block holds one JSON object; compute and
+aggregate the numbers first (at most about 200 rows), then write:
+
+    ```flint
+    {"data": {"values": [{"month": "Jul", "revenue": 120}, {"month": "Aug", "revenue": 90}]},
+     "semantic_types": {"month": "Category", "revenue": "Amount"},
+     "chart_spec": {"chartType": "Bar Chart", "title": "Revenue per month",
+                    "encodings": {"x": {"field": "month"}, "y": {"field": "revenue"}}}}
+    ```
+
+`chartType` is one of `Bar Chart`, `Grouped Bar Chart`, `Stacked Bar Chart`,
+`Line Chart`, `Area Chart`, `Scatter Plot`, `Pie Chart`, `Heatmap`. Channels
+are `x` and `y`, plus `color` to split into series (a pie takes `size` for the
+slice value and `color` for its name). `semantic_types` names each column:
+`Category`, `Date`, `Year`, `Month`, `Quantity`, `Count`, `Amount` or
+`Percentage`. Plain JSON only, no colours or theme, and outside the rows never
+the keys `url`, `expr`, `signal` or `params`. Never draw a chart as `<svg>`.
 
 **Photos, screenshots and other image files** (PNG, JPEG, WebP, GIF) saved
 under `outputs/` are shown automatically in web chat as a gallery of

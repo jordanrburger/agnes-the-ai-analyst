@@ -4,7 +4,12 @@ import { describe, expect, it } from 'vitest'
 import { AnswerMarkdown } from './AnswerMarkdown'
 
 const FLINT_SPEC = JSON.stringify({
-  data: { values: [{ month: 'Jul', revenue: 120 }, { month: 'Aug', revenue: 90 }] },
+  data: {
+    values: [
+      { month: 'Jul', revenue: 120 },
+      { month: 'Aug', revenue: 90 },
+    ],
+  },
   semantic_types: { month: 'Category', revenue: 'Amount' },
   chart_spec: {
     chartType: 'Bar Chart',
