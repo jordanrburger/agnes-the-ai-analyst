@@ -548,6 +548,10 @@ jobs:
             AGNES_BUILD_TAG=${{ steps.meta.outputs.versioned_tag }}
             AGNES_BUILD_ID=${{ steps.meta.outputs.build_id }}
           tags: ${{ steps.tags.outputs.list }}
+          cache-from: |
+            ${{ steps.meta.outputs.branch_slug && format('type=registry,ref=ghcr.io/{0}:dev-{1}', github.repository, steps.meta.outputs.branch_slug) || '' }}
+            type=registry,ref=ghcr.io/${{ github.repository }}:stable
+          cache-to: type=inline
 
       - name: Build and push (retry)
         id: push_retry
@@ -564,6 +568,10 @@ jobs:
             AGNES_BUILD_TAG=${{ steps.meta.outputs.versioned_tag }}
             AGNES_BUILD_ID=${{ steps.meta.outputs.build_id }}
           tags: ${{ steps.tags.outputs.list }}
+          cache-from: |
+            ${{ steps.meta.outputs.branch_slug && format('type=registry,ref=ghcr.io/{0}:dev-{1}', github.repository, steps.meta.outputs.branch_slug) || '' }}
+            type=registry,ref=ghcr.io/${{ github.repository }}:stable
+          cache-to: type=inline
 
       # Without this the job would be green whenever the first attempt was
       # skipped-by-continue-on-error and the retry never ran or also failed
