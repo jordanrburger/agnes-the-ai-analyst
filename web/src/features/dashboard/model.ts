@@ -2,7 +2,9 @@ import { clock, daysFrom, keepAcronyms, relativeAgo, toDate } from '../../patter
 import { needsAttention } from '../agent-schedules/attention'
 import type { ScheduleRow } from '../agent-schedules/types'
 import { agentStatusLabel, needsYou, type AgentIndexRow } from '../agents-list/model'
-import type { AgentResult, HomeSummary, InboxItem } from './api'
+import type { AgentResult, HomePin, HomeSummary, InboxItem } from './api'
+import { changeOf, tileLabel, tileView } from './tileView'
+import type { MetricChange } from '../../patterns'
 
 export const DAY_ROWS_SHOWN = 4
 export const AGENT_RESULTS_SHOWN = 4
@@ -227,6 +229,46 @@ export function taskSubject(title: string): string {
   return `the ${plain.slice(match[0].length)}`
 }
 
+function pinQuestion(
+  pins: HomePin[],
+  tones: ('good' | 'bad' | 'neutral')[],
+): PersonalSuggestion | null {
+  const moves = pins.flatMap((pin) => {
+    if (!pin.available || !pin.last_value) return []
+    const { state } = tileView(pin.last_value)
+    if (state.kind !== 'ready' || !state.change) return []
+    const { movement, tone } = state.change
+    if ((movement !== 'up' && movement !== 'down') || !tones.includes(tone)) return []
+    const size = Number.parseFloat(
+      (/[\d.,]+/.exec(state.change.text)?.[0] ?? '0').replace(/,/g, ''),
+    )
+    return [{ pin, change: state.change, movement, size: Number.isFinite(size) ? size : 0 }]
+  })
+  const pick = moves.sort((a, b) => b.size - a.size)[0]
+  if (!pick) return null
+  const label = tileLabel(pick.pin.query_name, pick.pin.query_description)
+  return {
+    id: `number:${pick.pin.id}`,
+    kind: 'number',
+    label: numberQuestion(label, pick.change.text, pick.movement),
+    reason: `Your number · ${label}`,
+    tone: pick.change.tone === 'bad' ? 'bad' : 'violet',
+  }
+}
+
+function staleQuestion(pins: HomePin[]): PersonalSuggestion | null {
+  const pin = pins.find((p) => p.available && p.last_value && tileView(p.last_value).stale)
+  if (!pin) return null
+  const label = tileLabel(pin.query_name, pin.query_description)
+  return {
+    id: `stale:${pin.id}`,
+    kind: 'number',
+    label: `Why hasn’t ${subjectOf(label)} updated lately?`,
+    reason: `Your number · ${label}`,
+    tone: 'neutral',
+  }
+}
+
 function taskQuestion(tasks: DayTask[], now: Date): PersonalSuggestion | null {
   const overdue = tasks
     .filter((task) => {
@@ -302,11 +344,13 @@ function reportQuestion(results: AgentResult[]): PersonalSuggestion | null {
 }
 
 export function personalSuggestions({
+  pins,
   results,
   chats = [],
   day = {},
   now = new Date(),
 }: {
+  pins: HomePin[]
   results: AgentResult[]
   chats?: LastChat[]
   day?: DaySignals
@@ -314,13 +358,41 @@ export function personalSuggestions({
 }): PersonalSuggestion[] {
   const recent = chats.filter(isResumableChat)
   const asked = (label: string) => recent.some((chat) => sameQuestion(chat.title!, label))
+  const urgent = pinQuestion(pins, ['bad']) ?? staleQuestion(pins)
   const candidates = [
+    urgent,
     taskQuestion(day.tasks ?? [], now),
     meetingQuestion(day.meetings ?? [], now),
     agentQuestion(day.agents ?? [], day.needs ?? []),
     reportQuestion(results),
+    urgent ? null : pinQuestion(pins, ['good', 'neutral']),
   ]
   return candidates.filter((c): c is PersonalSuggestion => !!c && !asked(c.label))
+}
+
+const FIGURE = /^\s*([\d.,]+)\s?(%|pt)/
+
+export function subjectOf(label: string): string {
+  const plain = label.replace(/\s+vs\.?\s+target$/i, '').trim()
+  const first = plain.split(/\s+/)[0] ?? ''
+  return first.length > 1 && first === first.toUpperCase()
+    ? plain
+    : plain.charAt(0).toLowerCase() + plain.slice(1)
+}
+
+export function numberQuestion(label: string, change: string, movement: 'up' | 'down'): string {
+  const subject = subjectOf(label)
+  const match = FIGURE.exec(change)
+  const amount = match ? Number.parseFloat(match[1]!.replace(/,/g, '')) : NaN
+  const figure = Number.isFinite(amount)
+    ? `${Number.isInteger(amount) || amount >= 10 ? Math.round(amount) : amount.toFixed(1)}${match![2] === 'pt' ? ' pt' : '%'}`
+    : null
+  if (/target/i.test(change))
+    return figure
+      ? `Why is ${subject} ${figure} ${movement === 'up' ? 'over' : 'under'} target?`
+      : `Why is ${subject} ${movement === 'up' ? 'over' : 'under'} target?`
+  const way = movement === 'up' ? 'up' : 'down'
+  return figure ? `Why is ${subject} ${way} ${figure}?` : `Why is ${subject} ${way}?`
 }
 
 function seeded(text: string): number {
@@ -337,6 +409,7 @@ export function dayOrder<T extends { id: string }>(items: T[], now = new Date())
 export const NEEDS_ID = 'home-needs-you'
 export const TODAY_ID = 'home-today'
 export const TASKS_ID = 'home-tasks'
+export const NUMBERS_ID = 'home-numbers'
 export type TodayState = 'done' | 'failed' | 'running' | 'next' | 'needs-you'
 
 export interface TodayRun {
@@ -413,6 +486,89 @@ export function todayRuns(
     .sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
 }
 
+export interface SuggestedNumber {
+  key: string
+  label: string
+  value: string
+  href: string
+  at: string
+  change?: MetricChange
+  stale: boolean
+}
+
+const SCALE: Record<string, number> = { k: 1e3, m: 1e6 }
+
+export function figureAmount(figure: string | null): { amount: number; unit: string } | null {
+  if (!figure) return null
+  const text = figure.replace(/−/g, '-')
+  const match = /([-+]?)[€$£]?\s?(\d[\d,]*(?:\.\d+)?)\s?([kKmM](?![A-Za-z]))?/.exec(text)
+  if (!match) return null
+  const sign = match[1] === '-' ? -1 : 1
+  const amount =
+    sign * Number(match[2]!.replace(/,/g, '')) * (SCALE[match[3]?.toLowerCase() ?? ''] ?? 1)
+  if (!Number.isFinite(amount)) return null
+  const unit = text.includes('%') ? '%' : (/[€$£]|EUR|USD|GBP|CZK/.exec(text)?.[0] ?? '')
+  return { amount, unit }
+}
+
+const nounAfter = (headline: string | null, figure: string | null) => {
+  if (!headline || !figure) return ''
+  const at = headline.indexOf(figure)
+  if (at < 0) return ''
+  return /^\s*([A-Za-z]+)/.exec(headline.slice(at + figure.length))?.[1]?.toLowerCase() ?? ''
+}
+
+export function figureChange(
+  current: { headline: string | null; figure: string | null },
+  previous: { headline: string | null; figure: string | null },
+): MetricChange | undefined {
+  const now = figureAmount(current.figure)
+  const before = figureAmount(previous.figure)
+  if (!now || !before || now.unit !== before.unit) return undefined
+  if (
+    !now.unit &&
+    nounAfter(current.headline, current.figure) !== nounAfter(previous.headline, previous.figure)
+  )
+    return undefined
+  if (now.amount === before.amount) return undefined
+  const movement = now.amount > before.amount ? 'up' : 'down'
+  if (now.unit === '%') {
+    const points = now.amount - before.amount
+    return {
+      movement,
+      tone: 'neutral',
+      text: `${points > 0 ? '+' : '−'}${Math.abs(points).toFixed(1)} pt vs last report`,
+    }
+  }
+  const change = changeOf(now.amount, {
+    previous: before.amount,
+    target: null,
+    good: null,
+    unit: null,
+    series: false,
+  })
+  return change && { ...change, text: change.text.replace('vs previous', 'vs last report') }
+}
+
+const SETTLED = new Set(['succeeded'])
+const STILL_GOING = new Set(['running', 'queued'])
+const RUN_GRACE_MS = 3 * 60 * 60 * 1000
+
+export function staleSince(
+  schedule: ScheduleRow,
+  success: string,
+  now: Date = new Date(),
+): boolean {
+  const run = schedule.last_run
+  if (!run || run.id === schedule.last_success?.id) return false
+  const at = run.finished_at ?? run.started_at
+  if (!at || Date.parse(at) <= Date.parse(success)) return false
+  if (SETTLED.has(run.status)) return false
+  if (STILL_GOING.has(run.status))
+    return now.getTime() - Date.parse(run.started_at ?? at) > RUN_GRACE_MS
+  return true
+}
+
 export const WORK_DONE =
   /^\s*(checked|scanned|processed|reviewed|looked at|went through|analy[sz]ed)\b/i
 
@@ -423,6 +579,35 @@ export function withoutFigure(headline: string, figure: string | null): string {
     .replace(new RegExp(`\\s*\\(${escaped}\\)`), '')
     .replace(/\s+([.,!?])/g, '$1')
     .trim()
+}
+
+export function suggestedNumbers(
+  results: AgentResult[],
+  room: number,
+  now: Date = new Date(),
+): SuggestedNumber[] {
+  if (room <= 0) return []
+  const out: SuggestedNumber[] = []
+  for (const { run, schedule } of results) {
+    const headline = reportHeadline(run.summary)
+    const value = keyFigure(headline)
+    if (!headline || !value || WORK_DONE.test(headline)) continue
+    const before = reportHeadline(schedule.previous_success?.summary)
+    out.push({
+      key: `report:${schedule.id}`,
+      label: schedule.name,
+      value,
+      href: `/agents?open=${encodeURIComponent(schedule.agent_id)}&run=${encodeURIComponent(run.id)}`,
+      at: run.finished_at!,
+      change: figureChange(
+        { headline, figure: value },
+        { headline: before, figure: keyFigure(before) },
+      ),
+      stale: staleSince(schedule, run.finished_at!, now),
+    })
+    if (out.length >= room) break
+  }
+  return out
 }
 
 export interface RecentArtifact {
@@ -473,12 +658,15 @@ export function recentArtifacts(
 
 export function seesNoData({
   summary,
+  pins,
   tables,
 }: {
   summary: HomeSummary
+  pins: HomePin[] | undefined
   tables: { source_type?: string | null }[] | undefined
 }): boolean {
-  if (!tables || !summary.schedules || !summary.agents) return false
+  if (!pins || !tables || !summary.schedules || !summary.agents) return false
+  if (pins.length > 0) return false
   if (agentResults(summary.schedules).length > 0) return false
   if (agentDayRows(summary).length > 0) return false
   return tables.every((t) => t.source_type === 'internal')

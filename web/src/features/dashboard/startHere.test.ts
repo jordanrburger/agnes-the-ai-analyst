@@ -24,7 +24,7 @@ const group = (kind: 'meeting' | 'task', state: DayGroup['state']): DayGroup => 
 })
 
 describe('Home with Artifacts switched off', () => {
-  it('drops the artifact sections and keeps both layouts', () => {
+  it('drops the artifact sections and the layout that leads with numbers', () => {
     expect(availableSections(OFF).map((s) => s.key)).toEqual(['needs', 'today', 'tasks', 'new'])
     const presets = layoutPresets(OFF)
     expect(presets.map((p) => p.key)).toEqual(['day', 'inbox'])
@@ -33,14 +33,16 @@ describe('Home with Artifacts switched off', () => {
 
   it('still recognises a layout while its artifact sections are gone', () => {
     expect(presetOf(withPreset(DEFAULT_LAYOUT, 'inbox'), OFF)).toBe('inbox')
-    const day = toggled(withPreset(DEFAULT_LAYOUT, 'day'), 'section:pickup', false)
+    const day = toggled(withPreset(DEFAULT_LAYOUT, 'day'), 'section:numbers', false)
     expect(presetOf(day, OFF)).toBe('day')
     expect(presetOf(day)).toBeUndefined()
   })
 
-  it('never asks the server for artifacts', async () => {
+  it('never asks the server for pins, candidates or artifacts', async () => {
     const GET = vi.fn()
     const client = homeDashboardApi({ GET } as unknown as ApiClient, OFF)
+    await expect(client.pins()).resolves.toEqual({ pins: [], limit: 0 })
+    await expect(client.candidates()).resolves.toEqual([])
     await expect(client.recentArtifacts()).resolves.toEqual([])
     expect(GET).not.toHaveBeenCalled()
   })
@@ -55,10 +57,13 @@ describe('Home with Artifacts switched off', () => {
           }),
       }) as unknown as ApiClient
     await expect(
-      homeDashboardApi(answer(404, 'artifacts_disabled'), ALL_FEATURES).recentArtifacts(),
-    ).resolves.toEqual([])
+      homeDashboardApi(answer(404, 'artifacts_disabled'), ALL_FEATURES).pins(),
+    ).resolves.toEqual({
+      pins: [],
+      limit: 0,
+    })
     await expect(
-      homeDashboardApi(answer(500, 'internal'), ALL_FEATURES).recentArtifacts(),
+      homeDashboardApi(answer(500, 'internal'), ALL_FEATURES).pins(),
     ).rejects.toBeInstanceOf(ApiError)
   })
 })
@@ -72,7 +77,7 @@ describe('Start here steps', () => {
         meeting: group('meeting', 'not-connected'),
         tasks: group('task', 'expired'),
       }),
-    ).toEqual(['ask', 'calendar', 'agent', 'linear'])
+    ).toEqual(['ask', 'calendar', 'agent', 'pin'])
     expect(
       startSteps({ features: OFF, canAsk: true, tasks: group('task', 'not-connected') }),
     ).toEqual(['ask', 'agent', 'linear'])

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ScheduleRow } from '../agent-schedules/types'
-import type { InboxItem } from './api'
+import type { HomePin, InboxItem } from './api'
 import { briefVisit, dayKey } from './briefVisit'
 import { briefWindow, morningBrief } from './morningBrief'
 
@@ -31,8 +31,26 @@ const update = (id: string, kind: string, title: string, created: string): Inbox
     resolved_by_you: false,
   }) as InboxItem
 
+const pin = (id: string, label: string, row: unknown[]): HomePin =>
+  ({
+    id,
+    artifact_id: 'a',
+    query_name: id,
+    query_description: label,
+    position: 0,
+    available: true,
+    last_value: {
+      name: id,
+      mode: 'viewer',
+      columns: ['value', 'previous', 'good'],
+      rows: [row],
+      row_count: 1,
+      truncated: false,
+    },
+  }) as HomePin
+
 describe('morning brief', () => {
-  it('sums up agents, a notable outcome, updates and what needs you', () => {
+  it('sums up agents, a notable outcome, the biggest move, updates and what needs you', () => {
     const items = morningBrief({
       since: SINCE,
       now: NOW,
@@ -47,6 +65,7 @@ describe('morning brief', () => {
         schedule('c', 'failed', '2026-10-22T04:00:00Z'),
         schedule('old', 'succeeded', '2026-10-20T04:00:00Z', 'Old news 5%.'),
       ],
+      pins: [pin('p1', 'Pipeline', [130, 100, 'up'])],
       updates: [
         update(
           'u1',
@@ -60,13 +79,14 @@ describe('morning brief', () => {
     expect(items.map((i) => i.text)).toEqual([
       '2 agents finished, 1 failed',
       'Agent a: Revenue grew 12% to €1.2M',
+      'pipeline up 30%',
       'Dana shared Q3 board deck with you',
       '3 things need you',
     ])
     expect(items[0]).toMatchObject({ href: '/agents?open=agent-c&run=run-c', tone: 'bad' })
     expect(items[1]!.href).toBe('/agents?open=agent-a&run=run-a')
-    expect(items[2]!.href).toBe('/inbox?tab=updates&item=u1')
-    expect(items[3]).toMatchObject({ href: '#home-needs-you', kind: 'flag' })
+    expect(items[3]!.href).toBe('/inbox?tab=updates&item=u1')
+    expect(items[4]).toMatchObject({ href: '#home-needs-you', kind: 'flag' })
   })
 
   it('keeps five lines at most and always keeps what needs you last', () => {
@@ -74,6 +94,7 @@ describe('morning brief', () => {
       since: SINCE,
       now: NOW,
       schedules: [schedule('a', 'succeeded', '2026-10-22T06:00:00Z', 'Revenue grew 12%.')],
+      pins: [pin('p1', 'Pipeline', [130, 100, 'up'])],
       updates: [
         update('u1', 'artifact_share', 'One', '2026-10-22T07:00:00Z'),
         update('u2', 'artifact_share', 'Two', '2026-10-22T07:10:00Z'),
@@ -86,8 +107,8 @@ describe('morning brief', () => {
     expect(items.map((i) => i.id)).toEqual([
       'agents',
       'outcome:a',
+      'number:p1',
       'updates:shared',
-      'updates:watched',
       'needs',
     ])
   })
@@ -118,6 +139,7 @@ describe('morning brief', () => {
         since: SINCE,
         now: NOW,
         schedules: [schedule('old', 'succeeded', '2026-10-20T04:00:00Z')],
+        pins: [],
         updates: [],
         needs: 0,
       }),

@@ -21564,6 +21564,123 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/home/layout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Layout */
+        get: operations["get_layout_api_me_home_layout_get"];
+        /** Put Layout */
+        put: operations["put_layout_api_me_home_layout_put"];
+        post?: never;
+        /** Delete Layout */
+        delete: operations["delete_layout_api_me_home_layout_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/home/pins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Pins */
+        get: operations["list_pins_api_me_home_pins_get"];
+        put?: never;
+        /** Create Pin */
+        post: operations["create_pin_api_me_home_pins_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/home/pins/from-query": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Pin From Query
+         * @description Pin a chat answer's single number to the caller's Home.
+         *
+         *     Runs the statement as the caller (their own data access, never more than
+         *     they could query in chat) and refuses anything that is not one row with
+         *     one number. Then it makes a private, script-free live-data artifact owned
+         *     by the caller, pinned to their Home. While that artifact stays private to
+         *     its owner and script-free, its value shows without the live-data author
+         *     approval and security review (`src/artifacts/owner_only_data.py`); sharing
+         *     it or adding code ends that. The same statement pinned again reuses the
+         *     artifact and the pin.
+         */
+        post: operations["create_pin_from_query_api_me_home_pins_from_query_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/home/pins/order": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Reorder Pins */
+        put: operations["reorder_pins_api_me_home_pins_order_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/home/pins/{pin_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Pin */
+        delete: operations["delete_pin_api_me_home_pins__pin_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/home/tile-candidates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Tile Candidates */
+        get: operations["tile_candidates_api_me_home_tile_candidates_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/knowledge-repository": {
         parameters: {
             query?: never;
@@ -47586,6 +47703,33 @@ export interface components {
             /** Label */
             label: string;
         };
+        /** HomeLayoutBody */
+        HomeLayoutBody: {
+            /**
+             * If Updated At
+             * @description The `updated_at` this edit is based on (null when none was saved). When sent, a newer stored arrangement answers 409 `layout_conflict` instead of being overwritten.
+             */
+            if_updated_at?: string | null;
+            /**
+             * Layout
+             * @description Opaque Home arrangement; a JSON object with an integer `version`, at most 16384 bytes.
+             */
+            layout: {
+                [key: string]: unknown;
+            };
+        };
+        /** HomeLayoutOut */
+        HomeLayoutOut: {
+            /**
+             * Layout
+             * @description The caller's saved arrangement, or null when none is saved (use the default).
+             */
+            layout?: {
+                [key: string]: unknown;
+            } | null;
+            /** Updated At */
+            updated_at?: string | null;
+        };
         /** HomePage */
         HomePage: {
             /** Agents */
@@ -47610,6 +47754,62 @@ export interface components {
             workspace_dir: string;
             /** Workspace Launcher Word */
             workspace_launcher_word: string;
+        };
+        /** HomePin */
+        HomePin: {
+            /** Artifact Id */
+            artifact_id: string;
+            /** Artifact Title */
+            artifact_title?: string | null;
+            /** Available */
+            available: boolean;
+            /** Id */
+            id: string;
+            /** @description The query's last stored result as this caller may read it, only with `with_values`; never runs the query. */
+            last_value?: components["schemas"]["ArtifactQueryResult"] | null;
+            /** Position */
+            position: number;
+            /** Query Description */
+            query_description?: string | null;
+            /** Query Name */
+            query_name: string;
+            /** Unavailable Reason */
+            unavailable_reason?: ("removed" | "no_access" | "query_gone" | "no_live_data" | "held") | null;
+        };
+        /** HomePinCreate */
+        HomePinCreate: {
+            /** Artifact Id */
+            artifact_id: string;
+            /** Query Name */
+            query_name: string;
+        };
+        /** HomePinFromQuery */
+        HomePinFromQuery: {
+            /**
+             * Sql
+             * @description The read-only statement the chat answer ran.
+             */
+            sql: string;
+            /**
+             * Title
+             * @description The tile's name; defaults to a generic one.
+             */
+            title?: string | null;
+        };
+        /** HomePinList */
+        HomePinList: {
+            /**
+             * Limit
+             * @default 8
+             */
+            limit: number;
+            /** Pins */
+            pins: components["schemas"]["HomePin"][];
+        };
+        /** HomePinOrder */
+        HomePinOrder: {
+            /** Ids */
+            ids: string[];
         };
         /** HomeStatsResponse */
         HomeStatsResponse: {
@@ -63037,6 +63237,31 @@ export interface components {
             title?: string | null;
             /** Unread */
             unread: boolean;
+        };
+        /** TileCandidate */
+        TileCandidate: {
+            /** Artifact Id */
+            artifact_id: string;
+            /** Artifact Title */
+            artifact_title?: string | null;
+            /** Artifact Updated At */
+            artifact_updated_at?: string | null;
+            /**
+             * Data Mode
+             * @enum {string}
+             */
+            data_mode: "shared" | "viewer";
+            /** Description */
+            description?: string | null;
+            /** Pinned */
+            pinned: boolean;
+            /** Query Name */
+            query_name: string;
+        };
+        /** TileCandidateList */
+        TileCandidateList: {
+            /** Candidates */
+            candidates: components["schemas"]["TileCandidate"][];
         };
         /** TimelineEvent */
         TimelineEvent: {
@@ -109045,6 +109270,435 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HomeStatsResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_layout_api_me_home_layout_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HomeLayoutOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_layout_api_me_home_layout_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HomeLayoutBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HomeLayoutOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A newer arrangement was saved since `if_updated_at` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_layout_api_me_home_layout_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_pins_api_me_home_pins_get: {
+        parameters: {
+            query?: {
+                /** @description Also return each available pin's last stored result. */
+                with_values?: boolean;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HomePinList"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_pin_api_me_home_pins_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HomePinCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HomePin"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_pin_from_query_api_me_home_pins_from_query_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HomePinFromQuery"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HomePin"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reorder_pins_api_me_home_pins_order_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HomePinOrder"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HomePinList"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_pin_api_me_home_pins__pin_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                pin_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    tile_candidates_api_me_home_tile_candidates_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TileCandidateList"];
                 };
             };
             /** @description Not authenticated */

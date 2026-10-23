@@ -1849,6 +1849,34 @@ pre.code-block-wrap code .hljs-deletion {
 }
 .msg-regenerate svg { width: 12px; height: 12px; }
 
+.msg-pin-home {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 7px;
+  height: 22px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  border-radius: var(--radius-sm);
+  font: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+.msg-pin-home:hover:not(:disabled) {
+  background: var(--ds-state-hover);
+  color: var(--ds-text-primary);
+}
+.msg-pin-home:focus-visible {
+  outline: var(--ds-focus-outline);
+  outline-offset: var(--ds-focus-outline-offset);
+}
+.msg-pin-home:disabled { cursor: default; }
+.msg-pin-home.is-pinned { color: var(--ds-text-secondary); }
+.msg-pin-home svg { width: 12px; height: 12px; }
+:root[data-look="next"] .msg-pin-home { font-size: var(--ds-fs-caption); }
+
 .msg-trail[hidden] { display: none; }
 .msg-trail-steps {
   display: grid;
@@ -1944,6 +1972,14 @@ pre.code-block-wrap code .hljs-deletion {
 :root[data-look="next"] .msg-foot-toggle,
 :root[data-look="next"] .msg-trail-meta,
 :root[data-look="next"] .msg-trail-detail { font-size: var(--ds-fs-caption); }
+.cloud-chat-toast-sep { margin: 0 6px; color: var(--ds-text-muted); }
+.cloud-chat-toast-link {
+  color: var(--ds-text-primary);
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 /* Inline code (single backticks) stays mint-chip per system.md. The
    `.msg-body` half of this rule lives in markdown.css; a tool card's
    <details> is chat-only chrome, so its copy stays here. */

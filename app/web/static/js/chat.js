@@ -10,6 +10,7 @@ import {
 import { initChatDashboard, showSuggestionFailure, updateDashboardSuggestions } from "./chat_dashboard.js";
 import { applyInlineIcons, iconEl } from "./chat_icons.js";
 import { loadFoldCommentPrefill } from "./chat_fold_comment.js";
+import { PIN_COPY, pinCandidate, pinFailureCopy, pinToHome } from "./chat_pin_home.js";
 import { derivedClaims, mergeClaims, rowsLabel, stepTitle, trailSteps } from "./chat_answer_trail.js";
 import { askContextHref, splitAskContext } from "./chat_ask_context.js";
 import {
@@ -1835,7 +1836,7 @@ function _turnFailedNode({ kind, message }) {
 /** Show an ephemeral toast at the bottom-right. ``kind`` of "ok" /
  *  "warn" / "error" tints the chip. Auto-dismisses after 2.4s; can
  *  be dismissed early with a click. Multiple toasts stack. */
-function showToast(text, kind = "ok", { durationMs = 2400 } = {}) {
+function showToast(text, kind = "ok", { durationMs = 2400, link = null } = {}) {
   const stack = $("chat-toasts");
   if (!stack) return;
   // Same shared .notice as the transcript and the dialogs; `cloud-chat-toast`
@@ -1857,6 +1858,18 @@ function showToast(text, kind = "ok", { durationMs = 2400 } = {}) {
     setTimeout(() => toast.remove(), 160);
   };
   toast.onclick = dismiss;
+  if (link) {
+    const sep = document.createElement("span");
+    sep.className = "cloud-chat-toast-sep";
+    sep.setAttribute("aria-hidden", "true");
+    sep.textContent = "\u00b7";
+    const a = document.createElement("a");
+    a.className = "cloud-chat-toast-link";
+    a.href = link.href;
+    a.textContent = link.text;
+    a.addEventListener("click", (e) => e.stopPropagation());
+    toast.append(sep, a);
+  }
   stack.appendChild(toast);
   setTimeout(dismiss, durationMs);
 }
@@ -12671,6 +12684,11 @@ function attachMessageActions(article, copyText) {
     wrap.appendChild(regen);
   }
 
+  if (article.classList.contains("msg-assistant") && _turnPinCandidates.length) {
+    wrap.appendChild(_buildPinToHomeButton(_turnPinCandidates[_turnPinCandidates.length - 1]));
+    _turnPinCandidates = [];
+  }
+
   if (answerTools && article.classList.contains("msg-assistant") && article.dataset.turnId) {
     wrap.appendChild(buildFeedbackControls(article.dataset.turnId));
   }
@@ -13060,6 +13078,7 @@ function renderMessage(m) {
     }
   } else {
     let historyRun = null;
+    if (m.role === "assistant") _turnPinCandidates = [];
     const endHistoryRun = (recovered) => {
       if (historyRun && recovered) {
         document.dispatchEvent(new CustomEvent("agnes:transcript-run-update", { detail: { id: historyRun.id, recovered: true } }));
@@ -13074,6 +13093,9 @@ function renderMessage(m) {
         continue;
       }
       if (part.type === "tool" && _isStandingTool(part.tool)) continue;
+      if (part.type === "tool" && m.role === "assistant" && part.is_error !== true) {
+        _notePinCandidate(part.tool, part.args, part.result);
+      }
       if (part.type === "tool" && part.tool && !_isUserNoteTool(part.tool) && _islandStepsReady()) {
         if (!historyRun) {
           historyRun = _islandOpenRun({ live: false });
@@ -16927,6 +16949,7 @@ function renderToolCallEnd(frame) {
   const body = _renderToolResultPreview(result, toolName, isError);
   if (body) wrap.appendChild(body);
   if (isError) _addConnectAction(wrap, result);
+  else _notePinCandidate(toolName, wrap._toolArgs, result);
 
   // The group header counts running / failed off its cards, so it has to be
   // recomputed the moment one of them settles.
@@ -16939,6 +16962,9 @@ function renderToolCallEnd(frame) {
     $("chat-messages").appendChild(_buildArtifactResultCard(artifact, { undoable: true }));
     maybeScrollToBottom();
   }
+}
+
+let _turnPinCandidates = [];
 let _turnTrail = new Map();
 
 function _takeTurnTrail() {
@@ -16951,6 +16977,51 @@ function _trailPartsOf(m) {
   if (Array.isArray(m.parts) && m.parts.length) return m.parts.filter((p) => p && p.type === "tool");
   return Array.isArray(m.tool_calls) ? m.tool_calls.filter((tc) => tc && tc.tool).map((tc) => ({ type: "tool", tool: tc.tool, args: tc.args || {} })) : [];
 }
+
+function _pinToHomeAvailable() {
+  const body = document.body;
+  return !!body && body.dataset.pinHome === "1" && body.dataset.viewAs !== "1";
+}
+
+function _notePinCandidate(toolName, args, result) {
+  if (!_pinToHomeAvailable()) return;
+  const found = pinCandidate({
+    tool: toolName,
+    args,
+    result,
+    question: lastUserText,
+    unwrap: _asToolResultObject,
+  });
+  if (found) _turnPinCandidates.push(found);
+}
+
+function _buildPinToHomeButton(candidate) {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "msg-pin-home";
+  btn.title = "Show this number on your Home page";
+  btn.append(iconEl("pin"));
+  const label = document.createElement("span");
+  label.textContent = PIN_COPY.label;
+  btn.append(label);
+  btn.onclick = async (e) => {
+    e.stopPropagation();
+    if (btn.disabled) return;
+    btn.disabled = true;
+    const outcome = await pinToHome(candidate);
+    if (!outcome.ok) {
+      btn.disabled = false;
+      showToast(pinFailureCopy(outcome.error), "warn");
+      return;
+    }
+    btn.classList.add("is-pinned");
+    label.textContent = PIN_COPY.pinned;
+    showToast(outcome.reused ? PIN_COPY.already : PIN_COPY.toast, "ok", {
+      durationMs: 6000,
+      link: { href: "/dashboard", text: PIN_COPY.open },
+    });
+  };
+  return btn;
 }
 
 const _ARTIFACT_RESULT_TOOLS = new Set(["artifact_create", "artifact_update"]);
@@ -18460,6 +18531,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   if (_composerHeld && !keepComposer) return;
   if (_agentConvDetail && _agentConvDetail.readOnly) return;
   _flushUserNoteDismissals();
+  _turnPinCandidates = [];
   _turnTrail = new Map();
   if (currentChatId) _snapshots.drop(currentChatId);
   const submitId = givenId || _newSubmitId();

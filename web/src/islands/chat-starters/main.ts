@@ -1,5 +1,5 @@
 import { createApiClient } from '../../api/client'
-import { homeDashboardApi } from '../../features/dashboard/api'
+import { homeDashboardApi, type HomePin } from '../../features/dashboard/api'
 import { agentResults } from '../../features/dashboard/model'
 import { pickStarters, recentChats } from '../../features/dashboard/starters'
 
@@ -11,13 +11,31 @@ declare global {
   }
 }
 
+async function livePins(client: ReturnType<typeof homeDashboardApi>): Promise<HomePin[]> {
+  const list = await client.pins().catch(() => null)
+  const pins = list?.pins ?? []
+  return Promise.all(
+    pins.map(async (pin) =>
+      pin.available
+        ? {
+            ...pin,
+            last_value: await client
+              .tileData(pin.artifact_id, pin.query_name)
+              .catch(() => pin.last_value),
+          }
+        : pin,
+    ),
+  )
+}
+
 export async function chatStarters(client = homeDashboardApi(createApiClient(''))) {
-  const [schedules, chats, generic] = await Promise.all([
+  const [pins, schedules, chats, generic] = await Promise.all([
+    livePins(client),
     client.schedules().catch(() => null),
     recentChats().catch(() => []),
     client.suggestions().catch(() => []),
   ])
-  return pickStarters({ results: agentResults(schedules), chats, generic }).map((item) => ({
+  return pickStarters({ pins, results: agentResults(schedules), chats, generic }).map((item) => ({
     id: item.id,
     label: item.label,
     reason: item.reason,

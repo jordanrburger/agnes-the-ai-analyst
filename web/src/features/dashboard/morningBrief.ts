@@ -1,7 +1,8 @@
 import { keepAcronyms, type BriefItem } from '../../patterns'
 import type { ScheduleRow } from '../agent-schedules/types'
-import type { InboxItem } from './api'
-import { NEEDS_ID, WORK_DONE, reportHeadline } from './model'
+import type { HomePin, InboxItem } from './api'
+import { biggestMove } from './dayLine'
+import { NEEDS_ID, NUMBERS_ID, WORK_DONE, reportHeadline } from './model'
 
 export const BRIEF_LINES = 5
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -13,6 +14,7 @@ export interface BriefInput {
   since: Date
   now?: Date
   schedules?: ScheduleRow[] | null
+  pins?: HomePin[]
   updates?: InboxItem[]
   needs?: number
 }
@@ -130,9 +132,11 @@ export function morningBrief({
   since,
   now = new Date(),
   schedules,
+  pins,
   updates,
   needs,
 }: BriefInput): BriefLine[] {
+  const number = pins ? biggestMove(pins) : null
   const needsLine: BriefLine | null =
     needs && needs > 0
       ? {
@@ -143,7 +147,20 @@ export function morningBrief({
           tone: 'bad',
         }
       : null
-  const changed = updateLines(updates ?? [], since, now)
+  const changed = [
+    ...(number
+      ? [
+          {
+            id: `number:${number.pin.id}`,
+            kind: 'metric',
+            text: number.said,
+            href: `#${NUMBERS_ID}`,
+            tone: number.tone,
+          } satisfies BriefLine,
+        ]
+      : []),
+    ...updateLines(updates ?? [], since, now),
+  ]
   const agents = agentLines(schedules ?? [], since, now)
   const room = BRIEF_LINES - (needsLine ? 1 : 0)
   const body = [...agents, ...changed].slice(0, room)

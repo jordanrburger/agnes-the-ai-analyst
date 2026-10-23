@@ -7,6 +7,7 @@ import { toast } from '../../patterns/toast'
 
 export { askInChat }
 import { type HomeSummary, type homeDashboardApi } from './api'
+import { useLivePins } from './livePins'
 import { agentResults, type DaySignals } from './model'
 import { pickStarters, PROMPTS_SHOWN, RECENT_CHATS_KEY, recentChats } from './starters'
 
@@ -130,6 +131,7 @@ export function Composer({
     queryFn: client.suggestions,
     staleTime: 5 * 60_000,
   })
+  const pins = useLivePins(client)
   const [patience, setPatience] = useState(false)
   useEffect(() => {
     const timer = setTimeout(() => setPatience(true), DAY_WAIT_MS)
@@ -137,12 +139,14 @@ export function Composer({
   }, [])
   const chats = useQuery({ queryKey: RECENT_CHATS_KEY, queryFn: recentChats })
   const starters = pickStarters({
+    pins: pins.pins,
     results: agentResults(summary.schedules),
     chats: chats.data ?? [],
     day,
     generic: generic.data ?? [],
   })
   const waiting =
+    !pins.settled ||
     chats.isPending ||
     (generic.isPending && starters.length < PROMPTS_SHOWN) ||
     (!!day?.pending && !patience)

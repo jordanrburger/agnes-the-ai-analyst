@@ -1,18 +1,4 @@
-function bashSql(command) {
-  if (typeof command !== "string") return "";
-  if (/&&|\|\||[;|]/.test(command.replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, ""))) return "";
-  const m = /^\s*agnes query\s+(?:"((?:\\.|[^"\\])*)"|'([^']*)')/.exec(command);
-  if (!m) return "";
-  return m[1] !== undefined ? m[1].replace(/\\(["\\$`])/g, "$1") : m[2];
-}
-
-function queryStatement(tool, args) {
-  const bare = String(tool || "").replace(ENVELOPE_PREFIX, "");
-  if (!args || typeof args !== "object") return "";
-  if (bare === "query") return typeof args.sql === "string" ? args.sql.trim() : "";
-  if (bare === "Bash") return bashSql(args.command).trim();
-  return "";
-}
+import { queryStatement } from "./chat_pin_home.js";
 
 const ENVELOPE_PREFIX = /^mcp__.+?__/;
 const SQL_STOP_WORDS = new Set(["select", "lateral", "unnest", "values", "only"]);

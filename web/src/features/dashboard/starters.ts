@@ -1,5 +1,5 @@
 import type { AskSuggestion } from '../../patterns'
-import type { AgentResult, Suggestion } from './api'
+import type { AgentResult, HomePin, Suggestion } from './api'
 import {
   dayOrder,
   isResumableChat,
@@ -45,30 +45,34 @@ export const NEWCOMER_STARTERS: AskSuggestion[] = [
 ]
 
 export function isNewcomer({
+  pins,
   results,
   chats,
 }: {
+  pins: HomePin[]
   results: AgentResult[]
   chats: LastChat[]
 }): boolean {
-  return results.length === 0 && chats.length < 3
+  return pins.length === 0 && results.length === 0 && chats.length < 3
 }
 
 export function pickStarters({
+  pins,
   results,
   chats,
   day,
   generic,
   now = new Date(),
 }: {
+  pins: HomePin[]
   results: AgentResult[]
   chats: LastChat[]
   day?: DaySignals
   generic: Suggestion[]
   now?: Date
 }): AskSuggestion[] {
-  const personal: AskSuggestion[] = personalSuggestions({ results, chats, day, now })
-  const gentle = isNewcomer({ results, chats }) ? NEWCOMER_STARTERS : []
+  const personal: AskSuggestion[] = personalSuggestions({ pins, results, chats, day, now })
+  const gentle = isNewcomer({ pins, results, chats }) ? NEWCOMER_STARTERS : []
   const fallback: AskSuggestion[] = dayOrder(generic, now).map((item) => ({
     id: item.id,
     label: item.label,

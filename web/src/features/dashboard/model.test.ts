@@ -1,24 +1,29 @@
 import { describe, expect, it } from 'vitest'
 import type { ScheduleRow } from '../agent-schedules/types'
 import type { AgentIndexRow } from '../agents-list/model'
-import type { HomeSummary, InboxItem, ScheduleRun } from './api'
+import type { HomePin, HomeSummary, InboxItem, ScheduleRun } from './api'
 import {
   briefLabel,
   withoutFigure,
   agentDayRows,
   agentResults,
+  figureAmount,
+  figureChange,
   firstName,
   greeting,
   humanRunMessage,
   keyFigure,
   newForYou,
   dayOrder,
+  numberQuestion,
   personalSuggestions,
   reportHeadline,
   recentArtifacts,
   sameQuestion,
+  staleSince,
   seesNoData,
   shortAction,
+  suggestedNumbers,
   todayRuns,
 } from './model'
 
@@ -180,6 +185,64 @@ describe('todayRuns', () => {
   })
 })
 
+describe('suggestedNumbers', () => {
+  it('turns recent reports with a figure into tiles that fill the free slots', () => {
+    const results = agentResults(
+      [
+        reported('a', '2026-10-21T06:00:00Z'),
+        schedule({
+          id: 'words',
+          last_success: {
+            id: 'run-words',
+            finished_at: '2026-10-21T05:00:00Z',
+            summary: 'Nothing unusual.',
+          } as ScheduleRun,
+        }),
+        reported('b', '2026-10-20T06:00:00Z'),
+      ],
+      NOW,
+    )
+    const tiles = suggestedNumbers(results, 1)
+    expect(tiles).toEqual([
+      {
+        key: 'report:a',
+        label: 'Morning variance scan',
+        value: '2%',
+        href: '/agents?open=agent-1&run=run-a',
+        at: '2026-10-21T06:00:00Z',
+        change: undefined,
+        stale: false,
+      },
+    ])
+    expect(suggestedNumbers(results, 0)).toEqual([])
+  })
+
+  it('shows the change since the last report, and says stale when a later run failed', () => {
+    const row = schedule({
+      id: 'inv',
+      last_success: {
+        id: 'run-2',
+        finished_at: '2026-10-15T06:00:00Z',
+        summary: '4 invoices became overdue (31,200 EUR).',
+      } as ScheduleRun,
+      previous_success: {
+        id: 'run-1',
+        finished_at: '2026-10-14T06:00:00Z',
+        summary: '3 invoices became overdue (22,800 EUR).',
+      } as ScheduleRun,
+      last_run: {
+        id: 'run-3',
+        status: 'failed',
+        finished_at: '2026-10-16T06:00:00Z',
+      } as ScheduleRun,
+    })
+    const [tile] = suggestedNumbers(agentResults([row], NOW), 1)
+    expect(tile?.value).toBe('31,200 EUR')
+    expect(tile?.change?.text).toBe('37% vs last report')
+    expect(tile?.stale).toBe(true)
+  })
+})
+
 describe('recentArtifacts', () => {
   it('makes cards newest first with who and when, and keeps only the author’s own cover', () => {
     const items = recentArtifacts(
@@ -214,9 +277,13 @@ describe('recentArtifacts', () => {
 describe('seesNoData', () => {
   const base = summary({})
   it('is true only when nothing at all is visible', () => {
-    expect(seesNoData({ summary: base, tables: [{ source_type: 'internal' }] })).toBe(true)
-    expect(seesNoData({ summary: base, tables: [{ source_type: 'keboola' }] })).toBe(false)
-    expect(seesNoData({ summary: base, tables: undefined })).toBe(false)
+    expect(seesNoData({ summary: base, pins: [], tables: [{ source_type: 'internal' }] })).toBe(
+      true,
+    )
+    expect(seesNoData({ summary: base, pins: [], tables: [{ source_type: 'keboola' }] })).toBe(
+      false,
+    )
+    expect(seesNoData({ summary: base, pins: undefined, tables: [] })).toBe(false)
   })
 })
 
@@ -286,9 +353,32 @@ describe('report headline and key figure', () => {
 })
 
 describe('personalSuggestions', () => {
-  it('asks about the latest report in plain words, and never repeats a chat', () => {
+  const pin = (over: Partial<HomePin>) =>
+    ({
+      id: 'p1',
+      artifact_id: 'a1',
+      artifact_title: 'Support & usage',
+      query_name: 'open_tickets',
+      query_description: 'Open tickets',
+      position: 0,
+      available: true,
+      ...over,
+    }) as HomePin
+
+  it('asks about the latest report and a moving number in plain words, and never repeats a chat', () => {
+    const moving = pin({
+      last_value: {
+        name: 'open_tickets',
+        mode: 'viewer',
+        columns: ['value', 'previous', 'good'],
+        rows: [[29, 23, 'down']],
+        row_count: 1,
+        truncated: false,
+      } as HomePin['last_value'],
+    })
     const [report] = agentResults([reported('r1', '2026-10-21T06:00:00Z')], NOW)
     const out = personalSuggestions({
+      pins: [moving],
       results: report ? [report] : [],
       chats: [
         { id: 'junk', title: 'helllo', message_count: 2, last_message_at: '2026-10-21T08:00:00Z' },
@@ -303,6 +393,7 @@ describe('personalSuggestions', () => {
       now: NOW,
     })
     expect(out.map((s) => [s.label, s.reason, s.tone])).toEqual([
+      ['Why is open tickets up 26%?', 'Your number · Open tickets', 'bad'],
       [
         'What’s behind “Revenue is 2% ahead” in the Morning variance scan report?',
         'From Morning variance scan',
@@ -333,7 +424,7 @@ describe('personalSuggestions', () => {
       ] as AgentIndexRow[],
       needs: [{ title: 'Cash watch', action: { label: 'See why', href: '#' } }],
     }
-    const out = personalSuggestions({ results: [], day, now })
+    const out = personalSuggestions({ pins: [], results: [], day, now })
     expect(out.map((s) => s.label)).toEqual([
       'What’s blocking the Tailspin credit note?',
       'Brief me for the Northwind renewal pricing meeting',
@@ -341,6 +432,7 @@ describe('personalSuggestions', () => {
     ])
     expect(out[1]?.reason).toMatch(/^Meeting at /)
     const later = personalSuggestions({
+      pins: [],
       results: [],
       day: {
         ...day,
@@ -357,6 +449,7 @@ describe('personalSuggestions', () => {
   it('drops the report question once any recent chat already asked it', () => {
     const [report] = agentResults([reported('r1', '2026-10-21T06:00:00Z')], NOW)
     const out = personalSuggestions({
+      pins: [],
       results: report ? [report] : [],
       chats: [
         {
@@ -379,6 +472,19 @@ describe('personalSuggestions', () => {
     expect(sameQuestion('Why did MRR dip?', 'Pick up: something else')).toBe(false)
   })
 
+  it('words a number question the way a person would ask it', () => {
+    expect(numberQuestion('Revenue this month', '8.0% vs previous', 'up')).toBe(
+      'Why is revenue this month up 8%?',
+    )
+    expect(numberQuestion('Gross margin', '0.7 pt vs previous period', 'up')).toBe(
+      'Why is gross margin up 0.7 pt?',
+    )
+    expect(numberQuestion('Invoices sent vs target', '14% under target', 'down')).toBe(
+      'Why is invoices sent 14% under target?',
+    )
+    expect(numberQuestion('MRR', '+€2K vs previous', 'down')).toBe('Why is MRR down?')
+  })
+
   it('keeps the same order for a whole day and shuffles it the next', () => {
     const items = ['a', 'b', 'c', 'd', 'e'].map((id) => ({ id }))
     const morning = dayOrder(items, new Date(2026, 9, 22, 8))
@@ -391,7 +497,7 @@ describe('personalSuggestions', () => {
   })
 
   it('stays empty without history, so the generic ones are used', () => {
-    expect(personalSuggestions({ results: [], chats: [] })).toEqual([])
+    expect(personalSuggestions({ pins: [pin({})], results: [], chats: [] })).toEqual([])
   })
 })
 
@@ -429,6 +535,96 @@ describe('newForYou', () => {
     expect(total).toBe(8)
     expect(newForYou(items, 12).more).toBe(7)
     expect(shown[0]?.href).toBe('/inbox?tab=updates&item=7')
+  })
+})
+
+describe('figureChange', () => {
+  const fig = (headline: string) => ({ headline, figure: keyFigure(headline) })
+
+  it('compares a report figure with the last report when both are the same kind of number', () => {
+    expect(figureAmount('31,200 EUR')).toEqual({ amount: 31200, unit: 'EUR' })
+    expect(figureAmount('€22.8k')).toEqual({ amount: 22800, unit: '€' })
+    expect(figureAmount('12 MB')).toEqual({ amount: 12, unit: '' })
+    expect(
+      figureChange(
+        fig('4 invoices became overdue (31,200 EUR).'),
+        fig('3 invoices became overdue (22,800 EUR).'),
+      ),
+    ).toEqual({ movement: 'up', tone: 'neutral', text: '37% vs last report', short: '+37%' })
+    expect(figureChange(fig('Margin is 31,200 EUR.'), fig('Churn is 4%.'))).toBeUndefined()
+    expect(figureChange(fig('14 open tickets.'), { headline: null, figure: null })).toBeUndefined()
+  })
+
+  it('keeps the sign, says points for percentages, and stays quiet when nothing moved', () => {
+    expect(keyFigure('Revenue is −5% behind plan.')).toBe('−5%')
+    expect(figureChange(fig('Revenue is 5% ahead.'), fig('Revenue is −5% behind.'))?.text).toBe(
+      '+10.0 pt vs last report',
+    )
+    expect(figureChange(fig('Churn is 5%.'), fig('Churn is 4%.'))?.text).toBe(
+      '+1.0 pt vs last report',
+    )
+    expect(figureChange(fig('14 open tickets.'), fig('14 open tickets.'))).toBeUndefined()
+    expect(figureChange(fig('3 invoices overdue.'), fig('12 accounts at risk.'))).toBeUndefined()
+  })
+})
+
+describe('staleSince', () => {
+  const success = { id: 'ok', finished_at: '2026-10-15T06:00:00Z' } as ScheduleRun
+  const withRun = (run: Partial<ScheduleRun>) =>
+    schedule({ last_success: success, last_run: { id: 'later', ...run } as ScheduleRun })
+
+  it('marks a report stale when a later run failed, expired, waits for input or runs too long', () => {
+    expect(
+      staleSince(
+        withRun({ status: 'failed', finished_at: '2026-10-16T06:00:00Z' }),
+        success.finished_at!,
+        NOW,
+      ),
+    ).toBe(true)
+    expect(
+      staleSince(
+        withRun({ status: 'expired', finished_at: '2026-10-16T06:00:00Z' }),
+        success.finished_at!,
+        NOW,
+      ),
+    ).toBe(true)
+    expect(
+      staleSince(
+        withRun({ status: 'needs_attention', finished_at: '2026-10-16T06:00:00Z' }),
+        success.finished_at!,
+        NOW,
+      ),
+    ).toBe(true)
+    expect(
+      staleSince(
+        withRun({ status: 'running', started_at: '2026-10-20T06:00:00Z' }),
+        success.finished_at!,
+        NOW,
+      ),
+    ).toBe(true)
+    expect(
+      staleSince(
+        withRun({ status: 'running', started_at: '2026-10-21T08:30:00Z' }),
+        success.finished_at!,
+        NOW,
+      ),
+    ).toBe(false)
+    expect(
+      staleSince(schedule({ last_success: success, last_run: success }), success.finished_at!, NOW),
+    ).toBe(false)
+  })
+})
+
+describe('suggestedNumbers skips work counts', () => {
+  it('does not offer “Checked 14 entities” as a number', () => {
+    const row = schedule({
+      last_success: {
+        id: 'r',
+        finished_at: '2026-10-21T06:00:00Z',
+        summary: 'Checked 14 entities. Nothing unusual.',
+      } as ScheduleRun,
+    })
+    expect(suggestedNumbers(agentResults([row], NOW), 2, NOW)).toEqual([])
   })
 })
 

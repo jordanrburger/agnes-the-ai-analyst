@@ -57,11 +57,9 @@ describe('urgentSections', () => {
 
 describe('movedOrder', () => {
   it('puts moved sections first and keeps the rest in the person’s order', () => {
-    expect(movedOrder(['pickup', 'today', 'needs'], [{ section: 'needs', reason: '' }])).toEqual([
-      'needs',
-      'pickup',
-      'today',
-    ])
+    expect(
+      movedOrder(['numbers', 'today', 'needs', 'pickup'], [{ section: 'needs', reason: '' }]),
+    ).toEqual(['needs', 'numbers', 'today', 'pickup'])
   })
 
   it('keeps what moved earlier in the day', () => {

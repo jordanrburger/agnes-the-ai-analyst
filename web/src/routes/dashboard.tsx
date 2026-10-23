@@ -21,7 +21,11 @@ function DashboardRoute() {
     [api, features.artifacts, features.agents],
   )
   const home = useHomeSummary(api, client, !!bootstrap.user.is_admin)
-  const { layout, update } = useHomeLayout(bootstrap.user.id ?? '')
+  const remote = useMemo(
+    () => ({ load: client.layout, save: client.saveLayout, clear: client.resetLayout }),
+    [client],
+  )
+  const { layout, update } = useHomeLayout(bootstrap.user.id ?? '', remote)
   const [arranging, setArranging] = useState(false)
   const [draft, setDraft] = useState<{ text: string; caret: number; at: number } | null>(null)
   const change = useCallback(
@@ -96,6 +100,11 @@ function DashboardRoute() {
         onLayout={change}
         userId={bootstrap.user.id ?? ''}
         brand={brand}
+        onTrack={
+          bootstrap.user.can_chat !== false
+            ? (text) => setDraft({ text, caret: text.indexOf(' for me'), at: Date.now() })
+            : undefined
+        }
         onAsk={
           bootstrap.user.can_chat !== false
             ? (text) => setDraft({ text, caret: text.length, at: Date.now() })

@@ -3,7 +3,7 @@ import type { ConnectionSource } from '../my-connections/api'
 import type { LandingToggle } from '../../patterns'
 import { ALL_FEATURES, type HomeFeatures } from './api'
 
-export type HomeSection = 'needs' | 'today' | 'tasks' | 'new' | 'pickup'
+export type HomeSection = 'numbers' | 'needs' | 'today' | 'tasks' | 'new' | 'pickup'
 
 export interface HomeLayout {
   sections: Partial<Record<HomeSection, boolean>>
@@ -17,6 +17,7 @@ export const DEFAULT_LAYOUT: HomeLayout = { sections: {}, today: {} }
 export type SectionWidth = 'full' | 'half'
 
 export const SECTION_WIDTH: Record<HomeSection, SectionWidth> = {
+  numbers: 'full',
   needs: 'half',
   today: 'half',
   tasks: 'half',
@@ -25,6 +26,7 @@ export const SECTION_WIDTH: Record<HomeSection, SectionWidth> = {
 }
 
 export const HOME_SECTIONS: { key: HomeSection; label: string; description: string }[] = [
+  { key: 'numbers', label: 'Your numbers', description: 'Live numbers you pinned from artifacts' },
   {
     key: 'needs',
     label: 'Needs you',
@@ -36,7 +38,7 @@ export const HOME_SECTIONS: { key: HomeSection; label: string; description: stri
   { key: 'pickup', label: 'Recent artifacts', description: 'Artifacts you worked on recently' },
 ]
 
-const ARTIFACT_SECTIONS: ReadonlySet<HomeSection> = new Set(['pickup'])
+const ARTIFACT_SECTIONS: ReadonlySet<HomeSection> = new Set(['numbers', 'pickup'])
 
 export const sectionAvailable = (features: HomeFeatures, key: HomeSection) =>
   features.artifacts || !ARTIFACT_SECTIONS.has(key)
@@ -47,7 +49,7 @@ export const availableSections = (features: HomeFeatures) =>
 export const sectionDescription = (key: HomeSection) =>
   HOME_SECTIONS.find((section) => section.key === key)?.description ?? ''
 
-export type LayoutPreset = 'day' | 'inbox'
+export type LayoutPreset = 'day' | 'numbers' | 'inbox'
 
 export const LAYOUT_PRESETS: {
   key: LayoutPreset
@@ -60,26 +62,43 @@ export const LAYOUT_PRESETS: {
   {
     key: 'day',
     label: 'My day',
-    description: 'Today and what needs you on top, then tasks and updates',
-    order: ['today', 'needs', 'tasks', 'new', 'pickup'],
+    description: 'Today and what needs you on top, then tasks and numbers',
+    plainDescription: 'Today and what needs you on top, then tasks and updates',
+    order: ['today', 'needs', 'tasks', 'new', 'numbers', 'pickup'],
     widths: {
       today: 'half',
       needs: 'half',
       tasks: 'half',
       new: 'half',
+      numbers: 'full',
       pickup: 'full',
+    },
+  },
+  {
+    key: 'numbers',
+    label: 'Numbers first',
+    description: 'Your numbers and recent artifacts on top, the day below',
+    order: ['numbers', 'pickup', 'needs', 'today', 'tasks', 'new'],
+    widths: {
+      numbers: 'full',
+      pickup: 'full',
+      needs: 'half',
+      today: 'half',
+      tasks: 'half',
+      new: 'half',
     },
   },
   {
     key: 'inbox',
     label: 'Inbox zero',
     description: 'What needs you and what’s new first, everything else after',
-    order: ['needs', 'new', 'today', 'tasks', 'pickup'],
+    order: ['needs', 'new', 'today', 'tasks', 'numbers', 'pickup'],
     widths: {
       needs: 'half',
       new: 'half',
       today: 'half',
       tasks: 'half',
+      numbers: 'full',
       pickup: 'full',
     },
   },

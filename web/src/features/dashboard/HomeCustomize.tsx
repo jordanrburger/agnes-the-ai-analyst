@@ -2,6 +2,7 @@ import { Button, Popover } from '@keboola/design'
 import {
   Bell,
   CalendarDays,
+  ChartLine,
   Check,
   FileText,
   Inbox,
@@ -34,6 +35,7 @@ import {
 } from './homeLayout'
 
 const SECTION_ICON: Record<HomeSection, ReactNode> = {
+  numbers: <ChartLine size={16} />,
   needs: <Bell size={16} />,
   today: <CalendarDays size={16} />,
   tasks: <ListChecks size={16} />,
@@ -106,7 +108,7 @@ export function HomeArrangeBar({
   return (
     <LandingArrangeBar
       title="Arranging Home"
-      hint="Drag sections by their handles, hide what you don’t need"
+      hint="Drag sections and numbers by their handles, hide what you don’t need"
     >
       <LandingArrangeMenu
         label="Layouts"

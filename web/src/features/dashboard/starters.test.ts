@@ -13,7 +13,7 @@ const chat = (id: string) => ({ id, title: `Question ${id}`, message_count: 4 })
 
 describe('pickStarters', () => {
   it('opens gently for someone new', () => {
-    const shown = pickStarters({ results: [], chats: [], generic: GENERIC, now: NOW })
+    const shown = pickStarters({ pins: [], results: [], chats: [], generic: GENERIC, now: NOW })
     expect(shown.map((s) => s.id)).toEqual([
       NEWCOMER_STARTERS[0]!.id,
       NEWCOMER_STARTERS[1]!.id,
@@ -23,6 +23,7 @@ describe('pickStarters', () => {
 
   it('uses the role-aware set once someone has been asking', () => {
     const shown = pickStarters({
+      pins: [],
       results: [],
       chats: [chat('a'), chat('b'), chat('c')],
       generic: GENERIC,
@@ -34,6 +35,7 @@ describe('pickStarters', () => {
 
   it('never shows the same question twice', () => {
     const shown = pickStarters({
+      pins: [],
       results: [],
       chats: [],
       generic: [

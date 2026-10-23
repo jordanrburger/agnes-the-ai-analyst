@@ -54,9 +54,9 @@ describe('home layout', () => {
   })
 
   it('keeps each person’s choices apart and falls back to defaults on bad data', () => {
-    writeLayout('dana', toggled(DEFAULT_LAYOUT, 'section:new', false))
-    expect(sectionOn(readLayout('dana'), 'new')).toBe(false)
-    expect(sectionOn(readLayout('nora'), 'new')).toBe(true)
+    writeLayout('dana', toggled(DEFAULT_LAYOUT, 'section:numbers', false))
+    expect(sectionOn(readLayout('dana'), 'numbers')).toBe(false)
+    expect(sectionOn(readLayout('nora'), 'numbers')).toBe(true)
     localStorage.setItem(layoutKey('nora'), '{not json')
     expect(readLayout('nora')).toEqual(DEFAULT_LAYOUT)
     writeLayout('dana', DEFAULT_LAYOUT)
@@ -78,8 +78,15 @@ describe('home layout', () => {
   })
 
   it('moves a section and keeps the order across visits', () => {
-    expect(sectionOrder(DEFAULT_LAYOUT)).toEqual(['needs', 'today', 'tasks', 'new', 'pickup'])
-    const order = ['pickup', 'needs', 'today', 'tasks', 'new'] as const
+    expect(sectionOrder(DEFAULT_LAYOUT)).toEqual([
+      'numbers',
+      'needs',
+      'today',
+      'tasks',
+      'new',
+      'pickup',
+    ])
+    const order = ['pickup', 'numbers', 'needs', 'today', 'tasks', 'new'] as const
     const next = reordered(DEFAULT_LAYOUT, [...order])
     expect(sectionOrder(next)).toEqual(order)
     writeLayout('u1', next)
@@ -87,11 +94,12 @@ describe('home layout', () => {
   })
 
   it('puts Tasks right after Today for someone who saved an order before it existed', () => {
-    const saved = { ...DEFAULT_LAYOUT, order: ['pickup', 'today', 'needs', 'new'] }
+    const saved = { ...DEFAULT_LAYOUT, order: ['pickup', 'today', 'numbers', 'needs', 'new'] }
     expect(sectionOrder(saved as typeof DEFAULT_LAYOUT)).toEqual([
       'pickup',
       'today',
       'tasks',
+      'numbers',
       'needs',
       'new',
     ])
@@ -101,17 +109,18 @@ describe('home layout', () => {
     const widths = (layout: typeof DEFAULT_LAYOUT, keys = sectionOrder(layout)) =>
       keys.map((key) => sectionWidth(layout, key))
     const order = sectionOrder(
-      reordered(DEFAULT_LAYOUT, ['new', 'needs', 'today', 'tasks', 'pickup']),
+      reordered(DEFAULT_LAYOUT, ['numbers', 'new', 'needs', 'today', 'tasks', 'pickup']),
     )
-    expect(order).toEqual(['new', 'needs', 'today', 'tasks', 'pickup'])
+    expect(order).toEqual(['numbers', 'new', 'needs', 'today', 'tasks', 'pickup'])
     expect(arrangeSpans(widths(DEFAULT_LAYOUT, order))).toEqual([
+      'full',
       'half',
       'half',
       'half',
       'half',
       'full',
     ])
-    expect(arrangeSpans(widths(DEFAULT_LAYOUT, ['pickup', 'needs', 'pickup']))).toEqual([
+    expect(arrangeSpans(widths(DEFAULT_LAYOUT, ['numbers', 'needs', 'pickup']))).toEqual([
       'full',
       'alone',
       'full',
@@ -132,18 +141,21 @@ describe('home layout', () => {
       JSON.stringify({ sections: {}, today: {}, widths: { needs: 'wide' } }),
     )
     expect(readLayout('nora').widths).toBeUndefined()
-    localStorage.setItem(layoutKey('nora'), JSON.stringify({ sections: { new: false }, today: {} }))
-    expect(readLayout('nora')).toEqual({ sections: { new: false }, today: {} })
+    localStorage.setItem(
+      layoutKey('nora'),
+      JSON.stringify({ sections: { numbers: false }, today: {} }),
+    )
+    expect(readLayout('nora')).toEqual({ sections: { numbers: false }, today: {} })
   })
 
   it('reorders the shown sections and leaves hidden ones in their place', () => {
     const layout = toggled(DEFAULT_LAYOUT, 'section:today', false)
-    const next = reordered(layout, ['pickup', 'needs', 'tasks', 'new'])
-    expect(sectionOrder(next)).toEqual(['pickup', 'today', 'needs', 'tasks', 'new'])
+    const next = reordered(layout, ['numbers', 'pickup', 'needs', 'tasks', 'new'])
+    expect(sectionOrder(next)).toEqual(['numbers', 'pickup', 'today', 'needs', 'tasks', 'new'])
   })
 })
 
-const moved = reordered(DEFAULT_LAYOUT, ['pickup', 'needs', 'today', 'tasks', 'new'])
+const moved = reordered(DEFAULT_LAYOUT, ['pickup', 'numbers', 'needs', 'today', 'tasks', 'new'])
 const hidden = toggled(DEFAULT_LAYOUT, 'section:new', false)
 const T1 = '2026-10-22T08:00:00Z'
 const T2 = '2026-10-22T09:00:00Z'
