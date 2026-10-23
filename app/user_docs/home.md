@@ -13,6 +13,8 @@ requires: home_dashboard
 - **A greeting and one line about your day**: how many things need you, a meeting starting soon, the number that moved most and overdue tasks. Each part links to its section, and the line is hidden when there is nothing to say.
 - **An ask box.** Type a question, attach a data file or a document, and press **Enter**. {{ brand }} opens a new chat and sends it once. The suggestions under the box start from what changed for you today, then the questions people in your role usually ask.
 - **Your day**: the agents that need an action from you, each with the action first (Answer, Allow tool, Reconnect, Retry), and the things waiting in your [Inbox](/inbox).
+- **Today**: with Google Calendar connected, the rest of today's meetings, all-day events first, with **Join** shortly before a meeting that has a call link. Meetings you declined and ones that have ended drop out. **Calendar** opens the full day.
+- **Tasks**: with Linear connected, your open issues, due soonest first. **All issues** opens your list in Linear. Both lists read through your own connection, so they show only what you can see there. When a read fails the card says so with **Retry**; when your sign-in has expired it asks you to sign in again.
 - **From your agents**: the latest report of each of your schedules from the last seven days, as one headline sentence.
 - **Your numbers**: the numbers you pinned, each with its value, change, trend and how fresh it is.
 - **Recent chats and artifacts** to pick up where you left off.

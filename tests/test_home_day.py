@@ -36,6 +36,9 @@ def connected(monkeypatch):
     source = {"id": "cal", "name": "Google Calendar"}
     monkeypatch.setattr(home_day, "_source_for", lambda user, kind: (source, "connected"))
     monkeypatch.setattr(home_day, "_tool_for", lambda src, kind: {"tool_id": f"cal.{home_day.TOOL[kind]}"})
+    import app.api.mcp_policy as policy
+
+    monkeypatch.setattr(policy, "user_may_use_tool", lambda tool, user_id: True)
 
 
 def _event(**over):
@@ -156,7 +159,9 @@ def test_tasks_ask_linear_for_my_issues(client, connected):
 @pytest.mark.parametrize(
     "outcome,state",
     [
-        pytest.param(HTTPException(status_code=403, detail="no grant"), "unavailable", id="no-grant"),
+        pytest.param(HTTPException(status_code=403, detail="sign in"), "expired", id="sign-in-refused"),
+        pytest.param(HTTPException(status_code=404, detail="gone"), "unavailable", id="tool-gone"),
+        pytest.param(ToolCallResult(text="You have three issues", data=None, is_error=False), "error", id="not-json"),
         pytest.param(HTTPException(status_code=502, detail="boom"), "error", id="upstream-down"),
         pytest.param(ToolCallResult(text="not enrolled", data=None, is_error=True), "error", id="tool-error"),
     ],
@@ -177,16 +182,40 @@ def test_unknown_time_zone_is_refused(client):
     assert c.get("/api/me/home/day/meetings?tz=Mars/Olympus", headers=h).status_code == 422
 
 
-def test_refused_sign_in_on_a_granted_tool_asks_to_sign_in_again(client, connected, monkeypatch):
-    import app.api.mcp_policy as policy
-
-    monkeypatch.setattr(policy, "user_may_use_tool", lambda tool, user_id: True)
+def test_tasks_follow_pages_and_ask_for_issue_keys(client, connected):
     c, h = client
-    call = AsyncMock(side_effect=HTTPException(status_code=403, detail="sign in"))
+    pages = [
+        ToolCallResult(
+            text="", data={"issues": [{"id": "T-1", "title": "A"}], "hasNextPage": True, "cursor": "c1"}, is_error=False
+        ),
+        ToolCallResult(text="", data={"issues": [{"id": "T-2", "title": "B"}], "hasNextPage": False}, is_error=False),
+    ]
+    call = AsyncMock(side_effect=pages)
     with patch("app.api.mcp_passthrough.invoke_passthrough_tool", new=call):
-        assert c.get("/api/me/home/day/tasks", headers=h).json()["state"] == "expired"
-        c.get("/api/me/home/day/tasks", headers=h)
-    assert call.await_count == 2
+        body = c.get("/api/me/home/day/tasks", headers=h).json()
+    assert [i["id"] for i in body["items"]] == ["T-1", "T-2"]
+    first, second = (args.args[1].arguments for args in call.await_args_list)
+    assert "identifier" in first["fields"] and "cursor" not in first and second["cursor"] == "c1"
+
+
+def test_no_time_zone_means_utc_explicitly(client, connected):
+    c, h = client
+    call = AsyncMock(return_value=ToolCallResult(text="", data={"events": []}, is_error=False))
+    with patch("app.api.mcp_passthrough.invoke_passthrough_tool", new=call):
+        c.get("/api/me/home/day/meetings", headers=h)
+    assert call.await_args.args[1].arguments["timeZone"] == "UTC"
+
+
+def test_lost_access_is_not_served_from_cache(client, connected, monkeypatch):
+    c, h = client
+    call = AsyncMock(return_value=ToolCallResult(text="", data={"events": [_event()]}, is_error=False))
+    with patch("app.api.mcp_passthrough.invoke_passthrough_tool", new=call):
+        assert c.get("/api/me/home/day/meetings", headers=h).json()["state"] == "ready"
+        import app.api.mcp_policy as policy
+
+        monkeypatch.setattr(policy, "user_may_use_tool", lambda tool, user_id: False)
+        body = c.get("/api/me/home/day/meetings", headers=h).json()
+    assert body["state"] == "unavailable" and body["items"] == []
 
 
 def test_off_when_home_dashboard_is_off(seeded_app):

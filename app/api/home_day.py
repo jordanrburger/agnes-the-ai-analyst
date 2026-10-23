@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 import re
 from datetime import UTC, date, datetime, time, timedelta
-from typing import Any, Literal
+from typing import Any, Literal, NamedTuple
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -28,6 +28,7 @@ TOOL: dict[str, str] = {"meetings": "list_events", "tasks": "list_issues"}
 SOURCE_NAME: dict[str, str] = {"meetings": "Google Calendar", "tasks": "Linear"}
 
 MAX_ITEMS = 25
+MAX_PAGES = 4
 OPEN_ISSUE_TYPES = {"triage", "backlog", "unstarted", "started"}
 SKIPPED_EVENT_TYPES = {"workinglocation", "birthday", "outofoffice"}
 
@@ -122,17 +123,28 @@ def _arguments(kind: str, zone: ZoneInfo | None) -> dict[str, Any]:
             "assignee": "me",
             "limit": 250,
             "orderBy": "updatedAt",
-            "fields": ["id", "title", "url", "status", "statusType", "priority", "dueDate", "project", "team"],
+            "fields": [
+                "id",
+                "identifier",
+                "title",
+                "url",
+                "status",
+                "statusType",
+                "priority",
+                "dueDate",
+                "project",
+                "team",
+            ],
         }
+    zone = zone or ZoneInfo("UTC")
     day = _today(zone)
     args: dict[str, Any] = {
         "startTime": f"{day.isoformat()}T00:00:00",
         "endTime": f"{(day + timedelta(days=1)).isoformat()}T00:00:00",
         "orderBy": "startTime",
         "pageSize": 50,
+        "timeZone": zone.key,
     }
-    if zone:
-        args["timeZone"] = zone.key
     return args
 
 
@@ -254,37 +266,73 @@ def linear_my_issues(items: list[DayFeedItem]) -> str:
     return f"{workspace}/my-issues/assigned" if workspace else LINEAR_HOME
 
 
-async def _read(kind: str, request: Request, user: dict, zone: ZoneInfo | None) -> DayFeed:
-    from app.api.mcp_passthrough import InvokeRequest, invoke_passthrough_tool
+class _Target(NamedTuple):
+    source: dict
+    tool: dict
+
+
+def _target(user: dict, kind: str) -> _Target | DayFeed:
     from app.api.mcp_policy import user_may_use_tool
+    from app.auth.access import is_user_admin
 
     source, state = _source_for(user, kind)
     if source is None or state != "connected":
         return DayFeed(state="expired" if state == "expired" else "not_connected")
     tool = _tool_for(source, kind)
-    if tool is None:
+    if tool is None or not (is_user_admin(user["id"]) or user_may_use_tool(tool, user["id"])):
         return DayFeed(state="unavailable", more_url=FALLBACK_URL[kind])
-    try:
-        result = await invoke_passthrough_tool(
-            tool["tool_id"], InvokeRequest(arguments=_arguments(kind, zone)), request, user
-        )
-    except HTTPException as exc:
-        if exc.status_code == 403 and user_may_use_tool(tool, user["id"]):
-            return DayFeed(state="expired")
-        if exc.status_code in (403, 404):
-            return DayFeed(state="unavailable", more_url=FALLBACK_URL[kind])
-        logger.info("home %s read failed with %s", kind, exc.status_code)
-        return DayFeed(
-            state="error", message=f"{SOURCE_NAME[kind]} couldn’t be read right now.", more_url=FALLBACK_URL[kind]
-        )
-    if result.is_error:
-        logger.info("home %s read returned an upstream error", kind)
-        return DayFeed(
-            state="error", message=f"{SOURCE_NAME[kind]} couldn’t be read right now.", more_url=FALLBACK_URL[kind]
-        )
+    return _Target(source, tool)
+
+
+def _failed(kind: str) -> DayFeed:
+    return DayFeed(
+        state="error", message=f"{SOURCE_NAME[kind]} couldn’t be read right now.", more_url=FALLBACK_URL[kind]
+    )
+
+
+def _readable(data: Any, key: str) -> bool:
+    return isinstance(data, list) or (isinstance(data, dict) and any(k in data for k in (key, "items", "nodes")))
+
+
+def _next_cursor(data: Any) -> str | None:
+    if not isinstance(data, dict):
+        return None
+    page = data.get("pageInfo")
+    info: dict = page if isinstance(page, dict) else data
+    more = info.get("hasNextPage")
+    cursor = info.get("endCursor") or info.get("cursor")
+    return str(cursor) if more and cursor else None
+
+
+async def _read(kind: str, request: Request, user: dict, zone: ZoneInfo | None, target: _Target) -> DayFeed:
+    from app.api.mcp_passthrough import InvokeRequest, invoke_passthrough_tool
+
+    key = "events" if kind == "meetings" else "issues"
+    arguments = _arguments(kind, zone)
+    rows: list[dict] = []
+    for _page in range(MAX_PAGES if kind == "tasks" else 1):
+        try:
+            result = await invoke_passthrough_tool(
+                target.tool["tool_id"], InvokeRequest(arguments=arguments), request, user
+            )
+        except HTTPException as exc:
+            if exc.status_code == 403:
+                return DayFeed(state="expired")
+            if exc.status_code == 404:
+                return DayFeed(state="unavailable", more_url=FALLBACK_URL[kind])
+            logger.info("home %s read failed with %s", kind, exc.status_code)
+            return _failed(kind)
+        if result.is_error or not _readable(result.data, key):
+            logger.info("home %s read returned an error or an unreadable answer", kind)
+            return _failed(kind)
+        rows.extend(_rows(result.data, key))
+        cursor = _next_cursor(result.data)
+        if cursor is None:
+            break
+        arguments = {**arguments, "cursor": cursor}
     if kind == "meetings":
-        return DayFeed(state="ready", items=parse_meetings(result.data, zone), more_url=CALENDAR_URL)
-    items = parse_issues(result.data)
+        return DayFeed(state="ready", items=parse_meetings(rows, zone), more_url=CALENDAR_URL)
+    items = parse_issues(rows)
     return DayFeed(state="ready", items=items, more_url=linear_my_issues(items))
 
 
@@ -300,13 +348,17 @@ async def get_day(
     (Linear), read through the caller's own connection with the same grant,
     sign-in and rate-limit gates as any passthrough tool call."""
     zone = _zone(tz)
+    target = _target(user, kind)
     key = f"{user['id']}|{kind}|{zone.key if zone else ''}|{_today(zone).isoformat()}"
+    if isinstance(target, DayFeed):
+        _cache.invalidate(key)
+        return target
     if not fresh:
         cached = _cache.get(key)
         if cached is not None:
             return cached
-    feed = await _read(kind, request, user, zone)
-    if feed.state in ("ready", "unavailable"):
+    feed = await _read(kind, request, user, zone, target)
+    if feed.state == "ready":
         _cache.set(key, feed)
     else:
         _cache.invalidate(key)
