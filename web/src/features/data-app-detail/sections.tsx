@@ -11,6 +11,7 @@ import {
 import {
   Trash2,
   BarChart3,
+  Coins,
   Database,
   FileText,
   History,
@@ -58,6 +59,7 @@ import {
 } from './cacheTtl'
 import { FilesUnavailableNotice } from './FilesUnavailableNotice'
 import { useFilesQuery } from './useFilesQuery'
+import { QueryCostSection } from './queryCost'
 import { UsageSection } from './usage'
 import { IDENTITY_COPY, OWNER_SHARED_WARNING } from './identityCopy'
 import { sharingReadout } from './present'
@@ -1296,6 +1298,14 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
         meta: 'How often the app is opened and by whom',
         collapsible: 'closed',
         body: <UsageSection api={ctx.api} app={app} form={ctx.form} />,
+      })
+      sections.push({
+        id: 'query-cost',
+        icon: <Coins aria-hidden size={16} />,
+        title: 'Query cost',
+        meta: 'Queries the app ran, data scanned and who was using it',
+        collapsible: 'closed',
+        body: <QueryCostSection api={ctx.api} app={app} isAdmin={ctx.isAdmin} />,
       })
     }
     sections.push({

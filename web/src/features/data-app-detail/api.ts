@@ -19,7 +19,9 @@ import type {
   DataAppSecretUnsetResult,
   DataAppStopResult,
   DataAppTable,
+  DataAppQueryCost,
   DataAppUsage,
+  QueryCostPeriod,
 } from './types'
 
 interface LooseGet {
@@ -139,6 +141,12 @@ export function dataAppDetailApi(api: ApiClient) {
         (api as unknown as LooseGet).GET(`/api/data-apps/${encodeURIComponent(slug)}/usage`, {
           params: { query: { days } },
         }) as Promise<{ data?: DataAppUsage; error?: unknown; response: Response }>,
+      ),
+    queryCost: (slug: string, period: QueryCostPeriod): Promise<DataAppQueryCost> =>
+      unwrap(
+        (api as unknown as LooseGet).GET(`/api/data-apps/${encodeURIComponent(slug)}/query-cost`, {
+          params: { query: { period } },
+        }) as Promise<{ data?: DataAppQueryCost; error?: unknown; response: Response }>,
       ),
     setUsageTracking: (slug: string, enabled: boolean): Promise<DataAppPatchResult> =>
       unwrap(

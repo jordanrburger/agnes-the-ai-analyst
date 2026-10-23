@@ -34,6 +34,38 @@ export interface DataAppUsage {
   }[]
 }
 
+export type QueryCostPeriod =
+  'today' | 'yesterday' | 'last_7_days' | 'last_30_days' | 'last_90_days'
+
+export interface DataAppQueryCost {
+  slug: string
+  enabled: boolean
+  period: QueryCostPeriod
+  since: string
+  until: string
+  data_identity: 'owner' | 'viewer'
+  usd_per_tib: number
+  summary: {
+    queries: number
+    failed: number
+    bytes_scanned: number
+    bytes_billed: number
+    people: number
+    spend_usd: number
+  }
+  daily: { day: string; queries: number; bytes_billed: number; spend_usd: number }[]
+  by_user: {
+    user_id: string
+    name: string
+    email: string | null
+    queries: number
+    bytes_scanned: number
+    bytes_billed: number
+    spend_usd: number
+    share: number
+  }[]
+}
+
 export function usageTrackingOf(app: object): boolean {
   return (app as { usage_tracking?: boolean | null }).usage_tracking === true
 }

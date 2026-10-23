@@ -54,7 +54,7 @@ from src.access_policy import (
     row_scope_payload,
 )
 from src.access_policy_udf import POLICY_UDF_NAMES
-from src.audit_helpers import client_kind_from_user, hash_args, log_safe
+from src.audit_helpers import client_kind_from_user, hash_args, log_safe, with_data_app_slug
 from src.db import attach_remote_catalogs, discard_local_views_snapshot, get_analytics_db_readonly, local_view_names
 from src.duckdb_sql_lexer import DuckdbLexed, duckdb_lex
 from src.googlesql_lexer import googlesql_hidden_spans
@@ -2013,7 +2013,7 @@ def _audit_query_http_error(user, sql: str | None, exc: HTTPException, t0: float
         user_id=_identity_for_audit(user)[0],
         action=action,
         resource=_resource,
-        params=_err_params,
+        params=with_data_app_slug(_err_params, user),
         result=f"error.{exc.status_code}",
         client_kind=client_kind_from_user(user),
     )
@@ -2892,7 +2892,7 @@ def run_catalog_query(
                 user_id=_identity_for_audit(user)[0],
                 action=_action,
                 resource=_resource,
-                params=_audit_params,
+                params=with_data_app_slug(_audit_params, user),
                 result="success",
                 client_kind=client_kind_from_user(user),
             )
@@ -2907,12 +2907,15 @@ def run_catalog_query(
                 user_id=_identity_for_audit(user)[0],
                 action=_audit_action(dry_run, "query.remote"),
                 resource=_resource,
-                params={
-                    "sql_preview": (request.sql or "")[:200],
-                    "error": refusal.reason,
-                    "credential": "delegated",
-                    "duration_ms": int((time.monotonic() - _t0) * 1000),
-                },
+                params=with_data_app_slug(
+                    {
+                        "sql_preview": (request.sql or "")[:200],
+                        "error": refusal.reason,
+                        "credential": "delegated",
+                        "duration_ms": int((time.monotonic() - _t0) * 1000),
+                    },
+                    user,
+                ),
                 result=f"error.{refusal.status_code}",
                 client_kind=client_kind_from_user(user),
             )
@@ -2969,7 +2972,7 @@ def run_catalog_query(
                 user_id=_identity_for_audit(user)[0],
                 action=_audit_action(dry_run, "query.remote" if _passthrough is not None else "query.local"),
                 resource=_resource,
-                params=_exc_params,
+                params=with_data_app_slug(_exc_params, user),
                 result="error.400",
                 client_kind=client_kind_from_user(user),
             )

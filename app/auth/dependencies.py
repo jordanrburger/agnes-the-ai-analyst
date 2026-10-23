@@ -441,6 +441,11 @@ def get_current_user(
         payload = verify_token(token) or {}
         if payload.get("typ") in ("pat", "agent_pat"):
             user["token_type"] = payload.get("typ")
+        from app.auth.pat_resolver import DATA_APP_SERVICE_SCOPE_PREFIX
+
+        scope = payload.get("scope") or ""
+        if scope.startswith(DATA_APP_SERVICE_SCOPE_PREFIX):
+            user["data_app_slug"] = scope[len(DATA_APP_SERVICE_SCOPE_PREFIX) :]
         # Park chat-session claim on request.state so the BQ scan accumulator
         # in app/api/query.py can charge the per-session budget bucket.
         _stash_chat_session_id_from_token(request, token)

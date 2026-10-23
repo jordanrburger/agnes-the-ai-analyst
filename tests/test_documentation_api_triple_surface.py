@@ -1337,6 +1337,10 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    "/api/data-apps/{slug}/query-cost": (
+        "the Query cost section on a hosted app's page reads it, behind the data_app_query_cost rollout switch; "
+        "a CLI command and an MCP tool follow once the section has proven itself"
+    ),
     "/api/me/knowledge-repository": (
         "a person creates, reads the status of and deletes their own Personal Knowledge Repository with "
         "`agnes knowledge-repo create|status|delete`; no MCP tool, because an agent never creates or deletes "

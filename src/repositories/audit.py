@@ -662,6 +662,32 @@ class AuditRepository:
         ).fetchall()
         return [{"day": r[0], "user_id": r[1], "client_ip": r[2], "client": r[3], "calls": int(r[4]), "last_at": r[5]} for r in rows]
 
+    def data_app_query_totals(self, slug: str, since: datetime, until: datetime) -> "list[dict[str, Any]]":
+        rows = self.conn.execute(
+            """SELECT CAST(timestamp AS DATE) AS day, user_id,
+                      COUNT(*) FILTER (WHERE result = 'success') AS calls,
+                      COUNT(*) FILTER (WHERE COALESCE(result, '') != 'success') AS failed,
+                      COALESCE(SUM(TRY_CAST(json_extract_string(params, '$.bytes_scanned') AS BIGINT)), 0) AS bytes_scanned,
+                      COALESCE(SUM(TRY_CAST(json_extract_string(params, '$.bytes_billed') AS BIGINT)), 0) AS bytes_billed
+                 FROM audit_log
+                WHERE action IN ('query.remote', 'query.local')
+                  AND json_extract_string(params, '$.data_app_slug') = ?
+                  AND timestamp >= ? AND timestamp < ?
+                GROUP BY 1, 2""",
+            [slug, since, until],
+        ).fetchall()
+        return [
+            {
+                "day": r[0],
+                "user_id": r[1],
+                "calls": int(r[2]),
+                "failed": int(r[3]),
+                "bytes_scanned": int(r[4]),
+                "bytes_billed": int(r[5]),
+            }
+            for r in rows
+        ]
+
     def kpis(self, *, since: datetime, trail: Optional[str] = None, **filters: "Any") -> "dict[str, Any]":
         """Headline KPIs over the window, across the unified timeline
         (audit_log + sync_history + llm_usage + agent_scope_snapshots):
