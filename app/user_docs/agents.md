@@ -283,6 +283,18 @@ fails, that failure needs you as usual.
 If the agents page tells you that you cannot chat yet, web chat has not been
 turned on for any of your groups — ask an admin.
 
+## What your agents did today
+
+The [Agents](/agents) page opens with **Today**: what your own agents did since the start of your day, finished, failed, still running or waiting on you, newest first, with one line per schedule. A failed run or one that waits on you offers the same one-click fix as your [Inbox](/inbox) (Retry, Allow tool, Sign in again). Chat turns you had with an agent are not listed; Today is the work agents did on their own.
+
+The same fixes appear on a run's card inside the conversation, so a run that needed a tool or lost a sign-in can be fixed where you read about it.
+
+## How an agent looks
+
+Where your admin has turned agent looks on, each named agent appears as a small bot with its own colour and shape, and an accessory that shows its role. {{ brand }} picks a look from what the agent is for and keeps it different from your other agents. The bot also shows what the agent is doing: thinking, working, waiting on you, failed or paused.
+
+To choose a look yourself, open the agent's menu and pick **Change look…**, then a shape and a colour. **Let Agnes choose** hands the choice back. Only someone who may edit the agent can change its look. If you prefer less motion, your system's reduced-motion setting keeps every bot still.
+
 ## Which tools will my agent get?
 
 An agent's tools from connected services (passthrough tools) depend on who is
