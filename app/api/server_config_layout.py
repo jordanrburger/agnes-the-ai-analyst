@@ -3661,6 +3661,14 @@ FIELDS: dict[str, _Field] = {
         "unit": "hours",
         "help": "How long Agnes remembers how far a large document got, so a later message can carry on.",
     },
+    "chat.replay_stream_ttl_hours": {
+        "label": "Keep a chat's reconnect buffer for",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "unit": "hours",
+        "help": "How long after its last message a chat keeps what it sent, so a browser that reconnects can catch up. A later reconnect reloads the conversation.",
+    },
     "features.agent_run_cancel": {
         "label": "Let people stop a running agent",
         "area": "server",
