@@ -10,6 +10,7 @@ from app.artifacts.access import at_least, human_id
 from app.artifacts.headers import main_origin
 from src.artifacts.editor_editability import REASON_TEXT
 from src.artifacts.errors import ArtifactError
+from src.artifacts.store_probe import is_store_failure
 
 EDIT_PROMPT_TEMPLATE = (
     'I want to edit the artifact "{title}" ({url}). Read its current version first, then ask me what to change.'
@@ -50,7 +51,9 @@ def edit_entry(app: Any, user: Any, artifact: dict, level: str | None) -> EditEn
         return EditEntry(state="final")
     try:
         route, reason = working_copies().edit_route(human_id(user), artifact)
-    except (ArtifactError, OSError):
+    except Exception as exc:
+        if not (isinstance(exc, (ArtifactError, OSError)) or is_store_failure(exc)):
+            raise
         route, reason = "agnes", None
     if route == "none":
         return None
