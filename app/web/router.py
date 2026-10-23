@@ -27,7 +27,6 @@ from starlette.concurrency import run_in_threadpool
 from app.api.me_debug import require_debug_auth_enabled
 from app.api.semantic_models import readable_semantic_model_rows
 from app.auth.access import is_user_admin, require_admin
-from src.request_memo import memoized
 from app.auth.dependencies import _get_db, get_current_user, get_optional_user
 from app.auth.read_scope import get_read_scope
 from app.instance_config import (
@@ -53,6 +52,7 @@ from app.instance_config import (
     get_instance_support,
     get_instance_theme,
     get_knowledge_digests_ui_enabled,
+    get_look_next_accent,
     get_mcp_connector_ui_enabled,
     get_metric_governance_enabled,
     get_named_browse_destinations_enabled,
@@ -91,13 +91,12 @@ from app.library_page import facts_repo_if_available as _facts_repo_if_available
 from app.services.package_overview import (
     resolve_simulate_preview_ctx,
 )
-from app.services.user_shares import shares_owned_by
 from app.web import vocabulary
+from app.web.look import look_mode, look_next
 from app.web.studio import get_domain as get_studio_domain
 from src.corporate_memory.delivery import delivery_enabled
 from src.metric_urls import metric_link
 from src.repositories import (
-    audit_repo,
     corpus_files_repo,
     data_packages_repo,
     file_corpora_repo,
@@ -114,12 +113,11 @@ from src.repositories import (
     user_group_members_repo,
     user_groups_repo,
     user_stack_subscriptions_repo,
-    user_store_installs_repo,
     users_repo,
 )
+from src.request_memo import memoized
 from src.semantic.keboola_sources import KEBOOLA_SEMANTIC_LAYER_SOURCES
 from src.sharepoint_access.scope import ReadScope, read_scope_for_request
-from src.store_guardrails import review_marker
 from src.sync_state_key import sync_state_row_for_registry_row
 
 
@@ -771,6 +769,15 @@ def _journey_rail(user_id: object) -> object:
 
 templates.env.globals["journey_rail"] = _journey_rail
 templates.env.globals["data_apps_enabled"] = _data_apps_nav_enabled
+templates.env.globals["look_mode"] = look_mode
+
+
+@jinja2.pass_context
+def _look_next_global(ctx) -> bool:
+    return look_next(ctx.get("request"))
+
+
+templates.env.globals["look_next"] = _look_next_global
 
 
 def _onboarding_enabled() -> bool:
@@ -1398,6 +1405,10 @@ def _config_proxy() -> type:
             # the legacy `--*` family and the matching `--ds-*` design-system
             # tokens. See app.instance_config.get_theme_css_overrides.
             return get_theme_css_overrides()
+
+        @staticmethod
+        def look_next_accent():
+            return get_look_next_accent()
 
     return ConfigProxy
 
@@ -5461,93 +5472,6 @@ async def admin_mcp_builder_edit(
     return templates.TemplateResponse(request, "admin_mcp_builder.html", ctx)
 
 
-# Where the builder page returns to when you leave it, keyed by the `from`
-# query param the entry point set. A WHITELIST, not the raw value: `from` is
-# untrusted request input and it lands in a `window.location.href`, so an
-# open value here is an open redirect through the Cancel button.
-_PKG_BUILDER_RETURN = {
-    "admin": ("/admin/data-packages", "Data packages"),
-    "library": ("/library", "Library"),
-}
-
-
-def _pkg_builder_return(from_: str | None, edit_pkg_id: str | None) -> tuple[str, str]:
-    """Resolve (href, label) for the builder's back button.
-
-    `from` names the lens that sent you, because the same builder is now the
-    only write surface for a package and it is reached from three places. An
-    unknown or absent value falls back to where the object itself lives: the
-    package's own page when editing one, the Library when creating.
-    """
-    if from_ in _PKG_BUILDER_RETURN:
-        return _PKG_BUILDER_RETURN[from_]
-    if edit_pkg_id:
-        return (f"/admin/data-packages/{quote(edit_pkg_id, safe='')}", "Package")
-    return ("/library", "Library")
-
-
-@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/data-packages/new", response_class=HTMLResponse, include_in_schema=False)
-@router.get("/admin/data-packages/new", response_class=HTMLResponse)
-async def admin_package_builder(
-    request: Request,
-    user: dict = Depends(require_admin),
-    from_: str | None = Query(None, alias="from"),
-):
-    """Author a data package, in the same builder shell /agents and /skills use.
-
-    A PAGE, not the drawer — and now the ONLY surface that writes a package.
-    Create was a page opened from the Library, edit was a drawer over whatever
-    lens you were standing on, and the Library's own detail page opened a third
-    copy of the same form: three chromes for one object. The drawer keeps only
-    the case it was built for — mid-sentence on /admin/tables, assigning a
-    table to a package that does not exist yet — where losing the page you are
-    on is the whole cost.
-
-    The FORM is still the drawer component's; this route only gives it a page
-    to render into (`mount`), so there is one implementation of a package's
-    fields and grants rather than two that drift.
-    """
-    # _build_context, not a bare dict — it is what supplies the rail, the
-    # theme and the rest of the app chrome. Without it the page renders as a
-    # builder floating on nothing.
-    ctx = _build_context(request, user=user)
-    ctx["back_href"], ctx["back_label"] = _pkg_builder_return(from_, None)
-    ctx["admin_uploads_shared"] = _admin_uploads_shared()
-    return templates.TemplateResponse(request, "admin_package_builder.html", ctx)
-
-
-@router.get(
-    f"{LEGACY_MIRROR_PREFIX}/admin/data-packages/{{package_id}}/edit",
-    response_class=HTMLResponse,
-    include_in_schema=False,
-)
-@router.get("/admin/data-packages/{package_id}/edit", response_class=HTMLResponse)
-def admin_package_builder_edit(
-    package_id: str,
-    request: Request,
-    user: dict = Depends(require_admin),
-    from_: str | None = Query(None, alias="from"),
-):
-    """The same builder page, opened on a package that already exists.
-
-    Authoring one was a workspace and revising it was an overlay on top of
-    whatever page you happened to be on — the same fields, the same component,
-    at two sizes, so the edit read as a smaller and lesser thing than the
-    create. The drawer keeps the case it was built for (mid-sentence on
-    /admin/tables, assigning a table to a package that does not exist yet);
-    editing on purpose gets the page.
-    """
-    from src.repositories import data_packages_repo
-
-    if data_packages_repo().get(package_id) is None:
-        raise HTTPException(status_code=404, detail="data_package_not_found")
-    ctx = _build_context(request, user=user)
-    ctx["edit_pkg_id"] = package_id
-    ctx["back_href"], ctx["back_label"] = _pkg_builder_return(from_, package_id)
-    ctx["admin_uploads_shared"] = _admin_uploads_shared()
-    return templates.TemplateResponse(request, "admin_package_builder.html", ctx)
-
-
 # ── Plain language for `query_mode`, shared by every Data surface ──────────
 #
 
@@ -5846,73 +5770,6 @@ def _pending_semantic_draft_count() -> tuple[int, bool]:
     if len(rows) > _DRAFT_BADGE_CAP:
         return _DRAFT_BADGE_CAP, True
     return len(rows), False
-
-
-@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/tables", response_class=HTMLResponse, include_in_schema=False)
-@router.get("/admin/tables", response_class=HTMLResponse)
-async def admin_tables(
-    request: Request,
-    user: dict = Depends(require_admin),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    from app.instance_config import feature_enabled, get_data_source_type
-
-    # Branch the register-modal layout server-side so the JS doesn't have
-    # to round-trip /api/admin/server-config to learn the source type.
-    data_source_type = get_data_source_type() or "keboola"
-    _draft_badge = _pending_semantic_draft_count()
-    ctx = _build_context(
-        request,
-        user=user,
-        data_source_type=data_source_type,
-        # K1-sweep finding 4 (#1979): the Access Policy modal opened
-        # regardless of this flag and only the server-side PUT 422'd —
-        # branched here (same pattern as `facts_enabled`/`studio_enabled`
-        # above) so the modal can show the notice + disable Save up front
-        # instead of after a rejected save. The flag only gates ATTACHING a
-        # policy; enforcement of an existing one always runs (see the
-        # switch's own description in app/switches.py). Drafting and
-        # previewing a policy stay fully usable either way.
-        access_policies_enabled=feature_enabled(
-            "access_policies", "enabled", env_var="AGNES_ACCESS_POLICIES_ENABLED", default=False
-        ),
-        # The end of each table's chain — which package carries it and how
-        # many people that reaches. The page hydrates its rows client-side
-        # from /api/admin/registry, but reach is a grants × group-membership
-        # join no browser-side endpoint exposes, so it is resolved here and
-        # handed over as one map.
-        table_delivery=_table_delivery(),
-        # {connection_id: name} — turns a row's `connection_id` into the
-        # project it came from ("Keboola Test"), in the Source cell and in the
-        # Project filter. The registry response carries the id but not the
-        # name, and one lookup map is cheaper than widening that endpoint.
-        source_connections=_source_connection_names(),
-        # Which source types have a `source_connections` registry row —
-        # SUPERSEDED by `connected_sources` below (registry-only, misses
-        # instance-level-only Snowflake/Databricks/legacy-scalar). Kept
-        # only until every template consumer migrates off this key.
-        connected_source_types=_connected_source_types(),
-        # Every source type this instance can prove is reachable — registry
-        # rows + the legacy scalar (when not the `local`/`csv` unset
-        # sentinel) + instance-level credential probes. See
-        # `_connected_sources()`.
-        connected_sources=_connected_sources(),
-        # The auto-draft sweep's queued proposals, announced on the page whose
-        # tables they describe. `studio_enabled` decides whether the strip may
-        # LINK to the moderation queue: that page redirects home when the
-        # Studio surface is off, and a call to action that bounces is worse
-        # than the sentence alone. See `_pending_semantic_draft_count`.
-        semantic_draft_pending_count=_draft_badge[0],
-        semantic_draft_pending_overflow=_draft_badge[1],
-        studio_enabled=get_studio_enabled(),
-        # TEAG-45 Part 1c — the cadence sweep's own interval, so the "When
-        # the data changes in Keboola" refresh-mode hint can say how often
-        # Agnes actually checks Keboola Storage rather than a made-up
-        # number. Display only — the scheduler reads the same env var
-        # itself; see `services/scheduler/__main__.py`.
-        sync_cycle_minutes=_sync_cycle_minutes_for_display(),
-    )
-    return templates.TemplateResponse(request, "admin_tables.html", ctx)
 
 
 def _sync_cycle_minutes_for_display(default_seconds: int = 15 * 60) -> int:
@@ -7281,166 +7138,6 @@ def _keboola_credentialed() -> bool:
     return value is not None
 
 
-# The in-page lenses of /admin/semantic-layer: "coverage" (F4.1), "health"
-# (F4.2), "mute" (F4.3) and "feedback" (F4.5) — all four are fully built.
-_SEMANTIC_LAYER_ADMIN_TABS = ("coverage", "health", "mute", "feedback")
-
-_SEMANTIC_LAYER_ADMIN_TAB_LABELS = {
-    "coverage": "Coverage",
-    "health": "Health",
-    "mute": "Mute",
-    "feedback": "Feedback",
-}
-
-
-@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/semantic-layer", response_class=HTMLResponse, include_in_schema=False)
-@router.get("/admin/semantic-layer", response_class=HTMLResponse)
-async def admin_semantic_layer_page(
-    request: Request,
-    user: dict = Depends(require_admin),
-):
-    """Cross-source, cross-domain completeness for the semantic layer.
-
-    REBUILT in F4.1. This was a Keboola sync-ops page — one row per
-    master-token Keboola connection, with hand-computed "connections without a
-    master token", "orphaned rows" and "legacy / unattributed" sections
-    alongside. Every one of those is gone, replaced by ONE report that asks
-    the same questions of EVERY connected source
-    (``src.semantic.coverage.compute_cross_domain_coverage``), which is why
-    this handler is now smaller than the page it replaces rather than larger:
-
-    * a Keboola connection with no owner token is a ROW in that report (the
-      wrapper fills the hole K0.5 leaves) instead of a list underneath it;
-    * the connection-scoped "orphaned" count measured stale flat
-      ``metric_definitions`` rows — projections of the canonical document, not
-      the truth — and its successor is F4.2's source-agnostic
-      "disconnected models" check over the document itself;
-    * the "legacy / unattributed" bucket is the report's synthetic
-      ``__local__`` source.
-
-    The grid itself is fetched after paint, not rendered here: the report's
-    Keboola provider makes upstream Metastore calls (the retired page already
-    refused to block on those), and the report is Postgres-only, so a DuckDB
-    instance gets an inline explanation instead of a page that will not load.
-
-    What this handler still renders server-side is what the client cannot ask
-    for: the tab shell, the Keboola sync strip, and the tagging form's
-    options — the latter straight off ``app/resource_types.py``'s
-    ``list_blocks`` delegates, the same projection /admin/access renders, so
-    the two can never disagree about what is taggable.
-
-    The Feedback tab (F4.5) is the same shape one layer down: the report queue
-    is fetched after paint (also Postgres-only, and its status filter re-queries
-    without a reload), so all this handler renders for it is the filter's
-    vocabulary — read from the API's own ``FEEDBACK_STATUSES`` rather than
-    re-typed, since a status the select offers but the endpoint rejects would
-    400 on click.
-
-    The Mute tab (F4.3) follows the same rule once more: the list of silenced
-    checks is fetched after paint, and what this handler renders is the scope
-    vocabulary the form composes from — the report's own ``DOMAINS`` and the
-    connected sources, so a scope the picker offers is always a scope something
-    is actually scored on.
-    """
-    from app.api.semantic_layer_coverage import semantic_layer_page_context
-
-    ctx = _build_context(request, user=user)
-
-    requested = (request.query_params.get("tab") or "").strip().lower()
-    active_tab = requested if requested in _SEMANTIC_LAYER_ADMIN_TABS else "coverage"
-
-    ctx["lens_tabs"] = [
-        {
-            "key": tab,
-            "label": _SEMANTIC_LAYER_ADMIN_TAB_LABELS[tab],
-            "href": f"/admin/semantic-layer?tab={tab}",
-            "active": tab == active_tab,
-        }
-        for tab in _SEMANTIC_LAYER_ADMIN_TABS
-    ]
-    ctx["active_tab"] = active_tab
-    page = semantic_layer_page_context()
-    ctx["coverage_domains"] = page["domains"]
-    ctx["feedback_statuses"] = page["feedback_statuses"]
-    ctx["tag_types"] = page["tag_types"]
-    ctx["tag_sources"] = page["sources"]
-    ctx["prefill_tag_source"] = request.query_params.get("tag_source") or ""
-    ctx["prefill_tag_type"] = request.query_params.get("tag_type") or ""
-    ctx["mute_domains"] = page["domains"]
-    ctx["mute_sources"] = page["mute_sources"]
-    ctx["semantic_refresh_summary"] = page["sync"]
-    return templates.TemplateResponse(request, "admin_semantic_layer.html", ctx)
-
-
-@router.get(
-    f"{LEGACY_MIRROR_PREFIX}/admin/users",
-    response_class=HTMLResponse,
-    include_in_schema=False,
-)
-@router.get("/admin/users", response_class=HTMLResponse)
-async def admin_users_page(
-    request: Request,
-    user: dict = Depends(require_admin),
-):
-    """Admin page for user management."""
-    ctx = _build_context(request, user=user)
-    # Server-rendered first paint: the total-users metric and the
-    # group-filter dropdown options. The table rows themselves are fetched
-    # client-side from GET /api/users (recency window + search/group filter).
-    ctx["total_users"] = users_repo().count_all()
-    groups = user_groups_repo().list_all()
-    ctx["groups"] = groups
-    # Pre-built option list for the ds.dropdown() visual replacement (#1055)
-    # of #group-filter — Jinja's expression grammar has no list-comprehension
-    # syntax, so the {id, name} → {value, label} mapping happens here.
-    ctx["group_filter_options"] = [{"value": "", "label": "All groups"}] + [
-        {"value": g["id"], "label": g["name"]} for g in groups
-    ]
-    # Identity provider, for the strip above the table. Google Workspace
-    # produces PEOPLE (sign-in + nightly group sync), not tables — so its
-    # status belongs on the page showing the people it produces, not in Data.
-    # `google_group_count` is what makes the strip checkable rather than
-    # decorative: it is the number of groups Workspace actually owns here, so
-    # "why isn't Maria in Finance yet?" starts with a real number.
-    from app.instance_config import get_allowed_domains
-
-    ctx["idp_domains"] = get_allowed_domains()
-    ctx["google_group_count"] = sum(
-        1 for g in groups if str(g.get("created_by") or "").startswith("system:google-sync")
-    )
-    return templates.TemplateResponse(request, "admin_users.html", ctx)
-
-
-@router.get(
-    f"{LEGACY_MIRROR_PREFIX}/admin/users/{{user_id}}",
-    response_class=HTMLResponse,
-    include_in_schema=False,
-)
-@router.get("/admin/users/{user_id}", response_class=HTMLResponse)
-def admin_user_detail_page(
-    user_id: str,
-    request: Request,
-    user: dict = Depends(require_admin),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """Per-user detail page — core role + module capabilities + effective-roles debug.
-
-    Renders shell HTML; the JS bootstraps all role data via the admin REST API
-    (/api/admin/internal-roles, /api/admin/users/{id}/role-grants,
-    /api/admin/users/{id}/effective-roles). Server-side we only need the
-    target user's email + name so the page header renders before the API
-    round-trips finish; everything role-related is loaded client-side so an
-    admin reload picks up state changes from a sibling tab without a
-    full-page reload elsewhere.
-    """
-    repo = users_repo()
-    target = repo.get_by_id(user_id)
-    if not target:
-        raise HTTPException(status_code=404, detail="User not found")
-    ctx = _build_context(request, user=user, target_user=target, shares=shares_owned_by(str(target["id"])))
-    return templates.TemplateResponse(request, "admin_user_detail.html", ctx)
-
-
 @router.get("/admin/usage")
 async def admin_usage_redirect(_user: dict = Depends(require_admin)):
     """Legacy URL — 308 to /admin/telemetry. The page was renamed in the
@@ -7448,68 +7145,6 @@ async def admin_usage_redirect(_user: dict = Depends(require_admin)):
     invocations from session JSONLs). Old bookmarks land on the right
     place without breaking."""
     return RedirectResponse(url="/admin/telemetry", status_code=308)
-
-
-@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/telemetry", response_class=HTMLResponse, include_in_schema=False)
-@router.get("/admin/telemetry", response_class=HTMLResponse)
-async def admin_telemetry_page(
-    request: Request,
-    user: dict = Depends(require_admin),
-):
-    """Interactive Telemetry page — filter / group-by / search on usage_events.
-
-    All data loads client-side from /api/admin/telemetry/* (facets, kpis,
-    query) so the page state lives in the URL and the server doesn't
-    preload a fixed window's snapshot.
-    """
-    ctx = _build_context(request, user=user)
-    return templates.TemplateResponse(request, "admin_usage.html", ctx)
-
-
-@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/sessions", response_class=HTMLResponse, include_in_schema=False)
-@router.get("/admin/sessions", response_class=HTMLResponse)
-async def admin_sessions_page(
-    request: Request,
-    user: dict = Depends(require_admin),
-):
-    """Global Sessions browser — every collected session JSONL across all
-    users. The list page is a shell; data loads client-side via
-    /api/admin/sessions/{list,kpis,facets}."""
-    ctx = _build_context(request, user=user)
-    return templates.TemplateResponse(request, "admin_sessions.html", ctx)
-
-
-@router.get(f"{LEGACY_MIRROR_PREFIX}/admin/session-analysis", response_class=HTMLResponse, include_in_schema=False)
-@router.get("/admin/session-analysis", response_class=HTMLResponse)
-async def admin_session_analysis_page(
-    request: Request,
-    user: dict = Depends(require_admin),
-):
-    """Aggregate view of conversation facets — task categories, failure
-    types, sentiment, by-corpus split. A shell; data loads client-side from
-    /api/admin/session-analysis/summary, same as the sessions page next
-    door."""
-    ctx = _build_context(request, user=user)
-    return templates.TemplateResponse(request, "admin_session_analysis.html", ctx)
-
-
-@router.get(
-    f"{LEGACY_MIRROR_PREFIX}/admin/sessions/{{username}}/{{session_file}}",
-    response_class=HTMLResponse,
-    include_in_schema=False,
-)
-@router.get("/admin/sessions/{username}/{session_file}", response_class=HTMLResponse)
-async def admin_session_detail(
-    request: Request,
-    username: str,
-    session_file: str,
-    user: dict = Depends(require_admin),
-):
-    """Session transcript viewer. Username + session_file are revalidated by
-    the API route (regex + path-escape guard) when /transcript is fetched;
-    here we just render the shell."""
-    ctx = _build_context(request, user=user, username=username, session_file=session_file)
-    return templates.TemplateResponse(request, "admin_session_detail.html", ctx)
 
 
 @router.get("/admin/groups", response_class=HTMLResponse)
@@ -7724,460 +7359,6 @@ SCHEDULER_AUDIT_ACTIONS = [
     "initial_workspace.sync",
     "initial_workspace.sync_failed",
 ]
-
-
-@router.get(
-    f"{LEGACY_MIRROR_PREFIX}/admin/store/submissions",
-    response_class=HTMLResponse,
-    include_in_schema=False,
-)
-@router.get("/admin/store/submissions", response_class=HTMLResponse)
-async def admin_store_submissions_page(
-    request: Request,
-    status: str | None = None,
-    submitter: str | None = None,
-    type: str | None = None,
-    name: str | None = None,
-    version: str | None = None,
-    sort: str | None = None,
-    order: str | None = None,
-    limit: int = 50,
-    skip: int = 0,
-    user: dict = Depends(require_admin),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """Triage page for flea-market guardrail submissions.
-
-    Lists every submission row newest-first with the inline-check verdicts,
-    LLM findings, and override action buttons. Server-side render keeps the
-    page accessible without JS for the read-only inspect path; mutating
-    actions (override, retry, delete) hit the JSON admin endpoints under
-    ``/api/admin/store/submissions``.
-
-    Filters AND together; URL is bookmarkable. Pagination via ``skip`` /
-    ``limit`` (default 50, clamped to [1, 200] for the UI page-size
-    selector).
-    """
-
-    statuses = None
-    if status:
-        statuses = [s.strip() for s in status.split(",") if s.strip()]
-    valid_type = type if type in {"skill", "agent", "plugin"} else None
-    limit = max(1, min(int(limit), 200))
-    skip = max(0, int(skip))
-
-    # v36+ chip routing — see app/api/admin.py:admin_list_store_submissions
-    # for the same logic on the JSON endpoint. Lifecycle tokens
-    # ('archived', 'deleted') route to the JOIN-based filter; verdict
-    # tokens pass through.
-    lifecycle = None
-    if statuses == ["archived"]:
-        lifecycle = "archived"
-        statuses = None
-    elif statuses == ["deleted"]:
-        lifecycle = "deleted"
-        statuses = None
-
-    valid_sort = sort if sort in {"created_at", "file_size", "status", "name"} else None
-    valid_order = order if order in {"asc", "desc"} else None
-    items, total = store_submissions_repo().list_for_admin(
-        status=statuses,
-        submitter_id=submitter or None,
-        type_=valid_type,
-        name_substr=name or None,
-        version_substr=version or None,
-        sort_by=valid_sort,
-        sort_order=valid_order,
-        lifecycle=lifecycle,
-        limit=limit,
-        skip=skip,
-    )
-
-    # TCRD-276: the queue could not tell a private draft from an artifact
-    # candidate. `list_for_admin` has always carried the item's live
-    # `visibility_status` (its LEFT JOIN selects it as
-    # `entity_visibility_status`) and no column rendered it, so a row the
-    # author deliberately made Private sat in the Pending chip pulsing
-    # "awaiting review" and would never be published.
-    #
-    # `hidden` CANNOT be labelled off `visibility_status` alone. It is written
-    # by two opposite paths — the author choosing Private, and guardrail
-    # quarantine — and the submission history is the only thing that separates
-    # them (see `is_own_unflagged_private`, and #1177 / #1178 for the two bugs
-    # a visibility-only read already caused). On THIS page, of all pages,
-    # rendering a quarantined item as "Private" would misreport the state the
-    # queue exists to act on. So `hidden` splits on
-    # `entity_has_adverse_verdict` — the exported predicate the detail page
-    # uses, not a second copy of the rule.
-    #
-    # The split is exhaustive because `hidden` is never the default: an
-    # entity is created at `pending` (store_entities.create's default), and a
-    # normally-submitted item sits there until a verdict promotes it. `hidden`
-    # is written only by the author choosing Private at save time, or by
-    # quarantine. So a `hidden` row with a review still in flight is a private
-    # item whose review cannot publish it (`set_visibility_if_pending` only
-    # promotes from `pending`) — "Private draft" is right for it, not a gap.
-    #
-    # One call per DISTINCT item, not per row: a page of 50 submissions is
-    # usually far fewer items, and each call scans that item's whole
-    # submission chain.
-    from app.api.store import entity_has_adverse_verdict
-
-    _adverse: dict[str, bool] = {}
-    for _item in items:
-        # The submission's OWN status — distinct from entity_visibility_label
-        # below, which is resolved off the joined entity, not this row.
-        _item["status_label"] = _SUBMISSION_STATUS_LABEL.get(_item.get("status") or "", _item.get("status") or "")
-        _eid = _item.get("entity_id")
-        if not _eid:
-            # No item at all: the bundle was TTL-purged or predates entities.
-            # Any state word here would be a claim about something absent.
-            _item["entity_visibility_label"] = ""
-            continue
-        _vis = _item.get("entity_visibility_status") or ""
-        if _vis == "pending":
-            # `pending` is NOT only "awaiting a verdict". `pending_llm →
-            # blocked_llm` leaves the entity at `pending` (see the transition
-            # table in src/db.py), so a first upload that review REJECTED sat
-            # here reading "In review" — the verdict had landed and nothing
-            # was in flight. On the column added to stop this page misreporting
-            # state, and inconsistent with `blocked_inline`, which writes
-            # `hidden` and so correctly read "Quarantined".
-            if _eid not in _adverse:
-                _adverse[_eid] = entity_has_adverse_verdict(_eid)
-            _item["entity_visibility_label"] = "Rejected, not published" if _adverse[_eid] else "In review"
-        elif not _vis:
-            # The row points at an item that is GONE. A hard delete tombstones
-            # the submission (`status='deleted'`) and deliberately keeps its
-            # `entity_id` so the audit timeline and the sha256/size/verdict
-            # stay readable — so the LEFT JOIN finds no entity and yields
-            # NULL here, which is not the same as the row never having had an
-            # item. Falling through to the lookup rendered these "Unknown",
-            # on the queue's own Deleted filter where every row is one.
-            _item["entity_visibility_label"] = "Deleted"
-        elif _vis == "hidden":
-            if _eid not in _adverse:
-                _adverse[_eid] = entity_has_adverse_verdict(_eid)
-            _item["entity_visibility_label"] = "Quarantined" if _adverse[_eid] else "Private draft"
-        else:
-            _item["entity_visibility_label"] = _QUEUE_ITEM_STATE.get(_vis, "Unknown")
-
-    # Resolve submitter_id → email for the active-filter chip when set.
-    # (The submitter id is opaque to admins; show the human label instead.)
-    submitter_email = ""
-    if submitter:
-        urow = users_repo().get_by_id(submitter)
-        if urow:
-            submitter_email = urow.get("email") or submitter
-
-    pages = max(1, (int(total) + limit - 1) // limit)
-    current_page = (skip // limit) + 1
-
-    ctx = _build_context(
-        request,
-        user=user,
-        items=items,
-        total=total,
-        status_filter=status or "",
-        submitter_filter=submitter or "",
-        submitter_email=submitter_email,
-        type_filter=valid_type or "",
-        name_filter=name or "",
-        version_filter=version or "",
-        sort_filter=valid_sort or "",
-        order_filter=valid_order or "",
-        limit=limit,
-        skip=skip,
-        pages=pages,
-        current_page=current_page,
-    )
-    return templates.TemplateResponse(request, "admin_store_submissions.html", ctx)
-
-
-@router.get(
-    f"{LEGACY_MIRROR_PREFIX}/admin/store/submissions/{{submission_id}}",
-    response_class=HTMLResponse,
-    include_in_schema=False,
-)
-@router.get("/admin/store/submissions/{submission_id}", response_class=HTMLResponse)
-def admin_store_submission_detail_page(
-    submission_id: str,
-    request: Request,
-    user: dict = Depends(require_admin),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """Per-submission detail with full verdict + override + retry actions."""
-
-    sub = store_submissions_repo().get(submission_id)
-    if sub is None:
-        raise HTTPException(status_code=404, detail="submission_not_found")
-
-    # Live entity lifecycle, separate from the submission's verdict.
-    # Verdict (sub.status) is immutable forensic record; lifecycle
-    # (entity.visibility_status) reflects current state — see plan
-    # "Admin Submissions Filter: Use Entity Visibility, Not Denormalized Status".
-    # Resolve THIS submission's version_no via submission_id (NOT
-    # hash — multiple history entries can share a hash when the user
-    # re-uploads byte-identical bundles, and the hash-match-first-wins
-    # loop always picked v1, mislabeling every reupload as v1). Same
-    # fix as PR #330 for the runner / override paths; we missed this
-    # display site at the time.
-    # Initialised up front: the delete-scope resolver below reads `ent` on a
-    # path where it is bound, but only because of branch order.
-    ent = None
-    entity_visibility_status = None
-    entity_version_no = None
-    submission_version_no = None
-    entity_installer_count = 0
-    sibling_submissions: list = []
-    if sub.get("entity_id"):
-        # How many people currently have this installed. The Delete button
-        # on this page removes the whole entity, so the confirm has to say
-        # out loud how many installs go with it (TCRD-276) — an admin
-        # triaging one queue row should never learn the blast radius after
-        # the fact.
-        entity_installer_count = user_store_installs_repo().installer_count(sub["entity_id"])
-        ent = store_entities_repo().get(sub["entity_id"])
-        if ent:
-            entity_visibility_status = ent.get("visibility_status")
-            entity_version_no = ent.get("version_no")
-            from app.api.store import _version_no_for_submission
-
-            submission_version_no = _version_no_for_submission(
-                ent,
-                submission_id,
-            )
-            # Build a version-switcher: every submission row linked to
-            # this entity, sorted newest first, with its derived v#.
-            # Admin clicks a row → jumps to that submission's detail.
-            # Surfaces multi-version entities clearly + lets admin
-            # compare verdicts across versions without bouncing back
-            # to the queue.
-            history = ent.get("version_history") or []
-            history_by_sub: dict = {}
-            for entry in history:
-                sid = entry.get("submission_id")
-                if sid:
-                    try:
-                        history_by_sub[sid] = int(entry.get("n"))
-                    except (TypeError, ValueError):
-                        continue
-            # list_for_admin doesn't filter by entity_id and we don't want
-            # to add a parameter for this one display need. list_for_entity
-            # orders by created_at DESC so newest is first in the switcher.
-            ent_sub_rows = store_submissions_repo().list_for_entity(sub["entity_id"])
-            for row in ent_sub_rows:
-                sibling_submissions.append(
-                    {
-                        "id": row["id"],
-                        "status": row.get("status"),
-                        "version": row.get("version"),
-                        "created_at": row.get("created_at"),
-                        "version_no": history_by_sub.get(row["id"]),
-                        "reviewed_by_model": row.get("reviewed_by_model"),
-                        "is_current": row["id"] == submission_id,
-                    }
-                )
-
-    # Which delete, if any, the queue may offer for this row (TCRD-276).
-    # Bounded to an upload nobody depends on — the spam case the button
-    # exists for. Anything published, installed or multi-version is an
-    # item-level decision, so the queue links out to the item's own page
-    # instead and triage is never one click from removing something people
-    # rely on. The 409 in app.api.admin.admin_delete_store_submission is the
-    # real guard; this only decides what to render, off the same predicate
-    # so the two cannot disagree.
-    from src.store_versions import LIVE_VISIBILITY_STATUSES, safe_to_remove_whole_item
-
-    entity_manage_url = ""
-    delete_blocked_reason = ""
-    if not sub.get("entity_id"):
-        submission_delete_scope = "record"
-    elif ent is None:
-        # The pointer is set but the item is GONE — a hard delete tombstones
-        # the submission and keeps `entity_id` for the audit timeline. Without
-        # this branch `safe_to_remove_whole_item` answered True (a missing
-        # entity row "counts as safe", which is right for the purge reclaiming
-        # debris and wrong as a UI scope signal), so the page rendered
-        # "entity gone" beside a "Delete item + all installs" button whose
-        # confirm itemised versions, bundles and votes that no longer exist.
-        # That is this ticket's own defect inverted: an action labelled for a
-        # whole item, describing the destruction of things that are not there.
-        submission_delete_scope = "gone"
-    elif safe_to_remove_whole_item(
-        sub["entity_id"],
-        subs_repo=store_submissions_repo(),
-        ents_repo=store_entities_repo(),
-        installs_repo=user_store_installs_repo(),
-    ):
-        submission_delete_scope = "item"
-    else:
-        submission_delete_scope = "elsewhere"
-        entity_manage_url = f"/marketplace/flea/{sub['entity_id']}"
-        # Say WHICH of the reasons apply, so the admin is not left guessing why
-        # Delete is absent from this row and present on another.
-        #
-        # Every reason that is true, not the first one found: an item can be
-        # published AND installed, and naming only "it is published" left the
-        # people out of a sentence whose whole job is naming who is affected —
-        # while `entity_installer_count` sat on the page already. Ordered by
-        # what an admin acts on: people first, then the public commitment,
-        # then history.
-        # Each reason carries a long form and a short one. Alone, a reason
-        # gets to explain itself ("it is published, so anyone can install
-        # it"); in a list that trailing clause turns the sentence into a
-        # run-on, because the joining commas collide with its own — "12
-        # people have it installed, it is published, so anyone can install it
-        # and it has versions...". In a list the clauses stay short and
-        # parallel, and the count already carries the weight.
-        reasons: list[tuple[str, str]] = []
-        if entity_installer_count:
-            people = (
-                f"{entity_installer_count} "
-                f"{'person has' if entity_installer_count == 1 else 'people have'} it installed"
-            )
-            reasons.append((people, people))
-        # A group grant lets its members install the item with no install
-        # row existing yet — the fifth half of the predicate, and the one
-        # an install count cannot see.
-        try:
-            from src.repositories import resource_grants_repo
-
-            granted_groups = {
-                g.get("group_id")
-                for g in resource_grants_repo().list_all(resource_type="store_entity")
-                if g.get("resource_id") == sub["entity_id"]
-            }
-        except Exception:
-            granted_groups = set()
-        if granted_groups:
-            shared = f"it is shared with {len(granted_groups)} {'group' if len(granted_groups) == 1 else 'groups'}"
-            reasons.append((f"{shared}, whose members can install it", shared))
-        if entity_visibility_status in LIVE_VISIBILITY_STATUSES:
-            if entity_visibility_status == "approved":
-                reasons.append(("it is published, so anyone can install it", "it is published"))
-            else:
-                reasons.append(
-                    (
-                        "it is archived, and people who installed it are still served it",
-                        "it is archived",
-                    )
-                )
-        # The remaining halves of `safe_to_remove_whole_item`'s bound. Only
-        # claimed when actually known — a version can exist with no submission
-        # row, so neither test implies the other.
-        if (entity_version_no or 1) > 1 or len(sibling_submissions) > 1:
-            reasons.append(("it has versions beyond this submission", "it has other versions"))
-        if len(reasons) > 1:
-            short = [r[1] for r in reasons]
-            delete_blocked_reason = ", ".join(short[:-1]) + f" and {short[-1]}"
-        elif reasons:
-            delete_blocked_reason = reasons[0][0]
-        else:
-            # The predicate refused for a reason this page cannot see (an
-            # unreadable history reads as unsafe, by design). Say that rather
-            # than inventing one.
-            delete_blocked_reason = "its history could not be read, so it is treated as depended on"
-
-    other_count = store_submissions_repo().count_for_submitter(
-        sub["submitter_id"],
-        exclude_id=submission_id,
-    )
-
-    user_repo = users_repo()
-    override_email = ""
-    if sub.get("override_by"):
-        urow = user_repo.get_by_id(sub["override_by"])
-        if urow:
-            override_email = urow.get("email") or sub["override_by"]
-
-    # Activity timeline — pull every audit_log row scoped to this
-    # submission OR its linked entity. Resolves actor user_id → email
-    # so the timeline reads naturally. Cached in-memory per-render so
-    # we don't fan out N user lookups on a 100-row history.
-    #
-    # Four resource patterns matter:
-    #   * "store_submission:{id}" — admin actions (override / rescan
-    #     / retry / delete / bundle download) + post-fix runner audits
-    #   * "store_entity:{id}"     — when {id} is a submission_id, this
-    #     is what the legacy `_audit` helper in app/api/store.py emits
-    #     for submission-scoped events because the helper hardcodes
-    #     the `store_entity:` prefix. Surface them under the timeline
-    #     so accepted / approved / blocked_inline audits are visible.
-    #   * "{id}" (bare submission id) — older runner.py rows from
-    #     before the prefix fix; kept for back-compat.
-    #   * "store_entity:{entity_id}" — entity-scoped events
-    #     (creation, hard delete). entity_id stays on submission
-    #     rows even after hard delete (tombstone), so the linkage
-    #     survives — see mark_deleted_for_entity.
-    submission_resources = [
-        f"store_submission:{submission_id}",
-        f"store_entity:{submission_id}",
-        submission_id,
-    ]
-    submission_audit_rows = audit_repo().query_for_resources(
-        submission_resources,
-        limit=100,
-    )
-    entity_audit_rows: list = []
-    if sub.get("entity_id"):
-        entity_audit_rows = audit_repo().query_for_resources(
-            [f"store_entity:{sub['entity_id']}"],
-            limit=100,
-        )
-        # Drop entity-scoped rows that are actually submission audits for
-        # OTHER versions of the same entity (the helper writes them at
-        # resource=store_entity:{sub_id} for ALL submissions). Keep only
-        # rows whose action is a true entity-scoped event so admins see
-        # entity lifecycle (archive / install / delete) here without
-        # other versions' verdict noise leaking in.
-        entity_audit_rows = [
-            r for r in entity_audit_rows if not (r.get("action") or "").startswith("store.submission.")
-        ]
-    actor_cache: dict = {}
-
-    def _resolve_actor(rows):
-        for row in rows:
-            uid = row.get("user_id")
-            if not uid:
-                row["actor_email"] = ""
-                continue
-            if uid not in actor_cache:
-                urow = user_repo.get_by_id(uid)
-                actor_cache[uid] = (urow or {}).get("email") or uid
-            row["actor_email"] = actor_cache[uid]
-
-    _resolve_actor(submission_audit_rows)
-    _resolve_actor(entity_audit_rows)
-    # Combine for back-compat with the existing template var name.
-    audit_rows = submission_audit_rows
-
-    from app.instance_config import (
-        get_guardrails_enabled,
-        get_guardrails_llm_provider_ready,
-    )
-
-    ctx = _build_context(
-        request,
-        user=user,
-        sub=sub,
-        other_count=other_count,
-        override_email=override_email,
-        audit_rows=audit_rows,
-        submission_audit_rows=submission_audit_rows,
-        entity_audit_rows=entity_audit_rows,
-        entity_visibility_status=entity_visibility_status,
-        entity_version_no=entity_version_no,
-        submission_version_no=submission_version_no,
-        entity_installer_count=entity_installer_count,
-        submission_delete_scope=submission_delete_scope,
-        entity_manage_url=entity_manage_url,
-        delete_blocked_reason=delete_blocked_reason,
-        sibling_submissions=sibling_submissions,
-        guardrails_llm_ready=get_guardrails_enabled() and get_guardrails_llm_provider_ready(),
-        review_state=review_marker.review_state(sub),
-    )
-    return templates.TemplateResponse(request, "admin_store_submission_detail.html", ctx)
 
 
 @router.get("/admin/scheduler-runs")
@@ -8412,7 +7593,7 @@ async def chat_page(
 
 
 def _chat_page_response(request: Request, user: dict, conn: duckdb.DuckDBPyConnection | None):
-    from app.api.agents_admin import _PhaseClock, _phase_clock
+    from app.api.agents_admin import _phase_clock, _PhaseClock
     from src.request_memo import request_memo
 
     with request_memo():

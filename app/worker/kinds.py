@@ -1477,6 +1477,12 @@ def _run_artifacts_summarize(payload: dict) -> dict:
     return run_summarize_job(payload)
 
 
+def _run_knowledge_repository_index(payload: dict) -> dict:
+    from src.knowledge_repository.indexer import run
+
+    return run(payload)
+
+
 def _run_artifacts_index(payload: dict) -> dict:
     """``artifacts-index`` — see ``src.artifacts.links.run_index_job``."""
     from src.artifacts.links import run_index_job
@@ -2316,6 +2322,12 @@ def _run_artifact_mention_deliver(payload: dict) -> None:
     run_mention_delivery(payload)
 
 
+def _run_artifact_reply_deliver(payload: dict) -> None:
+    from app.worker.kinds_artifact_replies import run_reply_delivery
+
+    run_reply_delivery(payload)
+
+
 def _run_artifacts_expiry_reminders(payload: dict) -> dict:
     """``artifacts-expiry-reminders`` — see ``app.worker.kinds_artifact_expiry``."""
     from app.worker.kinds_artifact_expiry import run_expiry_reminders
@@ -2752,6 +2764,15 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
+            name="knowledge-repository-index",
+            handler=_run_knowledge_repository_index,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
+            retry_in_seconds=120,
+        )
+    )
+    register_kind(
+        JobKind(
             name="artifact-follow-backfill",
             handler=_run_artifact_follow_backfill,
             lane=LIGHT_LANE,
@@ -2918,6 +2939,15 @@ def register_all_kinds() -> None:
         JobKind(
             name="artifact-mention-deliver",
             handler=_run_artifact_mention_deliver,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=60,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="artifact-reply-deliver",
+            handler=_run_artifact_reply_deliver,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=60,

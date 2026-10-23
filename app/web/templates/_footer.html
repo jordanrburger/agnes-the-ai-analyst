@@ -56,7 +56,7 @@
         -#}<span class="site-footer__privacy">{% if config.PRIVACY_POLICY_URL %}<a href="{{ config.PRIVACY_POLICY_URL }}" target="_blank" rel="noopener">Privacy</a>{% else %}<a href="/privacy" data-open-modal="privacy-modal">Privacy</a>{% endif %}</span>
     </p>
 </footer>
-{% if not config.PRIVACY_POLICY_URL %}{% include "_privacy_modal.html" %}{% endif %}
+{% if not config.PRIVACY_POLICY_URL and not footer_skip_modal %}{% include "_privacy_modal.html" %}{% endif %}
 {#
   Build provenance. Same single cached /api/version call the retired badge
   made, so this costs no extra request. The hover carries the fields the
@@ -84,9 +84,11 @@
         // Only a numbered release gets the "v" — /api/version reports "dev"
         // when AGNES_VERSION is unset, and "vdev" reads like a typo.
         var ver = /^\d/.test(v.version) ? 'v' + v.version : v.version;
+        var short = String(v.version).split('+')[0];
+        var plain = (/^\d/.test(short) ? 'v' + short : short) + (age ? ' · updated ' + age : '');
         var label = ver + (age ? ' · updated ' + age : '') + ' · What\u2019s new';
-        Array.prototype.forEach.call(slots, function (el) {
-            el.textContent = label;
+        Array.prototype.forEach.call(document.querySelectorAll('[data-agnes-build]'), function (el) {
+            el.textContent = el.hasAttribute('data-agnes-build-plain') ? plain : label;
             el.title = 'version ' + v.version
                 + '\nchannel ' + v.channel
                 + '\nimage tag ' + v.image_tag

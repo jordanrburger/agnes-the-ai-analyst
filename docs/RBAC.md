@@ -139,6 +139,9 @@ The tables are server-side only: `agnes pull` never downloads them, and the
 sync API refuses to sign their parquet URLs, so a package grant is a query
 grant and nothing more.
 
+The aggregate `agnes_ops_*` tables are deliberately **not** members of this
+package; see [Maintainer ops tables](#maintainer-ops-tables-the-agnes-ops-package).
+
 **Upgrade step (breaking change).** Before this change every authenticated
 user could read their own usage rows implicitly. After upgrading, an admin
 must grant `agnes-usage` to the groups that should keep that access:
@@ -154,6 +157,10 @@ group (mark it **Required** to land it in stacks without a subscribe step).
 Granting it to `Everyone` restores the previous behaviour exactly, since the
 row filter was — and remains — the thing that kept one user out of another's
 rows.
+
+### Maintainer ops tables: the `agnes-ops` package
+
+The aggregate tables `agnes_ops_*` (Postgres views over the last 90 UTC days, 30 for analysed conversations: daily totals, counts, sums, rates and percentiles, plus lists of the most recent calls, sessions and failures carrying opaque ids, with no account id, e-mail, prompt, message, title, body or query-text column; on an instance with one active person a day's numbers are that person's numbers, and text labels pass a short identifier-like filter, some of them reported by clients), carry instance-wide operating numbers for a seeded `Maintainer` group. They are a third row model, `filter_kind='aggregate'` in `connectors/internal/access.py`: no owner to filter on, so every caller the `agnes-ops` package grant admits reads the same rows. They are never members of `agnes-usage`, and chat and agent principals are refused them outright (the carve-out above does not cover an aggregate table). The `Maintainer` group is a system group created without members; membership is an admin action. All of it sits behind the `maintainer_ops` switch (`features.maintainer_ops`, off by default, Postgres only; turning it off blocks queries at once, admins included, and the tables are unregistered after the next restart; turning it on needs a restart).
 
 ### A third layer: row and column access policies
 
@@ -330,7 +337,10 @@ Besides the owner, an app can name **collaborators**: users or groups
 can open the app and do everything the owner can except delete it, which stays
 owner/Admin; they can also change who it is shared with (the `data_app` grants)
 and manage other collaborators. Changing the app's data identity stays
-owner/Admin (403 `collaborator_cannot_change_data_identity`). One definition decides it: `can_edit_data_app` in
+owner/Admin (403 `collaborator_cannot_change_data_identity`). Changing the data
+packages an owner-identity app declares, by `PATCH` or in `agnes-config/tables.json` at deploy,
+is owner/Admin too (403 `collaborator_cannot_change_data_packages`; a deploy applies its tables and reports
+`data_packages_refused`); in viewer mode and on a linked app a collaborator may. One definition decides it: `can_edit_data_app` in
 `app/auth/data_app_viewer.py` (owner, Admin, a direct user collaborator, or a
 member of a collaborator group), used by `_require_app_editor` on every
 control-plane route and by the git surface for pushes; `_require_owner_or_admin`
@@ -438,6 +448,17 @@ admin read: repository data is read through a `RepositoryReader`
 counts-only reader and no admin reader, and the isolation sweep
 (`tests/db_pg/test_knowledge_repository_isolation_pg.py`) fails if any route
 returns repository content to anyone but its owner.
+
+The search index of a repository (`knowledge_repository_files`, `_chunks`,
+`_links`) is read through the same reader: by the owner on their own
+credential, or inside a chat session through `RepositoryReader.private_session`,
+which exists only after the session has been claimed private to the owner
+(`docs/source-permissions.md` → *Personal Knowledge Repository reads*). A
+session on someone else's agent, a shared or co-driven conversation, a channel,
+and an agent-to-agent origin are refused `403 session_not_private`; an admin,
+a paused admin and view-as reach only their own repository or `404`
+(`tests/db_pg/test_knowledge_repository_index_pg.py`). Admin transcript routes
+withhold the messages of a session that read a repository.
 
 The Repository Writer Lease (`/api/me/knowledge-repository/lease`) follows the
 same rule: only the owner takes, renews, releases or force-releases it, through

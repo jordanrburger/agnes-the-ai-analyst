@@ -245,6 +245,16 @@ class TestPreferredLanguageSmoke:
         assert c.put("/api/me/preferences/language", json={"language": "xx"}, headers=h).status_code == 422
 
 
+class TestArtifactCommentEmailsSmoke:
+    def test_closed_while_switched_off(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        read = c.get("/api/me/preferences/artifact-comment-emails", headers=h)
+        write = c.put(
+            "/api/me/preferences/artifact-comment-emails", json={"artifact_comment_emails": "none"}, headers=h
+        )
+        assert (read.status_code, write.status_code) == (409, 409)
+
+
 class TestPhonePinSmoke:
     def test_round_trip(self, seeded_app_both):
         c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
@@ -556,6 +566,13 @@ class TestMemoryReviewSmoke:
             assert {r.json()["error"] for r in responses} == {"requires_postgres_backend"}
         else:
             assert [r.status_code for r in responses] == [404] * 4, [r.text for r in responses]
+
+    def test_merge_is_off_until_switched_on(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        body = {"other_id": "prop_y", "statement": "s", "expected_statement": "s", "expected_other_statement": "s"}
+        r = c.post("/api/memory/proposals/prop_x/merge", json=body, headers=h)
+        assert r.status_code == 404, r.text
+        assert r.json()["detail"] == {"error": "proposal_merge_disabled"}
 
     def test_requires_a_curator(self, seeded_app_both):
         c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)

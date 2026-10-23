@@ -249,15 +249,21 @@ section of the same document still scroll to it.
 The side panel lists comments newest first, so a comment you just posted
 appears right below the box you wrote it in.
 
+Write a comment and press **Post**; under a comment, **Reply** opens the reply
+box and **Post** sends it. Every time on the artifact's pages reads the same
+way: "just now", "12 min ago", the clock for today, "Yesterday 23:10",
+"6 days ago", then the date. Hover a time to see the exact date and time with
+its time zone.
+
 The side panel shows comments of every status until you pick one. The
-**Filter and sort threads** button, marked with a dot while it hides
+**Filter and sort comments** button, marked with a dot while it hides
 something, opens a small menu: choose **Open**, **Addressed** or
 **Dismissed** under *Status* to see only those. While a status is chosen, the
-others are hidden along with their highlights in the document, the thread
-count reads "3 of 12 threads", and a **Status: …** label under the button
+others are hidden along with their highlights in the document, the comment
+count reads "3 of 12 comments", and a **Status: …** label under the button
 names the choice; its × or **Clear filters** shows everything again. Your
 choice is remembered in this browser. A comment you post is always shown, even
-when the chosen status would hide it. The highlights in the document always match the threads the
+when the chosen status would hide it. The highlights in the document always match the comments the
 list shows. Under *Order*, switch to **Oldest first** to read the comments in
 the order they were written; a comment you post then lands at the end of the
 list and the panel scrolls to it. A link to one comment always shows that
@@ -267,22 +273,22 @@ your browser for every artifact you review.
 Click a passage comment in the side panel to scroll the document to the
 quoted passage; its highlight flashes briefly so you can spot it.
 
-When a thread list has comments from at least two people, the **Filter and
-sort threads** menu has a *People* field; click into it and the list of
+When the list has comments from at least two people, the **Filter and
+sort comments** menu has a *People* field; click into it and the list of
 people drops down. Pick
-one or more people to see only the threads
+one or more people to see only the comments
 they wrote or replied to (a mention does not count), search the list by name,
-or choose **Me** for your own threads. You can combine it with the status
-filter. Clicking an author's name in a thread or reply filters to that person
-too. The threads that match stay whole, with the matching replies marked, and
+or choose **Me** for your own comments. You can combine it with the status
+filter. Clicking an author's name in a comment or reply filters to that person
+too. The comments that match stay whole, with the matching replies marked, and
 the highlights in the document follow the filter. Remove a person with the
 chip above the list, or use **Clear filters**.
 
 On a phone the document fills the screen with a bar at the bottom. Tap the
-thread count to read the comments full screen, and **Add comment** to write
-one on the whole document. Select text in the document and the action becomes
-**Comment on selection**. Tapping a comment that quotes a passage takes you
-back to the document at that passage, and **Back to thread** returns you to the
+comment count to read the comments full screen, and **Comment** to write
+one on the whole document; with text selected in the document, **Comment**
+writes one on that passage instead. Tapping a comment that quotes a passage takes you
+back to the document at that passage, and **Back to comment** returns you to the
 comment. A comment you have not sent yet is kept when you close the dialog.
 
 If {{ brand }} is restarting for an update when you send a comment or reply,
@@ -290,10 +296,12 @@ the review page says so, keeps your text and sends it on its own as soon as
 {{ brand }} is back (it keeps trying for about three minutes).
 
 As the author, read the open comments, publish a new version that takes
-them into account, and mark each comment **addressed** in that version (or
-dismiss it with a note). An Editor can **pin** a specific version as the one
-the link shows, go back to the latest, and **compare** any version with the
-current one.
+them into account, and mark each comment **Addressed** in that version (or
+**Dismiss** it with a note). Readers of the link see the **current version**:
+the newest one, unless an Editor chose **Make current version** on an older
+one in **Version history**; going back to the newest is the same choice. **Compare
+with current version** shows what changed between any version and the current
+one.
 
 A comparison can show the two versions side by side, as they look: the
 blocks of text that changed are highlighted (green in the newer version, red
@@ -338,6 +346,14 @@ come from their agent instead (see [Agents](/documentation/agents)). You can onl
 if comments are visible to everyone who can open the artifact, that is
 everyone with access; otherwise only Editors and the person who started the
 thread. The suggestions list offers an {{ brand }} administrator only when they have access of their own (owner, shared with them or one of their groups, and for a private thread, at Editor level); an administrator you type in by hand is still accepted. To bring in someone else, share the artifact with them first.
+
+When someone replies in a comment thread you started or replied in, you may
+also get an email with their reply and a link to it, if your administrator has
+turned reply emails on. You never get an email about your own reply, and a reply
+that mentions you sends you only the mention email. In **Settings →
+Notifications**, under **Artifact comments**, choose what emails you: mentions
+and replies (the default), mentions only, or nothing. Nothing also stops mention
+emails; mentions still reach you in {{ brand }}.
 
 Every comment and every reply has **Copy link**. The link opens the review
 page on that comment; it does not give anyone access they do not already have.

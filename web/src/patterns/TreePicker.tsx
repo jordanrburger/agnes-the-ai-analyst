@@ -43,7 +43,9 @@ export interface TreePickerProps {
 }
 
 type Loaded<T> =
-  { state: 'loading' } | { state: 'ready'; value: T } | { state: 'error'; message: string }
+  | { state: 'loading' }
+  | { state: 'ready'; value: T }
+  | { state: 'error'; message: string }
 
 const SEARCH_DELAY_MS = 300
 
