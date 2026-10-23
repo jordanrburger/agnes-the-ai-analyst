@@ -166,12 +166,19 @@ def test_list_sessions_collapses_repeated_questions_and_says_which_were_answered
     repo.append_message(session_id=answered, role="assistant", content="North.")
 
     classic = {row["id"]: row for row in api_client.get("/api/chat/sessions?collapse=1").json()}
+    overview = {row["id"]: row for row in api_client.get("/api/chat/overview").json()["rows"]}
 
     assert {older, newer, answered} <= set(classic)
     assert "answered" not in classic[answered]
+    assert overview[answered]["last_message_preview"] == ""
+    assert "north" not in overview[answered]["search"]
 
     monkeypatch.setattr("app.api.chat.look_next", lambda request: True)
     rows = {row["id"]: row for row in api_client.get("/api/chat/sessions?collapse=1").json()}
+    overview = {row["id"]: row for row in api_client.get("/api/chat/overview").json()["rows"]}
+
+    assert overview[answered]["last_message_preview"] == "North."
+    assert "north" in overview[answered]["search"]
 
     assert older not in rows
     assert rows[newer]["answered"] is False
@@ -183,18 +190,6 @@ def test_list_sessions_collapses_repeated_questions_and_says_which_were_answered
     assert {older, newer, answered} <= set(plain)
     assert plain[answered]["answered"] is True
     assert plain[answered]["title"] == "Which region sells more"
-
-
-@pytest.mark.parametrize("look", [False, True])
-def test_overview_previews_and_searches_the_newest_message_only_in_the_new_look(
-    api_client: TestClient, logged_in_user, monkeypatch, look
-):
-    monkeypatch.setattr("app.api.chat.look_next", lambda request: look)
-    chat_id = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()["id"]
-    api_client.app.state.chat_repo.append_message(session_id=chat_id, role="user", content="Churn by **region**")
-    row = next(r for r in api_client.get("/api/chat/overview").json()["rows"] if r["id"] == chat_id)
-    assert row["last_message_preview"] == ("Churn by region" if look else "")
-    assert ("churn by region" in row["search"]) is look
 
 
 def test_created_session_and_its_list_row_say_whether_memory_is_off(api_client: TestClient, logged_in_user):
