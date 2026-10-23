@@ -1,0 +1,290 @@
+import type { Editor } from '@tiptap/core'
+import { useEditorState } from '@tiptap/react'
+import { DropdownMenu, Separator } from '@keboola/design'
+import {
+  BoldIcon,
+  Code2Icon,
+  Columns3Icon,
+  Heading1Icon,
+  Heading2Icon,
+  Heading3Icon,
+  ImageIcon,
+  ItalicIcon,
+  LinkIcon,
+  ListChecksIcon,
+  ListIcon,
+  ListOrderedIcon,
+  MinusIcon,
+  PlusIcon,
+  QuoteIcon,
+  Redo2Icon,
+  Rows3Icon,
+  SquareCodeIcon,
+  StrikethroughIcon,
+  TableIcon,
+  Trash2Icon,
+  Undo2Icon,
+} from '@keboola/design/icons'
+import type { ReactNode } from 'react'
+import { IconButton } from '../../patterns'
+import type { EditorMode } from './frontMatter'
+
+interface ToolbarProps {
+  editor: Editor
+  mode: EditorMode
+  disabled: boolean
+  onLink: () => void
+  onImage: () => void
+}
+
+function useActive(editor: Editor) {
+  return useEditorState({
+    editor,
+    selector: ({ editor: current }) => ({
+      h1: current.isActive('heading', { level: 1 }),
+      h2: current.isActive('heading', { level: 2 }),
+      h3: current.isActive('heading', { level: 3 }),
+      bold: current.isActive('bold'),
+      italic: current.isActive('italic'),
+      strike: current.isActive('strike'),
+      code: current.isActive('code'),
+      link: current.isActive('link'),
+      bullet: current.isActive('bulletList'),
+      ordered: current.isActive('orderedList'),
+      task: current.isActive('taskList'),
+      codeBlock: current.isActive('codeBlock'),
+      quote: current.isActive('blockquote'),
+      table: current.isActive('table'),
+      nested:
+        current.isActive('listItem') ||
+        current.isActive('taskItem') ||
+        current.isActive('blockquote') ||
+        current.isActive('table'),
+      canUndo: current.can().undo(),
+      canRedo: current.can().redo(),
+    }),
+  })
+}
+
+function Tool({
+  label,
+  active = false,
+  disabled,
+  onClick,
+  children,
+}: {
+  label: string
+  active?: boolean
+  disabled?: boolean
+  onClick: () => void
+  children: ReactNode
+}) {
+  return (
+    <IconButton
+      label={label}
+      variant={active ? 'secondary' : 'invisible'}
+      size="icon-sm"
+      aria-pressed={active}
+      disabled={disabled}
+      onMouseDown={(event) => event.preventDefault()}
+      onClick={onClick}
+    >
+      {children}
+    </IconButton>
+  )
+}
+
+export function Toolbar({ editor, mode, disabled, onLink, onImage }: ToolbarProps) {
+  const on = useActive(editor)
+  const run = () => editor.chain().focus()
+  const breakLabel = mode === 'slides' ? 'Page break' : 'Divider'
+  return (
+    <div
+      role="toolbar"
+      aria-label="Formatting"
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        gap: 2,
+        overflowX: 'auto',
+        flexWrap: 'nowrap',
+      }}
+    >
+      <Tool label="Undo" disabled={disabled || !on.canUndo} onClick={() => run().undo().run()}>
+        <Undo2Icon aria-hidden size={16} />
+      </Tool>
+      <Tool label="Redo" disabled={disabled || !on.canRedo} onClick={() => run().redo().run()}>
+        <Redo2Icon aria-hidden size={16} />
+      </Tool>
+      <Separator orientation="vertical" />
+      <Tool
+        label="Heading 1"
+        active={on.h1}
+        disabled={disabled}
+        onClick={() => run().toggleHeading({ level: 1 }).run()}
+      >
+        <Heading1Icon aria-hidden size={16} />
+      </Tool>
+      <Tool
+        label="Heading 2"
+        active={on.h2}
+        disabled={disabled}
+        onClick={() => run().toggleHeading({ level: 2 }).run()}
+      >
+        <Heading2Icon aria-hidden size={16} />
+      </Tool>
+      <Tool
+        label="Heading 3"
+        active={on.h3}
+        disabled={disabled}
+        onClick={() => run().toggleHeading({ level: 3 }).run()}
+      >
+        <Heading3Icon aria-hidden size={16} />
+      </Tool>
+      <Separator orientation="vertical" />
+      <Tool
+        label="Bold"
+        active={on.bold}
+        disabled={disabled}
+        onClick={() => run().toggleBold().run()}
+      >
+        <BoldIcon aria-hidden size={16} />
+      </Tool>
+      <Tool
+        label="Italic"
+        active={on.italic}
+        disabled={disabled}
+        onClick={() => run().toggleItalic().run()}
+      >
+        <ItalicIcon aria-hidden size={16} />
+      </Tool>
+      <Tool
+        label="Strikethrough"
+        active={on.strike}
+        disabled={disabled}
+        onClick={() => run().toggleStrike().run()}
+      >
+        <StrikethroughIcon aria-hidden size={16} />
+      </Tool>
+      <Tool
+        label="Inline code"
+        active={on.code}
+        disabled={disabled}
+        onClick={() => run().toggleCode().run()}
+      >
+        <Code2Icon aria-hidden size={16} />
+      </Tool>
+      <Tool label="Link" active={on.link} disabled={disabled} onClick={onLink}>
+        <LinkIcon aria-hidden size={16} />
+      </Tool>
+      <Separator orientation="vertical" />
+      <Tool
+        label="Bulleted list"
+        active={on.bullet}
+        disabled={disabled}
+        onClick={() => run().toggleBulletList().run()}
+      >
+        <ListIcon aria-hidden size={16} />
+      </Tool>
+      <Tool
+        label="Numbered list"
+        active={on.ordered}
+        disabled={disabled}
+        onClick={() => run().toggleOrderedList().run()}
+      >
+        <ListOrderedIcon aria-hidden size={16} />
+      </Tool>
+      <Tool
+        label="Checklist"
+        active={on.task}
+        disabled={disabled}
+        onClick={() => run().toggleTaskList().run()}
+      >
+        <ListChecksIcon aria-hidden size={16} />
+      </Tool>
+      <Separator orientation="vertical" />
+      <Tool
+        label="Quote"
+        active={on.quote}
+        disabled={disabled}
+        onClick={() => run().toggleBlockquote().run()}
+      >
+        <QuoteIcon aria-hidden size={16} />
+      </Tool>
+      <Tool
+        label="Code block"
+        active={on.codeBlock}
+        disabled={disabled}
+        onClick={() => run().toggleCodeBlock().run()}
+      >
+        <SquareCodeIcon aria-hidden size={16} />
+      </Tool>
+      <Tool
+        label={breakLabel}
+        disabled={disabled || on.nested}
+        onClick={() => run().setHorizontalRule().run()}
+      >
+        <MinusIcon aria-hidden size={16} />
+      </Tool>
+      {on.table && (
+        <>
+          <Separator orientation="vertical" />
+          <Tool label="Add row below" disabled={disabled} onClick={() => run().addRowAfter().run()}>
+            <Rows3Icon aria-hidden size={16} />
+          </Tool>
+          <Tool
+            label="Add column after"
+            disabled={disabled}
+            onClick={() => run().addColumnAfter().run()}
+          >
+            <Columns3Icon aria-hidden size={16} />
+          </Tool>
+          <Tool label="Delete row" disabled={disabled} onClick={() => run().deleteRow().run()}>
+            <Trash2Icon aria-hidden size={16} />
+          </Tool>
+          <Tool
+            label="Delete column"
+            disabled={disabled}
+            onClick={() => run().deleteColumn().run()}
+          >
+            <Trash2Icon aria-hidden size={16} />
+          </Tool>
+          <Tool label="Delete table" disabled={disabled} onClick={() => run().deleteTable().run()}>
+            <TableIcon aria-hidden size={16} />
+          </Tool>
+        </>
+      )}
+      <Separator orientation="vertical" />
+      <DropdownMenu>
+        <DropdownMenu.Trigger asChild>
+          <IconButton label="Insert" variant="secondary" size="icon-sm" disabled={disabled}>
+            <PlusIcon aria-hidden size={16} />
+          </IconButton>
+        </DropdownMenu.Trigger>
+        <DropdownMenu.Content align="start">
+          <DropdownMenu.Item
+            disabled={on.nested}
+            onSelect={() => run().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()}
+          >
+            Table
+          </DropdownMenu.Item>
+          <DropdownMenu.Item onSelect={onImage}>
+            <ImageIcon aria-hidden size={14} /> Image
+          </DropdownMenu.Item>
+          <DropdownMenu.Item disabled={on.nested} onSelect={() => run().setHorizontalRule().run()}>
+            {breakLabel}
+          </DropdownMenu.Item>
+          <DropdownMenu.Item onSelect={() => run().toggleCodeBlock().run()}>
+            Code block
+          </DropdownMenu.Item>
+          <DropdownMenu.Item onSelect={() => run().toggleTaskList().run()}>
+            Checklist
+          </DropdownMenu.Item>
+          <DropdownMenu.Item onSelect={() => run().toggleBlockquote().run()}>
+            Quote
+          </DropdownMenu.Item>
+        </DropdownMenu.Content>
+      </DropdownMenu>
+    </div>
+  )
+}

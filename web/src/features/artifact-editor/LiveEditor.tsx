@@ -1,0 +1,692 @@
+import { Button } from '@keboola/design'
+import { EditorContent, useEditor, useEditorState } from '@tiptap/react'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useBlocker, useNavigate } from '@tanstack/react-router'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Note, useNarrow } from '../../patterns'
+import { ConfirmAction } from '../../patterns/ConfirmAction'
+import { DialogShell } from '../../patterns/DialogShell'
+import { toast } from '../../patterns/toast'
+import { KEYS, readableError, type Draft, type EditorApi, type WorkingCopy } from './api'
+import { Autosaver, digest, type SaveStatus } from './autosave'
+import { BubbleToolbar } from './BubbleToolbar'
+import { CommentsPanel } from './CommentsPanel'
+import {
+  composeMarkdown,
+  contentKey,
+  prepare,
+  verifyRoundTrip,
+  writesBackSame,
+  type Prepared,
+} from './document'
+import { downloadMarkdown } from './download'
+import { ImageDialog, LinkDialog } from './EditorDialogs'
+import { editorExtensions } from './extensions'
+import { withMode, type EditorMode } from './frontMatter'
+import { isImageType, prepareImage } from './images'
+import { clearLocal, readLocal, recordKey, writeLocal, type LocalRecord } from './localStore'
+import { PreviewDialog } from './PreviewDialog'
+import { PublishDialog } from './PublishDialog'
+import { RefusedView } from './RefusedView'
+import { Toolbar } from './Toolbar'
+import { TopBar } from './TopBar'
+import { useViewportRest } from './useViewportRest'
+
+type DialogName = 'link' | 'image' | 'publish' | 'preview' | 'discard' | null
+
+const PERSIST_MS = 300
+const UNSAVEABLE =
+  'The last change cannot be written as Markdown without altering it. Undo it to keep saving.'
+
+export function LiveEditor({
+  api,
+  copy,
+  prepared,
+  userId,
+}: {
+  api: EditorApi
+  copy: WorkingCopy
+  prepared: Prepared
+  userId: string
+}) {
+  const queryClient = useQueryClient()
+  const navigate = useNavigate()
+  const narrow = useNarrow()
+  const rootRef = useRef<HTMLDivElement>(null)
+  const height = useViewportRest(rootRef)
+
+  const [title, setTitle] = useState(copy.title)
+  const [mode, setModeState] = useState<EditorMode>(copy.mode)
+  const [status, setStatus] = useState<SaveStatus>({ state: 'saved' })
+  const [dialog, setDialog] = useState<DialogName>(null)
+  const [refusal, setRefusal] = useState<string | null>(null)
+  const [ready, setReady] = useState(false)
+  const [recovery, setRecovery] = useState<LocalRecord | null>(null)
+  const [commentsOpen, setCommentsOpen] = useState(false)
+  const [localBackup, setLocalBackup] = useState(true)
+  const [artifactId, setArtifactId] = useState(copy.artifact_id ?? null)
+  const [baseVersion, setBaseVersion] = useState(copy.base_version ?? null)
+  const [busy, setBusy] = useState(false)
+  const [resolving, setResolving] = useState(false)
+  const [conflictHidden, setConflictHidden] = useState(false)
+  const [revision, setRevision] = useState(copy.revision)
+  const [publishedRevision, setPublishedRevision] = useState<number | null>(
+    copy.published_revision ?? null,
+  )
+
+  const frontMatterRef = useRef(prepared.frontMatter)
+  const originalRef = useRef(copy.markdown)
+  const titleRef = useRef(copy.title)
+  const modeRef = useRef<EditorMode>(copy.mode)
+  const editedRef = useRef(false)
+  const baselineRef = useRef('')
+  const saverRef = useRef<Autosaver | null>(null)
+  const statusRef = useRef<SaveStatus>(status)
+  const leavingRef = useRef(false)
+  const persistTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const filesRef = useRef<(files: File[]) => void>(() => undefined)
+  const key = recordKey(userId, copy.id)
+
+  const extensions = useMemo(() => editorExtensions({ getMode: () => modeRef.current }), [])
+
+  const editor = useEditor(
+    {
+      extensions,
+      content: prepared.body,
+      contentType: 'markdown',
+      editable: false,
+      editorProps: {
+        attributes: {
+          'aria-label': 'Document',
+          'aria-multiline': 'true',
+          role: 'textbox',
+          style: 'outline:none;min-height:50vh;font-size:1rem;color:var(--ds-text-primary)',
+        },
+        handlePaste: (_view, event) => {
+          const files = Array.from(event.clipboardData?.files ?? []).filter((f) =>
+            isImageType(f.type),
+          )
+          if (files.length === 0) return false
+          event.preventDefault()
+          filesRef.current(files)
+          return true
+        },
+        handleDrop: (_view, event) => {
+          const files = Array.from(event.dataTransfer?.files ?? []).filter((f) =>
+            isImageType(f.type),
+          )
+          if (files.length === 0) return false
+          event.preventDefault()
+          filesRef.current(files)
+          return true
+        },
+      },
+      onUpdate: () => changedRef.current(),
+    },
+    [],
+  )
+
+  const read = useCallback((): Draft => {
+    const markdown =
+      editedRef.current && editor
+        ? composeMarkdown(frontMatterRef.current, editor)
+        : originalRef.current
+    return { markdown, title: titleRef.current, mode: modeRef.current }
+  }, [editor])
+
+  const persist = useCallback((): Promise<void> => {
+    const saver = saverRef.current
+    if (!saver) return Promise.resolve()
+    const content = read()
+    return writeLocal(key, {
+      baseServerRevision: saver.revision,
+      dirty: digest(content) !== saver.acknowledged,
+      lastAckHash: saver.acknowledged,
+      content,
+      savedAt: Date.now(),
+    })
+      .then(() => setLocalBackup(true))
+      .catch(() => setLocalBackup(false))
+  }, [key, read])
+
+  const persistSoon = useCallback(() => {
+    if (persistTimer.current) clearTimeout(persistTimer.current)
+    persistTimer.current = setTimeout(() => void persist(), PERSIST_MS)
+  }, [persist])
+
+  const changedRef = useRef<() => void>(() => undefined)
+  changedRef.current = () => {
+    if (!editor || !saverRef.current) return
+    if (!editedRef.current) {
+      if (contentKey(editor) === baselineRef.current) return
+      editedRef.current = true
+    }
+    saverRef.current.touch()
+    persistSoon()
+  }
+
+  const showStatus = useCallback((next: SaveStatus) => {
+    statusRef.current = next
+    setStatus(next)
+  }, [])
+
+  useEffect(() => {
+    if (!editor) return
+    const bad = verifyRoundTrip(editor, prepared.body, () => editorExtensions())
+    if (bad) {
+      setRefusal(bad)
+      return
+    }
+    baselineRef.current = contentKey(editor)
+    const saver = new Autosaver({
+      read,
+      save: async (draft, expected) => {
+        const saved = await api.save(copy.id, draft, expected)
+        setRevision(saved.revision)
+        return saved
+      },
+      revision: copy.revision,
+      acknowledged: digest({ markdown: copy.markdown, title: copy.title, mode: copy.mode }),
+      validate: (draft) => {
+        if (!editedRef.current) return null
+        return writesBackSame(editor, prepare(draft.markdown).body, () => editorExtensions())
+          ? null
+          : UNSAVEABLE
+      },
+      onStatus: showStatus,
+      onAcknowledged: () => {
+        void persist()
+        void queryClient.invalidateQueries({ queryKey: KEYS.mine })
+      },
+    })
+    saverRef.current = saver
+    let live = true
+    readLocal(key)
+      .then((record) => {
+        if (!live) return
+        if (record && record.dirty && digest(record.content) !== saver.acknowledged) {
+          setRecovery(record)
+          return
+        }
+        setReady(true)
+      })
+      .catch(() => {
+        if (!live) return
+        setLocalBackup(false)
+        setReady(true)
+      })
+    return () => {
+      live = false
+      saver.dispose()
+      saverRef.current = null
+    }
+  }, [editor, api, copy, key, persist, prepared.body, queryClient, read, showStatus])
+
+  useEffect(() => {
+    const leave = (event: BeforeUnloadEvent) => {
+      if (statusRef.current.state === 'saved') return
+      void persist()
+      event.preventDefault()
+    }
+    const hide = () => void persist()
+    const online = () => void saverRef.current?.flush()
+    const keys = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
+        event.preventDefault()
+        void saverRef.current?.flush().then((result) => {
+          if (result === 'saved') toast.success('Saved privately')
+        })
+      }
+    }
+    window.addEventListener('beforeunload', leave)
+    window.addEventListener('pagehide', hide)
+    window.addEventListener('online', online)
+    window.addEventListener('keydown', keys)
+    return () => {
+      window.removeEventListener('beforeunload', leave)
+      window.removeEventListener('pagehide', hide)
+      window.removeEventListener('online', online)
+      window.removeEventListener('keydown', keys)
+      if (persistTimer.current) {
+        clearTimeout(persistTimer.current)
+        persistTimer.current = null
+        void persist()
+      }
+    }
+  }, [persist])
+
+  const empty = useEditorState({
+    editor,
+    selector: ({ editor: current }) => current?.isEmpty ?? true,
+  })
+
+  const addFiles = useCallback(
+    async (files: File[]) => {
+      if (!editor) return
+      for (const file of files) {
+        const image = await prepareImage(file)
+        if ('error' in image) {
+          toast.error(image.error)
+          continue
+        }
+        editor.chain().focus().setImage({ src: image.src, alt: image.alt }).run()
+      }
+    },
+    [editor],
+  )
+  filesRef.current = (files) => void addFiles(files)
+
+  const applyDocument = useCallback(
+    (draft: Draft, source: Prepared) => {
+      if (!editor) return
+      frontMatterRef.current = source.frontMatter
+      editor.commands.setContent(source.body, { contentType: 'markdown', emitUpdate: false })
+      titleRef.current = draft.title
+      modeRef.current = draft.mode
+      setTitle(draft.title)
+      setModeState(draft.mode)
+      editor.view.dispatch(editor.state.tr.setMeta('editorStyle', draft.mode))
+    },
+    [editor],
+  )
+
+  const restore = () => {
+    const record = recovery
+    if (!record || !editor) return
+    const source = prepare(record.content.markdown)
+    if (source.refusal) {
+      toast.error('The saved text on this device cannot be opened here.')
+      void discardRecovery()
+      return
+    }
+    applyDocument(record.content, source)
+    editedRef.current = true
+    setRecovery(null)
+    setReady(true)
+    saverRef.current?.touch()
+    persistSoon()
+  }
+
+  const discardRecovery = async () => {
+    await clearLocal(key).catch(() => undefined)
+    setRecovery(null)
+    setReady(true)
+  }
+
+  const onTitle = (next: string) => {
+    titleRef.current = next
+    setTitle(next)
+    saverRef.current?.touch()
+    persistSoon()
+  }
+
+  const changeMode = (next: EditorMode) => {
+    if (!editor || next === modeRef.current) return
+    const rewritten = withMode(frontMatterRef.current, next)
+    if (rewritten === null) {
+      toast.error('The mode cannot be changed here because the document header is unusual.')
+      return
+    }
+    frontMatterRef.current = rewritten
+    modeRef.current = next
+    editedRef.current = true
+    setModeState(next)
+    editor.view.dispatch(editor.state.tr.setMeta('editorStyle', next))
+    saverRef.current?.touch()
+    persistSoon()
+  }
+
+  const settle = async (): Promise<boolean> => {
+    const saver = saverRef.current
+    if (!saver) return false
+    const result = await saver.flush()
+    if (result === 'saved') return true
+    if (result !== 'conflict') {
+      toast.error('Your latest changes are not saved yet. Try again in a moment.')
+    }
+    return false
+  }
+
+  const withSettled = async (next: DialogName) => {
+    setBusy(true)
+    try {
+      if (await settle()) setDialog(next)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const conflict = status.state === 'conflict'
+
+  useEffect(() => {
+    if (!conflict) setConflictHidden(false)
+  }, [conflict])
+
+  useEffect(() => {
+    editor?.setEditable(ready && !conflict)
+  }, [editor, ready, conflict])
+
+  const keepMine = async () => {
+    const saver = saverRef.current
+    if (!saver) return
+    setResolving(true)
+    try {
+      const fresh = await api.get(copy.id)
+      saver.resolve(fresh.revision)
+      setRevision(fresh.revision)
+      const result = await saver.flush()
+      if (result === 'saved') toast.success('Your version is saved')
+    } catch (error) {
+      toast.error(readableError(error, 'Could not load the current version'))
+    } finally {
+      setResolving(false)
+    }
+  }
+
+  const loadTheirs = async () => {
+    const saver = saverRef.current
+    if (!saver || !editor) return
+    setResolving(true)
+    try {
+      const fresh = await api.get(copy.id)
+      const source = prepare(fresh.markdown)
+      if (source.refusal) {
+        toast.error(source.refusal)
+        return
+      }
+      applyDocument({ markdown: fresh.markdown, title: fresh.title, mode: fresh.mode }, source)
+      originalRef.current = fresh.markdown
+      editedRef.current = false
+      baselineRef.current = contentKey(editor)
+      saver.resolve(
+        fresh.revision,
+        digest({ markdown: fresh.markdown, title: fresh.title, mode: fresh.mode }),
+      )
+      setRevision(fresh.revision)
+      showStatus({ state: 'saved' })
+      await clearLocal(key).catch(() => undefined)
+    } catch (error) {
+      toast.error(readableError(error, 'Could not load the current version'))
+    } finally {
+      setResolving(false)
+    }
+  }
+
+  const discard = useMutation({
+    mutationFn: async () => {
+      await api.remove(copy.id)
+      await clearLocal(key).catch(() => undefined)
+      saverRef.current?.dispose()
+      leavingRef.current = true
+      statusRef.current = { state: 'saved' }
+      await queryClient.invalidateQueries({ queryKey: KEYS.mine })
+      await navigate({ to: '/artifacts' })
+    },
+    meta: { errorShownInline: true },
+  })
+
+  const blocker = useBlocker({
+    shouldBlockFn: () => !leavingRef.current && statusRef.current.state !== 'saved',
+    enableBeforeUnload: false,
+    withResolver: true,
+  })
+
+  useEffect(() => {
+    if (blocker.status !== 'blocked') return
+    const hold = async () => {
+      if (persistTimer.current) {
+        clearTimeout(persistTimer.current)
+        persistTimer.current = null
+      }
+      await persist()
+      const saver = saverRef.current
+      if (saver && statusRef.current.state !== 'conflict') {
+        await Promise.race([saver.flush(), new Promise((resolve) => setTimeout(resolve, 4000))])
+      }
+      if (statusRef.current.state === 'conflict') blocker.reset()
+      else blocker.proceed()
+    }
+    void hold()
+  }, [blocker, persist])
+
+  const leaveToList = () => void navigate({ to: '/artifacts' })
+
+  const linkInitial = (editor?.getAttributes('link').href as string | undefined) ?? ''
+
+  if (refusal) {
+    return <RefusedView copy={copy} reason={refusal} />
+  }
+  const editable = ready && !conflict
+
+  return (
+    <div
+      ref={rootRef}
+      style={{
+        position: 'relative',
+        display: 'flex',
+        flexDirection: 'column',
+        minHeight: 0,
+        height: height ? `${height}px` : '100dvh',
+      }}
+    >
+      <TopBar
+        title={title}
+        onTitle={onTitle}
+        status={status}
+        mode={mode}
+        onMode={changeMode}
+        busy={busy || !ready}
+        canComment={artifactId !== null}
+        commentsOpen={commentsOpen}
+        onComments={() => setCommentsOpen((open) => !open)}
+        onBack={leaveToList}
+        onPreview={() => void withSettled('preview')}
+        onPublish={() => void withSettled('publish')}
+        onDownload={() => downloadMarkdown(titleRef.current, read().markdown)}
+        onDiscard={() => setDialog('discard')}
+        localBackup={localBackup}
+      />
+      {editor && (
+        <div style={{ padding: '6px 16px', borderBottom: '1px solid var(--ds-border)' }}>
+          <Toolbar
+            editor={editor}
+            mode={mode}
+            disabled={!editable}
+            onLink={() => setDialog('link')}
+            onImage={() => setDialog('image')}
+          />
+        </div>
+      )}
+      {status.state === 'offline' && (
+        <div style={{ padding: '8px 16px' }}>
+          <Note tone="warn">
+            You are offline. Your changes are kept on this device and saved when you are back.
+          </Note>
+        </div>
+      )}
+      <div
+        style={{
+          flex: 1,
+          minHeight: 0,
+          display: 'grid',
+          gridTemplateColumns: commentsOpen && !narrow ? 'minmax(0, 1fr) 340px' : 'minmax(0, 1fr)',
+        }}
+      >
+        {
+          <div style={{ overflowY: 'auto', minHeight: 0 }}>
+            <div
+              style={{
+                position: 'relative',
+                maxWidth: 760,
+                margin: '0 auto',
+                padding: '24px 16px 96px',
+              }}
+            >
+              {mode === 'slides' && (
+                <p style={{ margin: '0 0 16px', fontSize: 13, color: 'var(--ds-text-muted)' }}>
+                  Slides: each page break starts a new slide.
+                </p>
+              )}
+              {empty && ready && (
+                <p
+                  aria-hidden
+                  style={{
+                    position: 'absolute',
+                    margin: 0,
+                    pointerEvents: 'none',
+                    color: 'var(--ds-text-muted)',
+                  }}
+                >
+                  Start writing, or use the toolbar to add a heading, list or table.
+                </p>
+              )}
+              <EditorContent editor={editor} />
+            </div>
+          </div>
+        }
+        {commentsOpen && artifactId && editor && (
+          <CommentsPanel
+            api={api}
+            artifactId={artifactId}
+            editor={editor}
+            baseVersion={baseVersion}
+            onClose={() => setCommentsOpen(false)}
+            onShown={() => narrow && setCommentsOpen(false)}
+          />
+        )}
+      </div>
+      {editor && <BubbleToolbar editor={editor} onLink={() => setDialog('link')} />}
+
+      {dialog === 'link' && editor && (
+        <LinkDialog
+          initial={linkInitial}
+          onClose={() => setDialog(null)}
+          onApply={(href) => {
+            editor.chain().focus().extendMarkRange('link').setLink({ href }).run()
+            setDialog(null)
+          }}
+          onRemove={() => {
+            editor.chain().focus().extendMarkRange('link').unsetLink().run()
+            setDialog(null)
+          }}
+        />
+      )}
+      {dialog === 'image' && editor && (
+        <ImageDialog
+          onClose={() => setDialog(null)}
+          onInsert={(image) => {
+            editor.chain().focus().setImage(image).run()
+            setDialog(null)
+          }}
+        />
+      )}
+      {dialog === 'preview' && (
+        <PreviewDialog
+          api={api}
+          workingCopyId={copy.id}
+          revision={saverRef.current?.revision ?? revision}
+          onClose={() => setDialog(null)}
+        />
+      )}
+      {dialog === 'publish' && (
+        <PublishDialog
+          api={api}
+          target={{
+            id: copy.id,
+            artifactId,
+            baseVersion,
+            revision: saverRef.current?.revision ?? revision,
+            publishedRevision,
+          }}
+          onPublished={(result) => {
+            setPublishedRevision(saverRef.current?.revision ?? revision)
+            setArtifactId(result.artifact_id)
+            setBaseVersion(result.version)
+            void queryClient.invalidateQueries({ queryKey: KEYS.mine })
+          }}
+          onKeepEditing={() => setDialog(null)}
+          onClose={() => setDialog(null)}
+        />
+      )}
+      <ConfirmAction
+        open={dialog === 'discard'}
+        title="Discard this working copy?"
+        body="Your unpublished text is deleted. Published versions are not affected."
+        confirmLabel="Discard"
+        busyLabel="Discarding…"
+        busy={discard.isPending}
+        error={discard.isError ? readableError(discard.error, 'Could not discard it') : undefined}
+        onCancel={() => setDialog(null)}
+        onConfirm={() => discard.mutate()}
+      />
+      {recovery && (
+        <DialogShell
+          open
+          title="Restore your unsaved changes?"
+          body={
+            recovery.baseServerRevision === copy.revision
+              ? 'This browser has changes that were never saved to the server.'
+              : 'This browser has changes made on an older copy. The saved copy has changed since.'
+          }
+          onDismiss={() => void discardRecovery()}
+          actions={
+            <>
+              <Button type="button" variant="invisible" onClick={() => void discardRecovery()}>
+                Use the saved copy
+              </Button>
+              <Button type="button" variant="primary" onClick={restore}>
+                Restore my changes
+              </Button>
+            </>
+          }
+        />
+      )}
+      {conflict && conflictHidden && (
+        <div style={{ position: 'absolute', top: 64, left: 0, right: 0, padding: '0 16px' }}>
+          <Note
+            tone="warn"
+            heading="This document changed somewhere else"
+            action={{ label: 'Choose a version', onClick: () => setConflictHidden(false) }}
+          >
+            Saving is paused until you choose.
+          </Note>
+        </div>
+      )}
+      {conflict && !conflictHidden && (
+        <DialogShell
+          open
+          title="This document changed somewhere else"
+          body="It was saved from another tab or window. Your text is still here. Choose which version to keep."
+          onDismiss={() => setConflictHidden(true)}
+          actions={
+            <>
+              <Button
+                type="button"
+                variant="invisible"
+                onClick={() => downloadMarkdown(titleRef.current, read().markdown)}
+              >
+                Download mine
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={resolving}
+                onClick={() => void loadTheirs()}
+              >
+                Load the other version
+              </Button>
+              <Button
+                type="button"
+                variant="primary"
+                disabled={resolving}
+                onClick={() => void keepMine()}
+              >
+                Keep mine
+              </Button>
+            </>
+          }
+        />
+      )}
+    </div>
+  )
+}

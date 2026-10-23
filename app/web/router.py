@@ -10524,11 +10524,23 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
             logger.debug("artifact tags unavailable for this caller", exc_info=True)
             my_tags = None
 
+    from app.switches import switch_value
+
+    web_editor_state: str | None = None
+    if (
+        at_least(level, "manage")
+        and pub.get("status") != "trashed"
+        and head_row.get("source_type") == "markdown"
+        and bool(switch_value("artifact_web_editor"))
+    ):
+        web_editor_state = "final" if pub.get("status") == "final" else "edit"
+
     return templates.TemplateResponse(
         request,
         "artifact_detail.html",
         {
             **_chrome_ctx(request, user),
+            "web_editor_state": web_editor_state,
             "list_href": _artifact_list_return(request.query_params.get("return")),
             "my_tags": my_tags,
             "pub": decorated,
