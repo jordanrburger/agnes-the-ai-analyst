@@ -968,8 +968,8 @@ sets on GKE that `ci.yml` uses, and on `ubuntu-latest` otherwise: `decide` and
 Docker daemon (a Docker-in-Docker sidecar that shares the pod's network, so
 `localhost:8000` reaches the compose stack, and its `/tmp`, so the bind-mount
 test's `/tmp/agnes-data` is the same directory for `sudo` and for Docker).
-Both Docker jobs pull their Docker Hub images (the Dockerfile's base images,
-the Postgres side-car) while logged in with `DOCKERHUB_USER`/`DOCKERHUB_TOKEN`,
+`smoke-test` pulls its Docker Hub images (the Postgres side-car) while logged
+in with `DOCKERHUB_USER`/`DOCKERHUB_TOKEN`,
 as `ci.yml`'s `docker-build` does, because the runner nodes share public IPs
 and anonymous pulls are rate-limited per IP. `build-and-push` always runs on
 `ubuntu-latest`: it pushes a ~1.4 GiB image to GHCR on every branch push, and
