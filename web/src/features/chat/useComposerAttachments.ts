@@ -38,6 +38,8 @@ export interface ComposerAttachmentsOptions {
   currentChatId: () => string | null
 }
 
+const MAX_CONVERSION_POLLS = 60
+
 export type AttachExistingOutcome = 'attached' | 'elsewhere' | 'full'
 
 const warnDelivery = (warning: string | null | undefined) => {
@@ -70,6 +72,7 @@ export const useComposerAttachments = ({
   const itemsRef = useRef(items)
   const artifactsRef = useRef(artifacts)
   const polls = useRef(0)
+  const [retry, setRetry] = useState(0)
 
   const commitItems = useCallback((next: Attachment[]) => {
     itemsRef.current = next
@@ -101,7 +104,11 @@ export const useComposerAttachments = ({
 
   const pending = items.some((item) => item.conversion === 'pending' && item.uploadId)
   useEffect(() => {
-    if (!pending) return
+    if (!pending) {
+      polls.current = 0
+      return
+    }
+    if (polls.current >= MAX_CONVERSION_POLLS) return
     const timer = setTimeout(() => {
       polls.current += 1
       uploads.list().then(
@@ -114,11 +121,11 @@ export const useComposerAttachments = ({
             }),
           )
         },
-        () => undefined,
+        () => setRetry((count) => count + 1),
       )
     }, pollDelay(polls.current))
     return () => clearTimeout(timer)
-  }, [pending, items, uploads, commitItems])
+  }, [pending, items, retry, uploads, commitItems])
 
   const failure = useCallback(
     (error: unknown, name: string) => {

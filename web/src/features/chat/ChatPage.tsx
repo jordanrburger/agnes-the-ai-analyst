@@ -82,6 +82,8 @@ export const ChatPage = ({
   const agentPick = useAgentPick(chatId)
   const seedRef = useRef<ComposerSeed | null>(null)
   const contextRestore = useRef(composerContext.restore)
+  const contextDiscard = useRef(composerContext.discard)
+  const lockedRef = useRef(false)
   const [renaming, setRenaming] = useState(false)
   const [filesOpen, setFilesOpen] = useState(false)
   const opened = useRef<string | null>(chatId)
@@ -177,9 +179,10 @@ export const ChatPage = ({
     },
     onLeave: onNewChat,
     onRestoreDraft: draft.restore,
-    onResubmitted: (text, taken) => {
+    onResubmitted: (text, taken, context) => {
       if (draft.value.trim() === text.trim()) draft.setValue('')
       attachmentsRef.current?.discard(taken)
+      contextDiscard.current(context)
     },
     draftText: () => draft.value,
     composerAttachments: () => attachmentsRef.current?.snapshot() ?? EMPTY_TAKEN,
@@ -203,6 +206,7 @@ export const ChatPage = ({
     attachmentsRef.current = attachments
     agentPickRef.current = agentPick
     contextRestore.current = composerContext.restore
+    contextDiscard.current = composerContext.discard
   })
 
   const canArtifacts = useQuery({
@@ -216,7 +220,9 @@ export const ChatPage = ({
   const drop = useFileDropTarget({
     noClick: true,
     noKeyboard: true,
-    onFilesChange: attachments.addFiles,
+    onFilesChange: (files) => {
+      if (!lockedRef.current) attachments.addFiles(files)
+    },
   })
 
   useEffect(() => {
@@ -254,6 +260,7 @@ export const ChatPage = ({
   })
   const busy = chatId !== null && BUSY_PHASES.has(session.phase)
   const readOnly = session.state.readOnly || topicClosed
+  lockedRef.current = readOnly || paused
 
   useIdlePrefetch({
     client,

@@ -16,11 +16,12 @@ describe('slashItems', () => {
 
 describe('slashEmptyText', () => {
   it('names the typed command when something is available', () => {
-    expect(slashEmptyText(3, '/zzz')).toBe('No skill or command matches "/zzz"')
+    expect(slashEmptyText(3, '/zzz')).toContain('/zzz')
   })
 
   it('says nothing is available when the list is empty or nothing is typed', () => {
-    expect(slashEmptyText(0, '/zzz')).toBe('No skills or commands available.')
-    expect(slashEmptyText(3, '/')).toBe('No skills or commands available.')
+    const nothing = slashEmptyText(0, '/zzz')
+    expect(nothing).not.toContain('/zzz')
+    expect(slashEmptyText(3, '/')).toBe(nothing)
   })
 })

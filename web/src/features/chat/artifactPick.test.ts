@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   artifactLabel,
+  isLinkInput,
   overCapLabel,
   parseArtifactRef,
   pastedRef,
@@ -18,6 +19,8 @@ describe('artifact picker', () => {
     expect(parseArtifactRef('/chat?artifact=abc123')).toBe('abc123')
     expect(pastedRef('revenue')).toBeNull()
     expect(pastedRef('/artifacts/abc123')).toBe('abc123')
+    expect(isLinkInput('quarterlyrevenueanalysis')).toBe(false)
+    expect(isLinkInput('https://x.example/p/abc123')).toBe(true)
   })
 
   it('stages up to five, without duplicates', () => {

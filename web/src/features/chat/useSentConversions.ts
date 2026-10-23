@@ -4,6 +4,7 @@ import { isConvertible, pickConversion, pollDelay } from './uploadConversion'
 
 const FRESH_MESSAGE_MS = 300_000
 const EMPTY_POLLS = 12
+const MAX_POLLS = 60
 
 export const useSentConversions = (
   client: ChatApi,
@@ -23,6 +24,8 @@ export const useSentConversions = (
     retry: false,
     meta: { errorShownInline: true },
     refetchInterval: (current) => {
+      if (current.state.status === 'error') return false
+      if (current.state.dataUpdateCount >= MAX_POLLS) return false
       const rows = current.state.data
       if (!rows) return pollDelay(current.state.dataUpdateCount)
       const states = convertible.map((name) => pickConversion(rows, name, chatId))

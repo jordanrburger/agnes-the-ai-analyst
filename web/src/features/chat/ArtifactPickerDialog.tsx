@@ -8,6 +8,7 @@ import {
   isStaged,
   itemFromRef,
   MAX_ARTIFACTS,
+  isLinkInput,
   pastedRef,
   rowsToShow,
   type StageOutcome,
@@ -40,12 +41,13 @@ export const ArtifactPickerDialog = ({
   const [query, setQuery] = useState('')
   const [error, setError] = useState('')
   const pasted = pastedRef(text)
+  const link = pasted !== null && isLinkInput(text)
 
   useEffect(() => {
-    if (pasted) return
+    if (link) return
     const timer = setTimeout(() => setQuery(text.trim()), SEARCH_DELAY_MS)
     return () => clearTimeout(timer)
-  }, [text, pasted])
+  }, [text, link])
 
   const page = useQuery({
     queryKey: ['chat', 'artifact-picker', query],
@@ -55,7 +57,7 @@ export const ArtifactPickerDialog = ({
     meta: { errorShownInline: true },
   })
   const loaded = page.data?.data ?? []
-  const rows = rowsToShow(loaded, query, pasted ? '' : text)
+  const rows = rowsToShow(loaded, query, link ? '' : text)
 
   const stage = (item: StagedArtifact) => {
     const outcome = attachments.stage(item)
@@ -108,14 +110,14 @@ export const ArtifactPickerDialog = ({
           setText(next)
         }}
         onKeyDown={(event) => {
-          if (event.key === 'Enter' && pasted) {
+          if (event.key === 'Enter' && link) {
             event.preventDefault()
             attachPasted()
           }
         }}
       />
       {page.isPending && <StateView state="loading" message="Loading…" />}
-      {page.isSuccess && rows.length === 0 && !pasted && (
+      {page.isSuccess && rows.length === 0 && !link && (
         <p>No artifacts you can read match. Paste a link to one you were given instead.</p>
       )}
       <ul className="tw:flex tw:flex-col tw:gap-2">

@@ -1,7 +1,7 @@
-import { Badge, Button } from '@keboola/design'
+import { Badge, Button, SearchInput } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
-import { DialogShell, StateView } from '../../patterns'
+import { DialogShell, QUICK_FILTER_THRESHOLD, StateView, matchesAllTerms } from '../../patterns'
 import { formatTimestamp } from '../../patterns'
 import type { SessionRow } from './api'
 import type { UploadRow } from './attachments'
@@ -45,7 +45,9 @@ export const PreviousUploadsDialog = ({
   })
   const [attaching, setAttaching] = useState<string | null>(null)
   const [error, setError] = useState('')
-  const rows = list.data ?? []
+  const [filter, setFilter] = useState('')
+  const all = list.data ?? []
+  const rows = all.filter((row) => matchesAllTerms([row.filename, originOf(row, sessions)], filter))
 
   const use = async (row: UploadRow) => {
     setError('')
@@ -77,8 +79,18 @@ export const PreviousUploadsDialog = ({
         </Button>
       }
     >
+      {all.length > QUICK_FILTER_THRESHOLD && (
+        <SearchInput
+          aria-label="Filter previous uploads"
+          placeholder="Filter by file or conversation"
+          value={filter}
+          disableDebounce
+          onValueChange={setFilter}
+        />
+      )}
       {list.isPending && <StateView state="loading" message="Loading…" />}
-      {list.isSuccess && rows.length === 0 && (
+      {list.isSuccess && all.length > 0 && rows.length === 0 && <p>No uploads match that.</p>}
+      {list.isSuccess && all.length === 0 && (
         <p>
           No uploads from other conversations yet. Use "Data file" or "Image / Document" instead.
         </p>
