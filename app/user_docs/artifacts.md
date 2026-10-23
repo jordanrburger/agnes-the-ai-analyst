@@ -29,7 +29,8 @@ All your artifacts, and the ones shared with you, are listed at
 
 ## Creating one
 
-There are four ways in:
+There are four ways in (five where your administrator has turned on the browser editor, see
+[Writing and editing in the browser](#writing-and-editing-in-the-browser)):
 
 - **From a chat.** Ask {{ brand }} to write the result as an HTML or
   Markdown file ("put this analysis in a one-page HTML report"). An `.html`
@@ -122,6 +123,49 @@ panel has a ready prompt to copy. Likewise, **New › New design system** on the
 [Systems](/artifacts?view=systems) tab leads with a prompt for
 building one with an agent, and still offers an empty design system if you
 prefer to start from scratch.
+
+## Writing and editing in the browser
+
+Where your administrator has turned on the browser editor, you can write a
+Markdown document, or edit one you published, without leaving {{ brand }}. At
+[Artifacts](/artifacts), choose **New** → **Write a document**. On the page
+of an artifact written in Markdown, choose **Edit**; you need to be an Editor of
+it.
+
+What you type lives in a **working copy**: your private text, visible to nobody
+else. It is saved as you type and the top bar says where it stands: *Saving*,
+*Saved privately*, *Offline, kept on this device* or *Save failed*. Closing the
+tab loses nothing; the next time you open the working copy, {{ brand }} offers to restore what
+this browser still held. Your working copies are listed under **My working
+copies** at the top of [Artifacts](/artifacts), where you can open or discard
+them.
+
+- **Formatting.** Use the toolbar for headings, bold, italic, links, lists,
+  checklists, tables, images, quotes, code and dividers. Select text to get the
+  short formatting menu. **Insert** (+) adds a table, image, divider, code block,
+  checklist or quote. An image is stored inside the document and shrunk if it is
+  large; pictures from other websites are not shown.
+- **Slides.** Switch **Document** to **Slides** to turn the document into a deck.
+  Every divider becomes a *page break* and starts a new slide.
+- **Preview.** **Preview** shows the saved text exactly as a reader would see
+  it. Nothing is published.
+- **Publish.** **Publish** makes a new version of the artifact, or, for a new
+  document, a new artifact. You can add a short note on what changed and
+  keywords; they start from the previous version's. If someone published a newer
+  version while you were editing, you are told so and your working copy is kept.
+- **Comments.** On an existing artifact, the comments button lists its open
+  comments. **Show in text** highlights the passage a comment is about, or says
+  the text has changed since.
+- **If it changed somewhere else.** If the same working copy was saved from
+  another tab, you choose between the other version and yours. You can download
+  your text first.
+
+Some documents cannot be edited here without risking changes you did not make:
+documents with HTML written inside the text, footnotes, or special-character
+codes such as `&copy;`. {{ brand }} says so before you can change anything, and you
+can edit them with {{ brand }} instead. Diagrams (` ```mermaid `) and whole HTML blocks are
+shown as locked blocks and kept exactly as written. A **Final** artifact cannot
+be edited; reopen it as a draft first.
 
 ## Sharing
 
