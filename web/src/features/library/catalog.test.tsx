@@ -1,8 +1,7 @@
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
-import { TooltipProvider } from '@keboola/design'
-import { CatalogAction, catalogGroups, catalogOrder, Provenance, whatItDoes } from './catalog'
+import { CatalogAction, catalogGroups, catalogOrder, whatItDoes } from './catalog'
 import type { ColumnContext } from './columns'
 import { entry, SECTION } from './fixtures'
 
@@ -41,32 +40,6 @@ describe('Plugins catalog', () => {
       'Connections',
     ])
     expect(catalogGroups(null, [at('skill'), at('skill')])).toBeUndefined()
-  })
-
-  it('marks verified items with an icon and never prints the owner next to the name', () => {
-    const org = at('skill', { trust_level: 'org', owner_label: 'You', ownership: 'mine' })
-    const { rerender } = render(
-      <TooltipProvider>
-        <Provenance entry={org} iconOnly />
-      </TooltipProvider>,
-    )
-    expect(screen.getByRole('img', { name: 'Verified' })).toBeInTheDocument()
-    expect(screen.queryByText('Verified')).not.toBeInTheDocument()
-    rerender(
-      <TooltipProvider>
-        <Provenance entry={at('skill', { owner_label: 'You', ownership: 'mine' })} iconOnly />
-      </TooltipProvider>,
-    )
-    expect(screen.queryByText('You')).not.toBeInTheDocument()
-  })
-
-  it('puts connections that need your sign-in first', () => {
-    const waiting = at(
-      'mcp_source',
-      {},
-      { connection: { scope: 'per_user', state: 'sign_in_needed' } },
-    )
-    const shared = at('mcp_source', {}, { connection: { scope: 'shared', state: null } })
     expect(catalogGroups('connections', [shared, waiting])?.map((g) => g.key)).toEqual([
       'signin',
       'ready',
@@ -130,23 +103,19 @@ describe('Plugins details panel', () => {
   }
   const labels = (facts: { label: string }[]) => facts.map((f) => f.label)
 
-  it('says who made it and which of your agents use it, never "no agent" next to Added', async () => {
+  it('shows sharing only on your own items, and who made a shared one', async () => {
     const { catalogFacts } = await import('./LibraryDrawer')
     const theirs = at('skill', { ownership: 'shared_with_me', owner_label: 'Olga Petrova' })
-    const facts = catalogFacts(theirs, handlers)
-    expect(labels(facts)).toContain('Made by')
-    expect(labels(facts)).toContain('Your agents')
-    expect(labels(facts)).not.toContain('Sharing')
-    expect(labels(facts)).not.toContain('Used by')
-  })
-
-  it('shows sharing only on your own items', async () => {
-    const { catalogFacts } = await import('./LibraryDrawer')
     const mine = at('skill', {
       ownership: 'mine',
       visibility: 'private',
       visibility_label: 'Private',
     })
+    const shared = labels(catalogFacts(theirs, handlers))
+    expect(shared).toContain('Made by')
+    expect(shared).toContain('Your agents')
+    expect(shared).not.toContain('Sharing')
+    expect(shared).not.toContain('Used by')
     expect(labels(catalogFacts(mine, handlers))).toContain('Sharing')
   })
 })

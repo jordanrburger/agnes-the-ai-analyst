@@ -18,6 +18,7 @@ import { buildFacets } from './facets'
 import { entry, row, SECTION } from './fixtures'
 import {
   groupingsFor,
+  inSlice,
   inView,
   nextSearch,
   sliceOf,
@@ -64,6 +65,12 @@ describe('library list state', () => {
 
   it('opens legacy links on All, keeps old kind links on their kind, with the matching filter', () => {
     expect(sliceOf({}, 'library')).toBeNull()
+    expect(sliceOf({}, 'plugins')).toBeNull()
+    expect(sliceOf({ view: 'skills' }, 'library')).toBeNull()
+    expect(sliceOf({ view: 'data' }, 'plugins')).toBeNull()
+    const files = entry('f', {}, { section: { ...SECTION, key: 'files' } })
+    expect(inSlice(null, files)).toBe(true)
+    expect(inSlice('memory', files)).toBe(false)
     expect(sliceOf(validateSearch({ tab: 'capabilities' }), 'library')).toBeNull()
     expect(sliceOf(validateSearch({ section: 'files' }), 'library')).toBeNull()
     expect(sliceOf(validateSearch({ sel: 'mcp_source:lin' }), 'plugins')).toBeNull()
