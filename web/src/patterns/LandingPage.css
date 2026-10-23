@@ -868,6 +868,11 @@
   color: var(--ds-text-muted);
 }
 
+.landing-day__actions {
+  display: inline-flex;
+  gap: 8px;
+}
+
 .landing-day__action {
   display: inline-flex;
   justify-content: flex-end;
@@ -917,8 +922,28 @@
   color: var(--brand-blue);
 }
 
-.landing-day__status[data-status='blocked'] {
-  color: var(--ds-accent-danger-ink);
+.landing-day__fact {
+  display: inline-flex;
+}
+
+@media (hover: none) {
+  .landing-day__prepare[data-later] {
+    display: none;
+  }
+}
+
+@media (max-width: 480px) {
+  .landing-day__actions .landing-day__action > * {
+    min-width: 0;
+  }
+
+  .landing-day__prepare-label {
+    display: none;
+  }
+
+  .list-row:has(.landing-day__actions > :not([data-later])) .landing-day__fact {
+    display: none;
+  }
 }
 
 .landing-day__loading {

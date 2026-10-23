@@ -36,6 +36,24 @@ export const SentAttachments = ({
         </span>
       )}
       {blocks.run && <ResourceChip kind="data" glyph="flag" name={blocks.run} neutral size="sm" />}
+      {blocks.about && (
+        <span className="tw:inline-flex tw:items-center tw:gap-1 tw:text-xs tw:text-muted-foreground">
+          About
+          <ResourceChip
+            kind="data"
+            glyph="connection"
+            name={blocks.about.label}
+            href={blocks.about.url ?? undefined}
+            title={
+              blocks.about.kind === 'meeting'
+                ? 'Asked about this meeting'
+                : 'Asked about this issue'
+            }
+            neutral
+            size="sm"
+          />
+        </span>
+      )}
       {artifacts.map((title, i) => (
         <ResourceChip key={`a-${i}`} kind="app" glyph="doc" name={title} neutral size="sm" />
       ))}

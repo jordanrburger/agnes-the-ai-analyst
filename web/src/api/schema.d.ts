@@ -21729,6 +21729,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/home/day/{kind}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Day
+         * @description Today's meetings (Google Calendar) or the caller's open assigned issues
+         *     (Linear), read through the caller's own connection with the same grant,
+         *     sign-in and rate-limit gates as any passthrough tool call.
+         */
+        get: operations["get_day_api_me_home_day__kind__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/home/layout": {
         parameters: {
             query?: never;
@@ -44030,6 +44052,80 @@ export interface components {
             can_store_secrets: boolean;
             /** Secrets */
             secrets: components["schemas"]["DatasourceSecretStatus"][];
+        };
+        /** DayFeed */
+        DayFeed: {
+            /**
+             * Items
+             * @default []
+             */
+            items: components["schemas"]["DayFeedItem"][];
+            /** Message */
+            message?: string | null;
+            /**
+             * More Url
+             * @description Where the full calendar or issue list lives.
+             */
+            more_url?: string | null;
+            /**
+             * State
+             * @description ready: items are the caller's; not_connected / expired: sign in first; unavailable: the connection has no readable list tool for the caller; error: the upstream call failed (message says so).
+             * @enum {string}
+             */
+            state: "ready" | "not_connected" | "expired" | "unavailable" | "error";
+        };
+        /** DayFeedItem */
+        DayFeedItem: {
+            /**
+             * All Day
+             * @default false
+             */
+            all_day: boolean;
+            /**
+             * Attendees
+             * @description The other people invited, by name or email.
+             * @default []
+             */
+            attendees: string[];
+            /** Context */
+            context?: string | null;
+            /**
+             * Description
+             * @description The agenda or issue text, plain, clipped.
+             */
+            description?: string | null;
+            /** Due */
+            due?: string | null;
+            /** End */
+            end?: string | null;
+            /** Id */
+            id: string;
+            /** Join Url */
+            join_url?: string | null;
+            /**
+             * Labels
+             * @default []
+             */
+            labels: string[];
+            /** Location */
+            location?: string | null;
+            /** Organizer */
+            organizer?: string | null;
+            /** Project */
+            project?: string | null;
+            /**
+             * Start
+             * @description Meeting start, ISO 8601 with offset.
+             */
+            start?: string | null;
+            /** Status */
+            status?: ("todo" | "in_progress" | "blocked") | null;
+            /** Status Name */
+            status_name?: string | null;
+            /** Title */
+            title: string;
+            /** Url */
+            url?: string | null;
         };
         /**
          * DbJobStatus
@@ -110557,6 +110653,58 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HomeStatsResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_day_api_me_home_day__kind__get: {
+        parameters: {
+            query?: {
+                /** @description The viewer's IANA time zone; sets what “today” means. */
+                tz?: string | null;
+                /** @description Skip the two-minute cache. */
+                fresh?: boolean;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                kind: "meetings" | "tasks";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DayFeed"];
                 };
             };
             /** @description Not authenticated */

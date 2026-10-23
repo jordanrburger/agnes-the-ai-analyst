@@ -3,6 +3,7 @@
 Replicates all Flask webapp routes with DuckDB-backed data.
 """
 
+import asyncio
 import logging
 import os
 import re
@@ -10259,8 +10260,6 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
     author_slides: int | None = None
     if at_least(level, "manage") and pub.get("head_version"):
         try:
-            import asyncio
-
             from src.artifacts.slides import author_slide_count
 
             # Object-store read + parse, off the event loop.
@@ -10290,16 +10289,9 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
             logger.debug("artifact tags unavailable for this caller", exc_info=True)
             my_tags = None
 
-    from app.switches import switch_value
+    from app.artifacts.edit_entry import edit_entry
 
-    web_editor_state: str | None = None
-    if (
-        at_least(level, "manage")
-        and pub.get("status") != "trashed"
-        and head_row.get("source_type") == "markdown"
-        and bool(switch_value("artifact_web_editor"))
-    ):
-        web_editor_state = "final" if pub.get("status") == "final" else "edit"
+    web_editor = await asyncio.to_thread(edit_entry, request.app, user, pub, level)
 
     from app.web.spa import _personal_agent_available
 
@@ -10314,7 +10306,7 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
         {
             **_chrome_ctx(request, user),
             "personal_agent_available": personal_agent_available,
-            "web_editor_state": web_editor_state,
+            "web_editor": web_editor,
             "list_href": _artifact_list_return(request.query_params.get("return")),
             "my_tags": my_tags,
             "pub": decorated,
