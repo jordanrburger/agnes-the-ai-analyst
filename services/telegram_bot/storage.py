@@ -47,7 +47,7 @@ def get_chat_id(username: str, domain_suffix: str) -> int | None:
     return int(link["chat_id"])
 
 
-def get_username_by_chat_id(chat_id: int, domain_suffix: str) -> str | None:
+def get_linked_account(chat_id: int, domain_suffix: str) -> tuple[str, str] | None:
     from src.repositories import notifications_telegram_repo, users_repo
 
     if chat_id <= 0:
@@ -58,16 +58,12 @@ def get_username_by_chat_id(chat_id: int, domain_suffix: str) -> str | None:
     user = _active_user(users_repo().get_by_id(link["user_id"]))
     if not user or not user.get("email"):
         return None
-    return email_to_username(user["email"], domain_suffix)
+    return user["id"], email_to_username(user["email"], domain_suffix)
 
 
-def get_linked_user_id(chat_id: int) -> str | None:
-    from src.repositories import notifications_telegram_repo
-
-    if chat_id <= 0:
-        return None
-    link = notifications_telegram_repo().get_by_chat_id(chat_id)
-    return link["user_id"] if link else None
+def get_username_by_chat_id(chat_id: int, domain_suffix: str) -> str | None:
+    account = get_linked_account(chat_id, domain_suffix)
+    return account[1] if account else None
 
 
 def _generate_code() -> str:

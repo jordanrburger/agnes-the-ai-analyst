@@ -36,7 +36,7 @@ from .status import get_notification_status, get_script_buttons
 from .storage import (
     create_verification_code,
     get_chat_id,
-    get_linked_user_id,
+    get_linked_account,
     get_username_by_chat_id,
     username_to_email,
 )
@@ -64,36 +64,7 @@ logger = logging.getLogger("notify-bot")
 
 
 def _telegram_email(username: str) -> str:
-    """The Agnes email this bot username maps to — same derivation /whoami
-    already used, factored out so the audit writer below can share it."""
     return username_to_email(username, _bot_domain_suffix)
-
-
-def _audit_user_id(username: str) -> str:
-    """``users.id`` for the Agnes account this bot username is derived
-    from, or the computed email string when it doesn't resolve to one —
-    audit only, never an authorization decision. Mirrors
-    ``app.chat.audit._resolve_user_id``'s email-string-fallback convention:
-    better a searchable identifier than a dropped row."""
-    email = _telegram_email(username)
-    try:
-        from src.repositories import users_repo
-
-        row = users_repo().get_by_email_ci(email)
-        return row["id"] if row else email
-    except Exception:
-        return email
-
-
-def _linked_user_id(chat_id: int) -> str | None:
-    try:
-        return get_linked_user_id(chat_id)
-    except Exception:
-        return None
-
-
-def _audit(linked_user_id: str | None, username: str, **kwargs) -> None:
-    log_safe(user_id=linked_user_id or _audit_user_id(username), **kwargs)
 
 
 async def _cmd_start(chat_id: int) -> None:
@@ -219,12 +190,11 @@ async def handle_message(message: dict) -> None:
     # F2d (audit-full-coverage plan, Task 6): a read event — the bot received
     # and processed a message. Only for a linked account (nothing to attribute
     # otherwise); the command name only, never any free-text the user typed.
-    linked_username = await asyncio.to_thread(get_username_by_chat_id, chat_id, _bot_domain_suffix)
-    if linked_username:
+    linked = await asyncio.to_thread(get_linked_account, chat_id, _bot_domain_suffix)
+    if linked:
         await asyncio.to_thread(
-            _audit,
-            await asyncio.to_thread(_linked_user_id, chat_id),
-            linked_username,
+            log_safe,
+            user_id=linked[0],
             action="telegram.message",
             resource=f"chat:{chat_id}",
             params={"command": text.split(None, 1)[0] if text else ""},
@@ -260,11 +230,11 @@ async def handle_callback_query(callback_query: dict) -> None:
         return
 
     script_name = data[4:]  # strip "run:"
-    username = await asyncio.to_thread(get_username_by_chat_id, chat_id, _bot_domain_suffix)
-    linked_user_id = await asyncio.to_thread(_linked_user_id, chat_id)
-    if not username:
+    linked = await asyncio.to_thread(get_linked_account, chat_id, _bot_domain_suffix)
+    if not linked:
         await answer_callback_query(callback_id, "Account not linked")
         return
+    linked_user_id, username = linked
 
     await answer_callback_query(callback_id, f"Running {script_name}...")
     await send_message(chat_id, f"Running `{script_name}`...", parse_mode="Markdown")
@@ -280,9 +250,8 @@ async def handle_callback_query(callback_query: dict) -> None:
     # `src.audit_posture.BOT_COMMAND_POSTURE["telegram:callback:run_script"]`
     # declares — must never be exempt.
     await asyncio.to_thread(
-        _audit,
-        linked_user_id,
-        username,
+        log_safe,
+        user_id=linked_user_id,
         action="telegram.script_run",
         resource=f"script:{script_name}",
         params={"script": script_name, "os_user": username},
