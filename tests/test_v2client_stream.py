@@ -9,6 +9,7 @@ helper must speak the same typed credential vocabulary as every other verb.
 
 from __future__ import annotations
 
+import io
 from unittest.mock import patch
 
 import httpx
@@ -209,3 +210,26 @@ def test_long_calls_follow_agnes_query_timeout(target, invoke, response, env, ex
     with patch(f"cli.v2_client.httpx.{target}", return_value=response) as sent:
         invoke(tmp_path)
     assert sent.call_args.kwargs["timeout"] == expected
+
+
+def test_a_gzip_encoded_error_body_is_not_decoded_twice():
+    """TEAG-577: the error branch rebuilt the response from already-decoded
+    bytes while keeping `content-encoding: gzip`, so a compressed 4xx crashed
+    with DecodingError instead of surfacing the server's typed error."""
+    import gzip
+    import json
+
+    payload = json.dumps({"detail": {"error": "file_not_found", "hint": "x" * 2000}}).encode()
+    transport = httpx.MockTransport(
+        lambda request: httpx.Response(
+            404,
+            content=gzip.compress(payload),
+            headers={"content-type": "application/json", "content-encoding": "gzip"},
+        )
+    )
+    client = httpx.Client(transport=transport)
+    with patch("cli.v2_client.httpx.stream", side_effect=lambda *a, **k: client.stream(*a, **k)):
+        with pytest.raises(V2ClientError) as exc:
+            v2.api_get_stream("/x", io.BytesIO())
+    assert exc.value.status_code == 404
+    assert "file_not_found" in str(exc.value.body)
