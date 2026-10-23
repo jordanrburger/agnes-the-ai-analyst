@@ -53,12 +53,12 @@ describe('composer context across the gap resolver', () => {
     act(() => {
       taken = result.current.take(true)
     })
-    act(() => result.current.restore(taken ?? { selection: null, run: null }))
+    act(() => result.current.restore(taken ?? { selection: null, run: null, about: null }))
     expect(result.current.selection).toEqual(SELECTION)
 
     const newer: SelectionWire = { ...SELECTION, exact: 'fell 3 %' }
     act(() => result.current.setSelection(newer))
-    act(() => result.current.restore(taken ?? { selection: null, run: null }))
+    act(() => result.current.restore(taken ?? { selection: null, run: null, about: null }))
     expect(result.current.selection).toEqual(newer)
   })
 })
