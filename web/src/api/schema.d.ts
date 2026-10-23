@@ -20391,7 +20391,9 @@ export interface paths {
          * Get Library Page
          * @description The data the `/library` page renders, for the same caller and the same
          *     authorization context as the server-rendered page. Interactive session
-         *     only: a personal access token is refused (403).
+         *     only: a personal access token is refused (403). `destination` narrows it
+         *     to a named browse destination (`/data-packages`, `/memory`) and adds that
+         *     page's heading, empty state and add label.
          */
         get: operations["get_library_page_api_library_page_get"];
         put?: never;
@@ -49407,6 +49409,43 @@ export interface components {
              */
             model_count: number;
         };
+        /** LibraryPageDestination */
+        LibraryPageDestination: {
+            /** Add Label */
+            add_label: string;
+            empty: components["schemas"]["LibraryPageEmpty"] | null;
+            /** H1 */
+            h1: string;
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /** Received Items */
+            received_items?: number | null;
+        };
+        /** LibraryPageEmpty */
+        LibraryPageEmpty: {
+            /** Actions */
+            actions: components["schemas"]["LibraryPageEmptyAction"][];
+            /** Body */
+            body: string;
+            /** Body Admin */
+            body_admin: string;
+            /** Title */
+            title: string;
+        };
+        /** LibraryPageEmptyAction */
+        LibraryPageEmptyAction: {
+            /**
+             * Admin Only
+             * @default false
+             */
+            admin_only: boolean;
+            /** Href */
+            href: string;
+            /** Label */
+            label: string;
+        };
         /** LibraryPageEntityFacet */
         LibraryPageEntityFacet: {
             /** Key */
@@ -49424,6 +49463,7 @@ export interface components {
                 [key: string]: number;
             };
             definitions?: components["schemas"]["LibraryPageDefinitions"] | null;
+            destination?: components["schemas"]["LibraryPageDestination"] | null;
             /** Entity Facets */
             entity_facets: components["schemas"]["LibraryPageEntityFacet"][];
             /** Folder Peek */
@@ -107275,7 +107315,9 @@ export interface operations {
     };
     get_library_page_api_library_page_get: {
         parameters: {
-            query?: never;
+            query?: {
+                destination?: ("data_packages" | "memory") | null;
+            };
             header?: {
                 authorization?: string | null;
             };

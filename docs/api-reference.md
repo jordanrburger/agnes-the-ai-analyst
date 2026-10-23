@@ -9374,6 +9374,7 @@ function it uses. Refusals:
 |---|---|---|
 | 400 | `sql_not_parseable` | DuckDB cannot parse the statement; `message` carries DuckDB's error. |
 | 400 | `sql_not_inspectable` | The statement cannot be checked (a `PIVOT`/`UNPIVOT` statement); rewrite it with `CASE WHEN` and `GROUP BY`. |
+| 400 | `sql_empty` | The statement is empty: blank, only whitespace or comments, or only `;`. |
 | 400 | `sql_not_select`, `sql_multi_statement` | Not a single read-only `SELECT`. |
 | 413 | `sql_too_long_to_inspect` | Longer than `query.max_inspected_sql_bytes` (default 256 KiB). |
 | 400 | `sql_function_not_allowed` | `function` is not on the allowlist. |
