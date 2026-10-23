@@ -129,22 +129,30 @@ prefer to start from scratch.
 Where your administrator has turned on the browser editor, you can write a
 Markdown document, or edit one you published, without leaving {{ brand }}. At
 [Artifacts](/artifacts), choose **New** → **New artifact**, then **Write it myself**. On the page
-of an artifact written in Markdown, choose **Edit**; you need to be an Editor of
-it.
+of an artifact, choose **Edit**; you need to be an Editor of it. **Edit** opens the
+editor when the page can be edited by hand, and becomes **Edit with {{ brand }}** otherwise (an HTML page, or
+Markdown the editor cannot keep safely, such as text with HTML inside it). The document
+menu of a draft shows the same **Edit** to an Editor.
 
 What you type lives in a **working copy**: your private text, visible to nobody
 else. It is saved as you type and the header of the editor says where it stands: *Saving*,
 *Saved privately*, *Offline, kept on this device* or *Save failed*. Closing the
 tab loses nothing; the next time you open the working copy, {{ brand }} offers to restore what
-this browser still held. Your working copies are listed under **My working
-copies** at the top of [Artifacts](/artifacts), where you can open or discard
-them.
+this browser still held. Your working copies are listed under **Open in the editor, not
+published** at the top of [Artifacts](/artifacts), where you can open or
+discard them. Each says when it was last saved: *Unpublished changes* for an
+edit of a published artifact, *New page, never published* for a new document.
+An artifact you have unpublished changes in also shows the status
+**Unpublished changes** in the list, to you only; nobody else sees it, and it
+goes away when you publish or discard the working copy.
 
 - **Formatting.** Use the toolbar for headings, bold, italic, links, lists,
   checklists, tables, images, quotes, code and dividers. Select text to get the
   short formatting menu. **Insert** (+) adds a table, image, divider, code block,
   checklist or quote. An image is stored inside the document and shrunk if it is
-  large; pictures from other websites are not shown.
+  large; pictures from other websites are not shown. Click an image and drag the
+  round handle at its corner to resize it; the size is kept as a share of the
+  page width, so it scales down on a phone.
 - **Slides.** Switch **Document** to **Slides** to turn the document into a deck.
   Every divider becomes a *page break* and starts a new slide.
 - **Preview.** **Preview** shows the saved text exactly as a reader would see

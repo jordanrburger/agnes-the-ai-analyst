@@ -1807,6 +1807,8 @@ def _menu_tail(ctx: ReaderContext, request: Request, number: int | None = None) 
     # the status bar's own "may_finalize" resolves through -- and never for
     # a view-as (read-only) session, same as Discuss/Ask above.
     manage_url: str | None = None
+    edit_url: str | None = None
+    edit_label: str | None = None
     if ctx.actor is not None and not ctx.read_only:
         from app.artifacts.access import at_least
 
@@ -1814,6 +1816,12 @@ def _menu_tail(ctx: ReaderContext, request: Request, number: int | None = None) 
             origin = main_origin()
             if origin:
                 manage_url = origin + "/artifacts/" + quote(str(pub["id"]), safe="")
+                from app.artifacts.edit_entry import edit_entry
+
+                entry = edit_entry(request.app, ctx.user, pub, ctx.level)
+                if entry is not None and entry.state == "edit":
+                    edit_url = manage_url + "?edit=1"
+                    edit_label = f"Edit with {get_instance_brand_short() or 'Agnes'}" if entry.route == "agnes" else "Edit"
     tag = pages.reader_menu_script_tag(
         str(pub["share_id"]),
         readership_enabled=bool(pub.get("readership_enabled")),
@@ -1828,6 +1836,8 @@ def _menu_tail(ctx: ReaderContext, request: Request, number: int | None = None) 
         version=number if number is not None else pub.get("head_version"),
         hidden=hidden,
         manage_url=manage_url,
+        edit_url=edit_url,
+        edit_label=edit_label,
         brand=get_instance_brand_short(),
         numbers=_has_verifiable_numbers(ctx),
     )
@@ -2354,7 +2364,7 @@ def working_copy_preview(request: Request, working_copy_id: str, c: str = "") ->
     if row is None:
         raise NotFound("no such preview")
     parent = main_origin()
-    built = build_from_markdown(row["markdown"], row["title"] or None, slides=True)
+    built = build_from_markdown(row["markdown"], row["title"] or None, slides=True, sized_images=True)
     page = built.html + "\n" + pages.present_script_tag(str(row["id"]), presentation="available")
     response = Response(content=page, media_type="text/html; charset=utf-8")
     apply_content_headers(response, asset_origin=asset_origin_for(request))
@@ -2602,9 +2612,7 @@ def review_frame(request: Request, v: int | None = None, vs: str = "", ctx: Read
     if ctx.artifact.get("form_responses"):
         forms_tail = (
             "\n"
-            + pages.live_data_script_tag(
-                str(ctx.artifact["share_id"]), "", form_responses=True, version=int(number)
-            )
+            + pages.live_data_script_tag(str(ctx.artifact["share_id"]), "", form_responses=True, version=int(number))
         ).encode("utf-8")
     return _document_response(
         stream,

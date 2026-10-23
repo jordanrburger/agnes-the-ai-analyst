@@ -541,7 +541,8 @@ SWITCHES: tuple[Switch, ...] = (
             "recent calls, sessions and failures with opaque ids: no account id, e-mail, prompt, message, title, "
             "body or query-text column. On an instance with one active person a day's numbers "
             "are that person's numbers, and text labels pass a short identifier-like filter, some of them reported by "
-            "clients. Turning it off blocks queries at once, admins included; the tables are unregistered only after "
+            "clients. Turning it off blocks queries at once, admins included, but does not stop the ops export, which "
+            "reads the same views server-side under its own switch; the tables are unregistered only after "
             "the next restart. Turning it on needs a restart, because the package, group and grant are seeded at "
             "startup. Requires a Postgres-backed instance; on DuckDB the switch does nothing. The package and group "
             "a previous run seeded stay and grant nothing while it is off."
@@ -2180,6 +2181,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="ops_export",
+        purpose="config",
+        config_keys=("ops_export", "enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Ops export: once a day Agnes computes the operating aggregates behind the `agnes_ops_*` views "
+            "(counts, rates, durations, labels and, unless `ops_export.include_recent` is off, the most recent "
+            "rows with opaque ids; never a prompt, message, title, query, file name or person) and writes them "
+            "to the Keboola Storage bucket set under `ops_export.endpoint` and `ops_export.bucket`, tagged with "
+            "this instance's name. The Storage token lives in the vault. Off by default; the operator's "
+            "provisioning call may turn it on once, and an explicit off, or clearing the token, is never "
+            "overwritten. Postgres only; on the DuckDB app-state backend the switch has no effect. Independent "
+            "of `maintainer_ops`."
+        ),
+    ),
+    Switch(
         name="knowledge_repository",
         purpose="rollout",
         introduced="2026-10-20",
@@ -2282,6 +2304,28 @@ SWITCHES: tuple[Switch, ...] = (
             "profile (`/api/me/preferences/artifact-comment-emails`); None also stops the mention email. "
             "Off: only mentions send an email, as before, and the preference route answers "
             "`409 artifact_comment_emails_disabled`. Postgres only."
+        ),
+    ),
+    Switch(
+        name="usage_visible_to_everyone",
+        purpose="rollout",
+        issue=5376,
+        introduced="2026-10-23",
+        config_keys=("features", "usage_visible_to_everyone"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Every signed-in person reads everyone's rows of the usage tables in the agnes-usage package: "
+            "`agnes_sessions`, `agnes_telemetry`, `agnes_turns` and `agnes_llm_calls` (sessions, tools, tokens and "
+            "costs per person), on `agnes query`, the MCP `query` tool, `/api/query`, its dry run and the table "
+            "sample. The audit log, issue reports, extraction and ingest runs, another person's personal-memory LLM "
+            "calls and every transcript stay as they are, and chat agents, channels and service accounts keep their "
+            "own scope. Who sees the tables at all is still the agnes-usage package grant. "
+            "Off: a non-admin reads only their own rows."
         ),
     ),
 )

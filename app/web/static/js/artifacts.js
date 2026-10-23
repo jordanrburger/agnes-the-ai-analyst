@@ -702,7 +702,7 @@
     });
 
     const editBtn = $("pd-edit");
-    if (editBtn) editBtn.addEventListener("click", async function () {
+    if (editBtn && editBtn.tagName === "BUTTON") editBtn.addEventListener("click", async function () {
       setBusy(editBtn, true, "Opening…");
       try {
         const res = await postJSON("/api/artifacts/working-copies", { artifact_id: pubId });
@@ -713,6 +713,15 @@
         setBusy(editBtn, false, "Edit");
       }
     });
+    if (new URLSearchParams(window.location.search).get("edit") === "1") {
+      if (editBtn) {
+        editBtn.scrollIntoView({ block: "center" });
+        editBtn.focus();
+        toast("success", "Choose " + editBtn.textContent.trim() + " to start editing.");
+      } else {
+        toast("error", "This page cannot be edited from here right now. It may be final, or editing may not be available to you.");
+      }
+    }
 
     const tagsList = $("pd-tags-list");
     const tagsInput = $("pd-tags-input");

@@ -16,7 +16,6 @@ export function ListSearch({ count, noun, value, onChange, placeholder, id }: Li
     <SearchInput
       id={id}
       type="search"
-      sizing="medium"
       className="list-search"
       placeholder={placeholder ?? `Search ${count.toLocaleString('en-US')} ${plural}`}
       aria-label={`Search ${plural}`}
@@ -69,7 +68,6 @@ export function LongList<T>({
         <div className="long-list__toolbar">
           <SearchInput
             type="search"
-            sizing="medium"
             className="long-list__search"
             placeholder={`Search ${rows.length.toLocaleString('en-US')} ${plural}`}
             aria-label={`Search ${plural}`}

@@ -592,7 +592,8 @@ class ArtifactsService:
             from app.switches import switch_value
 
             markdown = content["markdown"]
-            document = build_from_markdown(markdown, title, slides=bool(switch_value("artifact_web_editor")))
+            web_editor = bool(switch_value("artifact_web_editor"))
+            document = build_from_markdown(markdown, title, slides=web_editor, sized_images=web_editor)
             return document, markdown.encode("utf-8"), "source.md"
         except BuildError as exc:
             raise BuildFailed(str(exc)) from exc

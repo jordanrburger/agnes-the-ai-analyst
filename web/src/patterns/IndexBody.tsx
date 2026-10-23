@@ -726,7 +726,6 @@ function SelectCell<V extends string>({
   return (
     <Select
       aria-label={label}
-      sizing="small"
       items={[...items]}
       value={shown}
       disabled={pending !== null}

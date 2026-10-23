@@ -1,10 +1,12 @@
 import { useCallback, useRef, useState } from 'react'
 import type { SelectionWire } from './contextSelection'
 import {
+  aboutFor,
   discardContext,
   EMPTY_CONTEXT,
   restoreContext,
   type ComposerContext,
+  type HomeAbout,
   type RunReference,
 } from './composerContext'
 
@@ -27,15 +29,23 @@ export const useComposerContext = () => {
     [commit],
   )
 
+  const setAbout = useCallback(
+    (about: HomeAbout | null) => commit({ ...ref.current, about }),
+    [commit],
+  )
+
   const take = useCallback(
-    (withSelection: boolean): ComposerContext => {
+    (withSelection: boolean, text = ''): ComposerContext => {
+      const about = aboutFor(ref.current, text)
       const taken = {
         selection: withSelection ? ref.current.selection : null,
         run: ref.current.run,
+        about,
       }
       commit({
         selection: withSelection ? null : ref.current.selection,
         run: null,
+        about: about ? null : ref.current.about,
       })
       return taken
     },
@@ -52,7 +62,7 @@ export const useComposerContext = () => {
     [commit],
   )
 
-  return { ...context, setSelection, setRun, take, restore, discard }
+  return { ...context, setSelection, setRun, setAbout, take, restore, discard }
 }
 
 export type ComposerContextState = ReturnType<typeof useComposerContext>

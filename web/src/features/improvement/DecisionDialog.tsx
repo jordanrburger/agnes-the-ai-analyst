@@ -188,7 +188,6 @@ export function DecisionDialog({
             <Label htmlFor="imp-scope">Scope</Label>
             <Select
               id="imp-scope"
-              sizing="medium"
               items={scopeItems(audiences, draft.scope)}
               value={draft.scope}
               onValueChange={(value) => set({ scope: String(value) })}

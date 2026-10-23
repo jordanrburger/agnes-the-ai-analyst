@@ -652,6 +652,7 @@ from app.api.admin_mcp import router as admin_mcp_router
 from app.api.admin_mcp_member_access import router as admin_mcp_member_access_router
 from app.api.admin_otlp_headers import router as admin_otlp_headers_router
 from app.api.admin_processes import router as admin_processes_router
+from app.api.admin_ops_export import router as admin_ops_export_router
 from app.api.admin_product_events import router as admin_product_events_router
 from app.api.admin_reports import router as admin_reports_router
 from app.api.admin_service_accounts import router as admin_service_accounts_router
@@ -775,6 +776,8 @@ from app.api.glossary import router as glossary_router
 from app.api.graph import legacy_router as graph_legacy_router
 from app.api.graph import router as graph_router
 from app.api.health import router as health_router
+from app.api.home_brief import router as home_brief_router
+from app.api.home_day import router as home_day_router
 from app.api.home_layout import router as home_layout_router
 from app.api.home_pins import router as home_pins_router
 from app.api.initial_workspace import router as initial_workspace_router
@@ -3990,6 +3993,7 @@ def create_app() -> FastAPI:
     app.include_router(content_system_examples_router)
     app.include_router(artifacts_admin_router)
     app.include_router(artifacts_usage_telemetry_admin_router)
+    app.include_router(admin_ops_export_router)
     app.include_router(admin_product_events_router)
     app.include_router(me_product_events_router)
     app.include_router(artifacts_store_credentials_admin_router)
@@ -4037,6 +4041,8 @@ def create_app() -> FastAPI:
     app.include_router(notifications_inbox_router)
     app.include_router(home_pins_router)
     app.include_router(home_layout_router)
+    app.include_router(home_day_router)
+    app.include_router(home_brief_router)
     app.include_router(broker_router)
     app.include_router(kai_router)
 

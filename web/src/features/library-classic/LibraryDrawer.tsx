@@ -145,7 +145,6 @@ function FolderFiles({ entry, client }: { entry: Entry; client: LibraryClient })
     <SidePanelSection title="Files">
       <SearchInput
         type="search"
-        sizing="medium"
         placeholder="Search file names"
         aria-label={`Search files in ${entry.name}`}
         autoComplete="off"

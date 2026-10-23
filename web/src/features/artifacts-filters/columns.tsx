@@ -52,6 +52,7 @@ export interface RowContext {
   onShareApp?: (row: ArtifactRowData) => void
   look?: boolean
   kinds?: boolean
+  unpublished?: ReadonlySet<string>
 }
 
 export function readerUrl(row: ArtifactRowData): string | null {
@@ -106,8 +107,14 @@ function IconFlag({ tooltip, children }: { tooltip: string; children: ReactNode 
   )
 }
 
-export function rowFlags(row: ArtifactRowData, me: string | null, now = new Date()): ReactNode[] {
+export function rowFlags(
+  row: ArtifactRowData,
+  me: string | null,
+  now = new Date(),
+  unpublished?: ReadonlySet<string>,
+): ReactNode[] {
   const flags: ReactNode[] = []
+  if (unpublished?.has(row.id)) flags.push(<StatusMark key="unpublished" tone="unpublished" />)
   const mine = isMine(row, me)
   if (row.new_for_me)
     flags.push(
@@ -242,7 +249,7 @@ function TitleLine({
   wrap?: boolean
   showFlags?: boolean
 }) {
-  const flags = showFlags ? rowFlags(row, ctx.me) : []
+  const flags = showFlags ? rowFlags(row, ctx.me, undefined, ctx.unpublished) : []
   const opens = readerUrl(row)
   const link = opens
     ? {
@@ -835,7 +842,7 @@ function CoverCard({
       ? [{ key: 'access', node: <span>{ACCESS_SHORT.only_owner}</span> }]
       : []),
   ]
-  const flags = seen(ctx, 'marks') ? rowFlags(row, ctx.me) : []
+  const flags = seen(ctx, 'marks') ? rowFlags(row, ctx.me, undefined, ctx.unpublished) : []
   const tags = [
     ...(seen(ctx, 'topics') ? rowTags(row, ctx.activeTopics, 'public') : []),
     ...(seen(ctx, 'tags') ? rowTags(row, ctx.activeTags) : []),
@@ -880,7 +887,7 @@ export function ArtifactCard({
   const { label } = dateText(row.updated_at, undefined, ctx.look)
   const created = dateText(row.created_at, undefined, ctx.look).label
   const agent = row.created_by_agent_name
-  const flags = seen(ctx, 'marks') ? rowFlags(row, ctx.me) : []
+  const flags = seen(ctx, 'marks') ? rowFlags(row, ctx.me, undefined, ctx.unpublished) : []
   const tags = [
     ...(seen(ctx, 'topics') ? rowTags(row, ctx.activeTopics, 'public') : []),
     ...(seen(ctx, 'tags') ? rowTags(row, ctx.activeTags) : []),

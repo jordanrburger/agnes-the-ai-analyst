@@ -99,7 +99,13 @@ table for the visibility half, and forks in two for the row half:
   `agnes_audit`, `agnes_turns`) = unchanged and independent of the grant: a
   non-admin sees only their own rows, an admin on a full-surface credential
   sees the unscoped table. There is no "grantee sees everyone" tier —
-  granting the package never widens row scope.
+  granting the package never widens row scope. The one instance-wide widening
+  is the `usage_visible_to_everyone` rollout switch: with it on, every
+  signed-in person reads everyone's rows of `agnes_sessions`,
+  `agnes_telemetry`, `agnes_turns` and `agnes_llm_calls` (never
+  `agnes_audit`, the issue tables or another person's personal-memory LLM
+  calls); principals, service accounts and system identities are not covered
+  ([`feature-flags.md`](feature-flags.md)).
 - **Which rows, admin-only tables** (`agnes_extraction_runs`,
   `agnes_facts_ingest_runs`) = a DIFFERENT model, deliberately: neither
   table has a per-row owner column. A crawl run is keyed on a data-source
@@ -160,7 +166,7 @@ rows.
 
 ### Maintainer ops tables: the `agnes-ops` package
 
-The aggregate tables `agnes_ops_*` (Postgres views over the last 90 UTC days, 30 for analysed conversations: daily totals, counts, sums, rates and percentiles, plus lists of the most recent calls, sessions and failures carrying opaque ids, with no account id, e-mail, prompt, message, title, body or query-text column; on an instance with one active person a day's numbers are that person's numbers, and text labels pass a short identifier-like filter, some of them reported by clients), carry instance-wide operating numbers for a seeded `Maintainer` group. They are a third row model, `filter_kind='aggregate'` in `connectors/internal/access.py`: no owner to filter on, so every caller the `agnes-ops` package grant admits reads the same rows. They are never members of `agnes-usage`, and chat and agent principals are refused them outright (the carve-out above does not cover an aggregate table). The `Maintainer` group is a system group created without members; membership is an admin action. All of it sits behind the `maintainer_ops` switch (`features.maintainer_ops`, off by default, Postgres only; turning it off blocks queries at once, admins included, and the tables are unregistered after the next restart; turning it on needs a restart).
+The aggregate tables `agnes_ops_*` (Postgres views over the last 90 UTC days, 30 for analysed conversations: daily totals, counts, sums, rates and percentiles, plus lists of the most recent calls, sessions and failures carrying opaque ids, with no account id, e-mail, prompt, message, title, body or query-text column; on an instance with one active person a day's numbers are that person's numbers, and text labels pass a short identifier-like filter, some of them reported by clients), carry instance-wide operating numbers for a seeded `Maintainer` group. They are a third row model, `filter_kind='aggregate'` in `connectors/internal/access.py`: no owner to filter on, so every caller the `agnes-ops` package grant admits reads the same rows. They are never members of `agnes-usage`, and chat and agent principals are refused them outright (the carve-out above does not cover an aggregate table). The `Maintainer` group is a system group created without members; membership is an admin action. All of it sits behind the `maintainer_ops` switch (`features.maintainer_ops`, off by default, Postgres only; turning it off blocks queries at once, admins included, and the tables are unregistered after the next restart; turning it on needs a restart). The ops export reads the same views server-side under its own `ops_export` switch, so turning `maintainer_ops` off does not stop it.
 
 ### A third layer: row and column access policies
 

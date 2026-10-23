@@ -26,11 +26,6 @@ const safeLabel = (label: string) =>
 export const mentionToken = (item: MentionItem) =>
   `@${safeLabel(item.label) || item.id} [${item.kind}:${item.id}]`
 
-export const insertMention = (text: string, caret: number, item: MentionItem) => {
-  const token = `${mentionToken(item)} `
-  return { value: text.slice(0, caret) + token + text.slice(caret), caret: caret + token.length }
-}
-
 export const tableMentions = (
   tables: readonly components['schemas']['CatalogTableItem'][],
 ): MentionItem[] => {
@@ -82,8 +77,3 @@ export const mentionCommands = (items: readonly MentionItem[], query = ''): Prom
 
 export const mentionGroupHeading = (group: string) =>
   group === 'table' || group === 'artifact' || group === 'person' ? `${KIND_WORD[group]}s` : group
-
-export const mentionFromCommand = (
-  command: PromptCommand,
-  items: readonly MentionItem[],
-): MentionItem | undefined => items.find((item) => mentionToken(item) === command.value)

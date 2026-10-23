@@ -1,6 +1,7 @@
 import { Badge, ModeChip, PromptInput } from '@keboola/design'
 import { useState, type ReactNode, type RefObject } from 'react'
 import type { ApiClient } from '../../api/client'
+import { composerShellClass } from '../../patterns/Composer'
 import { AiBeam } from '../../patterns/motion'
 import type { SessionRow } from './api'
 import { overCapLabel } from './artifactPick'
@@ -48,6 +49,8 @@ export interface ComposerProps {
   dragActive: boolean
   idlePlaceholder?: string | null
   call?: ReactNode
+  dialog: UploadAction | null
+  onDialogChange: (action: UploadAction | null) => void
 }
 
 const placeholderFor = (
@@ -92,10 +95,11 @@ export const Composer = ({
   dragActive,
   idlePlaceholder,
   call,
+  dialog,
+  onDialogChange,
 }: ComposerProps) => {
-  const [dialog, setDialog] = useState<UploadAction | null>(null)
   const [focused, setFocused] = useState(false)
-  const mentions = useMentions(api, canMentionPeople, value, onValueChange, textareaRef)
+  const mentions = useMentions(api, canMentionPeople, value, textareaRef)
   const overCap = overCapLabel(attachments.artifacts.length) !== ''
   const hasContext = context.selection !== null || context.run !== null
   const hint = memory.inPlay ? memoryHint(memory.off, memoryNotes) : ''
@@ -106,10 +110,8 @@ export const Composer = ({
       onFocus={() => {
         slash.want()
         mentions.want()
-        setFocused(true)
         onFocus()
       }}
-      onBlur={() => setFocused(false)}
       onKeyDownCapture={(event) => {
         if (event.key === 'Escape') onEscape()
       }}
@@ -124,6 +126,8 @@ export const Composer = ({
             onValueChange('')
           }}
           onAbort={onStop}
+          shellClassName={composerShellClass}
+          onFocusChange={setFocused}
           textareaRef={textareaRef}
           status={streaming ? 'streaming' : 'ready'}
           busy={busy}
@@ -135,7 +139,7 @@ export const Composer = ({
           commandsEmptyText={slash.emptyText}
           slashTrigger="typed"
           mentions={mentions.commands}
-          onMentionSelect={mentions.onSelect}
+          mentionInsert={(item) => `${item.value} `}
           mentionsGroupHeading={mentionGroupHeading}
           mentionsEmptyText={mentions.loading ? 'Loading…' : 'Nothing you can see matches'}
           disableSubmit={overCap}
@@ -149,7 +153,7 @@ export const Composer = ({
                 mediaHint={mediaUpload?.hint}
                 onChoose={(action) => {
                   if (action !== 'artifact' && attachments.refuseIfCoDrive()) return
-                  setDialog(action)
+                  onDialogChange(action)
                 }}
               />
               {call}
@@ -193,7 +197,7 @@ export const Composer = ({
         sessions={sessions}
         attachments={attachments}
         mediaUpload={mediaUpload}
-        onClose={() => setDialog(null)}
+        onClose={() => onDialogChange(null)}
       />
     </div>
   )

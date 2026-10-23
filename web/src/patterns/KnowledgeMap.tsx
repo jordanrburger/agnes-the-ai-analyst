@@ -493,7 +493,7 @@ function MapCanvas({
               width={width}
               height={shownHeight}
               background={ink.space}
-              glow={env.dark}
+              glow={env.dark && !env.look}
               colour={colour}
               dim={(c) => mixHex(c, ink.space, 0.8)}
               ink={{ line: ink.spaceInk }}

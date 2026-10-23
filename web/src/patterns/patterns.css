@@ -482,8 +482,8 @@
 .index-card--activatable:hover {
   border-color: transparent;
   box-shadow:
-    0 0 0 1px color-mix(in srgb, var(--ds-text-primary) 6%, transparent),
-    0 2px 6px -2px color-mix(in srgb, var(--ds-text-primary) 8%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--ds-shadow-color) 6%, transparent),
+    0 2px 6px -2px color-mix(in srgb, var(--ds-shadow-color) 8%, transparent),
     0 14px 32px -14px color-mix(in srgb, var(--ds-primary) 24%, transparent);
 }
 
@@ -8316,8 +8316,8 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
   border-radius: var(--ds-radius-card);
   background: var(--ds-surface);
   box-shadow:
-    0 10px 30px color-mix(in srgb, var(--ds-text-primary) 10%, transparent),
-    0 1px 2px color-mix(in srgb, var(--ds-text-primary) 6%, transparent);
+    0 10px 30px color-mix(in srgb, var(--ds-shadow-color) 10%, transparent),
+    0 1px 2px color-mix(in srgb, var(--ds-shadow-color) 6%, transparent);
 }
 
 .make-win__bar {
@@ -8434,7 +8434,7 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
   overflow: hidden;
   border-radius: var(--ds-radius-card);
   background: var(--ds-surface);
-  box-shadow: 0 10px 30px color-mix(in srgb, var(--ds-text-primary) 10%, transparent);
+  box-shadow: 0 10px 30px color-mix(in srgb, var(--ds-shadow-color) 10%, transparent);
 }
 
 .make-slide__page {
@@ -8794,7 +8794,7 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
   padding: 12px 12px 10px 16px;
   border-radius: var(--ds-radius-xl);
   background: var(--ds-surface);
-  box-shadow: 0 10px 30px color-mix(in srgb, var(--ds-text-primary) 10%, transparent);
+  box-shadow: 0 10px 30px color-mix(in srgb, var(--ds-shadow-color) 10%, transparent);
 }
 
 .make-ask__prompt {
@@ -9952,8 +9952,8 @@ button[data-state='open'] > .pattern-access-face .pattern-access-caret {
   bottom: calc(100% + 8px);
   padding: 4px 8px;
   border-radius: var(--ds-radius-sm);
-  background: var(--ds-text-primary);
-  color: var(--ds-surface);
+  background: var(--ds-tip-bg, var(--ds-text-primary));
+  color: var(--ds-tip-ink, var(--ds-surface));
   font-size: 12px;
   font-weight: 500;
   white-space: nowrap;

@@ -133,7 +133,10 @@ class ArtifactWorkingCopiesPgRepository:
         with self._engine.connect() as conn:
             return int(
                 conn.execute(
-                    sa.text("SELECT count(*) FROM artifact_working_copies WHERE owner_user_id = :owner"),
+                    sa.text(
+                        "SELECT count(*) FROM artifact_working_copies WHERE owner_user_id = :owner "
+                        "AND (published_revision IS NULL OR revision > published_revision)"
+                    ),
                     {"owner": owner_user_id},
                 ).scalar()
                 or 0
@@ -299,10 +302,14 @@ class ArtifactWorkingCopiesPgRepository:
             )
         return dict(row) if row else None
 
-    def delete(self, working_copy_id: str, owner_user_id: str) -> bool:
+    def delete(self, working_copy_id: str, owner_user_id: str, expected_revision: int | None = None) -> bool:
+        guard = "" if expected_revision is None else " AND revision = :rev AND published_revision IS NULL"
+        params: dict[str, Any] = {"id": working_copy_id, "owner": owner_user_id}
+        if expected_revision is not None:
+            params["rev"] = int(expected_revision)
         with self._engine.begin() as conn:
             result = conn.execute(
-                sa.text("DELETE FROM artifact_working_copies WHERE id = :id AND owner_user_id = :owner"),
-                {"id": working_copy_id, "owner": owner_user_id},
+                sa.text(f"DELETE FROM artifact_working_copies WHERE id = :id AND owner_user_id = :owner{guard}"),
+                params,
             )
         return bool(result.rowcount)

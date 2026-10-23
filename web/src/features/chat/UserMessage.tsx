@@ -1,5 +1,6 @@
 import { Avatar, ButtonInline, ClipboardButton, MessageBubble } from '@keboola/design'
 import type { ChatApi } from './api'
+import { dayChip } from './dayContext'
 import type { ChatMessage } from './model'
 import { OriginalText } from './OriginalText'
 import { messageText } from './segments'
@@ -32,13 +33,18 @@ export const UserMessage = ({
   const failed = message.status === 'failed' && clientMsgId !== undefined
   const fromSomeoneElse = message.senderEmail !== undefined && message.senderEmail !== viewer.email
   const text = messageText(message.parts)
-  const blocks = userBlocks(text)
+  const parsed = userBlocks(text)
+  const blocks = {
+    ...parsed,
+    about: parsed.about ?? (message.about ? dayChip(message.about) : null),
+  }
   const echoArtifacts = message.attachedArtifacts ?? []
   const chips =
     blocks.artifacts.length +
       echoArtifacts.length +
       blocks.files.length +
       (blocks.run ? 1 : 0) +
+      (blocks.about ? 1 : 0) +
       (blocks.askContext ? 1 : 0) >
     0
   return (

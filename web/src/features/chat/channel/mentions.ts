@@ -102,22 +102,3 @@ export const memberOptions = (
     })
     .filter((option) => RESOLVABLE_HANDLE.test(option.handle))
 }
-
-const commonPrefix = (a: string, b: string): number => {
-  let i = 0
-  while (i < a.length && i < b.length && a[i] === b[i]) i += 1
-  return i
-}
-
-export const insertMention = (
-  before: string,
-  after: string,
-  handle: string,
-): { value: string; caret: number } => {
-  const start = commonPrefix(before, after)
-  const insert = `@${handle} `
-  return {
-    value: after.slice(0, start) + insert + after.slice(start),
-    caret: start + insert.length,
-  }
-}

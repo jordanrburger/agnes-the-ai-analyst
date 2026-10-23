@@ -49,12 +49,14 @@ or your own servers. It sends no usage data of its own accord: it contacts
 your sign-in provider, AI model provider and the data sources and MCP
 servers you connect, plus the services of features you turn on: Slack,
 Telegram, an email relay, marketplace git repositories, voice calls and the
-wallet's payment network. Three optional features let usage numbers leave or
+wallet's payment network. Four optional features let usage numbers leave or
 be read, each off until it is turned on for the instance: OTLP trace export
 to a collector the operator names (token counts and sizes, and text only
 under a recorded policy), usage reporting (content-free event metadata sent
-to a receiver an admin enters), and maintainer access (the operator reads
-operating numbers with a service account of their own). The
+to a receiver an admin enters), maintainer access (the operator reads
+operating numbers with a service account of their own), and the ops export
+(the same operating numbers, written once a day to a Storage bucket the
+operator names, which an admin can switch off for good). The
 operator guide lists every destination.
 
 **Maintainer access** · Admin turns on — The operator is whoever runs the
@@ -74,8 +76,9 @@ as a tool, origin or model name pass through a filter that accepts any short
 identifier-like text, and some are reported by clients. On an instance with
 one active person, a day's totals are that person's numbers. The operator
 reads them with a service account that an admin adds to the group (an admin
-can add a person too), through the same query API as any other table. The
-instance sends nothing out, and a service account can never be an admin.
+can add a person too), through the same query API as any other table. Maintainer
+access sends nothing out (the ops export is the separate feature that does),
+and a service account can never be an admin.
 Turning the switch off applies at once: nothing can query the tables then,
 admins included. An admin can also revoke the account's tokens, remove its
 grant or remove tables from the package. Turn it on only if your organization

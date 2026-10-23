@@ -86,7 +86,9 @@ cannot read never appear.
 
 - **Markdown first.** `markdown=` renders with Agnes's own template: GFM
   tables, task lists, fenced `mermaid` diagrams, highlighted code, light
-  and dark mode, no CSS to write.
+  and dark mode, no CSS to write. Size an image with `{width=NN%}` right
+  after it (`![alt](url){width=50%}`, whole percent 10-100 of the page
+  width); no other attribute is honoured.
 - **Slides from Markdown.** Where the instance has the web editor switched on
   (`features.artifact_web_editor`), a Markdown document whose front matter
   says `agnes:` / `  mode: slides` renders each part between top-level `---`

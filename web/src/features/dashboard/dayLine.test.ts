@@ -79,6 +79,18 @@ describe('today in one line', () => {
     expect(facts.map((f) => f.text)).toEqual(['pipeline up 30%', '2 overdue tasks'])
   })
 
+  it('names the next meeting, not the all-day event around it', () => {
+    const offsite = {
+      ...meeting('a', '2026-10-22T00:00:00', '2026-10-23T00:00:00', 'Planning week'),
+      allDay: true,
+    } as DayItem
+    const facts = dayLine({
+      meetings: [offsite, meeting('m', '2026-10-22T09:30:00', '2026-10-22T10:00:00', 'Sync')],
+      now: NOW,
+    })
+    expect(facts.map((f) => f.text)).toEqual(['Sync in 20 min'])
+  })
+
   it('says a meeting is on now and stays empty when there is nothing to say', () => {
     const on = dayLine({
       meetings: [meeting('m', '2026-10-22T09:00:00', '2026-10-22T09:30:00', 'Stand-up')],

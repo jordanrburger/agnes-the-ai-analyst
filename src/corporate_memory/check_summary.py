@@ -21,6 +21,7 @@ PROBLEM_WORDS = {
     "timeout": "the assistant timed out",
     "turn_failed": "the chat engine failed",
     "budget_exhausted": "the daily check budget ran out",
+    "chat_limit": "a sending limit refused the turn",
     "concurrency_cap": "too many checks were running at once",
     "rules_not_materialised": "the memory could not be loaded",
     "overlay_not_applied": "the proposed change could not be applied",

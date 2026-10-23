@@ -28,7 +28,11 @@ import {
   ViewBar,
 } from '../../patterns'
 import { appliedCount, applyFacets, type FacetSelection } from '../../patterns/facets'
-import { WorkingCopiesSection } from '../artifact-editor/WorkingCopiesSection'
+import {
+  unpublishedArtifactIds,
+  useMyWorkingCopies,
+  WorkingCopiesSection,
+} from '../artifact-editor/WorkingCopiesSection'
 import { listWords, plural } from './format'
 import { useElementHeight } from '../../patterns/useElementHeight'
 import { T } from './styles'
@@ -984,10 +988,17 @@ export function ArtifactsFiltersPage({
       bulk.mutate({ action, targets: checkedRows, tag })
   }
 
+  const myCopies = useMyWorkingCopies(
+    client,
+    !isLibrary && instanceSettings?.web_editor === true,
+    true,
+  )
+  const unpublished = useMemo(() => unpublishedArtifactIds(myCopies.data?.pages), [myCopies.data])
   const ctx: RowContext = {
     me,
     activeTags: selectedTags,
     activeTopics: splitValues(search.topic),
+    unpublished,
     show: (property) => shows(display, property, lookNext ? layout : 'list'),
     checked,
     onCheck: (row, on) =>

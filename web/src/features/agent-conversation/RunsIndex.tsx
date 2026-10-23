@@ -120,7 +120,6 @@ export function RunsIndex({
         <div className="run-index__controls">
           <SearchInput
             type="search"
-            sizing="small"
             className="run-index__search"
             placeholder="Search runs"
             aria-label="Search runs"

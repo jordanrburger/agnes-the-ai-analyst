@@ -9,6 +9,7 @@ from typing import Any
 
 from src.artifacts import ids
 from src.artifacts.builder import slides_mode
+from src.artifacts.editor_editability import REASON_SIZE, editor_editability
 from src.artifacts.errors import (
     ArtifactError,
     BaseNotHead,
@@ -185,11 +186,18 @@ class WorkingCopies:
     def get(self, user: Any, user_id: str, working_copy_id: str) -> dict:
         return self.readable(user, user_id, working_copy_id, body=True)
 
-    def delete(self, user_id: str, working_copy_id: str) -> dict:
+    def delete(self, user_id: str, working_copy_id: str, expected_revision: int | None = None) -> dict:
         self.require_enabled()
         row = self.owned(user_id, working_copy_id)
-        if not self.repo.delete(working_copy_id, user_id):
-            raise WorkingCopyNotFound("no such working copy")
+        if not self.repo.delete(working_copy_id, user_id, expected_revision):
+            latest = self.repo.get(working_copy_id)
+            if latest is None:
+                raise WorkingCopyNotFound("no such working copy")
+            raise StaleRevision(
+                f"the working copy is at revision {latest['revision']}, not {expected_revision}, or was published",
+                hint="it was kept",
+                extra={"current_revision": latest["revision"]},
+            )
         return row
 
     def _editable_artifact(self, user: Any, artifact_id: str) -> tuple[dict, str]:
@@ -223,6 +231,29 @@ class WorkingCopies:
             return newest, pinned
         head = next((v for v in versions if int(v["number"]) == int(artifact["head_version"])), newest)
         return head, False
+
+    def edit_route(self, user_id: str, artifact: dict) -> tuple[str, str | None]:
+        existing = self.repo.get_for_artifact(artifact["id"], user_id)
+        if existing is not None:
+            return self._route_for(str(existing.get("markdown") or ""))
+        try:
+            version, _ = self._seed_version(artifact)
+        except NotFound:
+            return "none", None
+        if version.get("source_type") != "markdown":
+            return "agnes", None
+        stored = self.artifacts.read_source(artifact["id"], int(version["number"]))
+        if stored is None:
+            return "agnes", None
+        return self._route_for(stored[1])
+
+    def _route_for(self, markdown: str) -> tuple[str, str | None]:
+        try:
+            self._check_size(markdown)
+        except TooLarge:
+            return "agnes", REASON_SIZE
+        editable, reason = editor_editability(markdown)
+        return ("editor" if editable else "agnes"), reason
 
     def _adopt_lost_receipt(self, user_id: str, artifact_id: str) -> dict | None:
         unlinked = {row["id"] for row in self.repo.list_unlinked(user_id)}
