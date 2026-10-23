@@ -415,42 +415,42 @@ No @mentions or mode chips exist on the Jinja page.
 
 ### New chat and history list
 
-- [ ] Rail "New chat" and the N shortcut start a fresh conversation — `#new-chat`, `startNewChatFromGesture`, `newChat`
-- [ ] Leaving an empty conversation releases it — `_releaseEmptyCurrentSession`
-- [ ] `?agent=` opens a conversation with that agent — `_takeAgentSlugFromUrl`, `openAgentConversation`
-- [ ] History list grouped Pinned, Today, Yesterday, Earlier this week, Earlier this month, Older — `loadSidebar`, `_groupSessionsByDate`
-- [ ] Row: agent mark, title, "Slack" / "Automated" badges, status shapes (spinner / triangle / octagon / dot) and the `Paused` word (#5341, replacing the "paused" badge), active highlight — `_makeSidebarItem`, `chat_session_status.js`, `components/agent_mark.js`, `markActiveSidebar`
-- [ ] Background runs kept out of the list — `_showsInRail`, `_isBackgroundRun`
-- [ ] Row "⋮" menu: Pin / Unpin, Rename, Archive, Delete, Restore — `components/chat_row_menu.js`
-- [ ] Rename dialog "Rename conversation"; archive confirm "Archive conversation?"; toast "Conversation archived" — `renameSessionPrompt`, `archiveSession`
-- [ ] Errors "Could not pin/unpin: …", "Could not rename: …", "Could not archive: …" — `setSessionPinned`, `renameSessionPrompt`, `archiveSession`
+- [x] Rail "New chat" and the N shortcut start a fresh conversation — `#new-chat`, `startNewChatFromGesture`, `newChat` (React: the rail link and N open a new chat in place, `railBridge.ts`)
+- [x] Leaving an empty conversation releases it — `_releaseEmptyCurrentSession` (React: `useReleaseEmpty`, archived when the reader moves on, never for main or topic threads)
+- [x] `?agent=` opens a conversation with that agent — `_takeAgentSlugFromUrl`, `openAgentConversation` (React: the SPA route applies the same server redirect, `chat_conversation`; embedded panes open the agent in place, slice 1)
+- [x] History list grouped Pinned, Today, Yesterday, Earlier this week, Earlier this month, Older — `loadSidebar`, `_groupSessionsByDate` (decided: the rail's own list, `rail_history.js`, draws it around the React page exactly as on every other page until the React rail (D53); React marks the open row active and reloads the list when conversations change)
+- [x] Row: agent mark, title, "Slack" / "Automated" badges, status shapes (spinner / triangle / octagon / dot) and the `Paused` word (#5341, replacing the "paused" badge), active highlight — `_makeSidebarItem`, `chat_session_status.js`, `components/agent_mark.js`, `markActiveSidebar` (decided: the rail's own list, `rail_history.js`, draws it around the React page exactly as on every other page until the React rail (D53); React marks the open row active and reloads the list when conversations change)
+- [x] Background runs kept out of the list — `_showsInRail`, `_isBackgroundRun` (decided: the rail's own list, `rail_history.js`, draws it around the React page exactly as on every other page until the React rail (D53); React marks the open row active and reloads the list when conversations change)
+- [x] Row "⋮" menu: Pin / Unpin, Rename, Archive, Delete, Restore — `components/chat_row_menu.js` (decided: the rail's own list, `rail_history.js`, draws it around the React page exactly as on every other page until the React rail (D53); React marks the open row active and reloads the list when conversations change)
+- [x] Rename dialog "Rename conversation"; archive confirm "Archive conversation?"; toast "Conversation archived" — `renameSessionPrompt`, `archiveSession` (the rail's dialogs; React toasts "Conversation archived" on the rail's change event and leaves an archived open chat)
+- [x] Errors "Could not pin/unpin: …", "Could not rename: …", "Could not archive: …" — `setSessionPinned`, `renameSessionPrompt`, `archiveSession` (`rail_history.js` now toasts them through `appToast` on every page instead of staying silent off the Jinja /chat)
 
 ### Onboarding
 
 - [x] One-time greeting "Hi, I'm {brand}…", note when no machine is connected — `chat_onboarding.js` `greetOnce` (React: a local reply after the first message while the journey's `onboarded` is false; decided: no machine note — chat.js never passes `synced`, so the Jinja note cannot show)
-- [ ] Coach-mark tour on the first visit (not for an admin mid-setup), taken down by the first send; "Replay the tour" — `maybeAutoLaunchTour`, `dismissTourIfShowing`, `replayTour`
-- [ ] "Set up {brand}" checklist: five steps, progress, collapse, close, "Hide getting started", "Restart getting started", "Complete ✓", "Getting started hidden…", "Getting started restarted" (#5341 wording) — `renderJourneyPanel`, `restartJourney`, `dismissJourney`
-- [ ] Gap resolver: recommends packages for a question, "Adding…", "Done — added N packages…", failure copy, then answers the question — `maybeShowGapResolver`
-- [ ] Long-run notify offer: Telegram code ("Verify", "Verifying…", wrong code), browser notifications, "Not now" — `showNotifyNudge`, `scheduleNudge`
+- [x] Coach-mark tour on the first visit (not for an admin mid-setup), taken down by the first send; "Replay the tour" — `maybeAutoLaunchTour`, `dismissTourIfShowing`, `replayTour` (React: `useWelcomeTour` launches the shared `tour.js` on a newcomer's first visit and the first send takes it down; Replay is the rail checklist's button)
+- [x] "Set up {brand}" checklist: five steps, progress, collapse, close, "Hide getting started", "Restart getting started", "Complete ✓", "Getting started hidden…", "Getting started restarted" (#5341 wording) — `renderJourneyPanel`, `restartJourney`, `dismissJourney` (decided: the rail mounts the same `chat_onboarding.js` checklist on the React page, as on every non-Jinja-chat page)
+- [x] Gap resolver: recommends packages for a question, "Adding…", "Done — added N packages…", failure copy, then answers the question — `maybeShowGapResolver` (React: `GapResolverCard`; decided: the question is sent again after the packages are added, so it shows twice — the Jinja page re-sent its own bubble)
+- [x] Long-run notify offer: Telegram code ("Verify", "Verifying…", wrong code), browser notifications, "Not now" — `showNotifyNudge`, `scheduleNudge` (React: `useNotifyNudge` + `NotifyOfferCard`)
 
 ### Team topics
 
 - [x] Topic conversation: banner "This topic is done" with Reopen; placeholder "This topic is done" — `#chat-topic-banner`, `_paintTopicBanner`, `_syncTopicChrome`
 - [x] Rename topic dialog, Mark done, Open as a separate chat — `renameOpenTopic`, `closeOpenTopic`, `_ensureThreadMoreMenu` (slice 1, in the ⋯ menu)
 - [x] Topic errors — `_topicErrorMessage` (React: `topicError.ts`; decided: the open-topic limit is stated without the number, as Jinja does when the server sends none)
-- [ ] Opening a topic marks it read — `_markTopicRead`
+- [x] Opening a topic marks it read — `_markTopicRead` (React: marks the topic read on open and refreshes the rail)
 
 ### Channels (`can_chat_channels`)
 
-- [ ] Channel view: agent eyebrow, title, Settings — `#channel-view`, `chat_channels.js`
-- [ ] Members popover: filter people, list ("Only you so far", "You (…)"), "Add people" — `#cc-members`, `#cc-members-pop`
-- [ ] Status banner (archived, paused, restricted, removed) — `#cc-status`
-- [ ] Team topics list, "New team topic" + Start, "Done team topics" toggle, "No done team topics." — `#cc-new-thread`, `#cc-thread-list`, `#cc-closed-toggle`
-- [ ] Topic head: title, Rename (Save / Cancel), "Mark done" / "Reopen" — `#cc-thread-head`, `#cc-rename`
-- [ ] Messages with "Load earlier messages (N unread above)", "New since …" divider, Agent / Person labels — `#cc-messages`, `#cc-earlier`
-- [ ] Working line with Stop — `#cc-working`, `#cc-stop`
-- [ ] Composer with slash menu, Send, help line — `#cc-composer`, `#cc-menu`, `#cc-ask-help`
-- [ ] Channel error copy (not a member, archived, agent unavailable, too many open topics, message too long, "Write a message first." …) — `chat_channels.js`
+- [x] Channel view: agent eyebrow, title, Settings — `#channel-view`, `chat_channels.js` (React: `channel/ChannelView`, `/chat?channel=` and `?channel_thread=`; the agent name links to the agent panel page)
+- [x] Members popover: filter people, list ("Only you so far", "You (…)"), "Add people" — `#cc-members`, `#cc-members-pop`
+- [x] Status banner (archived, paused, restricted, removed) — `#cc-status`
+- [x] Team topics list, "New team topic" + Start, "Done team topics" toggle, "No done team topics." — `#cc-new-thread`, `#cc-thread-list`, `#cc-closed-toggle`
+- [x] Topic head: title, Rename (Save / Cancel), "Mark done" / "Reopen" — `#cc-thread-head`, `#cc-rename` (Mark done confirms through `ConfirmAction`)
+- [x] Messages with "Load earlier messages (N unread above)", "New since …" divider, Agent / Person labels — `#cc-messages`, `#cc-earlier`
+- [x] Working line with Stop — `#cc-working`, `#cc-stop`
+- [x] Composer with slash menu, Send, help line — `#cc-composer`, `#cc-menu`, `#cc-ask-help` (decided: the channel menu is the `@` mention menu, so it is `PromptInput` `mentions`)
+- [x] Channel error copy (not a member, archived, agent unavailable, too many open topics, message too long, "Write a message first." …) — `chat_channels.js`
 
 ## Not ported (decided)
 

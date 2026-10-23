@@ -149,5 +149,20 @@ export const useLanding = ({
     return true
   }, [client, journey.data, queryClient])
 
-  return { view, retry: () => void landing.refetch(), greetIfNew }
+  const journeyState = journey.data
+  return {
+    view,
+    retry: () => void landing.refetch(),
+    greetIfNew,
+    newcomer:
+      journeyState !== undefined && !journeyState.first_asked && !journeyState.stack_setup_done,
+    setupPending: data?.admin_setup ? !data.admin_setup.complete : false,
+    loaded: data !== undefined,
+    needsStack: journeyState !== undefined && !journeyState.stack_setup_done,
+    stackDone: () => {
+      if (journeyState) {
+        queryClient.setQueryData(['chat', 'journey'], { ...journeyState, stack_setup_done: true })
+      }
+    },
+  }
 }

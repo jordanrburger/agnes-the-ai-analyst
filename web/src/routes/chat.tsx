@@ -1,8 +1,10 @@
 import { createFileRoute } from '@tanstack/react-router'
+import { useCallback } from 'react'
+import { ChannelScreen } from '../features/chat/ChannelScreen'
 import { ChatPage } from '../features/chat/ChatPage'
 import type { DiscussSearch } from '../features/chat/discussLink'
 
-type ChatSearch = DiscussSearch & { preview?: string }
+type ChatSearch = DiscussSearch & { preview?: string; channel?: string; channel_thread?: string }
 
 const KEYS: readonly (keyof ChatSearch)[] = [
   'session',
@@ -15,6 +17,8 @@ const KEYS: readonly (keyof ChatSearch)[] = [
   'action',
   'q',
   'preview',
+  'channel',
+  'channel_thread',
 ]
 
 const text = (value: unknown) => (typeof value === 'string' && value ? value : undefined)
@@ -35,9 +39,32 @@ export const Route = createFileRoute('/chat')({
 function ChatRoute() {
   const { api, bootstrap, embedded } = Route.useRouteContext()
   const search = Route.useSearch()
-  const { session, agent, preview } = search
+  const { session, agent, preview, channel, channel_thread: thread } = search
   const navigate = Route.useNavigate()
   const { user, instance } = bootstrap
+  const onThreadChange = useCallback(
+    (id: string | null) => {
+      if ((id ?? undefined) === thread) return
+      void navigate({
+        search: { ...(channel ? { channel } : {}), ...(id ? { channel_thread: id } : {}) },
+        replace: true,
+      })
+    },
+    [channel, thread, navigate],
+  )
+  if (channel || thread) {
+    return (
+      <ChannelScreen
+        api={api}
+        channelId={channel ?? ''}
+        threadId={thread ?? null}
+        viewerEmail={user.email ?? undefined}
+        brand={instance.brand_short ?? instance.brand}
+        onThreadChange={onThreadChange}
+        onLeave={() => void navigate({ search: {} })}
+      />
+    )
+  }
   return (
     <ChatPage
       api={api}
@@ -56,6 +83,7 @@ function ChatRoute() {
       mediaUpload={bootstrap.chat_media_upload}
       voice={bootstrap.voice}
       onCreated={(id) => void navigate({ search: { session: id }, replace: true })}
+      onOpen={(id) => void navigate({ search: { session: id } })}
       onClearLink={() => void navigate({ search: {}, replace: true })}
       onNewChat={() => void navigate({ search: {} })}
     />
