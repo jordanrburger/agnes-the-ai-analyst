@@ -98,7 +98,7 @@
 }
 
 :root[data-look="next"][data-palette="next"][data-theme="dark"] {
-    --ln-ink: #f2f3fb;
+    --ln-ink: #edeef4;
     --ln-ink-hover: #ffffff;
     --ln-blue: #8b87ff;
     --ln-blue-deep: #b3b0ff;
@@ -106,27 +106,33 @@
     --ln-blue-line: rgba(120, 116, 255, 0.38);
     --ln-violet: #ee86de;
     --ln-cyan: #5fd6f5;
+    --ln-card: #191a24;
+    --ln-float-hi: #2a2d3b;
     --ds-ai-blue: #7d7cff;
     --ds-ai-violet: #ee86de;
     --ds-ai-gradient: linear-gradient(95deg, #5fd6f5 0%, #7d7cff 52%, #ee86de 100%);
     --ds-glow: 0 18px 56px -12px rgba(125, 124, 255, 0.4);
 
     --ds-primary-ink: #0d0f14;
-    --ds-bg: #12131d;
-    --ds-surface: #12131d;
-    --ds-surface-dim: #181a26;
-    --ds-surface-sunken: #1c1e2c;
-    --ds-surface-raised: #1a1c29;
-    --ds-surface-float: #232637;
-    --ds-border: rgba(255, 255, 255, 0.1);
-    --ds-border-float: rgba(255, 255, 255, 0.16);
-    --ds-border-light: rgba(255, 255, 255, 0.05);
-    --ds-divider: rgba(255, 255, 255, 0.05);
-    --ds-text-primary: #f3f5fa;
-    --ds-text-secondary: #b8bbcc;
-    --ds-text-muted: #9599ad;
-    --ds-text-disabled: #5d6270;
+    --ds-bg: #11121b;
+    --ds-surface: #11121b;
+    --ds-surface-dim: #191a24;
+    --ds-surface-sunken: rgba(255, 255, 255, 0.05);
+    --ds-surface-raised: #1f212c;
+    --ds-surface-float: #232532;
+    --ds-border: rgba(255, 255, 255, 0.09);
+    --ds-border-float: rgba(255, 255, 255, 0.12);
+    --ds-border-light: rgba(255, 255, 255, 0.06);
+    --ds-divider: rgba(255, 255, 255, 0.06);
+    --ds-text-primary: #edeef4;
+    --ds-text-secondary: #babdcb;
+    --ds-text-muted: #9a9dae;
+    --ds-text-disabled: #60626f;
     --ds-text-inverse: #0d0f14;
+    --ds-shadow-color: #000000;
+    --ds-scrim: rgba(4, 5, 10, 0.62);
+    --ds-tip-bg: var(--ln-float-hi);
+    --ds-tip-ink: var(--ds-text-primary);
 
     --ds-warn-bg: rgba(245, 181, 74, 0.12);
     --ds-warn-ink: #f5c26b;
@@ -144,13 +150,13 @@
     --ds-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
     --ds-shadow-md: 0 8px 24px -6px rgba(0, 0, 0, 0.55);
     --ds-shadow-lg: 0 20px 48px -10px rgba(0, 0, 0, 0.7);
-    --ds-shadow-float: 0 0 0 1px rgba(0, 0, 0, 0.55), 0 24px 56px -12px rgba(0, 0, 0, 0.8), 0 0 40px -8px rgba(125, 124, 255, 0.16);
+    --ds-shadow-float: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 0 0 1px rgba(0, 0, 0, 0.5), 0 24px 56px -12px rgba(0, 0, 0, 0.8);
 
-    --shell-canvas: #07080e;
+    --shell-canvas: #07080d;
     --shell-ring: transparent;
     --shell-lift: none;
-    --shell-chip: rgba(255, 255, 255, 0.09);
-    --shell-chip-lift: 0 0 0 1px rgba(255, 255, 255, 0.07);
+    --shell-chip: rgba(255, 255, 255, 0.08);
+    --shell-chip-lift: 0 0 0 1px rgba(255, 255, 255, 0.06);
 }
 
 
@@ -202,22 +208,22 @@
 :root[data-look="next"][data-palette="next"][data-theme="dark"] [data-agnes-spa-portal][data-agnes-spa-portal],
 :root[data-look="next"][data-palette="next"][data-theme="dark"] [data-agnes-spa-portal][data-agnes-spa-portal] .tailwindcss-preflight,
 :root[data-look="next"][data-palette="next"][data-theme="dark"] .tailwindcss-preflight.tailwindcss-preflight {
-    --primary: 243 245 250;
+    --primary: 237 238 244;
     --primary-foreground: 13 15 20;
-    --background: 18 19 29;
-    --foreground: 243 245 250;
-    --card: 23 26 35;
-    --card-foreground: 243 245 250;
-    --popover: 35 38 55;
-    --popover-foreground: 243 245 250;
-    --muted: 29 33 44;
-    --muted-foreground: 152 157 177;
-    --secondary: 46 50 66;
-    --secondary-foreground: 243 245 250;
-    --accent: 46 50 68;
-    --accent-foreground: 243 245 250;
-    --border: 48 52 66;
-    --input: 60 65 82;
+    --background: 17 18 27;
+    --foreground: 237 238 244;
+    --card: 25 26 36;
+    --card-foreground: 237 238 244;
+    --popover: 35 37 50;
+    --popover-foreground: 237 238 244;
+    --muted: 31 33 44;
+    --muted-foreground: 154 157 174;
+    --secondary: 42 45 59;
+    --secondary-foreground: 237 238 244;
+    --accent: 42 45 59;
+    --accent-foreground: 237 238 244;
+    --border: 44 46 60;
+    --input: 62 65 82;
     --ring: 139 135 255;
     --destructive: 255 138 146;
     --destructive-foreground: 13 15 20;
@@ -231,9 +237,9 @@
 :root[data-look="next"][data-palette="next"][data-theme="dark"] [data-sonner-toaster] .tailwindcss-preflight.tailwindcss-preflight,
 :root[data-look="next"][data-palette="next"][data-theme="dark"] [role="dialog"].tailwindcss-preflight.tailwindcss-preflight,
 :root[data-look="next"][data-palette="next"][data-theme="dark"] [role="alertdialog"].tailwindcss-preflight.tailwindcss-preflight {
-    --background: 35 38 55;
-    --card: 35 38 55;
-    --border: 62 66 86;
+    --background: 35 37 50;
+    --card: 35 37 50;
+    --border: 60 63 80;
 }
 
 :root[data-look="next"][data-palette="next"][data-theme="dark"] [data-sonner-toast] [data-variant],
@@ -388,8 +394,31 @@
     --ds-surface-sunken: #f3f4f6;
 }
 
-:root[data-look="next"][data-palette="next"][data-theme="dark"] {
-    --ds-surface-sunken: #141822;
+:root[data-look="next"][data-palette="next"][data-theme="dark"] :is(.index-card, .landing-card, .landing-artifact, .ask-prompt, .state-panel, .fact-strip, .knowledge-map, .data-table, .ds-card, .composer) {
+    --ds-surface: var(--ln-card);
+    --ds-surface-dim: var(--ds-surface-raised);
+    --ds-state-hover-solid: color-mix(in srgb, var(--ds-text-primary) 7%, var(--ln-card));
+}
+
+:root[data-look="next"][data-palette="next"][data-theme="dark"] :is(.catalog-grid > .index-card, .detail--panels .detail-main > .detail-section, .detail--panels .detail-main > .detail-section .data-table) {
+    --ds-surface: var(--ds-bg);
+    --ds-surface-dim: var(--ln-card);
+    --ds-state-hover-solid: color-mix(in srgb, var(--ds-text-primary) 7%, var(--ds-bg));
+}
+
+:root[data-look="next"][data-palette="next"][data-theme="dark"] :is(.agnes-search, .rail-shortcuts, .ask-palette, .modal-card, .ds-drawer__panel, .rail-help-panel, .rail-getstarted-panel, .ds-dropdown-menu, .detail-menu__panel, .share-dialog__card, .tour-popover, .chat-rowmenu, .fbar-menu, .fbar-cat__pop, .landing-arrange-bar__card, .bulk-bar__card, [data-radix-popper-content-wrapper] > *, :is([role="dialog"], [role="alertdialog"]).tailwindcss-preflight) {
+    --ds-surface: var(--ds-surface-float);
+    --ds-surface-dim: var(--ln-float-hi);
+    --ds-state-hover-solid: color-mix(in srgb, var(--ds-text-primary) 7%, var(--ds-surface-float));
+}
+
+:root[data-look="next"][data-palette="next"][data-theme="dark"] :is(.agnes-search, .ask-palette, .modal-card, .ds-drawer__panel, .share-dialog__card, [data-radix-popper-content-wrapper] > *, :is([role="dialog"], [role="alertdialog"]).tailwindcss-preflight) :is(.index-card, .state-panel, .fact-strip, .data-table, .ds-card, .composer) {
+    --ds-surface: var(--ds-surface-float);
+}
+
+:root[data-look="next"][data-palette="next"][data-theme="dark"] .ask-palette::backdrop,
+:root[data-look="next"][data-palette="next"][data-theme="dark"][data-ui-layout="rail"] :is(.agnes-search, .rail-shortcuts)::backdrop {
+    background: var(--ds-scrim);
 }
 
 :root[data-look="next"][data-palette="next"] #agnes-spa#agnes-spa,
@@ -623,7 +652,7 @@ html[data-look="next"] .rail:not(.rail-icon-mode) .rail-admin-group__link.on:fir
 :root[data-look="next"] .tab-strip .fbar-seg__btn[aria-checked="true"] {
     color: var(--ds-text-primary);
     background: var(--ds-surface);
-    box-shadow: 0 1px 2px color-mix(in srgb, var(--ds-text-primary) 10%, transparent);
+    box-shadow: 0 1px 2px color-mix(in srgb, var(--ds-shadow-color) 10%, transparent);
 }
 
 :root[data-look="next"] .view-slices .tab-strip__item.is-active {
@@ -728,7 +757,7 @@ html[data-look="next"] .rail:not(.rail-icon-mode) .rail-admin-group__link.on:fir
     inset: 0;
     z-index: 0;
     pointer-events: none;
-    filter: drop-shadow(0 1px 2px color-mix(in srgb, var(--ds-text-primary) 10%, transparent));
+    filter: drop-shadow(0 1px 2px color-mix(in srgb, var(--ds-shadow-color) 10%, transparent));
 }
 
 .goo-tabs__defs {
@@ -878,4 +907,75 @@ html[data-look="next"] .rail:not(.rail-icon-mode) .rail-admin-group__link.on:fir
 
 :root[data-look="next"] .aic-mode-tab.is-active .aic-mode-tab-sub {
     color: var(--ds-text-muted);
+}
+
+:root[data-look="next"][data-palette="next"][data-theme="dark"] .landing-card {
+    background: color-mix(in srgb, var(--ds-surface) 92%, transparent);
+}
+
+:root[data-look="next"][data-palette="next"][data-theme="dark"] :is(#agnes-spa#agnes-spa, [data-agnes-spa-portal][data-agnes-spa-portal]) :is([role="radio"], [role="checkbox"], [role="switch"]).tailwindcss-preflight {
+    --primary: 139 135 255;
+    --input: 74 77 96;
+}
+
+:root[data-look="next"][data-palette="next"][data-theme="dark"] :is(#agnes-spa#agnes-spa, [data-agnes-spa-portal][data-agnes-spa-portal]) .note .tailwindcss-preflight,
+:root[data-look="next"][data-palette="next"][data-theme="dark"] .note .tailwindcss-preflight.tailwindcss-preflight {
+    --background: 50 47 50;
+    --input: 76 70 66;
+}
+
+:root[data-look="next"][data-palette="next"][data-theme="dark"] :is(img.artifact-cover-image, .landing-artifact__media img) {
+    filter: brightness(0.88);
+}
+
+:root[data-look="next"][data-palette="next"] {
+    --ds-state-selected-bg: color-mix(in srgb, var(--ln-ink) 7%, transparent);
+    --ds-state-selected-ink: var(--ds-text-primary);
+}
+
+:root[data-look="next"][data-palette="next"][data-theme="dark"] {
+    --ds-state-selected-bg: var(--shell-chip);
+}
+
+:root[data-look="next"][data-palette="next"][data-theme="dark"] [data-slot="badge"][class*="dark]_&]:bg-"] {
+    background-color: color-mix(in srgb, currentColor 16%, transparent);
+}
+
+:root[data-look="next"][data-palette="next"][data-theme="dark"] [data-slot="badge"][class*="dark]_&]:bg-warning-"] {
+    background-color: color-mix(in srgb, #f59300 20%, transparent);
+}
+
+:root[data-look="next"][data-palette="next"][data-theme="dark"] [data-slot="badge"][class*="dark]_&]:bg-blue-"] {
+    background-color: color-mix(in srgb, #1f8fff 20%, transparent);
+}
+
+:root[data-look="next"][data-palette="next"][data-theme="dark"] [data-slot="badge"][class*="dark]_&]:bg-cyan-"] {
+    background-color: color-mix(in srgb, #00bbd1 20%, transparent);
+}
+
+:root[data-look="next"][data-palette="next"][data-theme="dark"] [data-slot="badge"][class*="dark]_&]:bg-green-"] {
+    background-color: color-mix(in srgb, #1ec71e 20%, transparent);
+}
+
+:root[data-look="next"][data-palette="next"][data-theme="dark"] [data-slot="badge"][class*="dark]_&]:bg-purple-"] {
+    background-color: color-mix(in srgb, #925cff 20%, transparent);
+}
+
+:root[data-look="next"][data-palette="next"][data-theme="dark"] [data-slot="badge"][class*="dark]_&]:bg-teal-"] {
+    background-color: color-mix(in srgb, #00c287 20%, transparent);
+}
+
+:root[data-look="next"] .tab-strip__count:not([data-tone]) {
+    background: var(--ds-accent-info-bg);
+    color: var(--ds-accent-info-ink);
+}
+
+:root[data-look="next"][data-palette="next"][data-theme="dark"] [data-logo="image"]:not([data-logo-plate="dark"]) {
+    background: #eceef3 !important;
+    border-color: transparent !important;
+}
+
+:root[data-look="next"][data-palette="next"][data-theme="dark"] :is(#agnes-spa#agnes-spa, [data-agnes-spa-portal][data-agnes-spa-portal]) [data-variant="danger"].tailwindcss-preflight {
+    --destructive: 220 64 72;
+    --destructive-foreground: 255 255 255;
 }
