@@ -3,7 +3,7 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import type { homeDashboardApi } from './api'
-import { Tiles } from './Tiles'
+import { Tiles, packed } from './Tiles'
 
 type Client = ReturnType<typeof homeDashboardApi>
 
@@ -105,5 +105,29 @@ describe('Add a number', () => {
     expect(api.pin).toHaveBeenCalledWith('a1', 'open_receivables')
     expect(screen.getByRole('dialog')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Done' })).toBeInTheDocument()
+  })
+})
+
+describe('the Add numbers gallery layout', () => {
+  const group = (id: string, n: number) => ({
+    id,
+    title: id,
+    items: Array.from({ length: n }, (_, i) => ({ artifact_id: id, query_name: `q${i}` })),
+  })
+
+  it('fills every row of three, keeping the ask card last', () => {
+    const placed = packed(
+      [group('revenue', 2), group('pipeline', 2), group('support', 2), group('churn', 1)].map(
+        (g) => g as unknown as Parameters<typeof packed>[0][number],
+      ),
+      true,
+    )
+    expect(placed.map((p) => [p.group?.id ?? 'ask', p.span])).toEqual([
+      ['revenue', 2],
+      ['churn', 1],
+      ['pipeline', 3],
+      ['support', 2],
+      ['ask', 1],
+    ])
   })
 })

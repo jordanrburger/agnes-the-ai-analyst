@@ -10,7 +10,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ApiError } from '../../api/errors'
 import { apiErrorCode, humanError } from '../../api/errorMessages'
-import { AppLink, DialogShell, MetricCardGrid, StateView, matchesAllTerms } from '../../patterns'
+import { AppLink, DialogShell, StateView, matchesAllTerms } from '../../patterns'
 import { CtaTile } from '../../patterns/ConnectTile'
 import { LandingArrange } from '../../patterns/LandingArrange'
 import { LandingSection } from '../../patterns/LandingPage'
@@ -313,7 +313,7 @@ function CandidateCard({
   )
 }
 
-interface CandidateGroup {
+export interface CandidateGroup {
   id: string
   title: string
   items: TileCandidate[]
@@ -334,6 +334,41 @@ function groupCandidates(rows: TileCandidate[], rank: Map<string, number>): Cand
     groups.set(row.artifact_id, group)
   }
   return [...groups.values()]
+}
+
+const GALLERY_COLUMNS = 3
+
+interface Placed {
+  group: CandidateGroup | null
+  span: number
+}
+
+export function packed(groups: CandidateGroup[], tail: boolean): Placed[] {
+  const rest = [...groups]
+  const rows: Placed[][] = []
+  while (rest.length > 0) {
+    const row: Placed[] = []
+    let room = GALLERY_COLUMNS
+    for (let i = 0; i < rest.length && room > 0;) {
+      const span = Math.min(rest[i]!.items.length, GALLERY_COLUMNS)
+      if (span <= room || room === GALLERY_COLUMNS) {
+        row.push({ group: rest.splice(i, 1)[0]!, span: Math.min(span, room) })
+        room -= Math.min(span, room)
+      } else i += 1
+    }
+    rows.push(row)
+  }
+  if (tail) {
+    const last = rows.at(-1)
+    const used = last?.reduce((sum, p) => sum + p.span, 0) ?? GALLERY_COLUMNS
+    if (last && used < GALLERY_COLUMNS) last.push({ group: null, span: 1 })
+    else rows.push([{ group: null, span: 1 }])
+  }
+  for (const row of rows) {
+    const used = row.reduce((sum, p) => sum + p.span, 0)
+    row[row.length - 1]!.span += GALLERY_COLUMNS - used
+  }
+  return rows.flat()
 }
 
 function openingRank(rows: TileCandidate[]): Map<string, number> {
@@ -485,29 +520,53 @@ export function AddTileDialog({
         ) : groups.length === 0 ? (
           <StateView state="nothing_found" message="Nothing matches your search." />
         ) : (
-          groups.map((group) => (
-            <section key={group.id} className="metric-gallery__group" aria-label={group.title}>
-              <h3 className="metric-gallery__heading">{group.title}</h3>
-              <MetricCardGrid label={group.title} columns={3} className="metric-gallery__grid">
-                {group.items.map((c) => (
-                  <CandidateCard
-                    key={candidateKey(c)}
-                    client={client}
-                    candidate={c}
-                    pressed={pressedOf(c)}
-                    busy={Boolean(pending(c))}
-                    disabled={atLimit}
-                    onToggle={() => toggle(c)}
-                  />
-                ))}
-              </MetricCardGrid>
-            </section>
-          ))
+          <div className="metric-gallery__groups">
+            {packed(groups, Boolean(track)).map(({ group, span }) =>
+              group ? (
+                <section
+                  key={group.id}
+                  className="metric-gallery__group"
+                  aria-label={group.title}
+                  data-span={span}
+                >
+                  <h3 className="metric-gallery__heading" title={group.title}>
+                    {group.title}
+                  </h3>
+                  <div
+                    className="metric-gallery__cards"
+                    role="group"
+                    aria-label={group.title}
+                    data-count={Math.min(group.items.length, GALLERY_COLUMNS)}
+                  >
+                    {group.items.map((c) => (
+                      <CandidateCard
+                        key={candidateKey(c)}
+                        client={client}
+                        candidate={c}
+                        pressed={pressedOf(c)}
+                        busy={Boolean(pending(c))}
+                        disabled={atLimit}
+                        onToggle={() => toggle(c)}
+                      />
+                    ))}
+                  </div>
+                </section>
+              ) : (
+                <div
+                  key="track"
+                  className="metric-gallery__group metric-gallery__more"
+                  data-span={span}
+                >
+                  {track}
+                </div>
+              ),
+            )}
+          </div>
         )}
-        {track && (
-          <MetricCardGrid label="More numbers" columns={3} className="metric-gallery__grid">
-            {track}
-          </MetricCardGrid>
+        {track && candidates.isSuccess && groups.length === 0 && (
+          <div className="metric-gallery__groups">
+            <div className="metric-gallery__group metric-gallery__more">{track}</div>
+          </div>
         )}
       </div>
     </DialogShell>

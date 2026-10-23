@@ -1863,23 +1863,67 @@
 }
 
 .metric-gallery {
+  container: metric-gallery / inline-size;
   display: flex;
   flex-direction: column;
   gap: 20px;
+}
+
+.metric-gallery__groups {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 20px 12px;
 }
 
 .metric-gallery__group {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  min-width: 0;
+}
+
+.metric-gallery__group[data-span='2'] {
+  grid-column: span 2;
+}
+
+.metric-gallery__group[data-span='3'] {
+  grid-column: span 3;
 }
 
 .metric-gallery__heading {
+  min-width: 0;
   margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: var(--fs-12, 12px);
   font-weight: var(--fw-600, 600);
   letter-spacing: var(--ls-label, 0.02em);
   color: var(--ds-text-muted);
+}
+
+.metric-gallery__cards {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: 1fr;
+  gap: 12px;
+}
+
+.metric-gallery__cards[data-count='2'] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.metric-gallery__cards[data-count='3'] {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.metric-gallery__more {
+  padding-top: 26px;
+}
+
+.metric-gallery__more > .metric-tile-add {
+  flex: 1;
 }
 
 .metric-gallery__cell {
@@ -1897,12 +1941,34 @@
   color: var(--ds-text-muted);
 }
 
-.metric-tile-add.metric-gallery__track {
-  min-height: 0;
+@container metric-gallery (max-width: 759px) {
+  .metric-gallery__groups {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .metric-gallery__group[data-span='3'] {
+    grid-column: span 2;
+  }
+
+  .metric-gallery__cards[data-count='3'] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
-@container metric-tiles (max-width: 519px) {
-  .metric-gallery__grid > .metric-tile-grid[data-columns] {
+@container metric-gallery (max-width: 519px) {
+  .metric-gallery__groups {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .metric-gallery__group[data-span] {
+    grid-column: auto;
+  }
+
+  .metric-gallery__cards[data-count] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .metric-gallery__more {
+    padding-top: 0;
   }
 }
