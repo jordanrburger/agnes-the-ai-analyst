@@ -4,7 +4,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import { EditorPage } from './EditorPage'
 
-vi.mock('@tanstack/react-router', () => ({ useNavigate: () => vi.fn() }))
+vi.mock('@tanstack/react-router', () => ({
+  useNavigate: () => vi.fn(),
+  useRouteContext: () => ({
+    bootstrap: { instance: { brand_short: 'Agnes' }, artifacts: { edit_prompt: 'Edit "{title}" ({url})' } },
+  }),
+}))
 
 const calls: string[] = []
 
