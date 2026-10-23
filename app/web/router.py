@@ -7701,6 +7701,21 @@ def _chat_page_render(request: Request, user: dict, conn: duckdb.DuckDBPyConnect
     # only page that understood `?preview=`, which is exactly why the switch
     # worked nowhere else.
     _lap("gate")
+    landing = _chat_landing(request, user, conn)
+    ctx = _build_context(
+        request,
+        user=user,
+        conn=conn,
+        current_user=user,
+        greeting=_time_of_day_greeting(),
+        **landing,
+    )
+    return _chat_page_finish(request, user, ctx)
+
+
+def _chat_landing(request: Request, user: dict, conn: duckdb.DuckDBPyConnection | None) -> dict:
+    from app.api.agents_admin import _lap
+
     _dev_preview = _resolve_dev_preview(request)
     _forced = _dev_preview_tokens(_dev_preview)
 
@@ -7920,37 +7935,15 @@ def _chat_page_render(request: Request, user: dict, conn: duckdb.DuckDBPyConnect
                 {"label": "See all the ways in", "href": "/admin/data-sources?add=1", "primary": False}
             )
 
-    ctx = _build_context(
-        request,
-        user=user,
-        conn=conn,
-        current_user=user,
-        greeting=_time_of_day_greeting(),
-        admin_notice=admin_notice,
-        connect_options=connect_options,
-        admin_setup=admin_setup,
-        # The landing's lifecycle — see the block that resolves them. `False`
-        # for both is the calmest render (returning reader, nothing to offer),
-        # which is what an instance whose journey read failed should NOT get,
-        # hence the explicit default above rather than a bare `.get`.
-        home_returning=home_returning,
-        home_offer_tools=home_offer_tools,
-        # The DEPLOYING ORGANIZATION (`instance.name`), used only to say whose
-        # company Agnes knows nothing about yet. Suppressed when it matches the
-        # product brand: operators who leave `name` at a product-shaped default
-        # would otherwise get "It knows nothing about AI Data Analyst yet",
-        # which reads as a bug. Falling back to "your company" is always true.
-        instance_org=_chat_instance_org(),
-        dev_preview=_dev_preview,  # same value chrome resolved; kept explicit for this page's own branches
-        # `dev_preview_available` is NOT set here. It used to be, narrowed to
-        # `is_local_dev_mode() and is_user_admin(...)` because a connection was
-        # already open — which left the key with two definitions, this one and
-        # `_chrome_ctx`'s, and only one of them corrected when the dead clause
-        # came out. The admin half was redundant either way: `_dev_preview.html`
-        # is the key's only consumer and gates on `session.user.is_admin`
-        # itself, so a member never saw the switch through either route. One
-        # definition, in chrome, where the switch is chrome.
-    )
+    ctx: dict = {
+        "admin_notice": admin_notice,
+        "connect_options": connect_options,
+        "admin_setup": admin_setup,
+        "home_returning": home_returning,
+        "home_offer_tools": home_offer_tools,
+        "instance_org": _chat_instance_org(),
+        "dev_preview": _dev_preview,
+    }
     ctx["chat_capabilities"] = _caps
     ctx["home_no_reach"] = home_no_reach
     # What each of the caller's agents reaches, and the starters that follow
@@ -8042,6 +8035,12 @@ def _chat_page_render(request: Request, user: dict, conn: duckdb.DuckDBPyConnect
     # (POST /sessions/{id}/ticket, GET /sessions/{id}/messages), which
     # carry the existing ownership guards. A bad id fails those calls and
     # surfaces an error status in the UI; the page itself still renders.
+    return ctx
+
+
+def _chat_page_finish(request: Request, user: dict, ctx: dict):
+    from app.api.agents_admin import _lap
+
     ctx["initial_session_id"] = request.query_params.get("session")
     from app.auth.identity_fingerprint import fingerprint, identity_parts
 
