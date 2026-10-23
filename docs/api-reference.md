@@ -8816,8 +8816,8 @@ merged (`null` while it is only grouped by Topic and wording); `split` is
 as `{domain_id, name, owners: [{user_id, name}]}` (`owners` are the people
 with decision rights on it, empty when nobody has them yet, so admins decide),
 or `null`. `suggested_merges` lists `{question_id, subject}` of other open
-groups worded alike, only between open groups none of whose conversations has
-a Conversation Topic (with Topics, the grouping above decides): two wordings
+groups worded alike that the grouping above did not join, also across
+Conversation Topics: two wordings
 are alike when they share at least two content words and those make up at
 least 60% of the shorter one's content words, after common question words are
 dropped and simple plural and tense endings stripped, and a wording with a
