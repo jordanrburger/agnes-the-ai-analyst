@@ -306,12 +306,14 @@ instance.yaml (the static file plus the admin-writable overlay, re-read when its
   - ← `apiDataApps` Hosted data apps — App secrets [in-process]
   - ← `apiVaultSecrets` Vault secret endpoints — Fernet-encrypted system_secrets [in-process]
   - ← `apiProductEvents` Product events — The switch, the settings and the receiver's vault secrets [in-process]
+  - ← `apiOpsExport` Ops export admin and provisioning — Writes the ops_export overlay section; reads the switch and settings [in-process]
   - ← `apiIssues` Issue reports and support mirror — Support intake and push secrets [in-process]
   - ← `apiPushDevices` Push devices and notification queue — push.apns settings and the push_notifications switch [in-process]
   - ← `apiNotify` Notifications and operator mirrors — Support intake URL, secret and cutover settings [in-process]
   - ← `apiWalletApi` Agent wallet API — Wallet signing key and RPC URL [in-process]
   - ← `apiSharepointAccess` SharePoint read scope — Reads sharepoint.read_model on every call [in-process]
   - ← `wkProductEventsJobs` Product-event jobs — The switch, the settings and the receiver's vault secrets [in-process]
+  - ← `wkOpsExport` Ops export job — The switch, the settings and the Storage token in the vault [in-process]
   - ← `wkMirror` Object store and distribution mirror — Distribution bucket and signed-URL mode [in-process]
 
 ##### HTTP middleware — `apiMiddleware`
@@ -358,6 +360,7 @@ Allowlists for every credential-bearing egress (DuckDB extensions, token names, 
   - ← `apiDuckdbSessions` DuckDB and DuckLake sessions — Extension, credential-host and token allowlists on re-attach and startup install [in-process]
   - ← `apiSemanticEngine` Semantic layer engine — Git host, scheme and token allowlists [in-process]
   - ← `apiMcpConnector` Universal MCP connector — SSRF-safe client for OAuth discovery, registration and token exchange [in-process]
+  - ← `wkOpsExport` Ops export job — Pinned public address and no redirects on every Storage request [in-process]
   - ← `wkKeboola` Keboola connector — Endpoint pin in the Storage API clients; config-secret allowlist [in-process]
   - ← `wkDatabricks` Databricks connector — Host allowlist check before a token is sent [in-process]
   - ← `wkSnowflake` Snowflake connector — Host allowlist check before the secret is created [in-process]
@@ -1628,6 +1631,17 @@ The product-events emitter (record, called beside existing audit writes) with it
   - ← `gwChatApi` Chat API — Records product events [in-process]
   - ← `gwChatManager` ChatManager — Records product events [in-process]
 
+##### Ops export admin and provisioning — `apiOpsExport`
+
+*Component · Python*
+
+The admin routes of the ops export (status, run now, hand setup, the write-only Storage token that also writes the opt-out) and the operator's POST /auth/ops-export/provision, authenticated by the instance's bootstrap token. Provisioning writes the destination into the instance.yaml overlay through the shared overlay writer, stores the token in the vault, enables the export only when the instance never stated a value, marks the instance provisioned and queues the first run.
+
+- Uses:
+  - → `appState` App state — Provisioning marker and run state; the Storage token in the vault; audit [SQL]
+  - → `apiConfig` Runtime configuration, switches and secrets — Writes the ops_export overlay section; reads the switch and settings [in-process]
+  - → `wkRuntime` Job runtime — Queues the first run and manual runs as ops-export jobs [job queue]
+
 ##### Issue reports and support mirror — `apiIssues`
 
 *Component · FastAPI*
@@ -2186,6 +2200,7 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - → `wkDeliveries` Outbound deliveries — Webhook, artifact watch, mention, expiry and agent-job-deliveries jobs [in-process]
   - → `wkPush` Push delivery — push-deliver jobs [in-process]
   - → `wkProductEventsJobs` Product-event jobs — product-events flush, prune and backfill jobs [in-process]
+  - → `wkOpsExport` Ops export job — ops-export jobs [in-process]
   - → `wkPersonalAgent` Personal artifact agent — personal-agent-provision, -sweep, -wake, -digest and -deliver jobs [in-process]
   - → `wkSessionAnalysis` Session facet analysis — session-facets, session-topics, session-taxonomy-name, session-failure-issues, conversation-export and client-session projection [in-process]
   - → `apiInstanceAdmin` Instance admin and operations — analytics-rebuild materializes the BigQuery extract [in-process]
@@ -2204,6 +2219,7 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - ← `apiArtifactsLiveData` Artifacts live data — Queues artifacts-refresh [job queue]
   - ← `apiInstanceAdmin` Instance admin and operations — Queues analytics-rebuild, knowledge-packaging and other registered kinds [job queue]
   - ← `apiOnboarding` Onboarding and self-service API — Refresh my access marks the caller's Membership Snapshot due now and queues the users part [job queue]
+  - ← `apiOpsExport` Ops export admin and provisioning — Queues the first run and manual runs as ops-export jobs [job queue]
   - ← `gwAgentSessions` Agent sessions API — Queues an asynchronous response as an agent_response job [job queue]
   - ← `wkOrchestrator` SyncOrchestrator — Queues analytics-rebuild when the BigQuery attach URL drifts [job queue]
 
@@ -2300,6 +2316,20 @@ The three product-events worker jobs. product-events-flush claims a batch from t
   - → `apiConfig` Runtime configuration, switches and secrets — The switch, the settings and the receiver's vault secrets [in-process]
 - Used by:
   - ← `wkRuntime` Job runtime — product-events flush, prune and backfill jobs [in-process]
+
+##### Ops export job — `wkOpsExport`
+
+*Component · Python*
+
+The ops-export worker job, enqueued hourly by the scheduler once an instance is provisioned. A durable claim on the state row keeps two runs from overlapping and a slug recorded at provisioning must match the overlay's. A due-check (interval, slug jitter, 1 to 12 hour backoff after a failure) decides whether to run; a run reads the ops\_\* views with the application's database rights, asks the Storage API for each destination table's columns and primary key, deletes this instance's recent days from the daily tables, and uploads one gzipped CSV of every column per table to the Storage import service (https only, a keboola.com or keboola.cloud host, pinned public IP, no redirects). A watermark per table keeps one failing table from stopping the others; every outcome is a structured log line.
+
+- Uses:
+  - → `keboola` Keboola — Table description, row deletes and gzipped CSV uploads of the operating aggregates [Storage API and import service, HTTPS]
+  - → `appState` App state — Reads the ops\_\* views; run state and per-table watermarks [SQL]
+  - → `apiConfig` Runtime configuration, switches and secrets — The switch, the settings and the Storage token in the vault [in-process]
+  - → `apiEgressSafety` Egress allowlists and outbound safety — Pinned public address and no redirects on every Storage request [in-process]
+- Used by:
+  - ← `wkRuntime` Job runtime — ops-export jobs [in-process]
 
 #### Data path
 
@@ -3035,6 +3065,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `apiSessionPipeline` Session pipeline — Processor state, knowledge, usage, usage_turns and telemetry session events [SQL]
   - ← `apiLlmObservability` LLM observability and cost — llm_calls ledger [SQL]
   - ← `apiProductEvents` Product events — Product events outbox, delivery state and MCP client names [SQL]
+  - ← `apiOpsExport` Ops export admin and provisioning — Provisioning marker and run state; the Storage token in the vault; audit [SQL]
   - ← `apiIssues` Issue reports and support mirror — issue_reports and comments [SQL]
   - ← `apiPushDevices` Push devices and notification queue — Device bindings, delivery ledger and signing keys in the vault [SQL]
   - ← `apiNotify` Notifications and operator mirrors — Inbox rows and delivery markers [SQL]
@@ -3063,6 +3094,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `wkPersonalAgent` Personal artifact agent — personal_agents, batches, intents, outbox, digest items, digests, the disposition log, missed reports, notes, rules, the spend ledger and mention and share notices [SQL]
   - ← `wkDeliveries` Outbound deliveries — Delivery outbox, watch channels and agent webhooks [SQL]
   - ← `wkProductEventsJobs` Product-event jobs — Claims, sends and prunes the outbox [SQL]
+  - ← `wkOpsExport` Ops export job — Reads the ops\_\* views; run state and per-table watermarks [SQL]
   - ← `wkKeboola` Keboola connector — table_registry, source_connections and connection secrets; sync_state [SQL]
   - ← `wkBigQuery` BigQuery connector — bq_metadata_cache and table_registry [SQL]
   - ← `wkDatabricks` Databricks connector — table_registry and source_connections [SQL]
@@ -3534,7 +3566,7 @@ The second agent client the CLI converges: config.toml with Agnes's MCP entry an
 - **Amazon Web Services** — `aws`: S3-compatible object storage for the distribution mirror and artifacts. Linked to: `agnes`.
 - **Microsoft Azure** — `azure`: Can host an instance; Entra ID and Microsoft Graph. Linked to: `agnes`.
 - **Google Cloud** — `gcp`: Hosts the fleet instances; BigQuery, Vertex AI, Cloud Storage and the metadata server. Linked to: `agnes`, `apiArtifactsBlobStore`, `wkBigQuery`.
-- **Keboola** — `keboola`: Storage tables pulled through the DuckDB extension or Storage API exports, the Metastore semantic layer, OAuth sign-in and the Keboola MCP server. Linked to: `agnes`, `apiAuthProviders`, `apiCatalog`, `apiDuckdbSessions`, `apiMcpConnector`, `apiPatResolver`, `apiSemanticEngine`, `apiSourceConnections`, `cli`, `cliAdminData`, `oneShotExtract`, `wkKeboola`, `wkOrchestrator`, `workstation`.
+- **Keboola** — `keboola`: Storage tables pulled through the DuckDB extension or Storage API exports, the Metastore semantic layer, OAuth sign-in and the Keboola MCP server. Linked to: `agnes`, `apiAuthProviders`, `apiCatalog`, `apiDuckdbSessions`, `apiMcpConnector`, `apiPatResolver`, `apiSemanticEngine`, `apiSourceConnections`, `cli`, `cliAdminData`, `oneShotExtract`, `wkKeboola`, `wkOpsExport`, `wkOrchestrator`, `workstation`.
 - **Google BigQuery** — `bigquery`: Remote views through the DuckDB BigQuery extension, materialized SQL and per-user passthrough reads, under a dry-run scan cap. Linked to: `agnes`, `apiDuckdbSessions`, `apiQuery`, `apiRemoteEngines`, `apiSourceAccess`, `wkBigQuery`, `wkOrchestrator`.
 - **Databricks** — `databricks`: SQL warehouse through the Statement Execution API; Unity Catalog metric views. Linked to: `agnes`, `apiDuckdbSessions`, `apiQuery`, `apiSemanticEngine`, `apiSourceConnections`, `wkDatabricks`, `wkOrchestrator`.
 - **Snowflake** — `snowflake`: Attached through DuckDB's snowflake extension for remote rows and materialized SQL; semantic views. Linked to: `agnes`, `apiDuckdbSessions`, `apiQuery`, `apiSemanticEngine`, `apiSourceConnections`, `wkOrchestrator`, `wkSnowflake`.

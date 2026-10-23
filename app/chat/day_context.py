@@ -37,6 +37,7 @@ FIELDS: dict[str, dict[str, str]] = {
         "description": "long",
         "url": "url",
         "join_url": "url",
+        "brief": "list",
     },
     "issue": {
         "key": "text",
@@ -47,6 +48,7 @@ FIELDS: dict[str, dict[str, str]] = {
         "labels": "list",
         "description": "long",
         "url": "url",
+        "brief": "list",
     },
 }
 

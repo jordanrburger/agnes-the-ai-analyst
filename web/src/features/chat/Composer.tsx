@@ -49,6 +49,8 @@ export interface ComposerProps {
   dragActive: boolean
   idlePlaceholder?: string | null
   call?: ReactNode
+  dialog: UploadAction | null
+  onDialogChange: (action: UploadAction | null) => void
 }
 
 const placeholderFor = (
@@ -93,8 +95,9 @@ export const Composer = ({
   dragActive,
   idlePlaceholder,
   call,
+  dialog,
+  onDialogChange,
 }: ComposerProps) => {
-  const [dialog, setDialog] = useState<UploadAction | null>(null)
   const [focused, setFocused] = useState(false)
   const mentions = useMentions(api, canMentionPeople, value, textareaRef)
   const overCap = overCapLabel(attachments.artifacts.length) !== ''
@@ -150,7 +153,7 @@ export const Composer = ({
                 mediaHint={mediaUpload?.hint}
                 onChoose={(action) => {
                   if (action !== 'artifact' && attachments.refuseIfCoDrive()) return
-                  setDialog(action)
+                  onDialogChange(action)
                 }}
               />
               {call}
@@ -194,7 +197,7 @@ export const Composer = ({
         sessions={sessions}
         attachments={attachments}
         mediaUpload={mediaUpload}
-        onClose={() => setDialog(null)}
+        onClose={() => onDialogChange(null)}
       />
     </div>
   )

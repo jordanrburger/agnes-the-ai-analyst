@@ -1,6 +1,7 @@
 import type { AskContext } from '../../patterns/askContext'
 import { artifactLabel } from './artifactPick'
 import { splitAskContext } from './askContextBlock'
+import { dayChip, type DayChip } from './dayContext'
 
 const FENCE_BEGIN = '<<<UNTRUSTED_ARTIFACT_CONTENT '
 const FENCE_END = '<<<END_UNTRUSTED_ARTIFACT_CONTENT '
@@ -14,7 +15,7 @@ const UPLOAD_LINE =
 export interface UserBlocks {
   artifacts: string[]
   run: string | null
-  about: { kind: 'meeting' | 'issue'; label: string; url: string | null } | null
+  about: DayChip | null
   askContext: AskContext | null
   files: string[]
   quote: string | null
@@ -77,11 +78,15 @@ const splitDay = (text: string) => {
   const kind: 'meeting' | 'issue' | null =
     payload.kind === 'meeting' ? 'meeting' : payload.kind === 'issue' ? 'issue' : null
   if (!kind) return null
-  const key = kind === 'issue' && typeof payload.key === 'string' ? payload.key : ''
-  const url =
-    typeof payload.url === 'string' && payload.url.startsWith('https://') ? payload.url : null
-  const label = [key, payload.title].filter(Boolean).join(' · ')
-  return { about: { kind, label, url }, question: parsed.question }
+  const about = dayChip({
+    kind,
+    title: payload.title,
+    key: payload.key,
+    start: payload.start,
+    all_day: payload.all_day,
+    url: payload.url,
+  })
+  return { about, question: parsed.question }
 }
 
 const splitSelection = (text: string) => {
