@@ -959,6 +959,8 @@ export function SettingRow({
   )
 }
 
+const FIXED_OPENING = /^(The (default|analysis|product|built-in|first)\b|Any domain|Nothing\.)/
+
 interface ReviewProps {
   open: boolean
   changes: SettingsChange[]
@@ -993,7 +995,7 @@ export function Review({
     if (c.item.kind !== 'secret' && c.item.control !== 'secret' && isEmptyValue(value)) {
       const meaning = emptyMeaning?.(c, side)
       if (meaning)
-        return `empty, so ${meaning.replace(/^(The|Any|Nothing)\b/, (word) => word.toLowerCase())}`
+        return `empty, so ${meaning.replace(FIXED_OPENING, (opening) => opening.toLowerCase())}`
     }
     return shownValue(c.item, value, side === 'after' && c.reset)
   }
