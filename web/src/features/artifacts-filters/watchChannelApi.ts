@@ -37,11 +37,10 @@ export function authHeaderFrom(
   value: string,
 ): { name: string; value: string } | null {
   const n = name.trim()
-  const v = value.trim()
-  if (!n && !v) return null
-  if (!n || !v)
+  if (!n && !value.trim()) return null
+  if (!n || !value.trim())
     throw new Error('Fill in both the auth header name and its value, or leave both empty.')
-  return { name: n, value: v }
+  return { name: n, value }
 }
 
 export const DEFAULT_INSTRUCTION =

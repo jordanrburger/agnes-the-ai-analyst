@@ -99,9 +99,9 @@
     var valueInput = scope ? scope.querySelector("[data-aw-header-value]") : null;
     if (!nameInput || !valueInput) return null;
     var name = nameInput.value.trim();
-    var value = valueInput.value.trim();
-    if (!name && !value) return null;
-    if (!name || !value) throw new Error("Fill in both the auth header name and its value, or leave both empty.");
+    var value = valueInput.value;
+    if (!name && !value.trim()) return null;
+    if (!name || !value.trim()) throw new Error("Fill in both the auth header name and its value, or leave both empty.");
     return { name: name, value: value };
   }
   function clearAuthHeader(scope) {
