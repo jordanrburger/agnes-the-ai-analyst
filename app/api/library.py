@@ -14,8 +14,9 @@ by existing, because nothing here reads `page` at all.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
-from typing import Any
+from typing import Any, Literal
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -62,6 +63,8 @@ from app.library_page import (
     show_unverified_trust,
 )
 from src.sharepoint_access.scope import ReadScope
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/library", tags=["library"])
 
@@ -542,6 +545,28 @@ class LibraryPageAddMenu(BaseModel):
     agent: bool
 
 
+class LibraryPageEmptyAction(BaseModel):
+    href: str
+    label: str
+    admin_only: bool = False
+
+
+class LibraryPageEmpty(BaseModel):
+    title: str
+    body: str
+    body_admin: str
+    actions: list[LibraryPageEmptyAction]
+
+
+class LibraryPageDestination(BaseModel):
+    key: str
+    label: str
+    h1: str
+    add_label: str
+    empty: LibraryPageEmpty | None
+    received_items: int | None = None
+
+
 class LibraryPageResponse(BaseModel):
     tabs: list[LibraryPageTab]
     counts: dict[str, int]
@@ -555,6 +580,7 @@ class LibraryPageResponse(BaseModel):
     add_menu: LibraryPageAddMenu
     narrowed: bool
     lede: str
+    destination: LibraryPageDestination | None = None
     folder_peek: int
     is_admin: bool
     user_id: str
@@ -589,11 +615,53 @@ def _page_row(c: dict, used_by: Callable[[dict], list[dict] | None]) -> dict:
     return {**_build_wire(c), "used_by": used_by(c), "page": project_page_row(c)}
 
 
-def _build_library_page(user: dict, request: Request, conn: duckdb.DuckDBPyConnection) -> dict:
-    from app.instance_config import get_agent_profiles_enabled, get_named_browse_destinations_enabled
-    from app.web.browse_destinations import LIBRARY_NARROW
+LibraryDestinationKey = Literal["data_packages", "memory"]
 
-    destination = LIBRARY_NARROW if get_named_browse_destinations_enabled() else None
+
+def _destination_payload(destination: Any, user: dict) -> dict:
+    from app.web.browse_destinations import MEMORY
+
+    received = None
+    if destination.key == MEMORY.key:
+        from app.api.memory_received import received_item_count
+
+        try:
+            received = received_item_count(user)
+        except Exception:
+            logger.exception("memory destination: the received-items count is unavailable")
+    empty = (
+        {
+            "title": destination.empty_title,
+            "body": destination.empty_body,
+            "body_admin": destination.empty_body_admin,
+            "actions": [dict(action) for action in destination.empty_actions],
+        }
+        if destination.empty_title
+        else None
+    )
+    return {
+        "key": destination.key,
+        "label": destination.label,
+        "h1": destination.h1,
+        "add_label": destination.add_label.removeprefix("+ "),
+        "empty": empty,
+        "received_items": received,
+    }
+
+
+def _build_library_page(
+    user: dict,
+    request: Request,
+    conn: duckdb.DuckDBPyConnection,
+    named: LibraryDestinationKey | None = None,
+) -> dict:
+    from app.instance_config import get_agent_profiles_enabled, get_named_browse_destinations_enabled
+    from app.web.browse_destinations import DESTINATIONS, LIBRARY_NARROW
+
+    if named is not None:
+        destination = DESTINATIONS[named]
+    else:
+        destination = LIBRARY_NARROW if get_named_browse_destinations_enabled() else None
     page = load_library_page(user, request, conn, destination)
     model = page.model
     agent_profiles_on = get_agent_profiles_enabled()
@@ -616,7 +684,9 @@ def _build_library_page(user: dict, request: Request, conn: duckdb.DuckDBPyConne
         "tabs": [{"key": t["key"], "label": t["label"], "count": t["count"]} for t in model["library_tabs"]],
         "counts": {**model["counts"], "in_stack": page.in_stack_count},
         "sections": sections,
-        "definitions": model["library_definitions"] or None,
+        "definitions": (model["library_definitions"] or None)
+        if named is None or destination.show_definitions
+        else None,
         "load_errors": list(model["load_errors"]),
         "grantable_exists": model["library_grantable_exists"],
         "connected": _has_connected_tools(user),
@@ -630,6 +700,7 @@ def _build_library_page(user: dict, request: Request, conn: duckdb.DuckDBPyConne
         ),
         "narrowed": destination is not None,
         "lede": destination.lede if destination is not None else DEFAULT_LEDE,
+        "destination": _destination_payload(destination, user) if named is not None else None,
         "folder_peek": _LIBRARY_FOLDER_PEEK,
         "is_admin": page.auth.is_admin,
         "user_id": str(user.get("id") or ""),
@@ -639,13 +710,16 @@ def _build_library_page(user: dict, request: Request, conn: duckdb.DuckDBPyConne
 @router.get("/page", response_model=LibraryPageResponse)
 async def get_library_page(
     request: Request,
+    destination: LibraryDestinationKey | None = Query(None),
     user: dict = Depends(require_session_token),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """The data the `/library` page renders, for the same caller and the same
     authorization context as the server-rendered page. Interactive session
-    only: a personal access token is refused (403)."""
-    return await run_in_threadpool(_build_library_page, user, request, conn)
+    only: a personal access token is refused (403). `destination` narrows it
+    to a named browse destination (`/data-packages`, `/memory`) and adds that
+    page's heading, empty state and add label."""
+    return await run_in_threadpool(_build_library_page, user, request, conn, destination)
 
 
 @router.get("/folders/{collection_id}/files", response_model=LibraryFolderFilesResponse)

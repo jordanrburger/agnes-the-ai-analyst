@@ -191,7 +191,7 @@ class TestDestinationPages:
         assert "Skills and plugins built by your organization" in text
 
     def test_data_packages_heading_and_lede(self, seeded_app):
-        text = _get(seeded_app, "/data-packages").text
+        text = _get(seeded_app, "/_legacy/data-packages").text
         assert '<h1 class="page-title">Data packages</h1>' in text
         assert "Governed data you can query" in text
 
@@ -291,7 +291,7 @@ class TestSectionsAreActuallyNarrowed:
         _grant_everyone("memory_domain", dom)
         _skill_entity(owner="admin1", owner_name="admin", name="DP Scope Skill", verified=False)
 
-        text = _get(seeded_app, "/data-packages").text
+        text = _get(seeded_app, "/_legacy/data-packages").text
         assert "DP Scope Check" in text
         assert "DP Scope Memory" not in text
         assert "DP Scope Skill" not in text
@@ -483,7 +483,7 @@ class TestAuditFollowUps:
 
 
     def test_destination_pages_do_not_persist_a_folded_group(self, seeded_app):
-        text = _get(seeded_app, "/data-packages").text
+        text = _get(seeded_app, "/_legacy/data-packages").text
         assert "const PERSIST_COLLAPSE = false;" in text
 
 

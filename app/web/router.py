@@ -5067,6 +5067,7 @@ async def marketplace_listing(
     return RedirectResponse(url=target, status_code=302)
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/data-packages", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/data-packages", response_class=HTMLResponse)
 async def data_packages_listing(
     request: Request,

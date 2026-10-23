@@ -112,6 +112,7 @@ def test_envelope_keys(seeded):
         "add_menu",
         "narrowed",
         "lede",
+        "destination",
         "folder_peek",
         "is_admin",
         "user_id",
@@ -189,6 +190,52 @@ def test_narrowed_mode(seeded, monkeypatch):
     assert body["add_menu"]["build"] is False and body["add_menu"]["source"] is False
     assert body["add_menu"]["upload"] is True
     assert "shelf" in body["lede"]
+
+
+@pytest.mark.parametrize(
+    ("destination", "sections", "h1", "add_label", "package"),
+    [
+        ("data_packages", {"data_package", "recipe"}, "Data packages", "New", True),
+        ("memory", {"memory_domain"}, "Memory", "Add", False),
+    ],
+)
+def test_named_destination(seeded, destination, sections, h1, add_label, package):
+    r = seeded["client"].get(
+        "/api/library/page", params={"destination": destination}, headers=_auth(seeded["admin_token"])
+    )
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["narrowed"] is True
+    assert {s["key"] for s in body["sections"]} <= sections
+    assert body["destination"]["h1"] == h1
+    assert body["destination"]["add_label"] == add_label
+    assert body["destination"]["empty"]["title"]
+    assert body["add_menu"]["package"] is package and body["add_menu"]["upload"] is False
+    if destination != "memory":
+        assert body["destination"]["received_items"] is None
+
+
+def test_unknown_destination_is_refused(seeded):
+    r = seeded["client"].get(
+        "/api/library/page", params={"destination": "marketplace"}, headers=_auth(seeded["admin_token"])
+    )
+    assert r.status_code == 422
+
+
+@pytest.mark.parametrize(
+    ("key", "switch", "expected"),
+    [
+        ("data_packages_named", False, "/library?section=data_package"),
+        ("memory_named", False, "/library?section=memory_domain"),
+        ("data_packages_named", True, None),
+        ("memory_named", True, None),
+    ],
+)
+def test_destination_pages_fall_back_to_the_library_band(key, switch, expected, monkeypatch):
+    from app.web.spa import REDIRECTS
+
+    monkeypatch.setattr("app.instance_config.get_named_browse_destinations_enabled", lambda: switch)
+    assert REDIRECTS[key](None, None) == expected
 
 
 def test_mark_journey_fires(seeded, monkeypatch):
