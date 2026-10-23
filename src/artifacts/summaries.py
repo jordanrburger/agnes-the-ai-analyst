@@ -28,8 +28,8 @@ import re
 from typing import Any
 
 from src.artifacts.errors import InvalidContent
-from src.artifacts.topics import TOPIC_STOPLIST
 from src.artifacts.links import enqueue_index
+from src.artifacts.topics import TOPIC_STOPLIST
 
 log = logging.getLogger(__name__)
 
