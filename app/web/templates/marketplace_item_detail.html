@@ -1484,7 +1484,7 @@
   function renderInstallActionsHtml(installed) {
     if (installed) {
       return `
-        <span class="status-pill status-mark" id="status-pill" data-tone="ready" data-colour="success"><span class="status-mark__label">Agents can use this</span></span>
+        <span class="status-pill status-mark" id="status-pill" data-tone="ready" data-color="success"><span class="status-mark__label">Agents can use this</span></span>
         <button class="btn-remove" id="remove-btn" type="button">✕ Remove from stack</button>
       `;
     }
@@ -1505,7 +1505,7 @@
       panel.classList.remove('detail-side__panel--ok', 'detail-side__panel--warn');
       if (installed) panel.classList.add('detail-side__panel--ok');
     }
-    chip.innerHTML = `<span class="status-mark detail-status" data-tone="${installed ? 'ready' : 'draft'}" data-colour="${installed ? 'success' : 'neutral'}">`
+    chip.innerHTML = `<span class="status-mark detail-status" data-tone="${installed ? 'ready' : 'draft'}" data-color="${installed ? 'success' : 'neutral'}">`
       + `<span class="status-mark__label">${installed ? 'Agents can use this' : 'Not added yet'}</span></span>`;
     note.textContent = installed
       ? 'Run /update-agnes-plugins in Claude Code to pick up the latest version.'

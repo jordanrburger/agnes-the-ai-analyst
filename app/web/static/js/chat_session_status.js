@@ -175,14 +175,14 @@
   };
 
   const INDICATOR_TONE = { running: "running", attention: "needs-you", done: "found", error: "failed" };
-  const INDICATOR_COLOUR = { running: "info", attention: "warning", done: "neutral", error: "destructive" };
+  const INDICATOR_COLOR = { running: "info", attention: "warning", done: "neutral", error: "destructive" };
   const INDICATOR_SHAPE = { running: "loader-circle", attention: "triangle-alert", error: "octagon-alert" };
 
   function indicatorMark(indicator) {
     const mark = document.createElement("span");
     mark.className = "status-mark status-mark--compact";
     mark.setAttribute("data-tone", INDICATOR_TONE[indicator]);
-    mark.setAttribute("data-colour", INDICATOR_COLOUR[indicator]);
+    mark.setAttribute("data-color", INDICATOR_COLOR[indicator]);
     mark.setAttribute("aria-hidden", "true");
     const box = document.createElement("span");
     box.className = "status-mark__box";

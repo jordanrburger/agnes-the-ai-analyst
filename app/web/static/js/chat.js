@@ -3802,7 +3802,7 @@ function renderSourcesChips(bubble, verdict, steps) {
     const flag = document.createElement("span");
     flag.className = "msg-source-flag status-mark";
     flag.setAttribute("data-tone", "needs-you");
-    flag.setAttribute("data-colour", "warning");
+    flag.setAttribute("data-color", "warning");
     flag.title = "No tool call in this turn touched these — the answer named them, nothing ran on them.";
     flag.appendChild(iconEl("triangle-alert", "status-mark__shape"));
     const flagWord = document.createElement("span");
@@ -6498,7 +6498,7 @@ function _makeSidebarItem(s) {
     const pausedMark = document.createElement("span");
     pausedMark.className = "status-mark";
     pausedMark.setAttribute("data-tone", "paused");
-    pausedMark.setAttribute("data-colour", "neutral");
+    pausedMark.setAttribute("data-color", "neutral");
     const pausedWord = document.createElement("span");
     pausedWord.className = "status-mark__label";
     pausedWord.textContent = "Paused";

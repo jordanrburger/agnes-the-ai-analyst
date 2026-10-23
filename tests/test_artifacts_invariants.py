@@ -138,6 +138,7 @@ ACTOR_SITES: dict[str, frozenset[tuple[str, str]]] = {
             ("app/api/chat_session_files.py", "publish_session_file._publish"),
             ("app/api/content_system_examples.py", "_publish"),
             ("app/api/home_pins.py", "create_pin_from_query"),
+            ("src/artifacts/working_copies.py", "WorkingCopies._publish_row"),
         }
     ),
 }

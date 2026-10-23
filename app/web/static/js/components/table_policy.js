@@ -32,11 +32,11 @@
 
   var MARK_TONE = { ok: "ready", info: "draft", warn: "needs-you", no: "failed" };
   var MARK_SHAPE = { "needs-you": "triangle-alert", failed: "octagon-alert" };
-  var MARK_COLOUR = { "needs-you": "warning", failed: "destructive", ready: "success" };
+  var MARK_COLOR = { "needs-you": "warning", failed: "destructive", ready: "success" };
 
   function statusMark(tone, label, klass) {
     var shape = MARK_SHAPE[tone];
-    return '<span class="status-mark ' + klass + '" data-tone="' + tone + '" data-colour="' + (MARK_COLOUR[tone] || "neutral") + '">' +
+    return '<span class="status-mark ' + klass + '" data-tone="' + tone + '" data-color="' + (MARK_COLOR[tone] || "neutral") + '">' +
       (shape ? '<svg class="ds-icon status-mark__shape" aria-hidden="true"><use href="#' + shape + '"/></svg>' : "") +
       '<span class="status-mark__label">' + esc(label) + "</span></span>";
   }

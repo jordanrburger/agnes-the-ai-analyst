@@ -7,7 +7,7 @@
   layout joins My day and Inbox zero. API: `GET`/`POST /api/me/home/pins`,
   `DELETE /api/me/home/pins/{id}`, `PUT /api/me/home/pins/order` and
   `GET /api/me/home/tile-candidates` (404 while the switch is off, 501 on DuckDB). New
-  table `home_pins` (migration `0384_home_pins`, Postgres only).
+  table `home_pins` (migration `0386_home_pins`, Postgres only).
 - **Pin to Home from a chat answer.** When an answer's query returns a single number, the
   answer's action row offers Pin to Home, which makes a private, owner-only live-data
   artifact for that query and pins it (`POST /api/me/home/pins/from-query`, people only).
@@ -20,4 +20,4 @@
 - **Your Home arrangement follows your account.** `GET`, `PUT` and `DELETE
   /api/me/home/layout` store it on the server (409 for a save based on an older copy,
   including one made before a reset; person credentials only); Home shows this browser's copy at once, then picks up a
-  newer one. New table `home_layouts` (migration `0385_home_layout`, Postgres only).
+  newer one. New table `home_layouts` (migration `0387_home_layout`, Postgres only).

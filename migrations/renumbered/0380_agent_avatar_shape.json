@@ -2,7 +2,9 @@
   "apply": [
     "0379_agnes_ops_views",
     "0380_knowledge_repository_index",
-    "0381_user_comment_emails"
+    "0381_user_comment_emails",
+    "0382_usage_events_file_idx",
+    "0383_artifact_working_copies"
   ],
-  "stamp": "0383_agent_avatar_shape"
+  "stamp": "0385_agent_avatar_shape"
 }
