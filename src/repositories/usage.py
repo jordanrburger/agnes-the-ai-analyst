@@ -1666,7 +1666,7 @@ class UsageRepository:
     def activity_top_skills(self, since: datetime, limit: int = 10, *, min_users: int) -> list[dict]:
         rows = self.conn.execute(
             """SELECT skill_name, COUNT(*) AS n,
-                      COUNT(DISTINCT COALESCE(user_id, username)) AS users,
+                      COUNT(DISTINCT user_id) AS users,
                       COUNT(DISTINCT CASE WHEN source IN ('curated', 'flea')
                                           THEN source || ':' || COALESCE(ref_id, '') END),
                       MIN(CASE WHEN source IN ('curated', 'flea') THEN source END),
@@ -1674,7 +1674,7 @@ class UsageRepository:
                  FROM usage_events
                  WHERE occurred_at >= ? AND skill_name IS NOT NULL
                  GROUP BY skill_name
-                 HAVING COUNT(DISTINCT COALESCE(user_id, username)) >= ?
+                 HAVING COUNT(DISTINCT user_id) >= ?
                  ORDER BY n DESC, skill_name LIMIT ?""",
             [since, min_users, limit],
         ).fetchall()

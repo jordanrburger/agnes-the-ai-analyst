@@ -459,11 +459,11 @@ class TestBuildActivityLeaderboard:
         assert teams["No team"]["active_members"] == 1
 
 
-def _seed_skill_event(conn, n, skill, source, ref_id, user_id, occurred_at):
+def _seed_skill_event(conn, n, skill, source, ref_id, user_id, occurred_at, username=None):
     conn.execute(
         "INSERT INTO usage_events (id, session_id, session_file, username, event_type, skill_name, source, ref_id,"
         " occurred_at, processor_version, user_id) VALUES (?, 's', 's.jsonl', ?, 'tool_use', ?, ?, ?, ?, 2, ?)",
-        [f"e{n}", user_id, skill, source, ref_id, occurred_at, user_id],
+        [f"e{n}", username or user_id, skill, source, ref_id, occurred_at, user_id],
     )
 
 
@@ -487,10 +487,15 @@ class TestBuildActivitySkills:
         monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
         _skills_switch(monkeypatch, True)
         now = datetime.now(UTC).replace(tzinfo=None)
-        people = {"solo-watch": ["u1"] * 5, "pair-poll": ["u1", "u2", "u2"], "shared-plan": ["u1", "u2", "u3"]}
-        events = [(skill, user) for skill, users in people.items() for user in users]
-        for n, (skill, user) in enumerate(events):
-            _seed_skill_event(conn, n, skill, "builtin", None, user, now)
+        people = {
+            "solo-watch": [("u1", None)] * 5,
+            "pair-poll": [("u1", None), ("u2", None), ("u2", None)],
+            "legacy-pair": [("u1", None), (None, "u1@example.com"), ("u2", None)],
+            "shared-plan": [("u1", None), ("u2", None), ("u3", None)],
+        }
+        events = [(skill, uid, name) for skill, ids in people.items() for uid, name in ids]
+        for n, (skill, uid, name) in enumerate(events):
+            _seed_skill_event(conn, n, skill, "builtin", None, uid, now, username=name)
 
         result = act.build_activity_skills(30)
 

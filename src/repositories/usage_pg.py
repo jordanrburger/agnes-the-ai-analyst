@@ -1987,7 +1987,7 @@ class UsagePgRepository:
             rows = conn.execute(
                 sa.text(
                     """SELECT skill_name, COUNT(*) AS n,
-                              COUNT(DISTINCT COALESCE(user_id, username)) AS users,
+                              COUNT(DISTINCT user_id) AS users,
                               COUNT(DISTINCT CASE WHEN source IN ('curated', 'flea')
                                                   THEN source || ':' || COALESCE(ref_id, '') END),
                               MIN(CASE WHEN source IN ('curated', 'flea') THEN source END),
@@ -1995,7 +1995,7 @@ class UsagePgRepository:
                          FROM usage_events
                          WHERE occurred_at >= :since AND skill_name IS NOT NULL
                          GROUP BY skill_name
-                         HAVING COUNT(DISTINCT COALESCE(user_id, username)) >= :min_users
+                         HAVING COUNT(DISTINCT user_id) >= :min_users
                          ORDER BY n DESC, skill_name LIMIT :lim"""
                 ),
                 {"since": since, "min_users": min_users, "lim": limit},
