@@ -155,7 +155,6 @@ class UserGroupMembersPgRepository:
     ) -> None:
         self._refuse_if_service_account_targets_admin_group(user_id, group_id)
         with self._engine.begin() as conn:
-            self._refuse_if_protected(conn, user_id=user_id, group_id=group_id)
             conn.execute(
                 sa.text(
                     """INSERT INTO user_group_members

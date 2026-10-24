@@ -4006,6 +4006,21 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "An admin read one person's adoption detail (daily trend, skills or tools they used).",
     ),
+    "identity.protected": AuditEvent(
+        "identity.protected",
+        "mutation",
+        "Retired, no live writer: an operator on the host marked an account as a protected identity.",
+    ),
+    "identity.released": AuditEvent(
+        "identity.released",
+        "mutation",
+        "Retired, no live writer: an operator on the host cleared the protected-identity mark from an account.",
+    ),
+    "identity.protected_refused": AuditEvent(
+        "identity.protected_refused",
+        "auth",
+        "Retired, no live writer: a change to a protected identity was refused.",
+    ),
 }
 
 
