@@ -2518,14 +2518,12 @@ class TestQuarantineGates:
         404 — same as if the entity didn't exist (no leak via 403).
         Covers every ``_enforce_visibility`` caller in app/api/store.py
         + the marketplace flea detail."""
-        from src.repositories.store_entities import StoreEntitiesRepository
+        from src.repositories import store_entities_repo
 
         owner_id, owner_cookies = _create_user(web_client, "owner@x.com")
         entity_id, _sub_id = _seed_quarantined_entity(owner_id, "owner@x.com", "q3")
         (get_store_dir() / entity_id / "cover.png").write_bytes(b"\x89PNG\r\n\x1a\n")
-        conn = get_system_db()
-        StoreEntitiesRepository(conn).update(entity_id, photo_path="cover.png")
-        conn.close()
+        store_entities_repo().update(entity_id, photo_path="cover.png")
         r = web_client.get(f"/api/store/entities/{entity_id}/photo", cookies=owner_cookies)
         assert r.status_code == 200, "owner still sees the photo"
 
@@ -2979,11 +2977,11 @@ class TestArchiveSoftDelete:
         # And carries archived flag for the badge.
         row = next(r for r in installs if r["id"] == eid)
         assert row["visibility_status"] == "archived"
-        from src.repositories.store_entities import StoreEntitiesRepository
+        conn.close()
+        from src.repositories import store_entities_repo
 
         (get_store_dir() / eid / "cover.png").write_bytes(b"\x89PNG\r\n\x1a\n")
-        StoreEntitiesRepository(conn).update(eid, photo_path="cover.png")
-        conn.close()
+        store_entities_repo().update(eid, photo_path="cover.png")
         r = web_client.get(f"/api/store/entities/{eid}/photo", cookies=other_cookies)
         assert r.status_code == 200, "the installer's stack card keeps its cover"
         _, stranger_cookies = _create_user(web_client, "stranger@x.com")
