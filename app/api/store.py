@@ -3143,12 +3143,16 @@ def _resolve_components(component_ids: list[str], user: dict, conn) -> list[dict
             )
         seen.add(cid)
         entity = repo.get(cid)
+        if entity:
+            try:
+                _enforce_visibility(entity, user, conn)
+            except HTTPException:
+                entity = None
         if not entity:
             raise HTTPException(
                 status_code=404,
                 detail={"code": "component_not_found", "component_id": cid},
             )
-        _enforce_visibility(entity, user, conn)
         if entity.get("type") not in _COMPOSABLE_TYPES:
             raise HTTPException(
                 status_code=422,

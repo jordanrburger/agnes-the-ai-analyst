@@ -62,9 +62,6 @@ def test_own_private_entity_is_installable_by_its_author(web_client: TestClient)
 
 
 def test_others_private_entity_answers_like_a_missing_one(web_client: TestClient):
-    """A third party holding the entity_id of someone else's private item gets
-    the same 404 as for an id that does not exist, so install and status do not
-    confirm that the item exists."""
     owner_id, _owner_cookies = _create_user(web_client, "owner@x.com")
     entity_id, _sub_id = _seed_quarantined_entity(
         owner_id,
@@ -151,9 +148,6 @@ def test_own_quarantined_entity_still_undeletable(web_client: TestClient):
 
 
 def test_others_private_entity_still_undeletable(web_client: TestClient):
-    """Ownership is checked before the exemption — a third party who cannot see
-    the item is refused as for a missing one, never reaching the `hidden`
-    branch at all."""
     owner_id, _owner_cookies = _create_user(web_client, "owner@x.com")
     entity_id, _sub_id = _seed_quarantined_entity(
         owner_id,
