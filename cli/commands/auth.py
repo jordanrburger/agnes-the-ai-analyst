@@ -66,7 +66,7 @@ def _manual_token_hint() -> None:
         "\nManual fallback — create a token in your browser, then import it:\n"
         f"  1. Open {server}/settings/api\n"
         "  2. Click 'Create token', name it (e.g. 'cli'), copy it\n"
-        "  3. agnes auth import-token --token <paste-token>",
+        "  3. agnes auth import-token  (paste the token when asked)",
         err=True,
     )
 
@@ -918,7 +918,6 @@ def import_token(
     Example:
 
         agnes auth import-token --server https://agnes.example.com
-        agnes auth import-token --token "$AGNES_PAT"
     """
     import os
 

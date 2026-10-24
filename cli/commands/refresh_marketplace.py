@@ -299,7 +299,7 @@ def refresh_marketplace(
                 {
                     "detail": {
                         "kind": "auth_failed",
-                        "hint": "No token. Run: agnes auth import-token --token <PAT>",
+                        "hint": "No token. Run: agnes auth import-token",
                     }
                 },
             ),
