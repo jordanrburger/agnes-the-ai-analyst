@@ -156,12 +156,20 @@ def test_query_over_ten_words_is_422(env):
     assert ok.status_code == 200, ok.text
 
 
-def test_unsynced_catalog_is_503_discovery_unavailable(env, pg_engine):
+@pytest.mark.parametrize(
+    ("wallet_on", "status", "body"),
+    [
+        (True, 503, {"error": "discovery_unavailable", "detail": "catalog not synced yet"}),
+        (False, 404, {"error": "wallet_disabled"}),
+    ],
+)
+def test_unsynced_catalog_refusal(env, pg_engine, monkeypatch, wallet_on, status, body):
+    monkeypatch.setattr("app.api.wallet_purchases.switch_value", lambda name: name == "wallet" and wallet_on)
     with pg_engine.begin() as conn:
         conn.execute(sa.text("DELETE FROM x402_catalog_sync"))
     r = env["client"].get("/api/v1/wallet/services", headers=env["admin"])
-    assert r.status_code == 503
-    assert r.json() == {"error": "discovery_unavailable", "detail": "catalog not synced yet"}
+    assert r.status_code == status
+    assert r.json() == body
 
 
 def test_request_path_never_reads_the_catalog(env, monkeypatch):

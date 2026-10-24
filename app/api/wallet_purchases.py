@@ -15,6 +15,7 @@ from app.api.wallet_caller import CallerNotResolved, WalletCaller, resolve, reso
 from app.api.wallet_refs import FundingView
 from app.auth.dependencies import get_current_user
 from app.instance_config import get_value
+from app.switches import switch_value
 from src.audit_helpers import log_safe
 from src.repositories import RequiresPostgresBackend, wallet_repo
 from src.wallet.catalog import catalog_freshness
@@ -23,6 +24,7 @@ from src.wallet.discovery import MAX_QUERY_WORDS, catalog_status, discover
 from src.wallet.funding import resolve_funding
 from src.wallet.networks import Network, network_for
 from src.wallet.refusals import Refusal, WalletRefused
+from src.wallet.runnable import can_run_agent
 from src.wallet.service import (
     InvalidPurchaseRequest,
     MerchantUnreachable,
@@ -34,7 +36,6 @@ from src.wallet.service import (
     funding_view,
     validate_purchase_request,
 )
-from src.wallet.runnable import can_run_agent
 from src.wallet.signer import SignerMismatch
 from src.wallet.units import usd_to_atomic
 
@@ -104,7 +105,9 @@ class WalletStatusView(BaseModel):
     mandate_id: str | None
     task: str | None
     remaining_usd: str | None = Field(None, description="`null` when the budget is shared with you by the agent owner.")
-    outstanding_usd: str | None = Field(None, description="`null` when the budget is shared with you by the agent owner.")
+    outstanding_usd: str | None = Field(
+        None, description="`null` when the budget is shared with you by the agent owner."
+    )
     recent: list[WalletPurchaseSummary]
     authorization_ceiling_seconds: int | None = Field(
         None,
@@ -368,6 +371,10 @@ def _discovery_network() -> Network:
     "/services",
     response_model=DiscoveryView,
     responses={
+        404: {
+            "model": WalletError,
+            "description": "`wallet_disabled`: the `wallet` switch is off and the catalog was never synced.",
+        },
         422: {"model": WalletError, "description": "A parameter is malformed."},
         503: {"model": WalletError, "description": "The discovery catalog has not been synced yet."},
     },
@@ -402,6 +409,8 @@ async def discover_services(
     try:
         services = await asyncio.to_thread(discover, query, network, max_price_atomic, limit)
     except WalletRefused as exc:
+        if exc.code is Refusal.discovery_unavailable and not switch_value("wallet"):
+            return _error(404, Refusal.wallet_disabled.value)
         return _error(503, exc.code.value, exc.detail or None)
     status = await asyncio.to_thread(catalog_status)
     synced_at = status["last_success_at"] if status else None
