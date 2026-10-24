@@ -1840,6 +1840,10 @@ tr.is-expired,
   table-layout: fixed;
 }
 
+.data-table--stack th.index-actions-cell {
+  width: 76px;
+}
+
 .data-table--fixed {
   table-layout: fixed;
   min-width: 56rem;
