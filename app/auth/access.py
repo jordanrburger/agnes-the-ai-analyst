@@ -728,7 +728,11 @@ def require_admin_all_surface(
     return user
 
 
-def require_agent_profiles_enabled() -> None:
+def require_agent_profiles_enabled(user: Any = Depends(get_current_user)) -> None:
+    ensure_agent_profiles_enabled()
+
+
+def ensure_agent_profiles_enabled() -> None:
     """Dependency: 403 the whole request when the instance-level Agent
     profiles toggle is off.
 
@@ -759,7 +763,7 @@ def require_agent_profiles_enabled() -> None:
         )
 
 
-def require_graph_enabled() -> None:
+def require_graph_enabled(user: Any = Depends(get_current_user)) -> None:
     """Dependency: 404 the whole request when ``graph.enabled`` is off.
 
     Mounted as a router-level ``dependencies=[...]`` entry (not
@@ -824,14 +828,14 @@ def token_graph_disabled(token: str) -> bool:
     return agent_graph_disabled(caller_agent_id(None, verify_token(token)))
 
 
-def require_wallet_spending_enabled() -> None:
+def require_wallet_spending_enabled(user: Any = Depends(get_current_user)) -> None:
     from app.switches import switch_value
 
     if not switch_value("wallet"):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail={"kind": "wallet_disabled"})
 
 
-def require_voice_calls_enabled() -> None:
+def require_voice_calls_enabled(user: Any = Depends(get_current_user)) -> None:
     from src.voice.config import voice_config
 
     if not voice_config().enabled:

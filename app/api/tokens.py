@@ -240,7 +240,7 @@ async def create_token(
     return result
 
 
-def _require_session_store() -> None:
+def _require_session_store(user: dict = Depends(get_current_user)) -> None:
     client_sessions_repo()
 
 

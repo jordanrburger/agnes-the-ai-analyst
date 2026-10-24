@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel
 
 from app.auth.access import require_admin
+from app.auth.dependencies import get_current_user
 from app.auth.pat_resolver import TELEMETRY_SCOPE, pat_is_expired
 from app.auth.super_admin import require_transcript_access
 from app.worker.kinds_client_session_projection import enqueue_projections
@@ -105,7 +106,7 @@ class QuietTelemetryResponse(BaseModel):
     members: list[QuietMemberRow]
 
 
-def require_quiet_telemetry() -> None:
+def require_quiet_telemetry(user: dict = Depends(get_current_user)) -> None:
     from src.session_telemetry.quiet import enabled
 
     if not enabled():

@@ -10,7 +10,7 @@ from app.agents_model import is_admin_manageable_system_agent, may_manage_agent
 from app.api.agents_admin import AgentReachResponse, _load_agent
 from app.api.agents_builder_shared import _granted_agent_ids
 from app.auth.access import is_user_admin, require_agent_profiles_enabled
-from app.auth.dependencies import _get_db, require_person_credential
+from app.auth.dependencies import _get_db, get_current_user, require_person_credential
 from app.auth.super_admin import admin_reaches_item
 from app.services.agent_recipient_reach import build_recipient_reach
 from src.personal_agent.provisioning import is_personal_agent
@@ -21,7 +21,7 @@ from src.standing_instructions import settings as standing_settings
 DISABLED_CODE = "agent_panel_disabled"
 
 
-def require_agent_panel_enabled() -> None:
+def require_agent_panel_enabled(user: Any = Depends(get_current_user)) -> None:
     from app.switches import switch_value
 
     if not bool(switch_value("agent_panel")):

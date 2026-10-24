@@ -44,7 +44,7 @@ from src.semantic.metric_contract import (
 )
 
 
-def require_metric_governance() -> None:
+def require_metric_governance(user: Any = Depends(get_current_user)) -> None:
     from app.instance_config import get_metric_governance_enabled
 
     if not get_metric_governance_enabled():

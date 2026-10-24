@@ -20,7 +20,7 @@ from src.repositories.company_decision_usage_pg import SOURCE_ANALYST, SOURCE_AP
 from src.repositories.company_decisions_pg import ACTIVE
 
 
-def require_company_decisions() -> None:
+def require_company_decisions(user: Any = Depends(get_current_user)) -> None:
     from app.instance_config import get_company_decisions_enabled
 
     if not get_company_decisions_enabled():
