@@ -1,18 +1,55 @@
 import { JumpToLatest, ThinkingIndicator } from '@keboola/design'
+import { Fragment, useLayoutEffect, useMemo, useRef } from 'react'
 import { activityLabel } from './activityLabel'
-import { AssistantMessage, type AssistantIdentity } from './AssistantMessage'
-import type { TranscriptState } from './model'
+import type { SendFeedback } from './AnswerFooter'
+import {
+  AssistantMessage,
+  type ArtifactCards,
+  type AssistantIdentity,
+  type Suggest,
+} from './AssistantMessage'
+import type { Citations } from './citation'
+import type { DecisionHandlers } from './DecisionView'
+import type { FileChipsContext } from './FileChips'
+import type { ChatNotice, TranscriptItem, TranscriptState } from './model'
+import { questionBefore } from './answerHandoff'
 import { NoticeRow } from './NoticeRow'
+import type { NotesContext } from './notesContext'
+import { END, placeRuns } from './runCards'
+import { RunCardSlot } from './RunCardSlot'
+import type { RunCardView } from './useRunCards'
+import { standingByMessage } from './standing'
+import { StandingLine } from './StandingLine'
+import { useProgressive } from './useProgressive'
 import { useStickToBottom } from './useStickToBottom'
+import { waitingOn } from './waitingOn'
 import { UserMessage, type Viewer } from './UserMessage'
 
+const OLDER_TRIGGER_PX = 160
+const OVERFLOW_SLACK_PX = 40
+
 export interface TranscriptProps {
+  chatKey: string | null
   state: TranscriptState
   identity: AssistantIdentity
   viewer: Viewer
+  topNotice: ChatNotice | null
+  revalidating: boolean
+  hasOlder: boolean
+  onOlder: () => void
   onRetry: (clientMsgId: string) => void
   onDiscard: (clientMsgId: string) => void
   onContinue: (() => void) | null
+  onFeedback: SendFeedback
+  onAskAgain: (() => void) | null
+  decisionHandlers: DecisionHandlers
+  notes: NotesContext
+  suggest: Suggest | null
+  artifactCards: ArtifactCards | null
+  fileChips: FileChipsContext | null
+  citations: Citations | null
+  paneErrored: ReadonlySet<string>
+  runCards?: readonly RunCardView[]
 }
 
 const isAnswering = (state: TranscriptState) => {
@@ -26,45 +63,173 @@ const isAnswering = (state: TranscriptState) => {
   )
 }
 
+const lastIndexOf = (items: readonly TranscriptItem[], role: 'user' | 'assistant') => {
+  for (let i = items.length - 1; i >= 0; i -= 1) {
+    const item = items[i]
+    if (item?.kind === 'message' && item.message.role === role) return i
+  }
+  return -1
+}
+
+const itemKey = (item: TranscriptItem | undefined) =>
+  item ? (item.kind === 'notice' ? item.notice.id : item.message.id) : ''
+
 export const Transcript = ({
+  chatKey,
   state,
   identity,
   viewer,
+  topNotice,
+  revalidating,
+  hasOlder,
+  onOlder,
   onRetry,
   onDiscard,
   onContinue,
+  onFeedback,
+  onAskAgain,
+  decisionHandlers,
+  notes,
+  suggest,
+  artifactCards,
+  fileChips,
+  citations,
+  paneErrored,
+  runCards = [],
 }: TranscriptProps) => {
+  const standing = useMemo(
+    () => standingByMessage(state.items, state.liveStanding),
+    [state.items, state.liveStanding],
+  )
+  const placedRuns = useMemo(
+    () =>
+      placeRuns(
+        runCards.map((view) => view.entry),
+        state.items,
+      ),
+    [runCards, state.items],
+  )
+  const viewByKey = useMemo(
+    () => new Map(runCards.map((view) => [view.entry.key, view])),
+    [runCards],
+  )
   const sent = state.items.filter((i) => i.kind === 'message' && i.message.role === 'user').length
   const { ref, atBottom, onScroll, jump } = useStickToBottom(state, sent)
-  const thinking = state.turnInFlight && !isAnswering(state)
+  const { hidden, flush } = useProgressive(state.items.length, chatKey)
+  const cardsAt = (slot: number | typeof END) =>
+    [...placedRuns]
+      .filter(([at]) =>
+        slot === END || at === END ? at === slot : slot === hidden ? at <= hidden : at === slot,
+      )
+      .flatMap(([, entries]) => entries)
+      .flatMap((entry) => {
+        const view = viewByKey.get(entry.key)
+        return view ? [<RunCardSlot key={`run-${entry.key}`} view={view} />] : []
+      })
+  const thinking = state.turnInFlight && !isAnswering(state) && waitingOn(state) === null
+  const shown = state.items.slice(hidden)
+  const lastUser = lastIndexOf(state.items, 'user')
+  const lastAnswer = lastIndexOf(state.items, 'assistant')
+  const anchor = useRef({ first: '', height: 0 })
+
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const first = itemKey(shown[0])
+    const before = anchor.current
+    if (before.first && first !== before.first && !atBottom) {
+      el.scrollTop += el.scrollHeight - before.height
+    }
+    anchor.current = { first, height: el.scrollHeight }
+  })
+
+  const nearTop = () => {
+    const el = ref.current
+    if (!el) return false
+    return el.scrollTop < OLDER_TRIGGER_PX || el.scrollHeight <= el.clientHeight + OVERFLOW_SLACK_PX
+  }
+
+  useLayoutEffect(() => {
+    if (hidden === 0 && hasOlder && nearTop()) onOlder()
+  })
+
+  const renderItem = (item: TranscriptItem, index: number) => {
+    if (item.kind === 'notice') {
+      return (
+        <NoticeRow
+          key={item.notice.id}
+          notice={item.notice}
+          onContinue={index > lastUser ? onContinue : null}
+          onRetry={
+            index <= lastUser
+              ? null
+              : item.notice.resendId
+                ? () => onRetry(item.notice.resendId ?? '')
+                : onAskAgain
+          }
+        />
+      )
+    }
+    const { message } = item
+    return message.role === 'user' ? (
+      <Fragment key={message.id}>
+        <UserMessage
+          message={message}
+          viewer={viewer}
+          onRetry={onRetry}
+          onDiscard={onDiscard}
+          client={notes.client}
+          chatId={notes.chatId}
+        />
+        {(standing.get(message.persistedId ?? message.id) ?? []).map((event) => (
+          <StandingLine key={event.revisionId} event={event} context={notes} />
+        ))}
+      </Fragment>
+    ) : (
+      <AssistantMessage
+        key={message.id}
+        message={message}
+        identity={identity}
+        onFeedback={onFeedback}
+        onAskAgain={index === lastAnswer && onAskAgain ? onAskAgain : undefined}
+        question={questionBefore(state.items, index)}
+        decisions={state.decisions}
+        decisionHandlers={decisionHandlers}
+        suggest={index === lastAnswer && index > lastUser && suggest ? suggest : undefined}
+        artifactCards={artifactCards ?? undefined}
+        fileChips={fileChips ?? undefined}
+        citations={citations ?? undefined}
+        paneErrored={paneErrored}
+      />
+    )
+  }
+
   return (
     <div className="tw:relative tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:overflow-hidden">
       <div
         ref={ref}
-        onScroll={onScroll}
-        className="tw:relative tw:flex-1 tw:overflow-y-auto tw:px-4 tw:py-6"
+        onScroll={() => {
+          onScroll()
+          if (!nearTop()) return
+          if (hidden > 0) flush()
+          else if (hasOlder) onOlder()
+        }}
+        className={`tw:relative tw:flex-1 tw:overflow-y-auto tw:px-4 tw:py-6 tw:transition-opacity ${revalidating ? 'tw:opacity-70' : ''}`}
         role="log"
         aria-live="polite"
         aria-label="Messages"
+        aria-busy={revalidating || hidden > 0}
+        inert={revalidating}
       >
         <div className="tw:mx-auto tw:flex tw:max-w-4xl tw:flex-col tw:gap-6">
-          {state.items.map((item) => {
-            if (item.kind === 'notice') {
-              return <NoticeRow key={item.notice.id} notice={item.notice} onContinue={onContinue} />
-            }
-            const { message } = item
-            return message.role === 'user' ? (
-              <UserMessage
-                key={message.id}
-                message={message}
-                viewer={viewer}
-                onRetry={onRetry}
-                onDiscard={onDiscard}
-              />
-            ) : (
-              <AssistantMessage key={message.id} message={message} identity={identity} />
-            )
-          })}
+          {topNotice && <NoticeRow notice={topNotice} onContinue={null} onRetry={null} />}
+          {shown.map((item, offset) => (
+            <Fragment key={itemKey(item)}>
+              {cardsAt(offset + hidden)}
+              {renderItem(item, offset + hidden)}
+            </Fragment>
+          ))}
+          {cardsAt(END)}
           {thinking && <ThinkingIndicator label={activityLabel(state.activity)} />}
         </div>
       </div>

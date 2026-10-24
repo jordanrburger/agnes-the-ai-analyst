@@ -6,7 +6,7 @@ import { meProfileApi, profileKeys } from '../../features/me-profile/api'
 import { apiSections } from '../../features/me-profile/sections'
 import { useTokensQuery } from '../../features/me-profile/tokens'
 import { settingsNav, SettingsPending } from '../../features/settings/nav'
-import { DetailPage } from '../../patterns'
+import { DetailPage, useLookNext } from '../../patterns'
 
 export const Route = createFileRoute('/settings/api')({
   pendingComponent: SettingsPending,
@@ -14,6 +14,7 @@ export const Route = createFileRoute('/settings/api')({
 })
 
 function SettingsApiRoute() {
+  const lookNext = useLookNext()
   const { api: client, bootstrap } = Route.useRouteContext()
   const api = meProfileApi(client)
   const query = useQuery({ queryKey: profileKeys.profile, queryFn: api.profile })
@@ -33,7 +34,7 @@ function SettingsApiRoute() {
       failed="Your tokens could not be loaded. Reload to try again."
       notFound={query.error instanceof ApiError && query.error.status === 404}
       header={() => ({
-        eyebrow: 'Settings',
+        eyebrow: lookNext ? undefined : 'Settings',
         title: 'API & CLI',
         subtitle: 'Tokens for the agnes CLI, scripts and editors.',
       })}

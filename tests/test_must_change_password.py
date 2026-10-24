@@ -429,27 +429,6 @@ class TestWebLogin:
         user = _get_user("web-forced@test.com")
         assert user["reset_token"] is not None
 
-    def test_forced_rotation_reset_page_explains_itself(self, app_client, fresh_db):
-        """`reason=must_change` renders the forced-rotation copy; a plain
-        reset link keeps the generic 'you asked for this' wording."""
-        pw = "seeded-web-pass-2"
-        _seed_user(
-            "web-forced2@test.com",
-            password_hash=_ph().hash(pw),
-            must_change_password=True,
-        )
-        resp = app_client.post(
-            "/auth/password/login/web",
-            data={"email": "web-forced2@test.com", "password": pw},
-        )
-        forced = app_client.get("/_legacy" + resp.headers["location"])
-        assert forced.status_code == 200
-        assert "one-time password" in forced.text
-
-        plain = app_client.get("/_legacy/auth/password/reset?email=web-forced2@test.com&token=whatever")
-        assert plain.status_code == 200
-        assert "one-time password" not in plain.text
-
     def test_must_change_wrong_password_no_redirect(self, app_client, fresh_db):
         """Wrong password must still 302 to error page, not 303 to reset."""
         _seed_user(

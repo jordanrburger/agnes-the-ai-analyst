@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from src.corporate_memory.scope import MemoryReader
+from src.corporate_memory.scope import ALL, MemoryReader
 
 import logging
 import time
@@ -25,10 +25,17 @@ from src.corporate_memory.improvement_decision import (
 )
 from src.corporate_memory.improvement_prompt import STATEMENT_FINDING, STATEMENT_RULE, collapse
 from src.corporate_memory.personal_capture import route_pending_personal
-from src.corporate_memory.policy import CONFLICT_AWARE_KEY, IMPROVEMENT_AGENT_ACTOR
+from src.corporate_memory.policy import CONFLICT_AWARE_KEY, IMPROVEMENT_AGENT_ACTOR, SCOPE_KEEPING_ACTIONS
+from src.corporate_memory.proposal_combine import (
+    COMBINABLE_ACTION,
+    MAX_COMBINE_CANDIDATES,
+    combinable,
+    judge_combination,
+    merge_enabled,
+)
 from src.corporate_memory.retrieval import Candidate, CandidateIndex, load_candidates, load_rejected_candidates
 from src.corporate_memory.checks import checks_disabled_reason
-from src.corporate_memory.review import auto_apply_if_allowed
+from src.corporate_memory.review import auto_apply_if_allowed, combine_into
 from src.corporate_memory.source_gaps import (
     GAP_FIX,
     GAP_KNOWLEDGE,
@@ -42,6 +49,7 @@ from src.knowledge_directive_scan import scan_for_agent_directives
 from src.repositories import (
     improvement_proposals_repo,
     memory_domains_repo,
+    memory_items_repo,
     memory_signals_repo,
     resource_grants_repo,
     resource_source_tags_repo,
@@ -134,9 +142,26 @@ def _gap_route(decision: Decision, entities: list[str]) -> dict[str, Any]:
     return {"gap_kind": GAP_FIX, "metric_id": metric_id_for_entities(entities)}
 
 
+def _proposed_scope(decision: Decision) -> str:
+    if decision.action not in SCOPE_KEEPING_ACTIONS or not decision.target_id:
+        return ALL
+    target = memory_items_repo().get(decision.target_id, reader=MemoryReader.organisation())
+    return str(target["scope"]) if target else ALL
+
+
 def _connection_domain_ids(connection_id: str) -> list[str]:
     tags = resource_source_tags_repo().list_for_source(connection_id)
     return [t["resource_id"] for t in tags if t["resource_type"] == MEMORY_DOMAIN_RESOURCE]
+
+
+def _domain_ids(decision: Decision, signal: dict) -> list[str]:
+    if signal.get("source") == KAI_MEMORY_SOURCE:
+        return _connection_domain_ids(signal["source_ref"])
+    return list(decision.domain_ids)
+
+
+def _subject_id(signal: dict) -> str:
+    return f"{signal.get('source')}/{signal.get('thread_id')}#{signal.get('signal_ordinal')}"
 
 
 class _Run:
@@ -161,6 +186,7 @@ class _Run:
             "created": 0,
             "source_gaps": 0,
             "attached": 0,
+            "combined": 0,
             "no_change": 0,
             "skipped": 0,
             "held_source_gaps": 0,
@@ -213,14 +239,12 @@ class _Run:
         return True
 
     def _write(self, decision: Decision, signal: dict, reopen: dict[str, str] | None = None) -> None:
-        domain_ids = list(decision.domain_ids)
-        if signal.get("source") == KAI_MEMORY_SOURCE:
-            domain_ids = _connection_domain_ids(signal["source_ref"])
+        domain_ids = _domain_ids(decision, signal)
         payload = {
             "title": decision.title,
             "statement": decision.statement,
             "entities": _entities(signal),
-            "scope": "all",
+            "scope": _proposed_scope(decision),
             "audience_hint": signal.get("audience_hint"),
             "domain_ids": domain_ids,
             "conflict_item_ids": list(decision.conflict_item_ids),
@@ -369,10 +393,79 @@ class _Run:
         elif decision.action == "attach" and decision.target_id:
             if not self._attach(decision.target_id, signal):
                 self._write_unless_finding(fallback_decision(signal, "attach target closed"), signal, reopen)
-        else:
+        elif not self._combined(decision, signal, ranked, reopen):
             self._write(decision, signal, reopen)
         handled.add(key)
         return self._last_touched
+
+    def _combine_candidates(
+        self, ranked: list[tuple[Candidate, float]], domain_ids: list[str], scope: str
+    ) -> list[dict]:
+        found: list[dict] = []
+        for candidate, _ in ranked:
+            if candidate.kind != "proposal" or set(candidate.domain_ids) != set(domain_ids):
+                continue
+            proposal = self.proposals.get(candidate.id, reader=MemoryReader.organisation())
+            if proposal is not None and combinable(proposal, domain_ids=domain_ids, scope=scope):
+                found.append(proposal)
+            if len(found) == MAX_COMBINE_CANDIDATES:
+                break
+        return found
+
+    def _combined(
+        self, decision: Decision, signal: dict, ranked: list[tuple[Candidate, float]], reopen: dict[str, str] | None
+    ) -> bool:
+        if (
+            reopen is not None
+            or decision.action != COMBINABLE_ACTION
+            or decision.fallback
+            or decision.statement_kind != STATEMENT_RULE
+            or _target_kind(signal) != TARGET_KIND_MEMORY
+            or signal.get("approved_upstream")
+            or not merge_enabled()
+        ):
+            return False
+        domain_ids = _domain_ids(decision, signal)
+        scope = _proposed_scope(decision)
+        candidates = self._combine_candidates(ranked, domain_ids, scope) if domain_ids else []
+        remaining = self.deadline - time.monotonic()
+        if not candidates or remaining < MIN_CALL_SECONDS:
+            return False
+        try:
+            combination = judge_combination(
+                self.extractor,
+                title=decision.title,
+                statement=decision.statement,
+                candidates=candidates,
+                subject_id=_subject_id(signal),
+                timeout_s=remaining,
+            )
+        except (LLMRateLimitError, LLMTimeoutError) as exc:
+            raise _Stop from exc
+        if combination is None:
+            return False
+        target = next(p for p in candidates if p["id"] == combination.proposal_id)
+        combined = combine_into(
+            combination.proposal_id,
+            statement=combination.statement,
+            title=combination.title,
+            expected_statement=str((target.get("payload") or {}).get("statement") or ""),
+            domain_ids=domain_ids,
+            scope=scope,
+            reason=f"Combined with a related signal: {combination.reason}".strip(),
+            entities=_entities(signal),
+            audience_hint=signal.get("audience_hint"),
+            evidence=[_evidence(signal)],
+        )
+        if not combined:
+            return False
+        self.stats["combined"] += 1
+        self._touch(combination.proposal_id)
+        self.index.replace(
+            Candidate("proposal", combination.proposal_id, combination.title, combination.statement, tuple(domain_ids))
+        )
+        self._after_write(combination.proposal_id)
+        return True
 
     def _decide(self, signal: dict, ranked: list[tuple[Candidate, float]]) -> Decision:
         remaining = self.deadline - time.monotonic()

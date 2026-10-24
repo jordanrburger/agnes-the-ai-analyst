@@ -143,13 +143,6 @@ class CoordinationBackend(ABC):
 
     # -- Streams (bounded, replayable append log) ----------------------------
     #
-    # Wave-2F task 3: outbound chat-frame replay on WS reconnect. A stream is
-    # a bounded, ordered log under one key — append trims it to the most
-    # recent ``maxlen`` entries, read returns whatever is currently
-    # retained. Unlike ``kv_*``/``incr``, entries have no individual TTL:
-    # retention is purely maxlen-based (the caller picks a maxlen sized to
-    # the replay window it actually needs).
-    #
     # ``after_seq`` filters by an ``int`` field named ``"seq"`` *inside*
     # each entry dict — NOT by the opaque id ``stream_append`` returns.
     # Callers own the seq numbering (see ``app.chat.frame_seq``); this
@@ -160,7 +153,7 @@ class CoordinationBackend(ABC):
     # feature, not crash the coordination backend.
 
     @abstractmethod
-    def stream_append(self, key: str, entry: dict, *, maxlen: int) -> str:
+    def stream_append(self, key: str, entry: dict, *, maxlen: int, ttl_s: int) -> str:
         """Append ``entry`` to the bounded stream ``key``, trimming to at
         most the ``maxlen`` most-recently-appended entries.
 

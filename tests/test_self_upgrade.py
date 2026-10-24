@@ -428,6 +428,8 @@ def test_python_is_uv_tool_install_uv_tool_dir_nonzero_exit(monkeypatch):
 _WIN_PROFILE = "C:\\Users\\analyst\\AppData"
 _WIN_UV_TOOL_ROOT = _WIN_PROFILE + "\\Roaming\\uv\\tools"
 _WIN_PACKAGED_ROAMING = _WIN_PROFILE + "\\Local\\Packages\\Claude_1a2b3c4d5e6f7\\LocalCache\\Roaming"
+_WIN_USER = "C:\\Users\\analyst"
+_WIN_AGNES_TOOL_VENV = _WIN_USER + "\\.agnes\\uv\\tools\\agnes-the-ai-analyst"
 
 
 def _as_windows_with_uv_tool_root(monkeypatch, prefix: str) -> None:
@@ -464,6 +466,28 @@ def test_windows_literal_uv_tool_prefix_is_uv_tool_when_realpath_follows_the_red
     redirected = {literal: _WIN_PACKAGED_ROAMING + "\\uv\\tools\\agnes-the-ai-analyst"}
     monkeypatch.setattr("cli.commands.self_upgrade.os.path.realpath", lambda p: redirected.get(p, p))
     assert su._classify_install_method() == ("uv-tool", {})
+
+
+@pytest.mark.no_routing_override
+@pytest.mark.parametrize(
+    ("prefix", "uv_tool_dir"),
+    [
+        (_WIN_AGNES_TOOL_VENV, _WIN_USER + "\\.agnes\\uv\\tools"),
+        (_WIN_UV_TOOL_ROOT + "\\agnes-the-ai-analyst", None),
+        (_WIN_PACKAGED_ROAMING + "\\uv\\tools\\agnes-the-ai-analyst", None),
+    ],
+)
+def test_windows_uv_tool_install_keeps_the_dirs_it_was_installed_with(monkeypatch, prefix, uv_tool_dir):
+    from cli.commands import self_upgrade as su
+
+    _as_windows_with_uv_tool_root(monkeypatch, prefix)
+    monkeypatch.setenv("USERPROFILE", _WIN_USER)
+    assert su._classify_install_method() == ("uv-tool", {})
+    env = su._uv_env()
+    assert (env or {}).get("UV_TOOL_DIR") == uv_tool_dir
+    if uv_tool_dir:
+        assert env["UV_TOOL_BIN_DIR"] == _WIN_USER + "\\.local\\bin"
+        assert env["UV_PYTHON_INSTALL_DIR"] == _WIN_USER + "\\.agnes\\uv\\python"
 
 
 @pytest.mark.no_routing_override
@@ -970,10 +994,17 @@ def test_windows_deferred_staging_failure_is_failsafe(monkeypatch):
 
 
 @pytest.mark.no_routing_override
-def test_spawn_windows_deferred_update_builds_detached_popen(monkeypatch, tmp_path):
+@pytest.mark.parametrize(
+    ("prefix", "uv_tool_dir"),
+    [(None, None), (_WIN_AGNES_TOOL_VENV, _WIN_USER + "\\.agnes\\uv\\tools")],
+)
+def test_spawn_windows_deferred_update_builds_detached_popen(monkeypatch, tmp_path, prefix, uv_tool_dir):
     from cli.commands import self_upgrade as su
 
     monkeypatch.setattr("cli.commands.self_upgrade.sys.platform", "win32")
+    monkeypatch.setenv("USERPROFILE", _WIN_USER)
+    if prefix:
+        monkeypatch.setattr("cli.commands.self_upgrade.sys.prefix", prefix)
     monkeypatch.setattr("cli.commands.self_upgrade.shutil.which", lambda n: "uv.exe")
     monkeypatch.setattr(su, "_helper_interpreter", lambda: r"C:\base\python.exe")
     monkeypatch.setattr(su, "_wheel_cache_dir", lambda: tmp_path / "wheels")
@@ -1009,6 +1040,7 @@ def test_spawn_windows_deferred_update_builds_detached_popen(monkeypatch, tmp_pa
 
     assert argv[7] == str(install_state_dir())
     assert captured["kw"]["creationflags"] & 0x00000008  # DETACHED_PROCESS
+    assert (captured["kw"]["env"] or {}).get("UV_TOOL_DIR") == uv_tool_dir
     # Staged under the real PEP 427 wheel filename (NOT a bare "<version>.whl",
     # which `uv tool install` rejects with "Must have a version" — that was the bug).
     assert (tmp_path / "wheels" / "agnes_the_ai_analyst-0.72.2-py3-none-any.whl").exists()
@@ -1128,3 +1160,105 @@ def test_the_pin_falls_back_to_the_running_version(tmp_path, monkeypatch):
 
     monkeypatch.setattr(sys, "_base_executable", str(tmp_path / "missing"), raising=False)
     assert su._running_base_python() == f"{sys.version_info.major}.{sys.version_info.minor}"
+
+
+@pytest.mark.no_routing_override
+@pytest.mark.parametrize("base_visible", [True, False])
+def test_packaged_install_hands_its_move_to_the_deferred_helper(monkeypatch, tmp_path, base_visible):
+    from cli.commands import self_upgrade as su
+
+    dirs = {
+        "UV_TOOL_DIR": str(tmp_path / "agnes-uv" / "tools"),
+        "UV_TOOL_BIN_DIR": str(tmp_path / "bin"),
+        "UV_PYTHON_INSTALL_DIR": str(tmp_path / "agnes-uv" / "python"),
+    }
+    base_python = str(tmp_path / "python.exe")
+    Path(base_python).write_text("")
+    if not base_visible:
+        base_python = _WIN_PACKAGED_ROAMING + "\\uv\\python\\cpython-3.12\\python.exe"
+    monkeypatch.setattr(su.sys, "platform", "win32")
+    monkeypatch.setattr(su.sys, "prefix", _WIN_PACKAGED_ROAMING + "\\uv\\tools\\agnes-the-ai-analyst")
+    monkeypatch.setattr(su.sys, "base_prefix", "C:\\Python312")
+    monkeypatch.setenv("LOCALAPPDATA", _WIN_PROFILE + "\\Local")
+    monkeypatch.setattr(su, "_agnes_uv_dirs", lambda: dict(dirs))
+    monkeypatch.setattr(su, "_running_base_python", lambda: base_python)
+    monkeypatch.setattr(su.shutil, "which", lambda name: "C:\\uv\\uv.exe" if name == "uv" else None)
+    info = UpdateInfo(
+        installed="9.0.1", latest="9.0.1", download_url="http://s/agnes_the_ai_analyst-9.0.1-py3-none-any.whl"
+    )
+    monkeypatch.setattr(su, "_resolve_info", lambda force: info)
+    spawned = []
+    monkeypatch.setattr(su, "_spawn_windows_deferred_update", lambda *a, **kw: spawned.append((a, kw)) or True)
+
+    row = su.relocate_out_of_package(quiet=True)
+
+    assert row["status"] == "staged", row
+    ((args, kwargs),) = spawned
+    assert args[0] is info
+    assert {k: kwargs["env"][k] for k in dirs} == dirs
+    if base_visible:
+        assert kwargs["relocate_python"] == base_python
+        assert "UV_PYTHON_PREFERENCE" not in kwargs["env"] or kwargs["env"]["UV_PYTHON_PREFERENCE"] != "only-managed"
+    else:
+        assert kwargs["relocate_python"] == f"{sys.version_info[0]}.{sys.version_info[1]}"
+        assert kwargs["env"]["UV_PYTHON_PREFERENCE"] == "only-managed"
+
+    monkeypatch.setattr(
+        su, "_resolve_info", lambda force: UpdateInfo(installed="9.0.1", latest="9.0.0", download_url=info.download_url)
+    )
+    assert su.relocate_out_of_package(quiet=True)["status"] == "deferred"
+    assert len(spawned) == 1
+
+    from cli import upgrade_status as us
+
+    monkeypatch.setattr(su, "_resolve_info", lambda force: info)
+    monkeypatch.setattr(su, "_spawn_windows_deferred_update", lambda *a, **kw: False)
+    row = su.relocate_out_of_package(quiet=True)
+    assert row["status"] == "failed"
+    assert us.consecutive_failures() == 1
+    assert us.read_status()["last_failure_reason"] == row["detail"]
+
+    from cli.commands import update as upd
+
+    moved = su._Redirected("http://old.example answered HTTP 308", "server moved to https://new.example")
+    monkeypatch.setattr(su, "_resolve_info", lambda force: moved)
+    report: list[dict] = []
+    upd._step_cli(quiet=True, report=report)
+    assert report == [
+        {
+            "stage": "cli",
+            "status": "error",
+            "detail": "server moved to https://new.example; run `agnes self-upgrade` for the remedy",
+        }
+    ]
+    assert us.consecutive_failures() == 2
+    assert us.read_status()["last_failure_reason"] == "server moved to https://new.example"
+
+
+@pytest.mark.parametrize(("relocation", "step_status"), [("failed", "error"), ("deferred", "deferred")])
+def test_a_move_out_of_the_package_that_did_not_stage_ends_the_cli_install(monkeypatch, relocation, step_status):
+    from cli import upgrade_status as us
+    from cli.commands import self_upgrade as su
+    from cli.commands import update as upd
+
+    detail = "agnes lives in the private folder of Claude_1a2b3c4d5e6f7"
+    monkeypatch.setattr(su, "relocate_out_of_package", lambda *, quiet: su._relocation_row(relocation, detail))
+    installs = []
+    monkeypatch.setattr(su, "_do_install_with_smoke_and_rollback", lambda info, **kw: installs.append(info) or 0)
+    current = UpdateInfo(
+        installed="9.0.1", latest="9.0.1", download_url="http://s/agnes_the_ai_analyst-9.0.1-py3-none-any.whl"
+    )
+    us.record_outcome(success=False, reason=detail)
+    report: list[dict] = []
+    with (
+        patch("cli.commands.self_upgrade.check", return_value=current),
+        patch("cli.commands.self_upgrade.maybe_refresh_claude_hooks"),
+    ):
+        result = runner.invoke(app, ["self-upgrade", "--force"])
+        upd._step_cli(quiet=True, report=report)
+
+    assert result.exit_code == 1, result.output
+    assert detail in result.stderr
+    assert report == [{"stage": "cli", "status": step_status, "detail": detail}]
+    assert installs == []
+    assert us.consecutive_failures() == 1

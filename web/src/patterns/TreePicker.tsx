@@ -43,7 +43,9 @@ export interface TreePickerProps {
 }
 
 type Loaded<T> =
-  { state: 'loading' } | { state: 'ready'; value: T } | { state: 'error'; message: string }
+  | { state: 'loading' }
+  | { state: 'ready'; value: T }
+  | { state: 'error'; message: string }
 
 const SEARCH_DELAY_MS = 300
 
@@ -277,7 +279,6 @@ export function TreePicker({
       <div className="tree-picker__toolbar">
         <SearchInput
           type="search"
-          sizing="medium"
           className="tree-picker__search"
           placeholder={search ? `Search ${noun.other} below here` : `Filter ${noun.other}`}
           aria-label={search ? `Search ${noun.other}` : `Filter ${noun.other}`}

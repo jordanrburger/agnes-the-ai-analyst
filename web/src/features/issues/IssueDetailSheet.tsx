@@ -15,6 +15,7 @@ import {
   ExpandableImage,
   FactList,
   StateView,
+  StatusMark,
   Timestamp,
   formatTimestamp,
   type Fact,
@@ -392,7 +393,7 @@ export function IssueDetailSheetBody({
         <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
           {detail.external_category && <Badge variant="tag">{detail.external_category}</Badge>}
           {statusBadge(detail, viewer)}
-          {detail.external_replies_closed && <span className="badge">Replies closed</span>}
+          {detail.external_replies_closed && <StatusMark tone="stopped" label="Replies closed" />}
         </div>
 
         {reply && (
@@ -443,7 +444,7 @@ export function IssueDetailSheetBody({
             Comments{detail.comments.length > 0 ? ' (' + detail.comments.length + ')' : ''}
           </h3>
           {detail.comments.length === 0 ? (
-            <p className="tw:text-neutral-500">No comments yet.</p>
+            <StateView state="empty" message="No comments yet." />
           ) : (
             <ul className="tw:flex tw:flex-col tw:gap-3">
               {detail.comments.map((comment) => (

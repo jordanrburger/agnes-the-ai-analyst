@@ -6,7 +6,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
-from app.auth.access import require_admin
+from app.auth.super_admin import require_transcript_access
 from app.switches import switch_value
 from src.repositories import session_taxonomy_repo
 
@@ -31,11 +31,7 @@ def refuse_unless_hierarchy(**params: object) -> None:
         )
 
 
-class TaxonomyNodeHealth(BaseModel):
-    node_id: str
-    name: str | None
-    parent_id: str | None
-    status: str
+class TaxonomyHealthMetrics(BaseModel):
     conversations: int
     users: int
     succeeded: int
@@ -51,19 +47,27 @@ class TaxonomyNodeHealth(BaseModel):
     attributed_share: float | None
 
 
+class TaxonomyNodeHealth(TaxonomyHealthMetrics):
+    node_id: str
+    name: str | None
+    parent_id: str | None
+    status: str
+
+
 class TaxonomyHealth(BaseModel):
     level: TaxonomyLevel
     days: int
     since: datetime
     until: datetime
     nodes: list[TaxonomyNodeHealth]
+    unplaced: TaxonomyHealthMetrics | None = None
 
 
 @router.get("/health", response_model=TaxonomyHealth)
 def get_taxonomy_health(
     level: TaxonomyLevel = Query(default="topic"),
     days: int = Query(default=30, ge=1, le=365),
-    _user: dict = Depends(require_admin),
+    _user: dict = Depends(require_transcript_access),
 ) -> dict:
     """Per-node health of the conversation taxonomy over a trailing window.
 
@@ -71,9 +75,16 @@ def get_taxonomy_health(
     distinct users, success rate, the behavioural share of failures and the failure-type mix,
     memory signals per conversation by kind, and the share of conversations an attributed
     memory item reached. A conversation counts toward the node its current path places it
-    in; probes and unplaced conversations count toward none.
+    in; probes and conversations outside every Topic count toward none.
+
+    At `category` and `theme` level, `unplaced` carries the same health for the conversations
+    in a Topic that has no Conversation Category, so the Category rows plus `unplaced` add up to
+    the Topic rows. A Category with no live Theme counts toward no Theme. `unplaced` is `null`
+    at `topic` level.
     """
     until = datetime.now(UTC)
     since = until - timedelta(days=days)
-    nodes = session_taxonomy_repo().node_health(level=level, since=since, until=until)
-    return {"level": level, "days": days, "since": since, "until": until, "nodes": nodes}
+    repo = session_taxonomy_repo()
+    nodes = repo.node_health(level=level, since=since, until=until)
+    unplaced = None if level == "topic" else repo.unplaced_health(since=since, until=until)
+    return {"level": level, "days": days, "since": since, "until": until, "nodes": nodes, "unplaced": unplaced}

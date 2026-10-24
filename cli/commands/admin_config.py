@@ -36,6 +36,11 @@ def _fail(resp) -> None:
     except Exception:
         body = {}
     detail = body.get("detail") if isinstance(body, dict) else None
+    if resp.status_code == 403 and detail == "super_admin_required":
+        typer.echo(
+            "Refused: only a super admin changes the server configuration while super admin mode is on.", err=True
+        )
+        raise typer.Exit(1)
     msg = (
         detail
         if isinstance(detail, str)

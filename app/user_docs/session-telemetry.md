@@ -26,7 +26,12 @@ configures each client it finds:
 
 - **Claude Code**: telemetry settings go into your `~/.claude/settings.json`,
   and the token is fetched by a helper command (`agnes telemetry headers`), so
-  it is not written into the file.
+  it is not written into the file. If Claude Code's `/status` says the
+  `otelHeadersHelper` failed with `uv trampoline failed to canonicalize script
+  path`, nothing is sent; on Windows that means the CLI was installed inside the
+  Claude desktop app, and
+  [Troubleshooting](/documentation/troubleshooting#on-windows-agnes-works-only-inside-the-claude-desktop-app)
+  has the fix.
 - **Codex**: an exporter section goes into `$CODEX_HOME/config.toml`
   (`~/.codex/config.toml` by default). Codex keeps the token in that file, which
   is made readable by you only.
@@ -50,6 +55,24 @@ If you sign in to a different server later, `agnes telemetry enable` refuses
 while a token for the old one is stored: sign in to the old server and run
 `agnes telemetry disable`, or add `--replace` to abandon that token (it stays
 valid on the old server until someone revokes it there).
+
+## Check that it arrives
+
+`enabled: True` in `agnes telemetry status` only says that the clients are set
+up on this machine. When your administrator has turned on quiet telemetry,
+`agnes telemetry status` also asks {{ brand }} when your telemetry last
+arrived and prints `last received: <time>`, or `last received: never` when
+none has.
+
+If you hold a telemetry token older than the quiet window (24 hours unless
+your administrator changed it), a Claude Code or Codex session of yours was
+uploaded in that window and no telemetry from you arrived in it, the status
+also prints a warning, and your administrators see you under **Telemetry gone
+quiet**. Their telemetry is not getting through. Run `agnes telemetry headers`: it must print
+an `Authorization` header, and an error there is why Claude Code sends
+nothing. Fix that, run `agnes telemetry enable` and restart Claude Code and
+Codex. The warning clears once telemetry from them arrives again. Using the
+CLI alone, this status check included, never counts.
 
 ## What is sent
 

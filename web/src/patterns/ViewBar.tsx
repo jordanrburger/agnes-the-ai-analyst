@@ -1,11 +1,14 @@
 import { Button, FormGroup, TextInput } from '@keboola/design'
 import { Layers } from '@keboola/design/icons'
 import { useState, type ReactNode } from 'react'
+import { AppliedFilters } from './AppliedFilters'
 import { ConfirmAction } from './ConfirmAction'
+import { useLookNext } from './look'
 import { MAX_VIEW_DESCRIPTION, MAX_VIEW_NAME, type ViewDraft } from './savedViews'
 
 export type ViewBarEditing =
-  { mode: 'create' } | { mode: 'edit'; view: { id: string; name: string; description?: string } }
+  | { mode: 'create' }
+  | { mode: 'edit'; view: { id: string; name: string; description?: string } }
 
 export interface ViewBarActions {
   open: boolean
@@ -72,9 +75,10 @@ export function ViewBar({
   onSubmit,
   onDelete,
 }: ViewBarProps) {
+  const lookNext = useLookNext()
   const showActions = Boolean(actions?.open)
   if (!editing && !hasChips && !showActions) return null
-  if (!editing) {
+  if (!editing && !lookNext) {
     return (
       <div className="index-viewbar">
         <div
@@ -90,6 +94,16 @@ export function ViewBar({
           {actions && showActions && <ViewBarButtons actions={actions} />}
         </div>
       </div>
+    )
+  }
+  if (!editing) {
+    return (
+      <AppliedFilters
+        chips={chips}
+        hasChips={hasChips}
+        note={note ?? emptyHint}
+        end={actions && showActions ? <ViewBarButtons actions={actions} /> : null}
+      />
     )
   }
   return (

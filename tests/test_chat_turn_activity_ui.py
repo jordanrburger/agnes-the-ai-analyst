@@ -116,6 +116,7 @@ const document = {
   dispatchEvent: () => true,
 };
 class CustomEvent { constructor(type, init) { this.type = type; this.detail = init && init.detail; } }
+const _lookNext = () => false;
 
 // --- fake clock ---------------------------------------------------------
 const timers = [];

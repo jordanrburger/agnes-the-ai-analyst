@@ -29,7 +29,8 @@ All your artifacts, and the ones shared with you, are listed at
 
 ## Creating one
 
-There are four ways in:
+There are four ways in (five where your administrator has turned on the browser editor, see
+[Writing and editing in the browser](#writing-and-editing-in-the-browser)):
 
 - **From a chat.** Ask {{ brand }} to write the result as an HTML or
   Markdown file ("put this analysis in a one-page HTML report"). An `.html`
@@ -122,6 +123,111 @@ panel has a ready prompt to copy. Likewise, **New › New design system** on the
 [Systems](/artifacts?view=systems) tab leads with a prompt for
 building one with an agent, and still offers an empty design system if you
 prefer to start from scratch.
+
+## Writing and editing in the browser
+
+Where your administrator has turned on the browser editor, you can write a
+Markdown document, or edit one you published, without leaving {{ brand }}. At
+[Artifacts](/artifacts), choose **New** → **New artifact**, then **Write it myself**. On the page
+of an artifact, choose **Edit**; you need to be an Editor of it. **Edit** opens the
+editor when the page can be edited by hand, and becomes **Edit with {{ brand }}** otherwise (an HTML page, or
+Markdown the editor cannot keep safely, such as text with HTML inside it). The document
+menu of a draft shows the same **Edit** to an Editor.
+
+What you type lives in a **working copy**: your private text, visible to nobody
+else. It is saved as you type and the header of the editor says where it stands: *Saving*,
+*Saved privately*, *Offline, kept on this device* or *Save failed*. Closing the
+tab loses nothing; the next time you open the working copy, {{ brand }} offers to restore what
+this browser still held. Your working copies are listed under **Open in the editor, not
+published** at the top of [Artifacts](/artifacts), where you can open or
+discard them. Each says when it was last saved: *Unpublished changes* for an
+edit of a published artifact, *New page, never published* for a new document.
+An artifact you have unpublished changes in also shows the status
+**Unpublished changes** in the list, to you only; nobody else sees it, and it
+goes away when you publish or discard the working copy.
+
+- **Formatting.** Use the toolbar for headings, bold, italic, links, lists,
+  checklists, tables, images, quotes, code and dividers. Select text to get the
+  short formatting menu. **Insert** (+) adds a table, image, divider, code block,
+  checklist or quote. An image is stored inside the document and shrunk if it is
+  large; pictures from other websites are not shown. Click an image and drag the
+  round handle at its corner to resize it; the size is kept as a share of the
+  page width, so it scales down on a phone.
+- **Slides.** Switch **Document** to **Slides** to turn the document into a deck.
+  Every divider becomes a *page break* and starts a new slide.
+- **Ask {{ brand }}.** Where your administrator has turned on the assistant, select
+  text inside one paragraph, or whole paragraphs, and choose the sparkle button in the
+  short menu. The **{{ brand }}** tab opens next to the document. Choose **Rewrite**,
+  **Shorten** or **Make formal**, or describe what you want and send it. The proposal
+  appears beside the text, with the old text struck through. **Accept** replaces the
+  text as one step that **Undo** brings back; **Reject** drops it. Nothing changes until
+  you accept, and a proposal is dropped if you edit the same text meanwhile. It does
+  not work on images, tables, code or locked blocks. Each person has a daily spending
+  limit; when it is used up the tab says when it resets. The selected text and a little
+  of the text around it are sent to the AI model your administrator configured.
+  To act on a comment, open the **Comments** tab and choose **Ask {{ brand }} to fix this**
+  under an open comment. {{ brand }} revises the commented passage and shows the comment
+  text it was given (cut to 2,000 characters) above the proposal. For a comment on the
+  whole document, select the passage first, then choose the button. Accepting never
+  changes the comment's status: mark it **Addressed** on the published page when you are happy.
+  To turn a whole document into a deck, open the **{{ brand }}** tab and choose
+  **Split into slides**. {{ brand }} reads the type and the first words of each block
+  (never images or locked blocks) and marks where each slide would start (as proposed page breaks); nothing is
+  rewritten. **Accept** adds page breaks as one step and switches the page to Slides.
+  **Undo** removes the page breaks only: the page stays in Slides, and the **Document / Slides**
+  toggle switches it back. Very long documents are refused, and the request counts against
+  the same daily limit.
+- **Page.** **Page** sets how the document looks when it is read: the font of the
+  headings and of the body text (**Default**, **Serif** or **Sans**) and the width
+  of the page (**Normal**, **Wide** or **Full**). **Default** is Inter. The choice
+  is kept in the header of the document, so it travels with the text; change it
+  back the same way, it is not part of Undo. A published version keeps the fonts
+  it was published with, so it looks the same on every device and never changes
+  later. When the browser editor is on, every new Markdown version is shown in
+  Inter unless you choose another font here; versions published earlier are not
+  changed.
+- **Design system.** Under **Page**, **Design system** gives the document the
+  colours of one of your organization's design systems, and its fonts when they
+  are among the fonts Agnes bundles (otherwise the text stays in Inter; a
+  **Serif** or **Sans** choice above always wins). The picker pins the version it
+  shows, so the look does not change when the design system is updated; when a
+  newer version exists it says "v3 pinned, v4 available" and **Use v4** switches.
+  A design system without a dark look is shown light, even on a dark screen.
+  **None** removes it. **Preview** and the published page use exactly this look.
+  If you publish through the CLI or an agent, they can name a different design
+  system than the header: Agnes refuses that (`design_system_conflict`) instead of
+  guessing, so change one of the two.
+- **Preview.** **Preview** shows the saved text exactly as a reader would see
+  it. Nothing is published.
+- **Publish.** **Publish** makes a new version of the artifact, or, for a new
+  document, a new artifact. You can add a short note on what changed and
+  keywords; they start from the previous version's. If someone published a newer
+  version while you were editing, you are shown what differs and choose how to
+  go on (see below). Your working copy is never lost.
+- **Comments.** On an existing artifact, the comments button lists its open
+  comments. **Show in text** highlights the passage a comment is about, or says
+  the text has changed since.
+- **If a newer version exists.** When someone, or an agent, published a newer
+  version after you started (or the version you started from was deleted), the
+  editor shows both side by side: a **Visual** view with the paragraphs, headings
+  and tables only one side has marked, and a **Code** view with the Markdown
+  lines that differ. You choose one of three ways on:
+  **Switch to the new version** discards your changes and starts again from the
+  newest version; **Take parts of it** lets you pick, change by change, whether to
+  keep your text or take the newest version's, and puts the result in the editor
+  so you can keep editing; **Publish mine on top** keeps your text as it is and
+  publishes it as the next version, and the newer version stays in the history.
+  You can download your text first, or decide later and keep editing.
+- **If it changed somewhere else.** If the same working copy was saved from
+  another tab, you choose between the other version and yours. You can download
+  your text first.
+
+Some documents cannot be edited here without risking changes you did not make:
+documents with HTML written inside the text, footnotes, or special-character
+codes such as `&copy;`. {{ brand }} says so before you can change anything, and you
+can edit them with {{ brand }} instead. Diagrams (` ```mermaid `) and whole HTML blocks are
+shown as locked blocks and kept exactly as written. A **Final** artifact cannot
+be edited; reopen it as a draft first.
 
 ## Sharing
 
@@ -249,15 +355,21 @@ section of the same document still scroll to it.
 The side panel lists comments newest first, so a comment you just posted
 appears right below the box you wrote it in.
 
+Write a comment and press **Post**; under a comment, **Reply** opens the reply
+box and **Post** sends it. Every time on the artifact's pages reads the same
+way: "just now", "12 min ago", the clock for today, "Yesterday 23:10",
+"6 days ago", then the date. Hover a time to see the exact date and time with
+its time zone.
+
 The side panel shows comments of every status until you pick one. The
-**Filter and sort threads** button, marked with a dot while it hides
+**Filter and sort comments** button, marked with a dot while it hides
 something, opens a small menu: choose **Open**, **Addressed** or
 **Dismissed** under *Status* to see only those. While a status is chosen, the
-others are hidden along with their highlights in the document, the thread
-count reads "3 of 12 threads", and a **Status: …** label under the button
+others are hidden along with their highlights in the document, the comment
+count reads "3 of 12 comments", and a **Status: …** label under the button
 names the choice; its × or **Clear filters** shows everything again. Your
 choice is remembered in this browser. A comment you post is always shown, even
-when the chosen status would hide it. The highlights in the document always match the threads the
+when the chosen status would hide it. The highlights in the document always match the comments the
 list shows. Under *Order*, switch to **Oldest first** to read the comments in
 the order they were written; a comment you post then lands at the end of the
 list and the panel scrolls to it. A link to one comment always shows that
@@ -267,22 +379,22 @@ your browser for every artifact you review.
 Click a passage comment in the side panel to scroll the document to the
 quoted passage; its highlight flashes briefly so you can spot it.
 
-When a thread list has comments from at least two people, the **Filter and
-sort threads** menu has a *People* field; click into it and the list of
+When the list has comments from at least two people, the **Filter and
+sort comments** menu has a *People* field; click into it and the list of
 people drops down. Pick
-one or more people to see only the threads
+one or more people to see only the comments
 they wrote or replied to (a mention does not count), search the list by name,
-or choose **Me** for your own threads. You can combine it with the status
-filter. Clicking an author's name in a thread or reply filters to that person
-too. The threads that match stay whole, with the matching replies marked, and
+or choose **Me** for your own comments. You can combine it with the status
+filter. Clicking an author's name in a comment or reply filters to that person
+too. The comments that match stay whole, with the matching replies marked, and
 the highlights in the document follow the filter. Remove a person with the
 chip above the list, or use **Clear filters**.
 
 On a phone the document fills the screen with a bar at the bottom. Tap the
-thread count to read the comments full screen, and **Add comment** to write
-one on the whole document. Select text in the document and the action becomes
-**Comment on selection**. Tapping a comment that quotes a passage takes you
-back to the document at that passage, and **Back to thread** returns you to the
+comment count to read the comments full screen, and **Comment** to write
+one on the whole document; with text selected in the document, **Comment**
+writes one on that passage instead. Tapping a comment that quotes a passage takes you
+back to the document at that passage, and **Back to comment** returns you to the
 comment. A comment you have not sent yet is kept when you close the dialog.
 
 If {{ brand }} is restarting for an update when you send a comment or reply,
@@ -290,10 +402,12 @@ the review page says so, keeps your text and sends it on its own as soon as
 {{ brand }} is back (it keeps trying for about three minutes).
 
 As the author, read the open comments, publish a new version that takes
-them into account, and mark each comment **addressed** in that version (or
-dismiss it with a note). An Editor can **pin** a specific version as the one
-the link shows, go back to the latest, and **compare** any version with the
-current one.
+them into account, and mark each comment **Addressed** in that version (or
+**Dismiss** it with a note). Readers of the link see the **current version**:
+the newest one, unless an Editor chose **Make current version** on an older
+one in **Version history**; going back to the newest is the same choice. **Compare
+with current version** shows what changed between any version and the current
+one.
 
 A comparison can show the two versions side by side, as they look: the
 blocks of text that changed are highlighted (green in the newer version, red
@@ -338,6 +452,14 @@ come from their agent instead (see [Agents](/documentation/agents)). You can onl
 if comments are visible to everyone who can open the artifact, that is
 everyone with access; otherwise only Editors and the person who started the
 thread. The suggestions list offers an {{ brand }} administrator only when they have access of their own (owner, shared with them or one of their groups, and for a private thread, at Editor level); an administrator you type in by hand is still accepted. To bring in someone else, share the artifact with them first.
+
+When someone replies in a comment thread you started or replied in, you may
+also get an email with their reply and a link to it, if your administrator has
+turned reply emails on. You never get an email about your own reply, and a reply
+that mentions you sends you only the mention email. In **Settings →
+Notifications**, under **Artifact comments**, choose what emails you: mentions
+and replies (the default), mentions only, or nothing. Nothing also stops mention
+emails; mentions still reach you in {{ brand }}.
 
 Every comment and every reply has **Copy link**. The link opens the review
 page on that comment; it does not give anyone access they do not already have.
@@ -636,10 +758,11 @@ documents; the list updates as you type. When a search matches inside a
 document, the matching passage is shown under the title.
 
 **Filter** (or press F) works like the filter on the [Library](/library). It
-lists the things you can filter by: **Tags** (your own), **Status** (draft
-or final), **Data** (live or static), **Owner**, **Agent**, **Topic** (the
-topics {{ brand }} picks out of each artifact, shared by everyone, unlike your
-tags), **Access** (private, selected
+lists the things you can filter by: **My labels** (your own, private),
+**Kind** (page, report or app; report only when your instance has metric
+governance on), **Status** (draft or final), **Data** (live or static), **Owner**, **Agent**,
+**Tags** (the public tags an artifact carries, the same for everyone, unlike
+your labels), **Access** (private, selected
 people, everyone or a public link), **Edited** (today, the last 7 days, the
 last 30 days, or older than 30 days) and **Comments** (has open comments or
 not). Pick one to see its values and how many artifacts each would show with
@@ -647,23 +770,23 @@ your other filters. Status, Data, Access, Edited and Comments always list all
 their values, so the menu reads the same every time: a value with nothing in
 it right now shows 0, muted, and you can still pick it, for example for a
 saved view that should catch artifacts with open comments when they come.
-Tags, Owner, Agent and Topic list only the values your artifacts carry.
+My labels, Owner, Agent and Tags list only the values your artifacts carry.
 **Edited** takes one range at a time, since a shorter range sits inside the
 longer ones; select the chosen one again to clear it. Elsewhere, tick as many
 as you like. Several values of one filter show artifacts
 that match any of them; several filters show only artifacts that match all of
-them. **Tags** and **Topic** can also ask for all of the ticked values: a
-switch at the top of their list chooses between **Any** and **All**. Tags start
-on **All**, topics on **Any**, and the chip says which, such as "Tags, all of:
-board, q3". **Clear all** removes every filter at once, and **Undo** in the
+them. **My labels** and **Tags** can also ask for all of the ticked values: a
+switch at the top of their list chooses between **Any** and **All**. My labels
+start on **All**, Tags on **Any**, and the chip says which, such as "My labels,
+all of: board, q3". **Clear all** removes every filter at once, and **Undo** in the
 message that follows brings them back. Each filter you use appears as a chip under
-the search box, such as "Owner: You, Priya Raman" or "Tags, all of: board,
+the search box, such as "Owner: You, Priya Raman" or "My labels, all of: board,
 q3". Select a chip to change its values, its × to remove it, or **Clear
 all**.
 
 The list loads 200 artifacts at a time, in the current order, and loads the
 next ones as you scroll to the end (or select **Load more**). The line under the
-list says how many of how many are loaded. A search, a single topic and a tag
+list says how many of how many are loaded. A search, a single tag and a label
 look through everything; the other filters look at the loaded artifacts, and a
 count with a + means more may match further down.
 
@@ -671,7 +794,9 @@ count with a + means more may match further down.
 artifact is a card that opens with a small preview of how it looks now, or
 **List** (a table). The layout you pick applies on every tab and is remembered
 in this browser. A preview loads once its card comes on screen and is let go
-when it scrolls away, so a long grid stays quick. It is read
+when it scrolls away, so a long grid stays quick. When the
+`artifact_static_previews` switch is on, a card shows its cover image, or a
+placeholder when it has none, and loads no live preview. A preview is read
 only: live data and the reader menu load only when you open the artifact
 itself. Select a card or a row, anywhere outside its checkbox and buttons,
 to open the artifact in a new tab; its **…** menu has **Open settings** for its page.
@@ -688,22 +813,26 @@ Display then sets the order under **Ordering**: last edited, created, title or
 most opened, and best match while you search. When the order is not the default, Display
 carries a dot and the bar above the list says so (for example "Sorted by
 title"). Display also groups the list by status,
-owner, agent, tag, access or when it was last edited, each group with a count
+owner, agent, label, access or when it was last edited, each group with a count
 that you can fold away, and chooses what each artifact shows: its status,
-tags, summary, marks (new, live data, open comments, link warnings), who made
+tags, my labels, summary, marks (new, live data, open comments, link warnings), who made
 it, who can open it, how often it was opened (on artifacts you manage with
 readership on; off by default), and when it was created or last edited. An artifact with
-several tags appears under each of them, and tags are ordered as in your
-**Tags** list, most used first. {{ brand }} remembers your display
+several labels appears under each of them, and labels are ordered as in your
+**My labels** list, most used first. {{ brand }} remembers your display
 choices in this browser, and **Reset to default** brings back the usual view.
-**New artifact** opens a dialog to upload an HTML or Markdown file or paste
+**New page** opens a dialog to upload an HTML or Markdown file or paste
 Markdown, with who can open the link, a document type, a writing style and a
 design system. Publishing opens the new artifact. On the Systems tab,
 **New › New design system** creates a design system instead.
 
-**What can artifacts do?** (the ⓘ button) shows six situations, each with a
-prompt to copy and hand your assistant. When All I can see or My
-work is empty, the same situations show in full, with **New artifact**.
+**What can you make here?** (the ⓘ button) lists what you can ask for, under
+**Pages** (Report, Deck, Living page, Live dashboard) and **Apps** (Team tool,
+Form). Pointing at one shows a short animation of the result and the prompt;
+**Ask Agnes** opens a new chat with that prompt filled in, and the copy button
+copies it. Where Apps are off it's called **What can artifacts do?** and lists
+the pages only. When All I can see or My work is empty, the same choices show
+in full, with **New page**.
 **My watches**, above the list, opens your [watches page](/me/artifact-watches), where
 you choose where notifications go.
 
@@ -715,12 +844,20 @@ view or send its link to a colleague, and it survives a refresh.
 ### What a row tells you
 
 Each row starts with a coloured dot for its status: green for final, grey for
-a draft. Then come the title, your tags and a one-line summary, who made it
+a draft. Then come the title, its tags and a one-line summary, who made it
 (an agent shows with its own mark, and whose agent it is), who can open it,
 and how long ago it was last edited; hover a date to see the exact time. Small
 marks appear only when they apply: **New** (shared with you and not opened
 yet), live data, the number of open comments, and for your own artifacts a
 password or a public link that expires soon.
+
+When your instance has metric governance on, a page whose current version has
+at least one query bound to an approved metric or a certified query is a
+**report**, and its row says "Report · 3 verifiable numbers". The count is the
+number of bound queries, so two on one metric count twice. It tells you the
+page can show verified numbers, not that they are verified right now: that is
+judged each time the page is opened. Pick **Kind: Report** in the filter to
+see only reports (pages still include them); a page that only uses its own SQL is not one.
 
 The eye at the end of a row watches the artifact, your own included: you hear
 about new versions and comments on your default notification channel, which
@@ -733,9 +870,21 @@ watch the eye sits on a filled background; select it again to stop.
 A channel that posts to a URL of yours can send one extra request header with
 every delivery, for a receiver that wants an API key (`Authorization` or an
 `X-…` header). The watches page shows the header's name, never its value. You
-set or remove it with the command line (`agnes artifact channel add` and
-`agnes artifact channel update`, with `--header-stdin` so the value stays out
-of your shell history) or by asking your agent.
+set it in the dialog or on the watches page by filling **Auth header name** and
+**Auth header value** when you choose a URL; leave both empty for no header. To
+replace or remove it later, use the command line (`agnes artifact channel add`
+and `agnes artifact channel update`, with `--header-stdin` so the value stays
+out of your shell history) or ask your agent.
+
+On your own artifact's page, the **Webhooks** section sends a signed notice to a
+URL of yours when a version is published, someone comments or reads, or the
+artifact is about to expire. Enter the receiver URL, pick the events and select
+**Add webhook**; **Send test** tries the URL first. When the personal artifact
+agent is on, the form is for URLs only, because that agent already follows your
+own artifacts; webhooks that point to your agent from before stay listed and can
+be removed. A receiver that needs its own key takes the same optional **Auth
+header** (name and value) as a channel: it is stored encrypted and never shown
+again, and the table lists only its name. The value is sent with the test too.
 
 ### An artifact's details page
 
@@ -744,22 +893,29 @@ artifact) in a row's or card's **…** menu to open the artifact's own
 page, in the same tab. There you share it, set it as draft or final, watch it,
 read and answer comments, see its versions and, if you can edit it, change its
 settings. The page's **⋯** menu has **Rename…** (if you can edit it), and the
-**Your tags** section lists the tags you put on it. Add a tag by typing it and
-pressing Enter, and remove one with its ×. A tag is a short label of at most
-40 characters. Only you see your tags, and selecting one opens the list
-filtered by it. The **Artifacts** link at the top of the page brings you back
+**My labels** section lists the private labels you put on it. Add a label by
+typing it and pressing Enter, and remove one with its ×. A label is at most
+40 characters. Only you see your labels, and selecting one opens the list
+filtered by it.
+
+The **Summary and tags** section shows the artifact's **tags**: public words
+that everyone who can open it sees in the page header and can filter the list
+by. If you can edit the artifact, **Edit tags** changes them at once, as a
+comma-separated list of at most 20 tags of at most 40 characters, without
+publishing a new version. A new version keeps the current tags unless you send
+its own; send an empty list to remove them all. The **Artifacts** link at the top of the page brings you back
 to the same list.
 
-The **⋯** menu on a row also has **Edit tags…**, which opens the page at **Your
-tags**, and **Share…**, which opens it at **People & access**. **Add tag…** on
-the bar for ticked rows adds a tag to all of them. While you filter by tags,
-those tags are shown first on every row.
+The **⋯** menu on a row also has **Edit my labels…**, which opens the page at **My
+labels**, and **Share…**, which opens it at **People & access**. **Add my label…** on
+the bar for ticked rows adds a label to all of them. While you filter by labels,
+those labels are shown first on every row.
 
 ### Working on several at once
 
 Tick the boxes at the start of the rows, or the box in the header to tick
 every row shown. A bar above the list then marks them final or reopens them as
-drafts, adds a tag, watches them or moves them to the trash; in **Trash** it
+drafts, adds a label, watches them or moves them to the trash; in **Trash** it
 restores them. Actions that need edit rights appear only when you can edit at
 least one of the ticked artifacts, and an action that cannot apply to any of
 them is greyed out. Artifacts you are not allowed to change are skipped, and
@@ -803,7 +959,7 @@ Agnes CLI; with an older one, its Artifacts entry opens the web page instead.
 
 The search box at [Artifacts](/artifacts) looks inside the documents, not only
 at titles: it matches the text of the current version, the summary, the
-keywords, the decisions recorded on it, the owner and your own tags, puts the best match first (a new search starts on *Best match*; **Display**'s
+keywords, the decisions recorded on it, the owner and your own labels, puts the best match first (a new search starts on *Best match*; **Display**'s
 ordering still lets you pick another) and shows a short excerpt, centred on your
 words and highlighted, in place of the summary. A match inside a decision shows that decision's text. You only ever find artifacts you
 can open.
@@ -1040,6 +1196,7 @@ agnes artifact create --markdown notes.md
 agnes artifact update <id> --html report.html --base-version 3 \
     --summary "Q3 revenue by region." --keywords revenue,q3
 agnes artifact list --status draft
+agnes artifact list --reports       # only pages with metric- or certified-query-bound numbers
 agnes artifact list --exclude-trashed --limit 24 --offset 24 --envelope --json   # one page with its total; plain --json prints only the rows
 agnes artifact read <id> --all --raw > report.md.tmp && mv report.md.tmp report.md   # the whole text, checked first
 agnes artifact share <id> --group <group-id> --level commenter

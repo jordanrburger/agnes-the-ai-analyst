@@ -82,7 +82,6 @@ export function AssignDialog({
               <Label htmlFor="tables-assign-package">Data package</Label>
               <Select
                 id="tables-assign-package"
-                sizing="medium"
                 items={packages.map((p) => ({ value: p.id, label: p.name }))}
                 value={pkg}
                 disabled={creating && !!onCreate}

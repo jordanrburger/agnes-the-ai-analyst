@@ -8,6 +8,7 @@ import {
   FactList,
   IndexBody,
   KpiTiles,
+  ListSearch,
   Note,
   StateView,
   ViewTabs,
@@ -17,6 +18,7 @@ import {
   TimeRange,
   Timestamp,
   formatTimestamp,
+  matchesAllTerms,
 } from '../../patterns'
 import { formatCount, formatUsd } from '../admin-adoption/sections'
 import { plural } from '../admin-users/format'
@@ -24,6 +26,7 @@ import {
   meActivityApi,
   SESSIONS_PAGE,
   type ActivityLeaderboard,
+  type ActivitySkills,
   type ActivityStrip,
   type ActivitySummary,
   type AuditCursor,
@@ -97,7 +100,6 @@ function RhythmSelect({
     <div className="tw:w-40">
       <Select
         aria-label="Metric"
-        sizing="medium"
         items={RHYTHM_METRICS.map((choice) => ({ value: choice, label: RHYTHM_LABELS[choice] }))}
         value={metric}
         onValueChange={(value) => onChange(value as RhythmMetric)}
@@ -403,8 +405,8 @@ const leaderboardColumns: Column<ActivityLeaderboard['rows'][number]>[] = [
       </div>
     ),
   },
+  { id: 'tokens', header: 'Tokens', cell: (row) => <strong>{number.format(row.tokens)}</strong> },
   { id: 'prompts', header: 'Prompts', cell: (row) => number.format(row.prompts) },
-  { id: 'tokens', header: 'Tokens', cell: (row) => number.format(row.tokens) },
   { id: 'active_days', header: 'Active days', cell: (row) => number.format(row.active_days) },
 ]
 
@@ -421,17 +423,17 @@ const teamColumns: Column<ActivityLeaderboard['teams'][number]>[] = [
       </div>
     ),
   },
-  { id: 'avg', header: 'Average active days', cell: (team) => `${team.avg_active_days} days` },
+  { id: 'tokens', header: 'Tokens', cell: (team) => <strong>{number.format(team.tokens)}</strong> },
+  { id: 'participation', header: 'Participation', cell: (team) => `${team.participation_pct}%` },
   {
     id: 'active',
     header: 'Active members',
     cell: (team) => `${team.active_members} of ${team.members} active`,
   },
-  { id: 'participation', header: 'Participation', cell: (team) => `${team.participation_pct}%` },
 ]
 
 function leaderboardSections(board: ActivityLeaderboard, days: number): DetailSection[] {
-  const meta = `Show up, try something, bring your team along. Everyone in the workspace · last ${days} days`
+  const meta = `Who used the most tokens, and how each team is doing. Everyone in the workspace · last ${days} days`
   if (board.state === 'unavailable')
     return [
       {
@@ -461,7 +463,7 @@ function leaderboardSections(board: ActivityLeaderboard, days: number): DetailSe
     ]
   const onBoard = board.rows.some((row) => row.is_me)
   const topCount = board.top_count ?? 0
-  const teams = [...board.teams].sort((a, b) => b.avg_active_days - a.avg_active_days)
+  const teams = [...board.teams].sort((a, b) => b.tokens - a.tokens)
   return [
     {
       id: 'leaderboard',
@@ -473,7 +475,8 @@ function leaderboardSections(board: ActivityLeaderboard, days: number): DetailSe
             {topCount > 10 ? `The top 10 · ${topCount} people, ties share a rank` : 'The top 10'}
           </h3>
           <p className="tw:m-0 tw:mb-3 tw:text-sm tw:text-neutral-500">
-            Prompts are the work you asked for. Ranked by prompts; ties share a rank.
+            Ranked by tokens used in the selected period, then prompts, then active days. Ties share
+            a rank.
           </p>
           <IndexBody
             columns={leaderboardColumns}
@@ -485,17 +488,17 @@ function leaderboardSections(board: ActivityLeaderboard, days: number): DetailSe
           />
         </>
       ),
-      footer: `Ranked by prompts you typed in the period. Equal totals share a rank. Tokens show how much work those prompts set in motion.${onBoard ? '' : ' You are not on the board yet — one session in this period puts you here.'}`,
+      footer: `Tokens are input, output and cache tokens across a person's sessions in the period.${onBoard ? '' : ' You are not on the board yet — your first session in this period adds you with its tokens.'}`,
     },
     {
       id: 'teams',
       title: 'Better together',
-      meta: 'See how teams are building the habit. Average active days per member.',
+      meta: 'Teams by total tokens used in the selected period.',
       body:
         teams.length === 0 ? (
           <Note tone="neutral" heading="No teams to compare yet">
-            Teams come from the groups an admin sets up; participation shows here once people in
-            them are active.
+            Teams come from the groups an admin sets up, or from the directory when an admin chooses
+            it; participation shows here once people in them are active.
           </Note>
         ) : (
           <IndexBody
@@ -510,7 +513,7 @@ function leaderboardSections(board: ActivityLeaderboard, days: number): DetailSe
       footer:
         teams.length === 0
           ? undefined
-          : 'Averages include every team member, including people with no activity.',
+          : 'Totals include every team member; participation counts the members with at least one session.',
     },
   ]
 }
@@ -862,12 +865,142 @@ function RecordBody({
   )
 }
 
+const skillColumns: Column<ActivitySkills['top_skills'][number]>[] = [
+  { id: 'skill', header: 'Skill', cell: (row) => <strong>{row.skill}</strong> },
+  { id: 'author', header: 'Author', cell: (row) => row.author },
+  {
+    id: 'invocations',
+    header: 'Invocations',
+    cell: (row) => <strong>{number.format(row.invocations)}</strong>,
+  },
+  { id: 'users', header: 'Users', cell: (row) => number.format(row.users) },
+]
+
+type ContributorRow = ActivitySkills['contributors'][number] & { position: number }
+
+const contributorColumns: Column<ContributorRow>[] = [
+  { id: 'author', header: 'Author', cell: (row) => <strong>{row.author}</strong> },
+  { id: 'new', header: 'New', cell: (row) => number.format(row.new) },
+  { id: 'updates', header: 'Updates', cell: (row) => number.format(row.updates) },
+]
+
+function SearchableRows<T>({
+  rows,
+  columns,
+  rowKey,
+  searchText,
+  noun,
+}: {
+  rows: T[]
+  columns: Column<T>[]
+  rowKey: (row: T) => string
+  searchText: (row: T) => string[]
+  noun: { one: string; other: string }
+}) {
+  const [term, setTerm] = useState('')
+  const shown = rows.filter((row) => matchesAllTerms(searchText(row), term))
+  return (
+    <>
+      <ListSearch count={rows.length} noun={noun} value={term} onChange={setTerm} />
+      <IndexBody
+        columns={columns}
+        rows={shown}
+        rowKey={rowKey}
+        state={shown.length === 0 ? 'nothing_found' : 'ready'}
+        tableClassName="ds-table"
+        onClear={() => setTerm('')}
+        messages={{
+          loading: `Loading ${noun.other}…`,
+          empty: `No ${noun.other} yet.`,
+          nothingFound: `No ${noun.other} match.`,
+        }}
+      />
+    </>
+  )
+}
+
+function skillsSections(skills: ActivitySkills, days: number): DetailSection[] {
+  const meta = `What people reach for, who wrote it, and who is adding to the shelf. Everyone in the workspace · last ${days} days`
+  if (skills.state === 'unavailable')
+    return [
+      {
+        id: 'skills',
+        title: 'Skills',
+        meta,
+        body: (
+          <Note tone="warn" heading="Skills are unavailable right now">
+            Something went wrong reading this period&apos;s skill activity. Try again in a moment.
+          </Note>
+        ),
+      },
+    ]
+  return [
+    {
+      id: 'skills',
+      title: 'Skills used',
+      meta,
+      body:
+        skills.top_skills.length === 0 ? (
+          <Note tone="neutral" heading="No skill has been used yet">
+            {`No session called a skill in the last ${days} days.`}
+          </Note>
+        ) : (
+          <SearchableRows
+            columns={skillColumns}
+            rows={skills.top_skills}
+            rowKey={(row) => row.skill}
+            searchText={(row) => [row.skill, row.author]}
+            noun={{ one: 'skill', other: 'skills' }}
+          />
+        ),
+      footer:
+        'The top 10 skills by invocations. Author is the store publisher, or the plugin author (else its marketplace) for git marketplaces; "Unknown" when the skill cannot be traced to one.',
+    },
+    {
+      id: 'skill-contribution',
+      title: 'Contribution',
+      meta: 'New and updated skills per week.',
+      body:
+        skills.contributors.length === 0 ? (
+          <Note tone="neutral" heading="No new or updated skills in this period">
+            Publishing a skill to the store, or uploading a new version of one, shows here.
+          </Note>
+        ) : (
+          <>
+            <Chart
+              kind="bar"
+              data={skills.weeks}
+              xKey="label"
+              stacked
+              series={[
+                { dataKey: 'new', name: 'New', color: 1 },
+                { dataKey: 'updates', name: 'Updates', color: 2 },
+              ]}
+              empty="No new or updated skills in any week of this period."
+            />
+            <SearchableRows
+              columns={contributorColumns}
+              rows={skills.contributors.map((row, position) => ({ ...row, position }))}
+              rowKey={(row) => String(row.position)}
+              searchText={(row) => [row.author]}
+              noun={{ one: 'contributor', other: 'contributors' }}
+            />
+          </>
+        ),
+      footer:
+        'Counts approved store items (skills, agents, plugins): new in the week an item was uploaded, updates in the week a new version was uploaded. On the Postgres app-state backend, plugins in git marketplaces count as new in the week a sync first saw them and as an update in each week a sync observed a version change. The first sync after history tracking starts is an import and is not counted; removing and re-adding a plugin does not reset its history. Weeks start on Monday.',
+    },
+  ]
+}
+
 export function activitySections(summary: ActivitySummary, ctx: ActivityContext): DetailSection[] {
   const sections = personalSections(summary, ctx)
   const board = summary.leaderboard ? leaderboardSections(summary.leaderboard, summary.days) : []
+  const skills = summary.skills ? skillsSections(summary.skills, summary.days) : []
   return [
     ...sections,
     ...board,
+    ...skills,
     {
       id: 'record',
       title: 'The record behind the numbers',

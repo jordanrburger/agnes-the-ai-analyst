@@ -159,6 +159,11 @@ class DesignSystemInvalid(_Coded):
     STATUS = 422
 
 
+class DesignSystemConflict(_Coded):
+    CODE = "design_system_conflict"
+    STATUS = 409
+
+
 class DesignSystemUnavailable(_Coded):
     CODE = "design_system_unavailable"
     STATUS = 409
@@ -250,6 +255,83 @@ class BaseNotHead(_Coded):
         ArtifactError.__init__(self, self.CODE, self.STATUS, message, hint, extra)
 
 
+class StaleRevision(_Coded):
+    CODE = "stale_revision"
+    STATUS = 409
+
+    def __init__(self, message: str, hint: str | None = None, extra: dict[str, Any] | None = None) -> None:
+        ArtifactError.__init__(self, self.CODE, self.STATUS, message, hint, extra)
+
+
+class PublishInProgress(_Coded):
+    CODE = "publish_in_progress"
+    STATUS = 409
+
+
+class WorkingCopyNotFound(_Coded):
+    CODE = "working_copy_not_found"
+    STATUS = 404
+
+
+class WorkingCopyLimit(_Coded):
+    CODE = "working_copy_limit"
+    STATUS = 409
+
+
+class EditorDisabled(_Coded):
+    CODE = "artifact_web_editor_disabled"
+    STATUS = 404
+
+
+class AssistantDisabled(_Coded):
+    CODE = "artifact_editor_assistant_disabled"
+    STATUS = 404
+
+
+class AssistantNotConfigured(_Coded):
+    CODE = "llm_not_configured"
+    STATUS = 409
+
+
+class AssistInProgress(_Coded):
+    CODE = "assist_in_progress"
+    STATUS = 409
+
+
+class AssistDailyLimit(_Coded):
+    CODE = "daily_limit"
+    STATUS = 429
+
+    def __init__(self, message: str, hint: str | None = None, extra: dict[str, Any] | None = None) -> None:
+        ArtifactError.__init__(self, self.CODE, self.STATUS, message, hint, extra)
+
+
+class ProposalRejected(_Coded):
+    CODE = "proposal_rejected"
+    STATUS = 422
+
+    def __init__(self, message: str, hint: str | None = None, extra: dict[str, Any] | None = None) -> None:
+        ArtifactError.__init__(self, self.CODE, self.STATUS, message, hint, extra)
+
+
+class AssistFailed(_Coded):
+    CODE = "llm_failed"
+    STATUS = 502
+
+    def __init__(self, message: str, hint: str | None = None, extra: dict[str, Any] | None = None) -> None:
+        ArtifactError.__init__(self, self.CODE, self.STATUS, message, hint, extra)
+
+
+class NotMarkdownSource(_Coded):
+    CODE = "source_not_markdown"
+    STATUS = 409
+
+
+class ModeMismatch(_Coded):
+    CODE = "mode_mismatch"
+    STATUS = 422
+
+
 class InsufficientLevel(_Coded):
     """The caller can see the artifact but not do this to it.
 
@@ -306,6 +388,7 @@ CODE_STATUS: dict[str, int] = {
         PasswordWrong,
         PasswordRequiresPublicLink,
         DesignSystemInvalid,
+        DesignSystemConflict,
         DesignSystemUnavailable,
         ContentSystemInvalid,
         ContentSystemUnavailable,
@@ -322,5 +405,18 @@ CODE_STATUS: dict[str, int] = {
         RequestClosed,
         RequestDeclinedRecently,
         MessageTooLong,
+        StaleRevision,
+        PublishInProgress,
+        WorkingCopyNotFound,
+        EditorDisabled,
+        NotMarkdownSource,
+        ModeMismatch,
+        WorkingCopyLimit,
+        AssistantDisabled,
+        AssistantNotConfigured,
+        AssistInProgress,
+        AssistDailyLimit,
+        ProposalRejected,
+        AssistFailed,
     )
 }

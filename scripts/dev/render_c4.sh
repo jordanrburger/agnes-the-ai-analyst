@@ -37,7 +37,7 @@ rm -rf "$WORK"
 mkdir -p "$WORK"
 
 echo "==> parsing docs/c4/workspace.dsl"
-"$RUNTIME" run --rm -v "$C4_DIR:/usr/local/structurizr:z" "$STRUCTURIZR_IMAGE" \
+"$RUNTIME" run --rm --tmpfs /tmp:rw,exec,mode=1777 -v "$C4_DIR:/usr/local/structurizr:z" "$STRUCTURIZR_IMAGE" \
     export -workspace /usr/local/structurizr/workspace.dsl \
            -format plantuml/structurizr -output /usr/local/structurizr/.render
 

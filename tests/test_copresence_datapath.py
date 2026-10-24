@@ -37,9 +37,9 @@ def test_get_accessible_tables_with_principal_returns_list_not_none(rbac_conn):
     result = get_accessible_tables(p, rbac_conn)
     assert result is not None  # never "all" for a principal
     assert "t2" in result
-    from connectors.internal.access import INTERNAL_TABLES
+    from connectors.internal.access import INTERNAL_TABLES, is_aggregate_table
     for t in INTERNAL_TABLES:
-        assert t.registry_id in result
+        assert (t.registry_id in result) is (not is_aggregate_table(t.registry_id))
 
 
 from fastapi.testclient import TestClient

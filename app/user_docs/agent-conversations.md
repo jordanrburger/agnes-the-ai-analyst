@@ -38,7 +38,10 @@ session each time, as it always has.
 
 `agnes chat conversations` lists your main conversation with each agent, with
 its open topics under it, and marks with a `*` what has something you have not
-read. `agnes chat conversation read <agent> --seq N` marks the conversation read
+read. `agnes chat conversations <agent>` lists your conversation
+with that one agent, marked `*`, with the id `agnes chat conversation-runs
+--session` takes. Where agent conversations are not turned on, it lists every
+web chat you had with that agent instead, newest first. `agnes chat conversation read <agent> --seq N` marks the conversation read
 up to the agent's post number `N`; it never marks a topic. A program that shows
 your conversation takes `N` from `agent_post_seq` in what it displayed, for
 example in `agnes chat transcript <id> --json`, so nothing you have not seen is

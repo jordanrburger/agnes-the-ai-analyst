@@ -524,3 +524,22 @@ def test_the_probe_sends_the_telemetry_token_and_stops_on_a_moved_server(monkeyp
     status.update(code=308, headers={"location": "https://b.example.com/api/otlp/v1/logs"})
     with pytest.raises(typer.Exit):
         telemetry._probe_token("https://a.example.com", "tel-tok", as_json=True)
+
+
+def test_status_shows_when_telemetry_last_arrived_and_warns_when_quiet(env, monkeypatch):
+    run("enable")
+    body = {
+        "telemetry_token": True,
+        "token_minted_at": "2026-10-01T00:00:00Z",
+        "last_received_at": None,
+        "quiet": True,
+        "quiet_after_hours": 24,
+    }
+    monkeypatch.setattr(
+        "cli.client.api_get",
+        lambda path, **kw: SimpleNamespace(status_code=200, json=lambda: body if path == "/api/me/telemetry" else {}),
+    )
+    r = run("status")
+    assert "last received:" in r.stdout
+    assert "warning: no session telemetry from you reached the server in the last 24 hours" in r.stdout
+    assert json.loads(run("status", "--json").stdout)["quiet"] is True

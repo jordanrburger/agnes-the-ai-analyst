@@ -466,6 +466,9 @@ def _admin_hidden_tool_names(caller_user_id: Optional[str]) -> set[str]:
     the same "not an admin" branch. Same reason an unresolved caller is
     treated as a non-admin rather than waved through.
 
+    With super admin mode on, the audit log tools follow
+    ``require_audit_log_access`` instead.
+
     Fail-closed: any error resolving the caller's authority hides the family.
     A listing that is one group short costs tokens; one that is a group too
     long is the leak this exists to prevent. The ONE thing that cannot fail
@@ -476,7 +479,7 @@ def _admin_hidden_tool_names(caller_user_id: Optional[str]) -> set[str]:
     takes the whole listing with it.
     """
     try:
-        from app.api.mcp.foundation_tools import ADMIN_TOOL_NAMES
+        from app.api.mcp.foundation_tools import ADMIN_TOOL_NAMES, AUDIT_LOG_TOOL_NAMES
     except Exception:
         logger.exception("admin tools/list filtering unavailable; listing every admin-gated tool")
         return set()
@@ -486,9 +489,15 @@ def _admin_hidden_tool_names(caller_user_id: Optional[str]) -> set[str]:
     try:
         from app.auth.access import is_user_admin
         from app.auth.elevation import elevation_paused
+        from app.auth.super_admin import can_read_audit_log, super_admin_mode
 
-        if is_user_admin(caller_user_id) and not elevation_paused(caller_user_id):
-            return set()
+        admin = is_user_admin(caller_user_id) and not elevation_paused(caller_user_id)
+        hidden = set() if admin else set(ADMIN_TOOL_NAMES)
+        if not super_admin_mode():
+            return hidden
+        if can_read_audit_log(caller_user_id):
+            return hidden - AUDIT_LOG_TOOL_NAMES
+        return hidden | AUDIT_LOG_TOOL_NAMES
     except Exception:
         logger.exception("admin tools/list filtering failed; hiding every admin-gated tool")
     return set(ADMIN_TOOL_NAMES)
@@ -575,6 +584,17 @@ def _personal_history_hidden_tool_names(caller_may_search_fn: Optional[Callable[
     return set(PERSONAL_HISTORY_TOOL_NAMES)
 
 
+def _knowledge_repository_hidden_tool_names(caller_may_read_repository_fn: Optional[Callable[[], bool]]) -> set[str]:
+    from app.api.mcp.foundation_tools import KNOWLEDGE_REPOSITORY_TOOL_NAMES
+
+    try:
+        if caller_may_read_repository_fn is not None and caller_may_read_repository_fn():
+            return set()
+    except Exception:
+        logger.exception("knowledge repository tools/list filtering failed; hiding the repository tools")
+    return set(KNOWLEDGE_REPOSITORY_TOOL_NAMES)
+
+
 def _request_headers(context: Any) -> Any:
     try:
         headers = context.transport.headers
@@ -596,6 +616,7 @@ def _foundation_visible(
     caller_in_artifact_chat_fn: Optional[Callable[[], bool]] = None,
     caller_graph_disabled_fn: Optional[Callable[[], bool]] = None,
     caller_may_search_fn: Optional[Callable[[], bool]] = None,
+    caller_may_read_repository_fn: Optional[Callable[[], bool]] = None,
 ) -> list[Any]:
     try:
         caller_user_id = caller_id_fn() if caller_id_fn else None
@@ -614,6 +635,7 @@ def _foundation_visible(
         hidden |= _admin_hidden_tool_names(None)
     hidden |= _chat_session_hidden_tool_names(caller_may_remember_fn)
     hidden |= _personal_history_hidden_tool_names(caller_may_search_fn)
+    hidden |= _knowledge_repository_hidden_tool_names(caller_may_read_repository_fn)
     hidden |= _delegation_hidden_tool_names(caller_in_artifact_chat_fn)
     hidden |= _graph_hidden_tool_names(caller_graph_disabled_fn)
     if hidden:
@@ -631,6 +653,7 @@ def install_passthrough(
     passthrough_caller_fn: Optional[Callable[[], Any]] = None,
     caller_graph_disabled_fn: Optional[Callable[[], bool]] = None,
     caller_may_search_fn: Optional[Callable[[], bool]] = None,
+    caller_may_read_repository_fn: Optional[Callable[[], bool]] = None,
 ) -> Callable[[], Any]:
     sdk_list_tools = mcp_instance.__dict__.setdefault(_SDK_LIST_TOOLS_ATTR, mcp_instance.list_tools)
     sdk_call_tool = mcp_instance.__dict__.setdefault(
@@ -667,6 +690,7 @@ def install_passthrough(
             caller_in_artifact_chat_fn,
             caller_graph_disabled_fn,
             caller_may_search_fn,
+            caller_may_read_repository_fn,
         ) + (_passthrough_tools())
 
     async def _filtered_list_tools() -> list[Any]:
@@ -721,6 +745,7 @@ def install_passthrough(
                 caller_in_artifact_chat_fn,
                 caller_graph_disabled_fn,
                 caller_may_search_fn,
+                caller_may_read_repository_fn,
             )
 
         if isinstance(result, ListToolsResult):

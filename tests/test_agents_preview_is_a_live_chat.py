@@ -293,6 +293,7 @@ class TestTheSnapshotIsWhatTheServerRuns:
             f"var EDITABLE = {editable};\n"
             "var baseline = null, saving = false, isNewAgent = false;\n"
             "const window = {};\n"
+            "const document = { dispatchEvent: () => true }; function CustomEvent(type) { this.type = type; }\n"
             "const a = { id: 'x', name: 'Sales', role: '', instructions: 'i', tone: 'concise', greeting: 'Hi',"
             " knowledge: [], plugins: [], surfaces: {}, status: 'draft', slug: 'sales' };\n"
             "const current = () => a; const syncHeaderState = () => {}; const agentPayload = (x) => x;\n"

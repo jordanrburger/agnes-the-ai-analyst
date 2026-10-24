@@ -12,6 +12,8 @@ from typing import Any, Dict, List, Optional
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
+from src.service_accounts import ProtectedIdentityError
+
 
 class UserGroupMembersPgRepository:
     def __init__(self, engine: Engine):
@@ -146,6 +148,27 @@ class UserGroupMembersPgRepository:
                 {"u": user_id, "g": group_id, "s": source, "b": added_by},
             )
 
+    def replace_member_source(
+        self,
+        user_id: str,
+        group_id: str,
+        source: str,
+        added_by: Optional[str] = None,
+    ) -> None:
+        self._refuse_if_service_account_targets_admin_group(user_id, group_id)
+        with self._engine.begin() as conn:
+            self._refuse_if_protected(conn, user_id=user_id, group_id=group_id)
+            conn.execute(
+                sa.text(
+                    """INSERT INTO user_group_members
+                       (user_id, group_id, source, added_by)
+                       VALUES (:u, :g, :s, :b)
+                       ON CONFLICT (user_id, group_id) DO UPDATE
+                       SET source = EXCLUDED.source, added_by = EXCLUDED.added_by, added_at = CURRENT_TIMESTAMP"""
+                ),
+                {"u": user_id, "g": group_id, "s": source, "b": added_by},
+            )
+
     def _refuse_if_service_account_targets_admin_group(self, user_id: str, group_id: str) -> None:
         """Guard 2 (issue #1534) — see the DuckDB sibling's docstring for the
         full rationale (one shared choke point inside ``add_member`` rather
@@ -163,6 +186,30 @@ class UserGroupMembersPgRepository:
         if user_row and is_service_account(dict(user_row)):
             raise ServiceAccountAdminGroupForbidden(user_id)
 
+    @staticmethod
+    def _refuse_if_protected(
+        conn,
+        *,
+        user_id: Optional[str] = None,
+        group_id: Optional[str] = None,
+        source: Optional[str] = None,
+    ) -> None:
+        clauses = ["u.managed_by IS NOT NULL"]
+        params: Dict[str, Any] = {}
+        for column, value in (("user_id", user_id), ("group_id", group_id), ("source", source)):
+            if value is not None:
+                clauses.append(f"m.{column} = :{column}")
+                params[column] = value
+        row = conn.execute(
+            sa.text(
+                "SELECT m.user_id FROM user_group_members m JOIN users u ON u.id = m.user_id "
+                f"WHERE {' AND '.join(clauses)} LIMIT 1"
+            ),
+            params,
+        ).first()
+        if row:
+            raise ProtectedIdentityError(row[0], "remove_from_group")
+
     def remove_member(
         self,
         user_id: str,
@@ -170,6 +217,7 @@ class UserGroupMembersPgRepository:
         require_source: Optional[str] = None,
     ) -> bool:
         with self._engine.begin() as conn:
+            self._refuse_if_protected(conn, user_id=user_id, group_id=group_id, source=require_source)
             if require_source is not None:
                 row = conn.execute(
                     sa.text(
@@ -255,6 +303,7 @@ class UserGroupMembersPgRepository:
 
     def remove_user_from_all_groups(self, user_id: str) -> int:
         with self._engine.begin() as conn:
+            self._refuse_if_protected(conn, user_id=user_id)
             rows = conn.execute(
                 sa.text("DELETE FROM user_group_members WHERE user_id = :u RETURNING 1"),
                 {"u": user_id},
@@ -309,9 +358,13 @@ class UserGroupMembersPgRepository:
         """Drop every membership row pointing at ``group_id``."""
         with self._engine.begin() as conn:
             rows = conn.execute(
-                sa.text("DELETE FROM user_group_members WHERE group_id = :g RETURNING 1"),
+                sa.text(
+                    "DELETE FROM user_group_members m WHERE m.group_id = :g AND NOT EXISTS "
+                    "(SELECT 1 FROM users u WHERE u.id = m.user_id AND u.managed_by IS NOT NULL) RETURNING 1"
+                ),
                 {"g": group_id},
             ).all()
+            self._refuse_if_protected(conn, group_id=group_id)
         return len(rows)
 
     def list_groups_with_meta_for_user(self, user_id: str) -> List[Dict[str, Any]]:

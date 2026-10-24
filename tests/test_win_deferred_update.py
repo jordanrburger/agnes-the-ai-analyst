@@ -167,7 +167,7 @@ def test_main_parses_args_and_empty_rollback_is_none(monkeypatch):
     monkeypatch.setattr(h, "run", _cap)
     rc = h.main(["1234", "w.whl", "0.72.2", "/cfg", ""])
     assert rc == 0
-    assert seen["args"] == (1234, "w.whl", "0.72.2", "/cfg", None, "/cfg")
+    assert seen["args"] == (1234, "w.whl", "0.72.2", "/cfg", None, "/cfg", "", "")
 
 
 def test_main_passes_install_state_dir(monkeypatch):
@@ -179,7 +179,9 @@ def test_main_passes_install_state_dir(monkeypatch):
 
     monkeypatch.setattr(h, "run", _cap)
     assert h.main(["1234", "w.whl", "0.72.2", "/cfg/profiles/acme", "", "/cfg"]) == 0
-    assert seen["args"] == (1234, "w.whl", "0.72.2", "/cfg/profiles/acme", None, "/cfg")
+    assert seen["args"] == (1234, "w.whl", "0.72.2", "/cfg/profiles/acme", None, "/cfg", "", "")
+    assert h.main(["1234", "w.whl", "0.72.2", "/cfg", "", "/cfg", "relocate", "C:\\py\\python.exe"]) == 0
+    assert seen["args"][-2:] == ("relocate", "C:\\py\\python.exe")
 
 
 def test_run_writes_shared_state_to_install_state_dir(monkeypatch, tmp_path):
@@ -360,8 +362,9 @@ def _tool_venv(tmp_path):
     return tools, wheel, cfg
 
 
+@pytest.mark.parametrize("mode", ["", "relocate"])
 @pytest.mark.parametrize("held", ["open_file", "running_image"])
-def test_run_defers_without_touching_a_venv_that_is_in_use(monkeypatch, tmp_path, held):
+def test_run_defers_without_touching_a_venv_that_is_in_use(monkeypatch, tmp_path, held, mode):
     tools, wheel, cfg = _tool_venv(tmp_path)
     installs = []
     monkeypatch.setattr(h.subprocess, "run", _fake_uv(tools, "0.72.2", installs))
@@ -384,7 +387,7 @@ def test_run_defers_without_touching_a_venv_that_is_in_use(monkeypatch, tmp_path
             raising=False,
         )
 
-    h.run(1, str(wheel), "0.72.2", str(cfg), None)
+    assert h.run(1, str(wheel), "0.72.2", str(cfg), None, None, mode, "C:\\py\\python.exe") == h._DEFERRED_RC
 
     assert installs == []
     assert (tools / h._TOOL_PKG / "Scripts" / "python.exe").read_bytes() == b"old"
@@ -394,12 +397,13 @@ def test_run_defers_without_touching_a_venv_that_is_in_use(monkeypatch, tmp_path
     assert status["consecutive_failures"] == 1
 
 
-def test_run_restores_the_moved_venv_when_the_install_fails(monkeypatch, tmp_path):
+@pytest.mark.parametrize("mode", ["", "relocate"])
+def test_run_restores_the_moved_venv_when_the_install_fails(monkeypatch, tmp_path, mode):
     tools, wheel, cfg = _tool_venv(tmp_path)
     installs = []
     monkeypatch.setattr(h.subprocess, "run", _fake_uv(tools, "0.72.2", installs, install_rc=2, partial=True))
 
-    assert h.run(1, str(wheel), "0.72.2", str(cfg), None) == 2
+    assert h.run(1, str(wheel), "0.72.2", str(cfg), None, None, mode, "C:\\py\\python.exe") == 2
 
     assert len(installs) == 1
     assert (tools / h._TOOL_PKG / "Scripts" / "python.exe").read_bytes() == b"old"
@@ -434,3 +438,36 @@ def test_write_deferred_drops_the_hint_staged_for_the_deferred_version(tmp_path)
     status = json.loads((tmp_path / "upgrade_status.json").read_text())
     assert "last_upgrade_to" not in status
     assert status["last_outcome"] == "deferred"
+
+
+@pytest.mark.parametrize(("verify_ok", "expected_rc", "launcher_after"), [(True, 0, "new"), (False, 1, "old")])
+def test_relocate_installs_into_the_env_dirs_and_keeps_the_old_launcher_on_failure(
+    monkeypatch, tmp_path, verify_ok, expected_rc, launcher_after
+):
+    launcher = tmp_path / "bin" / "agnes.exe"
+    launcher.parent.mkdir()
+    launcher.write_text("old")
+    pins = []
+
+    def fake_install(wheel, *, python=None, config_dir=None):
+        pins.append(python)
+        launcher.write_text("new")
+        return 0, ""
+
+    monkeypatch.setattr(h, "_wait_for_exit", lambda pid, **k: None)
+    monkeypatch.setattr(h, "_launcher_path", lambda: str(launcher))
+    monkeypatch.setattr(h, "_uv_install", fake_install)
+    monkeypatch.setattr(h, "_installed_version_ok", lambda v: (verify_ok, v if verify_ok else "verify reported ''"))
+    wheel = tmp_path / "agnes_the_ai_analyst-9.0.1-py3-none-any.whl"
+    wheel.write_bytes(b"wheel")
+    cfg = tmp_path / "cfg"
+    cfg.mkdir()
+
+    rc = h.run(1, str(wheel), "9.0.1", str(cfg), None, None, "relocate", "C:\\py\\python.exe")
+
+    assert rc == expected_rc
+    assert pins == ["C:\\py\\python.exe"]
+    assert launcher.read_text() == launcher_after
+    assert not (tmp_path / "bin" / "agnes.exe.relocate-backup").exists()
+    status = json.loads((cfg / "upgrade_status.json").read_text())
+    assert status["last_outcome"] == ("success" if verify_ok else "failure")

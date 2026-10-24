@@ -6,6 +6,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import uuid
 from collections.abc import Callable
 from pathlib import Path
@@ -156,3 +157,84 @@ def remove_from_head(user_id: str, matches: Callable[[str], bool], message: str)
         if moved.returncode != 0:
             raise RuntimeError("the repository moved while Local-Only Paths were being removed")
     return doomed
+
+
+def tree_blobs(user_id: str, ref: str) -> dict[str, tuple[str, int]]:
+    result = git(repo_path(user_id), "ls-tree", "-r", "-z", "--long", ref)
+    if result.returncode != 0:
+        raise RuntimeError("could not list the repository tree")
+    out: dict[str, tuple[str, int]] = {}
+    for entry in result.stdout.split(b"\x00"):
+        if not entry:
+            continue
+        meta, _, name = entry.partition(b"\t")
+        fields = meta.split()
+        if len(fields) < 4 or fields[1] != b"blob":
+            continue
+        size = int(fields[3]) if fields[3].isdigit() else 0
+        out[name.decode("utf-8", errors="surrogateescape")] = (fields[2].decode(), size)
+    return out
+
+
+def read_blob(user_id: str, sha: str) -> bytes:
+    result = git(repo_path(user_id), "cat-file", "blob", sha)
+    if result.returncode != 0:
+        raise RuntimeError("could not read a repository object")
+    return result.stdout
+
+
+def read_blob_heads(user_id: str, shas: list[str], limit: int) -> dict[str, bytes]:
+    wanted = list(dict.fromkeys(shas))
+    if not wanted:
+        return {}
+    proc = subprocess.Popen(
+        ["git", "-C", str(repo_path(user_id)), "cat-file", "--batch"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        env=dict(os.environ),
+    )
+    assert proc.stdin is not None and proc.stdout is not None
+    feeder = threading.Thread(target=_feed, args=(proc.stdin, wanted), daemon=True)
+    feeder.start()
+    out: dict[str, bytes] = {}
+    complete = False
+    try:
+        for _ in wanted:
+            line = proc.stdout.readline()
+            if not line.endswith(b"\n"):
+                break
+            header = line.split()
+            if len(header) == 2 and header[1] == b"missing":
+                continue
+            if len(header) < 3 or not header[2].isdigit():
+                break
+            size = int(header[2])
+            head = proc.stdout.read(min(size, limit))
+            _skip(proc.stdout, size - len(head) + 1)
+            if header[1] == b"blob":
+                out[header[0].decode()] = head
+        else:
+            complete = True
+    finally:
+        proc.stdout.close()
+        proc.wait()
+        feeder.join()
+    if not complete or proc.returncode != 0:
+        raise RuntimeError("could not read repository objects")
+    return out
+
+
+def _feed(stream, shas: list[str]) -> None:
+    try:
+        stream.write("".join(f"{sha}\n" for sha in shas).encode())
+    finally:
+        stream.close()
+
+
+def _skip(stream, count: int) -> None:
+    while count > 0:
+        chunk = stream.read(min(count, 1024 * 1024))
+        if not chunk:
+            return
+        count -= len(chunk)

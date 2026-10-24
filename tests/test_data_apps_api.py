@@ -694,6 +694,32 @@ class TestDetailRbac:
         assert r_grantee.status_code == 200
         assert "drafts" not in r_grantee.json()
 
+    def test_list_marks_an_app_sent_to_a_group_you_are_in(
+        self, client_as_user, client_as_other_user, admin_client, api_env
+    ):
+        client_as_user.post("/api/data-apps", json={"slug": "sent1", "name": "Sent"})
+
+        from src.db import get_system_db
+        from src.repositories.resource_grants import ResourceGrantsRepository
+        from src.repositories.user_group_members import UserGroupMembersRepository
+        from src.repositories.user_groups import UserGroupsRepository
+
+        conn = get_system_db()
+        try:
+            gid = UserGroupsRepository(conn).create(name="Readers", description="d")["id"]
+            UserGroupMembersRepository(conn).add_member("other1", gid, source="admin")
+            ResourceGrantsRepository(conn).create(group_id=gid, resource_type="data_app", resource_id="sent1")
+        finally:
+            conn.close()
+
+        def row(client):
+            return next(a for a in client.get("/api/data-apps").json() if a["slug"] == "sent1")
+
+        assert row(client_as_other_user)["sent_to_me"] is True
+        assert row(client_as_other_user)["visibility"] == "shared"
+        assert row(client_as_user)["sent_to_me"] is False
+        assert row(admin_client)["sent_to_me"] is False
+
     def test_missing_app_404s(self, client_as_user):
         r = client_as_user.get("/api/data-apps/does-not-exist")
         assert r.status_code == 404
@@ -1624,6 +1650,32 @@ class TestReap:
             conn.close()
         assert row["state"] == "error"
         assert row["state_detail"] == "wake/deploy timed out"
+
+    def test_reap_idle_recovers_two_minute_old_deploying_app_only_when_ready(
+        self, admin_client, fake_runner, fresh_deploying_app
+    ):
+        from src.db import get_system_db
+        from src.repositories.data_apps import DataAppsRepository
+
+        conn = get_system_db()
+        try:
+            conn.execute("UPDATE data_apps SET updated_at = now() - INTERVAL 2 MINUTE WHERE slug = 'fresh1'")
+        finally:
+            conn.close()
+
+        fake_runner._status = {"container": "running", "ready": False}
+        body = admin_client.post("/api/data-apps/reap-idle").json()
+        assert body["recovered"] == [] and body["timed_out"] == []
+
+        fake_runner._status = {"container": "running", "ready": True}
+        body = admin_client.post("/api/data-apps/reap-idle").json()
+        assert body["recovered"] == ["fresh1"]
+
+        conn = get_system_db()
+        try:
+            assert DataAppsRepository(conn).get_by_slug("fresh1")["state"] == "running"
+        finally:
+            conn.close()
 
     def test_reap_idle_leaves_fresh_deploying_app_untouched(self, admin_client, fake_runner, fresh_deploying_app):
         """A `deploying` row that's genuinely still in flight (recent

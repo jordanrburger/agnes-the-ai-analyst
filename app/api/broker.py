@@ -47,7 +47,7 @@ from app.api.broker_agent_policy import (
     check_model,
     check_model_value,
     check_run_budget,
-    mark_run_budget_refused,
+    mark_budget_refused,
     parse_usage,
     parse_usage_from_edges,
     run_budget_state,
@@ -67,6 +67,7 @@ from app.auth.data_app_viewer import is_data_app_collaborator
 from app.auth.dependencies import require_session_token
 from app.auth.jwt import create_access_token
 from app.auth.pat_resolver import ADMIN_GATE_CLOSED_CLAIM
+from app.auth.super_admin import SUPER_ADMIN_GATES
 from app.chat.config import foundation_mcp_enabled
 from app.chat.turn_context import TurnRecord, read_turn, started_no_later_than
 from app.chat.turn_usage import add_turn_timing, add_turn_usage
@@ -184,7 +185,7 @@ def _route_requires_admin(app: Any, method: str, path: str) -> bool:
     order (a non-admin catch-all like ``/{full_path:path}`` registered before
     the real admin route must not shadow the gate) — the safe direction.
     """
-    return _route_depends_on(app, method, path, require_admin)
+    return any(_route_depends_on(app, method, path, gate) for gate in (require_admin, *SUPER_ADMIN_GATES))
 
 
 def _normalize_broker_path(raw: Any) -> httpx.URL:
@@ -1586,6 +1587,8 @@ async def otlp_proxy(signal: str, request: Request, row: Dict[str, Any] = Depend
     # `chat` allowlist entry as the broker's own completion spans, never a
     # different one.
     mode = _content_policy.content_export_mode(workload="chat")
+    if mode != "off" and _otel.session_content_withheld(row.get("session_id")):
+        mode = "off"
     encoding: Optional[str] = request.headers.get("content-encoding")
     try:
         if signal == "traces" and mode != "full":
@@ -1818,7 +1821,12 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
                 # NO Retry-After header — SDKs must not auto-retry a budget
                 # exhaustion (spec §3); `budget_headers` carries only the
                 # x-agnes-budget-* pair, never Retry-After.
-                raise HTTPException(status_code=429, detail={"code": budget_err}, headers=budget_headers or None)
+                await asyncio.to_thread(mark_budget_refused, row.get("session_id"), budget_err)
+                raise HTTPException(
+                    status_code=429,
+                    detail={"code": budget_err},
+                    headers={**budget_headers, "x-should-retry": "false"},
+                )
         # Per-RUN spend cap (agent execution profile, §E of the 2026-09-23
         # autonomous-coding-agents design): the priced `llm_calls` spend of
         # THIS chat session against the agent's `run_budget_usd`. Refused
@@ -1830,7 +1838,7 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
         run_err = check_run_budget(run_state)
         if run_err:
             budget_limit, spent = run_state  # type: ignore[misc]
-            await asyncio.to_thread(mark_run_budget_refused, row.get("session_id"))
+            await asyncio.to_thread(mark_budget_refused, row.get("session_id"), run_err)
             raise HTTPException(
                 status_code=429,
                 detail={"code": run_err},
@@ -2168,6 +2176,7 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
                     otel_span,
                     error=exc,
                     workload=completion_context.workload if completion_context is not None else None,
+                    session_id=completion_context.session_id if completion_context is not None else None,
                 )
             raise HTTPException(
                 status_code=503,
@@ -2198,6 +2207,7 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
                     otel_span,
                     error=_exc,
                     workload=completion_context.workload if completion_context is not None else None,
+                    session_id=completion_context.session_id if completion_context is not None else None,
                 )
             raise
         retried_resp: httpx.Response | None = None
@@ -2254,6 +2264,7 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
                     otel_span,
                     error=_exc,
                     workload=completion_context.workload if completion_context is not None else None,
+                    session_id=completion_context.session_id if completion_context is not None else None,
                 )
             raise
     # The response head is the first upstream byte of a buffered reply, and
@@ -2453,6 +2464,7 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
                         summary=summary,
                         cost_usd=record.cost_usd if record is not None else None,
                         workload=completion_context.workload if completion_context is not None else None,
+                        session_id=completion_context.session_id if completion_context is not None else None,
                     )
 
         return StreamingResponse(
@@ -2547,6 +2559,7 @@ async def anthropic_proxy(request: Request, row: Dict[str, Any] = Depends(requir
             summary=summary,
             cost_usd=record.cost_usd if record is not None else None,
             workload=completion_context.workload if completion_context is not None else None,
+            session_id=completion_context.session_id if completion_context is not None else None,
             upstream_error_type=refusal,
         )
 

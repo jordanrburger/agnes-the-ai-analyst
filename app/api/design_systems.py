@@ -25,6 +25,7 @@ from __future__ import annotations
 import functools
 import json
 import logging
+import unicodedata
 from pathlib import Path
 from typing import Any
 
@@ -36,6 +37,7 @@ from app.api.artifacts_models import (
     DesignSystemExampleOut,
     DesignSystemExamplesResponse,
     DesignSystemOut,
+    DesignSystemResolved,
     DesignSystemsListResponse,
     DesignSystemVersionCreated,
 )
@@ -234,9 +236,11 @@ def _enrich_rows(rows: list[dict], repo: Any = None) -> list[dict]:
     from src.repositories import users_repo
 
     cfg = artifacts_config()
-    emails = users_repo().get_by_ids(list({row["owner_user_id"] for row in rows}))
+    owners = users_repo().get_info_by_ids(list({row["owner_user_id"] for row in rows}))
     for row in rows:
-        row["owner_email"] = emails.get(row["owner_user_id"]) or row["owner_user_id"]
+        owner = owners.get(row["owner_user_id"]) or {}
+        row["owner_email"] = owner.get("email") or row["owner_user_id"]
+        row["owner_name"] = owner.get("name") or None
         row["guide_url"] = (
             f"{artifacts_origin(cfg['host'])}/ds/{row['slug']}" if cfg.get("host") and row.get("head_version") else None
         )
@@ -247,16 +251,67 @@ def _enrich_rows(rows: list[dict], repo: Any = None) -> list[dict]:
     return rows
 
 
+def _fold(text: str) -> str:
+    decomposed = unicodedata.normalize("NFKD", text)
+    return "".join(ch for ch in decomposed if not unicodedata.combining(ch)).casefold()
+
+
+def search_rows(rows: list[dict], q: str) -> list[dict]:
+    terms = _fold(q).split()
+    return [
+        row for row in rows if all(term in _fold(f"{row.get('name') or ''} {row.get('slug') or ''}") for term in terms)
+    ]
+
+
 @router.get("", response_model=DesignSystemsListResponse, response_model_exclude_unset=True)
 def list_design_systems(
-    owner: str | None = None, user: Any = Depends(get_current_user), repo: Any = Depends(_repo)
+    owner: str | None = None,
+    q: str | None = None,
+    user: Any = Depends(get_current_user),
+    repo: Any = Depends(_repo),
 ) -> dict:
     from app.instance_config import artifacts_config
 
     owner_id = human_id(user) if owner == "me" else None
+    if _fold(q or "").split():
+        found = search_rows(repo.list_all(owner_user_id=owner_id), q or "")[:200]
+    else:
+        found = repo.list(owner_user_id=owner_id)
     return {
-        "data": _enrich_rows(repo.list(owner_user_id=owner_id), repo),
+        "data": _enrich_rows(found, repo),
         "reader_host_configured": bool(artifacts_config().get("host")),
+    }
+
+
+def _require_web_editor() -> None:
+    from app.switches import switch_value
+
+    if not switch_value("artifact_web_editor"):
+        raise HTTPException(status_code=404, detail={"error": "not_found"})
+
+
+@router.get(
+    "/resolve",
+    response_model=DesignSystemResolved,
+    response_model_exclude_unset=True,
+    dependencies=[Depends(_require_web_editor)],
+)
+def resolve_design_system(ref: str, user: Any = Depends(get_current_user), repo: Any = Depends(_repo)) -> dict:
+    from src.artifacts.errors import DesignSystemInvalid
+    from src.artifacts.page_design import load_page_design
+
+    try:
+        design = load_page_design(ref.strip(), repo, _store_or_503())
+    except DesignSystemInvalid as exc:
+        raise HTTPException(status_code=404, detail={"error": exc.code, "message": exc.message}) from exc
+    ds_id, _, number = design.ref.partition("@")
+    meta = repo.get(ds_id) or {}
+    return {
+        "ref": design.ref,
+        "name": design.name,
+        "version": int(number),
+        "head_version": meta.get("head_version"),
+        "page_fonts": design.fonts,
     }
 
 

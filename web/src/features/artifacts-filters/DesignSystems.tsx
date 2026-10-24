@@ -1,10 +1,17 @@
 import { Badge, Button, FormGroup, Label, Tooltip } from '@keboola/design'
 import { ExternalLink, X } from '@keboola/design/icons'
 import { useEffect, useState, type MouseEvent } from 'react'
-import { IndexBody, matchesAllTerms, SidePanel, StateView } from '../../patterns'
+import { IndexBody, matchesAllTerms, SidePanel, StateView, StatusMark } from '../../patterns'
 import { AgentPrompt } from './AgentPrompt'
 import { T } from './styles'
 import { dateText } from './columns'
+import { readableName } from '../library/ask'
+import { useLookNext } from '../../patterns/look'
+
+const ownerOf = (row: Pick<DesignSystemRow, 'owner_name' | 'owner_email'>, readable: boolean) =>
+  readable
+    ? row.owner_name || (row.owner_email ? readableName(row.owner_email) : '')
+    : (row.owner_email ?? '')
 
 export interface DesignSystemRow {
   id: string
@@ -12,6 +19,7 @@ export interface DesignSystemRow {
   name?: string | null
   description?: string | null
   owner_email?: string | null
+  owner_name?: string | null
   guide_url?: string | null
   head_version?: number | null
   forked_from?: Record<string, unknown> | null
@@ -143,7 +151,7 @@ function VersionCell({ row }: { row: DesignSystemRow }) {
       {row.head_version ? (
         <Badge color="gray-inverse">v{row.head_version}</Badge>
       ) : (
-        <Badge color="amber-inverse">No version yet</Badge>
+        <StatusMark tone="draft" label="No version yet" />
       )}
       {row.forked_from && <Badge color="gray-inverse">Forked</Badge>}
     </span>
@@ -200,7 +208,8 @@ export function DesignSystemCard({
   selected: boolean
   onSelect: () => void
 }) {
-  const { label, title } = dateText(row.updated_at)
+  const lookNext = useLookNext()
+  const { label, title } = dateText(row.updated_at, undefined, lookNext)
   return (
     <div className="tw:flex tw:h-full tw:flex-col tw:gap-2">
       {row.swatches ? (
@@ -245,7 +254,7 @@ export function DesignSystemCard({
       )}
       <span className="tw:mt-auto tw:truncate tw:text-xs" style={{ color: T.textMuted }}>
         <span title={title}>Updated {label}</span>
-        {row.owner_email && ` · ${row.owner_email}`}
+        {ownerOf(row, lookNext) && ` · ${ownerOf(row, lookNext)}`}
       </span>
     </div>
   )
@@ -333,7 +342,8 @@ export function DesignSystemDetails({
   onUse: (row: DesignSystemRow) => void
 }) {
   useDesignSystemFonts(row.font_links ?? [])
-  const { label, title } = dateText(row.updated_at)
+  const lookNext = useLookNext()
+  const { label, title } = dateText(row.updated_at, undefined, lookNext)
   const published = Boolean(row.head_version)
   return (
     <div className="tw:flex tw:flex-col tw:gap-6">
@@ -410,11 +420,15 @@ export function DesignSystemDetails({
         <dd className="tw:font-mono" style={{ color: T.text, margin: 0 }}>
           {row.slug}
         </dd>
-        {row.owner_email && (
+        {ownerOf(row, lookNext) && (
           <>
             <dt style={{ color: T.textMuted }}>Owner</dt>
-            <dd className="tw:truncate" style={{ color: T.text, margin: 0 }}>
-              {row.owner_email}
+            <dd
+              className="tw:truncate"
+              style={{ color: T.text, margin: 0 }}
+              title={lookNext ? (row.owner_email ?? undefined) : undefined}
+            >
+              {ownerOf(row, lookNext)}
             </dd>
           </>
         )}

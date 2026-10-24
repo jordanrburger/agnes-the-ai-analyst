@@ -103,6 +103,7 @@ class UsageEvent(Base):
         Index("idx_usage_events_skill", "skill_name"),
         Index("idx_usage_events_ref", "source", "ref_id"),
         Index("idx_usage_events_user_id", "user_id"),
+        Index("idx_usage_events_session_file", "session_file"),
     )
 
 

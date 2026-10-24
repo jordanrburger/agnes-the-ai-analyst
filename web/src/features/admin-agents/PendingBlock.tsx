@@ -1,5 +1,5 @@
-import { Badge, ButtonInline } from '@keboola/design'
-import { Timestamp } from '../../patterns'
+import { ButtonInline } from '@keboola/design'
+import { StatusMark, Timestamp } from '../../patterns'
 import type { AdminAgentPendingShare, AdminAgentRow, SharePreview } from './types'
 
 export function firstName(name: string | null | undefined): string {
@@ -47,11 +47,7 @@ export function PendingBlock({
             ? ` · ${request.member_count} ${request.member_count === 1 ? 'person' : 'people'}`
             : ''}
         </span>
-        {row.status !== 'ready' && (
-          <Badge variant="pill" color="gray-inverse">
-            Draft
-          </Badge>
-        )}
+        {row.status !== 'ready' && <StatusMark tone="draft" />}
       </div>
       <small className="tw:text-muted-foreground">
         Asked by {asker}

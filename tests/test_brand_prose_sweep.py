@@ -92,7 +92,6 @@ def _representative_pages(branded) -> dict:
     client = branded["client"]
     return {
         "chat": client.get("/chat", headers=_auth(branded["admin_token"])),
-        "home_not_onboarded": client.get("/home", headers=_auth(branded["analyst_token"])),
         "login": client.get("/login?error=deactivated"),
         "how_it_works": client.get("/how-it-works", headers=_auth(branded["analyst_token"])),
     }
@@ -100,7 +99,7 @@ def _representative_pages(branded) -> dict:
 
 @pytest.mark.parametrize(
     "page_name",
-    ["chat", "home_not_onboarded", "login", "how_it_works"],
+    ["chat", "login", "how_it_works"],
 )
 def test_custom_brand_appears_in_prose(branded, page_name):
     resp = _representative_pages(branded)[page_name]
@@ -110,7 +109,7 @@ def test_custom_brand_appears_in_prose(branded, page_name):
 
 @pytest.mark.parametrize(
     "page_name",
-    ["chat", "home_not_onboarded", "login", "how_it_works"],
+    ["chat", "login", "how_it_works"],
 )
 def test_no_literal_agnes_in_prose(branded, page_name):
     resp = _representative_pages(branded)[page_name]

@@ -3,6 +3,8 @@ import { unwrap } from '../../api/errors'
 import type { components } from '../../api/schema'
 
 export type TelemetryKpis = components['schemas']['UsageKpisResponse']
+export type QuietTelemetry = components['schemas']['QuietTelemetryResponse']
+export type QuietMember = components['schemas']['QuietMemberRow']
 
 export const TELEMETRY_WINDOWS = ['1440', '10080', '43200', '129600', '525600'] as const
 export type TelemetryWindow = (typeof TELEMETRY_WINDOWS)[number]
@@ -173,6 +175,7 @@ export function telemetryApi(api: ApiClient) {
       )
       return response.query_telemetry as QueryTelemetry
     },
+    quiet: (): Promise<QuietTelemetry> => unwrap(api.GET('/api/admin/telemetry/quiet')),
     llmCost: async (window: LlmWindow): Promise<LlmCost> => {
       const response = await unwrap(
         api.GET('/api/admin/telemetry/llm-cost', { params: { query: { window, by: 'workload' } } }),
