@@ -469,7 +469,7 @@ const QUIET_COLUMNS: Column<QuietMember>[] = [
   {
     id: 'received',
     header: 'Last telemetry',
-    cell: (row) => <Timestamp value={row.last_received_at} empty="Never" />,
+    cell: (row) => <Timestamp value={row.last_received_at} empty="None retained" />,
   },
   { id: 'active', header: 'Last active', cell: (row) => <Timestamp value={lastActive(row)} /> },
   {

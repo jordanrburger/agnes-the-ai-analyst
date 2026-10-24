@@ -373,7 +373,7 @@ def status(as_json: bool = typer.Option(False, "--json", help="Emit a single JSO
     typer.echo(f"endpoint: {info['endpoint']}")
     typer.echo(f"token: {info['token_name'] or 'none'}" + (f" (minted {info['token_minted_at']})" if record else ""))
     if reception is not None:
-        typer.echo(f"last received: {info['last_received_at'] or 'never'}")
+        typer.echo(f"last received: {info['last_received_at'] or 'none in the retained sessions'}")
         if info["quiet"]:
             typer.echo(
                 f"warning: no session telemetry from you reached the server in the last {info['quiet_after_hours']} "

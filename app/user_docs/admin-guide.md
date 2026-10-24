@@ -1026,13 +1026,15 @@ in [Instance settings](/admin/server-config), the
 [Telemetry](/admin/telemetry) page shows a **Telemetry gone quiet** section:
 everyone who holds a telemetry token minted before the quiet window, had a
 Claude Code or Codex session uploaded within it and from whom no telemetry
-arrived in it, with when their telemetry last arrived (Never when it never did)
+arrived in it, with when their telemetry last arrived (None retained when none of
+their retained sessions carries telemetry)
 and when their last session was uploaded. Using the CLI alone does not count. The
 window is 24 hours; change it with `session_telemetry.quiet_after_hours`.
 The person sees the same in `agnes telemetry status`, with what to check.
 
-Being active does not prove they used Claude Code or Codex: someone who only
-ran the CLI in that time is listed too. Use the list to ask, not to conclude.
+Being listed shows that a session was uploaded while no telemetry arrived, not
+why: telemetry switched off, a broken helper or a blocked network all look the
+same. Use the list to ask, not to conclude.
 
 ### From the CLI (technical)
 

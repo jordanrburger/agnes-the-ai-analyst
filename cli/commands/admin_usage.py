@@ -856,7 +856,7 @@ def quiet(as_json: bool = typer.Option(False, "--json", help="Emit raw JSON inst
     for member in data["members"]:
         active = member["last_upload_at"] or "unknown"
         typer.echo(
-            f"! {member['email']:<40} last received {member['last_received_at'] or 'never'}  last session uploaded {active}"
+            f"! {member['email']:<40} last received {member['last_received_at'] or 'none retained'}  last session uploaded {active}"
         )
 
 
