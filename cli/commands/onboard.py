@@ -57,6 +57,7 @@ import typer
 
 from cli.config import get_token, resolve_server_url
 from cli.lib.loopback import DEFAULT_LOGIN_TIMEOUT, MAX_LOGIN_TIMEOUT, MIN_LOGIN_TIMEOUT
+from cli.lib.windows_install import install_problem
 from cli.v2_client import V2ClientError, api_get_json
 
 onboard_app = typer.Typer(
@@ -706,6 +707,7 @@ def _step_telemetry(*, quiet: bool, required: bool = False) -> list[dict]:
             f"{row['stage']}: {row['detail']}" if row["detail"] else str(row["stage"]),
         )
         for row in report
+        if row["stage"] != "cli-install"
     ]
     if not ok and not any(r["status"] == "failed" for r in rows):
         reasons = "; ".join(f"{r['detail'] or r['step']} ({r['status']})" for r in rows)
@@ -750,6 +752,16 @@ def _install_hint(binary: str) -> str:
     if system == "Darwin":
         return "claude: see https://docs.claude.com/claude-code (native installer)"
     return "claude: npm i -g @anthropic-ai/claude-code   (see https://docs.claude.com/claude-code)"
+
+
+def _step_relocate(server_url: str) -> list[dict]:
+    from cli.commands.self_upgrade import relocate_out_of_package
+
+    relocation = relocate_out_of_package(quiet=True)
+    if relocation is not None and relocation["status"] == "staged":
+        return [_row("install", "ok", relocation["detail"])]
+    problem = install_problem(server_url)
+    return [_row("install", "warning", problem)] if problem else []
 
 
 def _step_preflight(clients: list[str] | None = None) -> dict:
@@ -1275,6 +1287,7 @@ def onboard(
         raise typer.Exit(EXIT_INIT_FAILED) from exc
 
     # --- Steps 2-5: reported, never fatal ---------------------------------
+    rows.extend(_step_relocate(resolved_server))
     required = False if telemetry else _telemetry_required(quiet=quiet)
     if telemetry or required:
         rows.extend(_step_telemetry(quiet=quiet, required=required))
