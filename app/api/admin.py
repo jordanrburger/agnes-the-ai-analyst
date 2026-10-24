@@ -9557,6 +9557,7 @@ def update_server_config(
 # rejected with 422 — keeps a typo'd source_type from silently landing in
 # table_registry (where it would later confuse the orchestrator scan).
 _VALID_SOURCE_TYPES: tuple[str, ...] = ("keboola", "bigquery", "jira", "local", "databricks", "snowflake")
+_VALID_QUERY_MODES: tuple[str, ...] = ("local", "remote", "materialized")
 
 # Explicit allowlist of audit-payload keys whose values must be masked
 # before they reach `audit_log.params` — credentials AND, per the audit
@@ -9950,6 +9951,15 @@ class RegisterTableRequest(BaseModel):
         allowed = {"full_refresh", "incremental", "partitioned"}
         if v not in allowed:
             raise ValueError(f"sync_strategy must be one of {sorted(allowed)}, got {v!r}")
+        return v
+
+    @field_validator("query_mode", mode="before")
+    @classmethod
+    def _validate_query_mode(cls, v):
+        if v in (None, ""):
+            return "local"
+        if v not in _VALID_QUERY_MODES:
+            raise ValueError(f"query_mode must be one of {list(_VALID_QUERY_MODES)}, got {v!r}")
         return v
 
     @field_validator("partition_granularity", mode="before")
@@ -11200,6 +11210,15 @@ class UpdateTableRequest(BaseModel):
         allowed = {"full_refresh", "incremental", "partitioned"}
         if v not in allowed:
             raise ValueError(f"sync_strategy must be one of {sorted(allowed)}, got {v!r}")
+        return v
+
+    @field_validator("query_mode", mode="before")
+    @classmethod
+    def _validate_query_mode(cls, v):
+        if v in (None, ""):
+            return v
+        if v not in _VALID_QUERY_MODES:
+            raise ValueError(f"query_mode must be one of {list(_VALID_QUERY_MODES)}, got {v!r}")
         return v
 
     @field_validator("partition_granularity", mode="before")
@@ -14166,27 +14185,26 @@ def update_table(
                 # force query_mode='remote' / profile_after_sync=False (or to
                 # leave a materialized row alone) — apply the same coercion to
                 # `merged` so the persisted row matches.
-                synthetic = RegisterTableRequest(
-                    name=merged.get("name") or table_id,
-                    bucket=merged.get("bucket"),
-                    source_table=merged.get("source_table"),
-                    source_query=merged.get("source_query"),
-                    source_type="bigquery",
-                    query_mode=merged.get("query_mode") or "remote",
-                    profile_after_sync=bool(merged.get("profile_after_sync") or False),
-                    primary_key=merged.get("primary_key"),
-                    description=merged.get("description"),
-                    folder=merged.get("folder"),
-                    sync_strategy=merged.get("sync_strategy") or "full_refresh",
-                    sync_schedule=merged.get("sync_schedule"),
-                    # v74 (#607) — carry server_only into the synthetic so the
-                    # validator's post-coercion check fires when this PUT lands
-                    # the row in 'remote' mode; the merged-record check above
-                    # only saw the pre-coercion query_mode.
-                    server_only=bool(merged.get("server_only") or False),
-                    connection_id=merged.get("connection_id"),
-                    enforcement_mode=_final_enforcement_mode,
-                )
+                try:
+                    synthetic = RegisterTableRequest(
+                        name=merged.get("name") or table_id,
+                        bucket=merged.get("bucket"),
+                        source_table=merged.get("source_table"),
+                        source_query=merged.get("source_query"),
+                        source_type="bigquery",
+                        query_mode=merged.get("query_mode") or "remote",
+                        profile_after_sync=bool(merged.get("profile_after_sync") or False),
+                        primary_key=merged.get("primary_key"),
+                        description=merged.get("description"),
+                        folder=merged.get("folder"),
+                        sync_strategy=merged.get("sync_strategy") or "full_refresh",
+                        sync_schedule=merged.get("sync_schedule"),
+                        server_only=bool(merged.get("server_only") or False),
+                        connection_id=merged.get("connection_id"),
+                        enforcement_mode=_final_enforcement_mode,
+                    )
+                except ValidationError as e:
+                    raise HTTPException(status_code=422, detail=str(e)) from e
                 from src.source_access.modes import gate_table_change
 
                 gate_table_change(
