@@ -147,6 +147,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "usage_marketplace_item_daily": ["day", "source", "type", "parent_plugin", "name"],
     "usage_marketplace_item_window": ["period_label", "source", "type", "parent_plugin", "name"],
     "marketplace_plugins": ["marketplace_id", "name"],
+    "marketplace_plugin_history": ["marketplace_id", "name"],
     "user_store_installs": ["user_id", "entity_id"],
     "store_entity_votes": ["entity_id", "user_id"],
     "store_lint_dismissals": ["entity_id", "rule_id"],

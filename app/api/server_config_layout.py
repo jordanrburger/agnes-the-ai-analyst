@@ -2270,6 +2270,15 @@ FIELDS: dict[str, _Field] = {
             "directory": ["Directory", "Each person's unit from the imported directory"],
         },
     },
+    "features.activity_skills": {
+        "label": "Show skills on the leaderboard",
+        "area": "privacy",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "Adds the most used skills with their authors, and who added or updated skills each week, "
+        "to the leaderboard on the Activity center.",
+        "control": "toggle",
+    },
     "features.directory": {
         "label": "Directory",
         "area": "privacy",
@@ -4192,6 +4201,7 @@ _ONLY_WHEN_RULES: list[tuple[tuple[str, ...], _OnlyWhen]] = [
     (("knowledge.retrieval.",), {"key": "features.knowledge_search_relevance_floor", "values": [True]}),
     (("wallet.",), {"key": "wallet.enabled", "values": [True]}),
     (("instance.activity_leaderboard_teams",), {"key": "instance.activity_leaderboard", "values": [True]}),
+    (("features.activity_skills",), {"key": "instance.activity_leaderboard", "values": [True]}),
     (("session_analysis.",), {"key": "session_analysis.enabled", "values": [True]}),
     (
         ("chat.durable_turn_lease_seconds", "chat.durable_turn_retention_days"),

@@ -34553,6 +34553,20 @@ export interface components {
             /** Total */
             total: number;
         };
+        /** ActivitySkills */
+        ActivitySkills: {
+            /** Contributors */
+            contributors: components["schemas"]["SkillContributor"][];
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "unavailable" | "empty" | "ready";
+            /** Top Skills */
+            top_skills: components["schemas"]["SkillUsageRow"][];
+            /** Weeks */
+            weeks: components["schemas"]["SkillContributionWeek"][];
+        };
         /** ActivityStrip */
         ActivityStrip: {
             /** Active Days */
@@ -34594,6 +34608,7 @@ export interface components {
             leaderboard?: components["schemas"]["ActivityLeaderboard"] | null;
             /** Period Days Choices */
             period_days_choices: number[];
+            skills?: components["schemas"]["ActivitySkills"] | null;
             strip: components["schemas"]["ActivityStrip"];
         };
         /** ActivitySyncResponse */
@@ -62000,6 +62015,26 @@ export interface components {
                 [key: string]: number;
             };
         };
+        /** SkillContributionWeek */
+        SkillContributionWeek: {
+            /** Label */
+            label: string;
+            /** New */
+            new: number;
+            /** Updates */
+            updates: number;
+            /** Week Start */
+            week_start: string;
+        };
+        /** SkillContributor */
+        SkillContributor: {
+            /** Author */
+            author: string;
+            /** New */
+            new: number;
+            /** Updates */
+            updates: number;
+        };
         /** SkillEntry */
         SkillEntry: {
             /** Body */
@@ -62016,6 +62051,17 @@ export interface components {
             plugin_name: string;
             /** Skill Name */
             skill_name: string;
+        };
+        /** SkillUsageRow */
+        SkillUsageRow: {
+            /** Author */
+            author: string;
+            /** Invocations */
+            invocations: number;
+            /** Skill */
+            skill: string;
+            /** Users */
+            users: number;
         };
         /** SkillsResponse */
         SkillsResponse: {

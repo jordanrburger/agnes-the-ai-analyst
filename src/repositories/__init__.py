@@ -122,6 +122,7 @@ __all__ = [
     # Store / marketplace
     "marketplace_registry_repo",
     "marketplace_plugins_repo",
+    "marketplace_contributions_repo",
     "store_entities_repo",
     "store_entity_votes_repo",
     "user_store_installs_repo",
@@ -553,6 +554,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "marketplace_registry": {
         DUCKDB: ("src.repositories.marketplace_registry", "MarketplaceRegistryRepository"),
         PG: ("src.repositories.marketplace_registry_pg", "MarketplaceRegistryPgRepository"),
+    },
+    "marketplace_contributions": {
+        PG: ("src.repositories.marketplace_contributions_pg", "MarketplaceContributionsPgRepository"),
     },
     "marketplace_plugins": {
         DUCKDB: ("src.repositories.marketplace_plugins", "MarketplacePluginsRepository"),
@@ -1518,6 +1522,10 @@ def marketplace_registry_repo() -> Any:
     return _build("marketplace_registry")
 
 
+def marketplace_contributions_repo() -> Any:
+    return _build("marketplace_contributions")
+
+
 def marketplace_plugins_repo() -> Any:
     return _build("marketplace_plugins")
 
@@ -1801,6 +1809,7 @@ def agent_artifacts_repo() -> Any:
 
 
 # Agent memories (v102, agent-api V1c)
+
 
 # Agent schedules (v119, agent schedules)
 def agent_schedules_repo() -> Any:

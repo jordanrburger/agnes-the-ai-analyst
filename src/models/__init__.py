@@ -227,6 +227,8 @@ from src.models.sharepoint_state import SharepointConnectionState, SharepointCra
 from src.models.sso import SsoConfig, UserExternalIdentity
 from src.models.store import (
     MarketplacePlugin,
+    MarketplacePluginHistory,
+    MarketplacePluginVersionEvent,
     MarketplaceRegistry,
     StoreEntity,
     StoreEntityVote,
@@ -435,6 +437,8 @@ __all__ = [
     "MCPUserOAuthToken",
     "MCPUserSecret",
     "MarketplacePlugin",
+    "MarketplacePluginHistory",
+    "MarketplacePluginVersionEvent",
     "MarketplaceRegistry",
     "MemoryCheck",
     "MemoryCheckAttempt",

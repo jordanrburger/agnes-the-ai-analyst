@@ -2579,6 +2579,48 @@
         "title": "ActivityPrompts",
         "type": "object"
       },
+      "ActivitySkills": {
+        "properties": {
+          "contributors": {
+            "items": {
+              "$ref": "#/components/schemas/SkillContributor"
+            },
+            "title": "Contributors",
+            "type": "array"
+          },
+          "state": {
+            "enum": [
+              "unavailable",
+              "empty",
+              "ready"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "top_skills": {
+            "items": {
+              "$ref": "#/components/schemas/SkillUsageRow"
+            },
+            "title": "Top Skills",
+            "type": "array"
+          },
+          "weeks": {
+            "items": {
+              "$ref": "#/components/schemas/SkillContributionWeek"
+            },
+            "title": "Weeks",
+            "type": "array"
+          }
+        },
+        "required": [
+          "state",
+          "top_skills",
+          "weeks",
+          "contributors"
+        ],
+        "title": "ActivitySkills",
+        "type": "object"
+      },
       "ActivityStrip": {
         "properties": {
           "active_days": {
@@ -2712,6 +2754,16 @@
             },
             "title": "Period Days Choices",
             "type": "array"
+          },
+          "skills": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ActivitySkills"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "strip": {
             "$ref": "#/components/schemas/ActivityStrip"
@@ -83700,6 +83752,57 @@
         "title": "SignalVolumeOut",
         "type": "object"
       },
+      "SkillContributionWeek": {
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "new": {
+            "title": "New",
+            "type": "integer"
+          },
+          "updates": {
+            "title": "Updates",
+            "type": "integer"
+          },
+          "week_start": {
+            "title": "Week Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "week_start",
+          "label",
+          "new",
+          "updates"
+        ],
+        "title": "SkillContributionWeek",
+        "type": "object"
+      },
+      "SkillContributor": {
+        "properties": {
+          "author": {
+            "title": "Author",
+            "type": "string"
+          },
+          "new": {
+            "title": "New",
+            "type": "integer"
+          },
+          "updates": {
+            "title": "Updates",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "author",
+          "new",
+          "updates"
+        ],
+        "title": "SkillContributor",
+        "type": "object"
+      },
       "SkillEntry": {
         "properties": {
           "body": {
@@ -83753,6 +83856,34 @@
           "body"
         ],
         "title": "SkillEntry",
+        "type": "object"
+      },
+      "SkillUsageRow": {
+        "properties": {
+          "author": {
+            "title": "Author",
+            "type": "string"
+          },
+          "invocations": {
+            "title": "Invocations",
+            "type": "integer"
+          },
+          "skill": {
+            "title": "Skill",
+            "type": "string"
+          },
+          "users": {
+            "title": "Users",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "skill",
+          "author",
+          "invocations",
+          "users"
+        ],
+        "title": "SkillUsageRow",
         "type": "object"
       },
       "SkillsResponse": {
