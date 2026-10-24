@@ -518,3 +518,11 @@ def test_the_outline_the_editor_sends_at_most_stays_under_a_dollar_for_the_opena
 
     blocks = [{"type": "paragraph", "text": "w" * 40} for _ in range(62)]
     assert slides.worst_case_bound(Compat(), slides.build_prompt(blocks)) <= slides.MAX_BOUND_USD
+
+
+def test_an_excerpt_of_120_emoji_is_accepted(env):
+    env["holder"]["extractor"] = FakeExtractor({"reply": "ok", "breaks": [1]})
+    blocks = [{"type": "paragraph", "text": "😀" * 120}, {"type": "heading", "text": "Next"}]
+    answer = _split(env, blocks=blocks)
+    assert answer.status_code == 200, answer.text
+    assert "😀" * 120 in env["holder"]["extractor"].prompts[0]

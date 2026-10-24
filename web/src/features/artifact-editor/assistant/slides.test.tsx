@@ -5,7 +5,7 @@ import { editorExtensions } from '../extensions'
 import { detectMode } from '../frontMatter'
 import type { EditorSlotContext } from '../slots'
 import { insertSlideBreaks } from '../transaction'
-import { buildOutline, slideBreaksShown } from './slides'
+import { buildOutline, slideBreakPositions, slideBreaksShown } from './slides'
 import { storeFor } from './store'
 
 const made: Editor[] = []
@@ -70,7 +70,9 @@ describe('splitting into slides', () => {
     store.sendSlides(ctx)
     await vi.waitFor(() => expect(store.get().phase).toBe('slides'))
     expect(slideBreaksShown(editor)).toBe(true)
-    expect(editor.view.dom.querySelectorAll('[data-slide-break]')).toHaveLength(2)
+    const starts: number[] = []
+    editor.state.doc.forEach((_node, offset) => starts.push(offset))
+    expect(slideBreakPositions(editor)).toEqual([starts[2], starts[4]])
     expect(serializeBody(editor)).toBe(before)
 
     store.accept(ctx)
@@ -171,5 +173,16 @@ describe('splitting into slides', () => {
     }
     const long = open(Array.from({ length: 200 }, (_, i) => `Paragraph ${i} ž`).join('\n\n'))
     expect(buildOutline(long.state.doc).ok).toBe(false)
+  })
+
+  it('counts an excerpt of 120 emoji as 120 characters, as the server does', () => {
+    const editor = open(`# Title\n\n${'😀'.repeat(150)}\n\nBody\n`)
+    const outline = buildOutline(editor.state.doc)
+    expect(outline.ok).toBe(true)
+    if (outline.ok) {
+      const lengths = outline.blocks.map((block) => Array.from(block.text).length)
+      expect(Math.max(...lengths)).toBeLessThanOrEqual(120)
+      expect(lengths[1]).toBeGreaterThan(0)
+    }
   })
 })

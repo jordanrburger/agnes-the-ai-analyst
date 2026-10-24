@@ -3395,7 +3395,7 @@ text beside it, and Accept replaces the range as one undoable step.
   Accept re-checks the generation, readiness, that the document equals the one the
   request was made for and that the header is unchanged, then writes the header with
   `mode: slides` (refused when the header cannot be rewritten), then inserts the
-  dividers with `insertSlideBreaks(positions)` as one isolated history step; if that
+  page breaks with `insertSlideBreaks(positions)` as one isolated history step; if that
   is refused the previous header is restored. `Cmd-Z` removes the breaks only; the
   mode stays Slides. Audit: the same `artifact.working_copy.assist` event with
   `action: "slides"`, never the text.

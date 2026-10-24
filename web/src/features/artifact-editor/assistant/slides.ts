@@ -2,6 +2,7 @@ import { Extension, type Editor } from '@tiptap/core'
 import type { Node as PmNode } from '@tiptap/pm/model'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
+import { SLIDE_BREAK_RULE_STYLE, SLIDE_BREAK_STYLE } from '../editorStyle'
 import { topLevelStarts } from '../transaction'
 
 export const OUTLINE_BUDGET = 3300
@@ -112,15 +113,14 @@ function breakWidget(slide: number): HTMLElement {
   const line = document.createElement('div')
   line.setAttribute('contenteditable', 'false')
   line.setAttribute('role', 'separator')
-  line.setAttribute('aria-label', `Proposed start of slide ${slide}`)
+  const text = `Slide ${slide} starts here (proposed)`
+  line.setAttribute('aria-label', text)
   line.dataset.slideBreak = String(slide)
-  line.style.cssText =
-    'display:flex;align-items:center;gap:8px;margin:12px 0;user-select:none;' +
-    'color:var(--ds-text-muted);font-size:12px'
+  line.style.cssText = SLIDE_BREAK_STYLE
   const rule = document.createElement('span')
-  rule.style.cssText = 'flex:1;border-top:2px dashed var(--ds-primary)'
+  rule.style.cssText = SLIDE_BREAK_RULE_STYLE
   const label = document.createElement('span')
-  label.textContent = `Slide ${slide} starts here`
+  label.textContent = text
   line.append(rule, label)
   return line
 }
@@ -183,4 +183,8 @@ export function clearSlideBreaks(editor: Editor): void {
 
 export function slideBreaksShown(editor: Editor): boolean {
   return !editor.isDestroyed && Boolean(slideBreaksKey.getState(editor.state))
+}
+
+export function slideBreakPositions(editor: Editor): number[] | null {
+  return editor.isDestroyed ? null : (slideBreaksKey.getState(editor.state)?.positions ?? null)
 }

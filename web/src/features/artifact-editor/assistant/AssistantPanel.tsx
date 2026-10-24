@@ -79,7 +79,6 @@ export function AssistantPanel({
 
   const pending = state.phase === 'pending'
   const canAsk = reading.ok && !pending
-  const canSplit = !pending && context.readiness === 'ready'
   const focusInput = () => document.getElementById(messageId)?.focus()
   const sendMessage = () => {
     if (!canAsk || !message.trim()) return
@@ -96,14 +95,14 @@ export function AssistantPanel({
             type="button"
             variant="secondary"
             size="small"
-            disabled={!canSplit}
+            disabled={pending}
             onClick={() => store.sendSlides(context)}
           >
             Split into slides
           </Button>
         </div>
         <span style={{ fontSize: 12, color: 'var(--ds-text-muted)' }}>
-          Agnes only picks where each slide starts. She does not change your text.
+          Agnes only picks where each slide starts. Your text is not changed.
         </span>
       </div>
 
@@ -290,11 +289,10 @@ export function AssistantPanel({
               <p style={{ margin: 0, fontSize: 14, whiteSpace: 'pre-wrap' }}>{state.reply}</p>
             )}
             <span style={{ fontSize: 13 }}>
-              {state.slides.breaks === 1
-                ? '1 slide break is'
-                : `${state.slides.breaks} slide breaks are`}{' '}
-              marked in the document, which makes {state.slides.slides} slides. Accepting also
-              switches the page to Slides.
+              Agnes marked{' '}
+              {state.slides.breaks === 1 ? '1 page break' : `${state.slides.breaks} page breaks`} in
+              the document, which makes {state.slides.slides} slides. Accepting also switches the
+              page to Slides.
             </span>
             {!breaksShown && (
               <Note tone="warn">The document changed. Reject this and ask again.</Note>
@@ -328,7 +326,7 @@ export function AssistantPanel({
 
         {state.phase === 'applied' && state.appliedSlides && (
           <span role="status" style={{ fontSize: 13, color: 'var(--ds-text-muted)' }}>
-            Split into slides. Undo removes the breaks. The page stays in Slides mode: use the
+            Split into slides. Undo removes the page breaks. The page stays in Slides mode: use the
             Document / Slides toggle to switch it back.
           </span>
         )}

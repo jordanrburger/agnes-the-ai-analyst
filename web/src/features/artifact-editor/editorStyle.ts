@@ -8,6 +8,10 @@ import { PARAGRAPH_MARGIN, headingStyle } from './typography'
 const MONO = 'var(--ds-font-mono, monospace)'
 const BORDER = '1px solid var(--ds-border)'
 
+export const SLIDE_BREAK_STYLE =
+  'display:flex;align-items:center;gap:8px;margin:12px 0;user-select:none;color:var(--ds-text-muted);font-size:12px'
+export const SLIDE_BREAK_RULE_STYLE = 'flex:1;border-top:2px dashed var(--ds-primary)'
+
 const TIGHT_PARENTS = new Set(['listItem', 'taskItem', 'tableCell', 'tableHeader'])
 
 function nodeStyle(

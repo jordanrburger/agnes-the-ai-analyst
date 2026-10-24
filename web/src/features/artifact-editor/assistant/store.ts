@@ -237,14 +237,17 @@ function create(): AssistantStore {
           'The page is now in Slides mode. Use the Document / Slides toggle to switch it back.',
         )
       }
-      refuseSlides(ctx, 'Agnes could not apply the breaks safely. Nothing in the text was changed.')
+      refuseSlides(
+        ctx,
+        'Agnes could not apply the page breaks safely. Nothing in the text was changed.',
+      )
       return
     }
     pendingSlides = null
     clearSlideBreaks(editor)
     editor.view.focus()
     set({ ...IDLE, phase: 'applied', appliedSlides: true })
-    toast.success('Split into slides. Undo removes the breaks; the page stays in Slides mode.')
+    toast.success('Split into slides. Undo removes the page breaks; the page stays in Slides mode.')
   }
 
   return {
