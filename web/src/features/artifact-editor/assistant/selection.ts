@@ -1,6 +1,7 @@
 import type { Editor } from '@tiptap/core'
 import { TextSelection } from '@tiptap/pm/state'
 import { serializeContent } from '../document'
+import { locateQuote, type QuoteSelector } from '../highlight'
 import type { TargetKind } from './proposal'
 
 export const MAX_SELECTION_CHARS = 6000
@@ -35,9 +36,15 @@ export function readSelection(editor: Editor): SelectionReading {
   if (!(selection instanceof TextSelection) || selection.empty) {
     return { ok: false, reason: 'Select some text in the document first.' }
   }
+  return readRange(editor, selection.from, selection.to)
+}
+
+export function readRange(editor: Editor, start: number, end: number): SelectionReading {
   const { doc } = editor.state
-  const { $from, $to } = selection
-  let { from, to } = selection
+  let from = start
+  let to = end
+  const $from = doc.resolve(from)
+  const $to = doc.resolve(to)
   if (to - from > MAX_SELECTION_CHARS * 2) return { ok: false, reason: TOO_LONG }
   let blocked: string | null = null
   doc.nodesBetween(from, to, (node) => {
@@ -97,4 +104,29 @@ export function readSelection(editor: Editor): SelectionReading {
     markdown,
     context: `${before}\n[selection]\n${after}`,
   }
+}
+
+export type CommentRange = { ok: true; from: number; to: number } | { ok: false; reason: string }
+
+export function commentRange(editor: Editor, selector: QuoteSelector): CommentRange {
+  const found = locateQuote(editor.state.doc, selector)
+  if (!found)
+    return { ok: false, reason: 'The commented text changed. Select the passage and ask.' }
+  const $from = editor.state.doc.resolve(found.from)
+  const $to = editor.state.doc.resolve(found.to)
+  if ($from.sameParent($to) && $from.parent.isTextblock) {
+    return { ok: true, from: found.from, to: found.to }
+  }
+  if (
+    !$from.parent.isTextblock ||
+    !$to.parent.isTextblock ||
+    $from.depth !== 1 ||
+    $to.depth !== 1
+  ) {
+    return {
+      ok: false,
+      reason: 'The commented text sits inside a list or table. Select the passage and ask.',
+    }
+  }
+  return { ok: true, from: $from.start(), to: $to.end() }
 }

@@ -3,6 +3,8 @@ import { Button } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import { StateView } from '../../patterns'
+import { AskAgnesAboutComment } from './assistantSlot'
+import type { EditorSlotContext } from './slots'
 import { KEYS, type CommentThread, type EditorApi } from './api'
 import { locateQuote, quoteHighlightKey, type QuoteSelector } from './highlight'
 
@@ -34,12 +36,14 @@ export function CommentsList({
   artifactId,
   editor,
   baseVersion,
+  context,
   onShown,
 }: {
   api: EditorApi
   artifactId: string
   editor: Editor
   baseVersion: number | null
+  context: EditorSlotContext | null
   onShown: () => void
 }) {
   const comments = useQuery({
@@ -114,6 +118,7 @@ export function CommentsList({
               </blockquote>
             )}
             <span style={{ fontSize: 14 }}>{thread.body}</span>
+            {context && <AskAgnesAboutComment context={context} thread={thread} />}
             {selector && (
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <Button type="button" variant="secondary" size="small" onClick={() => open(thread)}>

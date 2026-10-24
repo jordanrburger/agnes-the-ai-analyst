@@ -5,7 +5,7 @@ import { editorExtensions } from '../extensions'
 import type { EditorSlotContext } from '../slots'
 import { applyRange, type RangeChange } from '../transaction'
 import { acceptTarget, beginTarget, currentTarget, fillTarget } from './proposal'
-import { readSelection } from './selection'
+import { commentRange, readRange, readSelection } from './selection'
 
 const made: Editor[] = []
 let generation = 0
@@ -134,5 +134,40 @@ describe('what can be selected', () => {
     expect(readSelection(editor).ok).toBe(false)
     editor.commands.selectAll()
     expect(readSelection(editor).ok).toBe(false)
+  })
+})
+
+describe('a commented passage as the target', () => {
+  it('replaces exactly the quoted words as one step that one Undo brings back', () => {
+    const editor = open('# Plan\n\nThe quick brown fox jumps.\n')
+    const before = serializeBody(editor)
+    const range = commentRange(editor, { exact: 'quick brown fox' })
+    if (!range.ok) throw new Error(range.reason)
+    const reading = readRange(editor, range.from, range.to)
+    if (!reading.ok) throw new Error(reading.reason)
+    expect(reading).toMatchObject({ kind: 'inline', markdown: 'quick brown fox' })
+    beginTarget(context(editor), {
+      id: 'c1',
+      kind: reading.kind,
+      from: reading.from,
+      to: reading.to,
+    })
+    fillTarget(editor, 'c1', 'speedy fox')
+    expect(acceptTarget(context(editor), 'c1')).toBe('applied')
+    expect(serializeBody(editor)).toContain('The speedy fox jumps.')
+    editor.commands.undo()
+    expect(serializeBody(editor)).toBe(before)
+  })
+
+  it('widens a quote across paragraphs to whole blocks and refuses text that moved or sits nested', () => {
+    const editor = open('One two three.\n\nFour five six.\n\n- item one\n- item two\n')
+    const across = commentRange(editor, { exact: 'two three. Four five' })
+    expect(across.ok && readRange(editor, across.from, across.to)).toMatchObject({
+      ok: true,
+      kind: 'blocks',
+      markdown: 'One two three.\n\nFour five six.',
+    })
+    expect(commentRange(editor, { exact: 'gone entirely' }).ok).toBe(false)
+    expect(commentRange(editor, { exact: 'item one item two' }).ok).toBe(false)
   })
 })

@@ -649,6 +649,7 @@ export function LiveEditor({
               artifactId={artifactId}
               editor={editor}
               baseVersion={baseVersion}
+              context={slotContext}
               onShown={() => narrow && setPanelOpen(false)}
             />
           ),

@@ -38527,6 +38527,16 @@ export interface components {
             /** Value */
             value: string;
         };
+        /** AssistComment */
+        AssistComment: {
+            /**
+             * Body
+             * @description The comment text exactly as it was sent to the model, after truncation.
+             */
+            body: string;
+            /** Truncated */
+            truncated: boolean;
+        };
         /** AssistOperation */
         AssistOperation: {
             /**
@@ -38541,14 +38551,19 @@ export interface components {
         AssistRequest: {
             /**
              * Action
-             * @description A quick action. Send either this or message.
+             * @description A quick action. Send either this or message. comment needs comment_id.
              */
-            action?: ("rewrite" | "shorten" | "formal") | null;
+            action?: ("rewrite" | "shorten" | "formal" | "comment") | null;
             /**
              * Base Revision
              * @description The working copy revision the editor holds.
              */
             base_revision: number;
+            /**
+             * Comment Id
+             * @description An open comment thread of this document, with action comment. Its text is read on the server.
+             */
+            comment_id?: string | null;
             /**
              * Message
              * @description A free-text request. Send either this or action.
@@ -38580,6 +38595,8 @@ export interface components {
              * @enum {string}
              */
             charged: "settled" | "unknown";
+            /** @description Set when the turn answered a comment. */
+            comment?: components["schemas"]["AssistComment"] | null;
             /** @description The proposed replacement of the selection. Null when the model only answered. */
             operation?: components["schemas"]["AssistOperation"] | null;
             /**

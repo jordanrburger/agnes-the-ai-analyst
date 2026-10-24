@@ -11,7 +11,7 @@ import {
   fillTarget,
   fitsTarget,
 } from './proposal'
-import { readSelection } from './selection'
+import { readRange, readSelection } from './selection'
 
 export type QuickAction = 'rewrite' | 'shorten' | 'formal'
 
@@ -27,6 +27,16 @@ export interface AssistantFailure {
   resetsAt?: string
 }
 
+export interface CommentAsk {
+  id: string
+  range: { from: number; to: number } | null
+}
+
+export interface SentComment {
+  body: string
+  truncated: boolean
+}
+
 export interface AssistantState {
   phase: 'idle' | 'pending' | 'proposal' | 'reply' | 'failed' | 'dropped' | 'applied'
   requestId: string | null
@@ -36,6 +46,8 @@ export interface AssistantState {
   canApply: boolean
   applyNote: string | null
   failure: AssistantFailure | null
+  comment: SentComment | null
+  viaComment: boolean
 }
 
 const IDLE: AssistantState = {
@@ -47,12 +59,17 @@ const IDLE: AssistantState = {
   canApply: false,
   applyNote: null,
   failure: null,
+  comment: null,
+  viaComment: false,
 }
 
 export interface AssistantStore {
   get: () => AssistantState
   subscribe: (listener: () => void) => () => void
-  send: (ctx: EditorSlotContext, input: { action?: QuickAction; message?: string }) => void
+  send: (
+    ctx: EditorSlotContext,
+    input: { action?: QuickAction; message?: string; comment?: CommentAsk },
+  ) => void
   cancel: (editor: Editor) => void
   accept: (ctx: EditorSlotContext) => void
   reject: (editor: Editor) => void
@@ -118,6 +135,13 @@ function describe(error: unknown): AssistantFailure {
       tone: 'danger',
     }
   }
+  if (code === 'not_found') {
+    return {
+      message:
+        'That comment is no longer open, so the proposal was not used. The request may still count against your daily limit.',
+      tone: 'warn',
+    }
+  }
   if (error instanceof ApiError && (error.status === 404 || error.status === 403)) {
     return {
       message:
@@ -156,8 +180,11 @@ function create(): AssistantStore {
     send: (ctx, input) => {
       if (state.phase === 'pending') return
       const message = input.message?.trim()
-      if (!input.action && !message) return
-      const reading = readSelection(ctx.editor)
+      const comment = input.comment
+      if (!input.action && !message && !comment) return
+      const reading = comment?.range
+        ? readRange(ctx.editor, comment.range.from, comment.range.to)
+        : readSelection(ctx.editor)
       if (!reading.ok) {
         fail({ message: reading.reason, tone: 'warn' })
         return
@@ -180,15 +207,22 @@ function create(): AssistantStore {
         ...IDLE,
         phase: 'pending',
         requestId: id,
-        asked: input.action
-          ? (QUICK_ACTIONS.find((item) => item.value === input.action)?.label ?? '')
-          : (message ?? ''),
+        viaComment: Boolean(comment),
+        asked: comment
+          ? 'Fix the comment'
+          : input.action
+            ? (QUICK_ACTIONS.find((item) => item.value === input.action)?.label ?? '')
+            : (message ?? ''),
       })
       void ctx.api
         .assist(
           ctx.workingCopyId,
           {
-            ...(input.action ? { action: input.action } : { message }),
+            ...(comment
+              ? { action: 'comment' as const, comment_id: comment.id }
+              : input.action
+                ? { action: input.action }
+                : { message }),
             selection: { markdown: reading.markdown, context: reading.context },
             base_revision: revision,
           },
@@ -218,7 +252,15 @@ function create(): AssistantStore {
           const markdown = turn.operation?.markdown ?? null
           if (markdown === null) {
             clearTarget(ctx.editor)
-            set({ ...IDLE, phase: 'reply', requestId: id, asked: state.asked, reply: turn.reply })
+            set({
+              ...IDLE,
+              phase: 'reply',
+              requestId: id,
+              asked: state.asked,
+              reply: turn.reply,
+              comment: turn.comment ?? null,
+              viaComment: state.viaComment,
+            })
             return
           }
           fillTarget(ctx.editor, id, markdown)
@@ -229,6 +271,8 @@ function create(): AssistantStore {
             requestId: id,
             asked: state.asked,
             reply: turn.reply,
+            comment: turn.comment ?? null,
+            viaComment: state.viaComment,
             proposal: markdown,
             canApply: fits,
             applyNote: fits
@@ -251,7 +295,7 @@ function create(): AssistantStore {
       if (state.phase !== 'proposal' || !state.requestId || !state.canApply) return
       const result = acceptTarget(ctx, state.requestId)
       if (result === 'applied') {
-        set({ ...IDLE, phase: 'applied' })
+        set({ ...IDLE, phase: 'applied', viaComment: state.viaComment })
         toast.success('Applied. Undo brings the original text back.')
         return
       }
