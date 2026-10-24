@@ -720,6 +720,12 @@ def relocate_out_of_package(*, quiet: bool) -> dict | None:
     if not uv:
         return _relocation_failed(f"agnes lives in the private folder of {family} and uv is not on PATH")
     info = _resolve_info(force=True)
+    if isinstance(info, _Redirected):
+        record_outcome(success=False, reason=info.reason)
+        return {
+            **_relocation_row("failed", f"{info.reason}; run `agnes self-upgrade` for the remedy"),
+            "redirected": info,
+        }
     if not isinstance(info, UpdateInfo) or not info.download_url or not info.latest:
         return _relocation_row("deferred", f"agnes lives in the private folder of {family}; server not reachable")
     from cli.update_check import _version_lt
@@ -1218,7 +1224,8 @@ def self_upgrade(
             _try_refresh_hooks(quiet=quiet)
             if relocation["status"] == "staged":
                 raise typer.Exit(0)
-            sys.stderr.write(f"agnes self-upgrade: {relocation['detail']}\n")
+            redirected = relocation.get("redirected")
+            sys.stderr.write(f"agnes self-upgrade: {redirected.message if redirected else relocation['detail']}\n")
             raise typer.Exit(1)
 
         info = _resolve_info(force)

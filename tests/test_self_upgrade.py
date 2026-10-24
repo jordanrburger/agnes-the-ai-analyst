@@ -1218,6 +1218,22 @@ def test_packaged_install_hands_its_move_to_the_deferred_helper(monkeypatch, tmp
     assert us.consecutive_failures() == 1
     assert us.read_status()["last_failure_reason"] == row["detail"]
 
+    from cli.commands import update as upd
+
+    moved = su._Redirected("http://old.example answered HTTP 308", "server moved to https://new.example")
+    monkeypatch.setattr(su, "_resolve_info", lambda force: moved)
+    report: list[dict] = []
+    upd._step_cli(quiet=True, report=report)
+    assert report == [
+        {
+            "stage": "cli",
+            "status": "error",
+            "detail": "server moved to https://new.example; run `agnes self-upgrade` for the remedy",
+        }
+    ]
+    assert us.consecutive_failures() == 2
+    assert us.read_status()["last_failure_reason"] == "server moved to https://new.example"
+
 
 @pytest.mark.parametrize(("relocation", "step_status"), [("failed", "error"), ("deferred", "deferred")])
 def test_a_move_out_of_the_package_that_did_not_stage_ends_the_cli_install(monkeypatch, relocation, step_status):
