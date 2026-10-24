@@ -13549,8 +13549,8 @@ def register_foundation_tools(
         """Set an artifact's cover image — the picture shown in link previews and library tiles.
 
         For Editors. Setting a cover publishes no new version. Without one,
-        Agnes uses an image found inside the document, else draws a card from
-        the title and summary.
+        Agnes uses the link-preview image the document declares (an embedded
+        og:image), else draws a card from the title and summary.
 
         Args:
             artifact_id: The artifact's id, share id, or reader link.
@@ -13578,7 +13578,7 @@ def register_foundation_tools(
     async def artifact_clear_cover(artifact_id: str) -> dict:
         """Remove an artifact's uploaded cover image — Editors.
 
-        The cover found inside the document, or the generated card, takes over.
+        The link-preview image the document declares, or the generated card, takes over.
 
         Args:
             artifact_id: The artifact's id, share id, or reader link.

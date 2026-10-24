@@ -246,9 +246,9 @@ def test_an_owner_change_without_new_events_advances_the_revision(repo):
     from src.repositories.client_sessions_pg import Owner
 
     repo.append(_turn(), source="telemetry", owner=Owner("u1", "client", "id1"), received_at=T0)
-    [result] = repo.append(_turn(), source="telemetry", owner=Owner("u2", "token"), received_at=T0)
+    [result] = repo.append(_turn(), source="telemetry", owner=Owner("u1", "token"), received_at=T0)
     assert result.inserted == 0 and result.changed and result.revision == 2
-    [again] = repo.append(_turn(), source="telemetry", owner=Owner("u2", "token"), received_at=T0)
+    [again] = repo.append(_turn(), source="telemetry", owner=Owner("u1", "token"), received_at=T0)
     assert not again.changed and again.revision == 2
 
 
@@ -269,10 +269,30 @@ def test_a_session_without_an_owner_takes_the_first_one(repo):
 
 @pytest.mark.parametrize("weak", ["management", "client", "admin"])
 @pytest.mark.parametrize("strong", ["token", "upload"])
-def test_a_verified_owner_replaces_a_claimed_or_assigned_one_whole(repo, weak, strong):
+def test_a_verified_owner_confirms_their_own_claimed_or_assigned_session(repo, weak, strong):
     from src.repositories.client_sessions_pg import Owner
 
-    assert _owner_after(repo, Owner("u1", weak, "id1"), Owner("u2", strong)) == ("u2", strong, None)
+    assert _owner_after(repo, Owner("u1", weak, "id1"), Owner("u1", strong)) == ("u1", strong, None)
+
+
+@pytest.mark.parametrize(
+    "current",
+    [("u1", "management", "id1"), ("u1", "client", "id1"), ("u1", "admin", "id1"), (None, None, "id1"), None],
+)
+def test_a_token_cannot_take_over_another_persons_session_by_its_id(repo, current):
+    from src.repositories.client_sessions_pg import Owner, SessionOwnerConflict
+
+    repo.append(_turn()[:1], source="telemetry", owner=Owner(*current) if current else None, received_at=T0)
+    with pytest.raises(SessionOwnerConflict):
+        repo.append(_turn()[1:], source="telemetry", owner=Owner("u2", "token"), received_at=T0)
+    assert repo.find("claude_code", "s1")["owner_user_id"] == (current[0] if current else None)
+
+
+@pytest.mark.parametrize("weak", ["management", "client", "admin"])
+def test_an_upload_of_the_transcript_adopts_a_claimed_or_assigned_session(repo, weak):
+    from src.repositories.client_sessions_pg import Owner
+
+    assert _owner_after(repo, Owner("u1", weak, "id1"), Owner("u2", "upload")) == ("u2", "upload", None)
 
 
 def test_a_verified_owner_is_kept_for_the_same_user(repo):

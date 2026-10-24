@@ -5733,6 +5733,7 @@ textarea.form-textarea::placeholder { color: var(--text-muted); }
    consumer of this class today. */
 .data-table-wrap {
     overflow-x: auto;
+    position: relative;
     /* A visible scrollbar, not an overlay one. `auto` still means "only when
        it overflows", so a table that fits draws nothing — but the ones that
        DO overflow had no affordance at all on macOS, where the overlay bar is

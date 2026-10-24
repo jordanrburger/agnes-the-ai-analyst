@@ -20,8 +20,6 @@ ACCOUNT_ROUTES: list[tuple[str, str]] = [
     ("POST", "/api/users/{user_id}/activate"),
     ("DELETE", "/auth/admin/tokens/{token_id}"),
     ("POST", "/api/admin/users/{user_id}/revoke-sessions"),
-    ("POST", "/api/admin/agents/{agent_id}/transfer-ownership"),
-    ("POST", "/api/admin/artifacts/{artifact_id}/transfer-ownership"),
     ("POST", "/api/admin/service-accounts/{service_account_id}/tokens"),
     ("PATCH", "/api/admin/service-accounts/{service_account_id}"),
 ]

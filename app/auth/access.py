@@ -221,6 +221,12 @@ def is_user_admin(user_id: str, conn: Optional[duckdb.DuckDBPyConnection] = None
     return _is_super_admin_in_mode(user_id)
 
 
+def _reaches_private_content(user_id: str) -> bool:
+    from app.auth.super_admin import user_reaches_private_content
+
+    return user_reaches_private_content(user_id)
+
+
 def _is_super_admin_in_mode(user_id: str) -> bool:
     from app.auth.super_admin import is_super_admin_in_mode
 
@@ -1070,6 +1076,7 @@ def can_access_collection(
     not in the generic grant primitives — so it never leaks into other
     resource types.
     """
+    admin_sees_all = admin_sees_all and _reaches_private_content(user_id)
     granted = (
         can_access(user_id, ResourceType.COLLECTION.value, collection_id, conn)
         if admin_sees_all
@@ -1107,6 +1114,8 @@ def accessible_collection_ids(user, conn=None, *, admin_sees_all: bool = True):
     from src.rbac import get_accessible_ids
 
     granted = get_accessible_ids(user, ResourceType.COLLECTION.value, conn)
+    if granted is None and admin_sees_all and isinstance(user, dict) and user.get("id"):
+        admin_sees_all = _reaches_private_content(user["id"])
     if granted is None and not admin_sees_all:
         granted = _allowed_ids_for_user(user["id"], ResourceType.COLLECTION.value, conn)
     if granted is None:

@@ -1,3 +1,0 @@
-### Added
-
-- **A service account an operator keeps on the instance can now be protected.** Deactivating it, deleting it, and removing it from a group (or deleting one of its groups) are refused with `409 protected_identity` on the REST API and the CLI, each refusal audited as `identity.protected_refused`. Only its existence is protected: its tokens and what its groups grant stay changeable by admins. The mark (`users.managed_by`, migration `0378_users_managed_by`) is set and cleared only by `python -m scripts.managed_identity protect|release|list` on the host, never by an admin or an API route; Postgres app-state only; see `docs/runbooks/protected-identity.md`. Accounts without the mark behave exactly as before.

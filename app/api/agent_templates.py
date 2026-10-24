@@ -413,7 +413,7 @@ def _content_fields(doc: dict[str, Any], user_id: str) -> dict[str, Any]:
 
 
 def _readable_template(template_id: str, user: dict) -> dict[str, Any]:
-    from app.api.store import granted_entity_readable
+    from app.api.store import admin_reads_entity, granted_entity_readable
 
     entity = None if template_id.startswith(BUILTIN_PREFIX) else store_entities_repo().get(template_id)
     if not entity or entity.get("type") != "agent" or entity.get("visibility_status") == "archived":
@@ -423,7 +423,7 @@ def _readable_template(template_id: str, user: dict) -> dict[str, Any]:
         entity["owner_user_id"] != uid
         and entity.get("visibility_status") != "approved"
         and not (entity["id"] in granted_store_entity_ids(uid) and granted_entity_readable(entity))
-        and not is_user_admin(uid)
+        and not admin_reads_entity(entity, user)
     ):
         raise _template_err(404, "template_not_found", "Template not found")
     return entity

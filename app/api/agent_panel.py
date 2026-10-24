@@ -11,6 +11,7 @@ from app.api.agents_admin import AgentReachResponse, _load_agent
 from app.api.agents_builder_shared import _granted_agent_ids
 from app.auth.access import is_user_admin, require_agent_profiles_enabled
 from app.auth.dependencies import _get_db, require_person_credential
+from app.auth.super_admin import admin_reaches_item
 from app.services.agent_recipient_reach import build_recipient_reach
 from src.personal_agent.provisioning import is_personal_agent
 from src.repositories import RequiresPostgresBackend, chat_channel_repo, use_pg
@@ -109,7 +110,7 @@ def get_agent_panel(
     """What the agent panel shows for this agent, scoped to the caller's relationship to it. The owner gets the management links and the names of the team channels they belong to with the agent. Someone the agent is shared with gets its details and reach only. An admin gets the same inspection rights as everywhere else. Anyone else, a channel-only member included, gets `404 agent_not_found`."""
     agent = _load_agent(agent_id, user, conn, require_owner=False)
     uid = user["id"]
-    is_admin = is_user_admin(uid, conn)
+    is_admin = is_user_admin(uid, conn) and admin_reaches_item(agent["owner_user_id"], uid, conn)
     relation = _relation(agent, uid, is_admin)
     kind = _kind(agent)
     owner = relation == "owner"

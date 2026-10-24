@@ -101,10 +101,10 @@ table for the visibility half, and forks in two for the row half:
   unscoped table. There is no "grantee sees everyone" tier — granting the
   package never widens row scope. The one instance-wide widening
   is the `usage_visible_to_everyone` rollout switch: with it on, every
-  signed-in person reads everyone's rows of `agnes_sessions`,
-  `agnes_telemetry`, `agnes_turns` and `agnes_llm_calls` (never
-  `agnes_audit`, the issue tables or another person's personal-memory LLM
-  calls); principals, service accounts and system identities are not covered
+  signed-in person reads everyone's rows of `agnes_sessions` except the
+  sessions another person marked private (never `agnes_telemetry`,
+  `agnes_turns`, `agnes_llm_calls`, `agnes_audit` or the issue tables);
+  principals, service accounts and system identities are not covered
   ([`feature-flags.md`](feature-flags.md)).
 - **Which rows, `agnes_audit`** = the whole table for a person on a
   full-surface credential who holds the audit log right, and their own rows
@@ -647,7 +647,7 @@ does not close them for a super admin's implicit right.
 
 | Right | Opens |
 |---|---|
-| Transcript access | `/admin/sessions` (list, kpis, facets, search, transcript, download), per-user session lists and downloads, the conversation corpus export, every session-analysis route and page except `/audit`, the `/admin/chat` tail and debug routes, agent run transcripts, `GET /api/memory/signals`, the transcript links in memory review, issues that session analysis files, reassigning unassigned telemetry sessions, view-as, and the CLI commands `agnes admin sessions` and `agnes admin memory signals` |
+| Transcript access | `/admin/sessions` (list, kpis, facets, search, transcript, download), per-user session lists and downloads, the conversation corpus export, every session-analysis route and page except `/audit`, the `/admin/chat` tail and debug routes, agent run transcripts, `GET /api/memory/signals`, Open Knowledge Questions (`/api/memory/open-questions*`), the transcript links in memory review, issues that session analysis files and reports filed from a transcript or audit log page, the prompt, input, result and metadata of job payloads (`/api/jobs`), the text of accepted suggested actions, `cwd` and `friction_tags` of other people's `agnes_telemetry` rows (query, sample, export, `agnes admin ask`), Conversation Topic, Category and Theme names in `/api/memory/impact`, reassigning unassigned telemetry sessions, view-as, and the CLI commands `agnes admin sessions` and `agnes admin memory signals` |
 | Audit log access | `/admin/activity` and `/api/admin/activity*`, `/api/admin/observability/*`, `GET /api/admin/users/{id}/activity`, `/api/admin/session-analysis/audit`, `agnes admin activity`, the MCP `activity` tool, and other people's rows of the internal table `agnes_audit` |
 
 ### What a content admin keeps and loses
@@ -655,11 +655,15 @@ does not close them for a super admin's implicit right.
 | Area | Content admin without the rights | Needs |
 |---|---|---|
 | Agnes usage: `/admin/telemetry`, adoption, costs, leaderboard, `agnes admin telemetry …`, `agnes admin ask` (`usage_*` tables only), internal tables other than `agnes_audit` | unchanged | none |
-| Issue reports and user feedback comments | unchanged | none |
+| Issue reports and user feedback comments | unchanged, except reports filed from a transcript or audit log page (`/admin/sessions`, `/admin/session-analysis`, `/admin/chat/…`, `/admin/improvement/questions`, `/admin/activity`): hidden in the queue, in `agnes_issues` and `agnes_issue_comments`; the operator webhook gets a neutral "restricted report" line without title, text, page or screenshot, the public screenshot link answers 404, the support tracker gets nothing; and the dialog offers no screenshot on those pages | Transcript access (Audit log access for audit pages) |
+| Job payloads (`GET /api/jobs`, `admin_jobs_list`, `agnes admin jobs`) | listed; `prompt`, `effective_input`, `input`, `result` and `metadata` read `withheld` | Transcript access |
+| Starting or following an `agent_response` job (`POST /api/jobs`) for another person or another person's chat | refused | Super admin |
+| Suggested-action texts (`/api/admin/telemetry/next-actions`), `cwd` and `friction_tags` of other people's telemetry rows | withheld (`null`); `agnes admin ask` refuses SQL that reads them | Transcript access |
+| Open Knowledge Questions; Conversation Topic names in `/api/memory/impact` | refused; topic names read `null` | Transcript access |
 | The transcript surfaces in the table above | refused (`403 transcript_access_required`) and hidden in navigation | Transcript access |
 | View-as: entering it at all, and never into a protected account | refused | Transcript access, and an admin; a super admin may view a protected account |
 | Reassigning unassigned telemetry sessions (`PUT /api/admin/telemetry/identities/{id}`) | refused | Transcript access |
-| Issues that session analysis files automatically | hidden, in the issue queue and in `agnes_issues` and `agnes_issue_comments` | Transcript access |
+| Issues that session analysis files automatically | hidden, in the issue queue and in `agnes_issues` and `agnes_issue_comments`, and never mirrored to the operator webhook or the support tracker (a queued one is taken out of the queue with the reason recorded) | Transcript access |
 | The audit surfaces in the table above | refused (`403 audit_log_access_required`) and hidden; their own audit rows stay readable | Audit log access |
 | History built from audit rows for one object (agent share and approval history, marketplace history, store submission audit) and usage aggregates computed from `audit_log` | unchanged: they describe one object or an aggregate, not everyone's trail | none |
 | Members of `Admin` and of the super admin set; grants of the two rights; groups that carry them, including their rename and delete | refused (`403 super_admin_required`); other groups unchanged | Super admin |
@@ -669,17 +673,22 @@ does not close them for a super admin's implicit right.
 | Data-source connection secrets and MCP shared secrets | unchanged, write-only | none |
 | Protected accounts (including a service account that holds a right): reset or set password, delete, deactivate, activate, revoke tokens or sessions, mint a service-account token, view-as, ownership transfers away from them | refused | Super admin |
 | Code on the server: `POST /api/scripts/run`, `/deploy` and `/{id}/run`, stdio MCP sources (create, and changing what one launches), `POST /api/admin/db/migrate` and its cancel | refused | Super admin |
+| Other people's private content: artifacts (no admin level on someone else's artifact, so no readership, no every comment thread and no `view=instance` list), collections and their files, collection- and data-app-derived tables (and adding such a table to a data package), data apps (tables, files, logs, repository), store items and agent templates that are not approved (private, pending or archived), another person's agent (detail, memories, instructions, voice settings, runs' prompt and outcome, panel, reach), and sharing or granting any of those to a group | the admin is treated like any other person: owner, grantee or collaborator only; items owned by a service account or the platform stay manageable | Super admin |
+| Ownership transfer of an agent, artifact or data app | refused | Super admin |
+| Ops export setup and its Storage token | refused | Super admin |
+| Grants of `memory_domain_curation`, and the members of a group that holds one | refused | Super admin |
 
 Everything else a content admin does today (accounts that are not protected,
-other groups, grants other than the two rights, data packages, catalog,
-connectors, marketplace repositories, library, agents, data apps, issues) is
-unchanged.
+other groups, grants other than the two rights and curation, data packages,
+catalog, connectors, marketplace repositories, the shared library, agents and
+data apps they own or that are shared with them, items owned by a service
+account or the platform, issues) is unchanged.
 
 ### Protected accounts and groups
 
 A **protected account** is a super admin or anyone who holds either right,
 directly or through a group. A **protected group** is `Admin`, `Super Admin` or
-any group that holds a right. Only a super admin changes a protected group's
+any group that holds a right or a `memory_domain_curation` grant. Only a super admin changes a protected group's
 members or renames or deletes it (`guard_membership_change`,
 `guard_protected_group`). Only a super admin resets, sets the password of,
 deletes, deactivates, activates, revokes the tokens or sessions of, views as,
@@ -744,9 +753,26 @@ choice. It does not cover:
   grant still sees the short evidence quote and the author's name behind a
   proposal or item in a domain they curate, whether or not they hold
   Transcript access, and so does an admin who holds such a grant for that
-  domain. An admin with neither the grant nor Transcript access sees the
-  evidence summary (how much, from how many people, when) in place of the
-  quotes. The link to the full conversation always needs Transcript access.
+  domain. Only a super admin grants curation or changes the members of a group
+  that holds it, so an admin cannot hand themselves the quotes. An admin with
+  neither the grant nor Transcript access sees the evidence summary (how much,
+  from how many people, when) in place of the quotes, also in the answers to
+  retargeting and promotion. The link to the full conversation always needs
+  Transcript access.
+- **Destructive actions on other people's items.** A content admin can still
+  delete or rename another person's collection, delete a data app, stop a run,
+  delete a chat channel, erase a person's personal memory or kill a live chat
+  sandbox. None of these returns the content.
+- **Metadata.** Agent names and owners in the admin agent inventory and the
+  per-caller token counts of agent usage stay visible to a content admin.
+- **Store review queue.** `/admin/store/submissions` still lets a content admin
+  review what an author submitted for publication, bundle included: the author
+  asked for that review. Store items that are not approved are otherwise
+  closed to them.
+- **Data packages that already hold a derived table.** Adding a table derived
+  from another person's collection or data app to a package is super admin
+  only, but a package someone already put such a table in stays grantable like
+  any other package: the owner or a super admin shared it on purpose.
 
 ### Behaviour with the switch off
 
@@ -774,11 +800,29 @@ are:
 - **Purely added response fields**: `display_name` on groups (equal to `name`
   while off), `is_super_admin` on `GET /api/me` (equal to `is_admin` while off)
   and `super_admin` on `GET /api/health`.
+- **Telemetry session ownership**, a security fix that applies in both states:
+  telemetry sent with a personal access token can no longer take over a
+  session that already exists for someone else, on its session id alone:
+  claimed, assigned, or unassigned (unless its client identity is the sender's
+  own). The batch is refused for that session as a conflict, exactly as two
+  verified owners already were. The owner confirming their own claimed session
+  still upgrades it to verified, and uploading a session's own transcript file
+  still adopts it, because the upload is the evidence of ownership.
+- **Paused admin elevation and store items**, a fix that applies in both
+  states: an admin who paused their elevation reads another person's
+  unpublished store item or template, and its authored markdown, like anyone
+  else (`404 entity_not_found`), as every other admin gate already treats a
+  paused session.
 
 Developer notes: the gates and guards live in `app/auth/super_admin.py`
 (`require_super_admin`, `require_transcript_access`, `require_audit_log_access`,
 `holds_right`, `guard_protected_group`, `guard_protected_account`,
-`guard_listed_email`, `guard_right_grant`). The broker recognises admin routes
+`guard_listed_email`, `guard_right_grant`). An admin pass-through to someone
+else's content asks `admin_reaches_private_content`, `user_reaches_private_content`
+or `admin_reaches_item` (true with the mode off, super admin only with it on);
+transcript-derived fields ask `reads_transcript_derived`.
+`tests/test_super_admin_surface_guard.py` fails when a new admin check in an
+owner-scoped module skips them. The broker recognises admin routes
 by those dependencies as well as `require_admin` (`app/api/broker.py`), and a
 React page declares which gate opens it with `requires` in its `web/pages/`
 record. A test that needs the mode on uses the `super_admin_on` fixture in
@@ -1110,25 +1154,9 @@ shared choke point rather than copied per call site:
    deliberately INCLUDES service accounts on both, since granting one a
    scoped membership is the entire point of the feature.
 
-4. **Protected identity (optional, operator-set).** A service account an
-   operator keeps on the instance can carry a `users.managed_by` mark, set and
-   cleared only by `python -m scripts.managed_identity protect|release` run on
-   the host (no API route or CLI command and no instance setting writes it, so no
-   admin can). While it is set, `UsersPgRepository.update` (deactivate) and
-   `delete`, `UserGroupMembersPgRepository.remove_member`,
-   `remove_user_from_all_groups` and `delete_all_for_group` raise
-   `ProtectedIdentityError`, which the app-wide handler answers `409`
-   `protected_identity` and audits as `identity.protected_refused`. The mark
-   protects the account's existence, not its authority or tokens: an admin can
-   still revoke its tokens, change its groups' grants or switch the feature off,
-   by design. Runbook:
-   [`docs/runbooks/protected-identity.md`](runbooks/protected-identity.md).
-
-DuckDB has no `kind` or `managed_by` column at all (frozen post-A3 schema):
-every admin service-account endpoint answers a typed `501
-requires_postgres_backend` there, guards 1–2 are provable no-ops (a service
-account cannot exist to be refused), and guard 4 is Postgres-only (the script
-exits 2 on that backend, so nothing can be protected there).
+DuckDB has no `kind` column (frozen post-A3 schema): every admin
+service-account endpoint answers a typed `501 requires_postgres_backend`
+there. Guards 1–2 are no-ops because a service account cannot exist there.
 
 ---
 

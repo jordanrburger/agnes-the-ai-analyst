@@ -22,6 +22,7 @@ TRANSCRIPT_ACCESS_REQUIRED = "transcript_access_required"
 AUDIT_LOG_ACCESS_REQUIRED = "audit_log_access_required"
 
 INTERNAL_DATA_RIGHTS: tuple[ResourceType, ...] = (ResourceType.TRANSCRIPT_ACCESS, ResourceType.AUDIT_LOG_ACCESS)
+EVIDENCE_RIGHTS: tuple[ResourceType, ...] = (ResourceType.MEMORY_DOMAIN_CURATION,)
 
 _PROTECTED_GROUP_NAMES = frozenset(name.casefold() for name in (SYSTEM_ADMIN_GROUP, SYSTEM_SUPER_ADMIN_GROUP))
 _MODE_ON_GROUP_LABELS = {SYSTEM_ADMIN_GROUP: "Content admin", SYSTEM_SUPER_ADMIN_GROUP: "Super admin"}
@@ -187,9 +188,11 @@ def is_protected_group(group: dict, conn: Any = None) -> bool:
     from src.repositories import resource_grants_repo
 
     grants = resource_grants_repo()
-    return any(
+    if any(
         grants.has_grant([group_id], right.value, right.value, include_everyone=False) for right in INTERNAL_DATA_RIGHTS
-    )
+    ):
+        return True
+    return any(grants.list_all(resource_type=right.value, group_id=group_id) for right in EVIDENCE_RIGHTS)
 
 
 def group_display_name(group: dict) -> str:
@@ -286,6 +289,10 @@ def guard_listed_email(email: str, actor: dict, conn: Any = None) -> None:
 
 
 def guard_right_grant(resource_type: str, actor: dict, conn: Any = None) -> None:
+    if resource_type in {right.value for right in EVIDENCE_RIGHTS}:
+        if super_admin_mode() and not _actor_is_super_admin(actor, conn):
+            _refuse(SUPER_ADMIN_REQUIRED)
+        return
     if resource_type not in {right.value for right in INTERNAL_DATA_RIGHTS}:
         return
     guard_super_admin_change(actor, conn)
@@ -293,6 +300,56 @@ def guard_right_grant(resource_type: str, actor: dict, conn: Any = None) -> None
 
 def is_super_admin_session(actor: Any, conn: Any = None) -> bool:
     return super_admin_mode() and _actor_is_super_admin(actor, conn)
+
+
+def admin_reaches_private_content(actor: Any, conn: Any = None) -> bool:
+    if not super_admin_mode():
+        return True
+    return _actor_is_super_admin(actor, conn)
+
+
+def user_reaches_private_content(user_id: str, conn: Any = None) -> bool:
+    if not super_admin_mode():
+        return True
+    return is_super_admin(user_id, conn)
+
+
+def reads_transcript_derived(actor: Any, conn: Any = None) -> bool:
+    if not super_admin_mode():
+        return True
+    return not _is_restricted(actor) and can_read_transcripts(actor["id"], conn)
+
+
+def guard_private_content_reach(actor: Any, conn: Any = None) -> None:
+    if not admin_reaches_private_content(actor, conn):
+        _refuse(SUPER_ADMIN_REQUIRED)
+
+
+def owned_by_another_person(owner_id: str | None, actor_id: str | None) -> bool:
+    if not owner_id or owner_id == actor_id:
+        return False
+    from src.service_accounts import HUMAN_KIND
+
+    row = _user_row(owner_id)
+    return row is not None and (row.get("kind") or HUMAN_KIND) == HUMAN_KIND
+
+
+def admin_reaches_item(owner_id: str | None, actor_id: str, conn: Any = None) -> bool:
+    return user_reaches_private_content(actor_id, conn) or not owned_by_another_person(owner_id, actor_id)
+
+
+def guard_grant_on_owned_item(resource_type: str, resource_id: str, actor: Any, conn: Any = None) -> None:
+    if admin_reaches_private_content(actor, conn):
+        return
+    from app.services.library_sharing import SHAREABLE_TYPES, resolve_owner
+
+    if resource_type not in SHAREABLE_TYPES or _is_restricted(actor):
+        return
+    if not owned_by_another_person(resolve_owner(resource_type, resource_id), actor["id"]):
+        return
+    if has_explicit_grant(actor["id"], resource_type, resource_id, conn):
+        return
+    _refuse(SUPER_ADMIN_REQUIRED)
 
 
 def guard_super_admin_change(actor: Any, conn: Any = None) -> None:
@@ -329,7 +386,7 @@ def protected_group_ids(groups: list[dict]) -> frozenset[str]:
         for right in INTERNAL_DATA_RIGHTS
         for row in grants.list_all(resource_type=right.value)
         if row.get("resource_id") == right.value
-    }
+    } | {row["group_id"] for right in EVIDENCE_RIGHTS for row in grants.list_all(resource_type=right.value)}
     return frozenset(
         group["id"]
         for group in groups

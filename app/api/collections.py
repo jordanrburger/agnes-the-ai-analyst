@@ -2243,7 +2243,7 @@ async def move_file(
     target = fc_repo.get(target_id)
     if not target:
         raise HTTPException(status_code=404, detail="target_not_found")
-    if not is_user_admin(user["id"]) and not can_access_collection(user["id"], target_id):
+    if not can_access_collection(user["id"], target_id):
         # 404, not 403 — same reason as everywhere else here: never confirm the
         # existence of a collection the caller can't reach.
         raise HTTPException(status_code=404, detail="target_not_found")

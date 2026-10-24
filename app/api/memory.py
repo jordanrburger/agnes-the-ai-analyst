@@ -359,6 +359,11 @@ def memory_impact(
     _user: dict = Depends(require_admin),
 ) -> ImpactOut:
     """Corporate memory's impact on chat and analyst conversations in the last `days` days: proposals created and approved, the share verified by memory checks, items delivered, and conversations that used an item with their success rate beside conversations in the same Conversation Topics without one, per Topic and rolled up to Category and Theme. A corpus whose usage is not recorded yet is reported as not attributable and left out of the comparison. Admin only."""
+    from app.auth.super_admin import reads_transcript_derived
     from src.corporate_memory.impact import compute_impact
 
-    return ImpactOut(**compute_impact(days, datetime.now(UTC)))
+    body = compute_impact(days, datetime.now(UTC))
+    if not reads_transcript_derived(_user):
+        for key in ("topics", "categories", "themes"):
+            body[key] = [{**node, "name": None} for node in body[key]]
+    return ImpactOut(**body)

@@ -54,7 +54,7 @@ be read, each off until it is turned on for the instance: OTLP trace export
 to a collector the operator names (token counts and sizes, and text only
 under a recorded policy), usage reporting (content-free event metadata sent
 to a receiver an admin enters), maintainer access (the operator reads
-operating numbers with a service account of their own), and the ops export
+operating numbers through a person in the Maintainer group), and the ops export
 (the same operating numbers, written once a day to a Storage bucket the
 operator names, which an admin can switch off for good). The
 operator guide lists every destination.
@@ -74,11 +74,11 @@ organisation-wide memory only, never a person's own. Opaque ids can be matched
 against logs the operator holds, so they are not unlinkable. Short labels such
 as a tool, origin or model name pass through a filter that accepts any short
 identifier-like text, and some are reported by clients. On an instance with
-one active person, a day's totals are that person's numbers. The operator
-reads them with a service account that an admin adds to the group (an admin
-can add a person too), through the same query API as any other table. Maintainer
-access sends nothing out (the ops export is the separate feature that does),
-and a service account can never be an admin.
+one active person, a day's totals are that person's numbers. A person an admin
+adds to the Maintainer group reads them through the same query API as any
+other table. Membership grants no admin authority.
+Maintainer access sends nothing out; the ops export is the separate feature
+that does.
 Turning the switch off applies at once: nothing can query the tables then,
 admins included. An admin can also revoke the account's tokens, remove its
 grant or remove tables from the package. Turn it on only if your organization

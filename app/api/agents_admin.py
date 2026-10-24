@@ -47,6 +47,7 @@ from app.api.agent_templates import AgentTemplateItem
 from app.auth.access import _allowed_ids_for_user, is_user_admin, require_agent_profiles_enabled
 from app.auth.dependencies import _get_db, require_session_or_user_pat, require_session_token
 from app.auth.jwt import create_access_token
+from app.auth.super_admin import admin_reaches_item
 from app.auth_context import AuthContext, build_auth_context
 from app.chat.agent_display import initials as agent_initials
 from app.resource_types import ResourceType
@@ -534,6 +535,9 @@ def _serialize(
             admin_cache.append(is_user_admin(uid))
         return admin_cache[0]
 
+    def caller_reaches() -> bool:
+        return caller_admin() and admin_reaches_item(row.get("owner_user_id"), str(uid))
+
     out = dict(row)
     for key in ("created_at", "updated_at", "deleted_at"):
         if out.get(key) is not None:
@@ -604,7 +608,7 @@ def _serialize(
     # own runs bind the grantee's identity, so the owner's slice is of no
     # operational use to them either; they get an empty list, never a 404.
     owner_id_for_disclosure = row.get("owner_user_id")
-    disclose = uid is not None and (uid == owner_id_for_disclosure or caller_admin())
+    disclose = uid is not None and (uid == owner_id_for_disclosure or caller_reaches())
     policied = _policied_tables_disclosure(knowledge, owner_id_for_disclosure) if disclose and not index_only else []
     out["policied_tables"] = policied
     out["policied_tables_in_scope"] = [t["table_id"] for t in policied]
@@ -679,7 +683,7 @@ def _serialize(
                 shared_via = shared_via_by_agent(uid)
             shared = shared_via.get(str(out["id"]))
         out["card"] = build_agent_card(out, auth, shared)
-    if uid is not None and not (uid == row.get("owner_user_id") or caller_admin()):
+    if uid is not None and not (uid == row.get("owner_user_id") or caller_reaches()):
         # A recipient reads what the agent does through `/reach`, which names
         # only what they could see themselves. The raw attachment ids would
         # tell them what exists on the instance, so they are not sent. The
@@ -944,7 +948,7 @@ def _load_agent(
         raise _err(404, "agent_not_found", "Agent not found")
     is_owner = row["owner_user_id"] == user["id"]
     if not is_owner:
-        if is_user_admin(user["id"], conn):
+        if is_user_admin(user["id"], conn) and admin_reaches_item(row["owner_user_id"], user["id"], conn):
             # Same predicate `build_agent_card`'s `management` block calls
             # (Task 8 review, Important 4) — `may_manage_agent` with
             # `is_admin=True` reduces to `is_admin_manageable_system_agent`
@@ -1317,7 +1321,12 @@ def _agent_rows_in_request(user: dict, runnable: bool, index_only: bool = False)
         {}
         if index_only
         else agent_sharepoint_collections_for(
-            [r for r in rows if caller_is_admin or r.get("owner_user_id") == uid], scope_by_agent
+            [
+                r
+                for r in rows
+                if r.get("owner_user_id") == uid or (caller_is_admin and admin_reaches_item(r.get("owner_user_id"), uid))
+            ],
+            scope_by_agent,
         )
     )
     personal_modes = _personal_modes(rows)
@@ -1682,7 +1691,9 @@ async def get_agent(
     # merge warning, the wiring runbooks) can see what a scope PUT would drop
     # without a second bespoke endpoint. List view stays lean.
     # Owner and admin only: scope rows carry the attached item ids.
-    if user["id"] == row.get("owner_user_id") or is_user_admin(user["id"], conn):
+    if user["id"] == row.get("owner_user_id") or (
+        is_user_admin(user["id"], conn) and admin_reaches_item(row.get("owner_user_id"), user["id"], conn)
+    ):
         out["scope"] = scope_rows
     return out
 
@@ -1767,7 +1778,10 @@ async def get_agent_reach(
 
     row = _load_agent(agent_id, user, conn, require_owner=False)
     return build_recipient_reach(
-        row, caller_id=user["id"], caller_is_admin=is_user_admin(user["id"], conn), viewer=user
+        row,
+        caller_id=user["id"],
+        caller_is_admin=is_user_admin(user["id"], conn) and admin_reaches_item(row["owner_user_id"], user["id"], conn),
+        viewer=user,
     )
 
 
