@@ -1123,11 +1123,6 @@ def build_filter_clause(
 
     ``withhold_transcript_derived`` takes the rows ``transcript_derived_rows``
     marks out of an unscoped read.
-
-    ``shared`` also returns other people's rows, but not the ones
-    ``private_rows`` marks. That predicate reads a Postgres table, so the
-    clause is for the Postgres read only; on the DuckDB backend, which keeps
-    no private-session marks, a shared read is unfiltered.
     """
     if table.filter_kind == "aggregate":
         return ""
@@ -1499,10 +1494,8 @@ def execute_internal_query(
 
     ``unscoped_tables`` names the tables read without the row filter; left out,
     that is every table for an admin and none otherwise. A statement that names
-    any other table runs with the non-admin guards. ``shared_tables`` names the
-    tables read with :func:`build_filter_clause`'s ``shared`` clause, which is
-    applied when the rows are copied, not again in DuckDB.
-    ``withhold_transcript_derived`` is passed on to :func:`build_filter_clause`.
+    any other table runs with the non-admin guards. ``withhold_transcript_derived``
+    is passed on to :func:`build_filter_clause`.
 
     ``timeout_s`` arms the same wall-clock deadline the analytics path uses
     (:func:`src.query_deadline.arm_query_deadline`) on this statement's own

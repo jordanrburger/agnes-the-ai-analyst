@@ -1,11 +1,3 @@
-"""``usage_visible_to_everyone`` on a real Postgres backend.
-
-The switch shares ``agnes_sessions`` only, without the sessions another person
-marked private, and leaves ``agnes_telemetry``, ``agnes_turns`` and
-``agnes_llm_calls`` to their owner. The private marks live in Postgres alone,
-so this is where the filter can be observed.
-"""
-
 from __future__ import annotations
 
 import pytest
