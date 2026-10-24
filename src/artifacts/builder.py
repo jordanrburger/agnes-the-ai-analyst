@@ -59,6 +59,7 @@ __all__ = [
     "build_from_markdown",
     "design_header_of",
     "page_settings_of",
+    "derived_markdown_title",
     "render_markdown",
     "slides_mode",
 ]
@@ -701,6 +702,10 @@ def _title_from_markdown(md_text: str) -> str | None:
     if core is not None:
         return _clean(_strip_tags(core))
     return None
+
+
+def derived_markdown_title(md_text: str) -> str | None:
+    return _title_from_markdown(md_text)
 
 
 # --------------------------------------------------------------------------
