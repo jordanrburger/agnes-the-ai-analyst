@@ -1460,26 +1460,6 @@ def generate_bundle(
     token_hash = _hash_token(raw_token)
     token_id = str(uuid.uuid4())
     expires_at = datetime.now(timezone.utc) + _SETUP_TOKEN_TTL
-
-    active_count = repo.create_unless_at_cap(
-        id=token_id,
-        user_id=user["id"],
-        token_hash=token_hash,
-        expires_at=expires_at,
-        cap=_MAX_ACTIVE_TOKENS,
-    )
-    if active_count >= _MAX_ACTIVE_TOKENS:
-        raise HTTPException(
-            status_code=400,
-            detail={
-                "kind": "too_many_setup_tokens",
-                "hint": (
-                    f"You have {active_count} active setup tokens. Revoke unused ones before generating a new bundle."
-                ),
-                "active_count": active_count,
-            },
-        )
-
     server_url = (os.environ.get("AGNES_BASE_URL") or str(request.base_url)).rstrip("/")
 
     # Pre-bake a short-lived PAT (same TTL as the bundle) so setup.py can
@@ -1496,19 +1476,40 @@ def generate_bundle(
         expires_delta=_SETUP_TOKEN_TTL,
         extra_claims={"scope": "cowork-bundle"},
     )
+    pats = access_token_repo()
+    pats.create(
+        id=pat_id,
+        user_id=user["id"],
+        name="Agnes Cowork Setup (auto-generated)",
+        token_hash=_hl.sha256(pat_jwt.encode()).hexdigest(),
+        prefix=pat_id.replace("-", "")[:8],
+        expires_at=expires_at,
+        # v106: Cowork onboarding is an analyst surface — stack default.
+        surface="stack",
+    )
     try:
-        access_token_repo().create(
-            id=pat_id,
+        active_count = repo.create_unless_at_cap(
+            id=token_id,
             user_id=user["id"],
-            name="Agnes Cowork Setup (auto-generated)",
-            token_hash=_hl.sha256(pat_jwt.encode()).hexdigest(),
-            prefix=pat_id.replace("-", "")[:8],
+            token_hash=token_hash,
             expires_at=expires_at,
-            surface="stack",
+            cap=_MAX_ACTIVE_TOKENS,
         )
     except Exception:
-        repo.delete(token_id)
+        pats.delete(pat_id)
         raise
+    if active_count >= _MAX_ACTIVE_TOKENS:
+        pats.delete(pat_id)
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "kind": "too_many_setup_tokens",
+                "hint": (
+                    f"You have {active_count} active setup tokens. Revoke unused ones before generating a new bundle."
+                ),
+                "active_count": active_count,
+            },
+        )
 
     _audit(conn, user["id"], "cowork_bundle.create", token_id, {"server_url": server_url})
 

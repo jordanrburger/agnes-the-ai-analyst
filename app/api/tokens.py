@@ -248,26 +248,23 @@ async def create_telemetry_token(
     user: dict = Depends(require_person_credential),
 ):
     name = f"{TELEMETRY_NAME_PREFIX}{payload.device}"
-    repo = access_token_repo()
-    telemetry_rows = [
-        row
-        for row in repo.list_for_user(user["id"], include_revoked=False)
-        if row.get("scopes") == TELEMETRY_SCOPE
-    ]
-    same_device = [row for row in telemetry_rows if row["name"] == name]
-    if len(telemetry_rows) - len(same_device) >= MAX_ACTIVE_TELEMETRY_TOKENS:
-        raise HTTPException(
-            status_code=409,
-            detail="too many active telemetry tokens; revoke unused ones with agnes auth token revoke or the token page",
-        )
     result = mint_pat(
         user["id"],
         user["email"],
         CreateTokenRequest(name=name, scope=TELEMETRY_SCOPE, expires_in_days=None),
     )
-    for row in same_device:
-        repo.revoke(row["id"])
-    replaced = len(same_device)
+    accepted, replaced = access_token_repo().settle_device_token(
+        token_id=result.id,
+        user_id=user["id"],
+        name=name,
+        scopes=TELEMETRY_SCOPE,
+        cap=MAX_ACTIVE_TELEMETRY_TOKENS,
+    )
+    if not accepted:
+        raise HTTPException(
+            status_code=409,
+            detail="too many active telemetry tokens; revoke unused ones with agnes auth token revoke or the token page",
+        )
     log_safe(
         user_id=user["id"],
         action="token.create",
