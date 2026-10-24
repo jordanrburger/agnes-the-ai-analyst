@@ -1,6 +1,9 @@
 import type { ReactNode } from 'react'
 import { Badge } from '@keboola/design'
 import { Link2, Server } from '@keboola/design/icons'
+import { fromMarkdown } from 'mdast-util-from-markdown'
+import { gfmFromMarkdown } from 'mdast-util-gfm'
+import { gfm } from 'micromark-extension-gfm'
 import {
   IndexCardLink,
   OverflowMenu,
@@ -73,14 +76,30 @@ export const dataAppColumns: Column<DataAppRow>[] = [
   },
 ]
 
+interface MarkdownNode {
+  type: string
+  value?: unknown
+  alt?: string | null
+  children?: MarkdownNode[]
+}
+
+const BLOCK_PARENTS = new Set(['root', 'blockquote', 'list', 'listItem', 'table', 'tableRow'])
+
+function markdownText(node: MarkdownNode): string {
+  if (typeof node.value === 'string') return node.value
+  if (node.type === 'image' || node.type === 'imageReference') return node.alt ?? ''
+  if (node.type === 'break') return ' '
+  if (node.type === 'footnoteDefinition') return ''
+  const parts = (node.children ?? []).map(markdownText)
+  return parts.join(BLOCK_PARENTS.has(node.type) ? ' ' : '')
+}
+
 export function plainDescription(source: string | null | undefined): string {
-  return (source ?? '')
-    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-    .replace(/^\s{0,3}#{1,6}\s*/gm, '')
-    .replace(/[*_`>~]+/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
+  const tree = fromMarkdown(source ?? '', {
+    extensions: [gfm()],
+    mdastExtensions: [gfmFromMarkdown()],
+  })
+  return markdownText(tree).replace(/\s+/g, ' ').trim()
 }
 
 export function stateLabel(row: DataAppRow): string {
