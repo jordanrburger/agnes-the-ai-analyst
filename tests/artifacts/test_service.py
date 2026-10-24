@@ -2920,7 +2920,7 @@ def test_the_artifacts_refs_follow_the_served_head(svc, style_ref):
 BUNDLE = json.loads((REPO_ROOT / "docs" / "examples" / "design-systems" / "exec-report.json").read_text())["bundle"]
 
 
-def _doc(agnes: str = "", body: str = "# Report\n\nText.\n") -> str:
+def _page_doc(agnes: str = "", body: str = "# Report\n\nText.\n") -> str:
     return f"---\nagnes:\n{agnes}---\n\n{body}" if agnes else body
 
 
@@ -2955,7 +2955,7 @@ def editor_on(monkeypatch):
 def test_the_header_and_the_request_may_not_name_different_design_systems(svc, store, editor_on):
     a = _bundled_design_system(svc, store, "brand-a")
     b = _bundled_design_system(svc, store, "brand-b")
-    header_a = _doc(f"  design_system: {a}@1\n")
+    header_a = _page_doc(f"  design_system: {a}@1\n")
 
     page = _create(svc, content={"markdown": header_a}, design_system_ref=None)
     assert page["design_system_ref"] == f"{a}@1"
@@ -2969,7 +2969,7 @@ def test_the_header_and_the_request_may_not_name_different_design_systems(svc, s
         assert exc.value.code == "design_system_conflict" and exc.value.status == 409
 
     with pytest.raises(ArtifactError) as exc:
-        _create(svc, content={"markdown": _doc("  design_system: null\n")}, design_system_ref=f"{a}@1")
+        _create(svc, content={"markdown": _page_doc("  design_system: null\n")}, design_system_ref=f"{a}@1")
     assert exc.value.code == "design_system_conflict"
 
     with pytest.raises(ArtifactError) as exc:
@@ -2987,11 +2987,11 @@ def test_the_header_and_the_request_may_not_name_different_design_systems(svc, s
 
 def test_an_explicit_null_in_the_header_clears_the_inherited_design_system(svc, store, editor_on):
     a = _bundled_design_system(svc, store, "brand-a")
-    page = _create(svc, content={"markdown": _doc(f"  design_system: {a}@1\n")})
+    page = _create(svc, content={"markdown": _page_doc(f"  design_system: {a}@1\n")})
     version = svc.submit_version(
         actor=U1,
         artifact_id=page["id"],
-        content={"markdown": _doc("  design_system: null\n")},
+        content={"markdown": _page_doc("  design_system: null\n")},
         note=None,
         base_version=1,
         title=None,
@@ -3003,7 +3003,7 @@ def test_an_explicit_null_in_the_header_clears_the_inherited_design_system(svc, 
 
 def test_a_deleted_inherited_design_system_does_not_block_a_page_that_names_none(svc, store, editor_on):
     a = _bundled_design_system(svc, store, "brand-a")
-    page = _create(svc, content={"markdown": _doc(f"  design_system: {a}@1\n")})
+    page = _create(svc, content={"markdown": _page_doc(f"  design_system: {a}@1\n")})
     svc.design_systems.delete(a)
     version = svc.submit_version(
         actor=U1,
@@ -3021,7 +3021,7 @@ def test_a_deleted_inherited_design_system_does_not_block_a_page_that_names_none
         svc.submit_version(
             actor=U1,
             artifact_id=page["id"],
-            content={"markdown": _doc(f"  design_system: {a}@1\n")},
+            content={"markdown": _page_doc(f"  design_system: {a}@1\n")},
             note=None,
             base_version=2,
             title=None,
@@ -3055,7 +3055,7 @@ def _preview_page(svc, monkeypatch, page: dict, markdown: str):
 def test_the_preview_is_the_page_that_publishing_writes(svc, store, editor_on, monkeypatch):
     a = _bundled_design_system(svc, store, "brand-a")
     page = _create(svc, content={"markdown": "# Report\n"})
-    markdown = _doc(f"  design_system: {a}@1\n  font:\n    body: serif\n  width: wide\n", "# Report\n\nBody.\n")
+    markdown = _page_doc(f"  design_system: {a}@1\n  font:\n    body: serif\n  width: wide\n", "# Report\n\nBody.\n")
     previewed = _preview_page(svc, monkeypatch, page, markdown)
     version = svc.submit_version(
         actor=U1,
@@ -3076,7 +3076,7 @@ def test_a_page_over_the_html_limit_is_refused_by_preview_and_by_publish(make_sv
     big = make_svc(limits=_limits(max_html_bytes=300_000))
     a = _bundled_design_system(big, store, "brand-a")
     page = _create(big, content={"markdown": "# Report\n"})
-    markdown = _doc(f"  design_system: {a}@1\n")
+    markdown = _page_doc(f"  design_system: {a}@1\n")
     with pytest.raises(TooLarge):
         _preview_page(big, monkeypatch, page, markdown)
     with pytest.raises(TooLarge):

@@ -5392,7 +5392,10 @@ canonically); `[]` removes it; a list replaces it — the same rule as
 head's), `null` removes it (the document is unchanged), a
 `<id-or-slug>@<n>` value replaces it; every accepted reference is stored as
 `ds_<id>@<n>`. MCP spells the removal `clear_design_system=true` and the CLI
-`--no-design-system`. An inherited design system whose system or version no
+`--no-design-system`. While `artifact_web_editor` is on, a Markdown body whose header
+has `agnes.design_system: ds_<id>@<n>` (or `null`) is the design system change and styles the page;
+a request that names a different one is `409 design_system_conflict`, a header the server cannot read
+that names the key is `422 design_system_invalid` ([`artifacts.md`](artifacts.md#the-design-system-in-the-header)). An inherited design system whose system or version no
 longer exists — or a legacy slug reference the 0188 backfill could not prove
 — refuses the publish with `409 design_system_unavailable`; nothing is
 substituted. The artifact's `design_system_ref` always mirrors the version
@@ -5449,7 +5452,7 @@ translation every surface (REST, reader host, CLI, MCP) shares:
 `quota_exceeded` 429, `too_large` 413, `anchor_not_found` 422,
 `invalid_state` 409, `external_access_denied` 403, `password_required` 401,
 `password_wrong` 403, `design_system_invalid` 422,
-`design_system_unavailable` 409, `content_system_invalid` 422,
+`design_system_unavailable` 409, `design_system_conflict` 409, `content_system_invalid` 422,
 `content_system_unavailable` 409, `writing_style_invalid` 422,
 `writing_style_unavailable` 409, `invalid_content` 400,
 `build_failed` 422, `base_not_head` 409 (`POST …/versions` with
@@ -5626,12 +5629,15 @@ user; mutations need the owner or an Admin (403 `insufficient_level`
 otherwise — existence itself is not secret here, unlike an artifact).
 
 - /api/design-systems
+- /api/design-systems/resolve
 - /api/design-systems/{ref}
 - /api/design-systems/{ref}/versions
 - /api/design-systems/{ref}/fork
 - /api/design-systems/{ref}/versions/{number}
 - /api/admin/design-systems/import-examples
 - /api/admin/design-systems/examples
+
+`GET /api/design-systems` takes `q` (a case-insensitive match on name or slug). `GET /api/design-systems/resolve?ref=ds_<id>@<n>` (the web editor's picker) returns the pinned version's name, the head version and the bundled font families a Markdown page takes from it (`page_fonts`), or `404 design_system_invalid`.
 
 `{ref}` resolves an id (`ds_...`) OR the owner-chosen slug. `POST
 /api/design-systems` registers the metadata row only (`{slug, name,
