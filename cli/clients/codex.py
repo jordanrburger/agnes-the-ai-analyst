@@ -6,7 +6,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from cli.lib.client_launch import client_argv
+from cli.lib.client_launch import resolve_client
 from cli.lib.launcher_quote import quote_launcher
 from cli.lib.marketplace import clone_dir, marketplace_name
 from src.clients import CODEX
@@ -64,9 +64,9 @@ def _app_bundled_codex() -> list[Path]:
 
 
 def _codex_cmd() -> list[str] | None:
-    found = client_argv("codex")
+    found = resolve_client("codex")
     if found:
-        return found
+        return [found]
     for candidate in _app_bundled_codex():
         if candidate.is_file() and os.access(candidate, os.X_OK):
             return [str(candidate)]
@@ -568,7 +568,7 @@ class Codex:
         version = ""
         if result is not None and result.returncode == 0:
             version = (result.stdout or "").strip().rsplit(" ", 1)[-1]
-        return Installed(binary=cmd[-1], version=version, config_home=CODEX_HOME())
+        return Installed(binary=cmd[0], version=version, config_home=CODEX_HOME())
 
     @staticmethod
     def _not_detected() -> ArtifactState:

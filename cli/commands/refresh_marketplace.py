@@ -43,7 +43,7 @@ import typer
 
 from cli.config import get_server_url, get_token
 from cli.error_render import render_error
-from cli.lib.client_launch import client_argv
+from cli.lib.client_launch import resolve_client
 from cli.lib.marketplace import (
     clone_dir,
     configured_marketplace_host,
@@ -216,7 +216,8 @@ def _origin_host_mismatch() -> Optional[tuple[str, str]]:
 
 
 def _claude_base_cmd() -> Optional[list[str]]:
-    return client_argv("claude")
+    exe = resolve_client("claude")
+    return [exe] if exe else None
 
 
 @refresh_marketplace_app.callback(invoke_without_command=True)
