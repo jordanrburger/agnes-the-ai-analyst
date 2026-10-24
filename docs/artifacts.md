@@ -3377,6 +3377,28 @@ text beside it, and Accept replaces the range as one undoable step.
   with that selection. The model's proposal is validated unchanged (a link the
   comment asks for is still refused), and the editor never resolves the comment. The
   check after the call cannot keep the comment open until Accept.
+- **Split into slides**: `POST /api/artifacts/working-copies/{id}/assist/slides` (web
+  only; same switches, daily limit, one-in-flight rule and access recheck as `/assist`
+  through the shared turn runner). The body is `{blocks [{type, text}], base_revision}`:
+  every top-level node with a type (`heading`, `paragraph`, `list`, `table`, `image`,
+  `diagram`, `html`, `code`, `rule`, `quote`, `other`) and at most its first 120
+  characters (none for images, diagrams and HTML). The model never rewrites text and
+  never writes titles: it returns zero-based indices into all the blocks where a new
+  slide starts. The server validates them itself (whole numbers, ascending, unique,
+  `1..n-1`, none next to an existing `rule`, at most 60 slides including existing rules)
+  and answers `422 proposal_rejected` (charged) otherwise; `breaks: []` is a reply only.
+  The complete JSON-escaped prompt (system, schema, outline) is priced at the dearest
+  known tier times the most attempts the client can make before anything is reserved;
+  over `$1.00` answers `400 invalid_content` ("too long to split into slides"). The
+  editor shortens each excerpt (120, 80, 50, 30, 16 characters) to stay within a 3,300
+  byte outline. The editor marks every proposed break in the document before Accept.
+  Accept re-checks the generation, readiness, that the document equals the one the
+  request was made for and that the header is unchanged, then writes the header with
+  `mode: slides` (refused when the header cannot be rewritten), then inserts the
+  dividers with `insertSlideBreaks(positions)` as one isolated history step; if that
+  is refused the previous header is restored. `Cmd-Z` removes the breaks only; the
+  mode stays Slides. Audit: the same `artifact.working_copy.assist` event with
+  `action: "slides"`, never the text.
 - **Model**: the instance `ai:` structured-output client, or the model named in
   `artifacts.editor_assistant.model`. There are no tools: the selection, the
   text around it and the request travel as separate tagged data in the user

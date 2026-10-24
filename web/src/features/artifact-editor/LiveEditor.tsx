@@ -36,7 +36,7 @@ import { captureSnapshot } from './snapshot'
 import type { EditorReadiness, EditorSlotContext, PanelTab } from './slots'
 import { Toolbar } from './Toolbar'
 import { TopBar } from './TopBar'
-import { applyRange, type RangeChange } from './transaction'
+import { applyRange, insertSlideBreaks, type RangeChange } from './transaction'
 import { useViewportRest } from './useViewportRest'
 
 type DialogName = 'link' | 'image' | 'publish' | 'preview' | 'discard' | 'rebase' | null
@@ -626,6 +626,7 @@ export function LiveEditor({
         setPanelOpen(true)
       },
       frontMatter,
+      getFrontMatter: () => frontMatterRef.current,
       setFrontMatter: (next) => setFrontMatterRef.current(next),
       snapshot: () =>
         captureSnapshot(editor, {
@@ -634,6 +635,8 @@ export function LiveEditor({
           revision: live.current.revision(),
         }),
       applyRange: (change: RangeChange) => applyRange(editor, change, () => editorExtensions()),
+      insertSlideBreaks: (positions: number[]) =>
+        insertSlideBreaks(editor, positions, () => editorExtensions()),
     }
   }, [editor, api, copy.id, artifactId, readiness, generation, frontMatter])
 

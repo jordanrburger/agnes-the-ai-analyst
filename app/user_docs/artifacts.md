@@ -170,6 +170,13 @@ goes away when you publish or discard the working copy.
   text it was given (cut to 2,000 characters) above the proposal. For a comment on the
   whole document, select the passage first, then choose the button. Accepting never
   changes the comment's status: mark it **Addressed** on the published page when you are happy.
+  To turn a whole document into a deck, open the **{{ brand }}** tab and choose
+  **Split into slides**. {{ brand }} reads the type and the first words of each block
+  (never images or locked blocks) and marks where each slide would start; nothing is
+  rewritten. **Accept** adds the dividers as one step and switches the page to Slides.
+  **Undo** removes the dividers only: the page stays in Slides, and the **Document / Slides**
+  toggle switches it back. Very long documents are refused, and the request counts against
+  the same daily limit.
 - **Page.** **Page** sets how the document looks when it is read: the font of the
   headings and of the body text (**Default**, **Serif** or **Sans**) and the width
   of the page (**Normal**, **Wide** or **Full**). **Default** is Inter. The choice

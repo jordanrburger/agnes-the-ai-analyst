@@ -8,6 +8,7 @@ import { IconButton, Note } from '../../patterns'
 import { AssistantPanel } from './assistant/AssistantPanel'
 import { AssistantTarget } from './assistant/proposal'
 import { commentTarget, readSelection } from './assistant/selection'
+import { SlideBreaks } from './assistant/slides'
 import { storeFor } from './assistant/store'
 import type { CommentThread } from './api'
 import type { QuoteSelector } from './highlight'
@@ -43,7 +44,7 @@ export function useAssistantTab(context: EditorSlotContext | null): PanelTab | n
 }
 
 export function assistantExtensions(): AnyExtension[] {
-  return [AssistantTarget]
+  return [AssistantTarget, SlideBreaks]
 }
 
 export function AssistantBubbleAction({ context }: { context: EditorSlotContext }): ReactNode {

@@ -5,6 +5,7 @@ import { Note, StateView, Timestamp } from '../../../patterns'
 import { toast } from '../../../patterns/toast'
 import type { EditorSlotContext } from '../slots'
 import { readSelection } from './selection'
+import { slideBreaksShown } from './slides'
 import { QUICK_ACTIONS, storeFor } from './store'
 
 const CHIP_CHARS = 90
@@ -60,6 +61,10 @@ export function AssistantPanel({
     editor: context.editor,
     selector: ({ editor }) => readSelection(editor),
   })
+  const breaksShown = useEditorState({
+    editor: context.editor,
+    selector: ({ editor }) => slideBreaksShown(editor),
+  })
   const [message, setMessage] = useState('')
   const messageId = useId()
 
@@ -74,6 +79,7 @@ export function AssistantPanel({
 
   const pending = state.phase === 'pending'
   const canAsk = reading.ok && !pending
+  const canSplit = !pending && context.readiness === 'ready'
   const focusInput = () => document.getElementById(messageId)?.focus()
   const sendMessage = () => {
     if (!canAsk || !message.trim()) return
@@ -83,6 +89,24 @@ export function AssistantPanel({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+        <Label>Whole document</Label>
+        <div>
+          <Button
+            type="button"
+            variant="secondary"
+            size="small"
+            disabled={!canSplit}
+            onClick={() => store.sendSlides(context)}
+          >
+            Split into slides
+          </Button>
+        </div>
+        <span style={{ fontSize: 12, color: 'var(--ds-text-muted)' }}>
+          Agnes only picks where each slide starts. She does not change your text.
+        </span>
+      </div>
+
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
         <Label>Selected text</Label>
         {reading.ok ? (
@@ -260,7 +284,56 @@ export function AssistantPanel({
           </>
         )}
 
-        {state.phase === 'applied' && (
+        {state.phase === 'slides' && state.slides && (
+          <>
+            {state.reply && (
+              <p style={{ margin: 0, fontSize: 14, whiteSpace: 'pre-wrap' }}>{state.reply}</p>
+            )}
+            <span style={{ fontSize: 13 }}>
+              {state.slides.breaks === 1
+                ? '1 slide break is'
+                : `${state.slides.breaks} slide breaks are`}{' '}
+              marked in the document, which makes {state.slides.slides} slides. Accepting also
+              switches the page to Slides.
+            </span>
+            {!breaksShown && (
+              <Note tone="warn">The document changed. Reject this and ask again.</Note>
+            )}
+            {state.applyNote && <Note tone="warn">{state.applyNote}</Note>}
+            <div style={{ display: 'flex', gap: 8 }}>
+              {state.canApply && breaksShown && (
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="small"
+                  onClick={() => store.accept(context)}
+                >
+                  Accept
+                </Button>
+              )}
+              <Button
+                type="button"
+                variant="secondary"
+                size="small"
+                onClick={() => {
+                  store.reject(context.editor)
+                  focusInput()
+                }}
+              >
+                Reject
+              </Button>
+            </div>
+          </>
+        )}
+
+        {state.phase === 'applied' && state.appliedSlides && (
+          <span role="status" style={{ fontSize: 13, color: 'var(--ds-text-muted)' }}>
+            Split into slides. Undo removes the breaks. The page stays in Slides mode: use the
+            Document / Slides toggle to switch it back.
+          </span>
+        )}
+
+        {state.phase === 'applied' && !state.appliedSlides && (
           <span role="status" style={{ fontSize: 13, color: 'var(--ds-text-muted)' }}>
             Applied. Undo brings the original text back.
             {state.viaComment
