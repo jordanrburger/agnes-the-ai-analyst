@@ -1196,7 +1196,9 @@ class ArtifactsService:
         self._check_visibility(visibility)
         normalized_cover = covers.normalize_image(cover) if cover else None
         _one_of("instance_audience", instance_audience, ARTIFACT_AUDIENCES)
-        design_change = self._merge_design_header(content, RefChange.of(design_system_ref), self.design_systems)
+        requested = RefChange.of(design_system_ref)
+        design_repo = self._design_repo(content, requested)
+        design_change = self._merge_design_header(content, requested, design_repo)
         design_system_ref, design_system_state = self.resolve_design_system_ref(
             design_change, None, self._design_systems_for(design_change)
         )
@@ -1211,7 +1213,7 @@ class ArtifactsService:
             self._require_public_for_password(visibility)
         summary, keywords = normalize_summary(summary), normalize_keywords(keywords)
         hidden = normalize_reader_menu_hidden(reader_menu_hidden)
-        built = self._build(content, title, self.design_systems, self.store)
+        built = self._build(content, title, design_repo, self.store)
         # Validated BEFORE the artifact row exists: a bundle whose queries
         # do not validate must not leave a titled, empty artifact behind.
         manifest = self._validate_queries(queries, remote_allowed=False)
@@ -1388,7 +1390,7 @@ class ArtifactsService:
             base_version=base_version,
             latest_version=self._latest_version_number(artifact_id) if require_head else None,
             design_system_ref=change,
-            design_systems=self.design_systems,
+            design_systems=self._design_repo(content, change),
             design_store=self.store,
             content_system_ref=RefChange.of(content_system_ref),
             content_system_viewer=self.content_system_viewer(actor),
@@ -3878,6 +3880,11 @@ class ArtifactsService:
         if base_version is None:
             raise InvalidContent("base_version is required", hint="send the version number you started from")
         return self._require_version(artifact_id, int(base_version), servable=True)
+
+    def _design_repo(self, content: Any, change: RefChange) -> Any:
+        if self._markdown_page(content) and design_header_of(content["markdown"]).kind != "absent":
+            return self.design_systems
+        return self._design_systems_for(change)
 
     def _design_systems_for(self, change: RefChange, base: dict | None = None) -> Any:
         if change.kind == "replace" or (change.kind == "omitted" and base and base.get("design_system_ref")):

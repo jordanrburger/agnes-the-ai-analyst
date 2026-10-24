@@ -2914,9 +2914,6 @@ def test_the_artifacts_refs_follow_the_served_head(svc, style_ref):
     assert row["writing_style_ref"] == style_ref[0] and row["content_system_ref"] == first.ref
 
 
-# -- the design system in the Markdown header -----------------------------
-
-
 BUNDLE = json.loads((REPO_ROOT / "docs" / "examples" / "design-systems" / "exec-report.json").read_text())["bundle"]
 
 
