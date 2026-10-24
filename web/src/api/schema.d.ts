@@ -18842,6 +18842,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/design-systems/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Resolve Design System */
+        get: operations["resolve_design_system_api_design_systems_resolve_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/design-systems/{ref}": {
         parameters: {
             query?: never;
@@ -45081,6 +45098,27 @@ export interface components {
             } | null;
             /** Updated At */
             updated_at?: string | null;
+        };
+        /** DesignSystemResolved */
+        DesignSystemResolved: {
+            /** Head Version */
+            head_version?: number | null;
+            /** Name */
+            name: string;
+            /**
+             * Page Fonts
+             * @description Bundled font families the page takes from this version, by role (heading, body); a role the design system does not name in a bundled family is absent and the page uses its default.
+             */
+            page_fonts?: {
+                [key: string]: string;
+            };
+            /**
+             * Ref
+             * @description The canonical, immutable reference: the design system's id and a version number.
+             */
+            ref: string;
+            /** Version */
+            version: number;
         };
         /** DesignSystemUpdate */
         DesignSystemUpdate: {
@@ -105776,6 +105814,7 @@ export interface operations {
         parameters: {
             query?: {
                 owner?: string | null;
+                q?: string | null;
             };
             header?: {
                 authorization?: string | null;
@@ -105841,6 +105880,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DesignSystemOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resolve_design_system_api_design_systems_resolve_get: {
+        parameters: {
+            query: {
+                ref: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DesignSystemResolved"];
                 };
             };
             /** @description Not authenticated */

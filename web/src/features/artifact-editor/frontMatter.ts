@@ -151,9 +151,15 @@ function understood(frontMatter: string): boolean {
 
 export type AgnesValue = string | Record<string, string> | null
 
+export const YAML_NULL: Record<string, string> = Object.freeze({})
+
 const ENTRY_KEY = /^[A-Za-z][A-Za-z0-9_-]*$/
 const PLAIN_SCALAR = /^[A-Za-z0-9_][A-Za-z0-9 _.-]*$/
 const RESERVED_SCALAR = /^(?:true|false|null|yes|no|on|off|~|[-+]?[0-9.]+)$/i
+
+function isYamlNull(value: AgnesValue): boolean {
+  return value === YAML_NULL
+}
 
 function scalarText(value: string): string {
   return PLAIN_SCALAR.test(value) && !value.endsWith(' ') && !RESERVED_SCALAR.test(value)
@@ -162,18 +168,20 @@ function scalarText(value: string): string {
 }
 
 function validValue(value: AgnesValue): boolean {
-  if (value === null) return true
+  if (value === null || isYamlNull(value)) return true
   if (typeof value === 'string') return !/[\r\n]/.test(value)
   return Object.entries(value).every(([name, text]) => ENTRY_KEY.test(name) && !/[\r\n]/.test(text))
 }
 
 function flowEntry(key: string, value: Exclude<AgnesValue, null>): string {
+  if (isYamlNull(value)) return `${key}: null`
   if (typeof value === 'string') return `${key}: ${scalarText(value)}`
   const inner = Object.entries(value).map(([name, text]) => `${name}: ${scalarText(text)}`)
   return `${key}: {${inner.join(', ')}}`
 }
 
 function blockEntry(key: string, value: Exclude<AgnesValue, null>, indent: string): string[] {
+  if (isYamlNull(value)) return [`${indent}${key}: null`]
   if (typeof value === 'string') return [`${indent}${key}: ${scalarText(value)}`]
   const entries = Object.entries(value)
   if (entries.length === 0) return [`${indent}${key}: {}`]
@@ -184,6 +192,8 @@ function blockEntry(key: string, value: Exclude<AgnesValue, null>, indent: strin
 }
 
 function sameValue(a: AgnesValue, b: AgnesValue): boolean {
+  if (isYamlNull(a)) return isYamlNull(b) || b === 'null'
+  if (isYamlNull(b)) return a === 'null'
   if (a === null || b === null) return a === b
   if (typeof a === 'string' || typeof b === 'string') return a === b
   const left = Object.entries(a).sort(([x], [y]) => x.localeCompare(y))
@@ -278,6 +288,32 @@ export function readAgnesEntry(frontMatter: string, key: string): AgnesValue {
     record[pairKey(line.trim())] = pairValue(line.trim())
   }
   return record
+}
+
+export type AgnesRaw = { raw: string } | { nested: true } | null
+
+function rawScalar(text: string): string {
+  return text.replace(/\s+#.*$/, '').trim()
+}
+
+export function readAgnesRaw(frontMatter: string, key: string): AgnesRaw {
+  const found = parts(frontMatter)
+  if (!found || !understood(frontMatter)) return null
+  const { lines } = found
+  const at = lines.findIndex((line) => AGNES_KEY.test(line))
+  if (at < 0) return null
+  const rest = agnesRest(lines[at] ?? '')
+  if (rest) {
+    const pair = flowPairs(rest)?.find((candidate) => pairKey(candidate) === key)
+    return pair === undefined ? null : { raw: rawScalar(pair.slice(pair.indexOf(':') + 1)) }
+  }
+  const block = blockOf(lines, at)
+  if (!block) return null
+  const range = rangeOf(lines, at, block.indent, key)
+  if (!range) return null
+  if (range.end !== range.start + 1) return { nested: true }
+  const head = lines[range.start] ?? ''
+  return { raw: rawScalar(head.slice(head.indexOf(':') + 1)) }
 }
 
 function removeEntry(frontMatter: string, key: string): string | null {

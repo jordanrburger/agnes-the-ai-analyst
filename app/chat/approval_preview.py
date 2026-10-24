@@ -363,6 +363,16 @@ def _head_version_row(artifact_id: str, number: int | None) -> dict | None:
     return row if isinstance(row, dict) else None
 
 
+def _design_store() -> Any:
+    try:
+        from src.artifacts.service import service
+
+        return service().store
+    except Exception:
+        logger.debug("artifact approval preview: object store unavailable", exc_info=True)
+        return None
+
+
 def _design_systems() -> Any:
     """The design-systems repository the write checks a reference against —
     the service's own; ``None`` (a failing lookup) skips the existence check
@@ -748,7 +758,8 @@ def _version_dry_run(
         base_version=_int(payload.get("base_version")),
         latest_version=latest_version,
         design_system_ref=payload.get("design_system"),
-        design_systems=_design_systems() if payload.get("design_system") is not None else None,
+        design_systems=_design_systems(),
+        design_store=_design_store(),
         content_system_ref=payload.get("content_system"),
         content_system_viewer=viewer,
         writing_style_ref=payload.get("writing_style"),

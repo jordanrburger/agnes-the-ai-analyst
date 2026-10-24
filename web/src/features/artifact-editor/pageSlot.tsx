@@ -6,8 +6,15 @@ import { IconButton, Segmented } from '../../patterns'
 import { useNarrow } from '../../patterns/useNarrow'
 import { usePointerOpen } from '../../patterns/triggerFocus'
 import { toast } from '../../patterns/toast'
-import { ensureFonts } from './pageFonts'
-import { readPageSettings, writeFont, writeWidth } from './pageSettings'
+import { DesignSystemRow, useDesignFonts } from './DesignSystemPicker'
+import { DESIGN_BODY_VAR, DESIGN_HEADING_VAR, ensureFonts } from './pageFonts'
+import {
+  readDesignSystem,
+  readPageSettings,
+  writeDesignSystem,
+  writeFont,
+  writeWidth,
+} from './pageSettings'
 import type { EditorSlotContext } from './slots'
 import {
   BODY_LINE_HEIGHT,
@@ -39,6 +46,8 @@ export function PageButton({ context }: { context: EditorSlotContext }): ReactNo
   const narrow = useNarrow()
   const settings = readPageSettings(context.frontMatter)
   const { heading, body } = settings
+  const design = readDesignSystem(context.frontMatter)
+  useDesignFonts(design.kind === 'ref' ? design.ref : null)
 
   useEffect(() => {
     ensureFonts([heading, body])
@@ -77,6 +86,12 @@ export function PageButton({ context }: { context: EditorSlotContext }): ReactNo
         onCloseAutoFocus={focus.onCloseAutoFocus}
       >
         <div className="tw:flex tw:flex-col tw:gap-4">
+          <DesignSystemRow
+            frontMatter={context.frontMatter}
+            onChange={(choice) =>
+              apply(writeDesignSystem(context.frontMatter, choice), 'The design system')
+            }
+          />
           <Row id="page-heading-font" label="Heading font">
             <Segmented
               type="single"
@@ -156,8 +171,12 @@ export function surfaceStyle(frontMatter: string): CSSProperties {
 export function contentStyle(frontMatter: string): CSSProperties {
   const { heading, body } = readPageSettings(frontMatter)
   return {
-    '--agnes-heading-font': fontStack(heading),
-    '--agnes-body-font': fontStack(body),
+    '--agnes-heading-font':
+      heading === 'default'
+        ? `var(${DESIGN_HEADING_VAR}, ${fontStack(heading)})`
+        : fontStack(heading),
+    '--agnes-body-font':
+      body === 'default' ? `var(${DESIGN_BODY_VAR}, ${fontStack(body)})` : fontStack(body),
     fontFamily: 'var(--agnes-body-font)',
     fontSize: BODY_SIZE,
     lineHeight: BODY_LINE_HEIGHT,

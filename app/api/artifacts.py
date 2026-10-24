@@ -776,14 +776,15 @@ def create_artifact(body: ArtifactCreate, user: Any = Depends(get_current_user),
     cfg = artifacts_config()
     actor = _actor(user)
     content = None
-    design_system, content_system = body.design_system, body.content_system
+    design_system = RefChange.from_request(body.model_fields_set, "design_system", body.design_system)
+    content_system = body.content_system
     try:
         if body.starter:
             from src.artifacts.report_starter import resolve_artifact_starter
 
             starter = resolve_artifact_starter(body.starter, actor)
             if "design_system" not in body.model_fields_set:
-                design_system = starter["design_system"]
+                design_system = RefChange.of(starter["design_system"])
             if "content_system" not in body.model_fields_set:
                 content_system = starter["content_system"]
             if body.html is None and body.markdown is None:
@@ -1852,7 +1853,12 @@ def create_filtered_run(
     responses={202: {"model": ArtifactFilteredRun, "description": "The run is still in flight."}},
 )
 def get_filtered_run(
-    artifact_id: str, name: str, run_key: str, request: Request, response: Response, ctx: Any = Depends(_require_agent_read)
+    artifact_id: str,
+    name: str,
+    run_key: str,
+    request: Request,
+    response: Response,
+    ctx: Any = Depends(_require_agent_read),
 ) -> dict:
     """One filtered run's state: `202` while it runs, `200` with rows and the
     verification projection when ready (or failed, with `error`). Only the

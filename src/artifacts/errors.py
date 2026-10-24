@@ -159,6 +159,13 @@ class DesignSystemInvalid(_Coded):
     STATUS = 422
 
 
+class DesignSystemConflict(_Coded):
+    """The document header and the request name different design systems."""
+
+    CODE = "design_system_conflict"
+    STATUS = 409
+
+
 class DesignSystemUnavailable(_Coded):
     CODE = "design_system_unavailable"
     STATUS = 409
@@ -344,6 +351,7 @@ CODE_STATUS: dict[str, int] = {
         PasswordWrong,
         PasswordRequiresPublicLink,
         DesignSystemInvalid,
+        DesignSystemConflict,
         DesignSystemUnavailable,
         ContentSystemInvalid,
         ContentSystemUnavailable,

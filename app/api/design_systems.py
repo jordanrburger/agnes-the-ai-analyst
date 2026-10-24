@@ -36,6 +36,7 @@ from app.api.artifacts_models import (
     DesignSystemExampleOut,
     DesignSystemExamplesResponse,
     DesignSystemOut,
+    DesignSystemResolved,
     DesignSystemsListResponse,
     DesignSystemVersionCreated,
 )
@@ -251,14 +252,47 @@ def _enrich_rows(rows: list[dict], repo: Any = None) -> list[dict]:
 
 @router.get("", response_model=DesignSystemsListResponse, response_model_exclude_unset=True)
 def list_design_systems(
-    owner: str | None = None, user: Any = Depends(get_current_user), repo: Any = Depends(_repo)
+    owner: str | None = None,
+    q: str | None = None,
+    user: Any = Depends(get_current_user),
+    repo: Any = Depends(_repo),
 ) -> dict:
     from app.instance_config import artifacts_config
 
     owner_id = human_id(user) if owner == "me" else None
+    needle = (q or "").strip().casefold()
+    if needle:
+        found = [
+            row
+            for row in repo.list(owner_user_id=owner_id, limit=1000)
+            if needle in str(row.get("name") or "").casefold() or needle in str(row.get("slug") or "").casefold()
+        ][:200]
+    else:
+        found = repo.list(owner_user_id=owner_id)
     return {
-        "data": _enrich_rows(repo.list(owner_user_id=owner_id), repo),
+        "data": _enrich_rows(found, repo),
         "reader_host_configured": bool(artifacts_config().get("host")),
+    }
+
+
+@router.get("/resolve", response_model=DesignSystemResolved, response_model_exclude_unset=True)
+def resolve_design_system(ref: str, user: Any = Depends(get_current_user), repo: Any = Depends(_repo)) -> dict:
+    from src.artifacts.errors import DesignSystemInvalid
+    from src.artifacts.page_design import load_page_design
+    from src.artifacts.store import artifacts_object_store
+
+    try:
+        design = load_page_design(ref.strip(), repo, artifacts_object_store())
+    except DesignSystemInvalid as exc:
+        raise HTTPException(status_code=404, detail={"error": exc.code, "message": exc.message}) from exc
+    ds_id, _, number = design.ref.partition("@")
+    meta = repo.get(ds_id) or {}
+    return {
+        "ref": design.ref,
+        "name": design.name,
+        "version": int(number),
+        "head_version": meta.get("head_version"),
+        "page_fonts": design.fonts,
     }
 
 

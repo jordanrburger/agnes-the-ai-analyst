@@ -45,7 +45,8 @@ from mdit_py_plugins.anchors import anchors_plugin
 from mdit_py_plugins.front_matter import front_matter_plugin
 from mdit_py_plugins.tasklists import tasklists_plugin
 
-from src.artifacts.page_settings import PageSettings, from_agnes, page_css
+from src.artifacts.errors import DesignSystemInvalid
+from src.artifacts.page_settings import DESIGN_REF_RE, DesignHeader, PageSettings, from_agnes, page_css
 
 logger = logging.getLogger(__name__)
 
@@ -56,6 +57,7 @@ __all__ = [
     "BuiltDocument",
     "build_from_html",
     "build_from_markdown",
+    "design_header_of",
     "page_settings_of",
     "render_markdown",
     "slides_mode",
@@ -427,6 +429,46 @@ def _agnes_header(md_text: str) -> dict[str, Any] | None:
     return agnes if isinstance(agnes, dict) else None
 
 
+_DESIGN_KEY_RE = re.compile(r"design_system[\"']?\s*:", re.IGNORECASE)
+
+
+def design_header_of(md_text: str) -> DesignHeader:
+    block = _front_matter_block(md_text)
+    if block is None or _DESIGN_KEY_RE.search(block) is None:
+        return DesignHeader()
+    agnes = _agnes_header(md_text)
+    if agnes is None:
+        if _agnes_header_readable(block):
+            return DesignHeader()
+        raise DesignSystemInvalid(
+            "the document header names a design system but cannot be read",
+            hint="keep the header short, without anchors or aliases, and write agnes.design_system as ds_<id>@<n> or null",
+        )
+    if "design_system" not in agnes:
+        return DesignHeader()
+    value = agnes["design_system"]
+    if value is None:
+        return DesignHeader("clear")
+    if isinstance(value, str) and DESIGN_REF_RE.fullmatch(value.strip()):
+        return DesignHeader("replace", value.strip())
+    raise DesignSystemInvalid(
+        "agnes.design_system in the document header must be ds_<id>@<version> or null",
+        hint="pick a design system in Page settings, or use its immutable id, not its slug",
+    )
+
+
+def _agnes_header_readable(block: str) -> bool:
+    if len(block) > _SLIDES_FRONT_MATTER_MAX_CHARS:
+        return False
+    try:
+        if _has_anchor_or_alias(block):
+            return False
+        data = yaml.load(block, Loader=_YAML_LOADER)
+    except (yaml.YAMLError, RecursionError):
+        return False
+    return isinstance(data, dict) and not isinstance(data.get("agnes"), dict)
+
+
 def slides_mode(md_text: str) -> bool:
     agnes = _agnes_header(md_text)
     return agnes is not None and agnes.get("mode") == "slides"
@@ -685,6 +727,7 @@ def build_from_markdown(
     slides: bool = False,
     sized_images: bool = False,
     page_settings: bool = False,
+    design: Any = None,
 ) -> BuiltDocument:
     """Render Markdown into a full standalone HTML page.
 
@@ -700,7 +743,11 @@ def build_from_markdown(
         if slides and slides_mode(md)
         else _render_markdown_body(md, sized_images=sized_images)
     )
-    page_style = page_css(page_settings_of(md)) if page_settings else ""
+    page_style = ""
+    if page_settings:
+        page_style = page_css(page_settings_of(md), getattr(design, "fonts", None)) + (
+            "\n" + design.style if design is not None and design.style else ""
+        )
     page = _render_page(body, resolved, static_base=static_base, page_style=page_style)
     logger.debug("Built markdown artifact (title=%r, %d bytes)", resolved, len(page))
     return BuiltDocument(html=page, title=resolved, source_type="markdown")
@@ -712,6 +759,7 @@ def render_markdown(
     *,
     web_editor: bool,
     static_base: str = DEFAULT_STATIC_BASE,
+    design: Any = None,
 ) -> BuiltDocument:
     """The one Markdown renderer for a published version and a working-copy preview."""
     return build_from_markdown(
@@ -721,4 +769,5 @@ def render_markdown(
         slides=web_editor,
         sized_images=web_editor,
         page_settings=web_editor,
+        design=design,
     )
