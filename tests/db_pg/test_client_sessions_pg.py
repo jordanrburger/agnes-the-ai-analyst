@@ -8,6 +8,7 @@ from datetime import UTC, date, datetime, timedelta, timezone
 import pytest
 import sqlalchemy as sa
 
+from src.repositories.usage_turns_pg import refresh_turn_days_in
 from src.session_telemetry.events import make_event
 from tests._wait import wait_until
 
@@ -828,6 +829,7 @@ def _projected(engine, key: str) -> None:
             sa.text("insert into usage_turns (id, session_file, turn_uuid) values (:i, :k, 't1')"),
             {"i": f"turn-{key}", "k": key},
         )
+        refresh_turn_days_in(conn, [key])
         conn.execute(
             sa.text(
                 "insert into usage_events (id, session_id, session_file, username, event_type, source, "
@@ -844,6 +846,7 @@ def _projected_count(engine, key: str) -> int:
             for t in (
                 "usage_session_summary",
                 "usage_turns",
+                "usage_turn_days",
                 "usage_events",
                 "session_annotations",
                 "session_processor_state",
@@ -903,8 +906,8 @@ def test_prune_deletes_the_projected_rows_of_the_sessions_it_removes(repo, pg_en
     _projected(pg_engine_with_schema, "u1/upload.jsonl")
     assert repo.prune_sessions(1, now=T0) == 1
     assert _projected_count(pg_engine_with_schema, "telemetry/dead.jsonl") == 0
-    assert _projected_count(pg_engine_with_schema, "telemetry/live.jsonl") == 5
-    assert _projected_count(pg_engine_with_schema, "u1/upload.jsonl") == 5
+    assert _projected_count(pg_engine_with_schema, "telemetry/live.jsonl") == 6
+    assert _projected_count(pg_engine_with_schema, "u1/upload.jsonl") == 6
 
 
 def test_purge_owner_deletes_the_projected_rows_of_the_owners_sessions(repo, pg_engine_with_schema):
@@ -919,7 +922,7 @@ def test_purge_owner_deletes_the_projected_rows_of_the_owners_sessions(repo, pg_
         _projected(pg_engine_with_schema, f"telemetry/{name}.jsonl")
     assert repo.purge_owner("u-gone") == 1
     assert _projected_count(pg_engine_with_schema, "telemetry/p1.jsonl") == 0
-    assert _projected_count(pg_engine_with_schema, "telemetry/p2.jsonl") == 5
+    assert _projected_count(pg_engine_with_schema, "telemetry/p2.jsonl") == 6
 
 
 def test_ingest_status_counts_a_session_that_also_has_an_uploaded_summary(repo, pg_engine_with_schema):
@@ -1083,7 +1086,7 @@ def test_adopting_a_key_clears_the_old_projection_and_moves_its_annotation(repo,
     assert repo.adopt_legacy_key(sid, "u1/a1.jsonl") == "u1/a1.jsonl"
     session = repo.get(sid)
     assert session["legacy_key"] == "u1/a1.jsonl" and session["projected_revision"] is None
-    for table in ("usage_session_summary", "usage_turns", "usage_events"):
+    for table in ("usage_session_summary", "usage_turns", "usage_turn_days", "usage_events"):
         assert _rows(pg_engine_with_schema, table, "telemetry/a1.jsonl") == 0
     assert _rows(pg_engine_with_schema, "session_annotations", "u1/a1.jsonl") == 1
     assert _rows(pg_engine_with_schema, "session_annotations", "telemetry/a1.jsonl") == 0

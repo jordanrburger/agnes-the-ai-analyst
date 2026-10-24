@@ -10,11 +10,13 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
 from collections import Counter
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from app.api.v2_cache import TTLCache
 from app.services.usage_stats import period_start as _period_start
 from src.directory.resolve import NOT_IN_DIRECTORY, directory_enabled, unit_for
 from src.repositories import (
@@ -56,6 +58,10 @@ def resolve_activity_view(raw: str | None) -> str:
 
 
 DEFAULT_PERIOD_DAYS = 30
+
+_LEADERBOARD_ROWS = TTLCache(maxsize=16, ttl_seconds=600)
+_LEADERBOARD_LOCKS_GUARD = threading.Lock()
+_LEADERBOARD_LOCKS: dict[int, threading.Lock] = {}
 
 #: Active-day milestones shown in the "Your activity" strip, ascending.
 MILESTONES = (5, 10, 20)
@@ -377,6 +383,21 @@ def _team_stats(name: str, member_ids: list[str], activity_by_user: dict[str, di
     }
 
 
+def _leaderboard_rows(period_days: int, since: datetime) -> list[dict]:
+    key = f"{period_days}|{since.date().isoformat()}"
+    rows = _LEADERBOARD_ROWS.get(key)
+    if rows is not None:
+        return rows
+    with _LEADERBOARD_LOCKS_GUARD:
+        lock = _LEADERBOARD_LOCKS.setdefault(period_days, threading.Lock())
+    with lock:
+        rows = _LEADERBOARD_ROWS.get(key)
+        if rows is None:
+            rows = usage_repo().summary_active_days_by_user(since)
+            _LEADERBOARD_ROWS.set(key, rows)
+    return rows
+
+
 def _directory_units(all_users: list[dict]) -> dict[str, str] | None:
     from app.switches import switch_value
 
@@ -421,7 +442,7 @@ def build_activity_leaderboard(current_user_id: str, period_days: int) -> dict |
 
     since = period_start(period_days)
     try:
-        rows = usage_repo().summary_active_days_by_user(since)
+        rows = _leaderboard_rows(period_days, since)
         all_users = users_repo().list_all()
         unit_by_user = _directory_units(all_users)
         groups: list[dict] = []

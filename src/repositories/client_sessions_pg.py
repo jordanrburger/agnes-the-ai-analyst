@@ -12,6 +12,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.engine import Connection, Engine
 
+from src.repositories.usage_turns_pg import delete_turns_in
 from src.session_telemetry.events import SessionEvent
 from src.sql_ident import quote_ident
 
@@ -63,11 +64,10 @@ _CONTENT_ATTRS = ("command", "cwd")
 VERIFIED_SOURCES = frozenset({"token", "upload"})
 CLAIMED_SOURCES = frozenset({"management", "client"})
 ASSIGNED_SOURCES = frozenset({"admin"})
-_USAGE_ROW_TABLES = ("usage_turns", "usage_events", "usage_session_summary")
+_USAGE_ROW_TABLES = ("usage_events", "usage_session_summary")
 _ADOPTION_CLEARED_TABLES = (*_USAGE_ROW_TABLES, "session_processor_state")
 _PROJECTION_KEY_PREFIX = "telemetry/"
 _PROJECTED_TABLES = (
-    "usage_turns",
     "usage_events",
     "usage_session_summary",
     "session_annotations",
@@ -168,6 +168,7 @@ def _delete_projection(
     if not keys:
         return
     kept = set(keep_annotations_of)
+    delete_turns_in(conn, keys)
     for table in _PROJECTED_TABLES:
         if table == "session_annotations":
             annotated = [key for key in keys if key not in kept]
@@ -786,6 +787,7 @@ class ClientSessionsPgRepository:
         if held is not None:
             for table in _ADOPTION_CLEARED_TABLES:
                 conn.execute(sa.text(f"delete from {quote_ident(table)} where session_file = :old"), {"old": held})
+            delete_turns_in(conn, [held])
             conn.execute(
                 sa.text(
                     "update session_annotations set session_file = :new where session_file = :old "
@@ -877,7 +879,6 @@ class ClientSessionsPgRepository:
                     sa.text("select count(*) from client_session_events where part = :p and session_id = :sid"),
                     {"p": row.part, "sid": row.id},
                 ).scalar_one()
-                _delete_projection(conn, [row.legacy_key])
                 if not remaining:
                     conn.execute(sa.text("delete from client_sessions where id = :id"), {"id": row.id})
                     continue
@@ -893,6 +894,7 @@ class ClientSessionsPgRepository:
                     {"n": remaining, "p": row.part, "sid": row.id},
                 )
                 survivors.append(row.id)
+            _delete_projection(conn, [row.legacy_key for row in sessions])
         return len(sessions), survivors
 
     def mark_private(self, client_session_id: str, user_id: str, *, at: datetime | None = None) -> PrivateMark | None:

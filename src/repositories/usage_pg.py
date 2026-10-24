@@ -40,6 +40,7 @@ from src.repositories.usage import (
     _slow_actions_from_raw,
     _top_skill_row,
 )
+from src.repositories.usage_turns_pg import TURN_DAY_AGGREGATES
 
 logger = logging.getLogger(__name__)
 
@@ -359,12 +360,18 @@ class UsagePgRepository:
         return {r[0]: int(r[1]) for r in rows}
 
     _ACTIVE_SESSION_DAYS = f"""
+        shared_keys AS (
+            SELECT {_TURN_KEY} AS turn_key
+            FROM usage_session_summary
+            WHERE user_id IS NOT NULL AND (session_file NOT LIKE '%/%' OR session_file LIKE '%/chat-%.jsonl')
+            GROUP BY 1
+            HAVING COUNT(*) > 1
+        ),
         owned AS (
             SELECT
                 user_id,
                 session_file AS session,
                 {_TURN_KEY} AS turn_key,
-                COUNT(*) OVER (PARTITION BY {_TURN_KEY}) AS key_owners,
                 started_at,
                 ended_at,
                 user_messages,
@@ -383,16 +390,34 @@ class UsagePgRepository:
         turn_days AS (
             SELECT
                 w.session,
-                CAST((t.occurred_at AT TIME ZONE 'UTC') AS DATE) AS day,
-                COUNT(*) AS turns,
-                COUNT(t.occurred_at) AS placed,
-                SUM(t.input_tokens) AS input_tokens,
-                SUM(t.output_tokens) AS output_tokens,
-                SUM(t.cache_read_tokens) AS cache_read_tokens,
-                SUM(t.cache_creation_tokens) AS cache_creation_tokens
+                r.day,
+                r.turns,
+                r.placed,
+                r.input_tokens,
+                r.output_tokens,
+                r.cache_read_tokens,
+                r.cache_creation_tokens
             FROM windowed w
-            JOIN usage_turns t ON t.session_file = w.turn_key AND (t.user_id IS NULL OR t.user_id = w.user_id)
-            GROUP BY 1, 2
+            JOIN usage_turn_days r ON r.session_file = w.turn_key AND (r.user_id IS NULL OR r.user_id = w.user_id)
+            UNION ALL
+            SELECT
+                w.session,
+                t.day,
+                t.turns,
+                t.placed,
+                t.input_tokens,
+                t.output_tokens,
+                t.cache_read_tokens,
+                t.cache_creation_tokens
+            FROM windowed w
+            CROSS JOIN LATERAL (
+                SELECT {TURN_DAY_AGGREGATES}
+                FROM usage_turns
+                WHERE usage_turns.session_file = w.turn_key
+                    AND (usage_turns.user_id IS NULL OR usage_turns.user_id = w.user_id)
+                GROUP BY 1
+            ) t
+            WHERE NOT EXISTS (SELECT 1 FROM usage_turn_days r WHERE r.session_file = w.turn_key)
         ),
         turn_totals AS (
             SELECT
@@ -419,7 +444,7 @@ class UsagePgRepository:
                 ) AS end_day,
                 w.started_at >= :since AS in_window,
                 COALESCE(
-                    w.key_owners = 1
+                    k.turn_key IS NULL
                     AND tt.placed = tt.turns
                     AND tt.input_tokens = w.input_tokens
                     AND tt.output_tokens = w.output_tokens
@@ -429,6 +454,7 @@ class UsagePgRepository:
                 ) AS has_turns
             FROM windowed w
             LEFT JOIN turn_totals tt ON tt.session = w.session
+            LEFT JOIN shared_keys k ON k.turn_key = w.turn_key
         ),
         active AS (
             SELECT

@@ -209,6 +209,22 @@ version bump reprocesses each session, without an operator step. Rows whose
 session file is no longer on disk are not reprocessed and keep their old
 values.
 
+**Turns per day.** `usage_turn_days` holds one row per `(session_file,
+user_id, UTC day)` with the session's turn count, how many of those turns
+carry a timestamp, and the four token sums. Every write to `usage_turns`
+recomputes the rows of the session files it touched, in the same transaction
+and under a per-file advisory lock: the five `UsageTurnsPgRepository` writers,
+and the client-session prune, owner purge, file retract and key adoption that
+delete projected rows. The Activity center's strip, daily chart and
+leaderboard read their turn days from it. A session file that has turns but
+no rollup rows is read from `usage_turns` directly, with the same result, so
+the numbers never depend on how far the rollup has been filled. Migration
+`0393_usage_turn_days` fills it during the upgrade when `usage_turns` has at
+most 5,000,000 rows; above that it logs a warning, and
+`python scripts/backfill_usage_turn_days.py` fills it in batches (idempotent,
+safe to re-run while sessions are processed). The leaderboard's per-person
+rows are cached for 10 minutes per period and day, in each app process.
+
 **A message copied into a second session file is counted in one of them.**
 Forking a Claude Code session (`--fork-session`, or the desktop app's fork)
 starts the new transcript with a copy of the earlier history. The copied

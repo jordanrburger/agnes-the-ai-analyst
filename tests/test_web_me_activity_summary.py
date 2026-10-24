@@ -337,6 +337,27 @@ class TestBuildActivityLeaderboard:
         mine = next(r for r in result["rows"] if r["user_id"] == "u3")
         assert (mine["tokens"], mine["prompts"], mine["active_days"]) == (100, 0, 1)
 
+    def test_the_rows_are_shared_until_the_period_moves_to_the_next_day(self, conn, monkeypatch):
+        from app.services import usage_stats
+
+        monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
+        now = datetime.now(UTC)
+        for uid in ("u1", "u2"):
+            _seed_user(conn, uid, f"{uid}@example.com", uid.upper())
+        _seed_session(conn, session_file="u1.jsonl", username="u1@example.com", user_id="u1", started_at=now)
+        assert [r["user_id"] for r in act.build_activity_leaderboard("u1", 30)["rows"]] == ["u1"]
+
+        _seed_session(conn, session_file="u2.jsonl", username="u2@example.com", user_id="u2", started_at=now)
+        assert [r["user_id"] for r in act.build_activity_leaderboard("u2", 30)["rows"]] == ["u1"]
+
+        class _Tomorrow(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return now + timedelta(days=1)
+
+        monkeypatch.setattr(usage_stats, "datetime", _Tomorrow)
+        assert {r["user_id"] for r in act.build_activity_leaderboard("u2", 30)["rows"]} == {"u1", "u2"}
+
     def test_top_count_reports_tied_places_past_ten(self, conn, monkeypatch):
         monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
         day = datetime.now(UTC)

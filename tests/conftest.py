@@ -765,6 +765,12 @@ def _reset_module_caches():
         _reset_audit_context()
     except ImportError:
         pass
+    try:
+        from app.services import activity_summary as _act
+
+        _act._LEADERBOARD_ROWS.clear()
+    except (ImportError, AttributeError):
+        pass
     yield
     try:
         from app.api import v2_catalog as _vc
