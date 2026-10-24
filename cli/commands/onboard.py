@@ -46,7 +46,6 @@ import io
 import json
 import os
 import platform
-import shutil
 import socket
 import subprocess
 import sys
@@ -56,6 +55,7 @@ from pathlib import Path
 import typer
 
 from cli.config import get_token, resolve_server_url
+from cli.lib.client_launch import resolve_client
 from cli.lib.loopback import DEFAULT_LOGIN_TIMEOUT, MAX_LOGIN_TIMEOUT, MIN_LOGIN_TIMEOUT
 from cli.lib.windows_install import install_problem
 from cli.v2_client import V2ClientError, api_get_json
@@ -471,7 +471,7 @@ _CLIENT_BINARY = {"claude-code": "claude", "codex": "codex"}
 
 
 def _client_command(name: str) -> str | None:
-    if shutil.which(name):
+    if resolve_client(name):
         return name
     if name == "codex":
         import shlex
