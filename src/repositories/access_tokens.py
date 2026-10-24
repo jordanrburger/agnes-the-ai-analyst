@@ -109,14 +109,20 @@ class AccessTokenRepository:
     def delete(self, token_id: str) -> None:
         self.conn.execute("DELETE FROM personal_access_tokens WHERE id = ?", [token_id])
 
-    def settle_device_token(
+    def create_replacing_device_token(
         self,
-        token_id: str,
+        id: str,
         user_id: str,
         name: str,
-        scopes: str,
+        token_hash: str,
+        prefix: str,
+        expires_at: datetime | None = None,
+        scopes: str | None = None,
+        *,
         cap: int,
-    ) -> tuple[bool, int]:
+        agent_id: str | None = None,
+        surface: str = "all",
+    ) -> int | None:
         with _DEVICE_CAP_LOCK:
             others = self.conn.execute(
                 """SELECT COUNT(*) FROM personal_access_tokens
@@ -124,18 +130,25 @@ class AccessTokenRepository:
                 [user_id, scopes, name],
             ).fetchone()
             if others is not None and others[0] >= cap:
-                self.delete(token_id)
-                return False, 0
+                return None
+            self.create(
+                id=id,
+                user_id=user_id,
+                name=name,
+                token_hash=token_hash,
+                prefix=prefix,
+                expires_at=expires_at,
+                scopes=scopes,
+                agent_id=agent_id,
+                surface=surface,
+            )
             replaced = self.conn.execute(
                 """UPDATE personal_access_tokens SET revoked_at = ?
-                   WHERE user_id = ? AND scopes = ? AND name = ?
-                     AND revoked_at IS NULL
-                     AND (created_at < (SELECT created_at FROM personal_access_tokens WHERE id = ?)
-                          OR (created_at = (SELECT created_at FROM personal_access_tokens WHERE id = ?) AND id < ?))
+                   WHERE user_id = ? AND scopes = ? AND name = ? AND revoked_at IS NULL AND id <> ?
                    RETURNING id""",
-                [datetime.now(UTC), user_id, scopes, name, token_id, token_id, token_id],
+                [datetime.now(UTC), user_id, scopes, name, id],
             ).fetchall()
-        return True, len(replaced)
+        return len(replaced)
 
     def mark_used(self, token_id: str, ip: str | None = None) -> None:
         self.conn.execute(

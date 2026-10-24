@@ -4,6 +4,7 @@ import hashlib
 import logging
 import uuid
 from datetime import datetime, timezone, timedelta
+from collections.abc import Callable
 from typing import Optional, List
 
 import duckdb
@@ -128,7 +129,13 @@ def _row_to_admin_item(row: dict) -> AdminTokenItem:
     )
 
 
-def mint_pat(user_id: str, email: str, payload: CreateTokenRequest) -> CreateTokenResponse:
+def mint_pat(
+    user_id: str,
+    email: str,
+    payload: CreateTokenRequest,
+    *,
+    store: Callable[..., None] | None = None,
+) -> CreateTokenResponse:
     """The one PAT-creation pipeline (validation → JWT mint → DB row).
 
     Shared by ``create_token`` (an interactive caller minting their OWN
@@ -196,7 +203,7 @@ def mint_pat(user_id: str, email: str, payload: CreateTokenRequest) -> CreateTok
     prefix = token_id.replace("-", "")[:8]
     # token_hash = sha256(raw JWT). Used in verify_token as defense-in-depth.
     token_hash = hashlib.sha256(jwt_token.encode()).hexdigest()
-    repo.create(
+    (store or repo.create)(
         id=token_id,
         user_id=user_id,
         name=payload.name.strip(),
@@ -248,23 +255,24 @@ async def create_telemetry_token(
     user: dict = Depends(require_person_credential),
 ):
     name = f"{TELEMETRY_NAME_PREFIX}{payload.device}"
+    replaced = 0
+
+    def _store_replacing_device_token(**row) -> None:
+        nonlocal replaced
+        count = access_token_repo().create_replacing_device_token(cap=MAX_ACTIVE_TELEMETRY_TOKENS, **row)
+        if count is None:
+            raise HTTPException(
+                status_code=409,
+                detail="too many active telemetry tokens; revoke unused ones with agnes auth token revoke or the token page",
+            )
+        replaced = count
+
     result = mint_pat(
         user["id"],
         user["email"],
         CreateTokenRequest(name=name, scope=TELEMETRY_SCOPE, expires_in_days=None),
+        store=_store_replacing_device_token,
     )
-    accepted, replaced = access_token_repo().settle_device_token(
-        token_id=result.id,
-        user_id=user["id"],
-        name=name,
-        scopes=TELEMETRY_SCOPE,
-        cap=MAX_ACTIVE_TELEMETRY_TOKENS,
-    )
-    if not accepted:
-        raise HTTPException(
-            status_code=409,
-            detail="too many active telemetry tokens; revoke unused ones with agnes auth token revoke or the token page",
-        )
     log_safe(
         user_id=user["id"],
         action="token.create",

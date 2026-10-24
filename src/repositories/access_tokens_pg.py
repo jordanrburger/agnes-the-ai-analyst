@@ -129,14 +129,21 @@ class AccessTokenPgRepository:
                 {"id": token_id},
             )
 
-    def settle_device_token(
+    def create_replacing_device_token(
         self,
-        token_id: str,
+        id: str,
         user_id: str,
         name: str,
-        scopes: str,
+        token_hash: str,
+        prefix: str,
+        expires_at: datetime | None = None,
+        scopes: str | None = None,
+        *,
         cap: int,
-    ) -> tuple[bool, int]:
+        agent_id: str | None = None,
+        surface: str = "all",
+    ) -> int | None:
+        now = datetime.now(UTC)
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text("SELECT pg_advisory_xact_lock(hashtext('personal_access_tokens:' || CAST(:uid AS TEXT)))"),
@@ -150,21 +157,35 @@ class AccessTokenPgRepository:
                 {"uid": user_id, "scopes": scopes, "name": name},
             ).scalar_one()
             if others >= cap:
-                conn.execute(sa.text("DELETE FROM personal_access_tokens WHERE id = :id"), {"id": token_id})
-                return False, 0
+                return None
             replaced = conn.execute(
                 sa.text(
                     """UPDATE personal_access_tokens SET revoked_at = :now
-                       WHERE user_id = :uid AND scopes = :scopes AND name = :name
-                         AND revoked_at IS NULL
-                         AND (created_at < (SELECT created_at FROM personal_access_tokens WHERE id = :id)
-                              OR (created_at = (SELECT created_at FROM personal_access_tokens WHERE id = :id)
-                                  AND id < :id))
+                       WHERE user_id = :uid AND scopes = :scopes AND name = :name AND revoked_at IS NULL
                        RETURNING id"""
                 ),
-                {"now": datetime.now(UTC), "uid": user_id, "scopes": scopes, "name": name, "id": token_id},
+                {"now": now, "uid": user_id, "scopes": scopes, "name": name},
             ).fetchall()
-        return True, len(replaced)
+            conn.execute(
+                sa.text(
+                    """INSERT INTO personal_access_tokens
+                       (id, user_id, name, token_hash, prefix, scopes, created_at, expires_at, agent_id, surface)
+                       VALUES (:id, :user_id, :name, :token_hash, :prefix, :scopes, :now, :expires_at, :agent_id, :surface)"""
+                ),
+                {
+                    "id": id,
+                    "user_id": user_id,
+                    "name": name,
+                    "token_hash": token_hash,
+                    "prefix": prefix,
+                    "scopes": scopes,
+                    "now": now,
+                    "expires_at": expires_at,
+                    "agent_id": agent_id,
+                    "surface": surface,
+                },
+            )
+        return len(replaced)
 
     def mark_used(self, token_id: str, ip: str | None = None) -> None:
         with self._engine.begin() as conn:
