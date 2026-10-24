@@ -35,7 +35,7 @@ def conn(tmp_path, monkeypatch):
     db_path = tmp_path / "system.duckdb"
     c = duckdb.connect(str(db_path))
     c.execute(_SYSTEM_SCHEMA)
-    monkeypatch.setattr("src.repositories.get_system_db", lambda: c)
+    monkeypatch.setattr("src.repositories.get_system_db", lambda: c.cursor())
     yield c
     c.close()
 
@@ -295,6 +295,14 @@ class TestBuildActivityStrip:
         assert strip["distinct_resources"] == 2
 
 
+def _join_leaderboard_refresh() -> None:
+    import threading
+
+    for thread in threading.enumerate():
+        if thread.name == "leaderboard-refresh":
+            thread.join(timeout=30)
+
+
 class TestBuildActivityLeaderboard:
     def test_empty_state_when_no_one_has_a_session_in_the_window(self, conn, monkeypatch):
         monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
@@ -337,7 +345,7 @@ class TestBuildActivityLeaderboard:
         mine = next(r for r in result["rows"] if r["user_id"] == "u3")
         assert (mine["tokens"], mine["prompts"], mine["active_days"]) == (100, 0, 1)
 
-    def test_the_rows_are_shared_until_the_period_moves_to_the_next_day(self, conn, monkeypatch):
+    def test_the_rows_are_shared_until_a_refresh_for_the_next_day_replaces_them(self, conn, monkeypatch):
         from app.services import usage_stats
 
         monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
@@ -356,6 +364,29 @@ class TestBuildActivityLeaderboard:
                 return now + timedelta(days=1)
 
         monkeypatch.setattr(usage_stats, "datetime", _Tomorrow)
+        assert [r["user_id"] for r in act.build_activity_leaderboard("u2", 30)["rows"]] == ["u1"]
+        _join_leaderboard_refresh()
+        assert {r["user_id"] for r in act.build_activity_leaderboard("u2", 30)["rows"]} == {"u1", "u2"}
+
+    def test_stale_rows_are_served_while_one_refresh_recomputes_them(self, conn, monkeypatch):
+        import json
+
+        from app.coordination import coordination
+
+        monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
+        now = datetime.now(UTC)
+        for uid in ("u1", "u2"):
+            _seed_user(conn, uid, f"{uid}@example.com", uid.upper())
+        _seed_session(conn, session_file="u1.jsonl", username="u1@example.com", user_id="u1", started_at=now)
+        assert [r["user_id"] for r in act.build_activity_leaderboard("u1", 30)["rows"]] == ["u1"]
+
+        _seed_session(conn, session_file="u2.jsonl", username="u2@example.com", user_id="u2", started_at=now)
+        key = act._leaderboard_rows_key(30)
+        entry = json.loads(coordination().kv_get(key))
+        coordination().kv_set(key, json.dumps({**entry, "computed_at": 0}), ttl_s=60)
+
+        assert [r["user_id"] for r in act.build_activity_leaderboard("u2", 30)["rows"]] == ["u1"]
+        _join_leaderboard_refresh()
         assert {r["user_id"] for r in act.build_activity_leaderboard("u2", 30)["rows"]} == {"u1", "u2"}
 
     def test_top_count_reports_tied_places_past_ten(self, conn, monkeypatch):

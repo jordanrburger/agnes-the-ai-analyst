@@ -8,15 +8,18 @@ competition" community section.
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 import threading
+import time
+import uuid
 from collections import Counter
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from app.api.v2_cache import TTLCache
+from app.coordination import CoordinationUnavailable, coordination
 from app.services.usage_stats import period_start as _period_start
 from src.directory.resolve import NOT_IN_DIRECTORY, directory_enabled, unit_for
 from src.repositories import (
@@ -59,7 +62,9 @@ def resolve_activity_view(raw: str | None) -> str:
 
 DEFAULT_PERIOD_DAYS = 30
 
-_LEADERBOARD_ROWS = TTLCache(maxsize=16, ttl_seconds=600)
+_LEADERBOARD_FRESH_SECONDS = 600
+_LEADERBOARD_KEEP_SECONDS = 26 * 3600
+_LEADERBOARD_REFRESH_LEASE_SECONDS = 300
 _LEADERBOARD_LOCKS_GUARD = threading.Lock()
 _LEADERBOARD_LOCKS: dict[int, threading.Lock] = {}
 
@@ -383,18 +388,74 @@ def _team_stats(name: str, member_ids: list[str], activity_by_user: dict[str, di
     }
 
 
+def _leaderboard_rows_key(period_days: int) -> str:
+    return f"activity:leaderboard_rows:{period_days}"
+
+
+def _cached_leaderboard_rows(key: str, since: datetime) -> tuple[list[dict], bool] | None:
+    try:
+        raw = coordination().kv_get(key)
+    except CoordinationUnavailable:
+        logger.warning("could not read the cached leaderboard rows", exc_info=True)
+        return None
+    if raw is None:
+        return None
+    entry = json.loads(raw)
+    fresh = (
+        entry.get("since") == since.date().isoformat()
+        and time.time() - float(entry["computed_at"]) < _LEADERBOARD_FRESH_SECONDS
+    )
+    return entry["rows"], fresh
+
+
+def _store_leaderboard_rows(key: str, since: datetime) -> list[dict]:
+    rows = usage_repo().summary_active_days_by_user(since)
+    entry = json.dumps({"since": since.date().isoformat(), "computed_at": time.time(), "rows": rows})
+    try:
+        coordination().kv_set(key, entry, ttl_s=_LEADERBOARD_KEEP_SECONDS)
+    except CoordinationUnavailable:
+        logger.warning("could not cache the leaderboard rows", exc_info=True)
+    return rows
+
+
+def _refresh_leaderboard_rows(key: str, since: datetime, holder: str) -> None:
+    try:
+        _store_leaderboard_rows(key, since)
+    except Exception:
+        logger.warning("could not refresh the leaderboard rows", exc_info=True)
+    finally:
+        try:
+            coordination().lease_release(f"{key}:refresh", holder)
+        except CoordinationUnavailable:
+            logger.warning("could not release the leaderboard refresh lease", exc_info=True)
+
+
+def _refresh_leaderboard_rows_in_background(key: str, since: datetime) -> None:
+    holder = uuid.uuid4().hex
+    try:
+        acquired = coordination().lease_acquire(f"{key}:refresh", holder, ttl_s=_LEADERBOARD_REFRESH_LEASE_SECONDS)
+    except CoordinationUnavailable:
+        logger.warning("could not take the leaderboard refresh lease", exc_info=True)
+        return
+    if acquired:
+        threading.Thread(
+            target=_refresh_leaderboard_rows, args=(key, since, holder), name="leaderboard-refresh", daemon=True
+        ).start()
+
+
 def _leaderboard_rows(period_days: int, since: datetime) -> list[dict]:
-    key = f"{period_days}|{since.date().isoformat()}"
-    rows = _LEADERBOARD_ROWS.get(key)
-    if rows is not None:
-        return rows
-    with _LEADERBOARD_LOCKS_GUARD:
-        lock = _LEADERBOARD_LOCKS.setdefault(period_days, threading.Lock())
-    with lock:
-        rows = _LEADERBOARD_ROWS.get(key)
-        if rows is None:
-            rows = usage_repo().summary_active_days_by_user(since)
-            _LEADERBOARD_ROWS.set(key, rows)
+    key = _leaderboard_rows_key(period_days)
+    cached = _cached_leaderboard_rows(key, since)
+    if cached is None:
+        with _LEADERBOARD_LOCKS_GUARD:
+            lock = _LEADERBOARD_LOCKS.setdefault(period_days, threading.Lock())
+        with lock:
+            cached = _cached_leaderboard_rows(key, since)
+            if cached is None:
+                return _store_leaderboard_rows(key, since)
+    rows, fresh = cached
+    if not fresh:
+        _refresh_leaderboard_rows_in_background(key, since)
     return rows
 
 
