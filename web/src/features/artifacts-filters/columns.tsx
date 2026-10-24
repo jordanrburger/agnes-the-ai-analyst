@@ -11,8 +11,15 @@ import {
   Shield,
   Users,
 } from '@keboola/design/icons'
-import { useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
-import { formatExact, formatTimestamp, KindTile, StatusMark, type Column } from '../../patterns'
+import { useState, type MouseEvent, type ReactNode } from 'react'
+import {
+  formatExact,
+  formatTimestamp,
+  KindTile,
+  StatusMark,
+  TagChip,
+  type Column,
+} from '../../patterns'
 import { readableName } from '../library/ask'
 import { useLookNext } from '../../patterns/look'
 import { STATUS_WORDS } from '../../patterns/statusWords'
@@ -180,33 +187,26 @@ export function rowTags(
   const all = (source === 'public' ? row.all_topics : row.my_tags) ?? []
   const tags = [...all.filter((t) => active.includes(t)), ...all.filter((t) => !active.includes(t))]
   const out: ReactNode[] = tags.slice(0, 2).map((tag) => {
-    const pick = onPick
-      ? {
-          role: 'button',
-          tabIndex: 0,
-          'aria-label': `Show artifacts tagged ${tag}`,
-          style: { cursor: 'pointer' },
-          onClick: (event: MouseEvent) => {
-            event.stopPropagation()
-            onPick(tag)
-          },
-          onKeyDown: (event: KeyboardEvent) => {
-            if (event.key !== 'Enter' && event.key !== ' ') return
-            event.preventDefault()
-            event.stopPropagation()
-            onPick(tag)
-          },
-        }
-      : {}
+    const isActive = active.includes(tag)
+    if (source === 'public')
+      return (
+        <TagChip
+          key={`${source}:${tag}`}
+          active={isActive}
+          onSelect={onPick ? () => onPick(tag) : undefined}
+          selectLabel={isActive ? `Remove tag filter ${tag}` : `Filter by tag ${tag}`}
+        >
+          {tag}
+        </TagChip>
+      )
     return (
       <Badge
         key={`${source}:${tag}`}
         variant="tag"
-        color={active.includes(tag) ? 'blue-inverse' : 'gray-inverse'}
-        title={source === 'mine' ? 'My label: only you see it' : undefined}
-        {...pick}
+        color={isActive ? 'blue-inverse' : 'gray-inverse'}
+        title="My label: only you see it"
       >
-        {source === 'mine' && <Lock aria-hidden size={10} style={{ marginRight: 3 }} />}
+        <Lock aria-hidden size={10} style={{ marginRight: 3 }} />
         {tag}
       </Badge>
     )
