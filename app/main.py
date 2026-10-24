@@ -686,6 +686,7 @@ from app.api.agent_panel import router as agent_panel_router
 from app.api.agent_pause import router as agent_pause_router
 from app.api.agent_questions import router as agent_questions_router
 from app.api.agent_runtime import router as agent_runtime_router
+from app.api.agent_runtime import shared_files_router as agent_runtime_shared_files_router
 from app.api.agent_schedule_proposals import router as agent_schedule_proposals_router
 from app.api.agent_schedules import router as agent_schedules_router
 from app.api.agent_sessions import router as agent_sessions_router
@@ -3789,6 +3790,7 @@ def create_app() -> FastAPI:
     app.include_router(voice_twilio_ws_router)
     app.include_router(admin_agents_router)
     app.include_router(agent_runtime_router)
+    app.include_router(agent_runtime_shared_files_router)
     app.include_router(agent_sessions_router)
     app.include_router(agent_conversations_router)
     app.include_router(agent_panel_router)

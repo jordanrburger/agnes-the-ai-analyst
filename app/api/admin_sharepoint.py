@@ -236,7 +236,7 @@ GRANT_SOURCE = "sharepoint_wizard"
 logger = logging.getLogger(__name__)
 
 
-def _require_sharepoint_enabled() -> None:
+def _require_sharepoint_enabled(admin: dict = Depends(require_admin)) -> None:
     """Router-level dependency: refuse the whole SharePoint admin surface
     with a typed ``409 feature_disabled`` when the ``sharepoint`` switch
     (``app/switches.py``) is off.

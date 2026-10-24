@@ -14,7 +14,7 @@ from app.instance_config import get_agnes_features_enabled
 HIGHLIGHT_LIMIT = 5
 
 
-def require_agnes_features() -> None:
+def require_agnes_features(user: dict = Depends(get_current_user)) -> None:
     if not get_agnes_features_enabled():
         raise HTTPException(status_code=404, detail="feature_disabled")
 

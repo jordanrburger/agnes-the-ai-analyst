@@ -45,7 +45,7 @@ _SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 SERVICE_ACCOUNT_EMAIL_DOMAIN = "service.local"
 
 
-def _require_pg_backend() -> None:
+def _require_pg_backend(admin: dict = Depends(require_admin)) -> None:
     if not use_pg():
         raise RequiresPostgresBackend("service_accounts")
 
