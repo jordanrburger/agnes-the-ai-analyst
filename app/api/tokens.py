@@ -250,7 +250,7 @@ def _require_session_store() -> None:
     status_code=201,
     dependencies=[Depends(_require_session_store)],
 )
-async def create_telemetry_token(
+def create_telemetry_token(
     payload: CreateTelemetryTokenRequest,
     user: dict = Depends(require_person_credential),
 ):

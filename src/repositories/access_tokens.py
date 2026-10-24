@@ -124,30 +124,37 @@ class AccessTokenRepository:
         surface: str = "all",
     ) -> int | None:
         with _DEVICE_CAP_LOCK:
-            others = self.conn.execute(
-                """SELECT COUNT(*) FROM personal_access_tokens
-                   WHERE user_id = ? AND scopes = ? AND revoked_at IS NULL AND name <> ?""",
-                [user_id, scopes, name],
-            ).fetchone()
-            if others is not None and others[0] >= cap:
-                return None
-            self.create(
-                id=id,
-                user_id=user_id,
-                name=name,
-                token_hash=token_hash,
-                prefix=prefix,
-                expires_at=expires_at,
-                scopes=scopes,
-                agent_id=agent_id,
-                surface=surface,
-            )
-            replaced = self.conn.execute(
-                """UPDATE personal_access_tokens SET revoked_at = ?
-                   WHERE user_id = ? AND scopes = ? AND name = ? AND revoked_at IS NULL AND id <> ?
-                   RETURNING id""",
-                [datetime.now(UTC), user_id, scopes, name, id],
-            ).fetchall()
+            self.conn.execute("BEGIN TRANSACTION")
+            try:
+                others = self.conn.execute(
+                    """SELECT COUNT(*) FROM personal_access_tokens
+                       WHERE user_id = ? AND scopes = ? AND revoked_at IS NULL AND name <> ?""",
+                    [user_id, scopes, name],
+                ).fetchone()
+                if others is not None and others[0] >= cap:
+                    self.conn.execute("ROLLBACK")
+                    return None
+                replaced = self.conn.execute(
+                    """UPDATE personal_access_tokens SET revoked_at = ?
+                       WHERE user_id = ? AND scopes = ? AND name = ? AND revoked_at IS NULL
+                       RETURNING id""",
+                    [datetime.now(UTC), user_id, scopes, name],
+                ).fetchall()
+                self.create(
+                    id=id,
+                    user_id=user_id,
+                    name=name,
+                    token_hash=token_hash,
+                    prefix=prefix,
+                    expires_at=expires_at,
+                    scopes=scopes,
+                    agent_id=agent_id,
+                    surface=surface,
+                )
+                self.conn.execute("COMMIT")
+            except Exception:
+                self.conn.execute("ROLLBACK")
+                raise
         return len(replaced)
 
     def mark_used(self, token_id: str, ip: str | None = None) -> None:
