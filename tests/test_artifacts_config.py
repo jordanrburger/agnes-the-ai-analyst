@@ -41,6 +41,8 @@ def test_artifacts_config_defaults(monkeypatch):
         "summaries_llm_enabled": False,
         "summaries_suggest_per_minute": 10,
         "summaries_suggest_timeout_seconds": 60,
+        "editor_assistant_model": None,
+        "editor_assistant_daily_limit_usd": 2.0,
         "code_review_enabled": True,
         "code_review_model": None,
         "code_review_timeout_seconds": 120,

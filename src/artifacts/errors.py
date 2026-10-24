@@ -283,6 +283,45 @@ class EditorDisabled(_Coded):
     STATUS = 404
 
 
+class AssistantDisabled(_Coded):
+    CODE = "artifact_editor_assistant_disabled"
+    STATUS = 404
+
+
+class AssistantNotConfigured(_Coded):
+    CODE = "llm_not_configured"
+    STATUS = 409
+
+
+class AssistInProgress(_Coded):
+    CODE = "assist_in_progress"
+    STATUS = 409
+
+
+class AssistDailyLimit(_Coded):
+    CODE = "daily_limit"
+    STATUS = 429
+
+    def __init__(self, message: str, hint: str | None = None, extra: dict[str, Any] | None = None) -> None:
+        ArtifactError.__init__(self, self.CODE, self.STATUS, message, hint, extra)
+
+
+class ProposalRejected(_Coded):
+    CODE = "proposal_rejected"
+    STATUS = 422
+
+    def __init__(self, message: str, hint: str | None = None, extra: dict[str, Any] | None = None) -> None:
+        ArtifactError.__init__(self, self.CODE, self.STATUS, message, hint, extra)
+
+
+class AssistFailed(_Coded):
+    CODE = "llm_failed"
+    STATUS = 502
+
+    def __init__(self, message: str, hint: str | None = None, extra: dict[str, Any] | None = None) -> None:
+        ArtifactError.__init__(self, self.CODE, self.STATUS, message, hint, extra)
+
+
 class NotMarkdownSource(_Coded):
     CODE = "source_not_markdown"
     STATUS = 409
@@ -373,5 +412,11 @@ CODE_STATUS: dict[str, int] = {
         NotMarkdownSource,
         ModeMismatch,
         WorkingCopyLimit,
+        AssistantDisabled,
+        AssistantNotConfigured,
+        AssistInProgress,
+        AssistDailyLimit,
+        ProposalRejected,
+        AssistFailed,
     )
 }

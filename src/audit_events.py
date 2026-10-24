@@ -3378,6 +3378,12 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A working copy was moved onto the artifact's newest version, optionally with its text replaced, so it can be published on top.",
     ),
+    "artifact.working_copy.assist": AuditEvent(
+        "artifact.working_copy.assist",
+        "mutation",
+        "A person asked the editor assistant for a proposal for selected text (returned, not saved; the model "
+        "call itself is in the llm_calls ledger and the daily spend reservation in the assistant's own table).",
+    ),
     "artifact.working_copy.preview_code": AuditEvent(
         "artifact.working_copy.preview_code",
         "auth",

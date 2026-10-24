@@ -280,10 +280,11 @@ apiMcpConnector -> appState "mcp_sources, tool_registry and per-user OAuth token
 apiMcpConnector -> keboola "Runs keboola-mcp-server with the connection's token in its environment" "MCP stdio"
 apiMcpConnector -> packageIndex "uv fetches the pinned keboola-mcp-server on first use" "HTTPS"
 
+apiArtifacts -> wkLlmClient "Editor assistant turn on the configured provider" "in-process"
 apiArtifacts -> apiArtifactsService "Publishes, versions, comments, decisions, watches and settings" "in-process"
 apiArtifacts -> wkArtifactsJobs "Queues an admin-triggered GC" "job queue"
 apiArtifacts -> otlpCollector "Usage telemetry test send" "HTTPS"
-apiArtifacts -> appState "Artifacts tables" "SQL"
+apiArtifacts -> appState "Artifacts tables, and the editor assistant's per-day spend reservations" "SQL"
 apiArtifacts -> apiArtifactsBlobStore "Uploads design-system bundle versions; probes the store" "in-process"
 apiArtifacts -> apiArtifactsLiveData "Reads data manifests and snapshots; queues a shared refresh" "in-process"
 apiArtifacts -> wkArtifactsJobs "Suggests a summary on request, sends the telemetry test batch, reads and resets review state" "in-process"
