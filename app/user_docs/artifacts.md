@@ -275,8 +275,10 @@ Facebook, LinkedIn, Slack or Teams, that image, the title and the summary are
 what the link shows. The cover comes from one of three places, in this order:
 
 1. **author** — an image an Editor uploaded.
-2. **extracted** — an image found inside the document itself: the one it
-   names for link previews, or else its first large embedded picture.
+2. **extracted** — the image the document itself names for link previews
+   (an embedded `og:image`). Other pictures in the document are never used.
+   A version published before {{ brand }} stopped using other pictures keeps
+   the cover it had until you publish a new version or upload a cover.
 3. **generated** — a card {{ brand }} draws from the title, summary, owner and
    instance name, so a link never shows a blank box.
 

@@ -104,25 +104,16 @@ class TestExtract:
     def _big(self, color=(10, 120, 200)) -> str:
         return _data_url(_solid((800, 400), color))
 
-    def test_og_image_data_uri_wins_over_img(self):
+    def test_og_image_data_uri_is_the_cover(self):
         og = self._big((255, 0, 0))
-        img = self._big((0, 0, 255))
-        html = f'<html><head><meta property="og:image" content="{og}"></head><body><img src="{img}"></body></html>'
+        html = f'<html><head><meta property="og:image" content="{og}"></head><body><h1>Deck</h1></body></html>'
         found = covers.extract_cover(html)
         assert found is not None
         assert found.sha256 == covers.normalize_image(og).sha256
 
-    def test_first_large_img_is_used(self):
-        small = _data_url(_solid((100, 50)))
-        big = self._big()
-        html = f'<body><img src="{small}"><img alt="x" src=\'{big}\'></body>'
-        found = covers.extract_cover(html)
-        assert found is not None
-        assert found.sha256 == covers.normalize_image(big).sha256
-
-    def test_small_images_are_ignored(self):
-        assert covers.extract_cover(f'<img src="{_data_url(_solid((399, 300)))}">') is None
-        assert covers.extract_cover(f'<img src="{_data_url(_solid((500, 199)))}">') is None
+    def test_inline_images_never_become_the_cover(self):
+        html = f'<body><section><img src="{self._big()}"></section><section><img src="{self._big((0, 0, 255))}"></section></body>'
+        assert covers.extract_cover(html) is None
 
     def test_http_images_are_never_fetched(self):
         html = '<meta property="og:image" content="https://example.com/a.png"><img src="https://example.com/b.png">'
@@ -130,23 +121,20 @@ class TestExtract:
 
     def test_case_insensitive_tags_and_attributes(self):
         url = self._big()
-        assert covers.extract_cover(f'<IMG SRC="{url}">') is not None
         assert covers.extract_cover(f'<META PROPERTY="OG:IMAGE" CONTENT="{url}">') is not None
 
     def test_stops_after_eight_candidates(self):
-        bad = "data:image/png;base64,AAAA"
-        good = self._big()
-        html = "".join(f'<img src="{bad}">' for _ in range(covers.MAX_EXTRACT_CANDIDATES)) + f'<img src="{good}">'
-        assert covers.extract_cover(html) is None
-        within = "".join(f'<img src="{bad}">' for _ in range(covers.MAX_EXTRACT_CANDIDATES - 1)) + f'<img src="{good}">'
-        assert covers.extract_cover(within) is not None
+        bad = '<meta property="og:image" content="data:image/png;base64,AAAA">'
+        good = f'<meta property="og:image" content="{self._big()}">'
+        assert covers.extract_cover(bad * covers.MAX_EXTRACT_CANDIDATES + good) is None
+        assert covers.extract_cover(bad * (covers.MAX_EXTRACT_CANDIDATES - 1) + good) is not None
 
     def test_unclosed_tags_do_not_hang(self):
         assert covers.extract_cover("<img " * 50_000) is None
         assert covers.extract_cover("<meta " + "a" * 200_000) is None
 
     def test_extraction_never_raises_on_garbage(self):
-        assert covers.extract_cover("\x00<img src='data:image/png;base64,!!!'>") is None
+        assert covers.extract_cover("\x00<meta property='og:image' content='data:image/png;base64,!!!'>") is None
 
 
 class TestCard:
