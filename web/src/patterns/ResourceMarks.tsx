@@ -1,36 +1,16 @@
-import { Badge, Button, Tooltip } from '@keboola/design'
+import { Badge, Tooltip } from '@keboola/design'
 import { BadgeCheck } from '@keboola/design/icons'
 import type { ReactNode } from 'react'
 export interface TagChipProps {
   children: ReactNode
   active?: boolean
-  onSelect?: () => void
-  selectLabel?: string
 }
 
-export function TagChip({ children, active = false, onSelect, selectLabel }: TagChipProps) {
-  const badge = (
+export function TagChip({ children, active = false }: TagChipProps) {
+  return (
     <Badge variant="tag" color={active ? 'blue-inverse' : 'gray-inverse'}>
       {children}
     </Badge>
-  )
-  if (!onSelect) return badge
-  return (
-    <Button
-      type="button"
-      variant="invisible"
-      size="small"
-      aria-pressed={active}
-      aria-label={selectLabel}
-      title={selectLabel}
-      onClick={(event) => {
-        event.stopPropagation()
-        onSelect()
-      }}
-      style={{ height: 'auto', padding: 0, minWidth: 0 }}
-    >
-      {badge}
-    </Button>
   )
 }
 

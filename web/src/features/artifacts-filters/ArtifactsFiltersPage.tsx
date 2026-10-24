@@ -1016,13 +1016,6 @@ export function ArtifactsFiltersPage({
     me,
     activeTags: selectedTags,
     activeTopics: splitValues(search.topic),
-    onTopic: (topic) => {
-      const current = splitValues(search.topic)
-      const next = current.includes(topic)
-        ? current.filter((t) => t !== topic)
-        : [...current, topic]
-      patch({ topic: joinValues(next) })
-    },
     unpublished,
     show: (property) => shows(display, property, lookNext ? layout : 'list'),
     checked,

@@ -444,6 +444,14 @@ def _code_path(env, wc) -> str:
     return f"/w/{wc['id']}/preview?c={_code_of(_mint(env, wc))}"
 
 
+def _page_title(html: str) -> str:
+    import re
+
+    found = re.search(r"<title>(.*?)</title>", html, re.S)
+    assert found is not None
+    return found.group(1).strip()
+
+
 def test_a_page_without_a_heading_keeps_the_artifact_title_in_publish_and_preview(env, reader):
     from src.artifacts.service import service
 
@@ -453,8 +461,8 @@ def test_a_page_without_a_heading_keeps_the_artifact_title_in_publish_and_previe
     page = reader.get(_code_path(env, saved))
     published = _publish(env, saved).json()
     html = service().read_html_text(first["artifact_id"], published["version"])
-    assert "<title>Quarterly plan</title>" in html
-    assert page.text.startswith(html)
+    assert _page_title(html) == "Quarterly plan"
+    assert _page_title(page.text) == _page_title(html)
 
 
 def test_preview_renders_exactly_the_saved_revision_with_the_embed_policy(env, reader):

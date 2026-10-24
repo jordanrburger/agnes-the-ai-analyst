@@ -18,9 +18,6 @@ export const Vocabulary: Story = {
     <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 16 }}>
       <TagChip>finance</TagChip>
       <TagChip active>q4</TagChip>
-      <TagChip onSelect={() => {}} selectLabel="Filter by tag finance">
-        finance
-      </TagChip>
       <IconFlag tooltip="2 open comments">
         <MessageSquare aria-hidden size={14} />2
       </IconFlag>
