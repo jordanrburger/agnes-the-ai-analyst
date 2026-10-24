@@ -128,10 +128,11 @@ def _login_with_password() -> None:
         detail = resp.json().get("detail", resp.text)
     except Exception:
         detail = resp.text
-    if resp.status_code == 401 and "external authentication" in str(detail).lower():
+    if resp.status_code == 401 and detail == "Invalid email or password":
         typer.echo(
-            "This account has no password — it signs in via Google / magic link. "
-            "Run `agnes auth login` (without --password) to use the browser flow.",
+            "Login failed: invalid email or password. "
+            "If this account signs in via Google, SSO or magic link, it has no password: "
+            "run `agnes auth login` (without --password) to use the browser flow.",
             err=True,
         )
     elif resp.status_code == 403 and detail == "password_change_required":

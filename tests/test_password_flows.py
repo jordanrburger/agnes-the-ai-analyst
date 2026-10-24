@@ -848,14 +848,18 @@ class TestCredentialFollowsTheRowNotTheTieBreak:
         )
         assert r.status_code == 200, r.text
 
-    def test_unknown_address_still_404s_on_setup(self, app_client, fresh_db):
-        """The token scan must not turn "no such account" into "bad token" —
-        the two are reported differently on this endpoint."""
-        r = app_client.post(
+    def test_unknown_address_answers_like_a_bad_token_on_setup(self, app_client, fresh_db):
+        _seed_user("known@example.com")
+        unknown = app_client.post(
             "/auth/password/setup",
             json={"email": "nobody@example.com", "token": "x", "password": "brand-new-password"},
         )
-        assert r.status_code == 404
+        known = app_client.post(
+            "/auth/password/setup",
+            json={"email": "known@example.com", "token": "x", "password": "brand-new-password"},
+        )
+        assert unknown.status_code == known.status_code == 400
+        assert unknown.json() == known.json()
 
 
 class TestADeactivatedIdentityShadowsEveryVariant:
