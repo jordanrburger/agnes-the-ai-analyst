@@ -22,6 +22,7 @@ from __future__ import annotations
 import json
 from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from typing import Any
 
 import sqlalchemy as sa
@@ -162,6 +163,24 @@ class LlmCallsPgRepository:
         return inserted
 
     # ------------------------------------------------------------------- read
+
+    def turn_usage(self, turn_id: str) -> dict[str, Any]:
+        with self._engine.connect() as conn:
+            row = (
+                conn.execute(
+                    sa.text(
+                        "SELECT COUNT(*) AS calls, "
+                        "COALESCE(SUM(cost_usd), 0) AS cost_usd, "
+                        "COALESCE(BOOL_AND("
+                        "(input_tokens + output_tokens + cache_read_tokens + cache_creation_tokens) > 0), FALSE) "
+                        "AS complete FROM llm_calls WHERE turn_id = :turn_id"
+                    ),
+                    {"turn_id": turn_id},
+                )
+                .mappings()
+                .one()
+            )
+        return {"calls": int(row["calls"]), "cost_usd": Decimal(row["cost_usd"]), "complete": bool(row["complete"])}
 
     def list_calls(
         self,

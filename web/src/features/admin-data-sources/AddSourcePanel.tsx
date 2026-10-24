@@ -240,7 +240,7 @@ function GuideCsv({ brand, uploadsShared }: { brand: string; uploadsShared: bool
       <p>
         {uploadsShared
           ? 'This instance shares admin uploads with Everyone as soon as they land. You can also add the table to a data package.'
-          : 'It starts private to you. When the upload finishes you land on its page in the Library: share it there, or add the table to a data package to reach everyone the package is shared with.'}
+          : 'It starts private to you. When the upload finishes, the Library highlights it: open it to share it, or add the table to a data package to reach everyone the package is shared with.'}
       </p>
       <p>
         If the file is an export from a system you can connect, connect that system instead, so the

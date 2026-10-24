@@ -31,7 +31,8 @@ export type ResolvedDetail = {
 }
 
 export type AnswerDetail =
-  { requestId: string; answers: Record<string, string> } | { requestId: string; dismissed: true }
+  | { requestId: string; answers: Record<string, string> }
+  | { requestId: string; dismissed: true }
 
 const DECISIONS: readonly Decision[] = [
   'answered',

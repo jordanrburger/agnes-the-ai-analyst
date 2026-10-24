@@ -7,12 +7,16 @@ by ``tests/db_pg/test_corpus_chunks_contract.py``.
 
 from __future__ import annotations
 
+import logging
 import re
 import secrets
+import time
 from typing import TYPE_CHECKING, Any
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
+
+from src.db_pg import exceeded_statement_bound
 
 if TYPE_CHECKING:
     from src.sharepoint_access.scope import ReadScope
@@ -33,6 +37,8 @@ _SELECT_CC_NO_EMBED = ", ".join(f"cc.{c}" for c in _SELECT_NO_EMBED.split(", "))
 # ``_EMBED_DIM`` above rather than cross-imported from a sibling repo's
 # private constant.
 _STATEMENT_TIMEOUT_MS = 5_000
+_ALL_TERMS_TIMEOUT_MS = 35_000
+_ANY_TERM_TIMEOUT_MS = 10_000
 
 # Ranking cap for ``search_candidates`` (P1 perf fix, 2026-09 — see that
 # method's docstring for the live finding). A plain multiplier + floor, not
@@ -68,6 +74,15 @@ _FTS_CONFIG = "simple"
 # in ``src.ingest.retrieval``, which imports THIS module, and a hand-copied
 # second list is the kind of duplication that drifts silently.
 _MAX_FTS_TERMS = 8
+
+
+logger = logging.getLogger(__name__)
+
+
+def _without_stop_words(terms: list[str]) -> list[str]:
+    from src.ingest.retrieval import _QUERY_STOP_TOKENS
+
+    return [t for t in terms if t not in _QUERY_STOP_TOKENS]
 
 
 def _fts_terms(query: str) -> list[str]:
@@ -437,12 +452,7 @@ class CorpusChunksPgRepository:
         ``0101_corpus_chunks_fts_index``) speeds this query up but is
         not required for correctness — it may be absent on an instance
         whose table was too large to build it in-place at migration time
-        (see that migration's docstring for the operator follow-up). That
-        is also why this query deliberately does NOT carry the
-        ``SET LOCAL statement_timeout`` the ILIKE-driven methods above do:
-        on exactly the instance this fix exists for (index not yet built),
-        a 5s budget would turn every search into a typed 503 rather than a
-        slow-but-correct answer.
+        (see that migration's docstring for the operator follow-up).
 
         The bound here is NOT the row ``LIMIT`` — a common single term (a
         production instance measured ~1.07M matches for ``contract`` out of
@@ -555,6 +565,7 @@ class CorpusChunksPgRepository:
         }
         with self._engine.connect() as conn:
             scope.tune_search_connection(conn)
+            conn.execute(sa.text(f"SET LOCAL statement_timeout = {_ALL_TERMS_TIMEOUT_MS}"))
             rows = (
                 conn.execute(
                     sa.text(
@@ -586,8 +597,11 @@ class CorpusChunksPgRepository:
                 # A single-term query's AND pass IS its any-term pass —
                 # re-running it would return the identical rows.
                 return out
+            terms = _without_stop_words(terms)
+            if not terms:
+                return out
             out.extend(
-                self._any_term_candidates(
+                self._any_term_candidates_within_budget(
                     conn,
                     scope,
                     terms,
@@ -598,6 +612,40 @@ class CorpusChunksPgRepository:
                 )
             )
         return out
+
+    def _any_term_candidates_within_budget(
+        self,
+        conn: Any,
+        scope: ReadScope,
+        terms: list[str],
+        *,
+        limit: int,
+        rank_cap: int,
+        exclude_ids: list[str],
+        path_prefix: str | None,
+    ) -> list[dict[str, Any]]:
+        started = time.monotonic()
+        try:
+            conn.execute(sa.text(f"SET LOCAL statement_timeout = {_ANY_TERM_TIMEOUT_MS}"))
+            return self._any_term_candidates(
+                conn,
+                scope,
+                terms,
+                limit=limit,
+                rank_cap=rank_cap,
+                exclude_ids=exclude_ids,
+                path_prefix=path_prefix,
+            )
+        except sa.exc.OperationalError as exc:
+            if not exceeded_statement_bound(exc) or not exclude_ids:
+                raise
+            conn.rollback()
+            logger.warning(
+                "any-term top-up timed out after %.1fs (terms=%d); returning the all-terms rows",
+                time.monotonic() - started,
+                len(terms),
+            )
+            return []
 
     @staticmethod
     def _path_prefix_clause(scope: ReadScope, path_prefix: str | None, *, alias: str) -> tuple[str, dict[str, Any]]:

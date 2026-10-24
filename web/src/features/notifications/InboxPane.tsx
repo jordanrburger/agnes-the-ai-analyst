@@ -6,7 +6,7 @@ import { StateView } from '../../patterns'
 import type { ApiClient } from '../../api/client'
 import type { NotificationItem } from './api'
 import type { PaneContent } from './paneContent'
-import { KindTile } from './KindTile'
+import { InboxMark } from './InboxMark'
 import { displayTitle } from './kinds'
 import { NativePage, UNAVAILABLE_TEXT } from './NativePage'
 import { FramedPage } from './FramedPage'
@@ -144,12 +144,11 @@ export function InboxPane({
           </Button>
         )}
         {item && (
-          <KindTile
+          <InboxMark
             kind={item.kind}
             targetType={item.target_type}
             size={20}
-            glyph={12}
-            radius={6}
+            classic={{ size: 20, glyph: 12, radius: 6 }}
           />
         )}
         {item && (

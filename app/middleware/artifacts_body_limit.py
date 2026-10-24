@@ -27,10 +27,18 @@ _OVERHEAD = 1024 * 1024
 _ESCAPE_FACTOR = 3
 
 
-def _body_cap() -> int:
+_WORKING_COPY_PREFIX = "/api/artifacts/working-copies"
+_WORKING_COPY_OVERHEAD = 64 * 1024
+
+
+def _body_cap(path: str = "") -> int:
     from app.instance_config import artifacts_limits
 
-    return 2 * _ESCAPE_FACTOR * int(artifacts_limits()["max_html_bytes"]) + _OVERHEAD
+    limits = artifacts_limits()
+    if path == _WORKING_COPY_PREFIX or path.startswith(_WORKING_COPY_PREFIX + "/"):
+        text_cap = min(int(limits["max_html_bytes"]), int(limits["max_working_copy_bytes"]))
+        return _ESCAPE_FACTOR * text_cap + _WORKING_COPY_OVERHEAD
+    return 2 * _ESCAPE_FACTOR * int(limits["max_html_bytes"]) + _OVERHEAD
 
 
 class ArtifactsBodyLimitMiddleware:
@@ -47,7 +55,7 @@ class ArtifactsBodyLimitMiddleware:
             await self.app(scope, receive, send)
             return
 
-        cap = _body_cap()
+        cap = _body_cap(path)
         for k, v in scope.get("headers", []):
             if k == b"content-length":
                 try:

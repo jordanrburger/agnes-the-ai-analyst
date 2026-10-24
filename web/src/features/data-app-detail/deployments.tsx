@@ -1,6 +1,5 @@
 import {
   Alert,
-  Badge,
   Button,
   ClipboardButton,
   FormGroup,
@@ -39,18 +38,20 @@ import {
   triggerWords,
   type DeployCheckReport,
 } from './deploymentFormat'
+import { sentenceWord, type StatusTone } from '../../patterns/statusWords'
+import { StatusMark } from '../../patterns/StatusMark'
 import { DEPLOYMENT_DETAIL_QUERY_KEY, DEPLOYMENTS_QUERY_KEY, DETAIL_QUERY_KEY } from './keys'
 import type { DataAppDeployment, DataAppDeploymentDetail, DataAppDetail } from './types'
 
 const NOTE_MAX_LENGTH = 500
 const NOTE_TOOLTIP_LABEL = 'Edit the note on this version'
 
-const STATE_COLOR = {
-  succeeded: 'green-inverse',
-  failed: 'red',
-  deploying: 'blue-inverse',
-  superseded: 'gray-inverse',
-} as const
+const STATE_TONE: Record<string, StatusTone> = {
+  succeeded: 'ready',
+  failed: 'failed',
+  deploying: 'running',
+  superseded: 'stopped',
+}
 
 function approvalWord(d: DataAppDeployment): string {
   return isApproved(d) ? 'Approved' : 'Not approved'
@@ -257,15 +258,11 @@ function DeploymentDetailBody({
   return (
     <div className="tw:flex tw:min-w-0 tw:flex-col tw:gap-4">
       <div className="tw:flex tw:flex-wrap tw:gap-2">
-        <Badge
-          variant="pill"
-          color={STATE_COLOR[detail.state as keyof typeof STATE_COLOR] ?? 'gray-inverse'}
-        >
-          {STATE_LABEL[detail.state] ?? detail.state}
-        </Badge>
-        <Badge variant="pill" color={isApproved(detail) ? 'green-inverse' : 'gray-inverse'}>
-          {approvalWord(detail)}
-        </Badge>
+        <StatusMark
+          tone={STATE_TONE[detail.state] ?? 'draft'}
+          label={STATE_LABEL[detail.state] ?? sentenceWord(detail.state)}
+        />
+        <StatusMark tone={isApproved(detail) ? 'ready' : 'draft'} label={approvalWord(detail)} />
       </div>
       {detail.state === 'failed' && detail.error && <Alert variant="error">{detail.error}</Alert>}
       <FactList

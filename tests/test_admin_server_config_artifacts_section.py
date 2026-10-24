@@ -69,6 +69,7 @@ def test_artifacts_is_editable_for_the_review_model_and_status_bars(seeded_app):
         "usage_telemetry",
         "chat",
         "download_mode",
+        "editor_assistant",
         "external_access",
         "object_store",
         "limits",

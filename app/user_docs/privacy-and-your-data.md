@@ -36,13 +36,14 @@ Your admin decides who gets access to what. To ask for more data, see
 |---|---|---|
 | Web chat conversations | Every chat you have in {{ brand }} | [Chats](/chats) |
 | Claude Code and Codex session transcripts | Uploaded by `agnes push` from your workspace | [Activity center](/me/activity), Sessions view |
-| Claude Code and Codex sessions as they happen | Sent live by the client once you run `agnes telemetry enable` or an administrator sets it up on your machine | [Activity center](/me/activity), Sessions view; admins in Sessions |
+| Claude Code and Codex sessions as they happen | Sent live by the client once you run `agnes telemetry enable` or an administrator sets it up on your machine | [Activity center](/me/activity), Sessions view; admins in Sessions, or only people with Transcript access (see below) |
 | Your personal notes file (`CLAUDE.local.md`) | Uploaded by `agnes push` | Your own workspace |
 | Usage: sessions, tokens, cost, tools used | Your chats and uploaded sessions | [Activity center](/me/activity) |
 | The data you read and your workspace syncs | Queries and `agnes pull` | [Activity center](/me/activity) |
-| Actions that change things (grants, uploads, settings) | The audit log | Admins only |
+| Actions that change things (grants, uploads, settings) | The audit log | Admins, or only people with Audit log access (see below) |
 | What you did, as metadata only (a chat answered, an artifact published, a tool called), never the content | Only when your operator turns usage reporting on; see [Usage reporting](/documentation/usage-reporting) | Admins, in the server settings |
 | How the instance as a whole runs, as totals per day plus a few lists of recent calls and sessions with opaque ids, never account ids, email addresses or message text | Only when maintainer access is turned on for this instance; see [What the people who run the instance can see](#what-the-people-who-run-the-instance-can-see) | Not shown to people; admins see the setting in [Instance settings](/admin/server-config) |
+| The same operating numbers, written once a day to a Storage bucket the operator chose, never account ids, email addresses or message text | Only when the ops export is turned on for this instance; see [Ops export](/documentation/ops-export) | Not shown to people; admins see the setting and its status in [Instance settings](/admin/server-config) |
 
 ### Claude Code sessions and `agnes push`
 
@@ -170,20 +171,48 @@ telemetry of it.
   the original conversation's title, not its messages. Anyone you send a
   copied transcript to can read what you copied. See
   [Chats, files and sharing](/documentation/chats).
-- **Admins.** Admins can read web chat and uploaded Claude Code transcripts
-  (instances can be set to keep web chats out of this view).
-  They use them to find where {{ brand }} struggles and to close knowledge
-  gaps. Admins can also see everyone's usage numbers, and can open
-  {{ brand }} read-only as a particular person to check what that person has
-  access to. Entering and leaving that view is recorded in the audit log,
-  and so is each of your own records they open while in it, such as your
-  conversations, uploads or profile.
+- **Admins, or the people your organization gave Transcript access.** By
+  default every admin can read web chat and uploaded Claude Code transcripts
+  (instances can be set to keep web chats out of this view). They use them to
+  find where {{ brand }} struggles and to close knowledge gaps. Admins can
+  also see everyone's usage numbers, and can open {{ brand }} read-only as a
+  particular person to check what that person has access to. Entering and
+  leaving that view is recorded in the audit log, and so is each of your own
+  records they open while in it, such as your conversations, uploads or
+  profile. On an instance that uses super admin mode (below), reading
+  conversations, and opening {{ brand }} as a person, is a separate right,
+  Transcript access, and ordinary admins do not have it.
 - **Automatic analysis, if your instance turns it on.** {{ brand }} can
   summarize conversations into short labels, such as the kind of task and
-  whether it succeeded, so admins can spot patterns across many
-  conversations. This is off unless your admin enables it.
+  whether it succeeded, so the people who may read conversations can spot
+  patterns across many of them. This is off unless your admin enables it.
 
 Otherwise, other people can't open your conversations.
+
+### Super admin mode
+
+Some organizations turn on super admin mode, so that the people who run
+{{ brand }} are not automatically the people who may read what colleagues typed
+into it. The Admin role is then called Content admin, and there are two rights
+that only a **super admin** can hand out:
+
+- **Transcript access** to read other people's conversations and what is
+  derived from them (session transcripts and their summaries, other people's
+  agent runs, opening {{ brand }} as another person).
+- **Audit log access** to read the audit trail of everyone.
+
+A Content admin without them still sees how {{ brand }} is used (sessions,
+tokens, cost, tools, adoption), and everyone still reads their own audit
+entries. The rights usually belong to a small group, such as a compliance
+group; a super admin gives them to anyone, admin or not. Every read of a
+transcript is still recorded in the audit log.
+
+Super admin mode does not reach what runs on your own computer from a
+marketplace plugin or the workspace template, and it does not stop whoever runs
+the server itself from seeing the server's data. A person who reviews proposed
+company knowledge still sees the short quote that supports a proposal, whether
+or not they hold Transcript access. Ask your administrator whether your
+instance uses it.
 
 ### Usage rankings
 
@@ -194,13 +223,25 @@ their active days. Each person's team there is either their groups or, when
 your admin turned the directory on and chose it, their unit from the
 directory your admin imported. It never shows anyone's prompt text.
 
+When your admin has also turned on skills there, the same section lists the
+most used skills with each skill's author and how many people used it, and
+who published or updated skills each week, in the store or in a git
+marketplace the instance syncs. It shows names and counts,
+never what a skill contains. Git-marketplace contribution history is available on
+Postgres: tracking begins with an uncounted import, and later additions and
+observed version changes remain in their original weeks even if a plugin is
+removed or re-added. Explicitly deleting the marketplace registration clears its
+contribution history; registering the same slug again starts a new history.
+Changes between syncs cannot be reconstructed.
+
 ## Your conversations and shared knowledge
 
 When your admin has turned on corporate memory, session analysis notes the
 moments in your conversations where you teach or correct the agent, such as
 how a metric is really calculated. Those notes can become shared knowledge
 that other analysts draw on, but only after an admin or a domain curator
-reviews and approves them. Sessions your tools send as live telemetry are
+reviews and approves them; the reviewer sees the short quote from your
+conversation that supports the proposal. Sessions your tools send as live telemetry are
 analysed the same way as uploaded ones. A session marked private with
 `/agnes-private` is never uploaded and its live telemetry is kept without its
 content, so it is never used. For more, see
@@ -262,14 +303,25 @@ organization has agreed to it. When it is on:
 - The reading is done by a service account that an admin has added to the
   seeded **Maintainer** group (an admin can add a person too), through the same
   query API as any other table.
-  The instance does not send anything out. A service account can never be an
-  admin, and your chats and agents cannot read these tables.
+  Maintainer access itself sends nothing out: the operator reads. A service
+  account can never be an admin, and your chats and agents cannot read these
+  tables.
 - Turning it off applies at once: nothing can query the tables then, admins
   included. Turning it on applies after a restart. Admins can also revoke the
   account's tokens or its grant at any time.
 - Turning it on or off is a settings change, so it is recorded in the audit
   log like any other.
 
+Ask your admin whether it is on for your instance.
+
+**The ops export** is a separate, optional feature that writes the same
+operating numbers out instead of waiting for the operator to read them: once a
+day the instance sends them to one Keboola Storage bucket the operator chose,
+tagged with the instance's name. It is off unless the operator's provisioning
+or an administrator turns it on; an administrator can switch it off, or clear its
+token, at any time, and neither is ever undone by the operator's provisioning.
+It is independent of maintainer access: turning maintainer access off does not
+stop it. What it sends and how to stop it: [Ops export](/documentation/ops-export).
 Ask your admin whether it is on for your instance.
 
 ## Who is responsible for your data
@@ -285,8 +337,8 @@ contact the people who run your instance.
 
 - **Mark sensitive Claude Code sessions private at the start**, not after
   the fact.
-- **Keep secrets out of conversations.** Transcripts are stored, and admins
-  can read them.
+- **Keep secrets out of conversations.** Transcripts are stored, and admins,
+  or whoever your organization gave Transcript access, can read them.
 - **Check your own footprint** in the [Activity center](/me/activity): your
   sessions, tokens and cost, the data you read, and your workspace syncs.
 - **Share on purpose.** A copied transcript shows everything in it,

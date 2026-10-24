@@ -3,6 +3,7 @@ from __future__ import annotations
 from src.corporate_memory.scope import MemoryReader
 
 import logging
+from functools import cached_property
 from collections.abc import Collection, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
@@ -14,6 +15,7 @@ from app.api.semantic_annotations import SemanticAnnotationAdminOut
 from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import require_person_credential
 from app.auth.elevation import elevation_paused
+from app.auth.super_admin import can_read_transcripts
 from app.services.admin_queue_notify import refreshes_admin_queue, request_refresh
 from app.services.memory_queue_counts import invalidate_counts
 from src.audit_helpers import log_safe
@@ -36,7 +38,13 @@ from src.corporate_memory.check_summary import (
     unfinished_verdict,
     verdict_text,
 )
-from src.corporate_memory.curation import curated_domain_ids, metric_owner_scope, sees_domains, sees_proposal
+from src.corporate_memory.curation import (
+    curated_domain_ids,
+    explicit_curated_domain_ids,
+    metric_owner_scope,
+    sees_domains,
+    sees_proposal,
+)
 from src.corporate_memory.delivery import mark_disputed
 from app.chat.session_export import chat_transcript_exportable
 from src.corporate_memory.evidence_links import ChatAccess, chat_thread_ids, chats_by_id, conversation_url
@@ -48,7 +56,17 @@ from src.corporate_memory.source_gap_promotion import (
     promote_to_memory,
     promote_to_semantic_model,
 )
-from src.corporate_memory.review import ReviewError, close_retire_proposals, decide, edit_statement, retire_item
+from src.corporate_memory.conflict_owner import is_conflict
+from src.corporate_memory.proposal_combine import merge_enabled
+from src.corporate_memory.review import (
+    MERGEABLE_ACTIONS,
+    ReviewError,
+    close_retire_proposals,
+    decide,
+    edit_statement,
+    merge_proposals,
+    retire_item,
+)
 from src.corporate_memory.sharing import DomainSharing
 from src.corporate_memory.source_gaps import GAP_FIX, gap_kind
 from src.corporate_memory.who_decides import curators_domain_sets, needs_curator_sets, who_decides
@@ -62,7 +80,11 @@ from src.repositories import (
 )
 from src.repositories.improvement_proposals_pg import (
     EVIDENCE_KIND_WITHDRAWAL,
+    MERGED_FROM_KEY,
+    MERGED_INTO_KEY,
     OPEN_STATUSES,
+    STATUS_EVALUATING,
+    TARGET_KIND_MEMORY,
     STATUS_UNVERIFIED,
     STATUS_VERIFIED,
     TARGET_KIND_SOURCE_GAP,
@@ -77,7 +99,9 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/memory", tags=["memory"])
 
-ProposalStatusFilter = Literal["open", "drafted", "evaluating", "unverified", "verified", "rejected", "applied"]
+ProposalStatusFilter = Literal[
+    "open", "drafted", "evaluating", "unverified", "verified", "rejected", "applied", "merged"
+]
 ItemStatus = Literal["active", "retired"]
 ItemVerification = Literal["verified", "unverified", "failing"]
 CheckStatus = Literal["active", "superseded", "retired"]
@@ -237,6 +261,17 @@ class MemoryProposalSummaryOut(BaseModel):
         None,
         description="Who may decide an open memory proposal, named by role and domain, never by person. Absent once "
         "it is decided and for semantic-layer findings and source gaps.",
+    )
+    can_merge: bool = Field(
+        False,
+        description="Whether the signed-in reviewer may merge this proposal with another open one of the same "
+        "domains and scope: a waiting memory `create` or `update` they may decide, while proposal merging is on.",
+    )
+    merged_into: str | None = Field(
+        None, description="For a proposal closed as `merged`: the id of the proposal that now holds its knowledge."
+    )
+    merged_from: list[str] = Field(
+        default_factory=list, description="Ids of the proposals a reviewer merged into this one, oldest first."
     )
 
 
@@ -539,6 +574,28 @@ class MemoryStatementEditOut(BaseModel):
     checks: Literal["queued", "waiting", "budget_spent", "disabled", "unchanged"]
 
 
+class MemoryProposalMergeIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    other_id: str = Field(max_length=200, description="The proposal merged into this one; it closes as merged.")
+    statement: str = Field(max_length=4000, description="The combined statement this proposal keeps.")
+    title: str | None = Field(None, max_length=200)
+    expected_statement: str = Field(
+        max_length=4000, description="This proposal's statement as the reviewer saw it; a different one is a 409."
+    )
+    expected_other_statement: str = Field(
+        max_length=4000, description="The other proposal's statement as the reviewer saw it; a different one is a 409."
+    )
+
+
+class MemoryProposalMergeOut(BaseModel):
+    proposal: MemoryProposalOut
+    merged: str = Field(description="The id of the proposal now closed as merged.")
+    moved_evidence: int = Field(description="Evidence rows moved over; rows this proposal already had are not repeated.")
+    retired_checks: int
+    checks: Literal["queued", "waiting", "budget_spent", "disabled"]
+
+
 class MemoryRetireIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -582,6 +639,19 @@ class _Reviewer:
 
     def owns_only(self, row: dict[str, Any]) -> bool:
         return not sees_proposal(self.curated, row) and owner_may_see(self.owned, row)
+
+    @cached_property
+    def _quote_domains(self) -> set[str] | None:
+        if self.curated is not None or can_read_transcripts(self.id):
+            return None
+        return explicit_curated_domain_ids(self.user)
+
+    def withholds_quotes(self, domain_ids: Sequence[str]) -> bool:
+        explicit = self._quote_domains
+        return explicit is not None and not set(domain_ids) & explicit
+
+    def withholds_proposal_quotes(self, row: dict[str, Any]) -> bool:
+        return self.owns_only(row) or self.withholds_quotes((row.get("payload") or {}).get("domain_ids") or [])
 
     def may_decide(self, row: dict[str, Any]) -> bool:
         if row["status"] not in OPEN_STATUSES:
@@ -702,9 +772,25 @@ def _summary(
         "retargeted_from": payload.get("retargeted_from"),
         "promoted_from_source_gap": payload.get("promoted_from_source_gap") is True,
         "can_decide": can_decide,
+        "can_merge": can_decide and _mergeable(row),
+        "merged_into": payload.get(MERGED_INTO_KEY),
+        "merged_from": [str(i) for i in payload.get(MERGED_FROM_KEY) or []],
         "target_scope": target_scope,
         "who_decides": who_decides(row, curator_sets),
     }
+
+
+def _mergeable(row: dict[str, Any]) -> bool:
+    return (
+        row["target_kind"] == TARGET_KIND_MEMORY
+        and not is_conflict(row)
+        and bool((row.get("payload") or {}).get("domain_ids"))
+        and (row.get("payload") or {}).get("admin_only") is not True
+        and row["action"] in MERGEABLE_ACTIONS
+        and row["status"] in OPEN_STATUSES
+        and row["status"] != STATUS_EVALUATING
+        and merge_enabled()
+    )
 
 
 def _visible_evidence(counts: Mapping[str, Any] | None, *, withheld: bool) -> dict[str, Any]:
@@ -827,7 +913,7 @@ def _conversation_url(row: dict[str, Any], reviewer: _Reviewer, chats: Mapping[s
     return conversation_url(
         row,
         viewer_email=str(reviewer.user.get("email") or ""),
-        viewer_is_admin=reviewer.curated is None,
+        viewer_reads_transcripts=reviewer.curated is None and can_read_transcripts(reviewer.id),
         chats=chats,
     )
 
@@ -1210,7 +1296,7 @@ def get_memory_proposal(proposal_id: str, reviewer: _Reviewer = Depends(_proposa
     if not reviewer.sees_proposal(row):
         raise _forbidden()
     return _proposal(
-        row, reviewer, withhold_evidence=reviewer.owns_only(row), can_decide=reviewer.may_decide(row)
+        row, reviewer, withhold_evidence=reviewer.withholds_proposal_quotes(row), can_decide=reviewer.may_decide(row)
     )
 
 
@@ -1257,7 +1343,12 @@ def decide_memory_proposal(
     item = result["item"]
     annotation = result.get("annotation")
     response = MemoryDecisionOut(
-        proposal=_proposal(result["proposal"], reviewer, withhold_evidence=result.get("decided_as") == "metric_owner"),
+        proposal=_proposal(
+            result["proposal"],
+            reviewer,
+            withhold_evidence=result.get("decided_as") == "metric_owner"
+            or reviewer.withholds_proposal_quotes(result["proposal"]),
+        ),
         item=_item(mark_disputed([item])[0], frozenset(), DomainSharing.load()) if item else None,
         annotation=SemanticAnnotationAdminOut.model_validate(annotation) if annotation else None,
     )
@@ -1332,7 +1423,73 @@ def edit_memory_proposal_statement(
         result="success",
     )
     return MemoryStatementEditOut(
-        proposal=_proposal(result["proposal"], reviewer, can_decide=reviewer.may_decide(result["proposal"])),
+        proposal=_proposal(
+            result["proposal"],
+            reviewer,
+            withhold_evidence=reviewer.withholds_proposal_quotes(result["proposal"]),
+            can_decide=reviewer.may_decide(result["proposal"]),
+        ),
+        retired_checks=result["retired_checks"],
+        checks=result["checks"],
+    )
+
+
+@router.post("/proposals/{proposal_id}/merge", response_model=MemoryProposalMergeOut)
+@refreshes_admin_queue
+def merge_memory_proposal(
+    proposal_id: str, body: MemoryProposalMergeIn, reviewer: _Reviewer = Depends(_reviewer)
+) -> MemoryProposalMergeOut:
+    """Merge another waiting memory proposal into this one, which keeps the given combined statement.
+
+    For two proposals that state one piece of knowledge, such as a recipe and its caveat. Needs a person's
+    credential and the right to decide both: an admin, or a curator of every domain they name. Both must be waiting
+    memory proposals that are not being checked (`409 proposal_evaluating`, `409 proposal_not_open`), name the same
+    domains (`422 different_domains`) and the same scope (`422 different_scope`), and be the same action on the
+    same target: two `create`s, or two `update`s of one item, neither naming a contradicted item
+    (`422 not_mergeable`). This proposal keeps both
+    evidence sets and the reviewer's statement, goes back to `drafted` with the checks drafted for the old
+    statement retired, and its checks are requested as after an edit (`checks`). The other proposal closes as
+    `merged` with `merged_into` naming this one, so it is never approved or delivered. `expected_statement` and
+    `expected_other_statement` are what the reviewer saw; a different current one is `409 statement_changed`.
+    `404 proposal_merge_disabled` while proposal merging is off.
+    """
+    if not merge_enabled():
+        raise HTTPException(status_code=404, detail={"error": "proposal_merge_disabled"})
+    try:
+        result = merge_proposals(
+            proposal_id,
+            body.other_id,
+            statement=body.statement,
+            title=body.title,
+            expected_statement=body.expected_statement,
+            expected_other_statement=body.expected_other_statement,
+            actor_id=reviewer.id,
+            curated=reviewer.curated,
+        )
+    except ReviewError as exc:
+        raise _review_error(exc) from exc
+    log_safe(
+        user_id=reviewer.id,
+        action="memory.proposals_merged",
+        resource=f"improvement_proposal:{proposal_id}",
+        params={
+            "merged": result["merged"],
+            "moved_evidence": result["moved_evidence"],
+            "retired_checks": result["retired_checks"],
+            "checks": result["checks"],
+            "statement_chars": len(result["proposal"]["payload"]["statement"]),
+        },
+        result="success",
+    )
+    return MemoryProposalMergeOut(
+        proposal=_proposal(
+            result["proposal"],
+            reviewer,
+            withhold_evidence=reviewer.withholds_proposal_quotes(result["proposal"]),
+            can_decide=reviewer.may_decide(result["proposal"]),
+        ),
+        merged=result["merged"],
+        moved_evidence=result["moved_evidence"],
         retired_checks=result["retired_checks"],
         checks=result["checks"],
     )
@@ -1407,7 +1564,9 @@ def get_memory_item(item_id: str, reviewer: _Reviewer = Depends(_reviewer)) -> M
         {
             **_item(row, hidden, DomainSharing.load()).model_dump(),
             "revisions": [_revision(r, hidden, names) for r in revisions],
-            "evidence": _evidence_list(evidence, names, reviewer),
+            "evidence": []
+            if reviewer.withholds_quotes(row["domain_ids"])
+            else _evidence_list(evidence, names, reviewer),
             "open_proposals": _open_proposals(item_id, reviewer),
         }
     )

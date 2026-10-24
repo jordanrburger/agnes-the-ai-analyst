@@ -88,8 +88,8 @@ public enum Vocabulary {
   public static let agentsReadyLede = "Click one to open its builder — Chat starts a conversation."
   public static let agentsDrafts = "Drafts"
   public static let agentsDraftsLede = "Still being built — click one to keep going."
-  public static let agentsStatusReady = "● Ready"
-  public static let agentsStatusDraft = "○ Draft"
+  public static let agentsStatusReady = "Ready"
+  public static let agentsStatusDraft = "Draft"
   public static let agentsUntitled = "Untitled"
   public static let agentsNoRole = "No role yet — open to configure."
   public static let agentsChat = "Chat"
@@ -130,7 +130,6 @@ public enum Vocabulary {
   }
   public static let chatStop = "Stop"
   public static let chatUploadTableNamePlaceholder = "Table name (optional, defaults to filename)"
-  public static let chatUploadConfirm = "Upload"
   public static let searchSearching = "Searching…"
   public static func searchAsk(brandShort: CustomStringConvertible) -> String {
     "Ask \(brandShort)"
@@ -274,6 +273,7 @@ public enum Vocabulary {
   public static let channelsKindPerson = "Person"
   public static let channelsLoadFailed = "Could not load this channel. Try again."
 
+  public static let chatUploadConfirm = "Upload"
   public static let libraryTitle = "Library"
   public static let libraryLede = "Everything here is what your agents can draw on. Your admin decides what data you can reach; you choose what your agents can do with it."
   public static let libraryDefinitions = "Definitions"
@@ -847,6 +847,7 @@ public enum Vocabulary {
 
   /// Spec section 4: the registry a review reads on every addition.
   public static let exceptions: [VocabularyException] = [
+    VocabularyException(key: "chat.upload_confirm", text: "Upload", rationale: "The native composer's upload panel confirms a picked file with a button; the web composer attaches a picked file straight away as a chip and has no confirm step."),
     VocabularyException(key: "library.title", text: "Library", rationale: "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."),
     VocabularyException(key: "library.lede", text: "Everything here is what your agents can draw on. Your admin decides what data you can reach; you choose what your agents can do with it.", rationale: "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."),
     VocabularyException(key: "library.definitions", text: "Definitions", rationale: "The web's /library page is a React page, so no Jinja string remains to match verbatim; the desktop keeps the wording the web used."),

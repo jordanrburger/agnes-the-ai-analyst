@@ -909,7 +909,7 @@ class TestDeepLinkRestoreIsNotSilent:
             "function handleFrame(frame) {",
         )
         ticket_catch = body[body.index("const t = await api(`/api/chat/sessions/${chatId}/ticket`") :]
-        assert "_renderResumeFailure(err.message);" in ticket_catch
+        assert "_renderResumeFailure(chatId);" in ticket_catch
         # The destructive renderer is not CALLED here (the prose above the
         # branch names it to explain why it must not be).
         assert "_renderRestoreFailure(" not in ticket_catch
@@ -917,14 +917,15 @@ class TestDeepLinkRestoreIsNotSilent:
     def test_the_resume_failure_renderer_destroys_nothing(self):
         body = _slice(
             _chat_js(),
-            "function _renderResumeFailure(detail) {",
+            "function _renderResumeFailure(chatId) {",
             "/** Open (or resume) a chat session.",
         )
         assert "currentChatId = null" not in body
         assert "_syncSessionUrl(null)" not in body
         assert 'innerHTML = ""' not in body
         assert "showCapabilities()" not in body
-        assert "renderSystemNote(" in body  # and it says how to retry
+        assert '_renderConnectionNote("Couldn\'t reach this conversation just now. Nothing is lost.",' in body
+        assert "Failed to fetch" not in body and "detail" not in body
 
     def test_the_failure_renderer_leaves_a_clean_pre_conversation_state(self):
         # The state-clearing half moved into `_clearInaccessibleRestore` when a
@@ -1167,7 +1168,7 @@ class TestSubmitCarriesAnIdempotencyKey:
         assert (
             'ws.send(JSON.stringify({ type: "user_msg", text, client_msg_id: submitId, '
             "..._artifactsField(picker, pendingArtifacts), ...(pendingSelection ? { selection: pendingSelection.wire } : {}), "
-            "...(replyRun ? { reply_to_run_id: replyRun.runId } : {}) }));"
+            "...(replyRun ? { reply_to_run_id: replyRun.runId } : {}), ...(pendingAbout ? { about: pendingAbout } : {}) }));"
             in js
         )
         submit = _slice(js, "async function submitUserMessage(", "/** Resize the composer textarea")

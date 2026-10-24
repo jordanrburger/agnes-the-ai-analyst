@@ -65,7 +65,8 @@ describe('approvals in the decision panel', () => {
     expect(sent).toEqual([{ requestId: 'a-1', kind: 'approval', decision: 'deny' }])
     fire(RESOLVED, { requestId: 'a-1', decision: 'deny' })
     expect(screen.queryByRole('button', { name: 'Delete forever' })).toBeNull()
-    expect(slot.textContent).toBe('You declined: Permanently delete Q3 board deck')
+    expect(slot.querySelector('.status-mark__label')?.textContent).toBe('You declined')
+    expect(slot.textContent).toContain('Permanently delete Q3 board deck')
     expect(mount.dataset.open).toBeUndefined()
   })
 

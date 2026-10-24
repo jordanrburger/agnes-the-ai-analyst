@@ -1,15 +1,37 @@
 import { Button, Label, Textarea } from '@keboola/design'
 import { BanIcon, HourglassIcon } from '@keboola/design/icons'
+import { PickTemplate } from './paneStates'
 import { Fragment, useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
-import { AppLink, ListSearch, QUICK_FILTER_THRESHOLD, StateView } from '../../patterns'
+import {
+  AppLink,
+  FacetChips,
+  FacetFilter,
+  FactList,
+  ListSearch,
+  OverflowMenu,
+  QUICK_FILTER_THRESHOLD,
+  StateView,
+  useFacetMenu,
+  type FacetSelection,
+} from '../../patterns'
 import { AgentAvatar } from '../../patterns/AgentAvatar'
 import { DialogShell } from '../../patterns/DialogShell'
 import { ListRow } from '../../patterns/ListRow'
+import { appliedCount } from '../../patterns/facets'
 import { BLANK_AGENT_HREF } from './AgentsWelcome'
 import type { AgentsListApi } from './api'
 import { writeBuilderBrief } from './builderBrief'
-import { TemplatePreview, useTemplateDetail } from './TemplateDetail'
 import {
+  ownerFacts,
+  ownerMenu,
+  TemplatePreview,
+  useTemplateDetail,
+  type TemplateOwnerActions,
+} from './TemplateDetail'
+import { pickedCategory, shownSections, templateFacets } from './TemplatesList'
+import {
+  allTemplates,
+  categoriesIn,
   inViewOrder,
   matchesTemplate,
   sectionTitle,
@@ -19,6 +41,7 @@ import {
   templateRowMeta,
   templateShareMarker,
   TEMPLATES_VIEW_HREF,
+  type AgentTemplateDetail,
   type AgentTemplateItem,
   type AgentTemplateSection,
   type TemplateSectionKey,
@@ -49,6 +72,10 @@ export interface NewAgentGalleryProps {
   onCancel: () => void
   onBrowse: () => void
   narrow: boolean
+  all?: boolean
+  linked?: AgentTemplateDetail
+  categoryOrder?: readonly string[]
+  owner?: TemplateOwnerActions
 }
 
 function TemplateDetailBody({
@@ -56,20 +83,51 @@ function TemplateDetailBody({
   brand,
   client,
   withHead,
+  owner,
 }: {
   entry: Entry
   brand: string
   client: Pick<AgentsListApi, 'template'>
   withHead: boolean
+  owner?: TemplateOwnerActions
 }) {
   const detail = useTemplateDetail(client, entry.template.id)
   const byline = templateByline(entry.template, entry.section, brand)
+  const t = detail.data
+  const menu = t && owner ? ownerMenu(t, owner) : []
+  const facts = t && owner ? ownerFacts(t, owner) : []
+  const manage =
+    t && owner && t.section === 'mine' ? (
+      <div className="agents-gallery__manage">
+        {owner.onEdit ? (
+          <Button variant="secondary" size="small" onClick={() => owner.onEdit?.(t)}>
+            Edit template
+          </Button>
+        ) : null}
+        {menu.length > 0 ? (
+          <OverflowMenu label={`More actions for ${t.name}`} items={menu} />
+        ) : null}
+      </div>
+    ) : null
   return (
     <div className="agents-gallery__detail-body">
-      {withHead ? (
+      {withHead && manage ? (
+        <div className="agents-gallery__detail-head" data-manage="">
+          <div className="agents-gallery__detail-title">
+            <h3>{entry.template.name}</h3>
+            {byline ? <p className="agents-gallery__meta">{byline}</p> : null}
+          </div>
+          {manage}
+        </div>
+      ) : withHead ? (
         <div className="agents-gallery__detail-head">
           <h3>{entry.template.name}</h3>
           {byline ? <p className="agents-gallery__meta">{byline}</p> : null}
+        </div>
+      ) : manage ? (
+        <div className="agents-gallery__detail-head" data-manage="">
+          {byline ? <p className="agents-gallery__meta">{byline}</p> : <span />}
+          {manage}
         </div>
       ) : byline ? (
         <p className="agents-gallery__meta">{byline}</p>
@@ -77,10 +135,11 @@ function TemplateDetailBody({
       {entry.template.description ? (
         <p className="agents-gallery__lead">{entry.template.description}</p>
       ) : null}
+      {facts.length > 0 ? <FactList facts={facts} layout="columns" label="Sharing" /> : null}
       {detail.data ? (
         <TemplatePreview template={detail.data} compact={!withHead} />
       ) : detail.isError ? (
-        <p className="agents-gallery__empty">Could not load the rest of this template.</p>
+        <StateView state="failed" message="Could not load the rest of this template." />
       ) : (
         <StateView state="loading" message="Loading the template…" />
       )}
@@ -100,23 +159,44 @@ export function NewAgentGallery({
   onCancel,
   onBrowse,
   narrow,
+  all = false,
+  linked,
+  categoryOrder = [],
+  owner,
 }: NewAgentGalleryProps) {
   const briefId = useId()
   const hintId = useId()
   const [brief, setBrief] = useState('')
   const [term, setTerm] = useState('')
+  const [selection, setSelection] = useState<FacetSelection>({})
+  const [wasOpen, setWasOpen] = useState(open)
+  if (open !== wasOpen) {
+    setWasOpen(open)
+    if (open) {
+      setTerm('')
+      setSelection({})
+    }
+  }
+  const categoryMenu = useFacetMenu()
   const rowRefs = useRef(new Map<string, HTMLButtonElement | null>())
   const total = sections.reduce((n, s) => n + s.templates.length, 0)
-  const searching = term.trim() !== ''
-  const shown = searching
-    ? inViewOrder(sections)
-        .map((s) => ({ ...s, templates: s.templates.filter((t) => matchesTemplate(t, term)) }))
-        .filter((s) => s.templates.length > 0)
-    : suggestedSections(sections)
+  const categories = all ? categoriesIn(sections, categoryOrder) : []
+  const facets = templateFacets(categories)
+  const picked = pickedCategory(selection)
+  const searching = term.trim() !== '' || picked.length > 0
+  const shown = all
+    ? shownSections(sections, term, picked)
+    : searching
+      ? inViewOrder(sections)
+          .map((s) => ({ ...s, templates: s.templates.filter((t) => matchesTemplate(t, term)) }))
+          .filter((s) => s.templates.length > 0)
+      : suggestedSections(sections)
   const entries: Entry[] = shown.flatMap((s) =>
     s.templates.map((template) => ({ template, section: s.key })),
   )
-  const chosen = entries.find((e) => entryId(e) === value) ?? null
+  const chosen =
+    entries.find((e) => entryId(e) === value) ??
+    (linked && linked.id === value ? { template: linked, section: linked.section } : null)
   const tabStop = chosen ? entryId(chosen) : entries[0] ? entryId(entries[0]) : null
 
   const draft = (e: FormEvent) => {
@@ -149,6 +229,7 @@ export function NewAgentGallery({
       brand={brand}
       client={client}
       withHead={withHead}
+      owner={owner}
     />
   )
 
@@ -171,7 +252,9 @@ export function NewAgentGallery({
       <Fragment key={id}>
         <ListRow
           {...common}
-          mark={<AgentAvatar seed={entry.template.id} size={28} flat />}
+          mark={
+            <AgentAvatar seed={entry.template.id} size={28} flat look={entry.template.avatar} />
+          }
           title={entry.template.name}
           sub={entry.template.description ?? undefined}
           note={rowNote(entry, share?.label ?? null)}
@@ -223,17 +306,26 @@ export function NewAgentGallery({
           </section>
         ))}
         {!searching && entries.length === 0 ? (
-          <p className="agents-gallery__empty">
-            No templates yet. Start blank, or describe the job.
-          </p>
+          <StateView state="empty" message="No templates yet. Start blank, or describe the job." />
         ) : null}
         {searching && shown.length === 0 ? (
           <StateView
             state="nothing_found"
-            message={`No templates match “${term.trim()}”.`}
+            message={
+              term.trim()
+                ? `No templates match “${term.trim()}”.`
+                : 'No templates in this category.'
+            }
             action={
-              <Button type="button" variant="secondary" onClick={() => setTerm('')}>
-                Clear search
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => {
+                  setTerm('')
+                  setSelection({})
+                }}
+              >
+                {picked.length > 0 ? 'Clear filters' : 'Clear search'}
               </Button>
             }
           />
@@ -255,18 +347,20 @@ export function NewAgentGallery({
       onDismiss={onCancel}
       actions={
         <>
-          <Button asChild variant="invisible" className="agents-gallery__browse">
-            <AppLink
-              href={TEMPLATES_VIEW_HREF}
-              onClick={(e) => {
-                if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return
-                e.preventDefault()
-                onBrowse()
-              }}
-            >
-              {total > 0 ? `Browse all templates (${total})` : 'Browse all templates'}
-            </AppLink>
-          </Button>
+          {all ? null : (
+            <Button asChild variant="invisible" className="agents-gallery__browse">
+              <AppLink
+                href={TEMPLATES_VIEW_HREF}
+                onClick={(e) => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return
+                  e.preventDefault()
+                  onBrowse()
+                }}
+              >
+                {total > 0 ? `Browse all templates (${total})` : 'Browse all templates'}
+              </AppLink>
+            </Button>
+          )}
           <Button type="button" variant="invisible" onClick={onCancel}>
             Cancel
           </Button>
@@ -308,12 +402,43 @@ export function NewAgentGallery({
           </div>
         </form>
         <h3 className="agents-gallery__label">Or start from a template</h3>
-        {state === 'ready' && total > QUICK_FILTER_THRESHOLD ? (
+        {state === 'ready' && categories.length <= 1 && total > QUICK_FILTER_THRESHOLD ? (
           <ListSearch
             count={total}
             noun={{ one: 'template', other: 'templates' }}
             value={term}
             onChange={setTerm}
+          />
+        ) : null}
+        {state === 'ready' && categories.length > 1 ? (
+          <div className="agents-gallery__tools">
+            {total > QUICK_FILTER_THRESHOLD ? (
+              <ListSearch
+                count={total}
+                noun={{ one: 'template', other: 'templates' }}
+                value={term}
+                onChange={setTerm}
+              />
+            ) : null}
+            {categories.length > 1 ? (
+              <FacetFilter
+                label="Filter templates"
+                facets={facets}
+                rows={allTemplates(sections)}
+                selection={selection}
+                onChange={setSelection}
+                menu={categoryMenu}
+                counts
+              />
+            ) : null}
+          </div>
+        ) : null}
+        {appliedCount(selection) > 0 ? (
+          <FacetChips
+            facets={facets}
+            selection={selection}
+            onChange={setSelection}
+            onEdit={(key) => categoryMenu.openAt(key)}
           />
         ) : null}
         <div className="agents-gallery__split">
@@ -324,13 +449,7 @@ export function NewAgentGallery({
               data-empty={chosen ? undefined : ''}
               aria-live="polite"
             >
-              {chosen ? (
-                detail(chosen, true)
-              ) : (
-                <p className="agents-gallery__empty">
-                  Pick a template to see its instructions, greeting and suggested schedule.
-                </p>
-              )}
+              {chosen ? detail(chosen, true) : <PickTemplate />}
             </div>
           )}
         </div>

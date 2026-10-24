@@ -197,3 +197,43 @@ def test_restricted_principal_has_no_labels_and_is_narrowed(world):
     repo, _tags, arts = world
     out = _facets(repo, principal_ids=[arts["c"]["id"]], principal_agent_id=None)
     assert out["my_labels"] is None and out["total"] == 1
+
+
+def _bind(repo, artifact_id, number, count):
+    entries = [{"kind": "metric", "ref": f"revenue/{i}"} for i in range(count)]
+    with repo.engine.begin() as conn:
+        repo.set_version_queries(conn, artifact_id, number, queries_key=None, queries_hash=None, metrics=entries)
+
+
+def test_report_filter_counts_bound_queries_and_agrees_with_facets(repos):
+    repo, _tags = repos
+    report = _art(repo, "u1", "Report")
+    sql_only = _art(repo, "u1", "SQL only")
+    hidden = _art(repo, "u2", "Hidden report", audience="shared")
+    _bind(repo, report["id"], 1, 3)
+    _bind(repo, hidden["id"], 1, 2)
+    rows, total = _list(repo, report=True)
+    assert [(r["id"], r["verifiable_numbers"]) for r in rows] == [(report["id"], 3)]
+    assert total == _facets(repo, report=True)["total"] == 1
+    everything = {r["id"]: r["verifiable_numbers"] for r in _list(repo)[0]}
+    assert everything == {report["id"]: 3, sql_only["id"]: 0}
+
+
+def test_report_follows_the_head_version_and_survives_trash(repos):
+    repo, _tags = repos
+    pub = _art(repo, "u1", "Report")
+    _bind(repo, pub["id"], 1, 1)
+    second = _reserve(repo, pub["id"], state="live")
+    _bind(repo, pub["id"], second, 2)
+    with repo.engine.begin() as conn:
+        repo.recompute_head(conn, pub["id"])
+    assert _list(repo, report=True)[0][0]["verifiable_numbers"] == 2
+    with repo.engine.begin() as conn:
+        repo.delete_version(conn, pub["id"], second)
+        repo.recompute_head(conn, pub["id"])
+    assert _list(repo, report=True)[0][0]["verifiable_numbers"] == 1
+    with repo.engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE artifacts SET status = 'trashed', trashed_at = now() WHERE id = :i"), {"i": pub["id"]}
+        )
+    assert _list(repo, report=True)[0][0]["verifiable_numbers"] == 1

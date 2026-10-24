@@ -60,6 +60,7 @@ import time
 import uuid
 from typing import Callable, Optional
 
+from app.chat.config import replay_stream_ttl_seconds
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
 
@@ -160,7 +161,9 @@ async def _publish_entry(chat_id: str, payload: dict) -> int:
     try:
         seq = next_inbound_seq(chat_id)
         entry = {"seq": seq, **payload}
-        coordination().stream_append(stream_key(chat_id), entry, maxlen=STREAM_MAXLEN)
+        coordination().stream_append(
+            stream_key(chat_id), entry, maxlen=STREAM_MAXLEN, ttl_s=replay_stream_ttl_seconds()
+        )
     except CoordinationUnavailable as exc:
         logger.warning("chat-in publish failed for %s; entry not accepted", chat_id)
         raise InboundPublishFailed(f"could not publish inbound entry for {chat_id}") from exc

@@ -710,35 +710,6 @@ class TestInviteEmailDelivery:
         assert data["invite_url"]
         assert data["invite_email_sent"] is False
 
-    def test_admin_users_page_has_clipboard_fallback(self, app_client, fresh_db):
-        """The copy button JS must include a fallback for non-secure contexts
-        (plain HTTP) where navigator.clipboard may be undefined (#681)."""
-        token = _seed_admin()
-        resp = app_client.get(
-            "/_legacy/admin/users",
-            headers={"Authorization": f"Bearer {token}"},
-        )
-        assert resp.status_code == 200
-        body = resp.text
-        # Clipboard API used with fallback for non-secure contexts
-        assert "navigator.clipboard" in body
-        assert "execCommand" in body
-
-    def test_invite_modal_shows_no_smtp_warning(self, app_client, fresh_db):
-        """The invite modal must display a prominent note when email transport
-        is not configured (#681)."""
-        token = _seed_admin()
-        resp = app_client.get(
-            "/_legacy/admin/users",
-            headers={"Authorization": f"Bearer {token}"},
-        )
-        assert resp.status_code == 200
-        body = resp.text
-        # The invite modal must have the transport-note element
-        assert "invite-transport-note" in body
-        # And the JS that populates it for the no-SMTP case
-        assert "Email transport" in body
-
 
 def _age_row(user_id: str, minutes: int) -> None:
     """Push a row's `created_at` back, so the two variants have a definite

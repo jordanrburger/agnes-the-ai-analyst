@@ -28,6 +28,7 @@ from app.api.artifacts_models import (
 )
 from app.artifacts.access import human_id
 from app.auth.access import require_admin
+from app.auth.super_admin import guard_protected_account, require_super_admin
 from src.audit_helpers import log_safe
 
 router = APIRouter(prefix="/api/admin/artifacts", tags=["artifacts"])
@@ -111,6 +112,7 @@ def transfer_ownership(
         pub = repo.get(artifact_id)
         if pub is None:
             raise HTTPException(status_code=404, detail={"error": "not_found", "message": "no such artifact"})
+        guard_protected_account(str(pub.get("owner_user_id") or ""), user)
         if users_repo().get_by_id(new_owner) is None:
             raise HTTPException(status_code=400, detail={"error": "invalid_content", "message": "no such user"})
         remaining = [uid for uid in repo.share_user_ids(artifact_id) if uid != new_owner]
@@ -292,7 +294,7 @@ def get_summaries_settings(user: Any = Depends(require_admin)) -> dict:
 
 
 @router.put("/summaries", response_model=SummariesSettingsResponse, response_model_exclude_unset=True)
-def put_summaries_settings(body: SummariesSettingsBody, user: Any = Depends(require_admin)) -> dict:
+def put_summaries_settings(body: SummariesSettingsBody, user: Any = Depends(require_super_admin)) -> dict:
     """Turn automatic summaries on or off (`artifacts.summaries.llm_enabled`
     in the writable overlay). Live: the publish path and the job read the
     switch per call. ``409 field_locked_by_deployment`` when an env var pins it."""

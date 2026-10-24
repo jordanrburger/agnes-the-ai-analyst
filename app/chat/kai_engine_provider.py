@@ -170,6 +170,7 @@ _CONFLICT_STATUS = 409
 _RATE_LIMITED_STATUS = 429
 _RATE_LIMIT_REFUSAL = "rate_limit"
 _RUN_BUDGET_REFUSAL = "run_budget_exhausted"
+_MONTHLY_BUDGET_REFUSAL = "budget_exhausted"
 _FINISH_REASON_TO_STOP_REASON = {
     "stop": "end_turn",
     "length": "max_tokens",
@@ -181,6 +182,14 @@ _RUN_BUDGET_MESSAGE = (
     "This run reached its run budget, so the agent was stopped. "
     "The agent's owner can raise the run budget in the agent's execution settings."
 )
+_MONTHLY_BUDGET_MESSAGE = (
+    "This agent has used up its monthly token budget, so it cannot answer until the next month. "
+    "The agent's owner can raise the monthly token cap in the agent's boundaries settings."
+)
+_BUDGET_REFUSAL_MESSAGES = {
+    _RUN_BUDGET_REFUSAL: _RUN_BUDGET_MESSAGE,
+    _MONTHLY_BUDGET_REFUSAL: _MONTHLY_BUDGET_MESSAGE,
+}
 _PAUSED_REASON_TURN_BUDGET = "turn-budget"
 TURN_PAUSED_KIND = "turn_paused"
 TURN_PAUSED_MESSAGE = (
@@ -340,6 +349,12 @@ def _default_profile_fingerprint(session_id: str) -> str:
     from app.api.kai import sandbox_profile_fingerprint
 
     return sandbox_profile_fingerprint(session_id)
+
+
+def _budget_refusal(session_id: str, ttl_s: int) -> str | None:
+    from app.api.broker_agent_policy import session_budget_refusal
+
+    return session_budget_refusal(session_id, ttl_s)
 
 
 class _FrameReader(_StreamReaderAdapter):
@@ -1635,7 +1650,13 @@ class KaiEngineHandle:
                 self._finish_turn(state)
                 return
             attachments, text = plan.parts, plan.text
-            await self._forget_stale_run_budget_refusal()
+            await self._forget_stale_budget_refusal()
+            spent = await self._spent_budget()
+            if spent is not None:
+                self._emit_turn_failure(
+                    state, _BUDGET_REFUSAL_MESSAGES[spent], kind=spent, completion=COMPLETION_NOT_SUBMITTED
+                )
+                return
             while True:
                 token = await self._bearer()
                 body = {
@@ -1787,10 +1808,19 @@ class KaiEngineHandle:
             return text
         return f"{seed}\n\n{text}"
 
-    async def _forget_stale_run_budget_refusal(self) -> None:
-        from app.api.broker_agent_policy import consume_run_budget_refusal
+    async def _forget_stale_budget_refusal(self) -> None:
+        from app.api.broker_agent_policy import consume_budget_refusal
 
-        await asyncio.to_thread(consume_run_budget_refusal, self._chat_id)
+        await asyncio.to_thread(consume_budget_refusal, self._chat_id)
+
+    async def _spent_budget(self) -> str | None:
+        ttl_s = self._chat_config.agent_api_budget_cache_ttl_s
+        try:
+            refusal = await asyncio.to_thread(_budget_refusal, self._chat_id, ttl_s)
+        except Exception:
+            logger.warning("kai engine: budget check before the turn failed for %s", self._chat_id, exc_info=True)
+            return None
+        return refusal if refusal in _BUDGET_REFUSAL_MESSAGES else None
 
     @staticmethod
     def _engine_error_message(resp: httpx.Response) -> str:
@@ -1821,8 +1851,8 @@ class KaiEngineHandle:
         completion: str = COMPLETION_UNVERIFIED,
     ) -> None:
         state.failed = True
-        if kind == _RUN_BUDGET_REFUSAL:
-            state.note_cause("run_budget_exhausted")
+        if kind in _BUDGET_REFUSAL_MESSAGES:
+            state.note_cause(kind)
         elif cause:
             state.note_cause(cause)
         frame = {"type": "error", "kind": kind, "message": message, "retry_after_seconds": retry_after_seconds}
@@ -1835,12 +1865,16 @@ class KaiEngineHandle:
         except ValueError:
             body = None
         names = _refusal_names(body) if resp.status_code == _RATE_LIMITED_STATUS else set()
-        if _RUN_BUDGET_REFUSAL in names:
-            from app.api.broker_agent_policy import consume_run_budget_refusal
+        budget_refusal = next((name for name in _BUDGET_REFUSAL_MESSAGES if name in names), None)
+        if budget_refusal is not None:
+            from app.api.broker_agent_policy import consume_budget_refusal
 
-            await asyncio.to_thread(consume_run_budget_refusal, self._chat_id)
+            await asyncio.to_thread(consume_budget_refusal, self._chat_id)
             self._emit_turn_failure(
-                state, _RUN_BUDGET_MESSAGE, kind=_RUN_BUDGET_REFUSAL, completion=COMPLETION_NOT_SUBMITTED
+                state,
+                _BUDGET_REFUSAL_MESSAGES[budget_refusal],
+                kind=budget_refusal,
+                completion=COMPLETION_NOT_SUBMITTED,
             )
         elif _RATE_LIMIT_REFUSAL in names:
             retry_after = _retry_after_seconds(resp, body)
@@ -1857,12 +1891,13 @@ class KaiEngineHandle:
     async def _emit_engine_error(self, state: _TurnState, text: str) -> None:
         if self._stop_requested:
             return
-        from app.api.broker_agent_policy import consume_run_budget_refusal
+        from app.api.broker_agent_policy import consume_budget_refusal
 
         state.failed = True
-        if await asyncio.to_thread(consume_run_budget_refusal, self._chat_id):
-            state.note_cause("run_budget_exhausted")
-            self.stdout.feed_frame({"type": "error", "kind": _RUN_BUDGET_REFUSAL, "message": _RUN_BUDGET_MESSAGE})
+        refused = await asyncio.to_thread(consume_budget_refusal, self._chat_id)
+        if refused is not None:
+            state.note_cause(refused)
+            self.stdout.feed_frame({"type": "error", "kind": refused, "message": _BUDGET_REFUSAL_MESSAGES[refused]})
         else:
             self.stdout.feed_frame({"type": "error", "kind": "engine_error", "message": text})
 

@@ -27,6 +27,33 @@ from sqlalchemy import exc as sa_exc
 from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.read_scope import get_read_scope
+from app.auth.super_admin import (
+    INTERNAL_DATA_RIGHTS,
+    LISTED_MEMBERSHIP_SOURCE,
+    SUPER_ADMIN_MEMBERSHIP_SOURCE,
+    SuperAdminGroupUnavailable,
+    add_super_admin_member,
+    group_display_description,
+    group_display_name,
+    guard_membership_change,
+    guard_protected_group,
+    guard_right_grant,
+    guard_super_admin_change,
+    is_listed_account,
+    is_protected_group,
+    is_reserved_group_name,
+    is_super_admin_group,
+    is_super_admin_session,
+    list_super_admin_members,
+    listed_super_admin_accounts,
+    listed_super_admin_emails,
+    protected_group_ids,
+    remove_super_admin_member,
+    require_super_admin,
+    super_admin_count,
+    super_admin_status,
+    with_listed_super_admin_membership,
+)
 from app.resource_types import ResourceType, list_resource_types
 from app.services.library_sharing import (
     approve_pending_for_grant,
@@ -38,6 +65,7 @@ from app.services.user_shares import shares_owned_by
 from connectors.sharepoint import site_group_map
 from src.audit_helpers import log_safe
 from src.grant_scopes import (
+    AUDIENCE_KIND_GROUP,
     EVERYONE_TARGET_ID,
     EVERYONE_TARGET_LABEL,
     carrier_group_id,
@@ -58,6 +86,7 @@ from src.repositories import (
     users_repo,
 )
 from src.repositories.user_groups import SystemGroupProtected
+from src.service_accounts import is_person
 from src.sharepoint_access.scope import ReadScope
 
 logger = logging.getLogger(__name__)
@@ -210,9 +239,11 @@ async def get_resource_types(
     No DB call — these come from the ``ResourceType`` StrEnum. The shape
     is ``[{key, display_name, description, id_format}]`` so the admin UI
     can render the create-grant form's resource_type dropdown plus a
-    placeholder hint for the ``resource_id`` input.
+    placeholder hint for the ``resource_id`` input. The Transcript access and
+    Audit log access rights are listed only to a super admin.
     """
-    return list_resource_types()
+    viewer_super = is_super_admin_session(user)
+    return [item for item in list_resource_types() if viewer_super or item.get("key") not in _RIGHT_TYPES]
 
 
 # ---------------------------------------------------------------------------
@@ -346,6 +377,7 @@ class AccessOverviewGroup(BaseModel):
     member_count: int
     grant_count: int
     is_everyone: bool
+    super_admin_only: bool = False
 
 
 class AccessOverviewAudience(BaseModel):
@@ -419,7 +451,11 @@ def access_overview(
     """
     from src.db import SYSTEM_EVERYONE_GROUP
 
-    groups_rows = user_groups_repo().list_all()
+    viewer_super = is_super_admin_session(user)
+    all_groups = user_groups_repo().list_all()
+    hidden_ids = {g["id"] for g in all_groups if _hidden_from_viewer(g, viewer_super)}
+    groups_rows = [g for g in all_groups if g["id"] not in hidden_ids]
+    locked_ids = frozenset() if viewer_super else protected_group_ids(groups_rows)
     members_repo = user_group_members_repo()
     grants_repo = resource_grants_repo()
 
@@ -436,8 +472,9 @@ def access_overview(
             {
                 "id": g["id"],
                 "name": g["name"],
-                "display_name": google_group_display_name(g["name"], _derive_origin(g)),
-                "description": g.get("description"),
+                "display_name": _display_name(g),
+                "super_admin_only": g["id"] in locked_ids,
+                "description": group_display_description(g),
                 "is_system": bool(g.get("is_system", False)),
                 "created_by": g.get("created_by"),
                 # Same origin / google-management surface as `/api/admin/groups`
@@ -452,7 +489,7 @@ def access_overview(
                 # came into being. Same `str()` projection as the single-group
                 # payload below, so both spell a timestamp the same way.
                 "created_at": str(g["created_at"]) if g.get("created_at") else None,
-                "member_count": members_repo.count_members(g["id"]),
+                "member_count": _member_count(g, members_repo),
                 "grant_count": grants_repo.count_for_group(g["id"]),
                 # Who is actually in the group, so the UI can report the reach
                 # of a bundle held by SEVERAL groups as a distinct union
@@ -496,7 +533,7 @@ def access_overview(
     # actor's user id; the admin API records an email. Only the ids need a
     # lookup, and `get_info_by_ids` is the existing dual-backend batch reader.
 
-    _grant_rows = grants_repo.list_all()
+    _grant_rows = [r for r in grants_repo.list_all() if _grant_shown(r, viewer_super, hidden_ids)]
     _who: dict[str, str] = {}
     _ids = sorted(
         {
@@ -710,7 +747,7 @@ def access_overview(
             "blocks": list_blocks_for(spec, scope),
         }
         for spec in sorted(
-            (s for s in enabled_resource_types() if s.offered_on_access),
+            (s for s in enabled_resource_types() if s.offered_on_access or (viewer_super and s.key in _RIGHT_TYPES)),
             key=lambda s: _family_rank[s.family],
         )
     ]
@@ -785,6 +822,8 @@ class GroupResponse(BaseModel):
     # row. Null for regular google_sync rows (their email is already in
     # `name`) and for unmapped system rows.
     mapped_email: str | None = None
+    display_name: str = ""
+    super_admin_only: bool = False
 
 
 class CreateGroupRequest(BaseModel):
@@ -863,24 +902,62 @@ def _mapped_email(g: dict) -> str | None:
     return None
 
 
+_RIGHT_TYPES = frozenset(right.value for right in INTERNAL_DATA_RIGHTS)
+
+
+def _display_name(g: dict) -> str:
+    if g.get("is_system"):
+        return group_display_name(g)
+    return google_group_display_name(g["name"], _derive_origin(g))
+
+
+def _member_count(g: dict, members_repo) -> int:
+    if is_super_admin_group(g):
+        return super_admin_count()
+    return members_repo.count_members(g["id"])
+
+
+def _hidden_from_viewer(g: dict, viewer_super: bool) -> bool:
+    return not viewer_super and is_super_admin_group(g)
+
+
+def _grant_shown(grant: dict, viewer_super: bool, hidden_group_ids: set[str]) -> bool:
+    if grant.get("group_id") in hidden_group_ids:
+        return False
+    return viewer_super or grant.get("resource_type") not in _RIGHT_TYPES
+
+
 def _group_to_response(
     g: dict,
     members_repo,
     grants_repo,
+    super_admin_only: bool = False,
 ) -> GroupResponse:
     return GroupResponse(
         id=g["id"],
         name=g["name"],
-        description=g.get("description"),
+        description=group_display_description(g),
         is_system=bool(g.get("is_system", False)),
         origin=_derive_origin(g),
         created_at=str(g["created_at"]) if g.get("created_at") else None,
         created_by=g.get("created_by"),
-        member_count=members_repo.count_members(g["id"]),
+        member_count=_member_count(g, members_repo),
         grant_count=grants_repo.count_for_group(g["id"]),
         is_google_managed=_is_google_managed(g),
         mapped_email=_mapped_email(g),
+        display_name=_display_name(g),
+        super_admin_only=super_admin_only,
     )
+
+
+def _single_group_response(g: dict, user: dict) -> GroupResponse:
+    locked = not is_super_admin_session(user) and is_protected_group(g)
+    return _group_to_response(g, user_group_members_repo(), resource_grants_repo(), locked)
+
+
+def _reject_reserved_name(name: str) -> None:
+    if is_reserved_group_name(name):
+        raise HTTPException(status_code=409, detail=f"The name {name.strip()!r} is reserved for the super admin group")
 
 
 @router.get("/groups", response_model=list[GroupResponse])
@@ -888,10 +965,12 @@ def list_groups(
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
-    groups = user_groups_repo().list_all()
+    viewer_super = is_super_admin_session(user, conn)
+    groups = [g for g in user_groups_repo().list_all() if not _hidden_from_viewer(g, viewer_super)]
+    locked_ids = frozenset() if viewer_super else protected_group_ids(groups)
     members_repo = user_group_members_repo()
     grants_repo = resource_grants_repo()
-    return [_group_to_response(g, members_repo, grants_repo) for g in groups]
+    return [_group_to_response(g, members_repo, grants_repo, g["id"] in locked_ids) for g in groups]
 
 
 @router.get("/groups/reach", response_model=dict)
@@ -1011,11 +1090,9 @@ async def get_group(
     group drawer reads back after a create or rename.
     """
     g = user_groups_repo().get(group_id)
-    if not g:
+    if not g or _hidden_from_viewer(g, is_super_admin_session(user, conn)):
         raise HTTPException(status_code=404, detail="Group not found")
-    members_repo = user_group_members_repo()
-    grants_repo = resource_grants_repo()
-    return _group_to_response(g, members_repo, grants_repo)
+    return _single_group_response(g, user)
 
 
 @router.post("/groups", response_model=GroupResponse, status_code=201)
@@ -1027,6 +1104,7 @@ async def create_group(
     name = payload.name.strip()
     if not name:
         raise HTTPException(status_code=400, detail="Group name is required")
+    _reject_reserved_name(name)
     repo = user_groups_repo()
     if repo.get_by_name(name):
         raise HTTPException(status_code=409, detail=f"Group {name!r} already exists")
@@ -1056,7 +1134,7 @@ async def update_group(
 ):
     repo = user_groups_repo()
     g = repo.get(group_id)
-    if not g:
+    if not g or _hidden_from_viewer(g, is_super_admin_session(user, conn)):
         raise HTTPException(status_code=404, detail="Group not found")
     _guard_google_managed(g)
     if g.get("is_system") and payload.name is not None and payload.name.strip() != g["name"]:
@@ -1072,6 +1150,7 @@ async def update_group(
         )
     updates: dict = {}
     if payload.name is not None and payload.name.strip() != g["name"]:
+        guard_protected_group(g, user, conn)
         updates["name"] = payload.name.strip()
     if payload.description is not None:
         updates["description"] = payload.description
@@ -1084,6 +1163,7 @@ async def update_group(
         # below is the backstop for the race between check and write.
         new_name = updates.get("name")
         if new_name:
+            _reject_reserved_name(new_name)
             clash = repo.get_by_name(new_name)
             if clash and clash["id"] != group_id:
                 raise HTTPException(status_code=409, detail=f"Group {new_name!r} already exists")
@@ -1122,10 +1202,7 @@ async def update_group(
                 ),
             )
         _audit(conn, user["id"], "user_group.updated", f"group:{group_id}", updates)
-    g = repo.get(group_id)
-    members_repo = user_group_members_repo()
-    grants_repo = resource_grants_repo()
-    return _group_to_response(g, members_repo, grants_repo)
+    return _single_group_response(repo.get(group_id), user)
 
 
 @router.delete("/groups/{group_id}", status_code=204)
@@ -1138,6 +1215,7 @@ async def delete_group(
     g = repo.get(group_id)
     if not g:
         raise HTTPException(status_code=404, detail="Group not found")
+    guard_membership_change(g, user, conn)
     _guard_google_managed(g)
     if g.get("is_system"):
         raise HTTPException(status_code=409, detail="Cannot delete a system group")
@@ -1192,16 +1270,78 @@ class AddMemberRequest(BaseModel):
     email: str
 
 
+_SUPER_ADMIN_LISTED = {
+    "error": "super_admin_listed",
+    "message": (
+        "This person is a super admin because their address is listed in access.super_admins in "
+        "instance.yaml. Remove the address there; the API cannot."
+    ),
+}
+
+
+def _grant_super_admin(target: dict, actor: dict) -> bool:
+    if not is_person(target):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "super_admin_must_be_a_person",
+                "message": "A service account or an identity Agnes runs as cannot be a super admin.",
+            },
+        )
+    try:
+        return add_super_admin_member(target["id"], SUPER_ADMIN_MEMBERSHIP_SOURCE, actor.get("email"))
+    except SuperAdminGroupUnavailable:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "super_admin_group_unavailable",
+                "message": "A group that is not the system group holds the name Super Admin. Rename it, then try again.",
+            },
+        )
+
+
+def _revoke_super_admin(user_id: str) -> bool:
+    if is_listed_account(users_repo().get_by_id(user_id)):
+        raise HTTPException(status_code=409, detail=_SUPER_ADMIN_LISTED)
+    return remove_super_admin_member(user_id)
+
+
+def _add_membership(target: dict, group: dict, actor: dict, already: str = "User already a member") -> str:
+    if is_super_admin_group(group):
+        if not _grant_super_admin(target, actor):
+            raise HTTPException(status_code=409, detail=already)
+        return SUPER_ADMIN_MEMBERSHIP_SOURCE
+    members = user_group_members_repo()
+    if members.has_membership(target["id"], group["id"]):
+        raise HTTPException(status_code=409, detail=already)
+    members.add_member(user_id=target["id"], group_id=group["id"], source="admin", added_by=actor.get("email"))
+    return "admin"
+
+
+def _remove_membership(user_id: str, group: dict) -> None:
+    if is_super_admin_group(group):
+        if not _revoke_super_admin(user_id):
+            raise HTTPException(status_code=404, detail="No super admin membership for this user")
+        return
+    if not user_group_members_repo().remove_member(user_id, group["id"], require_source="admin"):
+        raise HTTPException(status_code=404, detail="No admin-managed membership for this user in this group")
+
+
 @router.get("/groups/{group_id}/members", response_model=list[MemberResponse])
 async def list_members(
     group_id: str,
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
-    if not user_groups_repo().get(group_id):
+    g = user_groups_repo().get(group_id)
+    if not g or _hidden_from_viewer(g, is_super_admin_session(user, conn)):
         raise HTTPException(status_code=404, detail="Group not found")
-    rows = user_group_members_repo().list_members_for_group(group_id)
-    return [
+    rows = (
+        list_super_admin_members()
+        if is_super_admin_group(g)
+        else user_group_members_repo().list_members_for_group(group_id)
+    )
+    members = [
         MemberResponse(
             user_id=r["id"],
             email=r["email"],
@@ -1213,6 +1353,18 @@ async def list_members(
         )
         for r in rows
     ]
+    if is_super_admin_group(g):
+        members.extend(
+            MemberResponse(
+                user_id=a["id"],
+                email=a["email"],
+                name=a.get("name"),
+                active=bool(a.get("active", True)),
+                source=LISTED_MEMBERSHIP_SOURCE,
+            )
+            for a in listed_super_admin_accounts(frozenset(r["id"] for r in rows))
+        )
+    return members
 
 
 @router.post("/groups/{group_id}/members", response_model=MemberResponse, status_code=201)
@@ -1225,21 +1377,14 @@ async def add_member(
     g = user_groups_repo().get(group_id)
     if not g:
         raise HTTPException(status_code=404, detail="Group not found")
+    guard_membership_change(g, user, conn)
     _guard_google_managed(g)
     # Case-insensitive: an operator typing the address the way a person
     # writes it must reach the account an OAuth claim created.
     target = users_repo().get_by_email_ci((payload.email or "").strip())
     if not target:
         raise HTTPException(status_code=404, detail=f"User {payload.email!r} not found")
-    members = user_group_members_repo()
-    if members.has_membership(target["id"], group_id):
-        raise HTTPException(status_code=409, detail="User already a member")
-    members.add_member(
-        user_id=target["id"],
-        group_id=group_id,
-        source="admin",
-        added_by=user.get("email"),
-    )
+    source = _add_membership(target, g, user)
     _audit(
         conn,
         user["id"],
@@ -1252,7 +1397,7 @@ async def add_member(
         email=target["email"],
         name=target.get("name"),
         active=bool(target.get("active", True)),
-        source="admin",
+        source=source,
         added_at=None,
         added_by=user.get("email"),
     )
@@ -1265,7 +1410,6 @@ async def remove_member(
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
-    members = user_group_members_repo()
     # Last-admin guard: refuse to remove anyone from the seeded Admin group
     # when they are the only active admin — recovery from zero admins
     # requires direct DB access. Same protection as delete_user / update_user
@@ -1273,6 +1417,7 @@ async def remove_member(
     group = user_groups_repo().get(group_id)
     if not group:
         raise HTTPException(status_code=404, detail="Group not found")
+    guard_membership_change(group, user, conn)
     _guard_google_managed(group)
     if group["name"] == "Admin" and is_user_admin(user_id, conn) and users_repo().count_admins(active_only=True) <= 1:
         raise HTTPException(
@@ -1284,14 +1429,7 @@ async def remove_member(
             status_code=409,
             detail="Everyone is automatic membership — every active account belongs to it and it cannot be removed individually",
         )
-    # Only delete admin-source rows from this endpoint. Google-sync rows
-    # rebuild themselves on next login; system_seed rows survive deploys.
-    removed = members.remove_member(user_id, group_id, require_source="admin")
-    if not removed:
-        raise HTTPException(
-            status_code=404,
-            detail="No admin-managed membership for this user in this group",
-        )
+    _remove_membership(user_id, group)
     _audit(
         conn,
         user["id"],
@@ -1446,6 +1584,15 @@ def _refuse_purchased_grant(grant: dict, user: dict, surface: str) -> None:
 
 def _check_create_grant(payload: CreateGrantRequest, user: dict) -> tuple[ResourceType, str | None]:
     rt = _validate_resource_type(payload.resource_type)
+    guard_right_grant(rt.value, user)
+    if rt.value in _RIGHT_TYPES and payload.resource_id != rt.value:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "right_resource_id",
+                "message": f"The {rt.value} right is granted on itself: send resource_id {rt.value!r}.",
+            },
+        )
     if rt.value == "artifact":
         # Artifact sharing has ONE writer, the sharing API: it takes the
         # artifact's reach lock, checks the live-data audience and bumps
@@ -1735,6 +1882,7 @@ async def update_grant_requirement(
     existing = grants.get(grant_id)
     if not existing:
         raise HTTPException(status_code=404, detail="Grant not found")
+    guard_right_grant(existing["resource_type"], user, conn)
     _refuse_purchased_grant(existing, user, "grant_update")
     if payload.requirement == "required":
         _reject_required_on_user_published(
@@ -1814,6 +1962,7 @@ def _check_delete_grant(grant_id: str, user: dict, *, last_group_check: bool = T
     existing = resource_grants_repo().get(grant_id)
     if not existing:
         raise HTTPException(status_code=404, detail="Grant not found")
+    guard_right_grant(existing["resource_type"], user)
     _refuse_purchased_grant(existing, user, "grant_delete")
     if last_group_check and existing["resource_type"] == ResourceType.MCP_SOURCE.value:
         from app.services.mcp_member_access import is_last_group
@@ -2261,6 +2410,7 @@ class UserMembershipResponse(BaseModel):
     source: str
     added_at: str | None = None
     added_by: str | None = None
+    group_display_name: str = ""
 
 
 class AddUserToGroupRequest(BaseModel):
@@ -2282,9 +2432,11 @@ async def list_user_memberships(
     (deletable from this page) from Google-synced or system-seeded ones
     (read-only — managed by their own writer).
     """
-    if not users_repo().get_by_id(user_id):
+    target = users_repo().get_by_id(user_id)
+    if not target:
         raise HTTPException(status_code=404, detail="User not found")
-    rows = user_group_members_repo().list_groups_with_meta_for_user(user_id)
+    rows = with_listed_super_admin_membership(target, user_group_members_repo().list_groups_with_meta_for_user(user_id))
+    viewer_super = is_super_admin_session(user, conn)
     return [
         UserMembershipResponse(
             group_id=r["group_id"],
@@ -2296,8 +2448,10 @@ async def list_user_memberships(
             source=r["source"],
             added_at=None,
             added_by=None,
+            group_display_name=_display_name(r),
         )
         for r in rows
+        if not _hidden_from_viewer(r, viewer_super)
     ]
 
 
@@ -2315,23 +2469,18 @@ async def add_user_to_group(
     """Add a user to a group from the user-centric page.
 
     Mirror of POST /api/admin/groups/{id}/members but keyed on the user.
-    Always writes ``source='admin'`` so the row survives Google sync.
+    Writes ``source='admin'`` so the row survives Google sync; the Super Admin
+    group gets ``source='super_admin'``, the source that confers the role.
     """
-    if not users_repo().get_by_id(user_id):
+    target = users_repo().get_by_id(user_id)
+    if not target:
         raise HTTPException(status_code=404, detail="User not found")
     group = user_groups_repo().get(payload.group_id)
     if not group:
         raise HTTPException(status_code=404, detail="Group not found")
+    guard_membership_change(group, user, conn)
     _guard_google_managed(group)
-    members = user_group_members_repo()
-    if members.has_membership(user_id, payload.group_id):
-        raise HTTPException(status_code=409, detail="Already a member")
-    members.add_member(
-        user_id=user_id,
-        group_id=payload.group_id,
-        source="admin",
-        added_by=user.get("email"),
-    )
+    source = _add_membership(target, group, user, already="Already a member")
     _audit(
         conn,
         user["id"],
@@ -2350,9 +2499,10 @@ async def add_user_to_group(
                 "created_by": group.get("created_by"),
             }
         ),
-        source="admin",
+        source=source,
         added_at=None,
         added_by=user.get("email"),
+        group_display_name=_display_name(group),
     )
 
 
@@ -2376,6 +2526,7 @@ async def remove_user_from_group(
     group = user_groups_repo().get(group_id)
     if not group:
         raise HTTPException(status_code=404, detail="Group not found")
+    guard_membership_change(group, user, conn)
     _guard_google_managed(group)
     if group["name"] == "Admin" and is_user_admin(user_id, conn) and users_repo().count_admins(active_only=True) <= 1:
         raise HTTPException(
@@ -2387,13 +2538,7 @@ async def remove_user_from_group(
             status_code=409,
             detail="Everyone is automatic membership — every active account belongs to it and it cannot be removed individually",
         )
-    members = user_group_members_repo()
-    removed = members.remove_member(user_id, group_id, require_source="admin")
-    if not removed:
-        raise HTTPException(
-            status_code=404,
-            detail="No admin-managed membership for this user in this group",
-        )
+    _remove_membership(user_id, group)
     _audit(
         conn,
         user["id"],
@@ -2401,6 +2546,95 @@ async def remove_user_from_group(
         f"user:{user_id}",
         {"group_id": group_id, "group_name": group["name"]},
     )
+
+
+class SuperAdminResponse(BaseModel):
+    user_id: str | None = None
+    email: str
+    name: str | None = None
+    active: bool = True
+    listed: bool = False
+    source: str | None = None
+
+
+class SuperAdminsResponse(BaseModel):
+    mode: str
+    super_admins: list[SuperAdminResponse]
+
+
+class AddSuperAdminRequest(BaseModel):
+    email: str
+
+
+@router.get("/super-admins", response_model=SuperAdminsResponse)
+def list_super_admins(user: dict = Depends(require_super_admin)):
+    """Everyone who is a super admin: the addresses listed in ``access.super_admins`` and the members of the
+    Super Admin group. A listed address that has no account yet is shown without a ``user_id``."""
+    listed = listed_super_admin_emails()
+    rows: dict[str, SuperAdminResponse] = {}
+    for member in list_super_admin_members():
+        key = str(member["email"]).strip().lower()
+        rows[key] = SuperAdminResponse(
+            user_id=member["id"],
+            email=member["email"],
+            name=member.get("name"),
+            active=bool(member.get("active", True)),
+            listed=key in listed,
+            source=member["source"],
+        )
+    for email in sorted(listed - set(rows)):
+        account = users_repo().get_by_email_ci(email)
+        rows[email] = SuperAdminResponse(
+            user_id=account["id"] if account else None,
+            email=account["email"] if account else email,
+            name=account.get("name") if account else None,
+            active=bool(account.get("active", True)) if account else False,
+            listed=True,
+        )
+    return SuperAdminsResponse(mode=super_admin_status(), super_admins=[rows[key] for key in sorted(rows)])
+
+
+@router.post("/super-admins", response_model=SuperAdminResponse, status_code=201)
+def add_super_admin(
+    payload: AddSuperAdminRequest,
+    user: dict = Depends(require_super_admin),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """Make an existing account a super admin. Only a super admin, and only while super admin mode is on."""
+    guard_super_admin_change(user, conn)
+    target = users_repo().get_by_email_ci((payload.email or "").strip())
+    if not target:
+        raise HTTPException(status_code=404, detail=f"User {payload.email!r} not found")
+    if not _grant_super_admin(target, user):
+        raise HTTPException(
+            status_code=409,
+            detail={"error": "already_super_admin", "message": f"{target['email']} is already a super admin."},
+        )
+    _audit(conn, user["id"], "super_admin.added", f"user:{target['id']}", {"user_email": target["email"]})
+    return SuperAdminResponse(
+        user_id=target["id"],
+        email=target["email"],
+        name=target.get("name"),
+        active=bool(target.get("active", True)),
+        listed=is_listed_account(target),
+        source=SUPER_ADMIN_MEMBERSHIP_SOURCE,
+    )
+
+
+@router.delete("/super-admins/{user_id}", status_code=204)
+def remove_super_admin(
+    user_id: str,
+    user: dict = Depends(require_super_admin),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """Take the role away from a super admin added here. A listed address can only be removed in instance.yaml."""
+    guard_super_admin_change(user, conn)
+    if not _revoke_super_admin(user_id):
+        raise HTTPException(
+            status_code=404,
+            detail={"error": "not_a_super_admin", "message": "This account is not a member of the super admins."},
+        )
+    _audit(conn, user["id"], "super_admin.removed", f"user:{user_id}", {"user_id": user_id})
 
 
 class UserShareGrant(BaseModel):
@@ -2467,9 +2701,12 @@ def _via(grant: dict) -> dict:
     lets a reader tell a group from the audience that is not one without
     recognising the sentinel.
     """
+    name = grant["audience_name"]
+    if grant["audience_kind"] == AUDIENCE_KIND_GROUP and name:
+        name = group_display_name({"is_system": True, "name": name})
     return {
         "group_id": grant["audience"],
-        "group_name": grant["audience_name"],
+        "group_name": name,
         "kind": grant["audience_kind"],
     }
 

@@ -40,6 +40,7 @@ class MemoryCoordinationBackend(CoordinationBackend):
         # key -> next entry id to hand out (monotonic per key, independent
         # of any caller-supplied "seq" field inside the entry itself).
         self._stream_ids: dict[str, int] = {}
+        self._stream_expiry: dict[str, float] = {}
 
     @staticmethod
     def _now() -> float:
@@ -155,8 +156,17 @@ class MemoryCoordinationBackend(CoordinationBackend):
 
     # -- Streams ------------------------------------------------------------------
 
-    def stream_append(self, key: str, entry: dict, *, maxlen: int) -> str:
+    def _drop_expired_streams(self) -> None:
+        now = self._now()
+        for key in [k for k, expiry in self._stream_expiry.items() if expiry <= now]:
+            self._streams.pop(key, None)
+            self._stream_ids.pop(key, None)
+            del self._stream_expiry[key]
+
+    def stream_append(self, key: str, entry: dict, *, maxlen: int, ttl_s: int) -> str:
         with self._lock:
+            self._drop_expired_streams()
+            self._stream_expiry[key] = self._now() + ttl_s
             stream = self._streams.get(key)
             if stream is None:
                 stream = deque(maxlen=maxlen)
@@ -168,6 +178,7 @@ class MemoryCoordinationBackend(CoordinationBackend):
 
     def stream_read(self, key: str, after_seq: Optional[int] = None) -> list[dict]:
         with self._lock:
+            self._drop_expired_streams()
             stream = self._streams.get(key)
             if stream is None:
                 return []

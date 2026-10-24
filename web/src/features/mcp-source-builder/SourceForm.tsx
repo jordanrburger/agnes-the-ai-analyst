@@ -1,14 +1,5 @@
 import { useState } from 'react'
-import {
-  Badge,
-  Button,
-  Checkbox,
-  FormGroup,
-  Label,
-  TextInput,
-  Textarea,
-  ToggleGroup,
-} from '@keboola/design'
+import { Badge, Button, Checkbox, FormGroup, Label, TextInput, Textarea } from '@keboola/design'
 import { ListSearch, LongList, Note, StateView, matchesAllTerms } from '../../patterns'
 import { BuilderItem, BuilderSection } from '../../patterns/BuilderShell'
 import type { Group } from '../mcp-sources/types'
@@ -20,6 +11,7 @@ import {
   type BuilderTool,
   type McpDraft,
 } from './draft'
+import { Segmented } from '../../patterns/Segmented'
 
 const GROUPS = { one: 'group', other: 'groups' }
 const TOOLS = { one: 'tool', other: 'tools' }
@@ -77,7 +69,7 @@ function Choice({
   onChange: (value: string) => void
 }) {
   return (
-    <ToggleGroup
+    <Segmented
       type="single"
       size="small"
       aria-label={label}
@@ -88,11 +80,11 @@ function Choice({
       }}
     >
       {options.map((option) => (
-        <ToggleGroup.Item key={option.value} value={option.value}>
+        <Segmented.Item key={option.value} value={option.value}>
           {option.label}
-        </ToggleGroup.Item>
+        </Segmented.Item>
       ))}
-    </ToggleGroup>
+    </Segmented>
   )
 }
 
@@ -174,6 +166,7 @@ function AuthSection({
 }: Pick<SourceFormProps, 'draft' | 'onChange' | 'secret' | 'onSecretChange' | 'disabled'>) {
   const method = draft.auth_decided ? draft.auth_method || 'none' : ''
   const label = AUTH_METHODS.find((option) => option.value === method)?.label
+  const stdio = draft.transport === 'stdio'
   return (
     <BuilderSection
       number={2}
@@ -195,12 +188,16 @@ function AuthSection({
           <Field
             id="mcp-secret-env"
             label="Token variable"
-            hint="the NAME of the variable, never the token"
+            hint={
+              stdio
+                ? 'the NAME of the variable the command reads the token from, never the token'
+                : 'optional: the NAME of an allowlisted server variable, never the token. Leave it empty and store the token below.'
+            }
           >
             <TextInput
               id="mcp-secret-env"
               value={draft.auth_secret_env}
-              placeholder="ACME_MCP_TOKEN"
+              placeholder={stdio ? 'ACME_MCP_TOKEN' : undefined}
               disabled={disabled}
               onValueChange={(auth_secret_env) =>
                 onChange({ ...draft, auth_secret_env, introspected: false })
@@ -245,7 +242,7 @@ function AuthSection({
 }
 
 function toolBadge(tool: BuilderTool) {
-  if (tool.readOnly === false) return <Badge color="amber">writes</Badge>
+  if (tool.readOnly === false) return <Badge color="amber-inverse">writes</Badge>
   if (tool.readOnly == null) return <Badge color="gray-inverse">unmarked</Badge>
   return null
 }
