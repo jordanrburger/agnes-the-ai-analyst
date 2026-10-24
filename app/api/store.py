@@ -51,6 +51,7 @@ from fastapi import (
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel
+from sqlalchemy import exc as sa_exc
 
 from app.auth.access import (
     granted_store_entity_ids,
@@ -3746,25 +3747,32 @@ async def create_entity(
         photo_rel = await _save_photo(photo, entity_id) if photo else None
         doc_rels = await _save_docs(docs, entity_id)
 
-        repo.create(
-            id=entity_id,
-            owner_user_id=user["id"],
-            owner_username=username,
-            type=type,
-            name=final_name,
-            title=final_title,
-            synthetic_name=suffixed,
-            description=final_description,
-            category=category,
-            version=version,
-            photo_path=photo_rel,
-            video_url=video_url,
-            doc_paths=doc_rels,
-            file_size=file_size,
-            visibility_status=initial_visibility,
-            tagline=final_tagline,
-            publisher_kind=publisher_kind,
-        )
+        try:
+            repo.create(
+                id=entity_id,
+                owner_user_id=user["id"],
+                owner_username=username,
+                type=type,
+                name=final_name,
+                title=final_title,
+                synthetic_name=suffixed,
+                description=final_description,
+                category=category,
+                version=version,
+                photo_path=photo_rel,
+                video_url=video_url,
+                doc_paths=doc_rels,
+                file_size=file_size,
+                visibility_status=initial_visibility,
+                tagline=final_tagline,
+                publisher_kind=publisher_kind,
+            )
+        except (duckdb.ConstraintException, duckdb.TransactionException, sa_exc.IntegrityError):
+            shutil.rmtree(_entity_dir(entity_id), ignore_errors=True)
+            conflicting = repo.get_by_owner_and_name(user["id"], final_name)
+            if not conflicting:
+                raise
+            raise _owner_name_conflict(conflicting) from None
         _audit(
             conn,
             user["id"],
