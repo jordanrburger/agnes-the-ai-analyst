@@ -147,6 +147,27 @@ Send on every create AND every update:
 Fix a summary later with `artifact_set_summary`; `artifact_suggest_summary`
 drafts one with the instance's model (show it to the user before applying).
 
+### Cover image
+
+The cover is the picture on the artifact's card in the artifacts list, in
+Library tiles and in link previews (always shown at 1200x630). Agnes never
+picks one from the pictures in the document, so supply it yourself:
+
+1. An uploaded cover wins: `artifact_set_cover` / `agnes artifact cover set
+   ID FILE` (or `cover` on create). It is an artifact attribute, not part of
+   a version, so it survives every new version; `artifact_clear_cover`
+   removes it.
+2. Otherwise the document's own link-preview image: put
+   `<meta property="og:image" content="data:image/png;base64,...">` in the
+   `<head>`, ideally 1200x630. Only a `data:` URI counts; Agnes never fetches
+   an `http(s)` image.
+3. With neither, Agnes draws a card from the title and summary.
+
+For a slide deck, use the title slide (a rendered image of it) as the
+cover, not a photo from inside the deck. A cover extracted from a published
+version stays with that version: to change it, publish a new version with a
+new `og:image`, or upload a cover.
+
 ### Examples
 
 MCP, small Markdown document:
