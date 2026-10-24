@@ -2286,6 +2286,7 @@ SWITCHES: tuple[Switch, ...] = (
             "`agnes: {mode: slides}` renders each part between thematic breaks as one slide, and its `agnes.font`, "
             "`agnes.width` and `agnes.design_system` entries style the page (heading and body fonts with Inter as "
             "the default, the page width, and the colours and fonts of a pinned design system). "
+            "A public tag on an artifact's page or in the artifacts list opens the list filtered by that tag. "
             "Off: creating, saving, previewing and publishing a working copy answer 404 and a Markdown document "
             "renders as before; the owner can still list and read their existing working copies to recover their text."
         ),

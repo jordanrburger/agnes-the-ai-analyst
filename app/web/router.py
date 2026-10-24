@@ -10579,6 +10579,7 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
             my_tags = None
 
     from app.artifacts.edit_entry import edit_entry
+    from app.switches import switch_value
 
     web_editor = await asyncio.to_thread(edit_entry, request.app, user, pub, level)
 
@@ -10596,6 +10597,7 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
             **_chrome_ctx(request, user),
             "personal_agent_available": personal_agent_available,
             "web_editor": web_editor,
+            "tags_link_to_list": bool(switch_value("artifact_web_editor")),
             "list_href": _artifact_list_return(request.query_params.get("return")),
             "my_tags": my_tags,
             "pub": decorated,

@@ -12,7 +12,14 @@ import {
   Users,
 } from '@keboola/design/icons'
 import { useState, type MouseEvent, type ReactNode } from 'react'
-import { formatExact, formatTimestamp, KindTile, StatusMark, type Column } from '../../patterns'
+import {
+  formatExact,
+  formatTimestamp,
+  KindTile,
+  StatusMark,
+  TagChip,
+  type Column,
+} from '../../patterns'
 import { readableName } from '../library/ask'
 import { useLookNext } from '../../patterns/look'
 import { STATUS_WORDS } from '../../patterns/statusWords'
@@ -39,6 +46,7 @@ export interface RowContext {
   me: string | null
   activeTags?: readonly string[]
   activeTopics?: readonly string[]
+  onTopic?: (topic: string) => void
   show?: (property: Property) => boolean
   watchPendingId?: string | null
   checked: ReadonlySet<string>
@@ -174,20 +182,35 @@ export function rowTags(
   row: ArtifactRowData,
   active: readonly string[] = [],
   source: 'mine' | 'public' = 'mine',
+  onPick?: (tag: string) => void,
 ): ReactNode[] {
   const all = (source === 'public' ? row.all_topics : row.my_tags) ?? []
   const tags = [...all.filter((t) => active.includes(t)), ...all.filter((t) => !active.includes(t))]
-  const out: ReactNode[] = tags.slice(0, 2).map((tag) => (
-    <Badge
-      key={`${source}:${tag}`}
-      variant="tag"
-      color={active.includes(tag) ? 'blue-inverse' : 'gray-inverse'}
-      title={source === 'mine' ? 'My label: only you see it' : undefined}
-    >
-      {source === 'mine' && <Lock aria-hidden size={10} style={{ marginRight: 3 }} />}
-      {tag}
-    </Badge>
-  ))
+  const out: ReactNode[] = tags.slice(0, 2).map((tag) => {
+    const isActive = active.includes(tag)
+    if (source === 'public')
+      return (
+        <TagChip
+          key={`${source}:${tag}`}
+          active={isActive}
+          onSelect={onPick ? () => onPick(tag) : undefined}
+          selectLabel={isActive ? `Remove tag filter ${tag}` : `Filter by tag ${tag}`}
+        >
+          {tag}
+        </TagChip>
+      )
+    return (
+      <Badge
+        key={`${source}:${tag}`}
+        variant="tag"
+        color={isActive ? 'blue-inverse' : 'gray-inverse'}
+        title="My label: only you see it"
+      >
+        <Lock aria-hidden size={10} style={{ marginRight: 3 }} />
+        {tag}
+      </Badge>
+    )
+  })
   if (tags.length > 2)
     out.push(
       <span
@@ -321,7 +344,7 @@ function SummaryLine({ row }: { row: ArtifactRowData }) {
 
 function NameCell({ row, ctx }: { row: ArtifactRowData; ctx: RowContext }) {
   const tags = [
-    ...(seen(ctx, 'topics') ? rowTags(row, ctx.activeTopics, 'public') : []),
+    ...(seen(ctx, 'topics') ? rowTags(row, ctx.activeTopics, 'public', ctx.onTopic) : []),
     ...(seen(ctx, 'tags') ? rowTags(row, ctx.activeTags) : []),
   ]
   const summary = seen(ctx, 'summary') && Boolean(row.search_snippet || row.head_summary)
@@ -851,7 +874,7 @@ function CoverCard({
   ]
   const flags = seen(ctx, 'marks') ? rowFlags(row, ctx.me, undefined, ctx.unpublished) : []
   const tags = [
-    ...(seen(ctx, 'topics') ? rowTags(row, ctx.activeTopics, 'public') : []),
+    ...(seen(ctx, 'topics') ? rowTags(row, ctx.activeTopics, 'public', ctx.onTopic) : []),
     ...(seen(ctx, 'tags') ? rowTags(row, ctx.activeTags) : []),
   ]
   return (
@@ -896,7 +919,7 @@ export function ArtifactCard({
   const agent = row.created_by_agent_name
   const flags = seen(ctx, 'marks') ? rowFlags(row, ctx.me, undefined, ctx.unpublished) : []
   const tags = [
-    ...(seen(ctx, 'topics') ? rowTags(row, ctx.activeTopics, 'public') : []),
+    ...(seen(ctx, 'topics') ? rowTags(row, ctx.activeTopics, 'public', ctx.onTopic) : []),
     ...(seen(ctx, 'tags') ? rowTags(row, ctx.activeTags) : []),
   ]
   const stateShown = seen(ctx, 'status') && statusMark(row) !== null
