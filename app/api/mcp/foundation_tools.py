@@ -1646,6 +1646,8 @@ ADMIN_TOOL_NAMES: frozenset[str] = frozenset(
     {n for n in FOUNDATION_TOOL_NAMES if n.startswith("admin_")} | ADMIN_GATED_TOOL_NAMES
 )
 
+AUDIT_LOG_TOOL_NAMES: frozenset[str] = frozenset({"activity"})
+
 CHAT_SESSION_TOOL_NAMES: frozenset[str] = frozenset({"remember"})
 
 PERSONAL_HISTORY_TOOL_NAMES: frozenset[str] = frozenset({"past_conversations_search"})
@@ -8120,7 +8122,7 @@ def register_foundation_tools(
         cursor_id: str = "",
         since_ts: str = "",
     ) -> dict:
-        """Tail the unified Activity Center timeline (admin only).
+        """Tail the unified Activity Center timeline (audit log access).
 
         One chronological feed folding in ``audit_log`` (admin/API actions),
         ``sync_history`` (table syncs), ``llm_usage`` (per-call agent token
@@ -8184,7 +8186,8 @@ def register_foundation_tools(
         ``since_minutes_clamped: {"requested", "used"}`` when ``since_minutes``
         was above the max and got clamped (omitted otherwise). Mirrors
         ``GET /api/admin/activity`` and ``agnes admin activity``. Requires
-        an admin PAT.
+        the audit log access right: an admin PAT, or, once the instance
+        reserves that right, a PAT of someone it was granted to.
         """
         if bool(cursor_ts) != bool(cursor_id):
             missing = "cursor_id" if cursor_ts else "cursor_ts"

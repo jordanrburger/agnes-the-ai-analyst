@@ -2328,6 +2328,31 @@ SWITCHES: tuple[Switch, ...] = (
             "Off: a non-admin reads only their own rows."
         ),
     ),
+    Switch(
+        name="super_admin",
+        purpose="rollout",
+        issue=5252,
+        introduced="2026-10-22",
+        config_keys=("access", "super_admin_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="locked",
+        editable=False,
+        lock_reason=(
+            "Turned on by the operator in instance.yaml next to access.super_admins; an admin must not be able "
+            "to turn it on after pre-seeding the role or turn it off."
+        ),
+        description=(
+            "Super admin mode: only a super admin (an email listed under `access.super_admins` in instance.yaml, "
+            "or a member of the `Super Admin` group) changes who is an admin or a super admin, grants the "
+            "Transcript access and Audit log access rights, and changes server configuration and system secrets; "
+            "an admin without those rights no longer reads other people's transcripts or the audit trail of "
+            "everyone. Applies only while at least one email is listed and the instance runs on Postgres; "
+            "otherwise it behaves as off and `/api/health` reports why. Off: every check is today's admin check."
+        ),
+    ),
 )
 
 _BY_NAME: dict[str, Switch] = {s.name: s for s in SWITCHES}

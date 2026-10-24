@@ -68,6 +68,8 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/groups": "user_group.created",
     "POST /api/admin/groups/{group_id}/members": "user_group.member_added",
     "POST /api/admin/users/{user_id}/memberships": "user_group.member_added",
+    "POST /api/admin/super-admins": "super_admin.added",
+    "DELETE /api/admin/super-admins/{user_id}": "super_admin.removed",
     "PUT /api/admin/grants/{grant_id}": "resource_grant.requirement_updated",
     # -- app.api.admin ---------------------------------------------------------
     "DELETE /api/admin/registry/{table_id}": "unregister_table",
@@ -1316,6 +1318,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/users/{user_id}/effective-access": "exempt:ui_support",
     "GET /api/admin/users/{user_id}/library-preview": "exempt:ui_support",
     "GET /api/admin/users/{user_id}/memberships": "exempt:ui_support",
+    "GET /api/admin/super-admins": "exempt:ui_support",
     "GET /api/admin/users/{user_id}/shares": "exempt:ui_support",
     "GET /api/me/effective-access": "exempt:self",
     "GET /api/me/home/day/{kind}": "exempt:self",

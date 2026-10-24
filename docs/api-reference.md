@@ -781,13 +781,20 @@ Platform-wide settings live here, including the data source connection configura
 `_EDITABLE_SECTIONS` in `app/api/admin.py`). Sections outside this allowlist are
 rejected with 400.
 A section that belongs to a locked switch (`data_apps`, `agent_profiles`, `kai`,
-`agents.inbound_triggers`) is refused with 422 `switch_locked`, naming the field
+`agents.inbound_triggers`, `access`) is refused with 422 `switch_locked`, naming the field
 and the switch's `lock_reason`. A key retired from the product (today
 `data_source.keboola.skip_unchanged` and `data_source.bigquery.enforcement_mode`)
 is refused with 422 `retired_key`, and `GET` leaves a leftover value out of the
 sections; sending `null` for it removes the value. A `null` leaf in a patch is "unset": the
 key is removed from the overlay (and a parent left empty with it), so the source
 default applies again; it is never stored as a null.
+
+With super admin mode on, the writes (`POST /api/admin/server-config`,
+`POST /api/admin/server-config/connection-tests` and `POST /api/admin/configure`)
+need a super admin (`403 super_admin_required`); with it off they are admin-only
+as before. The `GET` routes stay with admins and keep secrets masked. The
+`access` section (`access.super_admins`, `access.super_admin_enabled`) belongs to
+the operator and is never writable through this API.
 
 `extraction.image_transcription.enabled` is an editable live switch, default
 `true`. Set it to `false` through `POST /api/admin/server-config` to stop
@@ -1174,7 +1181,10 @@ interactive session and never Admin-group-eligible.
   (count, `last_used_at`, soonest `expires_at`).
 - `POST /api/admin/service-accounts/{service_account_id}/tokens` — mint a
   PAT FOR the account. Session-token-only (a PAT-authenticated admin gets
-  403), same boundary as `POST /auth/tokens`.
+  403), same boundary as `POST /auth/tokens`. With super admin mode on, a
+  service account that holds Transcript access or Audit log access is a
+  protected account: minting for it and the `PATCH` below need a super admin
+  (`403 super_admin_required`).
 - `PATCH /api/admin/service-accounts/{service_account_id}` — body
   `{"active": bool}`; the same `users.active` flip
   `POST /api/users/{user_id}/deactivate` uses (deactivating stops every PAT
@@ -1202,6 +1212,8 @@ identity).
 
 ### `/api/admin/users` — User management
 
+With super admin mode on: `…/activity` needs Audit log access; `…/sessions` and `…/sessions/{session_file}/download` need Transcript access, and `…/sessions/download-all` also needs admin; `…/revoke-sessions` needs a super admin when the target is a protected account.
+
 - /api/admin/users/{user_id}/activity
 - /api/admin/users/{user_id}/effective-access
 - /api/admin/users/{user_id}/library-preview
@@ -1218,6 +1230,8 @@ identity).
 
 ### `/api/admin/groups` — User groups
 
+With super admin mode on, adding or removing members of `Admin`, `Super Admin` and any group that holds Transcript access or Audit log access (`…/members`, `/api/admin/users/{user_id}/memberships`), and renaming or deleting such a group, need a super admin (`403 super_admin_required`). The group name "Super Admin" is reserved, in any letter case, in both states: creating or renaming a group to it is `409`.
+
 - /api/admin/groups
 - /api/admin/groups/reach
 - /api/admin/groups/member-search
@@ -1225,22 +1239,33 @@ identity).
 - /api/admin/groups/{group_id}/members
 - /api/admin/groups/{group_id}/members/{user_id}
 
+### `/api/admin/super-admins` — Super admins
+
+Only with the `super_admin` switch on (`access.super_admin_enabled` plus at least one email in `access.super_admins`); otherwise adding and removing answer 403. CLI `agnes admin super-admin list|add|remove`; deliberately not an MCP tool.
+
+- /api/admin/super-admins — `GET` lists super admins and where each comes from (listed in `access.super_admins`, or a member added by a super admin); `POST {email}` adds an existing person (super admin only; `409 already_super_admin`).
+- /api/admin/super-admins/{user_id} — `DELETE` removes the account's membership of the `Super Admin` group (super admin only; `404 not_a_super_admin` when it has none). An address listed in `access.super_admins` stays a super admin after it, because only the operator removes it from the list.
+
+Gates with the mode on, each a `403` with a typed `detail` and each today's admin gate with the mode off: `super_admin_required` (server configuration and sign-in settings, system secrets, group sources, membership of protected groups, grants of the two rights, protected accounts, code on the server), `transcript_access_required` (the transcript surfaces: sessions, session analysis, conversation export, chat tail and debug, agent run transcripts, memory signals, view-as) and `audit_log_access_required` (activity feed, observability views, a person's activity, session-analysis audit). The routes are listed in their own sections; [`RBAC.md`](RBAC.md#what-a-content-admin-keeps-and-loses) has the whole table.
+
 ### `/api/admin/grants` — Resource grants
 
 - /api/admin/grants
 - /api/admin/grants/{grant_id}
 - /api/admin/grants/reconcile-everyone-scope
-- /api/admin/grants:batch — `POST {items: [{op: "create", group_id, resource_type, resource_id, requirement?, scope?} | {op: "delete", grant_id}]}` (1–500 items), admin only. All or nothing: every item is checked as `POST /api/admin/grants` and `DELETE /api/admin/grants/{grant_id}` check it, plus `409 grant_exists` for a grant that already exists and `409 duplicate_in_batch` for an item repeated in the batch. When any item fails, nothing is written and the response is `422 {error: "grant_batch_refused", message, items: [{index, status, error, message}]}`. An MCP source's last-group rule (`409 member_access_last_group`) is checked against the groups left after the whole batch, so one batch can replace a source's only group. Otherwise the rows are written in one transaction (on the Postgres backend; the frozen DuckDB backend undoes the rows already written instead) and the answer is `200 {created: [Grant], deleted: [grant_id], follow_up_failed: [grant_id]}`; each item writes the same audit row as its single route, plus one `resource_grant.batch_applied` row for the batch. `follow_up_failed` lists grants whose row was written but whose follow-up work (share-request closing, MCP tool grants, Required installs) failed and was logged. A write that loses a race to another change writes nothing and answers `409 grant_batch_conflict`. CLI `agnes admin grant batch FILE`.
+- /api/admin/grants:batch — `POST {items: [{op: "create", group_id, resource_type, resource_id, requirement?, scope?} | {op: "delete", grant_id}]}` (1–500 items), admin only; creating, changing or deleting a grant of `transcript_access` or `audit_log_access` needs a super admin and, while super admin mode is off, is refused for everyone (`super_admin_required`, as an item error in a batch). All or nothing: every item is checked as `POST /api/admin/grants` and `DELETE /api/admin/grants/{grant_id}` check it, plus `409 grant_exists` for a grant that already exists and `409 duplicate_in_batch` for an item repeated in the batch. When any item fails, nothing is written and the response is `422 {error: "grant_batch_refused", message, items: [{index, status, error, message}]}`. An MCP source's last-group rule (`409 member_access_last_group`) is checked against the groups left after the whole batch, so one batch can replace a source's only group. Otherwise the rows are written in one transaction (on the Postgres backend; the frozen DuckDB backend undoes the rows already written instead) and the answer is `200 {created: [Grant], deleted: [grant_id], follow_up_failed: [grant_id]}`; each item writes the same audit row as its single route, plus one `resource_grant.batch_applied` row for the batch. `follow_up_failed` lists grants whose row was written but whose follow-up work (share-request closing, MCP tool grants, Required installs) failed and was logged. A write that loses a race to another change writes nothing and answers `409 grant_batch_conflict`. CLI `agnes admin grant batch FILE`.
 
 ### `/api/admin/access-overview` — Access overview
 
-- /api/admin/access-overview — each group carries `display_name`, the name to show: a Google-synced group's email with the instance's group prefix and domain stripped and the first letter capitalised, any other group's `name`.
+- /api/admin/access-overview — each group carries `display_name`, the name to show: a Google-synced group's email with the instance's group prefix and domain stripped and the first letter capitalised, any other group's `name`. With super admin mode on, the system groups `Admin` and `Super Admin` show `display_name` "Content admin" and "Super admin" (`name` stays the stored name), and `super_admin_only` is true on a group whose members only a super admin changes (`Admin`, `Super Admin` and any group holding Transcript access or Audit log access). The overview leaves out the `Super Admin` group and grants of the two rights for anyone who is not a super admin.
 
 ### `/api/admin/view-as` — Start a read-only view-as session (JSON)
 
-- /api/admin/view-as — `POST {user_id, next?, return_to?}` with the web CSRF token in `X-CSRF-Token`, admin only, from an interactive browser session (a PAT or service token gets `403 view_as_requires_interactive_session`). Same checks, ticket cookie and `view_as.start` audit row as the `POST /admin/view-as` form; returns `{redirect}`, the internal page to open. `400 view_as_self` / `view_as_inactive_user`, `404` for an unknown user. No CLI command or MCP tool by design.
+- /api/admin/view-as — `POST {user_id, next?, return_to?}` with the web CSRF token in `X-CSRF-Token`, admin only (and, with super admin mode on, with Transcript access: `403 transcript_access_required`; a protected account can be viewed only by a super admin: `403 super_admin_required`), from an interactive browser session (a PAT or service token gets `403 view_as_requires_interactive_session`). Same checks, ticket cookie and `view_as.start` audit row as the `POST /admin/view-as` form; returns `{redirect}`, the internal page to open. `400 view_as_self` / `view_as_inactive_user`, `404` for an unknown user. No CLI command or MCP tool by design.
 
 ### `/api/admin/resource-types` — Resource type registry
+
+Admin only. `transcript_access` and `audit_log_access` are listed only to a super admin, so with super admin mode off nobody sees them.
 
 - /api/admin/resource-types
 
@@ -1302,6 +1327,8 @@ see `src/mcp_catalog.py`). Connecting itself still goes through the existing
 `/api/admin/mcp-sources` create/secret/oauth endpoints below, just pre-filled.
 
 ### `/api/admin/mcp-sources` — MCP source management
+
+`auth_secret_env` on an `http` or `sse` source must name an allowlisted variable (the data-source credentials such as `KBC_STORAGE_TOKEN`, `DATABRICKS_TOKEN`, `SHAREPOINT_*`, `SNOWFLAKE_*`, and names the operator adds with `AGNES_CONFIG_SECRET_ENVS`). Any other name is `422` on create, on `preview-introspect`, and on an update that repoints the `url` or changes the field, because the variable's value is sent to the host the source points at. This applies whether or not super admin mode is on, and to a super admin too; store the credential in the vault (`PUT …/{source_id}/secret`) instead. With super admin mode on, a `stdio` source (create, `preview-introspect`, switching a source to `stdio`, or changing what one launches) needs a super admin (`403 super_admin_required`); so does approving a stored `stdio` suggestion.
 
 - /api/admin/mcp-sources
 - /api/admin/mcp-sources/builder/turn
@@ -1491,6 +1518,8 @@ a typed `501 requires_postgres_backend`.
 
 ### `/api/admin/observability` — Observability views
 
+With super admin mode on, `facets`, `kpis` and `views` need Audit log access (`403 audit_log_access_required`): reads need only the right, saving or deleting a view also needs admin. With the mode off they are admin-only. The OTLP headers route under this prefix is a system secret (super admin only while the mode is on).
+
 - /api/admin/observability/facets
 - /api/admin/observability/kpis
 - /api/admin/observability/views
@@ -1581,7 +1610,7 @@ content capped. See [`observability.md`](observability.md) → *Conversation cor
 export* for the full field table, the content-export policy gate, and a pull example.
 
 `GET /api/admin/conversations/corpus?since=&until=&surface=&agent_id=&format=jsonl|json&limit=&cursor=`
-— admin-only, Postgres-only (typed `501` on the frozen DuckDB backend), `since` required
+— admin-only (Transcript access with super admin mode on), Postgres-only (typed `501` on the frozen DuckDB backend), `since` required
 (`400 since_required` without it), refuses `403 content_export_disabled` when the
 instance's `observability.content_export` policy is off/basis-less/excludes workload
 `chat`. Newline-delimited JSON by default (`format=json` for one array); keyset
@@ -1650,6 +1679,8 @@ tool.
 
 ### `/api/admin/sessions` — Session management (admin)
 
+With super admin mode on, every route here needs Transcript access (`403 transcript_access_required`). Reads need only the right, so a holder who is not an admin reads; saving or clearing an annotation and saving or deleting a view also need admin. With the mode off the routes are admin-only.
+
 `GET /list`, `/kpis` and `/facets` read `usage_session_summary`; `/search`
 also reads the transcripts themselves. It matches the session id, the
 session-analysis task label/summary, and then the file's own text — on
@@ -1697,6 +1728,8 @@ own table rather than a scope inside the audit page's saved views, whose one
 - /api/admin/sessions/{username}/{session_file}/transcript
 
 ### `/api/admin/session-analysis` — Conversation facet analysis (admin)
+
+With super admin mode on, every route here needs Transcript access (`403 transcript_access_required`), except `/audit`, which needs Audit log access. Reads need only the right; `run`, `backfill/estimate`, `reextract`, `topics/refit` and the taxonomy edits and rebuilds also need admin. With the mode off the routes are admin-only.
 
 Aggregates over `session_facets` for the `/admin/session-analysis` page,
 plus the management surface that page's strip drives. Postgres-only: on a
@@ -1880,6 +1913,8 @@ and `null` rates.
 
 ### `/api/admin/activity` — Activity feed
 
+With super admin mode on, these routes need Audit log access (`403 audit_log_access_required`); with it off they are admin-only.
+
 - /api/admin/activity
 - /api/admin/activity/health
 - /api/admin/activity/sync
@@ -1903,7 +1938,7 @@ and `null` rates.
 
 ### `/api/admin/initial-workspace` — Initial workspace template
 
-Admin-only (web UI at `/admin/initial-workspace`; no analyst CLI/MCP analogue).
+Admin-only (web UI at `/admin/initial-workspace`; no analyst CLI/MCP analogue); with super admin mode on, storing a repository token, or repointing a repository that already has one, needs a super admin. The same holds for a marketplace repository's token under `/api/marketplaces`.
 `/sync` is the manual "Sync now" action (errors loudly when no repo is
 registered). `/sync-if-configured` is the nightly-scheduler wrapper: it always
 returns 200, short-circuiting to `{"skipped": true, "reason": "not_configured"}`
@@ -3494,7 +3529,7 @@ Admin-only, write-only vault for datasource secrets (`KEBOOLA_STORAGE_TOKEN`, `B
 
 ### `/api/admin/ai/key` — AI key
 
-Admin-only, write-only vault secret `ai/api_key`. `GET` → `{set}` (presence
+Admin-only, write-only vault secret `ai/api_key` (writes need a super admin while super admin mode is on). `GET` → `{set}` (presence
 only), `PUT {value}` → `204` (`422` empty, `409 vault_key_not_configured` or
 `vault_key_invalid`), `DELETE` → `204`. The AI features read the row on every
 call and prefer it over `ai.api_key` in the configuration; after a `DELETE`
@@ -3507,12 +3542,14 @@ stdin, never argv); no MCP tool (vault writes are never MCP-exposed).
 
 ### `/api/admin/slack-secrets` — Slack secret management
 
+Writes need a super admin while super admin mode is on.
+
 - /api/admin/slack-secrets
 - /api/admin/slack-secrets/{name}
 
 ### `/api/admin/wallet` - Agent Wallet key and RPC provisioning
 
-Admin-only, write-only. Writes need a human credential (an interactive session
+Admin-only, write-only (writes need a super admin while super admin mode is on). Writes need a human credential (an interactive session
 or your own full-surface PAT); an agent or stack-surface credential gets 403.
 Never MCP-exposed. Answers `501 requires_postgres_backend` on DuckDB.
 `PUT /rpc-url` takes `{url, network?}`: each network (`base-sepolia`, `base`)
@@ -4148,7 +4185,7 @@ records the error.
 
 ### `/api/admin/support-secrets` - support mirror secret management
 
-Admin-only, write-only vault for the support mirror's two shared secrets,
+Admin-only, write-only vault (writes need a super admin while super admin mode is on) for the support mirror's two shared secrets,
 `AGNES_SUPPORT_INTAKE_SECRET` (this instance to the tracker) and
 `AGNES_SUPPORT_PUSH_SECRET` (the tracker to this instance). Same contract as
 `/api/admin/slack-secrets`: `GET` returns
@@ -4175,7 +4212,7 @@ prompt). Deliberately not MCP-exposed.
 
 ### `/api/admin/data-app-files-secrets` - hosted app file store credentials
 
-Admin-only, write-only vault for the access key pair of the bucket hosted apps
+Admin-only, write-only vault (writes need a super admin while super admin mode is on) for the access key pair of the bucket hosted apps
 store their files in (`data_apps.object_store.*`, set in
 `/admin/server-config`). Only the `s3` backend reads these keys; `gcs` uses the
 instance's service account and `local` the data disk. `bucket_configured` is
@@ -4199,7 +4236,7 @@ MCP-exposed.
 
 ### `/api/admin/jira-secrets` - Jira connector secret management
 
-Admin-only, write-only vault for the Jira connector's two secrets, `api_token`
+Admin-only, write-only vault (writes need a super admin while super admin mode is on) for the Jira connector's two secrets, `api_token`
 (the REST API token) and `webhook_secret` (the HMAC secret Jira signs webhooks
 with), stored as `system_secrets` rows `jira/api_token` and
 `jira/webhook_secret`. `GET` returns
@@ -4226,7 +4263,7 @@ section of `/api/admin/server-config`; a patch carrying `api_token` or
 
 ### `/api/admin/voice-secrets` - voice-call secret management
 
-Admin-only, write-only vault for the three voice-call secrets: `gemini_api_key`
+Admin-only, write-only vault (writes need a super admin while super admin mode is on) for the three voice-call secrets: `gemini_api_key`
 (Google Gemini Live), `twilio_account_sid` and `twilio_auth_token` (phone
 calls and Phone Enrolment), stored as `system_secrets` rows `voice/<name>`.
 `GET` returns `{"secrets": [{name, has_value}]}` (never a value); `PUT {name}`
@@ -4245,7 +4282,7 @@ of the feature: `docs/CONFIGURATION.md` → *Voice calls to agents*.
 
 ### `/api/admin/push-secrets` - Apple push signing keys
 
-Admin-only, write-only vault for the APNs signing key (.p8, an EC P-256 PEM)
+Admin-only, write-only vault (writes need a super admin while super admin mode is on) for the APNs signing key (.p8, an EC P-256 PEM)
 of each environment, stored as `system_secrets` rows
 `push/apns/<environment>/signing_key`. `<environment>` is `sandbox`
 (development builds) or `production` (App Store and TestFlight builds).
@@ -4267,7 +4304,9 @@ not MCP-exposed.
 ### `/api/admin/sso` — External SSO login (runtime-configured OIDC: Entra ID, Okta, generic)
 
 Singleton runtime config for the optional external-identity login (`sso`
-provider slot): the `preset` (`entra`, located by `tenant_id`; `okta` or
+provider slot), changeable only by a super admin while super admin mode is on
+(`PUT /config`, `PUT`/`DELETE /client-secret`, `DELETE /config`, and deleting a
+person's identity binding): the `preset` (`entra`, located by `tenant_id`; `okta` or
 `generic`, located by `issuer`, an absolute https URL with no query or
 fragment whose host resolves to a public address — 422 otherwise), client ID, a write-only Fernet-encrypted client
 secret, the mandatory email-domain allowlist, the provider name (`display_name`,
@@ -4282,7 +4321,7 @@ configured one, and a document whose `authorization_endpoint`,
 `token_endpoint` or `jwks_uri` is not `https://` on the issuer host. `PUT`/`DELETE` on the config and secret are guarded by the
 last-login-door rule (422 `last_login_door` when the operation would leave
 no usable sign-in method). Postgres app-state backend required (typed 501 on
-DuckDB). See `docs/auth-sso-entra.md` and `docs/auth-sso-okta.md`.
+DuckDB). With super admin mode on, `DELETE /api/admin/sso/identities/{user_id}` needs a super admin for every account. See `docs/auth-sso-entra.md` and `docs/auth-sso-okta.md`.
 
 - /api/admin/sso/config
 - /api/admin/sso/client-secret
@@ -4292,7 +4331,7 @@ DuckDB). See `docs/auth-sso-entra.md` and `docs/auth-sso-okta.md`.
 
 ### `/api/admin/group-sources/okta` — Okta group source (runtime-configured)
 
-Reads each user's groups from the Okta API with a service app. Admin only; Postgres app-state only
+Reads each user's groups from the Okta API with a service app. Admin only (with super admin mode on, `PUT /config`, `POST /key` and `PUT /state` need a super admin, and so does deleting any account's binding); Postgres app-state only
 (`501 requires_postgres_backend` otherwise). The signing key is generated server-side and never returned.
 
 - /api/admin/group-sources/okta
@@ -4308,7 +4347,7 @@ Reads each user's groups from the Okta API with a service app. Admin only; Postg
 Reads each user's transitive Entra group memberships from Microsoft Graph with an app registration
 (client credentials), independently of how the user signs in, and writes the same `microsoft_sync`
 rows and `entra:<object id>` groups the Microsoft sign-in sync writes, so a removal in Entra lands
-within 15 minutes whichever door the person used. Admin only; Postgres app-state only
+within 15 minutes whichever door the person used. Admin only (with super admin mode on, `PUT /config`, `PUT`/`DELETE /client-secret` and `PUT /state` need a super admin, and so does deleting any account's binding); Postgres app-state only
 (`501 requires_postgres_backend` otherwise). The client secret is a write-only vault row
 (`PUT`/`DELETE /client-secret`) and is never returned. Reference: `docs/auth-group-sources.md`.
 
@@ -4369,6 +4408,8 @@ path matches. 404 for an unknown email or unit name, `409 directory_disabled` wh
 - /api/directory/unit
 
 ### `/api/admin/db` — Database state and migration
+
+With super admin mode on, `POST /api/admin/db/migrate` and `POST /api/admin/db/cancel/{job_id}` need a super admin (`403 super_admin_required`); `state` and `job/{job_id}` stay admin-only.
 
 - /api/admin/db/cancel/{job_id}
 - /api/admin/db/job/{job_id}
@@ -6683,7 +6724,7 @@ previous owner added — and is never refused (`422 conflicting_group` when
 the same group is also kept). Every successful artifact share (levels
 included) bumps `share_generation`, invalidating outstanding data tokens.
 Artifacts are never granted through `POST /api/admin/grants`
-(`422 use_artifact_sharing`).
+(`422 use_artifact_sharing`). `GET /api/sharing/groups` never offers the `Super Admin` system group, and a share into it is refused like a share into any group the caller may not use.
 
 - /api/sharing/groups
 - /api/sharing/{resource_type}/{resource_id}
@@ -7857,6 +7898,8 @@ paginating a table.
 
 ### `/api/health` — Health checks
 
+`GET /api/health` reports `super_admin`: `off` (the switch is off), `on`, `misconfigured` (switch on, no email listed in `access.super_admins`) or `unsupported_backend` (switch on, DuckDB app-state); the last two behave as `off`.
+
 - /api/health
 - /api/health/detailed
 
@@ -8352,8 +8395,9 @@ for a member, re-mint a deleted token and put a hand-edited setting back);
 `false` when they are not; `null` when the policy could not be read, which the
 CLI treats as "not checked", never as an exemption. It
 composes the caller's identity — account id, display
-name (plus `first_name`, its leading word), email, `is_admin`/`admin_elevated`
-and `credential` kind (`session` | `user_pat` | `stack_pat` | `agent_pat`, from
+name (plus `first_name`, its leading word), email, `is_admin`/`admin_elevated`,
+`is_super_admin` (true only for a super admin while super admin mode is on;
+equal to `is_admin` while it is off) and `credential` kind (`session` | `user_pat` | `stack_pat` | `agent_pat`, from
 `app.auth_context.build_auth_context` — an agent PAT never actually reaches
 this route: `get_current_user` refuses it 401 before a body is produced,
 matching `/api/library`'s ruling, so `agent_pat` documents the wire enum, not
@@ -8786,7 +8830,7 @@ my-contributions, personal, dismiss, provenance, stats, tree, every
 with the legacy store in M7 part B (#3838).
 
 `GET /api/memory/signals` lists the memory signals session analysis records
-when `corporate_memory_v2.enabled` is on — admin only. Query params: `limit` (1-200,
+when `corporate_memory_v2.enabled` is on — admin only, and with super admin mode on it needs Transcript access (`403 transcript_access_required`), because a signal quotes people's words. Query params: `limit` (1-200,
 default 50) and `kind` (one of `user_taught`, `user_corrected`,
 `source_gap`, `knowledge_missing`; an unknown value is a `422`).
 Response: `{signals: [...], counts: {kind: n}}`, both limited to signals from
@@ -9565,6 +9609,8 @@ a statement that would run on the caller's machine is reported with
 
 ### `/api/scripts` — Scheduled scripts
 
+With super admin mode on, `POST /api/scripts/deploy`, `POST /api/scripts/run` and `POST /api/scripts/{script_id}/run` need a super admin (`403 super_admin_required`), because a script runs code on the server. `GET`, `DELETE` and `run-due` stay admin-only, so scripts deployed before the mode was turned on keep running on schedule; the operator reviews `GET /api/scripts` when enabling it.
+
 - /api/scripts
 - /api/scripts/deploy
 - /api/scripts/run
@@ -9976,6 +10022,8 @@ fanned out into group members' installs and cannot be uninstalled
 - /api/user/setup-tokens/{token_id}
 
 ### `/api/users` — User administration
+
+With super admin mode on, an admin who is not a super admin cannot act on a protected account (a super admin, or anyone holding Transcript access or Audit log access) or on an address listed in `access.super_admins`: delete, deactivate, activate, reset and set-password answer `403 super_admin_required`, and `set-password` for another person is super-admin only. `POST /api/users/{user_id}/identity-relink`, `DELETE /api/admin/sso/identities/{user_id}` and the Okta and Entra binding deletes need a super admin for every account, protected or not. A reset or invite link is never returned to such an admin: `POST /api/users/{user_id}/reset-password` and `POST /api/users` with `send_invite` email the link to the person and answer `reset_url: null` / `invite_url: null` (`email_sent` / `invite_email_sent` say whether it went out). Without email configured the answer is `409 link_needs_super_admin`, and only a super admin receives the link in the response. The list leaves out the `Super Admin` group chip for anyone who is not a super admin.
 
 - /api/users
 - /api/users/summary
@@ -10901,7 +10949,7 @@ One `agent_runs` row per agent execution, whatever triggered it (wave 1 of `docs
 
 `GET /api/v1/agents/{slug}/runs/{run_id}` — the same shape plus `prompt` and `outcome`. Those two are on the detail read only: repeating every prompt inline would make a run history both wide and expensive. `outcome` is the run's schema-validated structured answer when the run asked for one (`response_format` on the direct call, or on its schedule) and `null` otherwise. `404 {"code": "run_not_found"}` for an unknown id or one belonging to a different agent — 404 not 403, the same not-leaking-existence posture `GET /api/v1/jobs/{job_id}` documents. A caller the agent is shared with gets `prompt`, `summary` and `outcome` only for a run they started themselves; for anyone else's run those are `null` and `content_withheld` is `true` (same rule as the list).
 
-`GET /api/v1/agents/{slug}/runs/{run_id}/transcript?cursor=&limit=` — what one run said and did. `200 {run_id, status, session_id, turn_id, complete, scope, history, messages, messages_truncated, next_cursor, purchases, purchases_truncated, unattributed_purchases}`. **Who may read it** is decided from what the run record proves, never from who may run the agent: the person who started the run, when its session ran as them; the agent's owner, for a run that ran as the owner (one the owner started, or a schedule or webhook run on the owner's session); or an Admin. Anyone else is `403 {code: "run_transcript_forbidden"}`, and so is every non-Admin when the record cannot prove it (the session was deleted, a person-started run has no starter recorded, or the starter is not who the session ran as). The route still requires the right to run the agent or Admin (an Admin with no run grant addresses the agent by id; a bare slug of someone else's agent is `404 agent_not_found`), chat access (`403 chat_access_denied`), and an agent PAT for this agent (`403 agent_pat_wrong_agent`). Under view-as, a private conversation is `403` too. **`scope`** says what the messages and purchases cover: `turn` — the run's own turn (`turn_id`), which every run started since this change records, chat turns included; `unavailable` — an older run with no turn recorded, where nothing can be attributed to this run with certainty (its session may hold later turns no run row covers), so `messages` and `purchases` are empty. `history` is `exact`, `ambiguous` (`unavailable` scope, or the record cannot prove who the run ran as) or `missing` (the session is gone). `complete` is true once the run's status is final; it says nothing about whether the history is whole. **Messages** are `{id, role, created_at, parts, parts_omitted}`; `parts` is the ordered list of `{type: "text", text, truncated?, original_chars?}` and `{type: "tool", tool_use_id, tool, state, is_error?, approval?, args, args_truncated?, args_original_chars?, result?, result_truncated?, original_chars?}`. A message stored before parts existed comes back as its text followed by its tool calls with no result (`state: "input-available"`). Header values under a key ending in `headers` whose name looks like a credential (`authorization`, `cookie`, `token`, `secret`, `api key`, `password`, `signature`, `payment`) are replaced with `••••••••`, including inside a JSON string, and so is the value of a plain-text `Name: value` header line with such a name (a raw HTTP response, say); nothing else in arguments or results is masked. A turn that was interrupted keeps its interruption notice as a final text part. Limits: text 32,000 characters per part, tool arguments and results 8,000 characters each once serialised (cut to a string with the marker), JSON nested deeper than 20 levels replaced by `"[truncated: depth]"`, 200 parts per message (`parts_omitted`), and about 1,000,000 characters of messages per page — a page that reaches it stops early with `messages_truncated: true` and a `next_cursor` at the next message. `limit` is 1–200 messages (default 50; over 200 is `400 invalid_query`); pass `next_cursor` back as `cursor` (a cursor from another run or another turn is `400 invalid_cursor`). **Purchases** come on the first page only: `{id, state, amount_atomic, amount_usd, network, merchant_origin, reserved_at, resolved_at, refusal}` — never the URL, headers or bodies — at most 200 (`purchases_truncated`); in `turn` scope a purchase recorded without a turn is not listed and is counted in `unattributed_purchases`. Postgres app-state only (typed `501` on DuckDB). Audited as `agent_run.transcript_view` (agent, run, session, `basis` `starter`/`owner`/`admin`, `scope`) and a refusal as `agent_run.transcript_denied`. CLI `agnes agent run show <slug> <run_id> --transcript`, MCP `agent_run_transcript`.
+`GET /api/v1/agents/{slug}/runs/{run_id}/transcript?cursor=&limit=` — what one run said and did. `200 {run_id, status, session_id, turn_id, complete, scope, history, messages, messages_truncated, next_cursor, purchases, purchases_truncated, unattributed_purchases}`. **Who may read it** is decided from what the run record proves, never from who may run the agent: the person who started the run, when its session ran as them; the agent's owner, for a run that ran as the owner (one the owner started, or a schedule or webhook run on the owner's session); or an Admin (with super admin mode on, a holder of Transcript access in place of an Admin). Anyone else is `403 {code: "run_transcript_forbidden"}`, and so is everyone without that basis when the record cannot prove it (the session was deleted, a person-started run has no starter recorded, or the starter is not who the session ran as). The route still requires the right to run the agent or Admin (an Admin with no run grant addresses the agent by id; a bare slug of someone else's agent is `404 agent_not_found`), chat access (`403 chat_access_denied`), and an agent PAT for this agent (`403 agent_pat_wrong_agent`). Under view-as, a private conversation is `403` too. **`scope`** says what the messages and purchases cover: `turn` — the run's own turn (`turn_id`), which every run started since this change records, chat turns included; `unavailable` — an older run with no turn recorded, where nothing can be attributed to this run with certainty (its session may hold later turns no run row covers), so `messages` and `purchases` are empty. `history` is `exact`, `ambiguous` (`unavailable` scope, or the record cannot prove who the run ran as) or `missing` (the session is gone). `complete` is true once the run's status is final; it says nothing about whether the history is whole. **Messages** are `{id, role, created_at, parts, parts_omitted}`; `parts` is the ordered list of `{type: "text", text, truncated?, original_chars?}` and `{type: "tool", tool_use_id, tool, state, is_error?, approval?, args, args_truncated?, args_original_chars?, result?, result_truncated?, original_chars?}`. A message stored before parts existed comes back as its text followed by its tool calls with no result (`state: "input-available"`). Header values under a key ending in `headers` whose name looks like a credential (`authorization`, `cookie`, `token`, `secret`, `api key`, `password`, `signature`, `payment`) are replaced with `••••••••`, including inside a JSON string, and so is the value of a plain-text `Name: value` header line with such a name (a raw HTTP response, say); nothing else in arguments or results is masked. A turn that was interrupted keeps its interruption notice as a final text part. Limits: text 32,000 characters per part, tool arguments and results 8,000 characters each once serialised (cut to a string with the marker), JSON nested deeper than 20 levels replaced by `"[truncated: depth]"`, 200 parts per message (`parts_omitted`), and about 1,000,000 characters of messages per page — a page that reaches it stops early with `messages_truncated: true` and a `next_cursor` at the next message. `limit` is 1–200 messages (default 50; over 200 is `400 invalid_query`); pass `next_cursor` back as `cursor` (a cursor from another run or another turn is `400 invalid_cursor`). **Purchases** come on the first page only: `{id, state, amount_atomic, amount_usd, network, merchant_origin, reserved_at, resolved_at, refusal}` — never the URL, headers or bodies — at most 200 (`purchases_truncated`); in `turn` scope a purchase recorded without a turn is not listed and is counted in `unattributed_purchases`. Postgres app-state only (typed `501` on DuckDB). Audited as `agent_run.transcript_view` (agent, run, session, `basis` `starter`/`owner`/`admin`, `scope`) and a refusal as `agent_run.transcript_denied`. CLI `agnes agent run show <slug> <run_id> --transcript`, MCP `agent_run_transcript`.
 
 **Why a run ended.** Every run row, list and detail, also carries `end_reason`, `compactions` and `end_detail`. `end_reason` is derived on every read, never stored, and is `null` while the run is `queued` or `running`; otherwise one of `not_started` (`start_deadline_passed`), `waiting_for_input`, `cancelled`, `timed_out` (`wait_exhausted`), `budget_exhausted`, `max_turns`, `context_exhausted`, `error`, `output_truncated`, `refused`, `interrupted`, `background_wait` (the turn ended cleanly while background tasks the agent started were still running), `completed` or `unknown`. First match wins and server-side causes and failures outrank engine signals. `completed` needs affirmative terminal evidence from the engine (a result or finish event with a recognised normal stop); a premature end of stream, a missing terminal event or an unrecognised stop reason is `unknown`, and `completed` says the engine's turn terminated normally, not that the task succeeded. `compactions` is the number of context compactions the engine reported: `null` only for runs recorded before this existed or on a DuckDB-backed instance, `0` for a run whose final record counted none; the kai-agent engine's count comes from the `compacting` activity transitions of its stream. `end_detail` holds only closed vocabularies and counts: `engine`, `local_cause` (`human_input_timeout|cancel_requested|budget_exhausted|run_budget_exhausted|turn_crashed|turn_spend_fuse`; a turn paused by the engine's spend fuse is `budget_exhausted`), `result_subtype`, `stop_reason`, `terminal_reason`, `num_turns`, `is_error`, `api_error_status`, `context_exhausted`, `background_tasks_pending` (`null` when the engine does not track them), `compactions_complete` (false when the run ended without a final count, so `compactions` is a lower bound) and `sandbox_restarts` (how many times the native runner's sandbox crashed and was restarted during the run; `0` when it never did, `null` when it was not recorded, as for runs from before it existed). It never carries message text, tool names or engine error strings, and a session purge clears it (`compactions` stays, like the token columns). Recorded for chat turns on the non-API surfaces, `POST /agents/{slug}/responses` and worker runs on Postgres; the multi-turn session API and a DuckDB-backed instance record nothing and leave the fields `null`.
 

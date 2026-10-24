@@ -3,6 +3,7 @@ from __future__ import annotations
 from src.corporate_memory.scope import MemoryReader
 
 import logging
+from functools import cached_property
 from collections.abc import Collection, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
@@ -14,6 +15,7 @@ from app.api.semantic_annotations import SemanticAnnotationAdminOut
 from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import require_person_credential
 from app.auth.elevation import elevation_paused
+from app.auth.super_admin import can_read_transcripts
 from app.services.admin_queue_notify import refreshes_admin_queue, request_refresh
 from app.services.memory_queue_counts import invalidate_counts
 from src.audit_helpers import log_safe
@@ -36,7 +38,13 @@ from src.corporate_memory.check_summary import (
     unfinished_verdict,
     verdict_text,
 )
-from src.corporate_memory.curation import curated_domain_ids, metric_owner_scope, sees_domains, sees_proposal
+from src.corporate_memory.curation import (
+    curated_domain_ids,
+    explicit_curated_domain_ids,
+    metric_owner_scope,
+    sees_domains,
+    sees_proposal,
+)
 from src.corporate_memory.delivery import mark_disputed
 from app.chat.session_export import chat_transcript_exportable
 from src.corporate_memory.evidence_links import ChatAccess, chat_thread_ids, chats_by_id, conversation_url
@@ -632,6 +640,19 @@ class _Reviewer:
     def owns_only(self, row: dict[str, Any]) -> bool:
         return not sees_proposal(self.curated, row) and owner_may_see(self.owned, row)
 
+    @cached_property
+    def _quote_domains(self) -> set[str] | None:
+        if self.curated is not None or can_read_transcripts(self.id):
+            return None
+        return explicit_curated_domain_ids(self.user)
+
+    def withholds_quotes(self, domain_ids: Sequence[str]) -> bool:
+        explicit = self._quote_domains
+        return explicit is not None and not set(domain_ids) & explicit
+
+    def withholds_proposal_quotes(self, row: dict[str, Any]) -> bool:
+        return self.owns_only(row) or self.withholds_quotes((row.get("payload") or {}).get("domain_ids") or [])
+
     def may_decide(self, row: dict[str, Any]) -> bool:
         if row["status"] not in OPEN_STATUSES:
             return False
@@ -892,7 +913,7 @@ def _conversation_url(row: dict[str, Any], reviewer: _Reviewer, chats: Mapping[s
     return conversation_url(
         row,
         viewer_email=str(reviewer.user.get("email") or ""),
-        viewer_is_admin=reviewer.curated is None,
+        viewer_reads_transcripts=reviewer.curated is None and can_read_transcripts(reviewer.id),
         chats=chats,
     )
 
@@ -1275,7 +1296,7 @@ def get_memory_proposal(proposal_id: str, reviewer: _Reviewer = Depends(_proposa
     if not reviewer.sees_proposal(row):
         raise _forbidden()
     return _proposal(
-        row, reviewer, withhold_evidence=reviewer.owns_only(row), can_decide=reviewer.may_decide(row)
+        row, reviewer, withhold_evidence=reviewer.withholds_proposal_quotes(row), can_decide=reviewer.may_decide(row)
     )
 
 
@@ -1322,7 +1343,12 @@ def decide_memory_proposal(
     item = result["item"]
     annotation = result.get("annotation")
     response = MemoryDecisionOut(
-        proposal=_proposal(result["proposal"], reviewer, withhold_evidence=result.get("decided_as") == "metric_owner"),
+        proposal=_proposal(
+            result["proposal"],
+            reviewer,
+            withhold_evidence=result.get("decided_as") == "metric_owner"
+            or reviewer.withholds_proposal_quotes(result["proposal"]),
+        ),
         item=_item(mark_disputed([item])[0], frozenset(), DomainSharing.load()) if item else None,
         annotation=SemanticAnnotationAdminOut.model_validate(annotation) if annotation else None,
     )
@@ -1397,7 +1423,12 @@ def edit_memory_proposal_statement(
         result="success",
     )
     return MemoryStatementEditOut(
-        proposal=_proposal(result["proposal"], reviewer, can_decide=reviewer.may_decide(result["proposal"])),
+        proposal=_proposal(
+            result["proposal"],
+            reviewer,
+            withhold_evidence=reviewer.withholds_proposal_quotes(result["proposal"]),
+            can_decide=reviewer.may_decide(result["proposal"]),
+        ),
         retired_checks=result["retired_checks"],
         checks=result["checks"],
     )
@@ -1451,7 +1482,12 @@ def merge_memory_proposal(
         result="success",
     )
     return MemoryProposalMergeOut(
-        proposal=_proposal(result["proposal"], reviewer, can_decide=reviewer.may_decide(result["proposal"])),
+        proposal=_proposal(
+            result["proposal"],
+            reviewer,
+            withhold_evidence=reviewer.withholds_proposal_quotes(result["proposal"]),
+            can_decide=reviewer.may_decide(result["proposal"]),
+        ),
         merged=result["merged"],
         moved_evidence=result["moved_evidence"],
         retired_checks=result["retired_checks"],
@@ -1528,7 +1564,9 @@ def get_memory_item(item_id: str, reviewer: _Reviewer = Depends(_reviewer)) -> M
         {
             **_item(row, hidden, DomainSharing.load()).model_dump(),
             "revisions": [_revision(r, hidden, names) for r in revisions],
-            "evidence": _evidence_list(evidence, names, reviewer),
+            "evidence": []
+            if reviewer.withholds_quotes(row["domain_ids"])
+            else _evidence_list(evidence, names, reviewer),
             "open_proposals": _open_proposals(item_id, reviewer),
         }
     )

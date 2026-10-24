@@ -641,6 +641,15 @@
         </a>
     </div>
     {% endif %}
+    {% for _holder_entry in admin_nav_holder_entries() %}
+    {% set _holder_on = _holder_entry['href'] == admin_nav_active_href(_path) %}
+    <div class="rail-admin">
+        <a class="rail-i {% if _holder_on %}on{% endif %}" href="{{ _holder_entry['href'] }}"{% if _holder_on %} aria-current="page"{% endif %}>
+            {{ ico.icon(_holder_entry['icon'], 18) }}
+            <span class="rail-i-label">{{ _holder_entry['label'] }}</span>
+        </a>
+    </div>
+    {% endfor %}
     {% endif %}
 
     {# ── Topbar-only overflow menu ("…") ──────────────────────────────────
@@ -1136,6 +1145,7 @@
 {{ _sp('Library › Not added yet', '/library?scope=available', 'Page', 'browse install add available marketplace plugins skills') }}
 {% endif %}
 {% if can_review_memory %}{{ _sp('Improvement', '/admin/improvement', 'Page', 'memory proposals review corporate memory curator') }}{% endif %}
+{% for _holder_entry in admin_nav_holder_entries() %}{{ _sp(_holder_entry['label'], _holder_entry['href'], 'Admin') }}{% endfor %}
 {% if can_wallet %}{{ _sp('Wallet', '/wallet', 'Page', 'balance purchases spending') }}{% endif %}
 {{ _sp('Your activity', '/me/activity', 'Page', 'usage history my activity activity center') }}
 {{ _sp('Settings › Profile', '/settings/profile', 'Settings', 'account profile name display name email password change password') }}

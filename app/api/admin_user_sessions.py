@@ -32,6 +32,7 @@ from pydantic import BaseModel
 
 from app.auth.access import require_admin
 from app.auth.dependencies import _get_db
+from app.auth.super_admin import guard_protected_account, require_audit_log_access, require_transcript_access
 from src.audit_helpers import log_safe
 
 from src.repositories import (
@@ -159,7 +160,7 @@ def list_user_sessions(
     user_id: str,
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_transcript_access),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Return a paginated session list for *user_id*.
@@ -279,6 +280,7 @@ def _withheld_names(names: list[str]) -> set[str]:
 def download_all_sessions(
     user_id: str,
     user: dict = Depends(require_admin),
+    _transcripts: dict = Depends(require_transcript_access),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Stream a ZIP of every *.jsonl under the user's session directories
@@ -358,7 +360,7 @@ def download_all_sessions(
 def download_session(
     user_id: str,
     session_file: str,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_transcript_access),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Stream the raw JSONL for a single session.
@@ -453,7 +455,7 @@ def list_user_activity(
     user_id: str,
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_audit_log_access),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """List audit_log rows for a specific user.
@@ -533,6 +535,7 @@ def revoke_user_sessions(
     that did not happen.
     """
     target = _resolve_user(user_id, conn)
+    guard_protected_account(user_id, user, conn)
 
     from src.repositories import use_pg
 

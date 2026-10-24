@@ -18,7 +18,9 @@ memory_admin_app = typer.Typer(
     no_args_is_help=True,
 )
 
-signals_app = typer.Typer(help="List memory signals recorded by session analysis.", no_args_is_help=True)
+signals_app = typer.Typer(
+    help="List memory signals recorded by session analysis (needs transcript access).", no_args_is_help=True
+)
 memory_admin_app.add_typer(signals_app, name="signals")
 
 proposals_app = typer.Typer(help="Review memory proposals.", no_args_is_help=True)
@@ -69,7 +71,7 @@ def signals_list(
     limit: int = typer.Option(50, "--limit"),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """List memory signals, newest first."""
+    """List memory signals, newest first. Needs transcript access."""
     params: dict = {"limit": limit}
     if kind:
         params["kind"] = kind

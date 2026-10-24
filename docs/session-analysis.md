@@ -18,6 +18,12 @@ listing's own query, so it windows exactly like the rows it filters. Design rati
 Off by default. Turn it on with `session_analysis.enabled: true` in
 `instance.yaml` — see [Configuration](#configuration) below.
 
+Who reads it: facets, summaries and topics are derived from conversations, so
+with super admin mode on the page, its API routes and the CLI need Transcript
+access (the `/audit` panel needs Audit log access instead), and starting a run
+or editing the taxonomy needs admin as well. With the mode off, admins read it
+as before. See [RBAC.md](RBAC.md#super-admin-mode).
+
 ## The two corpora
 
 Facet extraction reads from two independent sources, both normalized into
@@ -621,8 +627,9 @@ stored as an organisation signal: it is a statement about one person, offered
 to that person's notebook when the conversation has an eligible owner (see the
 capture ledger below). The remaining results
 are stored in `memory_signals`, admin-only via
-`GET /api/memory/signals` or `agnes admin memory signals list`, which show only
-signals from the current signals prompt version. Storing a conversation's
+`GET /api/memory/signals` or `agnes admin memory signals list` (with super admin
+mode on they need Transcript access, because a signal quotes people's words),
+which show only signals from the current signals prompt version. Storing a conversation's
 signals at a version replaces that conversation's signals from older versions;
 the same transaction re-points the proposal evidence of every older signal the
 new version finds again and withdraws the evidence of the ones it does not
@@ -765,7 +772,7 @@ first experience.
   cleanly (a `"skipped"` result, not an error) if the feature is off, the
   chat corpus is excluded from `corpora`, or the instance is DuckDB-backed.
 
-Both routes require admin (`Depends(require_admin)`).
+Both routes require admin (`Depends(require_admin)`); with super admin mode on, `/api/admin/session-analysis/run` also needs Transcript access (`require_transcript_access`).
 
 ## Late feedback
 
@@ -1367,7 +1374,7 @@ the page that shows the taxonomy comes in a later slice.
 ### Taxonomy API, CLI and admin edits
 
 `app/api/admin_session_taxonomy.py` serves the taxonomy under
-`/api/admin/session-analysis/taxonomy` (all `require_admin`, Postgres-only):
+`/api/admin/session-analysis/taxonomy` (Postgres-only; the reads need `require_transcript_access` and the edits and rebuilds `require_admin` as well, and with super admin mode off the right is the admin check):
 the tree, one node with its members, and the events, plus the four admin
 edits and a rebuild. The CLI is `agnes admin session-analysis taxonomy
 list|show|events|rename|move|merge|retire|rebuild|refit`. The MCP tool
