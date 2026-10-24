@@ -2,7 +2,9 @@
 
 Every gate on this router uses ``require_admin`` from ``app.auth.access``,
 which checks Admin user_group membership for both OAuth session and PAT
-callers via the same ``_user_group_ids`` lookup.
+callers via the same ``_user_group_ids`` lookup. The server-configuration
+writes use ``require_super_admin`` from ``app.auth.super_admin``, which
+behaves as ``require_admin`` until super admin mode is on.
 """
 
 import contextlib
@@ -37,6 +39,7 @@ from app.api.server_config_settings import ServerConfigSettingsResponse, ServerC
 from app.api.tokens import MAX_PAT_TTL_DAYS
 from app.auth.access import require_admin, require_admin_all_surface
 from app.auth.dependencies import _get_db
+from app.auth.super_admin import require_super_admin
 from app.config_env_refs import SECRET_KEY_PATTERNS, refused_env_refs
 from app.coordination import CoordinationUnavailable
 from app.instance_overlay import deep_merge as _deep_merge
@@ -8979,7 +8982,9 @@ async def get_connection_tests(user: dict = Depends(require_admin)) -> Connectio
 
 
 @router.post("/server-config/connection-tests", response_model=ConnectionTestResult, status_code=201)
-async def post_connection_test(body: ConnectionTestRecord, user: dict = Depends(require_admin)) -> ConnectionTestResult:
+async def post_connection_test(
+    body: ConnectionTestRecord, user: dict = Depends(require_super_admin)
+) -> ConnectionTestResult:
     """Record the result of a connection test run from the page (audited as
     ``connection.test``; the plain result only, never a key)."""
     from app.api.server_config_overview import record_connection_test
@@ -9149,7 +9154,7 @@ def _model_id_warnings(sections: dict[str, dict[str, Any]]) -> list[str]:
 def update_server_config(
     request: ServerConfigUpdateRequest,
     background: BackgroundTasks,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_super_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Patch instance.yaml from the /admin/server-config editor.
@@ -16839,7 +16844,7 @@ def unregister_table(
 def configure_instance(
     request: ConfigureRequest,
     background: BackgroundTasks,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_super_admin),
 ):
     """Configure data source and instance settings via API.
 

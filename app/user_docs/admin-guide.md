@@ -944,6 +944,7 @@ change is intended, run `agnes admin relink-identity <email>`: it removes the
 link and the person's membership snapshot, and their next sign-in links the
 new identity. If you move the instance's SSO sign-in to another Entra
 tenant, every person who signed in before is refused until you relink them.
+With super admin mode on, only a super admin can relink an identity.
 
 ## Coding-agent session telemetry
 
@@ -1036,6 +1037,9 @@ and `/api/admin/telemetry/identities`.
 
 - [Audit log](/admin/activity): every admin action and every action that
   changes a user's setup. It is also where to look for what failed today.
+  With super admin mode on, reading the audit log of everyone needs Audit log
+  access, which only a super admin grants (see [Admin guide: people, groups and
+  access](/documentation/admin-access#super-admins-content-admins-and-the-two-rights)).
   Queries on internal tables record the session and agent identifiers, the
   agent owner and caller, or the data-app viewer. Shared chat sessions record
   the session instead of naming one participant. Restricted sessions still
@@ -1057,7 +1061,9 @@ and `/api/admin/telemetry/identities`.
 - [Analyst sessions](/admin/sessions): Claude Code and web chat
   transcripts, with cost and outcome, to review how people actually use
   {{ brand }}. The User, Model and Tag filters have a search box: type
-  part of a name to narrow the list.
+  part of a name to narrow the list. With super admin mode on, this page and
+  Session analysis need Transcript access, like every other way of reading
+  other people's conversations.
 - [Adoption](/admin/adoption): who is using {{ brand }}, and how often.
   The Connector activity tile, column and trend count tool calls people make
   through Claude connectors, from a public address or a Claude web or desktop
@@ -1068,7 +1074,7 @@ and `/api/admin/telemetry/identities`.
   with the proposed statement, where the evidence came from, who the
   knowledge reaches and its domain, the check result and the next step; opening a
   proposal shows each piece of evidence with the person and kind of source it
-  came from (a chat links to its session transcript for admins, which is audited), who decided it, and the checks with what each expects; its
+  came from (a chat links to its session transcript for people with Transcript access, which is audited), who decided it, and the checks with what each expects; its
   [Corporate memory](/admin/improvement/items) tab is the approved knowledge
   itself, with the conversations that used each item. The other tabs are
   conflicts between items, source gaps (data sources people found wrong or
@@ -1096,7 +1102,9 @@ and `/api/admin/telemetry/identities`.
   prints one question with its 200 most recent conversations and says when
   there are more, and `agnes admin memory questions merge`, `split` and
   `domain` do the same grouping from the CLI. The same review is in the CLI as `agnes admin
-  memory proposals`. Its [Loop health](/admin/improvement/health) tab shows
+  memory proposals`. The list of the signals themselves
+  (`agnes admin memory signals list`) quotes people's words, so with super admin
+  mode on it needs Transcript access. Its [Loop health](/admin/improvement/health) tab shows
   whether each memory job runs, what memory costs, and what became of the
   memory signals session analysis found in conversations: the ones
   stored as signals or as open knowledge questions, the ones dropped with the

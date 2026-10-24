@@ -852,6 +852,11 @@
           },
           "origin": {
             "title": "Origin"
+          },
+          "super_admin_only": {
+            "default": false,
+            "title": "Super Admin Only",
+            "type": "boolean"
           }
         },
         "required": [
@@ -2820,6 +2825,19 @@
           "email"
         ],
         "title": "AddMemberRequest",
+        "type": "object"
+      },
+      "AddSuperAdminRequest": {
+        "properties": {
+          "email": {
+            "title": "Email",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email"
+        ],
+        "title": "AddSuperAdminRequest",
         "type": "object"
       },
       "AddTableRequest": {
@@ -44657,6 +44675,11 @@
             ],
             "title": "Description"
           },
+          "display_name": {
+            "default": "",
+            "title": "Display Name",
+            "type": "string"
+          },
           "grant_count": {
             "default": 0,
             "title": "Grant Count",
@@ -44700,6 +44723,11 @@
             "default": "custom",
             "title": "Origin",
             "type": "string"
+          },
+          "super_admin_only": {
+            "default": false,
+            "title": "Super Admin Only",
+            "type": "boolean"
           }
         },
         "required": [
@@ -72446,17 +72474,28 @@
       },
       "ResetPasswordResponse": {
         "properties": {
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
           "email_sent": {
             "title": "Email Sent",
             "type": "boolean"
           },
           "reset_url": {
-            "title": "Reset Url",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reset Url"
           }
         },
         "required": [
-          "reset_url",
+          "email",
           "email_sent"
         ],
         "title": "ResetPasswordResponse",
@@ -87819,6 +87858,83 @@
         "title": "SummaryUpdate",
         "type": "object"
       },
+      "SuperAdminResponse": {
+        "properties": {
+          "active": {
+            "default": true,
+            "title": "Active",
+            "type": "boolean"
+          },
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "listed": {
+            "default": false,
+            "title": "Listed",
+            "type": "boolean"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
+          }
+        },
+        "required": [
+          "email"
+        ],
+        "title": "SuperAdminResponse",
+        "type": "object"
+      },
+      "SuperAdminsResponse": {
+        "properties": {
+          "mode": {
+            "title": "Mode",
+            "type": "string"
+          },
+          "super_admins": {
+            "items": {
+              "$ref": "#/components/schemas/SuperAdminResponse"
+            },
+            "title": "Super Admins",
+            "type": "array"
+          }
+        },
+        "required": [
+          "mode",
+          "super_admins"
+        ],
+        "title": "SuperAdminsResponse",
+        "type": "object"
+      },
       "SupportSecretBody": {
         "properties": {
           "value": {
@@ -96638,6 +96754,11 @@
               }
             ],
             "title": "Added By"
+          },
+          "group_display_name": {
+            "default": "",
+            "title": "Group Display Name",
+            "type": "string"
           },
           "group_id": {
             "title": "Group Id",
@@ -122014,7 +122135,7 @@
     },
     "/api/admin/resource-types": {
       "get": {
-        "description": "List the resource types defined in app.resource_types.\n\nNo DB call \u2014 these come from the ``ResourceType`` StrEnum. The shape\nis ``[{key, display_name, description, id_format}]`` so the admin UI\ncan render the create-grant form's resource_type dropdown plus a\nplaceholder hint for the ``resource_id`` input.",
+        "description": "List the resource types defined in app.resource_types.\n\nNo DB call \u2014 these come from the ``ResourceType`` StrEnum. The shape\nis ``[{key, display_name, description, id_format}]`` so the admin UI\ncan render the create-grant form's resource_type dropdown plus a\nplaceholder hint for the ``resource_id`` input. The Transcript access and\nAudit log access rights are listed only to a super admin.",
         "operationId": "get_resource_types_api_admin_resource_types_get",
         "parameters": [
           {
@@ -135374,6 +135495,184 @@
         ]
       }
     },
+    "/api/admin/super-admins": {
+      "get": {
+        "description": "Everyone who is a super admin: the addresses listed in ``access.super_admins`` and the members of the\nSuper Admin group. A listed address that has no account yet is shown without a ``user_id``.",
+        "operationId": "list_super_admins_api_admin_super_admins_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuperAdminsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Super Admins",
+        "tags": [
+          "access"
+        ]
+      },
+      "post": {
+        "description": "Make an existing account a super admin. Only a super admin, and only while super admin mode is on.",
+        "operationId": "add_super_admin_api_admin_super_admins_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddSuperAdminRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuperAdminResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add Super Admin",
+        "tags": [
+          "access"
+        ]
+      }
+    },
+    "/api/admin/super-admins/{user_id}": {
+      "delete": {
+        "description": "Take the role away from a super admin added here. A listed address can only be removed in instance.yaml.",
+        "operationId": "remove_super_admin_api_admin_super_admins__user_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Super Admin",
+        "tags": [
+          "access"
+        ]
+      }
+    },
     "/api/admin/support-secrets": {
       "get": {
         "description": "Presence/source status for the two support secrets. Never a value.\n\n``usable`` is whether the resolved value clears the length floor: an\nenvironment value shorter than it reports ``source: env`` and\n``usable: false``, which is the state an operator otherwise cannot see.\nA vault row that cannot be decrypted reports ``source: vault``,\n``usable: false``.",
@@ -137998,7 +138297,7 @@
         ]
       },
       "post": {
-        "description": "Add a user to a group from the user-centric page.\n\nMirror of POST /api/admin/groups/{id}/members but keyed on the user.\nAlways writes ``source='admin'`` so the row survives Google sync.",
+        "description": "Add a user to a group from the user-centric page.\n\nMirror of POST /api/admin/groups/{id}/members but keyed on the user.\nWrites ``source='admin'`` so the row survives Google sync; the Super Admin\ngroup gets ``source='super_admin'``, the source that confers the role.",
         "operationId": "add_user_to_group_api_admin_users__user_id__memberships_post",
         "parameters": [
           {

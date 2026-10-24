@@ -162,7 +162,7 @@ their own usage with `agnes query` instead of an admin page:
 |---|---|---|
 | `agnes_sessions` | `usage_session_summary` | own rows (non-admin) / all (admin, or anyone with `usage_visible_to_everyone` on) |
 | `agnes_telemetry` | `usage_events` | own rows (non-admin) / all (admin, or anyone with `usage_visible_to_everyone` on) |
-| `agnes_audit` | `audit_log` | own rows (non-admin) / all (admin) |
+| `agnes_audit` | `audit_log` | own rows / all for a holder of the audit log right on a full-surface credential (the admin role while super admin mode is off) |
 | `agnes_turns` | `usage_turns` | own rows (non-admin) / all (admin, or anyone with `usage_visible_to_everyone` on) |
 | `agnes_llm_calls` | `llm_calls` | own rows (non-admin) / all (admin, or anyone with `usage_visible_to_everyone` on), except another person's personal-memory calls |
 | `agnes_extraction_runs` | `extraction_runs` | **admin-only** — zero rows for any non-admin |

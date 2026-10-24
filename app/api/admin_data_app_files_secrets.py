@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from app.auth.access import require_admin
+from app.auth.super_admin import require_super_admin
 from app.instance_config import data_apps_files_object_store_config
 from app.secrets_vault import VaultKeyNotConfiguredError
 from src.audit_helpers import log_safe
@@ -51,7 +52,7 @@ def list_data_app_files_secrets(user: dict = Depends(require_admin)) -> DataAppF
 def set_data_app_files_secret(
     name: str,
     body: DataAppFilesSecretBody,
-    user: dict = Depends(require_admin),
+    user: dict = Depends(require_super_admin),
 ):
     vault_name = _vault_name(name)
     value = body.value.strip()
@@ -73,7 +74,7 @@ def set_data_app_files_secret(
 
 
 @router.delete("/data-app-files-secrets/{name}", status_code=204)
-def delete_data_app_files_secret(name: str, user: dict = Depends(require_admin)):
+def delete_data_app_files_secret(name: str, user: dict = Depends(require_super_admin)):
     vault_name = _vault_name(name)
     system_secrets_repo().delete(vault_name)
     log_safe(

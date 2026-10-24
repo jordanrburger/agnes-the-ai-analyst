@@ -15,6 +15,7 @@ import {
   fingerprint,
   TrackedConnectionCard,
   valueOf,
+  WriteControls,
   type ConnectionModule,
 } from './shared'
 
@@ -370,7 +371,7 @@ function SecurityCheckConnection({
       about="Before live data reaches an artifact's script, an AI model checks the code. Pick which model does it."
       status={status}
       note={
-        <>
+        <WriteControls>
           <p>{source}</p>
           <label className="settings__label" htmlFor="security-check-model">
             Model for the security check
@@ -414,7 +415,7 @@ function SecurityCheckConnection({
           >
             {message?.text}
           </p>
-        </>
+        </WriteControls>
       }
       test={{
         label: 'Test model',
@@ -486,7 +487,7 @@ function SummariesConnection({ api }: { api: ApiClient }) {
       status={status}
       facts={[{ label: 'Model used', value: modelText }]}
       note={
-        <>
+        <WriteControls>
           <Switch
             checked={s.llm_enabled}
             disabled={busy || !!s.locked_by_env}
@@ -514,7 +515,7 @@ function SummariesConnection({ api }: { api: ApiClient }) {
           >
             {message?.text}
           </p>
-        </>
+        </WriteControls>
       }
     />
   )

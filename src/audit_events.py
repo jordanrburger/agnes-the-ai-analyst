@@ -3814,6 +3814,10 @@ CATALOG: dict[str, AuditEvent] = {
     "group_source.binding_unlink": AuditEvent(
         "group_source.binding_unlink", "mutation", "An account's binding to a group source was removed."
     ),
+    "super_admin.added": AuditEvent("super_admin.added", "mutation", "A super admin made an account a super admin."),
+    "super_admin.removed": AuditEvent(
+        "super_admin.removed", "mutation", "A super admin took the super admin role away from an account."
+    ),
     "telemetry.ingest_status.read": AuditEvent(
         "telemetry.ingest_status.read", "read", "An admin read the session telemetry ingest status."
     ),

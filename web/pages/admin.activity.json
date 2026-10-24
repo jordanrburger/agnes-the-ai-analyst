@@ -8,6 +8,7 @@
     "title": "Audit log",
     "chrome": "admin",
     "admin": true,
+    "requires": "audit_log_access",
     "legacy": false
   },
   "gate": {

@@ -6342,7 +6342,8 @@ export interface paths {
          *     No DB call — these come from the ``ResourceType`` StrEnum. The shape
          *     is ``[{key, display_name, description, id_format}]`` so the admin UI
          *     can render the create-grant form's resource_type dropdown plus a
-         *     placeholder hint for the ``resource_id`` input.
+         *     placeholder hint for the ``resource_id`` input. The Transcript access and
+         *     Audit log access rights are listed only to a super admin.
          */
         get: operations["get_resource_types_api_admin_resource_types_get"];
         put?: never;
@@ -11897,6 +11898,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/super-admins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Super Admins
+         * @description Everyone who is a super admin: the addresses listed in ``access.super_admins`` and the members of the
+         *     Super Admin group. A listed address that has no account yet is shown without a ``user_id``.
+         */
+        get: operations["list_super_admins_api_admin_super_admins_get"];
+        put?: never;
+        /**
+         * Add Super Admin
+         * @description Make an existing account a super admin. Only a super admin, and only while super admin mode is on.
+         */
+        post: operations["add_super_admin_api_admin_super_admins_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/super-admins/{user_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove Super Admin
+         * @description Take the role away from a super admin added here. A listed address can only be removed in instance.yaml.
+         */
+        delete: operations["remove_super_admin_api_admin_super_admins__user_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/support-secrets": {
         parameters: {
             query?: never;
@@ -12682,7 +12728,8 @@ export interface paths {
          * @description Add a user to a group from the user-centric page.
          *
          *     Mirror of POST /api/admin/groups/{id}/members but keyed on the user.
-         *     Always writes ``source='admin'`` so the row survives Google sync.
+         *     Writes ``source='admin'`` so the row survives Google sync; the Super Admin
+         *     group gets ``source='super_admin'``, the source that confers the role.
          */
         post: operations["add_user_to_group_api_admin_users__user_id__memberships_post"];
         delete?: never;
@@ -33897,6 +33944,11 @@ export interface components {
             name: string;
             /** Origin */
             origin?: unknown;
+            /**
+             * Super Admin Only
+             * @default false
+             */
+            super_admin_only: boolean;
         };
         /** AccessOverviewResource */
         AccessOverviewResource: {
@@ -34559,6 +34611,11 @@ export interface components {
         };
         /** AddMemberRequest */
         AddMemberRequest: {
+            /** Email */
+            email: string;
+        };
+        /** AddSuperAdminRequest */
+        AddSuperAdminRequest: {
             /** Email */
             email: string;
         };
@@ -48182,6 +48239,11 @@ export interface components {
             /** Description */
             description?: string | null;
             /**
+             * Display Name
+             * @default
+             */
+            display_name: string;
+            /**
              * Grant Count
              * @default 0
              */
@@ -48212,6 +48274,11 @@ export interface components {
              * @default custom
              */
             origin: string;
+            /**
+             * Super Admin Only
+             * @default false
+             */
+            super_admin_only: boolean;
         };
         /** GuardrailThresholds */
         GuardrailThresholds: {
@@ -58241,10 +58308,12 @@ export interface components {
         };
         /** ResetPasswordResponse */
         ResetPasswordResponse: {
+            /** Email */
+            email: string;
             /** Email Sent */
             email_sent: boolean;
             /** Reset Url */
-            reset_url: string;
+            reset_url?: string | null;
         };
         /** ResolveBody */
         ResolveBody: {
@@ -63302,6 +63371,34 @@ export interface components {
             /** Summary */
             summary?: string | null;
         };
+        /** SuperAdminResponse */
+        SuperAdminResponse: {
+            /**
+             * Active
+             * @default true
+             */
+            active: boolean;
+            /** Email */
+            email: string;
+            /**
+             * Listed
+             * @default false
+             */
+            listed: boolean;
+            /** Name */
+            name?: string | null;
+            /** Source */
+            source?: string | null;
+            /** User Id */
+            user_id?: string | null;
+        };
+        /** SuperAdminsResponse */
+        SuperAdminsResponse: {
+            /** Mode */
+            mode: string;
+            /** Super Admins */
+            super_admins: components["schemas"]["SuperAdminResponse"][];
+        };
         /** SupportSecretBody */
         SupportSecretBody: {
             /** Value */
@@ -65926,6 +66023,11 @@ export interface components {
             added_at?: string | null;
             /** Added By */
             added_by?: string | null;
+            /**
+             * Group Display Name
+             * @default
+             */
+            group_display_name: string;
             /** Group Id */
             group_id: string;
             /** Group Name */
@@ -90675,6 +90777,145 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ModerationVerificationRequestsResponse"];
                 };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_super_admins_api_admin_super_admins_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuperAdminsResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_super_admin_api_admin_super_admins_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddSuperAdminRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuperAdminResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_super_admin_api_admin_super_admins__user_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Not authenticated */
             401: {
