@@ -7,7 +7,7 @@ import sys
 import tomllib
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import SplitResult, urlsplit
 
 from cli.clients import _toml
 
@@ -136,11 +136,10 @@ def apply_claude(server_url: str, *, force: bool, previous: dict | None = None) 
     return _row("claude-code", "installed", "", grant)
 
 
-def _idna(host: str | None) -> str | None:
-    try:
-        return host.encode("idna").decode("ascii") if host else None
-    except UnicodeError:
-        return None
+def _host(parts: SplitResult) -> str | None:
+    netloc = parts.netloc
+    host = netloc[: netloc.find("]") + 1] if netloc.startswith("[") else netloc.partition(":")[0]
+    return "".join(c.lower() if c.isascii() else c for c in host) or None
 
 
 def _within(value: object, endpoint: str) -> bool:
@@ -152,8 +151,8 @@ def _within(value: object, endpoint: str) -> bool:
         got_port = got.port or DEFAULT_PORTS.get(got.scheme)
     except ValueError:
         return False
-    host = _idna(got.hostname)
-    if got.scheme != want.scheme or host is None or host != _idna(want.hostname) or got_port != want_port:
+    host = _host(got)
+    if got.scheme != want.scheme or host is None or host != _host(want) or got_port != want_port:
         return False
     if got.query or got.fragment or not (got.path == want.path or got.path.startswith(want.path + "/")):
         return False

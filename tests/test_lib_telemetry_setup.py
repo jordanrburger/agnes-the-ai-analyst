@@ -382,7 +382,7 @@ def test_the_header_is_published_only_for_this_servers_otlp_url(home):
     cases = [
         (SERVER, "https://A.EXAMPLE.COM:443/api/otlp/v1/logs", True),
         (idn, f"{idn}/api/otlp/v1/logs", True),
-        (idn, "https://xn--mnich-kva.example/api/otlp", True),
+        ("https://fa\u00df.de", "https://fass.de/api/otlp/v1/logs", False),
         (spaced, f"{spaced}/api/otlp/v1/logs", True),
         (spaced, f"{spaced}/api/otlp/%2e%2e/v1/logs", False),
         (SERVER, "https://a.example.com/api/otlp/v1/../v1/logs", False),
