@@ -63,7 +63,7 @@ def resolve_activity_view(raw: str | None) -> str:
 DEFAULT_PERIOD_DAYS = 30
 
 _LEADERBOARD_FRESH_SECONDS = 600
-_LEADERBOARD_KEEP_SECONDS = 7200
+_LEADERBOARD_KEEP_SECONDS = 26 * 3600
 _LEADERBOARD_REFRESH_LEASE_SECONDS = 300
 _LEADERBOARD_LOCKS_GUARD = threading.Lock()
 _LEADERBOARD_LOCKS: dict[int, threading.Lock] = {}
@@ -392,7 +392,7 @@ def _leaderboard_rows_key(period_days: int) -> str:
     return f"activity:leaderboard_rows:{period_days}"
 
 
-def _cached_leaderboard_rows(key: str, since: datetime) -> tuple[list[dict], float] | None:
+def _cached_leaderboard_rows(key: str, since: datetime) -> tuple[list[dict], bool] | None:
     try:
         raw = coordination().kv_get(key)
     except CoordinationUnavailable:
@@ -401,9 +401,11 @@ def _cached_leaderboard_rows(key: str, since: datetime) -> tuple[list[dict], flo
     if raw is None:
         return None
     entry = json.loads(raw)
-    if entry.get("since") != since.date().isoformat():
-        return None
-    return entry["rows"], float(entry["computed_at"])
+    fresh = (
+        entry.get("since") == since.date().isoformat()
+        and time.time() - float(entry["computed_at"]) < _LEADERBOARD_FRESH_SECONDS
+    )
+    return entry["rows"], fresh
 
 
 def _store_leaderboard_rows(key: str, since: datetime) -> list[dict]:
@@ -451,8 +453,8 @@ def _leaderboard_rows(period_days: int, since: datetime) -> list[dict]:
             cached = _cached_leaderboard_rows(key, since)
             if cached is None:
                 return _store_leaderboard_rows(key, since)
-    rows, computed_at = cached
-    if time.time() - computed_at >= _LEADERBOARD_FRESH_SECONDS:
+    rows, fresh = cached
+    if not fresh:
         _refresh_leaderboard_rows_in_background(key, since)
     return rows
 
