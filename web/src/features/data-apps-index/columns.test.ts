@@ -17,9 +17,13 @@ describe('plainDescription', () => {
       '- one',
       '- *two',
       '  lines*',
+      '',
+      '![Sales chart][chart]',
+      '',
+      '[chart]: https://x.test/chart.png',
     ].join('\n')
     expect(plainDescription(text)).toBe(
-      'Sales Bold with emphasis, italic, code, old and docs one two lines',
+      'Sales Bold with emphasis, italic, code, old and docs one two lines Sales chart',
     )
   })
 })

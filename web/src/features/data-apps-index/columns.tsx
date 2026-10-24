@@ -95,7 +95,7 @@ const BLOCK_PARENTS = new Set([
 
 function markdownText(node: MarkdownNode): string {
   if (typeof node.value === 'string') return node.value
-  if (node.type === 'image') return node.alt ?? ''
+  if (node.type === 'image' || node.type === 'imageReference') return node.alt ?? ''
   if (node.type === 'break') return ' '
   const parts = (node.children ?? []).map(markdownText)
   return parts.join(BLOCK_PARENTS.has(node.type) ? ' ' : '')
