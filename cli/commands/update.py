@@ -255,6 +255,12 @@ def _step_cli(*, quiet: bool, report: list[dict]) -> None:
         )
         return
 
+    relocation = su.relocate_out_of_package(quiet=quiet)
+    if relocation is not None:
+        status = relocation["status"] if relocation["status"] in ("staged", "deferred") else "error"
+        report.append({"stage": "cli", "status": status, "detail": relocation["detail"]})
+        return
+
     info = su._resolve_info(force=False)
     if isinstance(info, su._Redirected):
         # THIS is the unattended path: `agnes init` installs one detached

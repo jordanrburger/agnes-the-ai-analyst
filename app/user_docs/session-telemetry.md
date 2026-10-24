@@ -31,7 +31,14 @@ configures each client it finds:
   small helper script beside it (`telemetry-headers.cmd` on Windows,
   `telemetry-headers.sh` elsewhere) that `otelHeadersHelper` points at. The
   helper does not start `agnes`, so telemetry keeps working while the CLI
-  itself cannot start, for example during an upgrade.
+  itself cannot start, for example during an upgrade. A setup made by an
+  earlier version runs `agnes telemetry headers` instead until the next
+  `agnes telemetry enable` or `agnes update`; if Claude Code's `/status` then
+  says the `otelHeadersHelper` failed with `uv trampoline failed to
+  canonicalize script path`, nothing is sent. On Windows that means the CLI
+  was installed inside the Claude desktop app, and
+  [Troubleshooting](/documentation/troubleshooting#on-windows-agnes-works-only-inside-the-claude-desktop-app)
+  has the fix.
 - **Codex**: an exporter section goes into `$CODEX_HOME/config.toml`
   (`~/.codex/config.toml` by default). Codex keeps the token in that file, which
   is made readable by you only.

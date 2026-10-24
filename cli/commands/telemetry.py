@@ -270,6 +270,7 @@ def enable_telemetry(
             rows.append(
                 {"stage": "claude-code", "status": "not_installed", "detail": "Claude Code not detected", "grant": None}
             )
+        rows.extend(_install_rows(server))
     elif isinstance(grants.get("claude-code"), dict) and telemetry_token.headers_path().exists():
         withheld = telemetry_setup.publish_claude_header(server)
         if withheld:
@@ -312,6 +313,13 @@ def enable_telemetry(
     else:
         trailer = "Session telemetry was not enabled. Fix the rows above, then re-run `agnes telemetry enable`."
     return rows, trailer, not failed and bool(applied)
+
+
+def _install_rows(server: str) -> list[dict]:
+    from cli.lib.windows_install import install_problem
+
+    problem = install_problem(server)
+    return [{"stage": "cli-install", "status": "notice", "detail": problem, "grant": None}] if problem else []
 
 
 @telemetry_app.command("enable")
@@ -359,6 +367,7 @@ def status(as_json: bool = typer.Option(False, "--json", help="Emit a single JSO
     rows = [
         telemetry_setup.state_claude(grants.get("claude-code")),
         telemetry_setup.state_codex(grants.get("codex"), record["token"] if record else None),
+        *_install_rows(resolve_server_url() or ""),
     ]
     from cli.lib.telemetry_policy import required_by_server
 

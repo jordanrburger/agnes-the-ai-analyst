@@ -434,6 +434,10 @@ _NON_SQL_QUOTED_FAMILIES: list[tuple[str, str]] = [
         "coverage selector: a template path quoted to grep for its include/extends references in template sources, not a SQL identifier",
     ),
     (
+        r'cli/lib/windows_install\.py:\d+:.*\$env:\{name\} = "\{_powershell_profile_path',
+        "Windows install hint: a PowerShell $env:NAME = \"<path>\" assignment printed for the user to paste, not a SQL identifier",
+    ),
+    (
         r'"\{html\.escape\([^)]*quote=True\)\}"',
         "HTML attribute value escaped for the attribute context (artifacts page chrome), not a SQL identifier",
     ),
