@@ -993,6 +993,7 @@ async def create_agent(
 
     named_by_template = not payload.name.strip()
     slug = "" if named_by_template else (payload.slug or "").strip()
+    slug_derived = not slug
     if slug:
         _validate_new_slug(slug)
     else:
@@ -1003,7 +1004,7 @@ async def create_agent(
         slug = _unique_slug(_auto_slug(name), user["id"])
 
     repo = agents_repo()
-    if repo.get_by_slug(user["id"], slug) is not None:
+    if not slug_derived and repo.get_by_slug(user["id"], slug) is not None:
         raise _err(409, "slug_taken", f"slug '{slug}' is already in use")
 
     # status: 'ready' unless the caller explicitly asks for 'draft' (the
@@ -1036,43 +1037,36 @@ async def create_agent(
         (a["id"] for a in named if a["owner_user_id"] == user["id"]),
         (a["id"] for a in named if a["owner_user_id"] != user["id"]),
     )
-    try:
-        # API-created agents default all four scope modes to 'selected'
-        # (spec §1) — the repo's own defaults are 'all', which is only
-        # correct for the seeded default agent, so pass them explicitly.
-        repo.create(
-            id=agent_id,
-            owner_user_id=user["id"],
-            name=name,
-            slug=slug,
-            description=payload.description,
-            system_prompt=system_prompt,
-            model=payload.model,
-            token_budget_monthly=payload.token_budget_monthly,
-            plugins_mode="selected",
-            connections_mode="selected",
-            tables_mode="selected",
-            memory_mode="selected",
-            graph_mode=graph_mode,
-            status=status,
-            # Builder-shape projections (Task C1.1) — same columns, same
-            # opaque JSON-text encoding the retired `/agents` builder router
-            # used.
-            role=_field("role", payload.role, ""),
-            tone=_field("tone", payload.tone, "concise"),
-            greeting=_field("greeting", payload.greeting, ""),
-            knowledge=json.dumps(payload.knowledge) if payload.knowledge is not None else None,
-            plugins=json.dumps(payload.plugins) if payload.plugins is not None else None,
-            surfaces=json.dumps(payload.surfaces) if payload.surfaces is not None else None,
-        )
-    except (duckdb.ConstraintException, sa_exc.IntegrityError):
-        # Covers the tombstoned-slug race the pre-check above can't see
-        # (get_by_slug only matches deleted_at IS NULL rows) — UNIQUE
-        # (owner_user_id, slug) is unconditional, so a tombstoned slug still
-        # raises here. DuckDB raises ConstraintException, Postgres (via
-        # SQLAlchemy) raises IntegrityError — anything else is a genuine
-        # 500, not a slug conflict, and must propagate.
-        raise _err(409, "slug_taken", f"slug '{slug}' is already in use")
+    while True:
+        try:
+            repo.create(
+                id=agent_id,
+                owner_user_id=user["id"],
+                name=name,
+                slug=slug,
+                description=payload.description,
+                system_prompt=system_prompt,
+                model=payload.model,
+                token_budget_monthly=payload.token_budget_monthly,
+                plugins_mode="selected",
+                connections_mode="selected",
+                tables_mode="selected",
+                memory_mode="selected",
+                graph_mode=graph_mode,
+                status=status,
+                role=_field("role", payload.role, ""),
+                tone=_field("tone", payload.tone, "concise"),
+                greeting=_field("greeting", payload.greeting, ""),
+                knowledge=json.dumps(payload.knowledge) if payload.knowledge is not None else None,
+                plugins=json.dumps(payload.plugins) if payload.plugins is not None else None,
+                surfaces=json.dumps(payload.surfaces) if payload.surfaces is not None else None,
+            )
+            break
+        except (duckdb.ConstraintException, duckdb.TransactionException, sa_exc.IntegrityError):
+            retry_slug = _unique_slug(_auto_slug(name), user["id"]) if slug_derived else slug
+            if retry_slug == slug:
+                raise _err(409, "slug_taken", f"slug '{slug}' is already in use") from None
+            slug = retry_slug
 
     # SAME scope-write path as the /agents builder (Task C1.1) — one
     # enforcement mapping regardless of which surface created the agent.
@@ -2134,20 +2128,30 @@ async def save_agent_as_template(
         raise _err(403, "group_not_shareable", "you cannot share into one of those groups")
 
     slug = _slug_for(title, user["id"])
-    created = await create_entity_from_markdown(
-        CreateFromMarkdownBody(
-            type="agent",
-            name=slug,
-            title=title,
-            description=description,
-            skill_md=template_markdown(row, slug, title, description),
-            access="private",
-        ),
-        background_tasks,
-        request,
-        user=user,
-        conn=conn,
-    )
+    while True:
+        try:
+            created = await create_entity_from_markdown(
+                CreateFromMarkdownBody(
+                    type="agent",
+                    name=slug,
+                    title=title,
+                    description=description,
+                    skill_md=template_markdown(row, slug, title, description),
+                    access="private",
+                ),
+                background_tasks,
+                request,
+                user=user,
+                conn=conn,
+            )
+            break
+        except HTTPException as exc:
+            if not (isinstance(exc.detail, dict) and exc.detail.get("code") == "conflict_owner_name"):
+                raise
+            retry_slug = _slug_for(title, user["id"])
+            if retry_slug == slug:
+                raise
+            slug = retry_slug
     if group_ids:
         set_shares(
             resource_type="store_entity",
