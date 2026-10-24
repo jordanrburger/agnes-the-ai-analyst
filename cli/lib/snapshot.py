@@ -242,7 +242,7 @@ def create_snapshot_core(
         except httpx.HTTPError as e:
             raise SnapshotError(
                 f"Error: could not reach server ({e.__class__.__name__}). "
-                f"Run `agnes init --server-url <url> --token <pat>` first.",
+                f"Run `agnes init --server-url <url> --token-file <path>` first.",
                 code="server_unreachable",
                 exit_code=7,
             ) from e
