@@ -109,6 +109,7 @@ function mount(
   url = '/artifacts',
   isAdmin = false,
   appsMerged = true,
+  webEditor = false,
 ) {
   handlers.set('GET /api/artifacts', listHandler())
   handlers.set('GET /api/artifacts/facets', () => json(FACETS))
@@ -124,7 +125,13 @@ function mount(
     instance: { name: 'Acme Analyst', brand: 'Agnes' },
     route: '/artifacts',
     routes: [{ path: '/artifacts', spa: true }],
-    artifacts: { public_links: true, default_visibility: 'instance', host: null, apps: appsMerged },
+    artifacts: {
+      public_links: true,
+      default_visibility: 'instance',
+      host: null,
+      apps: appsMerged,
+      web_editor: webEditor,
+    },
   }
   const history = createMemoryHistory({ initialEntries: [url] })
   const router = createAppRouter(bootstrap, api, history)
@@ -261,6 +268,29 @@ describe('ArtifactsFiltersPage', () => {
     )
     await waitFor(() => expect(history.location.search).not.toContain('owner='))
     expect(history.location.search).toContain('topic=pricing')
+  })
+
+  it('a public tag on a row filters the list by it only where the web editor is on', async () => {
+    const user = userEvent.setup()
+    const { history } = mount(
+      { 'GET /api/artifacts/working-copies': () => json({ data: [], next_cursor: null }) },
+      '/artifacts',
+      false,
+      true,
+      true,
+    )
+    const chips = await screen.findAllByRole('button', { name: 'Filter by tag pricing' })
+    await user.click(chips[0] as HTMLElement)
+    await waitFor(() => expect(history.location.search).toContain('topic=pricing'))
+    const active = await screen.findAllByRole('button', { name: 'Remove tag filter pricing' })
+    await user.click(active[0] as HTMLElement)
+    await waitFor(() => expect(history.location.search).not.toContain('topic='))
+  })
+
+  it('a public tag on a row is plain text where the web editor is off', async () => {
+    mount()
+    await screen.findAllByText('pricing')
+    expect(screen.queryByRole('button', { name: 'Filter by tag pricing' })).not.toBeInTheDocument()
   })
 
   it('a new user can start an artifact from an empty page with no empty toolbar', async () => {

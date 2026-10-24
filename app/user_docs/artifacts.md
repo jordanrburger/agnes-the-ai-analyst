@@ -764,7 +764,9 @@ lists the things you can filter by: **My labels** (your own, private),
 **Kind** (page, report or app; report only when your instance has metric
 governance on), **Status** (draft or final), **Data** (live or static), **Owner**, **Agent**,
 **Tags** (the public tags an artifact carries, the same for everyone, unlike
-your labels), **Access** (private, selected
+your labels; where the web editor is on, clicking a tag on an artifact's page
+or in the list filters the list by it, and clicking it in the list again
+removes that filter), **Access** (private, selected
 people, everyone or a public link), **Edited** (today, the last 7 days, the
 last 30 days, or older than 30 days) and **Comments** (has open comments or
 not). Pick one to see its values and how many artifacts each would show with
