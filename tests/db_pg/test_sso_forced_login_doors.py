@@ -147,7 +147,7 @@ def test_auth_token_unknown_forced_address_matches_unknown_elsewhere(forced_env)
     inside = client.post("/auth/token", json={"email": f"ghost@{FORCED_DOMAIN}", "password": PASSWORD})
     outside = client.post("/auth/token", json={"email": f"ghost@{OTHER_DOMAIN}", "password": PASSWORD})
     assert inside.status_code == outside.status_code == 401
-    assert inside.json()["detail"] == outside.json()["detail"]
+    assert inside.json() == outside.json()
 
 
 def test_password_login_web_redirects_forced_domain_to_sso(forced_env):

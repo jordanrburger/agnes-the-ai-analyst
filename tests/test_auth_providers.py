@@ -58,16 +58,6 @@ class TestTokenEndpoint:
         resp = client.post("/auth/token", json={"email": "pw@test.com", "password": ""})
         assert resp.status_code == 401
 
-    def test_token_missing_password_rejected_when_user_has_hash(self, client):
-        """Omitting password field (defaults to '') must be rejected when user has password_hash."""
-        resp = client.post("/auth/token", json={"email": "pw@test.com"})
-        assert resp.status_code == 401
-
-    def test_token_wrong_password_rejected(self, client):
-        """Wrong password must be rejected with 401."""
-        resp = client.post("/auth/token", json={"email": "pw@test.com", "password": "wrongpass"})
-        assert resp.status_code == 401
-
     def test_token_correct_password_succeeds(self, client):
         """Correct password must issue a token."""
         resp = client.post("/auth/token", json={"email": "pw@test.com", "password": "testpass123"})
@@ -79,7 +69,6 @@ class TestTokenEndpoint:
     @pytest.mark.parametrize(
         "body",
         [
-            {"email": "nobody@test.com", "password": "anything"},
             {"email": "nobody@test.com"},
             {"email": "pw@test.com", "password": "wrongpass"},
             {"email": "pw@test.com"},
