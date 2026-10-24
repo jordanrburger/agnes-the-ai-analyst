@@ -133573,6 +133573,15 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description `wallet_disabled`: the `wallet` switch is off and the catalog was never synced. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WalletError"];
+                };
+            };
             /** @description A parameter is malformed. */
             422: {
                 headers: {

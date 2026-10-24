@@ -4154,13 +4154,14 @@ method, price_usd, pay_to, network, scheme}], catalog_synced_at}`, cheapest
 first and, at equal price, most recently updated first, at most `limit` (1-100,
 default 20). `catalog_synced_at` is the last complete refresh (ISO 8601 UTC, or
 `null`). Read-only: nothing is reserved, signed or paid, no outbound request is
-made, and the `wallet` switch does not gate it. Any signed-in caller may use it:
+made, and the `wallet` switch does not gate a search of an existing copy. Any signed-in caller may use it:
 a person, an agent run's `wallet_discover` tool (in-sandbox on the native
 runner, the MCP foundation tool on the `kai-agent` engine), or an agent PAT
 (`agnes wallet discover`). A listing is not an endorsement; quote before
 buying. A malformed `max_price_usd` is `422 invalid_request`; a catalog copy
 that has never been filled is `503 discovery_unavailable` (`detail: "catalog
-not synced yet"`). Answers `501 requires_postgres_backend` on DuckDB.
+not synced yet"`) while the `wallet` switch is on and `404 wallet_disabled`
+while it is off. Answers `501 requires_postgres_backend` on DuckDB.
 
 The copy is filled by the `wallet-catalog-sync` worker job (light lane), which
 the scheduler runs every hour on Postgres while the `wallet` switch is on. It
