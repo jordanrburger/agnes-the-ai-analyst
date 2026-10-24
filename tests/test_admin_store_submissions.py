@@ -2518,8 +2518,16 @@ class TestQuarantineGates:
         404 — same as if the entity didn't exist (no leak via 403).
         Covers every ``_enforce_visibility`` caller in app/api/store.py
         + the marketplace flea detail."""
-        owner_id, _ = _create_user(web_client, "owner@x.com")
+        from src.repositories.store_entities import StoreEntitiesRepository
+
+        owner_id, owner_cookies = _create_user(web_client, "owner@x.com")
         entity_id, _sub_id = _seed_quarantined_entity(owner_id, "owner@x.com", "q3")
+        (get_store_dir() / entity_id / "cover.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+        conn = get_system_db()
+        StoreEntitiesRepository(conn).update(entity_id, photo_path="cover.png")
+        conn.close()
+        r = web_client.get(f"/api/store/entities/{entity_id}/photo", cookies=owner_cookies)
+        assert r.status_code == 200, "owner still sees the photo"
 
         _, intruder_cookies = _create_user(web_client, "snoop@x.com")
         r = web_client.get(
@@ -2536,7 +2544,7 @@ class TestQuarantineGates:
             f"/api/store/entities/{entity_id}/photo",
             cookies=intruder_cookies,
         )
-        assert r.status_code == 404, "photo must 404 for non-owner"
+        assert (r.status_code, r.json()["detail"]) == (404, "photo_not_found"), "photo must 404 for non-owner"
         r = web_client.get(
             f"/api/store/entities/{entity_id}/docs/anything.md",
             cookies=intruder_cookies,

@@ -2298,17 +2298,10 @@ async def get_entity_photo(
     w: str | None = Query(
         None, description="Serve a resized WebP variant (480 or 960); any other value serves the original"
     ),
-    _user: dict = Depends(get_current_user),
+    user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
-    """Serve a flea-market entity's cover photo.
-
-    **Auth model: login-only, no per-entity visibility check.** Cover
-    photos are uploader-designed showcase images — they exist to be seen
-    and carry no PII / source / secrets. The previous
-    ``_enforce_visibility`` check serialized every request through a DB
-    join (same ``_system_db_lock`` rationale as
-    ``app/api/marketplace.py:curated_asset``). Login still required.
+    """Serve a flea-market entity's cover photo to a caller who can see the entity.
 
     Cache: bytes change exactly when ``store_entities.version_no`` bumps,
     and listing endpoints append ``?v=<version_no>`` to the photo URL,
@@ -2318,10 +2311,14 @@ async def get_entity_photo(
     entity = store_entities_repo().get(entity_id)
     if not entity or not entity.get("photo_path"):
         raise HTTPException(status_code=404, detail="photo_not_found")
+    try:
+        _enforce_visibility(entity, user, conn)
+    except HTTPException:
+        raise HTTPException(status_code=404, detail="photo_not_found")
     abs_path = _entity_dir(entity_id) / entity["photo_path"]
     if not abs_path.is_file():
         raise HTTPException(status_code=404, detail="photo_not_found")
-    photo_headers = {"Cache-Control": "public, max-age=2592000, immutable"}
+    photo_headers = {"Cache-Control": "private, max-age=2592000, immutable"}
     width = coerce_width(w)
     if width in ALLOWED_WIDTHS:
         variant = await run_in_threadpool(variant_path, abs_path, width)
