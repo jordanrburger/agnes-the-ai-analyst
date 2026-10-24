@@ -835,10 +835,10 @@ def install_tool_call_audit(
         finally:
             duration_ms = int((time.perf_counter() - started) * 1000)
             args_hash = hash_args(arguments)
-            client = _current_client_name()
             user_agent = _user_agent_of(context)
 
             def _record() -> None:
+                client = _current_client_name()
                 log_safe(
                     user_id=caller_user_id,
                     action="mcp.tool_call",
